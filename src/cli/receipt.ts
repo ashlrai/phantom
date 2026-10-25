@@ -36,7 +36,9 @@ export async function cmdFleetReceipt(args: string[]): Promise<number> {
         return 1;
       }
       const later = r.later ?? [];
-      if (sub === 'verify') out({ runId, verified: true, digest: r.digest, keyId: r.receipt.sig.key_id, later: later.length }, `receipt ${runId}: verified (digest ${r.digest.slice(0, 12)}, key ${r.receipt.sig.key_id.slice(0, 12)}, ${later.length} later)`);
+      // anchor: 'verified' | 'lagging' tip-checked against signed HEAD; 'unanchored' means the newest entries are NOT tip-verified.
+      if (sub === 'verify') out({ runId, verified: true, digest: r.digest, keyId: r.receipt.sig.key_id, later: later.length, anchor: r.anchor },
+        `receipt ${runId}: verified (digest ${r.digest.slice(0, 12)}, key ${r.receipt.sig.key_id.slice(0, 12)}, ${later.length} later, tip ${r.anchor === 'unanchored' ? 'NOT anchored' : r.anchor})`);
       else {
         // Signed body as stored (its own later stays []), with the separately signed, chain-verified entries alongside.
         const shown = { ...r.receipt, later };

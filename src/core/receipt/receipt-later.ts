@@ -141,10 +141,11 @@ export function verifyReceiptLaterChain(
   receiptDigest: string,
   entries: readonly unknown[],
   publicKey: KeyObject,
-): { ok: true; head: string } | { ok: false; reason: ReceiptLaterFailure; index: number } {
+): { ok: true; head: string; tips: string[] } | { ok: false; reason: ReceiptLaterFailure; index: number } {
   if (entries.length > MAX_LATER_ENTRIES) return { ok: false, reason: 'later-too-many', index: MAX_LATER_ENTRIES };
   const keyId = receiptV1KeyId(publicKey);
   let head = receiptDigest;
+  const tips = [receiptDigest];
   for (let i = 0; i < entries.length; i++) {
     try {
       const e = entries[i];
@@ -157,9 +158,93 @@ export function verifyReceiptLaterChain(
       if (!digest || !verify(null, message(digest), publicKey, Buffer.from(s.value, 'hex'))) return { ok: false, reason: 'later-signature-invalid', index: i };
       if (body.run_id !== runId || body.seq !== i || body.parent !== head) return { ok: false, reason: 'later-chain-broken', index: i };
       head = digest;
+      tips.push(digest);
     } catch {
       return { ok: false, reason: 'later-shape-invalid', index: i };
     }
   }
-  return { ok: true, head };
+  return { ok: true, head, tips };
+}
+
+// --- signed newest-entry anchor (HEAD) --------------------------------------
+/**
+ * The chain alone cannot detect removal of its newest entries: a shorter
+ * prefix still verifies. HEAD is a separately signed pointer to the tip
+ * (`count` entries, tip digest `head`), rewritten atomically after each
+ * append. Verification compares the chain against it:
+ *   - count === n and head === tip            -> 'verified'
+ *   - count === n - 1 and head === prior tip  -> 'lagging' (crash between the
+ *     entry link and the HEAD rewrite; the next append re-anchors)
+ *   - count > n                                -> 'later-truncated' (fails)
+ *   - anything else                            -> 'later-head-mismatch' (fails)
+ *   - HEAD missing with n > 0                  -> 'unanchored' (legacy chains
+ *     written before HEAD existed, or HEAD deleted). Reported, never shown as
+ *     tip-verified; the next append re-anchors after the chain verifies.
+ *   - HEAD missing with n === 0                -> 'none'
+ * Deleting entries AND HEAD degrades to 'unanchored', which callers must
+ * report as not tip-verified.
+ */
+export const RECEIPT_LATER_HEAD_SCHEMA = 'receipt.v1.later-head' as const;
+const HEAD_DOMAIN = 'ashlr.receipt.v1.later-head';
+export interface ReceiptLaterHeadBody { schema: typeof RECEIPT_LATER_HEAD_SCHEMA; run_id: string; count: number; head: string; at: string }
+export type ReceiptLaterHead = ReceiptLaterHeadBody & { sig: ReceiptV1Sig };
+export type ReceiptLaterAnchor = 'verified' | 'lagging' | 'unanchored' | 'none';
+export type ReceiptLaterHeadFailure = 'later-head-invalid' | 'later-truncated' | 'later-head-mismatch';
+
+function isHeadBody(v: unknown): v is ReceiptLaterHeadBody {
+  if (!isObj(v)) return false;
+  const keys = Object.keys(v).sort();
+  if (keys.join(',') !== 'at,count,head,run_id,schema') return false;
+  return v['schema'] === RECEIPT_LATER_HEAD_SCHEMA && typeof v['run_id'] === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(v['run_id'])
+    && Number.isSafeInteger(v['count']) && (v['count'] as number) >= 1 && (v['count'] as number) <= MAX_LATER_ENTRIES
+    && typeof v['head'] === 'string' && HEX64.test(v['head']) && typeof v['at'] === 'string' && Number.isFinite(Date.parse(v['at']));
+}
+function headDigest(body: ReceiptLaterHeadBody): string | null {
+  if (!isHeadBody(body)) return null;
+  const canonical = canonicalEvidencePackJsonV3(body);
+  if (canonical === null) return null;
+  return createHash('sha256').update(HEAD_DOMAIN, 'utf8').update('\n').update(canonical, 'utf8').digest('hex');
+}
+const headMessage = (digest: string): Buffer => Buffer.from(`${HEAD_DOMAIN}\n${RECEIPT_V1_SIG_ALG}\n${digest}`, 'utf8');
+
+export function signReceiptLaterHead(body: ReceiptLaterHeadBody, privateKey: KeyObject, publicKey: KeyObject): ReceiptLaterHead | null {
+  if (privateKey.type !== 'private' || privateKey.asymmetricKeyType !== 'ed25519') return null;
+  const keyId = receiptV1KeyId(publicKey);
+  const digest = headDigest(body);
+  if (!keyId || !digest) return null;
+  const value = sign(null, headMessage(digest), privateKey).toString('hex');
+  if (!verify(null, headMessage(digest), publicKey, Buffer.from(value, 'hex'))) return null;
+  return { ...body, sig: { alg: RECEIPT_V1_SIG_ALG, key_id: keyId, value } };
+}
+
+/**
+ * Check a verified chain against its HEAD. `tips[i]` is the digest after i
+ * entries (tips[0] is the receipt digest), so tips has n + 1 items. `head` is
+ * the parsed HEAD file, or undefined when it does not exist. Pure; never throws.
+ */
+export function verifyReceiptLaterHead(
+  runId: string,
+  tips: readonly string[],
+  head: unknown,
+  publicKey: KeyObject,
+): { ok: true; anchor: ReceiptLaterAnchor } | { ok: false; reason: ReceiptLaterHeadFailure } {
+  try {
+    const n = tips.length - 1;
+    if (head === undefined) return { ok: true, anchor: n === 0 ? 'none' : 'unanchored' };
+    if (!isObj(head) || !Object.hasOwn(head, 'sig')) return { ok: false, reason: 'later-head-invalid' };
+    const { sig, ...body } = head;
+    if (!SIG(sig) || !isHeadBody(body) || body.run_id !== runId) return { ok: false, reason: 'later-head-invalid' };
+    const s = sig as unknown as ReceiptV1Sig;
+    const keyId = receiptV1KeyId(publicKey);
+    const digest = headDigest(body);
+    if (!keyId || s.key_id !== keyId || !digest || !verify(null, headMessage(digest), publicKey, Buffer.from(s.value, 'hex'))) {
+      return { ok: false, reason: 'later-head-invalid' };
+    }
+    if (body.count > n) return { ok: false, reason: 'later-truncated' };
+    if (body.count === n && body.head === tips[n]) return { ok: true, anchor: 'verified' };
+    if (body.count === n - 1 && body.head === tips[n - 1]) return { ok: true, anchor: 'lagging' };
+    return { ok: false, reason: 'later-head-mismatch' };
+  } catch {
+    return { ok: false, reason: 'later-head-invalid' };
+  }
 }

@@ -4,14 +4,15 @@
  * directory 0700). A receipt is written once; an existing file is never
  * overwritten (amendments arrive later as signed `later[]` entries).
  */
-import { closeSync, constants as fsc, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants as fsc, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadReceiptPublicKeyReadOnly, loadReceiptSigningKey } from './receipt-key.js';
 import {
-  MAX_LATER_ENTRIES, normalizeLaterData, RECEIPT_LATER_SCHEMA, signReceiptLater, verifyReceiptLaterChain,
-  type LaterDataByKind, type ReceiptLaterEntry, type ReceiptLaterFailure, type ReceiptLaterKind,
+  MAX_LATER_ENTRIES, normalizeLaterData, RECEIPT_LATER_HEAD_SCHEMA, RECEIPT_LATER_SCHEMA, signReceiptLater, signReceiptLaterHead,
+  verifyReceiptLaterChain, verifyReceiptLaterHead,
+  type LaterDataByKind, type ReceiptLaterAnchor, type ReceiptLaterEntry, type ReceiptLaterFailure, type ReceiptLaterHeadFailure, type ReceiptLaterKind,
 } from './receipt-later.js';
 import { signReceiptV1, verifyReceiptV1, type ReceiptV1, type ReceiptV1Body, type ReceiptV1Failure } from './receipt-v1.js';
 
@@ -55,17 +56,35 @@ export function emitReceiptV1(body: ReceiptV1Body): EmitReceiptResult {
 }
 
 export type ReadReceiptResult =
-  | { ok: true; receipt: ReceiptV1; digest: string; later?: ReceiptLaterEntry[] }
-  | { ok: false; reason: 'run-id-invalid' | 'missing' | 'unreadable' | 'no-public-key' | 'later-unreadable' | ReceiptV1Failure | ReceiptLaterFailure };
+  | { ok: true; receipt: ReceiptV1; digest: string; later?: ReceiptLaterEntry[]; anchor: ReceiptLaterAnchor }
+  | { ok: false; reason: 'run-id-invalid' | 'missing' | 'unreadable' | 'no-public-key' | 'later-unreadable' | ReceiptV1Failure | ReceiptLaterFailure | ReceiptLaterHeadFailure };
 
 const MAX_LATER_BYTES = 8 * 1024;
 const LATER_FILE = /^(\d{2})\.json$/;
 const TMP_PREFIX = '.tmp-';
+/** Signed newest-entry anchor inside <run>.later/ (receipt-later.ts verifyReceiptLaterHead). */
+const HEAD_FILE = 'HEAD.json';
 
 function laterDir(runId: string): string { return join(receiptsDir(), `${runId}.later`); }
 const ownedByMe = (uid: number): boolean => typeof process.getuid !== 'function' || uid === process.getuid();
 
 /** Read later[] files in seq order. Fails closed on symlinks, foreign owners, odd names, gaps or oversize files. */
+/** Parsed HEAD file: undefined when absent; fails closed on symlinks, foreign owners or oversize. */
+function readLaterHead(runId: string): { ok: true; head: unknown } | { ok: false } {
+  const f = join(laterDir(runId), HEAD_FILE);
+  let st;
+  try { st = lstatSync(f); } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? { ok: true, head: undefined } : { ok: false };
+  }
+  if (!st.isFile() || st.isSymbolicLink() || !ownedByMe(st.uid) || st.size > MAX_LATER_BYTES) return { ok: false };
+  try {
+    const fd = openSync(f, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0));
+    try { return { ok: true, head: JSON.parse(readFileSync(fd, 'utf8')) }; } finally { closeSync(fd); }
+  } catch {
+    return { ok: false };
+  }
+}
+
 function readLaterFiles(runId: string): { ok: true; entries: unknown[] } | { ok: false } {
   const dir = laterDir(runId);
   let st;
@@ -74,7 +93,7 @@ function readLaterFiles(runId: string): { ok: true; entries: unknown[] } | { ok:
   }
   if (!st.isDirectory() || st.isSymbolicLink() || !ownedByMe(st.uid)) return { ok: false };
   try {
-    const names = readdirSync(dir).filter((n) => !n.startsWith(TMP_PREFIX)).sort();
+    const names = readdirSync(dir).filter((n) => !n.startsWith(TMP_PREFIX) && n !== HEAD_FILE).sort();
     if (names.length > MAX_LATER_ENTRIES) return { ok: false };
     const entries: unknown[] = [];
     for (let i = 0; i < names.length; i++) {
@@ -111,7 +130,11 @@ export function readReceiptV1(runId: string): ReadReceiptResult {
   if (!files.ok) return { ok: false, reason: 'later-unreadable' };
   const chain = verifyReceiptLaterChain(runId, v.digest, files.entries, pub.publicKey);
   if (!chain.ok) return { ok: false, reason: chain.reason };
-  return { ok: true, receipt: parsed as ReceiptV1, digest: v.digest, later: files.entries as ReceiptLaterEntry[] };
+  const headFile = readLaterHead(runId);
+  if (!headFile.ok) return { ok: false, reason: 'later-head-invalid' };
+  const anchored = verifyReceiptLaterHead(runId, chain.tips, headFile.head, pub.publicKey);
+  if (!anchored.ok) return { ok: false, reason: anchored.reason };
+  return { ok: true, receipt: parsed as ReceiptV1, digest: v.digest, later: files.entries as ReceiptLaterEntry[], anchor: anchored.anchor };
 }
 
 export type AppendLaterResult =
@@ -162,9 +185,30 @@ export function appendReceiptLater<K extends ReceiptLaterKind>(
       return { ok: false, reason: (error as NodeJS.ErrnoException)?.code === 'EEXIST' ? 'conflict' : 'write-failed' };
     }
     const digest = verifyReceiptLaterChain(runId, r.digest, [...later, entry], key.publicKey);
+    // Re-anchor HEAD at the new tip (temp file + atomic rename). A failure here
+    // leaves HEAD one behind ('lagging') and the next append fixes it.
+    if (digest.ok) writeLaterHead(runId, entry.seq + 1, digest.head, now, key);
     return { ok: true, seq: entry.seq, digestPrefix: digest.ok ? digest.head.slice(0, 12) : '' };
   } catch {
     return { ok: false, reason: 'write-failed' };
+  } finally {
+    if (tmp) { try { unlinkSync(tmp); } catch { /* already gone */ } }
+  }
+}
+
+function writeLaterHead(runId: string, count: number, head: string, now: Date, key: NonNullable<ReturnType<typeof loadReceiptSigningKey>>): boolean {
+  let tmp: string | undefined;
+  try {
+    const signed = signReceiptLaterHead({ schema: RECEIPT_LATER_HEAD_SCHEMA, run_id: runId, count, head, at: now.toISOString() }, key.privateKey, key.publicKey);
+    if (!signed) return false;
+    tmp = join(laterDir(runId), `${TMP_PREFIX}head-${process.pid}-${randomBytes(6).toString('hex')}`);
+    const fd = openSync(tmp, fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | (fsc.O_NOFOLLOW ?? 0), 0o600);
+    try { writeSync(fd, `${JSON.stringify(signed, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, join(laterDir(runId), HEAD_FILE));
+    tmp = undefined;
+    return true;
+  } catch {
+    return false;
   } finally {
     if (tmp) { try { unlinkSync(tmp); } catch { /* already gone */ } }
   }
