@@ -1298,6 +1298,19 @@ function projectFleetEssentials(
 let pendingMemo: { dirKey: string; signature: string; fullCheckedAt: number; count: number } | null = null;
 
 /**
+ * Slice H, git's racy-timestamp rule for the directory fast path. On a coarse
+ * timestamp FS an add, remove or rename inside one tick of the last check can
+ * leave the directory mtime unchanged, so the stamp alone may only be trusted
+ * once it is older than one tick; inside that window the per-file signature
+ * (names included) is re-taken. 2 s covers FAT.
+ */
+export const PENDING_DIR_RACY_TICK_MS = 2_000;
+let pendingDirMtimeMs: number | null = null;
+function dirStampTrusted(now: number): boolean {
+  return pendingDirMtimeMs !== null && now - pendingDirMtimeMs >= PENDING_DIR_RACY_TICK_MS;
+}
+
+/**
  * Re-verify the per-file fingerprint at least this often even when the
  * directory itself looks unchanged — the one case the directory stamp cannot
  * see is an in-place edit made outside the store (the store itself only ever
@@ -1310,8 +1323,10 @@ function inboxDirKey(): string | null {
   try {
     // sync-io-ok: lstat of ~/.ashlr/inbox, the private proposal store, never an operator folder
     const st = lstatSync(inboxDir(), { bigint: true });
+    pendingDirMtimeMs = Number(st.mtimeNs / 1_000_000n);
     return `${st.dev}:${st.ino}:${st.mtimeNs}`;
   } catch {
+    pendingDirMtimeMs = null;
     return null;
   }
 }
@@ -1351,7 +1366,7 @@ function inboxSignature(): string | null {
 export function cachedPendingCount(): number {
   const dirKey = inboxDirKey();
   const now = Date.now();
-  if (dirKey !== null && pendingMemo && pendingMemo.dirKey === dirKey &&
+  if (dirKey !== null && pendingMemo && pendingMemo.dirKey === dirKey && dirStampTrusted(now) &&
       now - pendingMemo.fullCheckedAt < PENDING_FULL_CHECK_MS) {
     return pendingMemo.count;
   }
@@ -1379,7 +1394,7 @@ export async function cachedPendingCountAsync(reader?: ReadProjectionReader): Pr
   if (!reader) return cachedPendingCount();
   const dirKey = inboxDirKey();
   const now = Date.now();
-  if (dirKey !== null && pendingMemo && pendingMemo.dirKey === dirKey &&
+  if (dirKey !== null && pendingMemo && pendingMemo.dirKey === dirKey && dirStampTrusted(now) &&
       now - pendingMemo.fullCheckedAt < PENDING_FULL_CHECK_MS) {
     return pendingMemo.count;
   }

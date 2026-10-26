@@ -216,15 +216,36 @@ describe('GET /api/verse/control', () => {
     mkdirSync(inbox, { recursive: true, mode: 0o700 });
     writeFileSync(join(inbox, 'prop-1.json'), '{}');
     controlApi.cachedPendingCount();
+    const base0 = seen.pendingCalls;
+    // Slice H racy rule: inside one tick of the directory change the stamp is not trusted,
+    // so an in-place edit is caught at once through the per-file signature.
+    writeFileSync(join(inbox, 'prop-1.json'), '{"v":1}');
+    controlApi.cachedPendingCount();
+    expect(seen.pendingCalls).toBe(base0 + 1);
+    // Once the stamp is older than one tick the fast path applies again.
+    vi.setSystemTime(start + 3_000);
+    controlApi.cachedPendingCount();
     const base = seen.pendingCalls;
     writeFileSync(join(inbox, 'prop-1.json'), '{"status":"changed"}');
     controlApi.cachedPendingCount();
-    expect(seen.pendingCalls).toBe(base); // directory stamp unchanged: fast path
-    vi.setSystemTime(start + 10_001);
+    expect(seen.pendingCalls).toBe(base); // directory stamp unchanged and trusted: fast path
+    vi.setSystemTime(start + 13_002);
     controlApi.cachedPendingCount();
     expect(seen.pendingCalls).toBe(base + 1);
     // A later check with nothing changed stays cached.
-    vi.setSystemTime(start + 20_002);
+    vi.setSystemTime(start + 23_003);
+    controlApi.cachedPendingCount();
+    expect(seen.pendingCalls).toBe(base + 1);
+  });
+
+  it('a same-tick add then remove of a different name inside the racy window is recounted, not served from the stamp', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const inbox = join(homedir(), '.ashlr', 'inbox');
+    mkdirSync(inbox, { recursive: true, mode: 0o700 });
+    writeFileSync(join(inbox, 'prop-1.json'), '{}');
+    controlApi.cachedPendingCount();
+    const base = seen.pendingCalls;
+    rmSync(join(inbox, 'prop-1.json')); writeFileSync(join(inbox, 'prop-9.json'), '{}'); // swap, same count of files
     controlApi.cachedPendingCount();
     expect(seen.pendingCalls).toBe(base + 1);
   });
