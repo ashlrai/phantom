@@ -1128,6 +1128,27 @@ export function verifyPendingProposalAuthorityV1(
   }
 }
 
+const EVIDENCE_MANIFEST_DOMAIN = 'ashlr.evidence-manifest.v1';
+
+/**
+ * Slice H: HMAC over the canonical evidence-directory manifest (the full set of
+ * pack files with their sha256 digests and the .ashlr dev/ino at signing), under
+ * the provenance key with its own domain. '' on any failure.
+ */
+export function signEvidenceManifestV1(canonicalPayload: string): string {
+  try {
+    return createHmac('sha256', loadOrCreateKey()).update(`${EVIDENCE_MANIFEST_DOMAIN}\n${canonicalPayload}`, 'utf8').digest('hex');
+  } catch {
+    return '';
+  }
+}
+
+export function verifyEvidenceManifestV1(canonicalPayload: string, sig: unknown): boolean {
+  if (typeof sig !== 'string' || !HEX64_RE.test(sig)) return false;
+  const expected = signEvidenceManifestV1(canonicalPayload);
+  return expected !== '' && constantTimeEqual(expected, sig);
+}
+
 const LOCAL_MERGE_INTENT_DOMAIN = 'ashlr.local-merge-intent.v1';
 const LOCAL_MERGE_INTENT_SEALED_V3_DOMAIN = 'ashlr.local-merge-intent.sealed-v3.v1';
 const LOCAL_REALIZED_MERGE_DOMAIN = 'ashlr.local-realized-merge.v1';

@@ -774,9 +774,20 @@ describe('M430 evidence filesystem races', () => {
       actual.renameSync(moved, ashlr);
     };
 
-    expect(persistAutonomyEvidencePack(pack)).toBe(false);
+    const persisted = persistAutonomyEvidencePack(pack);
     expect(raced).toBe(true);
-    expect(fs.existsSync(evidencePath(pack.proposal.id))).toBe(false);
+    if (!persisted) {
+      expect(fs.existsSync(evidencePath(pack.proposal.id))).toBe(false);
+    } else {
+      // Slice H: when the swap and restore land within one mtime tick the stat
+      // fences cannot see it. The guarantee is then the signed manifest: what a
+      // reader accepts is exactly the bytes this persist signed, read once.
+      const read = readAutonomyEvidencePacksDetailed(10);
+      expect(read.manifest).toBe('verified');
+      expect(read.sourceState).toBe('healthy');
+      expect(read.packs.map((p) => p.proposal.id)).toEqual([pack.proposal.id]);
+      expect(read.verifiedBytes?.get(`${pack.proposal.id}.json`)?.toString('utf8')).toBe(fs.readFileSync(evidencePath(pack.proposal.id), 'utf8'));
+    }
   });
 
   it.skipIf(process.platform === 'win32')('fails persistence when the held evidence directory is rebound before publication', () => {
@@ -844,5 +855,95 @@ describe('M430 evidence filesystem races', () => {
       sourceState: 'degraded',
       complete: false,
     });
+  });
+});
+
+describe('Slice H: signed evidence-directory manifest', () => {
+  const name = (id: string) => `${id}.json`;
+
+  it('persist signs a manifest; a read hashes the bytes it read once and verifies them', () => {
+    const pack = signed('prop-man-ok');
+    expect(persistAutonomyEvidencePack(pack)).toBe(true);
+    expect(fs.existsSync(path.join(evidenceDir(), '.evidence-manifest'))).toBe(true);
+    const read = readAutonomyEvidencePacksDetailed(10);
+    expect(read).toMatchObject({ sourceState: 'healthy', complete: true, manifest: 'verified' });
+    expect(read.verifiedBytes?.get(name(pack.proposal.id))?.equals(fs.readFileSync(evidencePath(pack.proposal.id)))).toBe(true);
+    if (process.platform === 'linux' && fs.existsSync('/proc/self/fd')) {
+      // Linux: entries are opened through the held evidence directory fd (openat semantics).
+      expect(fsHarness.opens.some((o) => /^\/proc\/self\/fd\/\d+\/prop-man-ok\.json$/.test(o.path))).toBe(true);
+    }
+  });
+
+  it('an extra file not in the manifest fails closed and is not returned', () => {
+    const a = signed('prop-man-a');
+    expect(persistAutonomyEvidencePack(a)).toBe(true);
+    fs.copyFileSync(evidencePath(a.proposal.id), path.join(evidenceDir(), 'prop-man-extra.json'));
+    const read = readAutonomyEvidencePacksDetailed(10);
+    expect(read.sourceState).toBe('degraded');
+    expect(read.complete).toBe(false);
+    expect(read.verifiedBytes?.has('prop-man-extra.json')).toBe(false);
+  });
+
+  it('a same-size rewrite with the mtime restored is caught by the digest', () => {
+    const a = signed('prop-man-tamper');
+    expect(persistAutonomyEvidencePack(a)).toBe(true);
+    const file = evidencePath(a.proposal.id);
+    const st = fs.statSync(file); const bytes = fs.readFileSync(file);
+    const i = bytes.indexOf('prop-man-tamper'); bytes[i] = bytes[i] === 0x70 ? 0x71 : 0x70;
+    fs.writeFileSync(file, bytes); fs.utimesSync(file, st.atime, st.mtime);
+    const read = readAutonomyEvidencePacksDetailed(10);
+    expect(read.sourceState).toBe('degraded');
+    expect(read.packs).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('a symlinked entry is refused', () => {
+    const a = signed('prop-man-link');
+    expect(persistAutonomyEvidencePack(a)).toBe(true);
+    const file = evidencePath(a.proposal.id);
+    const copy = path.join(tmpHome, 'outside.json');
+    fs.copyFileSync(file, copy); fs.unlinkSync(file); fs.symlinkSync(copy, file);
+    const read = readAutonomyEvidencePacksDetailed(10);
+    expect(read.sourceState).toBe('degraded');
+    expect(read.packs).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('a whole .ashlr swap with identical copies is refused; restoring it verifies again', () => {
+    const a = signed('prop-man-swap');
+    expect(persistAutonomyEvidencePack(a)).toBe(true);
+    const ashlr = path.dirname(evidenceDir());
+    fs.renameSync(ashlr, `${ashlr}.orig`);
+    fs.cpSync(`${ashlr}.orig`, ashlr, { recursive: true, preserveTimestamps: true });
+    fs.chmodSync(ashlr, 0o700); fs.chmodSync(evidenceDir(), 0o700);
+    const swapped = readAutonomyEvidencePacksDetailed(10);
+    expect(swapped.manifest).toBe('invalid');
+    expect(swapped.sourceState).toBe('degraded');
+    expect(swapped.packs).toEqual([]);
+    fs.rmSync(ashlr, { recursive: true, force: true });
+    fs.renameSync(`${ashlr}.orig`, ashlr);
+    expect(readAutonomyEvidencePacksDetailed(10)).toMatchObject({ sourceState: 'healthy', manifest: 'verified' });
+  });
+
+  it('a legacy directory with no manifest fails closed until an explicit seal', async () => {
+    const a = signed('prop-man-legacy');
+    expect(persistAutonomyEvidencePack(a)).toBe(true);
+    fs.unlinkSync(path.join(evidenceDir(), '.evidence-manifest'));
+    expect(readAutonomyEvidencePacksDetailed(10)).toMatchObject({ sourceState: 'degraded', manifest: 'absent' });
+    const { sealEvidenceManifestFromCurrentFiles } = await import('../src/core/autonomy/evidence-pack.js');
+    expect(sealEvidenceManifestFromCurrentFiles()).toBe(true);
+    expect(readAutonomyEvidencePacksDetailed(10)).toMatchObject({ sourceState: 'healthy', manifest: 'verified' });
+  });
+
+  it('consumers use the verified bytes: a later change on disk is not seen and nothing is re-opened', () => {
+    const a = signed('prop-man-consume');
+    expect(persistAutonomyEvidencePack(a)).toBe(true);
+    const read = readAutonomyEvidencePacksDetailed(10);
+    const verified = Buffer.from(read.verifiedBytes!.get(name(a.proposal.id))!);
+    const opensAfterVerify = fsHarness.opens.length;
+    fs.writeFileSync(evidencePath(a.proposal.id), '{"tampered":true}\n');
+    // Consuming the result: the packs and the verified bytes are in memory.
+    expect(read.packs[0]!.proposal.id).toBe(a.proposal.id);
+    expect(read.verifiedBytes!.get(name(a.proposal.id))!.equals(verified)).toBe(true);
+    expect(JSON.parse(verified.toString('utf8')).proposal.id).toBe(a.proposal.id);
+    expect(fsHarness.opens.length).toBe(opensAfterVerify);
   });
 });

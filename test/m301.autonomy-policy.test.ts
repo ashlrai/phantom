@@ -19,7 +19,9 @@ import {
   listAutonomyEvidencePacks,
   persistAutonomyEvidencePack,
   readAutonomyEvidencePack,
+  readAutonomyEvidencePacksDetailed,
   sealAutonomyEvidencePackV3,
+  sealEvidenceManifestFromCurrentFiles,
   verifyAutonomyEvidencePackV3,
 } from '../src/core/autonomy/evidence-pack.js';
 import { evaluateAutonomyPolicy } from '../src/core/autonomy/policy.js';
@@ -585,6 +587,8 @@ describe('M301 autonomy evidence pack persistence', () => {
       detail: 'historical static protection claim',
     } as never;
     fs.writeFileSync(evidencePath(legacy.proposal.id), `${JSON.stringify(legacy)}\n`, { mode: 0o600 });
+    expect(readAutonomyEvidencePacksDetailed(10).sourceState).toBe('degraded'); // unlisted file fails closed
+    expect(sealEvidenceManifestFromCurrentFiles()).toBe(true); // explicit operator migration
 
     expect(evaluateAutonomyPolicy(legacy, cfg()).allowed).toBe(false);
     expect(readAutonomyEvidencePack(current.proposal.id)?.version).toBe(2);

@@ -39,7 +39,7 @@ import {
 } from '../src/core/fleet/quota.js';
 import { setKill } from '../src/core/sandbox/policy.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
-import { buildAutonomyEvidencePack, persistAutonomyEvidencePack } from '../src/core/autonomy/evidence-pack.js';
+import { buildAutonomyEvidencePack, persistAutonomyEvidencePack, sealEvidenceManifestFromCurrentFiles } from '../src/core/autonomy/evidence-pack.js';
 import { evaluateAutonomyPolicy } from '../src/core/autonomy/policy.js';
 import { createProposal, setStatus } from '../src/core/inbox/store.js';
 import {
@@ -7314,6 +7314,7 @@ describe('buildFleetStatus — read-only aggregation (M49)', () => {
       const pack = makeEvidencePack(id, `2026-07-02T00:${String(index % 60).padStart(2, '0')}:00.000Z`);
       writeFileSync(join(evidenceDir, `${id}.json`), `${JSON.stringify(pack, null, 2)}\n`, { mode: 0o600 });
     }
+    expect(sealEvidenceManifestFromCurrentFiles()).toBe(true); // fixture wrote packs directly
 
     const status = await buildFleetStatus(baseConfig());
     expect(status.autonomy).toMatchObject({

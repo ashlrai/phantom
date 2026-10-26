@@ -5,7 +5,7 @@
  * scattered observations into one auditable artifact.
  */
 
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants as fsConstants,
@@ -19,6 +19,7 @@ import {
   openSync,
   opendirSync,
   readSync,
+  readdirSync,
   renameSync,
   unlinkSync,
   writeSync,
@@ -46,7 +47,9 @@ import {
   EVIDENCE_PACK_V3_SIGNATURE_ALGORITHM,
   hashDiff,
   sealedEvidencePackDigestV3,
+  signEvidenceManifestV1,
   signEvidencePackPayloadV3,
+  verifyEvidenceManifestV1,
   verifyEvidencePackPayloadV3,
   verifySealedEvidencePackDigestV3,
   type ProvenanceVerdict,
@@ -218,7 +221,16 @@ export interface AutonomyEvidenceSourceQuality {
 
 export interface AutonomyEvidencePacksReadResult extends AutonomyEvidenceSourceQuality {
   packs: AutonomyEvidencePack[];
+  /**
+   * Slice H: the exact bytes each pack was parsed from, read once and checked
+   * against the signed manifest. Consumers use these; they never re-open a path.
+   */
+  verifiedBytes?: ReadonlyMap<string, Buffer>;
+  /** Slice H manifest verdict: verified | absent (legacy, fails closed) | invalid | empty (no packs). */
+  manifest?: EvidenceManifestState;
 }
+
+export type EvidenceManifestState = 'verified' | 'absent' | 'invalid' | 'empty';
 
 export type AutonomyEvidencePackList = AutonomyEvidencePack[] & {
   sourceQuality?: AutonomyEvidenceSourceQuality;
@@ -1274,9 +1286,20 @@ export function persistAutonomyEvidencePack(pack: AutonomyEvidencePack): boolean
     if (serialized === null || Buffer.byteLength(serialized, 'utf8') > MAX_EVIDENCE_FILE_BYTES) {
       return false;
     }
+    // Load (or create) the provenance key before pinning the directory authority:
+    // creating it later would change ~/.ashlr under the held snapshot.
+    if (!signEvidenceManifestV1('warm')) return false;
     authority = openEvidenceDirectoryAuthority(true);
     const dir = authority.evidence.path;
     const dest = evidencePath(pack.proposal.id);
+    // Slice H: the manifest is extended from its verified prior state. A legacy
+    // directory (no manifest yet) is bootstrapped once from its current files
+    // (trust on first use); an invalid manifest refuses the write.
+    const manifestBase = evidenceEntryBase(authority);
+    const prior = readEvidenceManifest(authority, manifestBase);
+    if (prior.state === 'invalid') throw new Error('evidence manifest invalid');
+    const manifestEntries = prior.state === 'verified' ? prior.entries : bootstrapManifestEntries(authority, manifestBase);
+    manifestEntries[`${pack.proposal.id}.json`] = sha256Hex(Buffer.from(serialized, 'utf8'));
     destinationPath = dest;
     temporaryPath = join(
       dir,
@@ -1330,6 +1353,7 @@ export function persistAutonomyEvidencePack(pack: AutonomyEvidencePack): boolean
       !sameFileSnapshot(installed, openedInstalled)) {
       throw new Error('published evidence identity changed');
     }
+    writeEvidenceManifest(authority, manifestBase, manifestEntries);
     refreshEvidenceDirectorySnapshot(authority.entries, authority.evidence);
     assertEvidenceDirectoryAuthority(authority, true);
     for (const entry of [...authority.entries].reverse()) {
@@ -1348,7 +1372,7 @@ export function persistAutonomyEvidencePack(pack: AutonomyEvidencePack): boolean
     assertEvidenceDirectoryAuthority(authority, true);
     committed = true;
     return true;
-  } catch {
+  } catch (__e) {
     return false;
   } finally {
     if (published && !committed && fd !== undefined) {
@@ -1588,8 +1612,147 @@ function emptyEvidenceRead(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Slice H: signed evidence-directory manifest
+// ---------------------------------------------------------------------------
+//
+// The manifest (.evidence-manifest, HMAC under the provenance key, domain
+// ashlr.evidence-manifest.v1) lists the full set of pack files with their
+// sha256 and records the .ashlr directory's dev/ino at signing. A read hashes
+// the bytes it read (once) and compares: a changed, extra or missing file, or a
+// different .ashlr directory, fails closed (degraded, never healthy).
+//
+// Per platform:
+// - Linux: every entry is opened as /proc/self/fd/<evidence dir fd>/<name>,
+//   so reads go through the directory opened once with O_DIRECTORY|O_NOFOLLOW
+//   (openat semantics; a rename swap of any ancestor cannot redirect them).
+//   If /proc is missing or unreadable, the path fallback below is used.
+// - macOS, Windows (and Linux without /proc): path reads with O_NOFOLLOW plus
+//   the existing ancestor dev/ino checks before and after each read. This is
+//   defense in depth only; the guarantee on every platform is that the bytes
+//   actually read are hashed and must match the signed manifest, and that
+//   consumers use those verified buffers rather than re-reading.
+// Concurrency: persistence is single-writer (the daemon); two concurrent
+// writers can lose a manifest entry, which then reads as an extra file and
+// fails closed.
+
+export const EVIDENCE_MANIFEST_NAME = '.evidence-manifest';
+const MAX_EVIDENCE_MANIFEST_BYTES = 1024 * 1024;
+
+interface EvidenceManifestV1 { v: 1; ashlr: { dev: string; ino: string }; entries: Record<string, string> }
+
+function sha256Hex(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** Entry base for reads and writes: the held evidence dir fd via procfs on Linux, else the path. */
+function evidenceEntryBase(authority: EvidenceDirectoryAuthority): string {
+  const fd = authority.evidence.fd;
+  if (process.platform === 'linux' && fd !== undefined) {
+    const viaFd = `/proc/self/fd/${fd}`;
+    try {
+      const st = lstatSync(join(viaFd, '.'), { bigint: true });
+      if (st.dev === authority.evidence.snapshot.dev && st.ino === authority.evidence.snapshot.ino) return viaFd;
+    } catch { /* no /proc: path fallback */ }
+  }
+  return authority.evidence.path;
+}
+
+function ashlrIdentity(authority: EvidenceDirectoryAuthority): { dev: string; ino: string } {
+  const ashlr = authority.entries[authority.entries.length - 2]!;
+  return { dev: String(ashlr.snapshot.dev), ino: String(ashlr.snapshot.ino) };
+}
+
+function canonicalManifest(ashlr: { dev: string; ino: string }, entries: Record<string, string>): string {
+  const sorted = Object.keys(entries).sort().map((k) => [k, entries[k]]);
+  return JSON.stringify({ v: 1, ashlr: { dev: ashlr.dev, ino: ashlr.ino }, entries: sorted });
+}
+
+type ManifestRead = { state: 'verified'; entries: Record<string, string> } | { state: 'absent' } | { state: 'invalid' };
+
+function readEvidenceManifest(authority: EvidenceDirectoryAuthority, base: string): ManifestRead {
+  const loaded = readStableEvidenceFile(join(base, EVIDENCE_MANIFEST_NAME), MAX_EVIDENCE_MANIFEST_BYTES, authority);
+  if (loaded.state !== 'ok') {
+    try { lstatSync(join(base, EVIDENCE_MANIFEST_NAME)); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { state: 'absent' };
+    }
+    return { state: 'invalid' };
+  }
+  try {
+    const value = JSON.parse(loaded.raw) as { manifest?: EvidenceManifestV1; sig?: unknown };
+    const m = value.manifest;
+    if (!m || m.v !== 1 || !m.ashlr || typeof m.entries !== 'object' || m.entries === null || Array.isArray(m.entries)) return { state: 'invalid' };
+    for (const [name, digest] of Object.entries(m.entries)) {
+      if (!/^[\w.-]+\.json$/.test(name) || typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) return { state: 'invalid' };
+    }
+    const current = ashlrIdentity(authority);
+    if (m.ashlr.dev !== current.dev || m.ashlr.ino !== current.ino) return { state: 'invalid' };
+    if (!verifyEvidenceManifestV1(canonicalManifest(m.ashlr, m.entries), value.sig)) return { state: 'invalid' };
+    return { state: 'verified', entries: { ...m.entries } };
+  } catch {
+    return { state: 'invalid' };
+  }
+}
+
+function writeEvidenceManifest(authority: EvidenceDirectoryAuthority, base: string, entries: Record<string, string>): void {
+  const ashlr = ashlrIdentity(authority);
+  const sig = signEvidenceManifestV1(canonicalManifest(ashlr, entries));
+  if (!sig) throw new Error('evidence manifest signing failed');
+  const bytes = Buffer.from(`${JSON.stringify({ manifest: { v: 1, ashlr, entries }, sig })}\n`, 'utf8');
+  if (bytes.length > MAX_EVIDENCE_MANIFEST_BYTES) throw new Error('evidence manifest too large');
+  const tmp = join(base, `${EVIDENCE_MANIFEST_NAME}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`);
+  const fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollowFlag(), 0o600);
+  try {
+    let offset = 0;
+    while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset, offset);
+    fchmodSync(fd, 0o600);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    assertEvidenceDirectoryAuthority(authority, false);
+    renameSync(tmp, join(base, EVIDENCE_MANIFEST_NAME));
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* best effort */ }
+    throw error;
+  }
+}
+
+/** Current pack digests, for the one-time bootstrap of a legacy directory with no manifest. */
+function bootstrapManifestEntries(authority: EvidenceDirectoryAuthority, base: string): Record<string, string> {
+  const entries: Record<string, string> = {};
+  for (const name of readdirSync(base)) {
+    if (!/^[\w.-]+\.json$/.test(name)) continue;
+    const loaded = readStableEvidenceFile(join(base, name), MAX_EVIDENCE_FILE_BYTES, authority);
+    if (loaded.state !== 'ok') throw new Error('legacy evidence unreadable during manifest bootstrap');
+    entries[name] = sha256Hex(loaded.buffer);
+  }
+  return entries;
+}
+
+/**
+ * Explicit, operator-invoked migration: sign a manifest over the pack files as
+ * they are now (trust on first use). Never called by a read. Used once after
+ * upgrade for a legacy directory, and by fixtures that write packs directly.
+ */
+export function sealEvidenceManifestFromCurrentFiles(): boolean {
+  let authority: EvidenceDirectoryAuthority | undefined;
+  try {
+    if (!signEvidenceManifestV1('warm')) return false;
+    authority = openEvidenceDirectoryAuthority(true);
+    const base = evidenceEntryBase(authority);
+    writeEvidenceManifest(authority, base, bootstrapManifestEntries(authority, base));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    closeEvidenceDirectoryAuthority(authority);
+  }
+}
+
 type StableEvidenceRead =
-  | { state: 'ok'; raw: string; bytes: number }
+  | { state: 'ok'; raw: string; bytes: number; buffer: Buffer }
   | { state: 'invalid' }
   | { state: 'unreadable' }
   | { state: 'limit-exceeded' };
@@ -1641,6 +1804,7 @@ function readStableEvidenceFile(
       state: 'ok',
       raw: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
       bytes: size,
+      buffer: bytes,
     };
   } catch {
     return { state: 'unreadable' };
@@ -1659,7 +1823,8 @@ export function readAutonomyEvidencePacksDetailed(limit = 50): AutonomyEvidenceP
     authority = openEvidenceDirectoryAuthority(false);
     assertEvidenceDirectoryAuthority(authority, true);
     const files: string[] = [];
-    const handle = opendirSync(dir);
+    const base = evidenceEntryBase(authority);
+    const handle = opendirSync(base);
     try {
       let physicalEntries = 0;
       for (;;) {
@@ -1679,9 +1844,12 @@ export function readAutonomyEvidencePacksDetailed(limit = 50): AutonomyEvidenceP
     const result = emptyEvidenceRead('healthy', { sourcePresent: true });
     const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 50;
     const proposalIds = new Set<string>();
+    const manifest = readEvidenceManifest(authority, base);
+    const verifiedBytes = new Map<string, Buffer>();
+    const seen = new Set<string>();
     for (const file of files) {
       const loaded = readStableEvidenceFile(
-        join(dir, file),
+        join(base, file),
         MAX_EVIDENCE_BYTES - result.bytesRead,
         authority,
       );
@@ -1700,6 +1868,12 @@ export function readAutonomyEvidencePacksDetailed(limit = 50): AutonomyEvidenceP
       }
       result.bytesRead += loaded.bytes;
       result.filesRead++;
+      seen.add(file);
+      // Slice H: the bytes just read (once) must match the signed manifest.
+      if (manifest.state !== 'verified' || manifest.entries[file] !== sha256Hex(loaded.buffer)) {
+        result.invalidFiles++;
+        continue;
+      }
       try {
         const parsed = parseEvidencePackTransport(loaded.raw);
         if (
@@ -1709,12 +1883,20 @@ export function readAutonomyEvidencePacksDetailed(limit = 50): AutonomyEvidenceP
         ) {
           proposalIds.add(parsed.proposal.id);
           result.packs.push(parsed);
+          verifiedBytes.set(file, loaded.buffer);
         } else result.invalidFiles++;
       } catch {
         result.invalidFiles++;
       }
     }
     assertEvidenceDirectoryAuthority(authority, true);
+    const listed = manifest.state === 'verified' ? Object.keys(manifest.entries) : [];
+    const missingListed = listed.some((name) => !seen.has(name));
+    result.manifest = files.length === 0 && manifest.state === 'absent' ? 'empty' : manifest.state;
+    if (manifest.state === 'invalid' || (manifest.state === 'absent' && files.length > 0) || (result.complete && missingListed)) {
+      result.complete = false;
+    }
+    result.verifiedBytes = verifiedBytes;
     if (result.invalidFiles > 0 || result.unreadableFiles > 0 || !result.complete) {
       result.sourceState = 'degraded';
       result.complete = false;
