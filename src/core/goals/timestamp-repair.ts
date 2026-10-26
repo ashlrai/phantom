@@ -64,6 +64,24 @@ interface StableDirectoryIdentity {
   trackMembership: boolean;
   mtimeNs: bigint;
   ctimeNs: bigint;
+  /**
+   * Slice H (coarse mtime): sha256 of the sorted entry names when membership
+   * is tracked. Directory mtime/ctime stay as a fast prefilter only; on a
+   * coarse-timestamp filesystem an add or remove inside one tick leaves them
+   * unchanged, so the name set is the proof.
+   */
+  membershipDigest: string | null;
+}
+
+/** sha256 over the sorted entry names of one directory. Names only, never contents. */
+export function goalMembershipDigest(path: string): string {
+  const names: string[] = [];
+  const dir = opendirSync(path);
+  try { for (let e = dir.readSync(); e !== null; e = dir.readSync()) names.push(e.name); } finally { dir.closeSync(); }
+  names.sort();
+  const h = createHash('sha256').update('ashlr.goals.membership.v1\n');
+  for (const n of names) h.update(n).update('\0');
+  return h.digest('hex');
 }
 
 interface SourceAncestrySnapshot {
@@ -420,6 +438,7 @@ function pinSourceAncestry(): SourceAncestrySnapshot {
       trackMembership: path === goals,
       mtimeNs: stat.mtimeNs,
       ctimeNs: stat.ctimeNs,
+      membershipDigest: path === goals ? goalMembershipDigest(path) : null,
     });
   }
   const ashlrPresent = present.some((identity) => identity.path === ashlr);
@@ -438,7 +457,8 @@ function verifySourceAncestry(snapshot: SourceAncestrySnapshot): void {
     if (
       !safeSourceDirectory(stat) || stat.dev !== identity.dev || stat.ino !== identity.ino ||
       (identity.trackMembership && (
-        stat.mtimeNs !== identity.mtimeNs || stat.ctimeNs !== identity.ctimeNs
+        stat.mtimeNs !== identity.mtimeNs || stat.ctimeNs !== identity.ctimeNs ||
+        goalMembershipDigest(identity.path) !== identity.membershipDigest
       ))
     ) throw new Error(`goal source ancestry changed during read: ${identity.path}`);
     assureDarwinSourcePath(identity.path, 'directory');

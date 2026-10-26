@@ -1,5 +1,6 @@
 /** Internal identity evidence. None of these digests are credentials or public account names. */
-import { lstatSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonical, digest, inspectPrivateDirectory } from '../universe/artifacts.js';
 import { resolveNativeSeatLaunch } from './native-profile.js';
@@ -63,7 +64,14 @@ export function readResourceAccountLocalEpoch(accountsRoot: string, account: Res
       stat.size < 2n || stat.size > 2n * 1024n * 1024n || realpathSync(file) !== file ||
       typeof process.getuid === 'function' && stat.uid !== BigInt(process.getuid())) return null;
     let accountDigest: string | undefined;
+    // Slice H (coarse mtime): Claude's .claude.json is already read for its
+    // account metadata, so its bytes also feed the epoch as a sha256. The stat
+    // tuple stays a prefilter: a same-size rewrite inside one mtime tick keeps
+    // it identical but changes this digest. Codex and Grok auth files hold the
+    // credential itself and are still not read (Security review decision).
+    let contentDigest: string | null = null;
     if (account.provider === 'claude') {
+      contentDigest = createHash('sha256').update('native-auth-file-content-v1\n').update(readFileSync(file)).digest('hex');
       const value = readResourceJson(file);
       if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
       const oauth = (value as Record<string, unknown>).oauthAccount;
@@ -78,7 +86,8 @@ export function readResourceAccountLocalEpoch(accountsRoot: string, account: Res
     const after = lstatSync(file, { bigint: true });
     const epoch = (s: typeof stat) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].map(String);
     if (canonical(epoch(stat)) !== canonical(epoch(after))) return null;
-    return { profileDigest: resourceAccountProfileDigest(account), epochDigest: digest(canonical(['native-auth-file-epoch-v1', epoch(stat)])),
+    const epochParts = contentDigest === null ? ['native-auth-file-epoch-v1', epoch(stat)] : ['native-auth-file-epoch-v2', epoch(stat), contentDigest];
+    return { profileDigest: resourceAccountProfileDigest(account), epochDigest: digest(canonical(epochParts)),
       ...(accountDigest === undefined ? {} : { accountDigest }) };
   } catch { return null; }
 }
