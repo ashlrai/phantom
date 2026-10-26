@@ -14,7 +14,10 @@ import { parseCreditPoolObservation } from '../src/core/resources/credit-pool-ob
 import { createResourceReadingCache } from '../src/core/resources/reading-cache.js';
 const resolver = vi.hoisted(() => vi.fn());
 vi.mock('../src/core/resources/native-profile.js', () => ({ resolveNativeSeatLaunch: resolver }));
-const now = Date.parse('2026-10-01T12:00:00.000Z');
+// Slice H racy rule: fixture files are written at real time, so the fixed clock sits
+// well past one mtime tick after them (a check within one tick never reads fresh).
+const SKEW_MS = 30_000;
+const now = Math.floor(Date.now() / 1000) * 1000 + SKEW_MS;
 const hint = createHash('sha256').update(JSON.stringify(['claude-native-auth-v1', 'demo@example.invalid', 'demo-org'])).digest('hex');
 let root: string; let state: string; let account: ResourceConnectionConfig['accounts'][number]; let snapshot: ResourceAccountIdentitySnapshot;
 const read = (snapshots = [snapshot], time = now) => readCreditPoolsProjection({ verse: { accountsRoot: root } } as AshlrConfig, snapshots, [], time);
@@ -56,6 +59,8 @@ describe('worker credit identity projection', () => {
   });
   it('can show restart history only after unchanged original account/profile epoch, never as native-current', async () => {
     vi.useRealTimers(); // Existing async cache writer has a native setImmediate boundary.
+    const realNow = Date.now.bind(Date);
+    const skew = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + SKEW_MS);
     const actualNow = Date.now(); const observedAt = new Date(actualNow).toISOString(); const expiresAt = new Date(actualNow + 60_000).toISOString();
     snapshot.witness.observedAt = observedAt; snapshot.witness.expiresAt = expiresAt;
     const observation = record(); observation.capturedAt = observedAt; observation.capture.before = { ...snapshot.witness }; observation.capture.after = { ...snapshot.witness };
@@ -73,8 +78,9 @@ describe('worker credit identity projection', () => {
     // manufacture a future witness rejected by its own captured read time.
     const clock = vi.spyOn(Date, 'now').mockReturnValue(actualNow + 20);
     expect(readCreditPoolsProjection({ verse: { accountsRoot: root } } as AshlrConfig, [], [], actualNow + 10)).toMatchObject({ sourceState: 'healthy', rows: [{ amount: '12.34', evidenceState: 'recorded' }] });
-    clock.mockRestore();
+    clock.mockImplementation(() => realNow() + SKEW_MS);
     writeFileSync(join(state, '.claude.json'), '{}', { mode: 0o600 });
     expect(readCreditPoolsProjection({ verse: { accountsRoot: root } } as AshlrConfig, [], [], Date.now()).rows[0]?.amount).toBeNull();
+    skew.mockRestore();
   });
 });

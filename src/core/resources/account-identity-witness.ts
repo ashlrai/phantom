@@ -1,6 +1,5 @@
 /** Internal identity evidence. None of these digests are credentials or public account names. */
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonical, digest, inspectPrivateDirectory } from '../universe/artifacts.js';
 import { resolveNativeSeatLaunch } from './native-profile.js';
@@ -53,7 +52,19 @@ export function resourceAccountProfileDigest(account: ResourceConnectionConfig['
  * prior successful native account check can witness historical identity across restart.
  * Claude's pinned .claude.json supplies local OAuth account metadata, not keychain
  * authentication. Matching it qualifies historical display only, never a current login. */
-export function readResourceAccountLocalEpoch(accountsRoot: string, account: ResourceConnectionConfig['accounts'][number]): ResourceAccountLocalEpoch | null {
+/**
+ * Slice H, git's racy-timestamp rule. On a coarse-timestamp filesystem (HFS+
+ * 1 s, FAT 2 s, some network mounts) a same-size rewrite inside one tick keeps
+ * the stat tuple identical. Credential contents are never read, so a file whose
+ * mtime is within one tick of this check cannot be certified unchanged: it reads
+ * as no epoch (changed), which sends the caller down normal re-validation. Once
+ * the tick has passed, any later rewrite necessarily lands a different mtime.
+ * 2 s covers the coarsest common filesystem (FAT).
+ */
+export const ACCOUNT_EPOCH_RACY_TICK_NS = 2_000_000_000n;
+
+export function readResourceAccountLocalEpoch(accountsRoot: string, account: ResourceConnectionConfig['accounts'][number],
+  nowMs: number = Date.now()): ResourceAccountLocalEpoch | null {
   try {
     const result = resolveNativeSeatLaunch({ accountsRoot, provider: account.provider, seatId: account.id });
     if (!result.ok || canonical(result.launch.command) !== canonical(account.command)) return null;
@@ -64,14 +75,7 @@ export function readResourceAccountLocalEpoch(accountsRoot: string, account: Res
       stat.size < 2n || stat.size > 2n * 1024n * 1024n || realpathSync(file) !== file ||
       typeof process.getuid === 'function' && stat.uid !== BigInt(process.getuid())) return null;
     let accountDigest: string | undefined;
-    // Slice H (coarse mtime): Claude's .claude.json is already read for its
-    // account metadata, so its bytes also feed the epoch as a sha256. The stat
-    // tuple stays a prefilter: a same-size rewrite inside one mtime tick keeps
-    // it identical but changes this digest. Codex and Grok auth files hold the
-    // credential itself and are still not read (Security review decision).
-    let contentDigest: string | null = null;
     if (account.provider === 'claude') {
-      contentDigest = createHash('sha256').update('native-auth-file-content-v1\n').update(readFileSync(file)).digest('hex');
       const value = readResourceJson(file);
       if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
       const oauth = (value as Record<string, unknown>).oauthAccount;
@@ -86,8 +90,10 @@ export function readResourceAccountLocalEpoch(accountsRoot: string, account: Res
     const after = lstatSync(file, { bigint: true });
     const epoch = (s: typeof stat) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].map(String);
     if (canonical(epoch(stat)) !== canonical(epoch(after))) return null;
-    const epochParts = contentDigest === null ? ['native-auth-file-epoch-v1', epoch(stat)] : ['native-auth-file-epoch-v2', epoch(stat), contentDigest];
-    return { profileDigest: resourceAccountProfileDigest(account), epochDigest: digest(canonical(epochParts)),
+    // Racy: mtime or ctime within one tick of now (or in the future) is never reported fresh.
+    const nowNs = BigInt(Math.floor(nowMs)) * 1_000_000n;
+    if (nowNs - after.mtimeNs < ACCOUNT_EPOCH_RACY_TICK_NS || nowNs - after.ctimeNs < ACCOUNT_EPOCH_RACY_TICK_NS) return null;
+    return { profileDigest: resourceAccountProfileDigest(account), epochDigest: digest(canonical(['native-auth-file-epoch-v1', epoch(stat)])),
       ...(accountDigest === undefined ? {} : { accountDigest }) };
   } catch { return null; }
 }
@@ -100,7 +106,7 @@ export function recheckResourceAccountIdentitySnapshot(accountsRoot: string, acc
     const w = snapshot.witness; const captured = snapshot.localEpoch;
     if (!validResourceAccountIdentityWitness(w, nowMs) || w.source !== 'native-account-checked' || w.provider !== account.provider ||
       w.accountId !== account.id || w.profileDigest !== resourceAccountProfileDigest(account) || !captured) return null;
-    const current = readResourceAccountLocalEpoch(accountsRoot, account);
+    const current = readResourceAccountLocalEpoch(accountsRoot, account, nowMs);
     return current && canonical(current) === canonical(captured) &&
       (current.accountDigest === undefined || current.accountDigest === w.accountDigest) ? structuredClone(w) : null;
   } catch { return null; }

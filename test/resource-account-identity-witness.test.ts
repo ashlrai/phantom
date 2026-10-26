@@ -12,9 +12,14 @@ import type { ResourceConnectionConfig } from '../src/core/resources/connection-
 const resolver = vi.hoisted(() => vi.fn());
 vi.mock('../src/core/resources/native-profile.js', () => ({ resolveNativeSeatLaunch: resolver }));
 let root: string; let state: string;
+// Slice H racy-timestamp rule: checks run one tick after a write unless a test
+// says otherwise, so fixture files are never racy by accident.
+const realNow = Date.now.bind(Date);
+const TICK_LATER_MS = 3_000;
 type Account = ResourceConnectionConfig['accounts'][number];
 const account = (provider: Account['provider'] = 'codex'): Account => ({ id: `${provider}-a`, label: 'Demo', provider, command: ['/private/inert/node', '/private/inert/launcher.mjs'] });
 beforeEach(() => {
+  vi.spyOn(Date, 'now').mockImplementation(() => realNow() + TICK_LATER_MS);
   root = realpathSync(mkdtempSync(join(tmpdir(), 'ashlr-account-epoch-'))); state = join(root, 'native-state'); mkdirSync(state, { mode: 0o700 });
   resolver.mockReset().mockImplementation(({ provider, seatId }) => ({ ok: true,
     launch: { provider, seatId, nativeStatePath: state, command: account(provider).command, executable: '/private/inert/native' } }));
@@ -56,7 +61,8 @@ describe('same-profile last-checked local identity epoch', () => {
     expect(first?.profileDigest).toBe(resourceAccountProfileDigest(a)); expect(first?.epochDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(first).not.toHaveProperty('accountDigest'); expect(readResourceAccountLocalEpoch(root, a)).toEqual(first);
     writeFileSync(file, 'changed credential file epoch', { mode: 0o600 });
-    expect(readResourceAccountLocalEpoch(root, a)?.epochDigest).not.toBe(first?.epochDigest);
+    // Same size, possibly the same mtime tick: a check within one tick of the rewrite never reports fresh.
+    expect(readResourceAccountLocalEpoch(root, a, realNow())).toBeNull();
   });
   it('matches only Claude exact profile OAuth metadata with native auth-status account-hint formula', () => {
     const file = join(state, '.claude.json');
@@ -101,6 +107,6 @@ describe('same-profile last-checked local identity epoch', () => {
     expect(recheckResourceAccountIdentitySnapshot(root, a, snapshot, now + 1)).toEqual(snapshot.witness);
     expect(recheckResourceAccountIdentitySnapshot(root, a, { ...snapshot, localEpoch: null }, now + 1)).toBeNull();
     expect(recheckResourceAccountIdentitySnapshot(root, a, snapshot, now + 60_000)).toBeNull();
-    writeFileSync(file, 'changed', { mode: 0o600 }); expect(recheckResourceAccountIdentitySnapshot(root, a, snapshot, now + 1)).toBeNull();
+    writeFileSync(file, 'changed', { mode: 0o600 }); expect(recheckResourceAccountIdentitySnapshot(root, a, snapshot, realNow())).toBeNull();
   });
 });

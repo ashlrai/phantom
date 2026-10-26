@@ -26,7 +26,6 @@ type Account = ResourceConnectionConfig['accounts'][number];
 const claude: Account = { id: 'claude-a', label: 'Demo', provider: 'claude', command: ['/private/inert/node', '/private/inert/launcher.mjs'] };
 let root: string; let state: string;
 const freeze = (p: string) => frozen.set(p, realFs.lstatSync(p, { bigint: true }));
-const json = (org: string, s: number) => JSON.stringify({ oauthAccount: { emailAddress: 'demo@example.invalid', organizationUuid: org }, settings: s });
 
 beforeEach(() => {
   frozen.clear();
@@ -36,31 +35,46 @@ beforeEach(() => {
 });
 afterEach(() => { frozen.clear(); rmSync(root, { recursive: true, force: true }); });
 
-describe('account identity epoch (Claude) under a frozen stat', () => {
-  it('same-size swap within one tick changes the epoch; restore matches again', () => {
-    const file = join(state, '.claude.json');
-    writeFileSync(file, json('org-1', 1), { mode: 0o600 });
+describe('account identity epoch: racy-timestamp rule (no credential bytes read)', () => {
+  const codex: Account = { ...claude, id: 'codex-a', provider: 'codex' };
+  const mtimeMs = (p: string) => Number(realFs.lstatSync(p, { bigint: true }).mtimeNs / 1_000_000n);
+  const readSpy = () => vi.spyOn(realFs, 'readFileSync');
+
+  it('a same-tick, same-size rewrite is never reported fresh (frozen stat stands in for a coarse FS)', () => {
+    const file = join(state, 'auth.json');
+    writeFileSync(file, 'credential-AAAA', { mode: 0o600 });
     freeze(file);
-    const before = readResourceAccountLocalEpoch(root, claude)!;
-    expect(before).not.toBeNull();
-    writeFileSync(file, json('org-1', 2), { mode: 0o600 }); // same size, same account, stat frozen
-    const swapped = readResourceAccountLocalEpoch(root, claude)!;
-    expect(swapped.accountDigest).toBe(before.accountDigest);
-    expect(swapped.epochDigest).not.toBe(before.epochDigest);
-    writeFileSync(file, json('org-1', 1), { mode: 0o600 });
-    expect(readResourceAccountLocalEpoch(root, claude)!.epochDigest).toBe(before.epochDigest);
+    const t0 = mtimeMs(file);
+    expect(readResourceAccountLocalEpoch(root, codex, t0 + 500)).toBeNull();
+    writeFileSync(file, 'credential-BBBB', { mode: 0o600 }); // same size; stat tuple frozen
+    expect(readResourceAccountLocalEpoch(root, codex, t0 + 900)).toBeNull();
+    unlinkSync(file); writeFileSync(file, 'credential-CCCC', { mode: 0o600 }); // delete and recreate, same tick
+    expect(readResourceAccountLocalEpoch(root, codex, t0 + 1_500)).toBeNull();
+    // Once the tick has passed it is certified, through the normal path.
+    expect(readResourceAccountLocalEpoch(root, codex, t0 + 2_500)).not.toBeNull();
   });
 
-  it('delete-and-recreate with different same-size bytes under the old stat is caught', () => {
-    const file = join(state, '.claude.json');
-    writeFileSync(file, json('org-1', 1), { mode: 0o600 });
-    freeze(file);
-    const before = readResourceAccountLocalEpoch(root, claude)!;
-    unlinkSync(file);
-    writeFileSync(file, json('org-2', 1), { mode: 0o600 });
-    const after = readResourceAccountLocalEpoch(root, claude)!;
-    expect(after.epochDigest).not.toBe(before.epochDigest);
-    expect(after.accountDigest).not.toBe(before.accountDigest);
+  it('a stable file older than one tick is not re-validated needlessly', () => {
+    const file = join(state, 'auth.json');
+    writeFileSync(file, 'credential-AAAA', { mode: 0o600 });
+    const t0 = mtimeMs(file);
+    const a = readResourceAccountLocalEpoch(root, codex, t0 + 3_000);
+    expect(a).not.toBeNull();
+    expect(readResourceAccountLocalEpoch(root, codex, t0 + 60_000)).toEqual(a);
+    expect(readResourceAccountLocalEpoch(root, codex, t0 + 86_400_000)).toEqual(a);
+  });
+
+  it('never reads Codex or Grok credential bytes', () => {
+    const file = join(state, 'auth.json');
+    writeFileSync(file, 'SECRET_SENTINEL', { mode: 0o600 });
+    const t0 = mtimeMs(file);
+    const spy = readSpy();
+    for (const provider of ['codex', 'grok'] as const) {
+      const r = readResourceAccountLocalEpoch(root, { ...codex, id: `${provider}-a`, provider }, t0 + 3_000);
+      expect(r).not.toBeNull();
+      expect(JSON.stringify(r)).not.toContain('SECRET_SENTINEL');
+    }
+    expect(spy.mock.calls.some(([p]) => String(p) === file)).toBe(false);
   });
 });
 
