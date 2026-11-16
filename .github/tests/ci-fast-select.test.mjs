@@ -8,7 +8,7 @@ import process from 'node:process';
 import {
   classifyPaths, plan, changedPaths, selectFallback, TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS,
 } from '../scripts/ci-fast-select.mjs';
-import { failedTestFiles } from '../scripts/ci-fast-run.mjs';
+import { failedTestFiles, shardWorkers } from '../scripts/ci-fast-run.mjs';
 import { prNumber, related, attribute } from '../scripts/ci-fast-attribute.mjs';
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -128,6 +128,13 @@ test('failed test files parse from vitest and node output', () => {
   const log = ' FAIL  |unit| test/a.test.ts > suite > case\nAssertionError\n × test/b.test.ts 12ms\n✗ .github/tests/c.test.mjs\n FAIL  |real-io| test/a.test.ts > other\n';
   assert.deepEqual(failedTestFiles(log), ['.github/tests/c.test.mjs', 'test/a.test.ts', 'test/b.test.ts']);
   assert.deepEqual(failedTestFiles('all passed'), []);
+});
+
+test('fallback shards split the runner CPUs instead of each taking all of them', () => {
+  assert.equal(shardWorkers(4, 3), 1);
+  assert.equal(shardWorkers(16, 3), 5);
+  assert.equal(shardWorkers(2, 3), 1);
+  assert.equal(shardWorkers(8, 0), 8);
 });
 
 test('merge group attribution maps a failing test to the PR whose commit touched its source', (t) => {

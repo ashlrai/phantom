@@ -6,6 +6,7 @@
 // attribution. No reruns: a failure fails the job.
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -17,6 +18,15 @@ export function failedTestFiles(log) {
     if (m) found.add(m[1]);
   }
   return [...found].sort();
+}
+
+// The fallback shards run as parallel processes on one runner. Each test-ci
+// process otherwise sizes its own fork pool to every CPU, so three shards
+// oversubscribe the runner (12 forks on 4 vCPUs) and hermetic tests time out
+// under load (m224 buildSnapshot and m522 import measured 5000 ms timeouts on
+// PR #6347 while passing in under 4 s alone). Split the CPUs across shards.
+export function shardWorkers(cpus, shards) {
+  return Math.max(1, Math.floor(cpus / Math.max(1, shards)));
 }
 
 function run(command, args) {
@@ -35,7 +45,9 @@ export async function main(planPath, outPath) {
   const plan = JSON.parse(readFileSync(planPath, 'utf8'));
   const jobs = [];
   if (plan.mode === 'fallback') {
-    for (const shard of plan.shards) if (shard.length) jobs.push(run(process.execPath, ['scripts/test-ci.mjs', ...shard]));
+    const live = plan.shards.filter((shard) => shard.length);
+    const workers = shardWorkers(availableParallelism(), live.length);
+    for (const shard of live) jobs.push(run(process.execPath, ['scripts/test-ci.mjs', `--maxWorkers=${workers}`, ...shard]));
   } else if (plan.tests.length) {
     jobs.push(run(process.execPath, ['scripts/test-ci.mjs', ...plan.tests]));
   }

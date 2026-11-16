@@ -79,7 +79,17 @@ describe('original #4280 isStatusRequest examples through isOwnerStatusRequest',
 describe('ownerStatusReply wrapper contract behind the Slack statusReply seam', () => {
   it('exposes the same ask predicate and the fixed fallback the adapter posts on failure', async () => {
     const reply = ownerStatusReply({ brief: async () => { throw new Error('synthetic status read failure'); } });
-    expect(reply.ask).toBe(isOwnerStatusRequest);
+    // The wrapper ask is a superset of isOwnerStatusRequest since the Slack
+    // short asks (orders #5686, peers #5969, recheck/review/owners/bridge)
+    // were added, so pin behavior instead of function identity: every status
+    // ask still routes, and trailing-word non-asks still reject.
+    for (const text of ['status', 'Status?', 'status??', '/status', 'glance', "what's up", "how's the fleet"]) {
+      expect(isOwnerStatusRequest(text), text).toBe(true);
+      expect(reply.ask(text), text).toBe(true);
+    }
+    for (const text of ['status please', 'phantom status now', 'the status', 'status update', 'status of PR 4245?']) {
+      expect(reply.ask(text), text).toBe(false);
+    }
     expect(reply.fallback).toBe(OWNER_STATUS_FALLBACK);
     // Original composeStatusReply never threw — a failed read printed
     // 'unknown'. The evolved contract returns one fixed fallback line instead
@@ -87,7 +97,11 @@ describe('ownerStatusReply wrapper contract behind the Slack statusReply seam', 
     // slack-leader-status-reply.test.ts). Here the compose seam itself is
     // proven non-throwing through the same injected-brief seam the other
     // suites use.
-    await expect(reply.compose('/fake-runs-312s', NOW)).resolves.toBe(OWNER_STATUS_FALLBACK);
+    // Slack answers now append fresh snapshot evidence lines after the
+    // fallback line (composeSlackStatusReply), so the fallback leads the reply.
+    const composed = await reply.compose('/fake-runs-312s', NOW);
+    expect(composed.split('\n')[0]).toBe(OWNER_STATUS_FALLBACK);
+    expect(composed).toContain('\nFleet state: ');
   });
 
   it('bounds the composed answer at 1500 chars with the ET-clock heading', async () => {
