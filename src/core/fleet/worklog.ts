@@ -6,10 +6,9 @@ import { readFleetBusFeed, type BusFeedEvent } from './bus-feed.js';
 import { dispatchEventsCandidates } from './dispatch-events-path.js';
 import { readEmptyJobs } from './empty-jobs.js';
 import { readPlanLogReplies, replyTime } from './mason-outbox.js';
+import { WORKLOG_KINDS, type WorklogKind } from './worklog-kinds.js';
 
-/** Feed kinds in display order. A PR opening and a plain finish are both `finished`; a failed exit is an `incident`. */
-export const WORKLOG_KINDS = ['merged', 'launched', 'finished', 'empty', 'leader', 'incident'] as const;
-export type WorklogKind = typeof WORKLOG_KINDS[number];
+export { WORKLOG_KINDS, type WorklogKind };
 /** One line of the feed. `count` is how many consecutive same-kind events of one job it stands for. */
 export interface WorklogRow {
   at: string; kind: WorklogKind; job: string | null; lane: string | null; repo: string | null;

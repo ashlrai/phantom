@@ -8,8 +8,9 @@
  */
 import { readLedgerLines, type YieldLineReader } from './ledger-lines.js';
 import { yieldTally, type YieldRun } from './slot-yield.js';
+import { LANE_YIELD_SCHEMA } from './fleet-view-schemas.js';
+export { LANE_YIELD_SCHEMA };
 
-export const LANE_YIELD_SCHEMA = 'fleet.lane-yield.v1';
 /** A lane with no merge and at least this many launches is "not paying off". */
 export const NOT_PAYING_OFF_LAUNCHES = 3;
 

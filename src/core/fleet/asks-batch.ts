@@ -11,6 +11,8 @@
 import type { OwnerChannel } from '../comms/leader-mailbox.js';
 import { fixedOwnerConfigDir, loadOwnerThreadSettings, ownerAllowed, type OwnerThreadSettings } from '../comms/owner-channel.js';
 import { answerAsk, ASK_REPLIES, askTypeOf, isMasonOnly, listAsks, type Ask, type AskType, type AskAnswerResult, type AskKind, type AsksList, type AsksOptions } from './asks.js';
+import { SHORT_VALUE_MAX } from './fleet-view-schemas.js';
+export { SHORT_VALUE_MAX };
 
 export type AskResponseKind = 'yes-no' | 'pick-one' | 'short-value';
 /** The four limits only Mason may cross. null = the ask does not say. */
@@ -71,7 +73,6 @@ export interface AskBatch {
   fleetHandled?: FleetHandled[];
 }
 
-export const SHORT_VALUE_MAX = 80;
 const LIMIT_LINE: Record<HardLimit, string> = {
   secrets: 'The fleet gets the access it asked for.',
   money: 'The fleet may spend it.',

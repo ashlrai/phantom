@@ -10,8 +10,9 @@ import { defaultRunsDir } from './landed-closes-read.js';
 import { readPoolRunway, runwayStatusPath } from '../usage/runway-read.js';
 import { runwayHours, type RunwaySnapshot } from '../usage/runway.js';
 import { readWhyIdle } from './why-idle-read.js';
+import { FLEET_BRIEF_SCHEMA } from './fleet-view-schemas.js';
+export { FLEET_BRIEF_SCHEMA };
 
-export const FLEET_BRIEF_SCHEMA = 'fleet.brief.v1' as const;
 
 export interface FleetBrief {
   whyIdle?: string[];

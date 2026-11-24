@@ -14,8 +14,9 @@ import type { SpendSnapshot } from '../usage/spend.js';
 import type { StarvedRead } from './lane-starved.js';
 import { summarizeSkips, type SkippedJobsV1 } from './skipped-jobs.js';
 import type { ThroughputMark } from './throughput.js';
+import { PULSE_ALERTS_SCHEMA } from './fleet-view-schemas.js';
+export { PULSE_ALERTS_SCHEMA };
 
-export const PULSE_ALERTS_SCHEMA = 'fleet.pulse.alerts.v1' as const;
 export const PULSE_ALERT_KINDS = ['stalled', 'starved', 'wasting', 'pool_waste', 'release_stale', 'build-stale', 'skipped'] as const;
 export type PulseAlertKind = (typeof PULSE_ALERT_KINDS)[number];
 export interface PulseAlertV1 {

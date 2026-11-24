@@ -4,9 +4,8 @@ import { foldJobsLedger, parseGhPullRequests, type EvalReportJobsRead } from '..
 import { readLedgerTail } from '../router/outcomes.js';
 import { runsRoot } from './loop-collect.js';
 
-/** How much a merged PR moves the fleet or the product. `unknown` is shown as unknown, never guessed. */
-export const MERGE_CLASSES = ['fleet', 'product', 'docs', 'filler', 'unknown'] as const;
-export type MergeClass = typeof MERGE_CLASSES[number];
+import { MERGE_CLASSES, type MergeClass } from './merge-classes.js';
+export { MERGE_CLASSES, type MergeClass };
 export interface MergeFacts { title?: string | null; jobId?: string | null; paths?: readonly string[] }
 
 const HOUR = 3_600_000;

@@ -6,8 +6,9 @@
 import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { durationText, readThroughput, type ThroughputReport } from './throughput.js';
+import { PULSE_LANES_SCHEMA } from './fleet-view-schemas.js';
+export { PULSE_LANES_SCHEMA };
 
-export const PULSE_LANES_SCHEMA = 'fleet.pulse.lanes.v1' as const;
 export const PULSE_WINDOW_H = 24;
 /** measured: the ledger has this lane's jobs. idle: the ledger is readable and nothing happened anywhere, so zeros are facts.
  * no_data: the ledger is unreadable, or shows other lanes at work and nothing for this one yet. */
