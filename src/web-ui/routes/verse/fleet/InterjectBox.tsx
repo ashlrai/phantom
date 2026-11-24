@@ -25,6 +25,7 @@ import { askCosTask, isCosRouteAbsent } from './cos-task-client.js';
 import { CosTaskCard, lastCosTask } from './CosTaskCard.js';
 import { buildCorrectionText, correctionBodyLimit, correctionClock, CORRECTION_WINDOW_MS, INTERJECT_MAX_CHARS, isCorrectableId, lastCorrectable, saveLastSent, type LastSent } from './interject-correction.js';
 import styles from './InterjectBox.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 const UNAVAILABLE = 'The inbox API is not in this build yet.';
 const ACK_POLL_MS = 15_000;
@@ -314,7 +315,7 @@ export function InterjectBox() {
       {lastSent && !correcting && !asTask ? <div><Button type="button" variant="subtle" size="sm" disabled={sending} onClick={startCorrection}>Correct last message</Button></div> : null}
       <label><input type="checkbox" checked={asTask} disabled={sending || correcting !== null} onChange={event => setAsTask(event.target.checked)} /> Run as task</label>
       <div className={styles.row}>
-        <span>⌘↵ or Ctrl↵ send · ↑ history · Esc clear</span>
+        <span>{keyHint('⌘↵')} send · ↑ history · Esc clear</span>
         <span aria-live="polite">{outgoing.length > 5_000 ? `${outgoing.length.toLocaleString('en-US')} / 6,000` : ''}</span>
         <Button type="submit" variant="primary" size="sm" disabled={!canSend}>{sending ? 'Sending…' : 'Send'}</Button>
       </div>

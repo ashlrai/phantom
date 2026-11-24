@@ -23,18 +23,7 @@
  * handler lives with the unit that owns the behaviour and dispatches on the
  * command `id`.
  */
-import {
-  COMMAND_KEYS,
-  matchKey,
-  detectKeyPlatform,
-  registerCommandCatalog,
-  type CommandScope,
-  type KeyChord,
-  type KeyedCommandId,
-  type KeyEventLike,
-  type KeyPlatform,
-  type NativeBinding,
-} from './command-keys.js';
+import { COMMAND_KEYS, matchKey, detectKeyPlatform, registerCommandCatalog, type CommandScope, type KeyChord, type KeyedCommandId, type KeyEventLike, type KeyPlatform, type NativeBinding, keyHint } from './command-keys.js';
 
 export * from './command-keys.js';
 
@@ -244,7 +233,7 @@ export const WORKBENCH_COMMANDS = [
     keys: [],
     group: 'actions',
     section: 'Chat',
-    note: '⌘N on the Agents board',
+    get note() { return `${keyHint('⌘N')} on the Agents board`; },
     keywords: ['agent', 'worktree', 'workspace', 'branch', 'parallel', 'background', 'conductor'],
   },
   {

@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { anchorWhere, COMMENT_MAX_CHARS, type ReviewComment } from './review-comments.js';
 import review from '../git/DiffPane.module.css';
 import styles from './ChangesPanel.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 export interface CommentEditorProps {
   /** The visible label of the text box ("Comment on line 42"). */
@@ -78,7 +79,7 @@ export function CommentEditor({ label, initial = '', submitLabel, picker, onSave
         }}
       />
       <div className={review.editorActions}>
-        <span className={review.editorHint}>⌘Enter saves · Esc cancels · drafts are kept until you send them</span>
+        <span className={review.editorHint}>{keyHint('⌘Enter')} saves · Esc cancels · drafts are kept until you send them</span>
         <button type="button" className={review.linkButton} onClick={cancel}>Cancel</button>
         <button type="button" className={review.saveButton} onClick={save} disabled={!body.trim()}>{submitLabel}</button>
       </div>

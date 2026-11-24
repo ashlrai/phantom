@@ -91,6 +91,7 @@ import {
   type TranscriptSegment,
 } from './verse-transcript.js';
 import styles from './Transcript.module.css';
+import { keyHint } from './shell/command-keys.js';
 
 /** The dock's open/active pair as a primitive-stable snapshot (a new object per call would re-render forever). */
 let dockFocusCache: { open: boolean; active: string | null } = { open: false, active: null };
@@ -599,11 +600,11 @@ export function Transcript({ transcript, loaded, loadError, onRetry, emptyHint, 
   const sheetToggles = hasTrace ? (
     <span className={styles.traceToggles}>
       <button type="button" className={styles.traceToggle} aria-pressed={pressed('reasoning')} onClick={() => openSheet('reasoning')}
-        title="Every turn's reasoning in one place (⇧⌘Y)">
+        title={`Every turn's reasoning in one place (${keyHint('⇧⌘Y')})`}>
         Reasoning{traceCounts.thoughts > 0 ? <span className={styles.traceCount}>{traceCounts.thoughts}</span> : null}
       </button>
       <button type="button" className={styles.traceToggle} aria-pressed={pressed('sources')} onClick={() => openSheet('sources')}
-        title="Every file, page and search this chat drew on (⇧⌘S)">
+        title={`Every file, page and search this chat drew on (${keyHint('⇧⌘S')})`}>
         Sources{traceCounts.sources > 0 ? <span className={styles.traceCount}>{traceCounts.sources}</span> : null}
       </button>
     </span>

@@ -60,6 +60,7 @@ import { readFailureReason } from '../../../data/client.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
 import { postReleaseHold } from '../fleet-lanes/lane-hold-release.js';
 import { isLaneTargets } from '../ops/lane-targets-model.js';
+import { keyHint } from './command-keys.js';
 
 // Dictation (voice/): lazy, so the palette opens as fast as before.
 const VoiceInput = lazy(() => import('../voice/VoiceInput.js'));
@@ -508,7 +509,7 @@ export function CommandPalette({ onClose = closeVerseOverlay }: CommandPalettePr
         </div>
         )}
         <div className={styles.foot} aria-hidden="true">
-          {shown ? <span><kbd className={styles.key}>⌘C</kbd> copy</span> : <span><kbd className={styles.key}>↑↓</kbd> move</span>}
+          {shown ? <span><kbd className={styles.key}>{keyHint('⌘C')}</kbd> copy</span> : <span><kbd className={styles.key}>↑↓</kbd> move</span>}
           <span><kbd className={styles.key}><ReturnKeyIcon /></kbd> {shown && cliStep(shown.command) !== 'run' ? 'open in Terminal' : 'run'}</span>
           {activeItem?.argument ? <span><kbd className={styles.key}>⇥</kbd> {activeItem.argument.prompt.toLowerCase()}</span> : null}
           <span><kbd className={styles.key}>esc</kbd> {argFor || shown ? 'back' : 'close'}</span>

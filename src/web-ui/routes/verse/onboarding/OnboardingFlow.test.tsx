@@ -23,6 +23,7 @@ import {
 } from './onboarding-store.js';
 import { authorityStatus, grantDraft, setupReport } from '../command/fixtures.test-support.js';
 import { setShellNotifier } from '../shell/run-command.js';
+import { keyHint } from '../shell/command-keys.js';
 
 /** Step 2 reads C6's shared capacity strip: the seat roster (bootstrap) and A2's health. */
 const SEATS = [CLAUDE_TIGHT_SEAT, GROK_SEAT];
@@ -182,7 +183,8 @@ describe('OnboardingFlow — presence and dismissal', () => {
   it('tours the rail — Command ⌘1 through Chat ⌘5, then Agents ⌘6 — and points at ⌘K, ⌘J and the gear', () => {
     render(<OnboardingFlow />);
     const names = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
-    expect(names.map((n) => n.slice(0, n.indexOf('⌘') + 2))).toEqual(['Command ⌘1', 'Fleet ⌘2', 'Growth ⌘3', 'Mind ⌘4', 'Chat ⌘5', 'Agents ⌘6']);
+    const rail = [['Command', 1], ['Fleet', 2], ['Growth', 3], ['Mind', 4], ['Chat', 5], ['Agents', 6]] as const;
+    expect(names.map((n, i) => n.slice(0, `${rail[i]?.[0]} ${keyHint(`⌘${rail[i]?.[1]}`)}`.length))).toEqual(rail.map(([label, n]) => `${label} ${keyHint(`⌘${n}`)}`));
     expect(screen.getByText(/runs anything by name/)).toBeInTheDocument();
     expect(screen.queryByText(/Approvals|Autonomy/)).not.toBeInTheDocument();
   });

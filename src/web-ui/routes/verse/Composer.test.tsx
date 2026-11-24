@@ -7,6 +7,7 @@ import { clearComposerMemory, costHint, loadDraft, saveDraft } from './chat/comp
 import type { VerseSeat } from '../../data/api-types.js';
 import { contrastRatio } from '../../design/contrast.js';
 import { darkScope, lightScope, moduleColor, moduleDeclaration, resolveToken } from '../../design/token-probe.test-support.js';
+import { keyHint } from './shell/command-keys.js';
 
 const SEATS = [CLAUDE_SEAT, CODEX_SEAT, LOCAL_SEAT];
 const CSS = 'routes/verse/Composer.module.css';
@@ -180,7 +181,7 @@ describe('Composer — depth for a long day', () => {
     screen.getByRole('button', { name: /Stop the running turn/ }).focus();
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent('Stop the running turn — or Esc from an empty box');
-    expect(tip).toHaveTextContent('⌘.');
+    expect(tip).toHaveTextContent(keyHint('⌘.'));
 
     // Never armed on an idle chat.
     view.rerender(<Composer {...props({ sessionId: 'vs_1', running: false, onStop: p.onStop })} />);

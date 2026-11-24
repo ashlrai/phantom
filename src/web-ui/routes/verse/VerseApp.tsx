@@ -56,7 +56,7 @@ import { apiPost } from '../../data/client.js';
 import { useQuery, useRefetch, useTheme } from '../../data/hooks.js';
 import { VERSE_ACTIVITY_SEEN_PATH, type VerseActivityCompletion } from '../../../core/verse/workbench-types.js';
 import { useResourcesUi } from './resources/resources-store.js';
-import { commandChord, detectKeyPlatform, formatChord, matchKey } from './shell/command-keys.js';
+import { commandChord, detectKeyPlatform, formatChord, matchKey, keyHint } from './shell/command-keys.js';
 import { useGuardState } from './shell/guard-store.js';
 import { gearUpdateSpoken } from './shell/gear-update-dot.js';
 import type { RailBadge } from './shell/RailStatus.js';
@@ -480,7 +480,7 @@ export function PhantomApp() {
   useEffect(() => {
     if (!ui.announceChatMoved) return;
     const chat = commandChord('surface.chat');
-    toast.show(`Chat moved to ${chat ? formatChord(chat, platform) : '⌘5'}.`);
+    toast.show(`Chat moved to ${chat ? formatChord(chat, platform) : keyHint('⌘5')}.`);
     acknowledgeChatMoved();
   }, [ui.announceChatMoved, toast, platform]);
 

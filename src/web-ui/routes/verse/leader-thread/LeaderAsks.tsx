@@ -22,6 +22,7 @@ import type { LeaderThreadMessage } from '../leader/thread-types.js';
 import leaderStyles from '../leader/leader.module.css';
 import { askedAgo, choiceForKey, currentAsk, openLeaderAsks, stepAsk, type LeaderAsk } from './leader-asks-model.js';
 import styles from './leader-asks.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 const TypedQuestionForm = lazy(() => import('../leader/LeaderQuestionForm.js'));
 
@@ -139,7 +140,7 @@ export function LeaderAsks({ visible, readOnly }: { visible: boolean; readOnly: 
             onResult={answered} onReconciled={refetchThread}
             renderWrittenAnswer={props => <LeaderComposer {...props} />} />
         </Suspense>
-        <p className={styles.hint}><kbd>1</kbd>–<kbd>9</kbd> choose · <kbd>⌘</kbd><kbd>↵</kbd> submit</p>
+        <p className={styles.hint}><kbd>1</kbd>–<kbd>9</kbd> choose · <kbd>{keyHint('⌘↵')}</kbd> submit</p>
       </> : sending === ask.key
         ? <p className={styles.hint} role="status">Sending your answer…</p>
         : <LeaderComposer variant="answer" label="Answer the Leader" placeholder="Answer the Leader…" maxLines={6}

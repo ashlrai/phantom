@@ -8,13 +8,14 @@
  * a real component — see routes.tsx and DESIGN.md "Adding a view".
  */
 import styles from './PlaceholderView.module.css';
+import { keyHint } from './verse/shell/command-keys.js';
 
 export function PlaceholderView({ title, description }: { title: string; description: string }) {
   return (
     <div className={styles.wrap}>
       <h1 className={styles.title}>{title}</h1>
       <p className={styles.description}>{description}</p>
-      <p className={styles.note}>Not built yet — this route, its nav entry, and its ⌘K command all already work.</p>
+      <p className={styles.note}>Not built yet — this route, its nav entry, and its {keyHint('⌘K')} command all already work.</p>
     </div>
   );
 }

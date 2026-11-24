@@ -8,6 +8,7 @@ import { LeaderChatList, leaderChatFrom } from '../leader-thread/LeaderChat.js';
 import { retryable } from './inbox-post-result.js';
 import { postAckLine } from './inbox-post-ack-model.js';
 import styles from './fleet-inbox.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 export function InboxPostBox({ onPosted, snapshot }: { onPosted: (text: string) => void; snapshot?: unknown }) {
   const id = useId();
@@ -59,7 +60,7 @@ export function InboxPostBox({ onPosted, snapshot }: { onPosted: (text: string) 
       onChange={event => { setRetryText(null); updateDraft(event.target.value); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === 'Escape' || (event.key === 'Enter' && event.metaKey)) {
+        if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
           event.preventDefault();
           event.stopPropagation();
           if (event.key === 'Escape') { setRetryText(null); updateDraft(''); }
@@ -67,7 +68,7 @@ export function InboxPostBox({ onPosted, snapshot }: { onPosted: (text: string) 
         }
       }} />
     <div className={styles.composerActions}>
-      <span>⌘↵ send · Esc clear</span>
+      <span>{keyHint('⌘↵')} send · Esc clear</span>
       <span aria-live="polite">{draft.length > 5_000 ? `${draft.length.toLocaleString('en-US')} / 6,000` : ''}</span>
       <Button type="submit" variant="primary" size="sm" disabled={!canSend}>{sending ? 'Sending…' : 'Send'}</Button>
     </div>

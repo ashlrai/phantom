@@ -32,6 +32,7 @@ import type { TranscriptItem, VerseLiveState } from '../verse-store.js';
 import { inputPath, useDisplayPath } from './path-display.js';
 import { pulse } from '../../../components/motion/pulse.js';
 import styles from './LiveStatus.module.css';
+import { keyHint } from '../shell/command-keys.js';
 
 /** The live line's dot breathing (easing: --ease-standard). */
 const LIVE_PULSE = pulse({ keyframes: [{ opacity: 1 }, { opacity: 0.3 }, { opacity: 1 }], duration: 1400, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
@@ -149,7 +150,7 @@ export const LiveStatus = memo(function LiveStatus({ live, derived, onStop, show
         </span>
         <span className="visually-hidden" role="status">{spoken}</span>
         {onStop ? (
-          <button type="button" className={styles.stop} onClick={onStop} aria-label="Stop this turn" title="Stop this turn (⌘.)">
+          <button type="button" className={styles.stop} onClick={onStop} aria-label="Stop this turn" title={`Stop this turn (${keyHint('⌘.')})`}>
             <span className={styles.stopIcon} aria-hidden="true" />Stop
           </button>
         ) : null}

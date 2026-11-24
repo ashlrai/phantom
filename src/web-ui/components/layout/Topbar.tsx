@@ -7,6 +7,7 @@ import { useMutationHold, useTheme } from '../../data/hooks.js';
 import { NotificationBell } from '../notifications/NotificationBell.js';
 import { NotificationCenter } from '../notifications/NotificationCenter.js';
 import styles from './Topbar.module.css';
+import { keyHint } from '../../routes/verse/shell/command-keys.js';
 
 export function Topbar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const { theme, cycle: cycleTheme } = useTheme();
@@ -16,7 +17,7 @@ export function Topbar({ onOpenPalette }: { onOpenPalette: () => void }) {
     <header className={styles.topbar}>
       <button type="button" className={styles.paletteTrigger} onClick={onOpenPalette}>
         <span>Search or run a command</span>
-        <kbd className={styles.kbd}>⌘K</kbd>
+        <kbd className={styles.kbd}>{keyHint('⌘K')}</kbd>
       </button>
       <div className={styles.actions}>
         <NotificationBell />
