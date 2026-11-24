@@ -23,7 +23,12 @@ import type {
 export interface FleetControlInputs {
   nowMs: number;
   grant: FleetControlGrantView;
-  custody: { installed: boolean | null; keyInitialized: boolean | null; hubCheckout: string | null };
+  /**
+   * `supported: false` — this OS has no custody helper (it is macOS-only: Touch
+   * ID, root, the Mac's hardware UUID), so unattended autonomy cannot be set up
+   * here at all. Absent means supported, as before.
+   */
+  custody: { installed: boolean | null; keyInitialized: boolean | null; hubCheckout: string | null; supported?: boolean };
   /** A custody key is compiled into this build's trust roots. */
   trustRootsCompiled: boolean;
   kill: boolean;
@@ -45,6 +50,8 @@ export const FLEET_ACTIONS = Object.freeze({
   residentRestart: { kind: 'resident-restart', label: 'Restart the daemon', command: 'ashlr authority resident stop && ashlr authority resident start', native: true } as FleetNextAction,
   installCustody: { kind: 'install-custody', label: 'Install the custody helper', command: 'sudo scripts/install-custody.sh', native: true } as FleetNextAction,
   setup: { kind: 'setup', label: 'Finish setup', command: 'ashlr authority setup', native: false } as FleetNextAction,
+  /** Not a button: there is nothing to install off macOS. Points at what works here instead. */
+  macOnly: { kind: 'wait', label: 'Use Propose or Work with me on this computer', command: null, native: false } as FleetNextAction,
 });
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -71,6 +78,9 @@ interface Verdict {
   blocker: FleetControlStateV1['blocker'];
 }
 
+/** Shared by the Fleet verdict and `authority setup` so both say it the same way. */
+export const UNATTENDED_NEEDS_MACOS = 'unattended autonomy needs macOS for now — the custody helper that signs grants (Touch ID, root) is Mac-only';
+
 function blocked(reason: string, action: FleetNextAction): Verdict {
   return { state: 'blocked', headline: `Blocked · ${reason}`, blocker: { reason, action } };
 }
@@ -86,6 +96,9 @@ export function fleetControlVerdict(inputs: FleetControlInputs): Verdict {
       headline: working && working > 0 ? `Stopped · ${plural(working, 'agent')} still winding down` : 'Stopped · nothing runs until you press Start',
       blocker: null,
     };
+  }
+  if (inputs.custody.supported === false) {
+    return blocked(UNATTENDED_NEEDS_MACOS, FLEET_ACTIONS.macOnly);
   }
   if (inputs.custody.installed === false) {
     return blocked('the custody helper that signs grants is not installed', FLEET_ACTIONS.installCustody);
@@ -189,7 +202,8 @@ export function buildFleetControlState(inputs: FleetControlInputs): FleetControl
     kill: inputs.kill,
     paused: inputs.paused,
     pausedAt: inputs.pausedAt,
-    custody: { ...inputs.custody },
+    // The wire shape is unchanged: `supported` only shapes the verdict above.
+    custody: { installed: inputs.custody.installed, keyInitialized: inputs.custody.keyInitialized, hubCheckout: inputs.custody.hubCheckout },
     controls: fleetControlAvailability(inputs, verdict),
   };
 }

@@ -59,6 +59,8 @@ import type { DaemonLivenessV1 } from '../daemon/liveness.js';
 
 export interface FleetControlDeps {
   now(): number;
+  /** Host OS; injectable for tests. Windows has no custody helper. */
+  platform?: NodeJS.Platform;
   authority(): Promise<AuthorityStatusV1>;
   pause(): { paused: boolean; pausedAt: string | null };
   liveness(): FleetControlInputs['liveness'];
@@ -451,7 +453,11 @@ export async function readFleetControlState(deps: FleetControlDeps): Promise<Fle
       maxSwitchWithoutGrant: authority.maxSwitchWithoutGrant,
       reason: g.reason,
     },
-    custody: { installed: authority.custody.installed, keyInitialized: authority.custody.keyInitialized, hubCheckout },
+    custody: {
+      installed: authority.custody.installed, keyInitialized: authority.custody.keyInitialized, hubCheckout,
+      // Windows has no custody helper at all; other platforms keep their existing behaviour.
+      supported: (deps.platform ?? process.platform) !== 'win32',
+    },
     trustRootsCompiled: deps.trustRootsCompiled(),
     kill: authority.kill,
     paused: pause.paused,
