@@ -61,6 +61,8 @@ for limits and approval requirements. Server registration does not prove readine
   you rename or drop one, fix the doc line it names. It also compares companion
   server lists with `.mcp.json` and documented npm scripts with `package.json`.
 - When running the CLI by hand, prefer `--help` with HOME set to a scratch
-  directory; many commands act on `~/.ashlr`. `--help` and `-h` print usage
+  directory; many commands act on `~/.ashlr`. On Windows also set
+  USERPROFILE to that directory: Node's `homedir()` ignores HOME there, and
+  `ASHLR_HOME` alone does not relocate config or the KILL switch. `--help` and `-h` print usage
   and exit 0 without acting. For parseable output use `--json` where a command
   offers it, and set `NO_COLOR=1` to drop ANSI codes from human output.

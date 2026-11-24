@@ -80,8 +80,11 @@ vi.mock('node:child_process', async (importOriginal) => {
     // spawnSync is used by github.ts (listIssues); keep it passable but
     // return not-a-repo so scanIssues degrades gracefully. The Darwin private
     // storage verifier uses one fixed native /bin/ls ACL probe, which must keep
-    // its real semantics for provenance-backed scanner observations.
-    spawnSync: (...args: Parameters<typeof actual.spawnSync>) => args[0] === '/bin/ls'
+    // its real semantics for provenance-backed scanner observations; so does
+    // the fixed Windows PowerShell DACL adapter, its counterpart on win32.
+    spawnSync: (...args: Parameters<typeof actual.spawnSync>) => args[0] === '/bin/ls' ||
+      (process.platform === 'win32' && typeof args[0] === 'string' &&
+        args[0].toLowerCase() === `${process.env.SystemRoot ?? ''}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`.toLowerCase())
       ? actual.spawnSync(...args)
       : ({ pid: 0, output: [], stdout: '', stderr: '', status: 1, signal: null }),
   };

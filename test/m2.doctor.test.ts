@@ -839,7 +839,20 @@ describe('runDoctor — compatible CLI installation guidance', () => {
     isolateCommandPath();
     const check = (await runDoctor(makeConfig(tmpHome))).checks.find(c => c.id === 'local-bin');
     expect(check?.status).toBe('warn');
-    expect(check?.fix).toContain('export PATH="$HOME/.local/bin:$PATH"');
+    if (process.platform === 'win32') {
+      expect(check?.fix).toContain("[Environment]::SetEnvironmentVariable('Path'");
+      expect(check?.fix).toContain(join(tmpHome, '.local', 'bin'));
+    } else {
+      expect(check?.fix).toContain('export PATH="$HOME/.local/bin:$PATH"');
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('Windows: finds ~/.local/bin on PATH regardless of case or a trailing backslash', async () => {
+    mkdirSync(join(tmpHome, 'bin'), { recursive: true });
+    isolateCommandPath();
+    process.env['PATH'] = `${join(tmpHome, '.local', 'bin').toUpperCase()}\\;${process.env['PATH'] ?? ''}`;
+    const check = (await runDoctor(makeConfig(tmpHome))).checks.find(c => c.id === 'local-bin');
+    expect(check?.status).toBe('pass');
   });
 
   it('points unregistered MCP checks at the phm mcp commands that register them, not init', async () => {

@@ -324,6 +324,7 @@ export function _setPrivateStorageTestControlForTest(
   if (control === undefined) {
     Reflect.deleteProperty(globalThis, PRIVATE_STORAGE_TEST_CONTROL_STATE);
     darwinVerdicts.clear();
+    windowsVerdicts.clear();
     return;
   }
   if (!isVitestContext()) {
@@ -342,6 +343,7 @@ export function _setPrivateStorageTestControlForTest(
     throw new TypeError('Private-storage verdict cache flag must be a boolean');
   }
   darwinVerdicts.clear();
+  windowsVerdicts.clear();
   Reflect.set(globalThis, PRIVATE_STORAGE_TEST_CONTROL_STATE, Object.freeze({
     sentinel: PRIVATE_STORAGE_TEST_CONTROL,
     runner: control.runner,
@@ -396,9 +398,62 @@ function darwinVerdictCacheEnabled(testControl: PrivateStorageTestControlState |
   return testControl === undefined || testControl.enableVerdictCache === true;
 }
 
-/** Drop every cached Darwin verdict (tests; after a deliberate permission change). */
+/** Drop every cached Darwin and Windows verdict (tests; after a deliberate permission change). */
 export function clearPrivateStorageVerdictCache(): void {
   darwinVerdicts.clear();
+  windowsVerdicts.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Windows verdict cache
+// ---------------------------------------------------------------------------
+//
+// PERF: the Windows adapter starts powershell.exe for every check, ~450 ms of
+// frozen event loop each, and 170+ call sites run it. A SAFE verdict is reused
+// under the same rules as the Darwin cache: while every path from the anchor
+// to the item keeps the same lstat (dev, ino, mode, ctime), for at most
+// WINDOWS_VERDICT_TTL_MS. On NTFS any DACL, owner or inheritance change
+// updates the change time (ctime) that lstat reports, and a rename-over or
+// replacement changes the file ID (ino). Refusals are never cached, and the
+// TTL bounds how long a change on a file system without those semantics
+// could be missed.
+
+const WINDOWS_VERDICT_TTL_MS = 30_000;
+const WINDOWS_VERDICT_MAX_ENTRIES = 512;
+
+const windowsVerdicts = new Map<string, DarwinVerdict>();
+
+/** lstat fingerprint of the Windows chain, or null when any link is unreadable. */
+function windowsChainFingerprint(paths: readonly string[]): string | null {
+  const parts: string[] = [];
+  for (const candidate of paths) {
+    try {
+      const st = lstatSync(candidate, { bigint: true });
+      parts.push(`${st.dev}:${st.ino}:${st.mode}:${st.ctimeNs}`);
+    } catch {
+      return null;
+    }
+  }
+  return parts.join('|');
+}
+
+/** The anchor and every path below it down to the item, for a relative path already checked to stay inside. */
+function windowsPathChain(anchorPath: string, relative: string): string[] {
+  const chain = [anchorPath];
+  let current = anchorPath;
+  for (const segment of relative.split(win32.sep).filter(Boolean)) {
+    current = win32.join(current, segment);
+    chain.push(current);
+  }
+  return chain;
+}
+
+function rememberWindowsVerdict(key: string, fingerprint: string): void {
+  if (!windowsVerdicts.has(key) && windowsVerdicts.size >= WINDOWS_VERDICT_MAX_ENTRIES) {
+    const oldest = windowsVerdicts.keys().next().value;
+    if (oldest !== undefined) windowsVerdicts.delete(oldest);
+  }
+  windowsVerdicts.set(key, { fingerprint, checkedAt: Date.now() });
 }
 
 const FAILURE_REASONS = new Set([
@@ -653,6 +708,19 @@ export function assurePrivateStoragePath(
     maxBuffer: MAX_OUTPUT_BYTES,
   };
   const testControl = activePrivateStorageTestControl();
+  const expectedReason = mode === 'inspect-owned' ? 'owned-safe-path' : 'exact-private-dacl';
+  // A caller-supplied runner is a one-off probe; never answer it from cache.
+  const cacheable = options.runner === undefined && darwinVerdictCacheEnabled(testControl);
+  const chain = windowsPathChain(anchorPath, relative);
+  const cacheKey = `${kind} ${mode} ${anchorPath} ${privatePath}`;
+  const before = cacheable ? windowsChainFingerprint(chain) : null;
+  if (before !== null) {
+    const cached = windowsVerdicts.get(cacheKey);
+    if (cached && cached.fingerprint === before && Date.now() - cached.checkedAt < WINDOWS_VERDICT_TTL_MS) {
+      return { ok: true, reason: expectedReason };
+    }
+  }
+  windowsVerdicts.delete(cacheKey);
   try {
     const runner = options.runner ?? testControl?.runner ?? defaultRunner;
     for (let attempt = 0; attempt < MAX_SINGLE_PATH_ADAPTER_ATTEMPTS; attempt += 1) {
@@ -691,10 +759,12 @@ export function assurePrivateStoragePath(
         }
         return { ok: false, reason: parsed['reason'] };
       }
-      const expectedReason = mode === 'inspect-owned' ? 'owned-safe-path' : 'exact-private-dacl';
       if (parsed['ok'] !== true || parsed['reason'] !== expectedReason) {
         return { ok: false, reason: 'invalid-output' };
       }
+      // Remember the verdict only if nothing in the chain moved while the
+      // adapter ran; otherwise its answer may describe a different chain.
+      if (before !== null && windowsChainFingerprint(chain) === before) rememberWindowsVerdict(cacheKey, before);
       return { ok: true, reason: expectedReason };
     }
     return { ok: false, reason: 'adapter-failed' };

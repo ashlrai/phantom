@@ -109,9 +109,55 @@ exit 0
 `;
 }
 
+/**
+ * The Windows hook: the same contract as {@link agentHookScript}, as an ES
+ * module run by this Node binary, because Windows has no `/bin/sh` and may
+ * have no curl. `argv[2]` is the state, `argv[3]` Codex's event JSON; Claude
+ * Code's event arrives on stdin. Always exits 0 and prints nothing.
+ */
+export function agentHookNodeScript(url: string, token: string): string {
+  return `// Phantom: this terminal tab's agent status hook. Temporary: removed when the tab closes.
+const state = process.argv[2];
+const done = () => process.exit(0);
+if (state !== 'running' && state !== 'idle' && state !== 'needs-you') done();
+const post = (body) => {
+  fetch(${JSON.stringify(`${url}?state=`)} + state, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-ashlr-agent-token': ${JSON.stringify(token)} },
+    body: body || '{}',
+    signal: AbortSignal.timeout(3000),
+  }).then(done, done);
+};
+try {
+  if (process.argv[3]) post(process.argv[3]);
+  else if (process.stdin.isTTY) post('');
+  else {
+    const chunks = [];
+    let size = 0;
+    process.stdin.on('data', (chunk) => { if (size < 16384) { chunks.push(chunk); size += chunk.length; } });
+    process.stdin.on('end', () => post(Buffer.concat(chunks).subarray(0, 16384).toString('utf8')));
+    process.stdin.on('error', () => post(''));
+  }
+} catch { done(); }
+setTimeout(done, 4000).unref();
+`;
+}
+
+/** Double-quote one argument for the shell Claude Code runs hooks with (Git Bash or cmd on Windows). */
+function dq(value: string): string {
+  return `"${value.replace(/"/g, '\\"')}"`;
+}
+
+/** The hook command for one state: `/bin/sh <script>` on POSIX, `<node> <script>.mjs` on Windows. */
+function hookCommand(scriptPath: string, state: string, platform: NodeJS.Platform): string {
+  return platform === 'win32'
+    ? `${dq(process.execPath)} ${dq(scriptPath)} ${state}`
+    : `/bin/sh ${sq(scriptPath)} ${state}`;
+}
+
 /** Claude Code's per-launch settings: our hooks only. */
-export function claudeHookSettings(scriptPath: string): Record<string, unknown> {
-  const hook = (state: string) => [{ hooks: [{ type: 'command', command: `/bin/sh ${sq(scriptPath)} ${state}`, timeout: 5 }] }];
+export function claudeHookSettings(scriptPath: string, platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const hook = (state: string) => [{ hooks: [{ type: 'command', command: hookCommand(scriptPath, state, platform), timeout: 5 }] }];
   return {
     hooks: {
       UserPromptSubmit: hook('running'),
@@ -136,6 +182,8 @@ export interface AgentHookInstallOptions {
   /** `http://127.0.0.1:<port>` — the server's own loopback listener. */
   baseUrl: string;
   root?: string;
+  /** Host platform; injectable for tests. Windows gets a Node hook instead of `/bin/sh`. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -154,15 +202,18 @@ export async function installAgentHooks(opts: AgentHookInstallOptions): Promise<
   await mkdir(dir, { mode: 0o700 });
   await assertPrivateDir(dir);
   const url = `${opts.baseUrl}/api/verse/terminal/${opts.tabId}/agent-state`;
-  const script = join(dir, 'hook.sh');
-  await writeAtomic(script, agentHookScript(url, opts.token), 0o700);
+  const platform = opts.platform ?? process.platform;
+  const windows = platform === 'win32';
+  const script = join(dir, windows ? 'hook.mjs' : 'hook.sh');
+  await writeAtomic(script, windows ? agentHookNodeScript(url, opts.token) : agentHookScript(url, opts.token), 0o700);
   if (opts.kind === 'claude-code') {
     const settings = join(dir, 'claude-settings.json');
-    await writeAtomic(settings, `${JSON.stringify(claudeHookSettings(script), null, 2)}\n`, 0o600);
+    await writeAtomic(settings, `${JSON.stringify(claudeHookSettings(script, platform), null, 2)}\n`, 0o600);
     return { args: ['--settings', settings], dir };
   }
-  // codex: TOML array, one process only.
-  return { args: ['-c', `notify=${JSON.stringify(['/bin/sh', script, 'idle'])}`], dir };
+  // codex: TOML array, one process only (argv, no shell).
+  const notify = windows ? [process.execPath, script, 'idle'] : ['/bin/sh', script, 'idle'];
+  return { args: ['-c', `notify=${JSON.stringify(notify)}`], dir };
 }
 
 export async function removeAgentHooks(dir: string): Promise<void> {
