@@ -80,6 +80,7 @@ mod power_activity;
 mod tray;
 mod voice;
 mod voice_hotkey;
+mod win_chrome;
 mod window_state;
 
 use launch_state::{LaunchFailure, LaunchPayload, LaunchPhase};
@@ -593,6 +594,9 @@ fn create_launch_window(handle: &AppHandle, saved: Option<ShellTheme>) -> Option
     let built = builder.build();
     match built {
         Ok(window) => {
+            if let Some(theme) = saved {
+                win_chrome::apply(&window, theme);
+            }
             let _ = window.show();
             let _ = window.set_focus();
             Some(window)
@@ -772,6 +776,7 @@ fn create_main_window(handle: &AppHandle, startup: Option<&SidecarStartup>) {
 
         match builder.build() {
             Ok(win) => {
+                win_chrome::apply(&win, theme);
                 if restored.maximized {
                     let _ = win.maximize();
                 }
@@ -1567,6 +1572,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             handle_tray_action(app, action);
             return;
         }
+        // File ▸ Exit (Windows/Linux menu) quits exactly like the tray's Quit.
+        if id == app_menu::ID_QUIT {
+            handle_tray_action(app, tray::TrayAction::Quit);
+            return;
+        }
         app_menu::handle_menu_event(app, id, MAIN_WINDOW_LABEL);
     });
 
@@ -1620,6 +1630,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(window) = handle.get_webview_window(MAIN_WINDOW_LABEL) {
                 let _ = window.set_background_color(Some(tauri_color(theme)));
+                win_chrome::apply(&window, theme);
             }
             flush_window_state(&state, true);
         });
