@@ -60,6 +60,13 @@ try {
   $cursor = if ($request.kind -eq 'file') { $item.Directory } else { $item.Parent }
   $stage = 'inspect-ancestors'
   $reachedAnchor = $false
+  # The anchor is the root of trust. An item that IS the anchor has no ancestor
+  # inside the trusted tree, so walking up from it would leave the anchor and
+  # judge C:\Users (owned by TrustedInstaller/SYSTEM groups) instead.
+  if ($item.FullName.TrimEnd('\') -eq $anchor.FullName.TrimEnd('\')) {
+    $reachedAnchor = $true
+    $cursor = $null
+  }
   while ($null -ne $cursor) {
     $stage = 'ancestor-parent'
     $ancestorParent = $cursor.Parent
