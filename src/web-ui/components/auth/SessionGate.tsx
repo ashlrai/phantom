@@ -16,6 +16,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { PRODUCT_NAME } from '../../app/product-brand.js';
 import { adoptInjectedTokens, establishReadSession, setMutationToken } from '../../data/auth-store.js';
+import { VerseMark } from '../../routes/verse/rail-icons.js';
 import styles from './SessionGate.module.css';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -83,8 +84,9 @@ export function SessionGate({ onAuthenticated, heading = `Connect to ${PRODUCT_N
   return (
     <div className={styles.wrap}>
       <div className={styles.card}>
+        {/* The product's own mark (the rail's ghost), not an emoji the OS colours. */}
         <div className={styles.badge} aria-hidden="true">
-          ⛺
+          <VerseMark size={36} />
         </div>
         <h1 className={styles.heading}>{heading}</h1>
         <p className={styles.body}>

@@ -677,7 +677,8 @@ export function PhantomApp() {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setTrayOpen(false); setReviewOpen(true); }
             if (event.key === 'Escape') { event.preventDefault(); setReviewOpen(false); }
           }}>Review</button>
-        {isDesktopShell() ? <Suspense fallback={null}><PowerStatus /></Suspense> : <span className={styles.workMode}>Host power unavailable</span>}
+        {/* A browser has no host power to show or control: no permanent "unavailable" label. */}
+        {isDesktopShell() ? <Suspense fallback={null}><PowerStatus /></Suspense> : null}
         </div>
         {tabRow ? <CompactNavStrip active={stripActive} needsYouCount={needsYouCount} unread={unread} onSelect={selectCompactNav} /> : null}
         {homePane ? <Suspense fallback={null}><HomeSurface paneId={homePane} visible={homeShowing} compact={tabRow} /></Suspense> : null}
