@@ -15,9 +15,12 @@ export async function cmdFleetLaneSlots(args: string[]): Promise<number> {
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
   await refreshFleetReplicaOnRead();
-  const snapshot = readFleetLiveReplica() ?? stampLocalFleetSnapshot((await buildFleetLiveSnapshot()).snapshot);
+  const replica = readFleetLiveReplica();
+  const local = replica ? null : await buildFleetLiveSnapshot();
+  const snapshot = replica ?? stampLocalFleetSnapshot(local!.snapshot);
+  const laneSlotsObserved = local ? local.laneSlotsObserved : undefined;
   const lanes = snapshot.lanes.map(lane => ({ ...lane,
-    slots: lane.capReason === STALE_STANDING_TICK_REASON ? null : lane.slots,
+    slots: laneSlotsObserved === false || lane.capReason === STALE_STANDING_TICK_REASON ? null : lane.slots,
   }));
   const result = sanitizePublicJson({ schema: 'fleet.lane-slots.v1', source: snapshot.source, lanes });
   const color = terminalColor();
