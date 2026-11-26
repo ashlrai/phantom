@@ -107,7 +107,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     '--team', '--as', '--json', '--pools', '--lanes', '--seats', '--share', '--repos', '--slack', '--email', '--phone', '--verified', '--role', '--branch', '--path', '--reason', '--ttl-min', '--dry-run', '--apply', '--help'],
   onboard: ['--yes', '--json', '--rollback', '--kill', '--locus-firm', '--ecosystem', '--grant', '--plan', '--select', '--help'],
   map: ['edges', 'replay', '--json', '--help'],
-  'disk-maint': ['schedule', '--apply', '--json', '--only', '--allow', '--compress-days', '--prune-days', '--worktree-failed-hours', '--help'],
+  'disk-maint': ['schedule', '--apply', '--inventory', '--json', '--only', '--allow', '--compress-days', '--prune-days', '--worktree-failed-hours', '--help'],
   autofix: ['--apply', '--dry-run', '--json', '--only', '--older-than', '--stuck-minutes', 'release-stuck-draft', 'launchd-crashloop', 'stuck-lane', 'outside-load', '--help'],
   desktop: ['install', 'list-apps', 'windows', 'focus', 'read', 'scroll', 'type', 'click', 'screenshot', 'doctor', 'self', 'snapshot', 'navigate', 'act', 'check', '--section', '--anchor', '--test-id', '--action', '--include-image', '--update-baseline', '--upgrade', '--rollback', '--require-app', '--to', '--apply', '--json', '--app', '--window', '--text', '--x', '--y', '--dx', '--dy', '--ref', '--help'],
   'desktop-update': ['inspect', 'prepare', 'apply', '--help'],
