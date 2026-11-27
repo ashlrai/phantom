@@ -345,7 +345,10 @@ export function autopilotLanes(state: FleetAutopilotState): AutopilotLane[] {
     const slot = slotsByLane.get(raw) ?? slotsByLane.get(lane);
     // Config decreases tighten the projection immediately. Increases need
     // a dispatcher tick that confirms the higher launch ceiling.
-    const rawTarget = admit === null ? slot?.target ?? null : laneLaunchTarget(admit.target, slot?.target);
+    const configuredTarget = slot
+      ? Math.min(slot.target, slot.ceiling ?? slot.target, slot.hardCap ?? slot.target)
+      : null;
+    const rawTarget = admit === null ? configuredTarget : laneLaunchTarget(admit.target, configuredTarget);
     // Free memory measures room for new workers. Running workers already
     // occupy memory, so include them when deriving a total lane target.
     const memoryTarget = lane === LOCAL_LANE && running !== null && state.localWorkers != null
