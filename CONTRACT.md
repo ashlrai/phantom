@@ -6673,6 +6673,10 @@ starved-lane gap counts `launchable` when measured and `ready` otherwise, so a
 lane whose every hinted row the market rejects is reported blocked, not
 starved.
 
+`FleetAutopilotState.quotaDeferredLanes` is an optional read-only set of lanes
+whose fresh, tick-matched admission record explicitly defers both routine
+and critical work. `planFleetAutopilot` omits starvation and restock gaps for
+these lanes while retaining their measured utilization and queue counts.
 ## Fleet eval report
 
 `buildFleetEvalReport` returns `fleet.eval-report.v1`. Group `revertRate` and

@@ -95,6 +95,8 @@ export interface FleetAutopilotState {
   generatedAt: string;
   sources: AutopilotSources;
   admission: FleetAdmissionReport | null;
+  /** Fresh dispatcher verdicts that defer both routine and critical work. */
+  quotaDeferredLanes?: ReadonlySet<string>;
   queue: FleetQueueV1 | null;
   slots: LaneTargetsV1 | null;
   /** Market replay inputs; null/absent when the ready read or slots.json was not verifiably readable. */
@@ -132,7 +134,7 @@ export async function readFleetAutopilotState(
   const runsDir = opts.runsDir ?? join(homedir(), '.ashlr-runs');
   const now = opts.now ?? (() => new Date());
   const [status, queue, slots, rebase, localWorkers, holds, marketFiles] = await Promise.all([
-    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean> }> => {
+    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean>; quotaDeferredLanes?: Set<string> }> => {
       try {
         const text = await (opts.statusText ?? ((path) => readFile(path, 'utf8')))(join(runsDir, 'queue', 'status.json'));
         const snapshot = JSON.parse(text);
@@ -153,7 +155,15 @@ export async function readFleetAutopilotState(
             (admission.ts !== undefined && admission.ts !== snapshot.last_tick)) {
           return { source: 'degraded', report: null, healthy };
         }
-        return { source: 'healthy', report: explainFleetAdmission(snapshot), tick, healthy };
+        const report = explainFleetAdmission(snapshot);
+        const quotaDeferredLanes = new Set<string>();
+        if (typeof admission?.ts === 'string') {
+          for (const { lane } of report.lanes) {
+            const quota = snapshot.admission.lanes?.[lane];
+            if (quota?.routine?.admit === false && quota?.critical?.admit === false) quotaDeferredLanes.add(lane);
+          }
+        }
+        return { source: 'healthy', report, tick, healthy, quotaDeferredLanes };
       } catch (error) {
         return { source: (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'degraded', report: null };
       }
@@ -226,6 +236,7 @@ export async function readFleetAutopilotState(
     generatedAt: generatedAt.toISOString(),
     sources: { status: status.source === 'healthy' && !fresh ? 'degraded' : status.source, queue: queue.source, slots: slots.source, rebase: rebase.source },
     admission: fresh ? status.report : null, queue: queue.view, slots: slots.view, market, rebase: rebase.repos,
+    ...(fresh && status.quotaDeferredLanes?.size ? { quotaDeferredLanes: status.quotaDeferredLanes } : {}),
     ...(holds.state === 'healthy' ? { operatorHolds: new Set(holds.text.split(/\s+/u).filter(Boolean)) } : {}),
     ...(opts.localWorkers ? { localWorkers: localWorkers ?? null } : {}),
   };
@@ -447,9 +458,18 @@ export function planFleetAutopilot(state: FleetAutopilotState): AutopilotReport 
   // the market rejects (quota, capability, tier, cost class) is blocked, not
   // starved, and earns no gap. Unmeasured markets keep the ready count.
   for (const lane of lanes) {
+<<<<<<< HEAD
     const waiting = lane.launchable ?? lane.ready;
     if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target
         || waiting === null || waiting <= 0) continue;
+||||||| parent of a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
+    const waiting = lane.ready;
+    if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target || !waiting || waiting <= 0) continue;
+=======
+    if (state.quotaDeferredLanes?.has(lane.lane)) continue;
+    const waiting = lane.ready;
+    if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target || !waiting || waiting <= 0) continue;
+>>>>>>> a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
     gaps.push({
       kind: 'starved-lane', lane: lane.lane,
       severity: 80 + Math.min(waiting, 15) + (lane.running === 0 ? 5 : 0),
@@ -475,8 +495,17 @@ export function planFleetAutopilot(state: FleetAutopilotState): AutopilotReport 
   // The shared market requires an explicit hint for local executors.
   const openSupply = state.queue?.unhinted ?? 0;
   for (const lane of lanes) {
+<<<<<<< HEAD
     if (lane.held || lane.freeSlots === null || lane.freeSlots <= 0 || lane.ready !== 0) continue;
     if (openSupply > 0 && !LOCAL_LANES.has(lane.lane)) continue;
+||||||| parent of a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
+    const waiting = lane.ready;
+    if (lane.held || lane.freeSlots === null || lane.freeSlots <= 0 || waiting !== 0 || openSupply > 0) continue;
+=======
+    if (state.quotaDeferredLanes?.has(lane.lane)) continue;
+    const waiting = lane.ready;
+    if (lane.held || lane.freeSlots === null || lane.freeSlots <= 0 || waiting !== 0 || openSupply > 0) continue;
+>>>>>>> a342fae66 (bridge(RQ-DEVINCLOUD-RQ-DVL-CXFLEET-1795750984-N17):)
     gaps.push({
       kind: 'missing-restock', lane: lane.lane,
       severity: 50 + Math.min(lane.freeSlots * 2, 20),
@@ -496,7 +525,9 @@ export function planFleetAutopilot(state: FleetAutopilotState): AutopilotReport 
     action = { kind: 'no-op', reason: 'fleet-healthy', detail: state.sources.queue === 'healthy'
       ? admission === null
         ? 'No gap measured with the available evidence; current dispatcher capacity is unknown.'
-        : 'No gap measured: every lane is held, at target, or fed to its queue.'
+        : state.quotaDeferredLanes?.size
+          ? 'No gap measured among lanes outside the dispatcher quota deferrals.'
+          : 'No gap measured: every lane is held, at target, or fed to its queue.'
       : 'No gap measured with the available evidence; ready queue supply is unknown.' };
   } else {
     switch (topGap.kind) {
