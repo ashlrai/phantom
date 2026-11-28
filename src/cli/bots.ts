@@ -1,7 +1,9 @@
 import { applySeatHandoff, applySeatHandoffs, listSeats, planSeatHandoff, planSeatHandoffs, sendSeatMessage } from '../core/bots/seats.js';
 import { explainPhantomBot, listPhantomBots, planPhantomBot, readPhantomBot } from '../core/agents/phantom-bot.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan } from '../core/agents/bus-cli-adapters.js';
 
-const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text'];
+const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
 const VALUE_FLAG_SET = new Set(VALUE_FLAGS);
 
 // A -h token is help only when it is not the value of a preceding option
@@ -36,30 +38,75 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--json]'); return 0;
+      out('phm bots list|seats|handoffs [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
     const opts = options(args, ['--json', '--dry-run', '--apply'], VALUE_FLAGS);
+    const frameValue = opts['--frame'];
+    if (frameValue !== undefined && !(BUS_CLIS as readonly string[]).includes(frameValue)) {
+      throw new Error(`Invalid --frame cli: ${frameValue} (expected one of ${BUS_CLIS.join(', ')}).`);
+    }
+    if (frameValue !== undefined && !['seats', 'handoffs', 'handoff', 'list', 'show', 'explain'].includes(verb)) {
+      throw new Error('--frame applies only to the bots reads: seats, handoffs, handoff, list, show, explain.');
+    }
+    const cli = frameValue as BusCli | undefined;
     let result: unknown;
+    let framed: string | undefined;
     let exitCode = 0;
-    if (verb === 'seats') result = await listSeats({ home });
-    else if (verb === 'handoffs') result = await (opts['--apply'] ? applySeatHandoffs : planSeatHandoffs)({ home });
-    else if (verb === 'handoff') {
+    if (verb === 'seats') {
+      const view = await listSeats({ home });
+      result = view;
+      framed = cli === undefined ? undefined : frameBotSeats(cli, view);
+    } else if (verb === 'handoffs') {
+      if (opts['--apply']) {
+        const applied = await applySeatHandoffs({ home });
+        result = applied;
+        framed = cli === undefined ? undefined : frameSeatHandoffsApply(cli, applied);
+      } else {
+        const plan = await planSeatHandoffs({ home });
+        result = plan;
+        framed = cli === undefined ? undefined : frameSeatHandoffsPlan(cli, plan);
+      }
+    } else if (verb === 'handoff') {
       if (!opts['--seat']) throw new Error('Missing --seat.');
-      result = await (opts['--apply'] ? applySeatHandoff : planSeatHandoff)(opts['--seat'], { home });
+      if (opts['--apply']) {
+        const applied = await applySeatHandoff(opts['--seat'], { home });
+        result = applied;
+        framed = cli === undefined ? undefined : frameSeatHandoffPlan(cli, applied);
+      } else {
+        const plan = await planSeatHandoff(opts['--seat'], { home });
+        result = plan;
+        framed = cli === undefined ? undefined : frameSeatHandoffPlan(cli, plan);
+      }
     } else if (verb === 'create') {
       if (!opts['--dry-run']) throw new Error('Live bot creation disabled; use --dry-run. Triggers are not live.');
       result = await planPhantomBot({ schema: 'phantom-bot.v1', id: opts['--id'], outcome: opts['--outcome'], profile: opts['--profile'], repos: [], triggers: [],
         lanePolicy: { needs: opts['--needs']?.split(',') ?? [], min_tier: opts['--min-tier'] ?? 'fast', max_tier: opts['--max-tier'] ?? 'frontier', max_cost_class: opts['--max-cost-class'] ?? 'included' },
         memory: { pointer: `~/.phantom/bots/${opts['--id']}/memory` }, channels: [], needsYou: [] }, home);
-    } else if (verb === 'list') result = await listPhantomBots(home);
-    else if (verb === 'message') {
+    } else if (verb === 'list') {
+      const bots = await listPhantomBots(home);
+      result = bots;
+      framed = cli === undefined ? undefined : framePhantomBots(cli, bots);
+    } else if (verb === 'message') {
       if (!opts['--from'] || !opts['--to'] || !opts['--text']) throw new Error('Missing --from, --to or --text.');
       result = await sendSeatMessage({ from: opts['--from'], to: opts['--to'], text: opts['--text'] }, { home });
       exitCode = seatMessageDelivered(result) ? 0 : 1;
     } else if (verb === 'show' || verb === 'explain') {
-      const bot = await readPhantomBot(name, home); result = verb === 'show' ? bot : await explainPhantomBot(bot);
+      const bot = await readPhantomBot(name, home);
+      if (verb === 'show') {
+        result = bot;
+        framed = cli === undefined ? undefined : framePhantomBot(cli, bot);
+      } else {
+        const explained = await explainPhantomBot(bot);
+        result = explained;
+        framed = cli === undefined ? undefined : framePhantomBotExplain(cli, explained);
+      }
     } else throw new Error('Unknown bots verb.');
-    out(JSON.stringify(result, null, 2)); return exitCode;
+    if (framed !== undefined) {
+      out(opts['--json'] === 'true'
+        ? JSON.stringify(Array.isArray(result) ? { bots: result, framed } : { ...(result as Record<string, unknown>), framed }, null, 2)
+        : framed);
+    } else out(JSON.stringify(result, null, 2));
+    return exitCode;
   } catch (error) { out(JSON.stringify({ ok: false, error: (error as Error).message })); return 1; }
 }

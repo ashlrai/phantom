@@ -272,7 +272,15 @@ tick's board — lane and queue numbers plus the NEEDS-MASON.md item text —
 under BEGIN/END UNTRUSTED LEADER BOARD markers, each with `--json`
 carrying the block as `framed` beside the full result and a missing or
 unreadable board keeping its honest state line unframed, since it holds
-no agent text to mark.
+no agent text to mark. The bot-seat and bot-record reads carry the same
+marking under their own families: `phm bots seats|handoffs|handoff
+[--apply] --frame <cli>` wraps the roster, plan and apply rows — display
+names, claim keys, branch/path coordinates and handoff citations — under
+BEGIN/END UNTRUSTED BOT SEATS markers, and `phm bots list|show|explain
+--frame <cli>` wraps the phantom-bot records — outcome text, repos,
+triggers, lane needs, memory pointer and needs-you titles — under
+BEGIN/END UNTRUSTED BOT RECORDS markers, each with `--json` carrying the
+block as `framed` beside the full result at the same 32 KiB clip bound.
 
 ## Write
 
