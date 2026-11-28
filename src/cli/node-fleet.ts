@@ -466,6 +466,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // that were never sent. Completing it with any result text is the whole
     // exercise — the lease loop is what is being proven.
     else if (job?.pack === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
+    // A pack name is a reference, not contents: the queue carries the pack's
+    // name only (queue.v1 holds an id, never pack contents), so a job that
+    // names one but embeds no task hands this pull no instructions. A runner
+    // that knows the pack can still work it; without one the honest answer is
+    // release --decline, not a guessed completion.
+    else lines.push('', `This job names pack ${job?.pack} but embeds no task text — the queue carries a pack's name only, never its contents, so there is nothing here to run unless a runner on this node knows '${job?.pack}'. Release --decline if it does not.`);
+    // Secret names are the whole custody story: the job carries NAMES and
+    // values never transit the registry, so the node resolves each from its
+    // own custody — or hands the claim back when it cannot.
+    if (job?.secrets?.length) lines.push('', `Secret names only — the job carries ${job.secrets.join(', ')} and no values; resolve ${job.secrets.length === 1 ? 'it' : 'them'} from this node's own custody, or release --decline if it cannot.`);
     // The third lifecycle verb matters as much as renew/complete here: a manual
     // runner that cannot do the job (missing secret, wrong pack, out of its
     // depth) must hand the claim back at once instead of stranding it until the
