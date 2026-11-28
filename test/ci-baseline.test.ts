@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -80,6 +80,8 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
           : options.checkoutRef === 'branch' ? echo('master')
           : options.checkoutRef === 'mixed' ? echo(sha) + echo(other)
           : options.checkoutRef === 'twice' ? echo(sha) + echo(sha)
+          : options.checkoutRef === 'unpinned'
+            ? `##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  fetch-depth: 0\n  persist-credentials: false\n##[endgroup]\n`
           : `##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  fetch-depth: 0\n  persist-credentials: false\nenv:\n  ref: ${sha}\n##[endgroup]\n`;
       } else {
         prefix = options.bound
@@ -103,7 +105,10 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
     } else if (endpoint.includes('/actions/runs?')) {
       const isMaster = endpoint.includes(master);
       const conclusion = (isMaster ? options.masterRunConclusion : undefined) ?? options.runConclusion;
-      value = { total_count: 1, workflow_runs: [{ id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, ...(conclusion !== undefined ? { conclusion } : {}) }] };
+      const run: Record<string, unknown> = { id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, ...(conclusion !== undefined ? { conclusion } : {}) };
+      const event = isMaster ? options.masterEvent : options.prEvent;
+      if (event !== undefined) run['event'] = event;
+      value = { total_count: 1, workflow_runs: [run] };
     } else throw new Error(`unexpected call ${args.join(' ')}`);
     return success(JSON.stringify(value));
   };
@@ -538,6 +543,61 @@ describe('CI baseline evidence', () => {
       expect(report.groups).toEqual([]);
       expect(report.freshness.every(p => p.state === 'unknown')).toBe(true);
     }
+  });
+  it('verifies unpinned checkouts on events where GITHUB_SHA is the head', async () => {
+    // The scheduled ops workflows check out with no `ref:` key; on push,
+    // schedule and workflow_dispatch runs the runner's default checkout is
+    // GITHUB_SHA === head_sha, so the log proves the head without an echo.
+    for (const event of ['push', 'schedule', 'workflow_dispatch'] as const) {
+      const report = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, checkoutRef: 'unpinned', masterEvent: event, prEvent: event }).gh);
+      expect(report.freshness.map(p => p.state), event).toEqual(['fresh']);
+      expect(report.groups[0], event).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    }
+  });
+  it('keeps unpinned checkouts unverifiable on events without a sha default', async () => {
+    // pull_request falls back to the merge commit, pull_request_target to
+    // the base ref, workflow_run to the triggering context, merge_group
+    // runs never match the branch-scoped queries, and a missing event
+    // proves nothing: the same unpinned log that verifies on schedule
+    // stays unknown on these.
+    for (const event of ['pull_request', 'pull_request_target', 'merge_group', 'workflow_run'] as const) {
+      const report = await analyzeCiBaseline('owner/repo', github({ tsc: true, checkoutRef: 'unpinned', masterEvent: event, prEvent: event }).gh);
+      expect(report.groups, event).toEqual([]);
+      expect(report.freshness.every(p => p.state === 'unknown'), event).toBe(true);
+    }
+    const missing = await analyzeCiBaseline('owner/repo', github({ tsc: true, checkoutRef: 'unpinned' }).gh);
+    expect(missing.groups).toEqual([]);
+    expect(missing.freshness.every(p => p.state === 'unknown')).toBe(true);
+  });
+  it('keeps explicit non-SHA refs unverifiable even on sha-default events', async () => {
+    // `ref: master` resolves at step time and can land on a different
+    // commit than head_sha, so a named ref never verifies -- and a second
+    // checkout of anything else still poisons the job on safe events.
+    for (const checkoutRef of ['branch', 'other', 'mixed'] as const) {
+      const report = await analyzeCiBaseline('owner/repo', github({ tsc: true, checkoutRef, masterEvent: 'schedule', prEvent: 'push' }).gh);
+      expect(report.groups, checkoutRef).toEqual([]);
+      expect(report.freshness.every(p => p.state === 'unknown'), checkoutRef).toBe(true);
+    }
+  });
+  it('excludes the unprovable preflight-fixer workflow from master evidence', async () => {
+    // preflight-fixer checks out `ref: master`, which resolves at step
+    // time and can never satisfy head-proof; its runs land on nearly
+    // every tip (four crons a day plus every auto-tag dispatch), so
+    // counted as evidence they could only mark masterKnown false.
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 60, workflow_id: 88, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/preflight-fixer.yml', event: 'schedule' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    expect(calls.some(c => (c[1] ?? '').includes('/runs/60/'))).toBe(false);
   });
   it('does not infer independence with unresolved imports', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ imports: "import helper from '#helper';" }).gh);

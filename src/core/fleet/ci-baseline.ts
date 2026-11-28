@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files: { path: string }[] };
-type Run = { id: number; head_sha: string; workflow_id: number; status: string; conclusion?: string; path?: string };
+type Run = { id: number; head_sha: string; workflow_id: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion: string; head_sha: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number };
 
@@ -23,19 +23,26 @@ type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: n
 const INCOMPLETE_CONCLUSIONS = new Set(['cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
 
 // Master-tip workflow runs that automate releases and operations rather than
-// check the ref's code. They trigger on master pushes, schedules and
-// workflow_run completions, so one lands on nearly every tip; their jobs
-// check out unpinned refs (a release branch, a sparse script dir) that can
-// never satisfy the head-proof rule, and none of them runs a suite,
-// typecheck, lint or gate step the failure parsers recognize — a red run
-// here is release-pipeline evidence (its own ledgers and backlogs carry
-// it), never a `shared-baseline` group. Left in the evidence set each one
-// returns null from logs() and marks masterKnown false, so probable-flake
-// and update-branch readiness stay unreachable on every tip. Only basenames
-// of workflows with NO parsed failure surface belong here: a workflow that
-// can print a vitest/TAP/tsc/eslint/docs/build/audit/gate failure — or one
-// this list has never seen — still counts, so an unrecognized automation
-// workflow fails toward unknown, the safe direction.
+// check the ref's code. They trigger on master pushes, schedules, dispatches
+// and workflow_run completions, so one lands on nearly every tip. Left in
+// the evidence set each one either returns null from logs() and marks
+// masterKnown false, or parses a failure shape that is not a check of the
+// ref's code -- so probable-flake and update-branch readiness stay
+// unreachable on every tip, and a red run here is release- or
+// operations-pipeline evidence (its own ledgers and backlogs carry it),
+// never a `shared-baseline` group. Only basenames of workflows whose
+// checkout can never prove the analyzed head belong here: the
+// release-automation set checks out unpinned refs (a release branch, a
+// sparse script dir) and runs no suite, typecheck, lint or gate step the
+// failure parsers recognize at all, while preflight-fixer's `ref: master`
+// checkout resolves at step time and is unverifiable by construction --
+// its (preflight) parser stays for a future proof-carrying revision, but
+// counted as evidence today its runs (four crons a day plus every
+// auto-tag dispatch) could only mark masterKnown false, never group. A
+// workflow that can print a vitest/TAP/tsc/eslint/docs/build/audit/gate
+// failure on a provable checkout — or one the list has never seen —
+// still counts, so an unrecognized automation workflow fails toward
+// unknown, the safe direction.
 const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'release-please.yml',
   'release-prep.yml',
@@ -45,6 +52,7 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'ecosystem-stats.yml',
   'attest-ci-build.yml',
   'publish-canonical-npm.yml',
+  'preflight-fixer.yml',
 ]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
@@ -102,25 +110,63 @@ const BOUND_LINE = /^Bound candidate ([a-f0-9]{40}) to event (?:tree|merge) [a-f
 // event default (the merge commit on pull_request), and a second checkout
 // of anything else makes the workspace ambiguous, so either leaves the
 // job unverifiable.
+//
+// The event decides what an UNPINNED checkout resolves to. On `push`,
+// `schedule` and `workflow_dispatch` runs GITHUB_SHA is the run's head SHA
+// by definition, so a checkout step whose `with:` block carries no `ref:`
+// key at all deterministically checks out the analyzed head -- the same
+// commit the run's head_sha records. That is the only checkout form the
+// scheduled ops workflows (companion-smoke, install-smoke, perf-budget,
+// unrelated-pr-recover, release-flow-metrics, custody) use: without this
+// rule every one of their runs returned null here and marked masterKnown
+// false on every tip they landed on, which also made their failure
+// parsers unreachable. On `pull_request`/`pull_request_target` the
+// fallback is the event merge commit or base ref, on `workflow_run` the
+// triggering run's context, and on a missing or unrecognized event
+// nothing is provable; `merge_group` runs live on the queue ref and
+// never appear under the branch-scoped run queries this analyzer reads,
+// so they stay out as well. All of these keep requiring an explicit
+// `ref:` echo or binding receipt. A `ref:` key of ANY value (SHA,
+// branch, tag, expression residue) still counts as pinned: only its
+// complete absence is unpinned, so `ref: master` -- which resolves at
+// step time and can genuinely land on a different commit than head_sha
+// -- never verifies.
 const CHECKOUT_GROUP = /^##\[group\]Run actions\/checkout@\S/;
 const CHECKOUT_GROUP_END = '##[endgroup]';
 const CHECKOUT_WITH = 'with:';
 const CHECKOUT_ENV = 'env:';
 const CHECKOUT_REF = /^ref:\s*([a-f0-9]{40})$/;
+const CHECKOUT_ANY_REF = /^ref\s*:/;
+// Run events where GITHUB_SHA === the run's head_sha by definition, so an
+// unpinned actions/checkout resolves to the analyzed head. Deliberately
+// excludes pull_request(_target) (merge-commit or base-ref fallback),
+// workflow_run (triggering-run context), merge_group (queue-ref runs
+// never match the branch-scoped run queries) and every unrecognized or
+// missing event value.
+const UNPINNED_CHECKOUT_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch']);
 
-function checkoutRefsVerify(output: string[], head: string): boolean {
+function checkoutRefsVerify(output: string[], head: string, event?: string): boolean {
+  const unpinnedIsHead = event !== undefined && UNPINNED_CHECKOUT_EVENTS.has(event);
   let groups = 0;
   let bad = false;
   let inCheckout = false;
   let inWith = false;
   let ref: string | null = null;
+  let refKey = false;
   const close = () => {
     if (!inCheckout) return;
     groups++;
-    if (ref !== head) bad = true;
+    // A checkout verifies when its resolved ref is the head, or when it
+    // carries no ref key at all on an event where the runner's default
+    // checkout is GITHUB_SHA === head. Any explicit non-head ref --
+    // including a non-SHA branch name -- and any unpinned checkout on an
+    // event that cannot prove the default is the head leaves the job
+    // unverifiable.
+    if (ref !== head && !(ref === null && !refKey && unpinnedIsHead)) bad = true;
     inCheckout = false;
     inWith = false;
     ref = null;
+    refKey = false;
   };
   for (const line of output) {
     if (CHECKOUT_GROUP.test(line)) {
@@ -144,6 +190,7 @@ function checkoutRefsVerify(output: string[], head: string): boolean {
     if (!inWith) continue;
     const found = CHECKOUT_REF.exec(line);
     if (found !== null) ref = found[1]!;
+    else if (CHECKOUT_ANY_REF.test(line)) refKey = true;
   }
   close();
   return groups > 0 && !bad;
@@ -2320,8 +2367,9 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // Gate jobs that never run ci-source-binding.mjs prove the checkout
       // through the runner's resolved `with: ref:` echo instead; it
       // verifies only when every checkout step in the log pins `ref:` to
-      // the head.
-      if (checkoutRefsVerify(output, head)) {
+      // the head -- or carries no `ref:` key on an event whose
+      // GITHUB_SHA is the head by definition.
+      if (checkoutRefsVerify(output, head, run.event)) {
         result.push({ conclusion: job.conclusion, text: r.stdout });
         continue;
       }
