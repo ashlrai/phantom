@@ -180,6 +180,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   planEmpty?: string;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
+  /** The join's --watch interval when it ran under --watch: the keep-alive line then says the watch is already running instead of reading as a second step. */
+  joinWatchEverySeconds?: number;
 }): string {
   if (verb === 'join') {
     // Join is the first command every new node runs; its text answer is a
@@ -189,9 +191,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // private to this machine, so the node only ever sees jobs enqueued here.
     const owners = out['owners'] as string[];
     const caps = out['caps'] as string[];
+    // A join --watch already holds the session with the same beat watch the
+    // `next` command names, so its keep-alive line says the watch is running
+    // rather than reading as a step the operator still owes; the command
+    // stays as the standalone/restart form either way.
+    const watchEvery = notes?.joinWatchEverySeconds;
     const lines = [
       `Joined ${String(out['nodeId'])} as session ${String(out['session'])} for ${owners.length === 1 ? 'owner' : 'owners'} ${owners.join(', ')} (caps: ${caps.join(', ') || 'none'}).`,
-      'The session expires 30 seconds after the last beat. Keep it live:',
+      watchEvery === undefined
+        ? 'The session expires 30 seconds after the last beat. Keep it live:'
+        : `The session expires 30 seconds after the last beat. This join's --watch is already beating every ${watchEvery} s to keep the session live (Ctrl-C stops it); the same keep-alive standalone:`,
       `  ${String(out['next'])}`,
       'This registry is local to this machine — the node sees only jobs enqueued on this computer; other machines cannot see it. A shared queue needs the SSH pool (docs/NODES.md; join commands: docs/AGENT-NETWORK.md).',
     ];
@@ -784,7 +793,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const unverifiedCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? statusUnverifiedCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.cliBinaryDeps ?? {}, unverifiedCliCaps)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps }));
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats

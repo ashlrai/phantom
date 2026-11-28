@@ -23,9 +23,10 @@ and adds `--probe-auth` when `gh` was advertised, so GitHub jobs can actually
 route to this node once `gh auth login` has run here.
 
 To join and stay live in one step, add `--watch` to the join itself:
-`phm node join --owner acme --caps build,gh --watch` prints the same join
-answer, then holds the new session with the same beat watch described below
-(`--every <seconds>` works too). It is refused on a pool-configured Mac —
+`phm node join --owner acme --caps build,gh --watch` prints the join answer —
+its keep-alive line notes the watch is already beating at the `--every`
+interval — then holds the new session with the same beat watch described
+below (`--every <seconds>` works too). It is refused on a pool-configured Mac —
 there `phm node worker` holds the live sessions instead.
 
 To keep the exercise fully separate from real Phantom state, point
