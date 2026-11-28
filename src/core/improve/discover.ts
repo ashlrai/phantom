@@ -2756,6 +2756,7 @@ import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
+import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5808,6 +5809,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's owner budgets and carries no repo column.
   await feed('spendBudgetBacklogItems', () => spendBudgetBacklogItems({ repo }));
+
+  // Agent-quality telemetry journal ($ASHLR_HOME/metrics/events.jsonl):
+  // recordEvent's schema-v1 rows attribute every session/usage/decision/
+  // pr.* event to an agent, and scoring.ts's quality() already turns
+  // pr.merged/pr.rated/pr.reverted evidence into the per-agent mean the
+  // gatherProposals metrics-quality proposal fires on — but that proposal
+  // only reaches the backlog on a manual `phm improve discover`, never
+  // through the scheduler's autoDiscover, and no feed folded the journal
+  // (telemetryQualityBacklogItems below). An agent cell emits at three
+  // production-deployed merges in-window averaging under 0.5 quality
+  // across two distinct UTC days; a journal-health item emits when the
+  // path exists yet cannot be read as a regular file, and a corrupt-lines
+  // item at three contract failures inside the retained tail. Rows count
+  // only under recordEvent's own validInput contract, event ids dedupe
+  // and shipped PRs count once per owner/repo#number exactly as rollup()
+  // applies them, truncated tails are stated as lower bounds, and only
+  // the fleet's own repository inherits the items since the journal
+  // describes this install's agents.
+  await feed('telemetryQualityBacklogItems', () => telemetryQualityBacklogItems({ repo }));
   return { items, errors };
 }
 
