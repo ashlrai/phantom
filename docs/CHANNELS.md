@@ -69,7 +69,12 @@ from the paired address stays plain language. See [operator glance](OPERATOR-GLA
 
 Sent from the desktop composer; source string is `"Phantom desktop"`
 ([`mason-inbox.ts`](../src/core/fleet/mason-inbox.ts) default source).  No
-separate verification gate — the source is the channel label.
+separate verification gate — the source is the channel label.  Each compose
+carries a client-minted `requestId` (the same grammar as the fleet inbox
+route): a resent compose — a retry after a lost response or a double submit —
+reuses the id and lands once across the network route, the bus inbox and the
+owner thread, while the same id under changed text is refused as a conflict,
+never a silent second message.
 
 ### Mobile
 

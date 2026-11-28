@@ -55,14 +55,14 @@ Usage:
   phm leader seat --pick  print only the lane and model to launch the leader on now (exit 3: none)
   phm leader seat [pick] [--json]  where the leader runs now and where it moves next (read-only; exit 3: no seat)
   phm leader seat --tier elite|workhorse|fast|local [--json]  inspect legacy task-tier admission
-  phm leader inbox [--json] [--limit n] [--text "message"]
+  phm leader inbox [--json] [--limit n] [--text "message"] [--request-id <id>]
   phm leader run [--force]
   phm leader run --seat auto --prompt-file <file> --dry-run [--json]  print the exact leader command for the chosen seat (exit 3: no seat)
   phm leader tick [--wait]
   phm leader veto <actionId> [--note "why"]
   phm leader veto --memo <memoId> [--note "why"]
   phm leader oversight-plist --print [--bin /path/to/phm]
-  phm leader say "<text>" [--text]   send to the leader; prints its id (JSON, or one line with --text)
+  phm leader say "<text>" [--text] [--request-id <id>]   send to the leader; prints its id (JSON, or one line with --text); a repeated --request-id dedupes a resent compose
   phm leader replies [--json] [--limit n] [--file PATH] [--frame <cli>]  show the last 10 (or n) PLAN-LOG replies, one line each, newest first (JSON: leader.replies.v1; path from comms.leaderPlanLogPath)
   phm leader replies sync [--json]  copy new PLAN-LOG replies to the Leader thread
   phm leader thread [--since <hours|time>] [--before <hours|time>] [--limit <n>] [--frame <cli>] [--json|--text]  the whole conversation, inbox + outbox + plan-log replies, with channel and PR refs of each message
@@ -404,18 +404,18 @@ function takeTextArgs(args: string[], allowed: AllowedOptions): string[] | null 
  * writer (the same path as `leader inbox --text`). JSON `{ id, ts }` by
  * default; `--text` prints one plain line. Never calls a model.
  */
-async function sayToLeader(message: string, text: boolean): Promise<number> {
+async function sayToLeader(message: string, text: boolean, requestId?: string): Promise<number> {
   if (message.length === 0) {
     console.error(USAGE);
     return 2;
   }
   const { composeLeaderInbox } = await import('../core/agents/leader-network-runtime.js');
-  const result = await composeLeaderInbox(message);
+  const result = await composeLeaderInbox(message, {}, requestId);
   if (!result.ok) {
     console.error(text ? `Not sent: ${result.reason}` : JSON.stringify({ ok: false, reason: result.reason }));
     return 1;
   }
-  console.log(text ? `Sent to the leader (${result.id ?? 'id unknown'}).` : JSON.stringify({ ok: true, id: result.id ?? null, ts: result.at }));
+  console.log(text ? `Sent to the leader (${result.id ?? 'id unknown'}).` : JSON.stringify({ ok: true, id: result.id ?? null, ts: result.at, duplicate: result.duplicate }));
   return 0;
 }
 
@@ -449,12 +449,14 @@ async function printLeaderChat(limit: number, text: boolean, frame?: BusCli): Pr
 
 async function runThreadCli(sub: string, args: string[]): Promise<number> {
   if (sub === 'say' || sub === 'answer') {
-    const tail = takeTextArgs(args, sub === 'say' ? { flags: ['--text', '--json'] } : {});
+    const tail = takeTextArgs(args, sub === 'say' ? { flags: ['--text', '--json'], values: ['--request-id'] } : {});
     if (!tail) return 2;
     if (sub === 'say') {
       const text = flag(args, '--text');
       flag(args, '--json');
-      return sayToLeader([...args, ...tail].join(' ').trim(), text);
+      const requestId = option(args, '--request-id');
+      if (requestId === undefined) { console.error(USAGE); return 2; }
+      return sayToLeader([...args, ...tail].join(' ').trim(), text, requestId ?? undefined);
     }
     args.push(...tail);
   }
@@ -675,8 +677,9 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
   const limit = option(args, '--limit');
   const text = option(args, '--text');
   const tier = option(args, '--tier');
-  if (args.length || limit === undefined || text === undefined || tier === undefined ||
-      (sub === 'seat' && (limit !== null || text !== null)) ||
+  const requestId = option(args, '--request-id');
+  if (args.length || limit === undefined || text === undefined || tier === undefined || requestId === undefined ||
+      (sub === 'seat' && (limit !== null || text !== null || requestId !== null)) ||
       (sub === 'inbox' && tier !== null) ||
       (limit !== null && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 200)) ||
       (tier !== null && !['elite', 'workhorse', 'fast', 'local'].includes(tier))) {
@@ -697,7 +700,7 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
     }
     const { readLeaderInbox, composeLeaderInbox } = await import('../core/agents/leader-network-runtime.js');
     if (text !== null) {
-      const result = await composeLeaderInbox(text);
+      const result = await composeLeaderInbox(text, {}, requestId ?? undefined);
       console.log(json ? JSON.stringify(result) : result.ok ? 'Recorded for the Leader.' : result.reason);
       return result.ok ? 0 : 1;
     }
