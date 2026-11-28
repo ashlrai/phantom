@@ -27,7 +27,10 @@
  * `scannedThrough`/`complete`/`sourceFailure` honesty fields still
  * describe the whole chain, so a root whose every member a filter
  * excludes reports `rootFound: true` with an empty `messages`, never a
- * proven miss. The read runs with live evidence: every message carries
+ * proven miss. `total` reports the unfiltered chain size — every live
+ * receipt the `inReplyTo` walk selected — so a filtered read shows its
+ * shown-of-total count (`messages.length` of `total`) and never reads as a
+ * chain that was genuinely small. The read runs with live evidence: every message carries
  * the same `held`/`holder`/`job`/`fromAgent` annotations `fleet_agent_inbox`,
  * `fleet_bus_channel` and `fleet_bus_show` report, through the shared
  * `annotateLiveEvidence` rule, so the chain answers whether its claimable

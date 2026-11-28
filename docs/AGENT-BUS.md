@@ -1086,7 +1086,11 @@ with exact-label fallback, `--channel`, `--topic`, `--job`, `--priority`,
 camelCase twins) — which narrow the listed chain members only: the
 `inReplyTo` walk, `rootFound` and the scan honesty fields still describe
 the whole chain, so a root whose every member a filter excludes reports
-`rootFound` with an empty `messages`, never a proven miss. `--channel`
+`rootFound` with an empty `messages`, never a proven miss. `total` reports
+the unfiltered chain member count — every live receipt the walk selected —
+so a filtered read's shown-of-total count (`messages.length` of `total`)
+never reads as a chain that was genuinely small, and both CLI verdicts
+print "M of N" when filters hid members. `--channel`
 keeps members addressed to `group:<channel>:*` under every topic;
 `--topic` keeps only members whose `to` parses to that exact topic
 component of a well-formed `group:<room>:<topic>` address through the

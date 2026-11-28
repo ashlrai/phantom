@@ -33,8 +33,10 @@ export type AgentBusThread =
  * set `fleet bus-thread`, `fleet_bus_thread` and `agents bus inbox` apply —
  * validated here like every other read's filters, so a malformed value is
  * `invalid` before the store is touched and a valid one narrows `messages`
- * to the matching chain members while `rootFound`/`scannedThrough`/
- * `complete`/`sourceFailure` keep describing the whole chain.
+ * to the matching chain members while `rootFound`/`total`/`scannedThrough`/
+ * `complete`/`sourceFailure` keep describing the whole chain — `total` is
+ * the unfiltered member count, so a filtered read's shown-of-total count
+ * never reads as a chain that was genuinely small.
  */
 export function readAgentBusThread(id: string, options: UnifiedBusOptions = {},
   filters?: BusThreadFilters): AgentBusThread {
