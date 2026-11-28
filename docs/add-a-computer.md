@@ -87,7 +87,12 @@ the same exit-code-only check `--probe-auth` runs, paid once at join): an
 jobs cannot route here until `gh auth login` runs and a `--probe-auth`
 beat reports ok — text mode says so at join instead of letting the first
 unrouted plan discover it, and the keep-alive beat's `--probe-auth`
-refreshes the verdict.
+refreshes the verdict. When a bare join's gh check does not pass, the lane
+is simply not advertised — the reply names that skipped verdict under
+`ghSignIn` (`missing` or `unknown`) with the same `gh auth login` + rejoin
+fix, so an installed-but-logged-out gh never reads as "no sign-in detected".
+An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
+there — `ghAuth` still reports when the advertised caps include `gh`.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or

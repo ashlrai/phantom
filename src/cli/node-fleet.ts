@@ -269,6 +269,18 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     } else if (ghAuth === 'unknown') {
       lines.push('gh is advertised but this machine could not check its gh login — gh jobs route only while a --probe-auth beat reports ok; install gh and run `gh auth login` if it is missing.');
     }
+    // The bare join probed gh even when the verdict kept the lane out of the
+    // advertisement — only an 'ok' sign-in advertises it — so a missing or
+    // unverifiable login would otherwise read as "no gh sign-in detected".
+    // ghSignIn carries that skipped verdict; 'missing' means gh ran and
+    // reported no login (it is installed), 'unknown' means the check itself
+    // could not complete — never a verdict either way.
+    const ghSignIn = out['ghSignIn'];
+    if (ghSignIn === 'missing') {
+      lines.push('gh is installed but reports no login on this machine, so the gh lane is not advertised — run `gh auth login`, then join again so gh jobs can route here.');
+    } else if (ghSignIn === 'unknown') {
+      lines.push('This machine could not check its gh login, so the gh lane is not advertised — install gh and run `gh auth login` if needed, then join again.');
+    }
     // An explicit --caps names agent CLIs this machine may not have: the
     // reply checked file presence at the allowlisted install paths and names
     // the caps it could not back, because jobs requiring them will route here
@@ -713,6 +725,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // already stamped on the record above; reporting it here costs no
       // second probe.
       if (joinAuth !== undefined) out['ghAuth'] = joinAuth;
+      // The bare join's gh probe ran even when its verdict kept gh out of
+      // autoCaps — only 'ok' advertises the lane — so a missing or
+      // unverifiable login would otherwise vanish into "no gh sign-in
+      // detected". gh is the CLI the contributor flow itself needs, so name
+      // the skipped lane and its fix at join, where `gh auth login` is still
+      // cheap, instead of leaving the first unrouted gh job to find the gap.
+      if (autoCaps !== undefined && joinGhAuth !== undefined && joinGhAuth !== 'ok' &&
+          !(Array.isArray(caps) && caps.includes('gh'))) {
+        out['ghSignIn'] = joinGhAuth;
+      }
       // An explicit --caps is the operator's unverified claim: the sign-in
       // probe a bare join pays already required each lane's binary, so only
       // a manual advertisement can name an agent CLI this machine does not
