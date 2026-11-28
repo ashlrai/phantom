@@ -59,7 +59,12 @@ payload's `threadId` or a note/context body's `thread`, `job` the shared
 `busBodyJobMatch` citation and `result` the `work.result` outcome. Filters are
 a read convenience applied after admission: they never admit an envelope the
 ledger or journal refused, and `nextCursor` still advances over every scanned
-row, so a filtered read is a view of the page, not a subscription.
+row, so a filtered read is a view of the page, not a subscription. An ok page
+also reports `admitted` — the admitted page's own size, the peer-admitted
+messages the bounded scan carried before the filters narrowed `messages` — so
+a filtered read answers how much mail the page held ("N admitted, M shown")
+rather than an empty-looking `messages` alone; the count is page-scoped and
+never the whole-store total this paged read does not scan.
 `peers read --frame <cli>` adds `framed` to an ok page's JSON — the shared
 bounded untrusted block under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers,
 one `[priority id=… from … to …]` bracket and scrubbed summary per admitted

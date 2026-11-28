@@ -90,8 +90,14 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       }, (options.now ?? Date.now)());
       if (!query.ok) return 2;
       const page = readPeerInbox(session, after ?? 0, options);
+      // `admitted` reports the admitted page's own size — the peer-admitted
+      // messages this bounded scan carried before the query filters narrow
+      // `messages` — so a filtered read answers "N admitted, M shown" rather
+      // than an empty-looking page indistinguishable from a dry one, and
+      // never claims the whole-store total this paged read does not scan.
       const filtered = page.status === 'ok'
-        ? { ...page, messages: page.messages.filter(message => peerInboxMessageMatches(message, query.filters)) }
+        ? { ...page, admitted: page.messages.length,
+            messages: page.messages.filter(message => peerInboxMessageMatches(message, query.filters)) }
         : page;
       // Peer mail is remote-authored untrusted data — the admitted page's
       // envelopes carry the same BEGIN/END untrusted block every bus read

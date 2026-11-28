@@ -139,7 +139,7 @@ describe('phm agentnet peers read filters', () => {
     const code = await cmdAgentnet(['peers', 'read', ...flags, '--json'], options(n), session(n));
     expect(code).toBe(0);
     return JSON.parse(log.mock.calls.at(-1)![0] as string) as {
-      status: string; nextCursor: number; workResults: string; framed?: string;
+      status: string; admitted: number; nextCursor: number; workResults: string; framed?: string;
       messages: Array<{ cursor: number; receivedAt: number; envelope: { id: string; from: string; to: string; body: { kind?: string } } }>;
     };
   };
@@ -176,6 +176,14 @@ describe('phm agentnet peers read filters', () => {
     expect(all.messages.map(m => m.envelope.id).sort()).toEqual(
       [task.id, query.id, channel.id, work.id].sort());
     expect(all.nextCursor).toBeGreaterThan(0);
+    // `admitted` is the admitted page's own size — the four envelopes agent1's
+    // session admits — reported before the filters narrow `messages`, so a
+    // filtered read answers "4 admitted, 1 shown" rather than a dry-looking page.
+    expect(all.admitted).toBe(4);
+    const onlyTasks = await read(1, ['--peer-kind', 'task']);
+    expect(onlyTasks.admitted).toBe(4);
+    expect(onlyTasks.messages.map(m => m.envelope.id)).toEqual([task.id]);
+    expect((await read(1, ['--peer-kind', 'review'])).admitted).toBe(4);
 
     expect((await read(1, ['--peer-kind', 'task'])).messages.map(m => m.envelope.id)).toEqual([task.id]);
     expect((await read(1, ['--peer-kind', 'query'])).messages.map(m => m.envelope.id)).toEqual([query.id]);
