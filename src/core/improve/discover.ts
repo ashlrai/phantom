@@ -2515,6 +2515,27 @@
  *     recorded outcomes never became work; items emit only for the
  *     fleet's own repository since the journals describe this
  *     install's host and carry no repo column;
+ *   - the retro sweep outcome journal's recurring source failures:
+ *     the learn.retro-sweep.v1 rows recordRetroSweep appends to
+ *     ~/.ashlr/learn/retro-sweeps.jsonl at the end of every completed
+ *     runSweep — {sweptAt, created, candidates, modelRefined,
+ *     unavailable} — whose only reader was the POST
+ *     /api/verse/learning/lessons/sweep response itself, since the
+ *     hourly sweep-timer and the stale-GET kick discard the result
+ *     and retro-sweep.json keeps cursors only, so a sweep whose
+ *     sources kept failing produced created:0 with a fresh sweptAt —
+ *     indistinguishable from a quiet window — and the learning
+ *     pipeline could stall silently forever
+ *     (retroSweepBacklogItems below). A source cell emits only at the
+ *     recurring bars of in-window sweep rows carrying it across
+ *     distinct UTC days inside the 7-day window; partial-evidence
+ *     labels (execution-feedback-partial, execution-proposal-join)
+ *     count as degradation the sweep itself flags; missing or
+ *     degraded journals and rows outside the closed
+ *     RETRO_SWEEP_SOURCES vocabulary emit nothing, a truncated tail
+ *     read is stated as a lower bound, and only the fleet's own
+ *     repository inherits the items since the journal describes this
+ *     install's learning machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2719,6 +2740,7 @@ import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
+import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5692,6 +5714,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // scorecard and carries no repository column
   // (scorecardTrendBacklogItems below).
   await feed('scorecardTrendBacklogItems', () => scorecardTrendBacklogItems({ repo }));
+
   // Scheduled disk-maintenance journals (~/.ashlr/logs/
   // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's
   // home): `phm disk-maint schedule --install` writes a launchd agent
@@ -5732,6 +5755,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // describe this install's host and maintenance policy and carry no
   // repo column.
   await feed('diskMaintBacklogItems', () => diskMaintBacklogItems({ repo }));
+
+  // Retro sweep outcome journal (~/.ashlr/learn/retro-sweeps.jsonl —
+  // the learn.retro-sweep.v1 rows recordRetroSweep appends at the end
+  // of every completed runSweep): until now the {created, candidates,
+  // modelRefined, unavailable} outcome reached only POST
+  // /api/verse/learning/lessons/sweep callers — the hourly
+  // sweep-timer and the stale-GET kick discard it, and
+  // retro-sweep.json keeps cursors only — so a sweep whose sources
+  // kept failing produced created:0 with a fresh sweptAt,
+  // indistinguishable from a quiet window, and the learning pipeline
+  // could stall silently forever. A source cell emits only at the
+  // recurring bars of in-window sweep rows carrying it across
+  // distinct UTC days inside the 7-day window; partial-evidence
+  // labels count as degradation the sweep itself flags; missing or
+  // degraded journals and off-vocabulary rows emit nothing; a
+  // truncated tail read is stated as a lower bound; and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's learning machinery
+  // (retroSweepBacklogItems below).
+  await feed('retroSweepBacklogItems', () => retroSweepBacklogItems({ repo }));
   return { items, errors };
 }
 
