@@ -5,7 +5,7 @@ import {
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
-  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busInboxJobMarker, busPageResumeCursor, listBusChannels, postChannelMessage, postLabelMessage,
+  agentWakeClaimHolderSuffix, agentWakeMessageSuffix, announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, listBusChannels, postChannelMessage, postLabelMessage,
   readAgentChannel, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
   updateWorkStatus, INBOX_KINDS, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
@@ -956,7 +956,7 @@ function workJobNextHuman(result: BusWorkJobNextWaitResult): string {
 function workNextHuman(result: BusNextResult, owner: string): string {
   if ('receipt' in result) {
     const { envelope } = result.receipt;
-    const summary = busBodyFallbackSummary(envelope.body);
+    const summary = busBodySummary(envelope.body) ?? busBodyFallbackSummary(envelope.body);
     return `acquired ${envelope.id} owner=${owner} leaseUntil=${new Date(result.leaseUntil).toISOString()} ` +
       `token=${result.token}\n  ${envelope.priority} from ${envelope.from} -> ${envelope.to}` +
       `${summary === '' ? '' : `: ${summary}`}`;
@@ -990,7 +990,7 @@ function threadHuman(thread: BusThreadResult, id: string): string[] {
   for (const m of thread.messages) {
     const envelope = m.envelope;
     lines.push(`${m.cursor} ${envelope.priority} ${envelope.id} from ${m.fromAgent ?? envelope.from} -> ${envelope.to}`,
-      `  ${busBodyFallbackSummary(envelope.body)}`,
+      `  ${busBodySummary(envelope.body) ?? busBodyFallbackSummary(envelope.body)}`,
       ...(m.held === undefined ? [] : [`  held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
         (m.holder ? ` holder=${m.holder}` : '')]),
       ...(m.job === undefined ? [] : [showJobLine(m.job)]));
@@ -1383,7 +1383,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const m = result.message;
       const lines = [
         `${m.cursor} ${m.envelope.priority} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from} -> ${m.envelope.to}`,
-        `  ${busBodyFallbackSummary(m.envelope.body)}`,
+        `  ${busBodySummary(m.envelope.body) ?? busBodyFallbackSummary(m.envelope.body)}`,
         ...(result.held === undefined ? [] : [`  held=${result.held === null ? 'unknown' : result.held ? 'yes' : 'no'}` +
           (result.holder ? ` holder=${result.holder}` : '')]),
         ...(result.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${result.id}` +
