@@ -2536,6 +2536,20 @@
  *     read is stated as a lower bound, and only the fleet's own
  *     repository inherits the items since the journal describes this
  *     install's learning machinery;
+ *   - the owner spend-budget audit journal's recurring churn cells:
+ *     the {at, provider, period, fromUsd, toUsd, by:'owner'} rows
+ *     setSpendBudget appends to spend-budget-audit.jsonl under the
+ *     account home (realHome()/.ashlr — spendBudgetAuditPath()'s own
+ *     resolution), folded per (provider, period) across distinct UTC
+ *     days inside the 7-day window
+ *     (spendBudgetBacklogItems below). Until now the journal had no
+ *     reader at all — the audit append is fire-and-forget inside the
+ *     owner-interactive verb — so cost-governance churn (a ceiling
+ *     raised again and again, a lockdown cut to zero, oscillating
+ *     policy) never became work even though cost is a first-class
+ *     outcome signal; items emit only for the fleet's own repository
+ *     since the journal describes this install's owner budgets and
+ *     carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2741,6 +2755,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
+import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5775,6 +5790,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // describes this install's learning machinery
   // (retroSweepBacklogItems below).
   await feed('retroSweepBacklogItems', () => retroSweepBacklogItems({ repo }));
+
+  // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
+  // toUsd, by:'owner'} rows setSpendBudget appends to
+  // spend-budget-audit.jsonl under the account home (realHome()/.ashlr —
+  // the writer's own spendBudgetAuditPath resolution). Until now the
+  // journal had no reader at all: the audit append is fire-and-forget
+  // inside the owner-interactive verb and nothing folded the rows back,
+  // so cost-governance churn — a provider ceiling raised again and again,
+  // a lockdown cut to zero, oscillating policy — never became work even
+  // though cost is a first-class outcome signal in router weights,
+  // lane-auto scores and `phm spend`. A (provider, period) cell emits
+  // only at three changes across two distinct UTC days inside the
+  // 7-day window; only well-formed writer-shape rows count, rows ahead
+  // of the fold clock or outside the window are excluded, a truncated
+  // tail is stated as recorded floors, and only the fleet's own
+  // repository inherits the items since the journal describes this
+  // install's owner budgets and carries no repo column.
+  await feed('spendBudgetBacklogItems', () => spendBudgetBacklogItems({ repo }));
   return { items, errors };
 }
 
