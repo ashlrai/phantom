@@ -11,7 +11,7 @@ import { INBOX_MAX_CHARS, readInboxEntries } from '../core/fleet/mason-inbox.js'
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
-const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--frame <cli>] [--json]
+const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
@@ -66,6 +66,25 @@ COMMS INBOX markers — the same frame every agents bus read's --frame produces
 — with --json carrying it as framed beside the full view and the cut stated
 when the 32 KiB bound clips the page; --frame must be one of
 ${BUS_CLIS.join(', ')}.
+--watch streams the same filtered view as JSONL — one complete snapshot of the
+same UnifiedInbox JSON per interval (default 1000 ms; --interval-ms
+1000..60000, --max-samples 1..10000) — so an agent or operator watches pending
+work arrive without polling; it applies every view filter and --limit to each
+sample and stays a stream that takes no --frame. --new-only (requires
+--watch) emits the initial selection, then only items whose stable
+<source>:<ref> id was absent from the previous sample's page — additions to
+the visible page, never a delivery cursor; under it items is the
+newly-appeared subset while total, sources and omitted still report the
+whole matched view (omitted then counts every matched item the sample did not
+list, carryover included), and each sample adds observation {bounded,
+selectionReduced, recovered}: bounded is always true — per-source caps and
+the item cap can hide arrivals — selectionReduced marks items the previous
+sample showed that this one does not (resolved, expired or hidden by a
+degraded source; pending items leaving is the normal lifecycle, not loss) and
+recovered marks a sample where every source degraded or unavailable last time
+is healthy again. Snapshots can repeat items, are process-local observation,
+not durable delivery, and SIGINT/SIGTERM stop the stream; --new-only,
+--interval-ms and --max-samples are refused without --watch.
 read and post read and write the owner's local inbox file. Output is JSON; post returns the receiver acknowledgement.
 --receipt-only on post returns only the acknowledgement status, channel and durable deduplication key, or a failure reason; it excludes message text and private paths.
 Read options select the newest matching entries (default limit 50), returned oldest first; source is metadata, not identity.
@@ -209,16 +228,33 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
     const invalid = (): number => { console.log(JSON.stringify({ status: 'invalid' })); return 2; };
     // Bare `inbox` — optionally --json plus view filters — is the unified pending view.
     if (args.length === 0 || args[0] !== 'read' && args[0] !== 'post') {
-      let json = false, blocking = false;
+      let json = false, blocking = false, watch = false, newOnly = false;
       let source: UnifiedInboxSource | undefined, kind: UnifiedInboxKind | undefined,
         severity: UnifiedInboxSeverity | undefined, itemId: string | undefined,
         job: string | undefined, contains: string | undefined, frame: string | undefined;
       let sinceMs: number | undefined, beforeMs: number | undefined, limit: number | undefined;
+      let intervalMs: number | undefined, maxSamples: number | undefined;
       const seen = new Set<string>();
       for (let i = 0; i < args.length; i++) {
         const arg = args[i]!;
         if (arg === '--json' && !seen.has(arg)) { seen.add(arg); json = true; continue; }
         if (arg === '--blocking' && !seen.has(arg)) { seen.add(arg); blocking = true; continue; }
+        if (arg === '--watch' && !seen.has(arg)) { seen.add(arg); watch = true; continue; }
+        if (arg === '--new-only' && !seen.has(arg)) { seen.add(arg); newOnly = true; continue; }
+        if ((arg === '--interval-ms' || arg === '--max-samples') && !seen.has(arg)) {
+          const value = args[++i];
+          // The same numeric bounds `read --watch` applies: a flag-looking,
+          // blank, non-numeric, unsafe or out-of-range value is a missing
+          // bound, not a cadence.
+          if (value === undefined || value.startsWith('--') || !/^\d+$/.test(value)) return invalid();
+          const number = Number(value);
+          const maximum = arg === '--interval-ms' ? 60_000 : 10_000;
+          const minimum = arg === '--interval-ms' ? 1_000 : 1;
+          if (!Number.isSafeInteger(number) || number < minimum || number > maximum) return invalid();
+          seen.add(arg);
+          if (arg === '--interval-ms') intervalMs = number; else maxSamples = number;
+          continue;
+        }
         if (arg === '--frame' && !seen.has(arg)) {
           const value = args[++i];
           // The same --frame rule every agents bus read applies: one of the
@@ -299,6 +335,9 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
         }
         return invalid();
       }
+      if (!watch && (newOnly || intervalMs !== undefined || maxSamples !== undefined)) return invalid();
+      // --frame renders one bounded page; --watch stays a stream like `read --watch`.
+      if (watch && frame !== undefined) return invalid();
       const filter: UnifiedInboxFilter | undefined =
         source === undefined && kind === undefined && severity === undefined && !blocking &&
           itemId === undefined &&
@@ -312,15 +351,64 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               ...(beforeMs === undefined ? {} : { before: beforeMs }),
               ...(contains === undefined ? {} : { contains }),
               ...(blocking ? { blocking: true } : {}) };
-      const report = await readUnifiedInbox({ runsDir: options.runsDir, busRoot: options.busRoot,
-        ...(filter === undefined ? {} : { filter }) });
-      // --limit keeps only the first N ranked items of the matched view — the
-      // same edge slice GET /api/verse/comms/inbox and fleet_comms_inbox
-      // apply; total stays the true matched count and omitted covers the
-      // unshown tail, so a page never reads as the whole pending set.
-      const items = limit === undefined ? report.items : report.items.slice(0, limit);
-      const view: UnifiedInbox = limit === undefined ? report
-        : { ...report, items, omitted: Math.max(0, report.total - items.length) };
+      // One sample of the view: the filtered read with --limit's edge slice —
+      // the same slice GET /api/verse/comms/inbox and fleet_comms_inbox apply;
+      // total stays the true matched count and omitted covers the unshown
+      // tail, so a page never reads as the whole pending set.
+      const snapshot = async (): Promise<UnifiedInbox> => {
+        const report = await readUnifiedInbox({ runsDir: options.runsDir, busRoot: options.busRoot,
+          ...(filter === undefined ? {} : { filter }) });
+        const items = limit === undefined ? report.items : report.items.slice(0, limit);
+        return limit === undefined ? report
+          : { ...report, items, omitted: Math.max(0, report.total - items.length) };
+      };
+      if (watch) {
+        const controller = new AbortController();
+        const signals = options.signals ?? process;
+        const stop = (): void => controller.abort();
+        signals.on('SIGINT', stop);
+        signals.on('SIGTERM', stop);
+        // Item ids are stable (<source>:<ref>), so --new-only diffs the emitted
+        // page by id — an item that leaves the page and re-enters re-emits,
+        // the same previous-sample rule `read --watch --new-only` applies.
+        let previousIds: Set<string> | undefined;
+        let previousDegraded = false;
+        try {
+          for (let samples = 0; !controller.signal.aborted && (maxSamples === undefined || samples < maxSamples); samples++) {
+            const sample = await snapshot();
+            if (controller.signal.aborted) break;
+            if (newOnly) {
+              const currentIds = new Set(sample.items.map(item => item.id));
+              const shown = previousIds;
+              const fresh = shown === undefined ? sample.items : sample.items.filter(item => !shown.has(item.id));
+              const degraded = Object.values(sample.sources)
+                .some(source => source.state === 'degraded' || source.state === 'unavailable');
+              const observation = {
+                bounded: true as const,
+                selectionReduced: previousIds !== undefined && [...previousIds].some(id => !currentIds.has(id)),
+                recovered: previousDegraded && !degraded,
+              };
+              previousIds = currentIds;
+              previousDegraded = degraded;
+              console.log(JSON.stringify({ ...sample, items: fresh,
+                omitted: Math.max(0, sample.total - fresh.length), observation }));
+            } else {
+              console.log(JSON.stringify(sample));
+            }
+            if (maxSamples !== undefined && samples + 1 >= maxSamples) break;
+            try {
+              await (options.wait ?? ((ms, signal) => delay(ms, undefined, { signal })))(intervalMs ?? 1000, controller.signal);
+            } catch (error) {
+              if (!controller.signal.aborted) throw error;
+            }
+          }
+          return 0;
+        } finally {
+          signals.off('SIGINT', stop);
+          signals.off('SIGTERM', stop);
+        }
+      }
+      const view = await snapshot();
       if (frame !== undefined) {
         const framed = frameUnifiedInbox(frame as BusCli, unifiedViewLines(view));
         if (json) console.log(JSON.stringify({ ...view, framed })); else console.log(framed);
