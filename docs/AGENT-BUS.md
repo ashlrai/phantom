@@ -3201,7 +3201,11 @@ note/context body's `thread`), `--job` (the shared job-citation rule) and
 `--result` (the `work.result` outcome) — applied to the admitted page only:
 they narrow what the caller sees and never admit an envelope the ledger or
 journal refused, and `nextCursor` still advances over every scanned row, so a
-filtered read is a view of the page rather than a subscription. Uncertain reservations remain visible
+filtered read is a view of the page rather than a subscription. An ok page
+reports `admitted`, the admitted page's own size before the filters narrowed
+`messages`, so a filtered read answers "N admitted, M shown" instead of an
+empty-looking page; the count is page-scoped, never the whole-store total this
+paged read does not scan. Uncertain reservations remain visible
 and retryable. The unified comms inbox's `peer-dispatch` source lists the same
 journal's receipts whose `sent` trails `outcome` — results a peer still awaits
 that no other surface enumerates (the dispatch feed page reports only the
