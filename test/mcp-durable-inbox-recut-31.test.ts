@@ -89,6 +89,11 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     [{ limit: 0 }], [{ limit: 101 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: null }],
     [{ to: 5 }], [{ to: null }], [{ to: '' }], [{ to: 'has space' }],
     [{ from: {} }], [{ from: 'line\nbreak' }],
+    [{ with: 'has space' }], [{ with: 5 }], [{ with: null }], [{ with: '' }],
+    // `with` names the peer half of the `to`↔peer exchange; with no `to`
+    // anchor there is no exchange for it to bind — the same refusal
+    // `fleet bus-follow --with` and `phm comms bus read --with` apply.
+    [{ with: 'agent' }], [{ from: 'a', with: 'b' }], [{ to: 'x', with: 'has space' }],
     [{ id: 'has space' }], [{ id: 5 }], [{ id: null }],
     [{ inReplyTo: '' }], [{ inReplyTo: 'line\nbreak' }],
     [{ excludeFrom: 'has space' }], [{ excludeFrom: 5 }],
@@ -130,6 +135,8 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined });
     await client.callTool({ name: 'fleet_bus_inbox', arguments: { after: 3, limit: 5, to: 'w', from: 'a' } });
     expect(busInbox).toHaveBeenLastCalledWith({ after: 3, limit: 5, to: 'w', from: 'a' });
+    await client.callTool({ name: 'fleet_bus_inbox', arguments: { to: 'w', with: 'p' } });
+    expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: 'w', from: undefined, with: 'p' });
     await client.callTool({ name: 'fleet_bus_inbox', arguments: { priority: 'P1', job: 'RQ-1', contains: 'Fake' } });
     expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined,
       filters: { priority: 'P1', job: 'RQ-1', contains: 'fake' } });
@@ -207,6 +214,32 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     expect(rows(sender.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2', 'a3']);
     const combined = await callInbox(client, { to: 'agent:worker', from: 'bot' });
     expect(rows(combined.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2']);
+  });
+
+  it('keeps only the to↔peer exchange the with filter names', async () => {
+    expect(registerAgentIdentity({ handle: 'worker', aliases: ['w-ops'] }, { root: fleetRoot() }).status).toBe('created');
+    expect(registerAgentIdentity({ handle: 'bot' }, { root: fleetRoot() }).status).toBe('created');
+    expect(registerAgentIdentity({ handle: 'leader' }, { root: fleetRoot() }).status).toBe('created');
+    // bot→worker exchange under every label of both identities.
+    expect(post('a1', { to: 'agent:worker', from: 'agent:bot' }).status).toBe('posted');
+    expect(post('a2', { to: 'w-ops', from: 'bot' }).status).toBe('posted');
+    // worker→bot, the reverse direction of the same pair.
+    expect(post('a3', { to: 'agent:bot', from: 'worker' }).status).toBe('posted');
+    // A different sender to the worker, and worker mail elsewhere.
+    expect(post('a4', { to: 'agent:worker', from: 'agent:leader' }).status).toBe('posted');
+    expect(post('a5', { to: 'elsewhere', from: 'agent:bot' }).status).toBe('posted');
+    const client = await connect();
+    // --to worker --with bot keeps only bot→worker: the reverse direction,
+    // the other sender and the elsewhere-bound row all stay out.
+    const exchange = await callInbox(client, { to: 'worker', with: 'bot' });
+    expect(rows(exchange.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2']);
+    // `with` resolves the peer through the same identity registry as `to`:
+    // another label of the bot identity names the same exchange.
+    const peerLabel = await callInbox(client, { to: 'agent:worker', with: 'agent:bot' });
+    expect(rows(peerLabel.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2']);
+    // A peer that is not the sender drops the row even under a matching to.
+    const otherPeer = await callInbox(client, { to: 'agent:worker', with: 'agent:leader' });
+    expect(rows(otherPeer.parsed).map(row => row.envelope.id)).toEqual(['a4']);
   });
 
   it('keeps exact-label matching for a case-variant agent ref', async () => {

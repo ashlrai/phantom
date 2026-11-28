@@ -40,6 +40,9 @@ export interface FleetBusInboxArgs {
   to?: string;
   /** Sender routing label; matches any label of the same registered agent identity. */
   from?: string;
+  /** Peer routing label in the `to`↔peer exchange; requires `to` — the same
+   * pairwise rule `fleet bus-follow --with` and `phm comms bus read --with` apply. */
+  with?: string;
   /** Optional read filters — the same dimensions `phm comms bus read` applies. */
   filters?: FleetBusInboxFilters;
   /** Also report `matched` — the true filtered total across the whole retained
@@ -52,7 +55,7 @@ export interface FleetBusInboxDeps {
   list?: typeof listBusInboxAfter;
 }
 
-const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from', 'matched',
+const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from', 'with', 'matched',
   'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'bodyKind', 'result', 'channel', 'since', 'before', 'contains']);
 /** The printable-label rule `--thread`, `--job` and the address fields share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -78,12 +81,16 @@ function addressLabel(value: unknown): value is string {
  */
 export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusInboxArgs | null {
   const after = args['after'] ?? 0, limit = args['limit'] ?? DEFAULT_FLEET_BUS_INBOX_READ;
-  const to = args['to'], from = args['from'];
+  const to = args['to'], from = args['from'], withPeer = args['with'];
   if (Object.keys(args).some(key => !INBOX_KEYS.has(key)) ||
     args['after'] === null || args['limit'] === null ||
     typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0 ||
     typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_FLEET_BUS_INBOX_READ ||
-    to !== undefined && !addressLabel(to) || from !== undefined && !addressLabel(from)) return null;
+    to !== undefined && !addressLabel(to) || from !== undefined && !addressLabel(from) ||
+    // `with` names the peer half of the `to`↔peer exchange; with no `to`
+    // anchor there is no exchange for it to bind — the same refusal
+    // `fleet bus-follow --with` and `phm comms bus read --with` apply.
+    withPeer !== undefined && (!addressLabel(withPeer) || to === undefined)) return null;
 
   const filters: FleetBusInboxFilters = {};
   for (const key of ['id', 'inReplyTo', 'excludeFrom'] as const) {
@@ -144,6 +151,7 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
   if (matched !== undefined && typeof matched !== 'boolean') return null;
 
   return { after, limit, to: to as string | undefined, from: from as string | undefined,
+    ...(withPeer === undefined ? {} : { with: withPeer as string }),
     ...(matched === undefined ? {} : { matched }),
     ...(Object.keys(filters).length === 0 ? {} : { filters }) };
 }
@@ -188,7 +196,7 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
     return { ...base, sourceState: page.status, messages: null, returnedMessages: null, nextCursor: null,
       ...(input.matched ? { matched: null } : {}) };
   }
-  const matchers = busPageAddressMatchers({ to: input.to, from: input.from, excludeFrom: filters?.excludeFrom });
+  const matchers = busPageAddressMatchers({ to: input.to, from: input.from, excludeFrom: filters?.excludeFrom, with: input.with });
   const filtered = filterBusInboxPage(page, filters ?? {}, matchers);
   const messages = filtered.status === 'ok' ? filtered.messages : [];
   // `matched` counts every filter-kept live receipt after `after` through the

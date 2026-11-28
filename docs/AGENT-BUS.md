@@ -10,7 +10,12 @@ GET `/api/verse/agent-bus?after=<cursor>&limit=<1..100>` (default limit 50)
 returns a cursor page: `{ v: 1, status, messages: [{ cursor, receivedAt,
 envelope }], nextCursor }`. The same read takes the shared bus page
 filters — `to`, `from` and `excludeFrom` resolve routing labels through
-the agent identity registry with exact-label fallback, `id` and
+the agent identity registry with exact-label fallback, `with` keeps only
+the two-way exchange the `to` agent and one peer name — an envelope's `to`
+matching the `to` ref's labels and its `from` the peer's, the same pairwise
+rule `fleet bus-follow --with`, `agents bus inbox --with` and `phm messages
+--with` apply, and requiring `to` since with no addressed agent there is no
+exchange to bind — `id` and
 `inReplyTo` are exact own-field matches, `priority` is one P0–P3 band,
 `kind` one protocol kind, `topic` a topic name or `ns.*` prefix, and
 `thread`, `job`, `channel`, `bodyKind`, `result`, `since`, `before` and

@@ -19,7 +19,7 @@ import { parseSince } from './agent-messages.js';
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
 import {
   BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
-  validateBusEnvelope, type BusPriority, type BusProtocolKind,
+  validateBusEnvelope, type BusEnvelope, type BusPriority, type BusProtocolKind,
 } from './bus-envelope.js';
 
 /** Raw address refs as the caller spelled them; each resolves to a matcher. */
@@ -30,6 +30,10 @@ export interface BusPageAddressRefs {
   from?: string;
   /** Sender routing label excluded under the same identity-label rule. */
   excludeFrom?: string;
+  /** Peer routing label in the `to`↔peer exchange `with` names; resolves
+   * through the same identity registry and requires `to` — the pairwise rule
+   * `fleet bus-follow --with` applies. */
+  with?: string;
 }
 
 /** The scalar and body filters every bus page read shares. */
@@ -68,6 +72,11 @@ export interface BusPageMatchers {
   to?: (value: string) => boolean;
   from?: (value: string) => boolean;
   excludeFrom?: (value: string) => boolean;
+  /** The `to`↔`with` exchange predicate over the whole envelope — present only
+   * when both refs are (`with` requires `to`); keeps a row only when its `to`
+   * matches the `to` ref's labels and its `from` the `with` peer's, the same
+   * pairwise rule `fleet bus-follow --with` applies. */
+  with?: (envelope: BusEnvelope) => boolean;
 }
 
 /**
@@ -79,12 +88,21 @@ export interface BusPageMatchers {
  */
 export function busPageAddressMatchers(refs: BusPageAddressRefs, options: { root?: string } = {}): BusPageMatchers {
   const matchers: BusPageMatchers = {};
-  if (refs.to === undefined && refs.from === undefined && refs.excludeFrom === undefined) return matchers;
+  if (refs.to === undefined && refs.from === undefined && refs.excludeFrom === undefined && refs.with === undefined) return matchers;
   const read = readAgentRegistry({ root: options.root });
   const registry = read.status === 'ok' ? read.registry : undefined;
   if (refs.to !== undefined) matchers.to = agentRefAddressMatcher(refs.to, registry);
   if (refs.from !== undefined) matchers.from = agentRefAddressMatcher(refs.from, registry);
   if (refs.excludeFrom !== undefined) matchers.excludeFrom = agentRefAddressMatcher(refs.excludeFrom, registry);
+  // `with` binds the `to` anchor into the pairwise exchange the way
+  // `fleet bus-follow --with` does: with no `to` there is no exchange for the
+  // peer to pair with, so the ref resolves to no matcher — callers validate
+  // the pair before reaching here.
+  if (refs.with !== undefined && refs.to !== undefined) {
+    const toMatch = agentRefAddressMatcher(refs.to, registry);
+    const peerMatch = agentRefAddressMatcher(refs.with, registry);
+    matchers.with = envelope => toMatch(envelope.to) && peerMatch(envelope.from);
+  }
   return matchers;
 }
 
@@ -98,6 +116,10 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
     (channelPrefix === undefined || envelope.to.startsWith(channelPrefix)) &&
     (matchers.from === undefined || matchers.from(envelope.from)) &&
     (matchers.excludeFrom === undefined || !matchers.excludeFrom(envelope.from)) &&
+    // `with` is the pairwise exchange the `to` anchor and one peer name — a
+    // whole-envelope predicate the matcher builder emits only beside `to`,
+    // the same rule `fleet bus-follow --with` applies.
+    (matchers.with === undefined || matchers.with(envelope)) &&
     (filters.priority === undefined || envelope.priority === filters.priority) &&
     (filters.kind === undefined || protocolOf(envelope.body)?.kind === filters.kind) &&
     (filters.topic === undefined || topicMatches(filters.topic, protocolOf(envelope.body)?.topic ?? '')) &&
@@ -112,7 +134,8 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
 
 function anyFilterSet(filters: BusPageFilters, matchers: BusPageMatchers): boolean {
   return Object.values(filters).some(value => value !== undefined) ||
-    matchers.to !== undefined || matchers.from !== undefined || matchers.excludeFrom !== undefined;
+    matchers.to !== undefined || matchers.from !== undefined || matchers.excludeFrom !== undefined ||
+    matchers.with !== undefined;
 }
 
 /**
@@ -167,7 +190,7 @@ export function countBusPageMatches(
 
 /** The query keys the raw bus page read accepts, in documentation order. */
 export const BUS_PAGE_QUERY_PARAMS = [
-  'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'id', 'inReplyTo',
+  'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo',
   'priority', 'kind', 'topic', 'thread', 'job', 'channel', 'bodyKind',
   'result', 'since', 'before', 'contains',
 ] as const;
@@ -180,6 +203,7 @@ export interface BusPageQueryInput {
   to?: string;
   from?: string;
   excludeFrom?: string;
+  with?: string;
   id?: string;
   inReplyTo?: string;
   priority?: string;
@@ -237,12 +261,16 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
   if (input.matched !== undefined && input.matched !== 'true') return invalid('Invalid matched.');
   const refs: BusPageAddressRefs = {};
   const filters: BusPageFilters = {};
-  for (const key of ['to', 'from', 'excludeFrom'] as const) {
+  for (const key of ['to', 'from', 'excludeFrom', 'with'] as const) {
     const value = input[key];
     if (value === undefined) continue;
     if (!addressLabel(value)) return invalid(`Invalid ${key} address.`);
     refs[key] = value;
   }
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // anchor there is no exchange for it to bind, the same refusal
+  // `fleet bus-follow --with` and `phm messages --with` apply.
+  if (refs.with !== undefined && refs.to === undefined) return invalid('with requires to.');
   for (const key of ['id', 'inReplyTo'] as const) {
     const value = input[key];
     if (value === undefined) continue;
