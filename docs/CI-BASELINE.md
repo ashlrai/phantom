@@ -20,18 +20,23 @@ Master evidence queries GitHub Actions by both branch and current commit SHA,
 so a newer run on another branch at the same commit cannot replace a master run.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
-`full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build` and
-`publish-canonical-npm`, matched by workflow file basename) are not master
-check evidence: they land on nearly every tip through push, schedule and
-workflow_run triggers, their jobs check out unpinned refs that can never
-satisfy the head-proof rule, and none of them prints a failure shape the
-parsers recognize — a red run there is release-pipeline evidence carried by
-its own ledgers, not a `shared-baseline` group. Counting them would mark
-every open PR unknown on every tip and leave probable-flake and
-update-branch readiness unreachable. The exclusion is deliberately narrow:
-a workflow that can print a recognized failure — or one the list has never
-seen — still counts, so an unrecognized automation workflow fails toward
-unknown, never toward clean.
+`full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
+`publish-canonical-npm` and `preflight-fixer`, matched by workflow file
+basename) are not master check evidence. The release-automation set lands
+on nearly every tip through push, schedule and workflow_run triggers,
+checks out unpinned refs that can never satisfy the head-proof rule, and
+prints no failure shape the parsers recognize — a red run there is
+release-pipeline evidence carried by its own ledgers, not a
+`shared-baseline` group. `preflight-fixer` is excluded for a different
+reason: it checks out `ref: master`, which resolves at step time and can
+land on a different commit than the run's head, so its checkout can never
+prove the analyzed head — counted as evidence its runs (four crons a day
+plus every auto-tag dispatch) could only mark masterKnown false, never
+group. Leaving them in would mark every open PR unknown on every tip and
+leave probable-flake and update-branch readiness unreachable. The exclusion is deliberately narrow: a workflow that can
+print a recognized failure on a provable checkout — or one the list has
+never seen — still counts, so an unrecognized automation workflow fails
+toward unknown, never toward clean.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`
@@ -46,7 +51,19 @@ A later conflicting receipt invalidates earlier matching proof. For jobs
 using checkout ref echoes as proof, the ref must equal the analyzed head exactly. An
 unpinned checkout (which falls back to the event's merge commit on pull
 requests), a non-SHA ref or a second checkout of anything else leaves the
-job unverifiable. A log with a checkout step and no valid head proof keeps
+job unverifiable -- with one exception: on `push`, `schedule` and
+`workflow_dispatch` runs GITHUB_SHA is the run's head SHA by definition,
+so a checkout step whose `with:` block carries no `ref:` key at all
+resolves to the analyzed head and verifies without an echo. That is the
+checkout form the scheduled ops workflows (companion-smoke,
+install-smoke, perf-budget, unrelated-pr-recover, release-flow-metrics,
+custody) use; on `pull_request`/`pull_request_target` the fallback is the
+event merge commit or base ref, on `workflow_run` the triggering run's
+context, and on a missing or unrecognized event nothing is provable, so
+those keep requiring an explicit `ref:` echo or binding receipt. A `ref:`
+key of any value still counts as pinned -- `ref: master` resolves at step
+time and can land on a different commit than head_sha, so it never
+verifies. A log with a checkout step and no valid head proof keeps
 freshness unknown even when it contains no recognizable failure or test pass.
 Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
