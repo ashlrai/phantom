@@ -1387,6 +1387,28 @@ describe('text output names outcomes in plain words', () => {
       expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', leader: true });
     } finally { vi.restoreAllMocks(); }
   });
+  it('beat --json reports the session deadline it just renewed', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      // expiresAt is the session's new deadline in epoch ms — the same
+      // convention renew/complete use — so a beater outside `beat --watch`
+      // learns when its next beat must land instead of meeting session-expired.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      const reply = JSON.parse(last(lines));
+      expect(reply).toMatchObject({ command: 'beat', nodeId: 'box', leader: true });
+      expect(reply['expiresAt']).toBe(1_000_000 + 30_000);
+      // A later beat reports the correspondingly later deadline.
+      advance(5_000);
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))['expiresAt']).toBe(1_005_000 + 30_000);
+      // The heartbeat primitive returns the same stored deadline.
+      const nodeSession = nodes().join('other', { owners: ['acme'] })!;
+      const beat = nodes().heartbeat(nodeSession)!;
+      expect(beat.expiresAt).toBe(1_005_000 + 30_000);
+      expect(nodes().snapshot().nodes.find(n => n.nodeId === 'other')!.expiresAt).toBe(beat.expiresAt);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('status names why a waiting job has no taker', async () => {
     const { deps, nodes, lines } = harness();
     try {

@@ -453,7 +453,11 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const s = session();
       const beat = nodes.heartbeat(s, { ...(capacity === undefined ? {} : { capacity }), ...(isHostStats(hostStats) ? { hostStats } : {}), ...(flags.has('--slots') ? { slots: boundedNum(flags, '--slots', 64, SLOTS_FIX) } : {}), ...(usage === undefined ? {} : { usage }), ...(auth === undefined ? {} : { auth: auth as NodeAuth }) });
       if (!beat) throw stale(s.nodeId, s.session);
-      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, ...(auth === undefined ? {} : { auth }) };
+      // expiresAt is the session's new deadline (epoch ms, same convention as
+      // renew/complete): a beater outside `beat --watch` learns when its next
+      // beat must land instead of discovering the lapse on the next pull.
+      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+        ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
       const jobId = needId(flags, '--job');

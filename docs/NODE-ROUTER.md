@@ -248,7 +248,9 @@ window. Ctrl-C or SIGTERM stops the loop and prints a confirmation; a beat that
 exits non-zero — a lapsed session, a refused flag — stops it at once with that
 beat's error. The watch flags are consumed by the dispatcher and never reach the
 beat parser, so older stores and pool primaries see only the usual beat
-arguments.
+arguments. Every beat's `--json` reply reports the session's new `expiresAt`
+(epoch ms) — the deadline its next beat must land before — so a beater that is
+not running the watch loop can pace itself instead of meeting `session-expired`.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same
