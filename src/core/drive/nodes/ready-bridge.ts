@@ -662,7 +662,12 @@ export async function runNodeBridge(opts: NodeBridgeOptions): Promise<NodeBridge
     for (const { decision, manifest, task } of staged) {
       let enqueued = false;
       try { enqueued = router.enqueue(manifest.routerJobId, { owner, requires: decision.requires, pack: decision.pack!, ...(task ? { task } : {}) }); } catch { /* next pass */ }
-      if (enqueued) writeAtomic(join(batchesDir(host), `${manifest.id}.json`), JSON.stringify({ ...manifest, state: 'offloaded' }) + '\n');
+      // Only a router-accepted job counts as claimed: a refused or failed
+      // enqueue leaves the manifest 'claimed' — the next pass's reconcile
+      // requeues the row — so counting the staged attempt would report an
+      // offload the router never took.
+      if (!enqueued) continue;
+      writeAtomic(join(batchesDir(host), `${manifest.id}.json`), JSON.stringify({ ...manifest, state: 'offloaded' }) + '\n');
       report.claimed.push(decision.job);
     }
     return report;
