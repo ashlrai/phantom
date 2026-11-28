@@ -7,6 +7,7 @@ import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { realHome } from '../src/core/real-home.js';
 import { readUnifiedBusStatus, type UnifiedBusStatusOptions } from '../src/core/agents/bus-status.js';
 import { busDeadLetterReason, busDeadLetterReport } from '../src/core/agents/bus-dead-letter.js';
+import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
 import { announceWork, sendDirectMessage, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
 import { writeOwnerChatReceipts, type OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
@@ -897,6 +898,30 @@ describe('deadLetters section', () => {
     // letter-for-letter on the same stored bodies.
     expect(busDeadLetterReason(busDeadLetterReport(paddedExhausted.body))).toBe('exhausted');
     expect(busDeadLetterReason(busDeadLetterReport(paddedNoRoute.body))).toBe('no-route');
+  });
+
+  it('tallies the same reason buckets the dedicated dead-letters read reports', () => {
+    const options = setup(NOW);
+    post(options, letter('dl-1', 'exhausted'));
+    post(options, letter('dl-2', ' expired '));
+    post(options, letter('dl-3', 'no-route'));
+    post(options, letter('dl-4', 'mystery'));
+    post(options, { id: 'dl-5', from: 'bus-router', to: 'bus.dead-letter', priority: 'P2',
+      ttl: LETTER_TTL, body: { note: 'not a letter' } });
+
+    const status = readUnifiedBusStatus(options).deadLetters;
+    const read = readBusDeadLetters({ root: options.root, now: options.now });
+    expect(read.status).toBe('ok');
+    if (read.status !== 'ok') return;
+    // One letter, one verdict: the status tally's buckets are exactly the
+    // per-letter `reasonKind` the dedicated read classifies through the same
+    // shared classifier, and `pending` is the same total `matched` reports.
+    const readReasons = { exhausted: 0, expired: 0, noRoute: 0, other: 0 };
+    for (const item of read.letters) {
+      readReasons[item.reasonKind === 'no-route' ? 'noRoute' : item.reasonKind]++;
+    }
+    expect(status).toEqual({ source: 'available', pending: read.matched,
+      reasons: readReasons, truncated: false });
   });
 
   it('reports a verified-empty sink on a live store with no letters', () => {
