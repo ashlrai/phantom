@@ -29,7 +29,7 @@ export const TOP_LEVEL_COMMANDS: string[] = [
   'roadmap', 'stack', 'ecosystem', 'digest', 'sweep', 'seams', 'verify', 'engineering-receipt', 'verify-safety', 'verify-pr', 'release-articles', 'release', 'releases', 'local', 'preflight',
   'conductor-permit', 'signals', 'friction',
   'onboard', 'demo', 'orient', 'docs', 'completions', 'plugins', 'x', 'comms', 'comms-agent', 'mason', 'outbox',
-  'agentnet', 'amplify', 'channels', 'context', 'connectors', 'imessage', 'memory', 'route', 'radar', 'observe', 'growth', 'world', 'settings', 'drafts',
+  'agentnet', 'amplify', 'channels', 'context', 'connectors', 'imessage', 'memory', 'route', 'radar', 'observe', 'growth', 'world', 'settings', 'drafts', 'forum',
   'director', 'best-of-n', 'invent', 'ideas', 'resource', 'resources', 'repos', 'usage', 'version', 'help',
   'skills', 'universe', 'runtime', 'tune', 'tools', 'inventory', 'pools', 'messages', 'map',
   // Dispatched by index.ts but previously missing here, so completion and
@@ -224,6 +224,9 @@ const SUBCOMMANDS: Record<string, string[]> = {
   agentnet: ['peers', 'channels', 'identity', '--json', '--help'],
   amplify: ['status', 'tick', 'goal', '--json', '--help'],
   channels: ['add', 'status', 'slack', 'map', 'probe', 'run', '--seconds', '--json', '--help'],
+  forum: ['channels', 'read', 'commitments', 'post', 'reply', 'invite', 'bridge', 'sweep', 'standup', 'tick',
+    '--channel', '--thread', '--limit', '--done', '--id', '--author', '--kind', '--body', '--parent', '--title',
+    '--payload', '--client-id', '--signature', '--member', '--adapter', '--disabled', '--metrics', '--json', '--help'],
   stack: ['status', 'list', 'providers', 'recommend', 'scan', 'doctor', 'add', 'apply'],
   ecosystem: ['doctor', 'changelog'],
   roadmap: ['run', 'resume', 'status'],

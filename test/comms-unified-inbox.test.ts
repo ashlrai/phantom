@@ -1032,10 +1032,20 @@ describe('forum mentions in the bus source', () => {
       detail: 'thread t-abc123 · post p-def456 · channel general · from forum · cursor 1',
       since: new Date(now).toISOString(),
       expiresAt: new Date(now + 600_000).toISOString(),
-      act: [`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
+      act: [`phm forum read --thread t-abc123`, `phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
     });
     expect(items[0]!.jobIds).toBeUndefined();
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('deep-links the forum read only for a token-shaped thread id', async () => {
+    const unsafe = postMention(mentionBody({ threadId: 't-abc; rm -rf' }));
+    const missing = postMention({ type: 'forum.mention' });
+    const inbox = await read();
+    for (const id of [unsafe, missing]) {
+      const item = inbox.items.find(i => i.id === `bus-mention:${id}`)!;
+      expect(item.act).toEqual([`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead']);
+    }
   });
 
   it('drops an expired mention and never mistakes one for claimable work', async () => {
