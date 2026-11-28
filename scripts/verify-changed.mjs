@@ -308,6 +308,37 @@ const VERSION_SYNC_INPUTS = new Set([
   'desktop/README.md', 'README.md', 'docs/QUICKSTART.md',
 ]);
 
+/**
+ * test/doc-facts.test.ts holds the agent-facing docs to the real CLI:
+ * every `phm`/`ashlr` invocation, verb and `--flag` a listed doc or site
+ * page shows must exist — commands and verbs come from
+ * src/cli/completions and every flag spelling is scanned across all of
+ * src/ — and the companion server list must match .mcp.json while
+ * documented `npm run` scripts must exist in package.json. Merge Gate's
+ * docs-mode selection picks the suite up when a listed doc changes (the
+ * suite names each doc path literally, so the doc-reader grep finds it)
+ * and the related-test graph selects it for src/cli/completions edits,
+ * but a flag whose last src/ spelling an unrelated edit removes stales a
+ * documented fact that no fast check names — verify-changed's docs pass
+ * ran check:docs, never this suite, so the drift surfaced only on the
+ * scheduled master run. The trigger therefore mirrors the suite's inputs:
+ * the doc pages (root and docs/ markdown, docs text sources, the site
+ * pages and site README — asset trees stay out), the two manifests, the
+ * suite itself, and every .ts/.tsx/.mjs/.js under src/ the flag scan
+ * reads. Deletions count: removing a listed doc or the last spelling of
+ * a documented flag fails the suite the same way an edit does.
+ */
+const DOC_FACTS_SUITE = 'test/doc-facts.test.ts';
+const DOC_FACTS_SRC_FILE = /^src\/.*\.(?:ts|tsx|mjs|js)$/;
+const affectsDocFacts = (path) =>
+  (path.startsWith('docs/') && /\.(?:md|txt)$/i.test(path)) ||
+  (path.startsWith('site/') && (HTML_FILE.test(path) || DOC_MARKDOWN.test(path))) ||
+  (!path.includes('/') && DOC_MARKDOWN.test(path)) ||
+  path === '.mcp.json' ||
+  path === 'package.json' ||
+  path === DOC_FACTS_SUITE ||
+  DOC_FACTS_SRC_FILE.test(path);
+
 /** Pure selection: keep deleted paths for the web decision, but never lint them. */
 export function selectChangedFiles(changedPaths, existingPaths) {
   const changed = [...new Set(changedPaths)].filter(Boolean).sort();
@@ -397,6 +428,7 @@ export function selectChangedFiles(changedPaths, existingPaths) {
       path.startsWith(CAPS_GENERATOR_PREFIX) ||
       CAPS_GENERATOR_INPUTS.has(path)),
     versionSyncCheck: changed.some((path) => VERSION_SYNC_INPUTS.has(path) || path === VERSION_SYNC_FILE),
+    docFactsCheck: changed.some(affectsDocFacts),
   };
 }
 
@@ -3282,6 +3314,11 @@ function main() {
     }
   } else {
     console.log('PASS docs check skipped: no markdown change or file deletion');
+  }
+  if (selection.docFactsCheck) {
+    run('doc facts', 'scripts/test-ci.mjs', [DOC_FACTS_SUITE]);
+  } else {
+    console.log('PASS doc facts skipped: no agent doc, site page, manifest or src change');
   }
   if (selection.llmsIndexCheck) {
     run('docs llms index freshness', 'scripts/generate-docs-llms.mjs', ['--check']);
