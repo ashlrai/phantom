@@ -4,13 +4,15 @@ import {
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
+  JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
+  LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
   NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
-  WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END,
+  WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetNeedsAnswer, frameFleetWorkBoard,
-  frameMasonInboxRead, frameOwnerThread, framePeerMail,
+  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
+  frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameOwnerThread, framePeerMail, frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
@@ -68,6 +70,15 @@ describe('bus frame UTF-8 byte budget', () => {
     ['needs-answer', NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
       (text: string) => frameFleetNeedsAnswer('codex',
         Array(200).fill(`nm-000000000000 answered via cli at 2026-01-01T00:00:00.000Z (bus cursor 1)\nitem: ${text}\nreply: ${text}`))],
+    ['worklog', WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
+      (text: string) => frameWorklog('codex',
+        Array(200).fill(`01-01 00:00 leader   ${text}`))],
+    ['job-log', JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
+      (text: string) => frameJobLog('codex',
+        Array(200).fill(`01-01 00:00 work · model-a · phantom  J1  ${text}  Merged PR 1`))],
+    ['leader-board', LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
+      (text: string) => frameFleetLeaderBoard('codex',
+        Array(200).fill(`  nm-000000000000  ${text}`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
