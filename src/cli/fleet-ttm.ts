@@ -59,10 +59,19 @@ export async function cmdFleetTtm(args: string[], deps: FleetTtmDependencies = {
   }
   let hours = 24, json = false, seenHours = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--hours' && !seenHours && args[i + 1] && Number.isFinite(Number(args[i + 1])) && Number(args[i + 1]) > 0) {
-      hours = Number(args[++i]); seenHours = true;
-    } else { console.error(usage); return 2; }
+    const arg = args[i]!;
+    if (arg === '--json' && !json) { json = true; continue; }
+    // --hours=<N> spells the same flag as --hours <N> — the form the node, org
+    // and fleet unfed parsers already take.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== '--hours' || seenHours) { console.error(usage); return 2; }
+    const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
+    const value = raw === undefined ? NaN : Number(raw);
+    if (!Number.isFinite(value) || value <= 0) { console.error(usage); return 2; }
+    if (eq === -1) i++;
+    hours = value;
+    seenHours = true;
   }
   try {
     const report = fleetTtm(await deps.read(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl')), hours, deps.now());
