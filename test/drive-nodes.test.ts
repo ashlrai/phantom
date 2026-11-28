@@ -1219,9 +1219,10 @@ describe('text output names outcomes in plain words', () => {
         'Join this computer: phm node join --owner acme --watch',
       ].join('\n'));
       const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
-      // enqueue names the id; a duplicate id is a fact, not a failure.
+      // enqueue names the id and the node the plan routes it to; a duplicate
+      // id is a fact, not a failure.
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j1.');
+      expect(last(lines)).toBe('Enqueued j1. Routes to box.');
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
@@ -1338,6 +1339,36 @@ describe('text output names outcomes in plain words', () => {
           differs: [{ field: 'requires', queued: '(none)', requested: 'gh' }] } });
       expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j4 already exists — completed (withdrawn by the producer) under owner acme — spec differs: requires (queued (none); requested gh). Job ids are single-use — pick a new id for different work.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('enqueue names the node or the fix that will take the job', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // No live node in the scope: the first enqueue already prints the same
+      // join fix `phm node plan` would — standalone --watch keep-alive included
+      // — instead of a bare "Enqueued" that hides the dead end until a plan.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe("Enqueued j1. No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      // --json carries the same assignment as a route object for machine callers.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j2', enqueued: true,
+        route: { nodeId: null, fix: expect.stringContaining('phm node join --owner acme --caps gh --watch') } });
+      // A live node that lacks the required cap gets the caps rejoin fix, not a
+      // silent enqueue; a job it can take names the node it routes to.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
+      expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
+      expect(last(lines)).toBe('Enqueued j4. Routes to box.');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j5', enqueued: true,
+        route: { nodeId: 'box' } });
+      // An idempotent retry is enqueued:false — no route field: the stored job
+      // may already be claimed or finished, where a fresh assignment misleads.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
+      const retry = JSON.parse(last(lines));
+      expect(retry).toMatchObject({ command: 'enqueue', jobId: 'j4', enqueued: false });
+      expect(retry).not.toHaveProperty('route');
     } finally { vi.restoreAllMocks(); }
   });
   it('beat confirms the heartbeat in plain words, naming auth only when probed', async () => {

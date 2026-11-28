@@ -1,6 +1,6 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
 import { hostname } from 'node:os';
-import type { DriveNodes, NodesStore } from '../core/drive/nodes/index.js';
+import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
 import { PROVIDER_LOGIN_COMMANDS, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
@@ -369,7 +369,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // instead. Job ids are single-use — withdraw cannot free one — so the only
     // fix is a new id.
     const jobId = String(out['jobId']);
-    if (out['enqueued'] === true) return `Enqueued ${jobId}.`;
+    if (out['enqueued'] === true) {
+      // The reply carries the plan's assignment for the job just queued, so the
+      // first enqueue answers "who takes this" — a node id, or the same fix
+      // `phm node plan` prints when no live node can.
+      const route = out['route'] as { nodeId?: string | null; fix?: string } | undefined;
+      if (route === undefined) return `Enqueued ${jobId}.`;
+      return route.nodeId
+        ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
+        : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+    }
     const existing = out['existing'] as { state?: string; owner?: string | null; producerWithdrawn?: true;
       differs?: { field: string; queued: string; requested: string }[] } | undefined;
     if (existing === undefined) return `Job ${jobId} already exists; nothing changed.`;
@@ -710,6 +719,28 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (autoCaps === undefined && Array.isArray(caps)) {
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
+      }
+    }
+    // A fresh enqueue's reply is the bare id; the job it queued is the same one
+    // `phm node plan` routes, so name that assignment — a node id, or the plan's
+    // own fix when no live node can take it — instead of leaving the first
+    // enqueue a dead end only a separate `plan` reveals. Only enqueued:true
+    // carries it: an idempotent retry's stored job may already be running or
+    // finished, where a route would mislead. The plan verb is re-run rather than
+    // drive.plan so the fix keeps the standalone --watch keep-alive `plan`
+    // prints; the enqueue flags already hold --owner, which plan reads. Reply-
+    // level like join's `next`, so it rides --json too; the pool path returned
+    // to cmdNodePool above.
+    if (verb === 'enqueue' && out['enqueued'] === true) {
+      try {
+        const planned = runNodeFleet('plan', flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true })['routes'] as RouteAssignment[] | undefined;
+        const route = planned?.find(a => a.jobId === String(out['jobId']));
+        if (route !== undefined) out['route'] = route;
+      } catch {
+        // The job is already recorded; a route that cannot be planned is an
+        // annotation, not a reason to fail the enqueue that just succeeded —
+        // the reply falls back to the bare id, the same degrade liveSession
+        // and the join gh probe already use.
       }
     }
     // status/list name each expired node's rejoin command. Text only: the
