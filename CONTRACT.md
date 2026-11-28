@@ -1859,7 +1859,13 @@ Reports also carry `fleetStop` (`admission_stopped` | `global_admission` | null)
 tick's fleet-wide stop in the dispatcher's own codes, read from status.json's
 `paused`/`admission` verdict for either source. Published `blocked` codes
 provide fallback evidence, and derived per-lane reasons use the fleet-wide
-stop when recorded. Every report carries `statusAsOf` (status.json's `last_tick`
+stop when recorded. `fleetStopWhy` (`string | null`) names the recorded
+reason the stop fired, assembled only from status.json's own fields: the
+`paused` marker parsed like the PAUSE file (timestamp plus reasons), the
+same-tick admission block's `gate_reason`/`reason`, or — when the
+dispatcher kept no reason string — the running/cap and launched/claim_limit
+comparisons; it is bounded plain text and stays null when the stop carried
+no readable detail or no stop was recorded. Every report carries `statusAsOf` (status.json's `last_tick`
 as ISO-8601, or null) and `statusFresh` (boolean, or null when no evaluation
 clock was supplied): fresh requires a `dispatchd.status.v1` schema, a
 parseable non-future `last_tick`, and an age within the same two-minute

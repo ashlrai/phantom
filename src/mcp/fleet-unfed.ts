@@ -4,7 +4,7 @@
  * assembly `phm fleet unfed --json` serves: each lane's running/target,
  * utilization, headroom and the ready rows waiting under another lane's
  * hint (`fleet.unfed.v1`'s `resources`, `waiting`, `unfedLanes`,
- * `unfedSlots`, `fleetStop`, `statusAsOf`/`statusFresh`), plus the window
+ * `unfedSlots`, `fleetStop`/`fleetStopWhy`, `statusAsOf`/`statusFresh`), plus the window
  * folds — unfed ticks, route-decision overrides and rejections, claim
  * launches that left their hint, decided-job outcomes, and the Leader's
  * queue_reroute re-hints toward expiring-quota lanes.

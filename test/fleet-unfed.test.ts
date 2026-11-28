@@ -1901,7 +1901,98 @@ describe('fleet stop verdicts', () => {
     const result = await run([]);
     expect(result.code).toBe(1);
     expect(result.lines).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (admission_stopped 2)');
-    expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause, disk guard or load gate)');
+    expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause file: hold)');
     expect(result.lines.join('\n')).toContain('status.json admission verdict');
+  });
+
+  it('names the PAUSE file reasons and timestamp the tick recorded', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES, paused: '2026-11-28 13:16:18 disk=14G',
+    }), TWO_WAITING);
+    expect(report.fleetStop).toBe('admission_stopped');
+    expect(report.fleetStopWhy).toBe(
+      `pause file: disk=14G, since ${new Date('2026-11-28 13:16:18').toISOString()}`);
+    const bare = currentUnfed(JSON.stringify({ lanes: STOP_LANES, paused: 'maintenance window' }), TWO_WAITING);
+    expect(bare.fleetStopWhy).toBe('pause file: maintenance window');
+    const flagOnly = currentUnfed(JSON.stringify({ lanes: STOP_LANES, paused: true }), TWO_WAITING);
+    expect(flagOnly.fleetStopWhy).toBe('pause file on');
+  });
+
+  it('names the admission gate reasons and joined admission reason', () => {
+    const gated = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { gate_reason: 'disk_free 12GB < 20GB; loadavg 8.0 > 4.0 (2 x ncpu)', admit: false, decision: 'stop' },
+    }), TWO_WAITING);
+    expect(gated.fleetStop).toBe('admission_stopped');
+    expect(gated.fleetStopWhy).toBe('admission gate: disk_free 12GB < 20GB; loadavg 8.0 > 4.0 (2 x ncpu)');
+    const capped = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 9, cap: 9, reason: 'at_cap running 9 >= cap 9', admit: false, decision: 'stop' },
+    }), TWO_WAITING);
+    expect(capped.fleetStop).toBe('global_admission');
+    expect(capped.fleetStopWhy).toBe('at_cap running 9 >= cap 9');
+  });
+
+  it('composes cap and launch-budget detail when the dispatcher kept no reason string', () => {
+    const budget = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 1, cap: 9, claim_limit: 8, admit: true, decision: 'admit' },
+      launched_this_tick: ['RQ-1', 'RQ-2', 'RQ-3', 'RQ-4', 'RQ-5', 'RQ-6', 'RQ-7', 'RQ-8'],
+    }), TWO_WAITING);
+    expect(budget.fleetStop).toBe('global_admission');
+    expect(budget.fleetStopWhy).toBe('launch budget spent: 8 launches reached claim_limit 8');
+    const capped = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 9, cap: 9, admit: true, decision: 'admit' },
+    }), TWO_WAITING);
+    expect(capped.fleetStop).toBe('global_admission');
+    expect(capped.fleetStopWhy).toBe('fleet cap reached: running 9 >= cap 9');
+  });
+
+  it('keeps fleetStopWhy null when no stop was recorded or the stop kept no detail', () => {
+    const admitted = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { running: 1, cap: 9, claim_limit: 8, admit: true, decision: 'admit', gate_reason: null },
+      launched_this_tick: ['RQ-1'],
+    }), TWO_WAITING);
+    expect(admitted).toMatchObject({ fleetStop: null, fleetStopWhy: null });
+    // A foreign-tick admission block supplies no reason detail even when
+    // published blocked codes still carry the fleet stop.
+    const foreign = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      last_tick: '2026-11-26T10:00:00-0500',
+      admission: { ts: '2026-11-26T09:00:00-0500', gate_reason: 'load guard', admit: false, decision: 'stop' },
+      unfed_capacity: { waiting: 2, lanes: { a: { waiting_elsewhere: 2, blocked: { admission_stopped: 2 } } } },
+    }), TWO_WAITING);
+    expect(foreign).toMatchObject({ source: 'dispatcher', fleetStop: 'admission_stopped', fleetStopWhy: null });
+    // With no recorded detail the text render keeps its generic wording.
+    const full = { ...foreign, marketTruncated: false, history: foldUnfedHistory('', 0, 24),
+      overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24),
+      decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24),
+      reroutes: foldReroutes('', 0, 24) };
+    expect(renderUnfed(full).join('\n')).toContain('Fleet admission stopped (pause, disk guard or load gate)');
+  });
+
+  it('bounds fleet-stop reason text to one plain line', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: STOP_LANES,
+      admission: { gate_reason: `loadavg ${'9'.repeat(400)}\nsecond line`, admit: false, decision: 'stop' },
+    }), TWO_WAITING);
+    expect(report.fleetStopWhy).not.toBeNull();
+    expect(report.fleetStopWhy).toContain('admission gate: loadavg');
+    expect(report.fleetStopWhy).not.toContain('\n');
+    expect(report.fleetStopWhy!.length).toBeLessThanOrEqual(400);
+  });
+
+  it('prints the recorded fleet-stop reason in text output', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: STOP_LANES,
+      paused: '2026-11-28 13:16:18 disk=14G',
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), TWO_WAITING);
+    const result = await run([]);
+    expect(result.code).toBe(1);
+    expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause file: disk=14G, since ');
+    expect(result.lines.join('\n')).toContain('the market was not evaluated this tick.');
   });
 });
