@@ -279,6 +279,24 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   holds — the observation window, missing merge or stability witnesses,
   recorded adverse outcomes and the operational-release ops gate — never
   do. A missing or unreadable state file emits nothing —
+  and the daemon producer-maintenance passes' recurring machinery
+  failures, the per-pass health counters
+  `queueProposalRepairWorkForPendingProposals` and the dispatch
+  selection record on each tick's `producerMaintenance.*` fields in
+  `daemon.json` — the proposals-inbox and dispatch-event-source abort
+  verdicts, the repair-handoff journal's read health and compaction,
+  unexplained repair-queue failures, lifecycle and prune errors,
+  ambiguous attempt-reservation blocks, missing reslice parents and
+  the rejection-learning sweep's source completeness (otherwise only
+  visible through `phm daemon status`'s last-tick summary, and the
+  repair queue is what turns failed dispatches back into proposals,
+  so a pass that keeps aborting starves the self-improvement loop's
+  own repair lane). A cell becomes an item while its recorded evidence
+  recurs across in-window ticks — the two abort paths each get their
+  own cell and never double-count, designed holds (cadence skips, the
+  proposalRepair config gate, 'missing' sources, lifecycle
+  dispositions, admission guards) and every postMergeCredit* field
+  never do. A missing or unreadable state file emits nothing —
   and the cross-model review journal's recurring findings, the reject
   reason codes and review failures `fleet/cross-review.jsonl` records for
   each repository's pull requests (otherwise only visible through
@@ -1586,7 +1604,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue and route-shadow items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow and producer-maintenance items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -1608,7 +1626,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   failing-closed framing — a degraded ledger, witness producer or
   eligibility path this repository owns versus a designed hold or the
   ops gate — and emit only for the fleet's own repository since the
-  sweep is this install's machinery. Cross-review items name the review
+  sweep is this install's machinery. Producer-maintenance items name the
+  daemon state ledger and the proposal-repair pass's recorded fields,
+  keep the find-which-ledger-or-lock-keeps-failing framing per cell —
+  inbox, dispatch source, handoff journal, compaction, lifecycle, prune,
+  reservations, reslice parents or the learning sweep — and emit only
+  for the fleet's own repository since the repair machinery is this
+  install's. Cross-review items name the review
   journal and keep the find-why-review-keeps-failing framing, emitting
   only when a review row's recorded repository matches the discovery
   target — findings on another repository's pull requests never land on
