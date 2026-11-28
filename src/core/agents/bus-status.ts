@@ -52,6 +52,7 @@ import type { ChannelId } from './channel-policy.js';
 import { readBusWakes } from '../fleet/bus-wake-queue.js';
 import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from '../fleet/bus-hoplog.js';
 import { readAgentRegistry } from './bus-identity.js';
+import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterReason, busDeadLetterReport } from './bus-dead-letter.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
@@ -650,34 +651,10 @@ function probePeerInbox(input: {
   return { source: 'available', pending, truncated };
 }
 
-/** The transport dead-letter sink address (docs/AGENT-BUS.md "Dead
- * letters"): the router files delivery-failure reports as `status`
- * envelopes under this `to` label in the same bus store. Kept a literal —
- * the same convention `fleet-edges` and the unified inbox apply, so this
- * probe's import closure stays exactly what it was. */
-const BUS_DEAD_LETTER_ADDRESS = 'bus.dead-letter';
-
-/** The reason the router recorded on a dead-letter letter, read
- * defensively from `body.payload.deadLetter.reason` — the sink's wire
- * shape in bus-transport-file. Stored envelopes are untrusted data, so a
- * body that does not carry the summary, or a reason outside the closed
- * `DeadLetterReason` set, reports 'other' rather than guessing. */
-function deadLetterReason(body: unknown): 'exhausted' | 'expired' | 'no-route' | 'other' {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return 'other';
-  const payload = (body as Record<string, unknown>).payload;
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return 'other';
-  const letter = (payload as Record<string, unknown>).deadLetter;
-  if (letter === null || typeof letter !== 'object' || Array.isArray(letter)) return 'other';
-  const reason = (letter as Record<string, unknown>).reason;
-  // The same classification `busDeadLetterReason` applies through
-  // `busDeadLetterReport`: the recorded reason is trimmed before the
-  // closed-set check, so a letter whose stored reason carries surrounding
-  // whitespace tallies under the real bucket here exactly as
-  // `agents bus dead-letters --reason` and the unified inbox classify it —
-  // this probe and the dedicated reads can never disagree about one letter.
-  const trimmed = typeof reason === 'string' ? reason.trim() : '';
-  return trimmed === 'exhausted' || trimmed === 'expired' || trimmed === 'no-route' ? trimmed : 'other';
-}
+// The dead-letter sink address and the delivery-failure report/reason
+// classification come from the shared bus-dead-letter module — the same
+// read `agents bus dead-letters` and the improve backlog apply — so this
+// tally can never disagree with them about one letter.
 
 /** Count the live envelopes addressed to the dead-letter sink — the same
  * bounded live-receipt paging `probePeerInbox` runs over the same store,
@@ -705,7 +682,7 @@ function probeDeadLetters(input: { root: string | undefined; now: () => number }
     for (const receipt of result.messages) {
       if (receipt.envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
       pending++;
-      const reason = deadLetterReason(receipt.envelope.body);
+      const reason = busDeadLetterReason(busDeadLetterReport(receipt.envelope.body));
       reasons[reason === 'no-route' ? 'noRoute' : reason]++;
     }
     after = result.nextCursor;
