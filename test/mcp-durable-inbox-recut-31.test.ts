@@ -103,6 +103,7 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     [{ since: 'not-a-time' }], [{ since: '' }], [{ since: 1735689600000 }], [{ since: '999999d' }], [{ since: null }],
     [{ before: 'not-a-time' }], [{ before: '' }], [{ before: 1735689600000 }], [{ before: '999999d' }], [{ before: null }],
     [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }], [{ contains: 42 }],
+    [{ matched: 'true' }], [{ matched: 'false' }], [{ matched: 1 }], [{ matched: 0 }], [{ matched: null }],
     [{ after: 0, extra: 1 }], [{ path: '/tmp/x' }], [{ command: 'read' }], [{ file: 'x' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busInbox = vi.fn();
@@ -135,6 +136,10 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     await client.callTool({ name: 'fleet_bus_inbox', arguments: { channel: 'eng' } });
     expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined,
       filters: { channel: 'eng' } });
+    await client.callTool({ name: 'fleet_bus_inbox', arguments: { matched: true } });
+    expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined, matched: true });
+    await client.callTool({ name: 'fleet_bus_inbox', arguments: { matched: false } });
+    expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined, matched: false });
   });
 
   it('reads durable envelopes with bodies by cursor and resumes without replay', async () => {
@@ -152,6 +157,28 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     expect(rows(second.parsed).map(row => row.envelope.id)).toEqual(['m3', 'm4']);
     const end = await callInbox(client, { after: second.parsed['nextCursor'] });
     expect(end.parsed).toMatchObject({ sourceState: 'ok', messages: [], returnedMessages: 0, nextCursor: 4 });
+  });
+
+  it('reports the filtered total under matched without touching the page', async () => {
+    expect(post('m1').status).toBe('posted');
+    expect(post('m2', { priority: 'P0' }).status).toBe('posted');
+    expect(post('m3', { from: 'carol' }).status).toBe('posted');
+    const client = await connect();
+    // limit still counts scanned records: two rows show while matched counts all three.
+    const page = await callInbox(client, { limit: 2, matched: true });
+    expect(page.parsed).toMatchObject({ sourceState: 'ok', returnedMessages: 2, nextCursor: 2, matched: 3 });
+    expect(rows(page.parsed).map(row => row.envelope.id)).toEqual(['m1', 'm2']);
+    const filtered = await callInbox(client, { matched: true, priority: 'P0' });
+    expect(filtered.parsed).toMatchObject({ sourceState: 'ok', matched: 1 });
+    expect(rows(filtered.parsed).map(row => row.envelope.id)).toEqual(['m2']);
+    // The count starts at the request's own cursor: rows at or below it stay out.
+    const rest = await callInbox(client, { after: 2, matched: true });
+    expect(rest.parsed).toMatchObject({ sourceState: 'ok', matched: 1 });
+    // matched: false asks for nothing — the field stays absent like a plain read.
+    const plain = await callInbox(client, { matched: false });
+    expect(plain.parsed).not.toHaveProperty('matched');
+    const unasked = await callInbox(client, {});
+    expect(unasked.parsed).not.toHaveProperty('matched');
   });
 
   it('applies exact case-sensitive to/from filters combined', async () => {

@@ -1,13 +1,17 @@
 /**
  * Durable local bus, shared with `phm comms bus`:
- * GET /api/verse/agent-bus[?after=0&limit=50&to=…&from=…&excludeFrom=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&channel=eng&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
+ * GET /api/verse/agent-bus[?after=0&limit=50&matched=true&to=…&from=…&excludeFrom=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&channel=eng&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
  * reads a cursor page (limit 1..100) narrowed by the shared bus page filter
  * set — the same predicates `phm comms bus read|watch`, `fleet bus-follow`
  * and the fleet MCP `fleet_bus_inbox` apply, resolved through
  * `parseBusPageQuery`/`filterBusInboxPage`/`busPageAddressMatchers` so an
  * HTTP read, a CLI read and an MCP read can never disagree about what a
  * filter keeps; the limit still counts scanned records before filtering, so
- * an unmatched page advances `nextCursor` without replay.
+ * an unmatched page advances `nextCursor` without replay. `matched=true`
+ * adds the true filtered total across every live retained receipt after
+ * `after` — the same count the addressed bus reads report — leaving the
+ * page and its resume cursor untouched, and reports `matched: null` when
+ * the count cannot be proven.
  * POST /api/verse/agent-bus appends exactly one BusEnvelope, with the normal
  * dispatch/token gate. GET /api/verse/agent-bus/status inspects retained capacity.
  * GET /api/verse/agent-bus/work-feed is the v2 work projection (`phm fleet
@@ -73,7 +77,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { FLEET_EDGES_QUERY_PARAMS, parseFleetEdgesQuery, readFleetEdges, type FleetEdgesQueryInput } from '../fleet/fleet-edges.js';
 import { parseBusEnvelope } from '../fleet/bus-envelope.js';
 import { appendBusInbox, inspectBusInbox, listBusInboxAfter } from '../fleet/bus-inbox.js';
-import { busPageAddressMatchers, BUS_PAGE_QUERY_PARAMS, filterBusInboxPage, parseBusPageQuery, type BusPageQueryInput } from '../fleet/bus-page-filters.js';
+import { busPageAddressMatchers, BUS_PAGE_QUERY_PARAMS, countBusPageMatches, filterBusInboxPage, parseBusPageQuery, type BusPageQueryInput } from '../fleet/bus-page-filters.js';
 import { projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../agents/bus-work-feed-read.js';
 import { parseBusWorkFeedQuery, type BusWorkFeedQueryInput } from '../agents/bus-work-feed-query.js';
 import { parseAgentMessagesQuery, readAgentMessages } from '../fleet/agent-messages.js';
@@ -275,10 +279,18 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
         const parsed = parseBusPageQuery(query);
         if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
         const page = (deps.list ?? listBusInboxAfter)(parsed.after, parsed.limit);
+        const matchers = busPageAddressMatchers(parsed.refs);
         const result = page.status === 'ok'
-          ? filterBusInboxPage(page, parsed.filters, busPageAddressMatchers(parsed.refs))
+          ? filterBusInboxPage(page, parsed.filters, matchers)
           : page;
-        sendJson(res, result.status === 'ok' ? 200 : result.status === 'invalid' ? 400 : 503, { v: 1, ...result });
+        // `matched=true` adds the filtered total across the whole retained
+        // store after `after` through the same page walk the CLI and MCP
+        // reads run; the shown page and nextCursor stay the scan contract.
+        const count = parsed.matched && result.status === 'ok'
+          ? countBusPageMatches(parsed.after, parsed.filters, matchers, { list: deps.list })
+          : undefined;
+        sendJson(res, result.status === 'ok' ? 200 : result.status === 'invalid' ? 400 : 503,
+          { v: 1, ...result, ...(parsed.matched ? { matched: count?.status === 'ok' ? count.matched : null } : {}) });
       } else {
         let raw: string;
         try { raw = await readBody(req); } catch { sendJson(res, 413, { error: 'Request body too large.' }); return true; }

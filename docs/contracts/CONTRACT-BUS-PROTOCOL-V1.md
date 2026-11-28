@@ -59,6 +59,13 @@ status.
   rendered summary, never the raw body, so a secret-shaped value stays
   unfindable and protocol-v1 payloads stay opaque. The value is bounded
   free text, up to 512 characters; a blank or longer value exits 2.
+- `--matched` (read only, no value) adds `matched` to the page: the true
+  filtered total across every live retained receipt after the page's
+  cursor — the same count the addressed bus reads report. It is not a
+  filter and never alters the page: `limit` still counts scanned records
+  and `nextCursor` still resumes the scan; an unprovable count reports
+  `null`, never an invented 0. `watch`, `group read` and the write verbs
+  take no `--matched`.
 - Filtered reads keep the cursor, limit and checkpoint semantics documented in
   `phm comms bus --help`. Checkpoints bind the new filters into their identity.
 

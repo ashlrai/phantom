@@ -16,7 +16,7 @@ import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } fro
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
 import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { parseSince } from './agent-messages.js';
-import { BUS_INBOX_MAX_READ, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
 import {
   BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
   validateBusEnvelope, type BusPriority, type BusProtocolKind,
@@ -125,9 +125,49 @@ export function filterBusInboxPage(page: BusInboxPage, filters: BusPageFilters, 
   return { ...page, messages: page.messages.filter(row => busPageRowMatch(row, filters, matchers)) };
 }
 
+/** The same page-walk bound `readAgentInbox`'s matched scan applies. */
+const BUS_PAGE_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
+
+export type BusPageMatchCount =
+  | { status: 'ok'; matched: number }
+  | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
+
+/**
+ * The true filtered total the raw page read's `matched` reports: every live
+ * retained receipt after `after` the shared row rule keeps, counted by the
+ * same `listBusInboxAfter` page walk `readAgentInbox --matched` runs — the
+ * injected `list` keeps test and caller stores identical to the page read's
+ * own. Unlike the addressed inbox reads, `matched` here never alters the
+ * page: `limit` still counts scanned live records before filtering and
+ * `nextCursor` still resumes the scan, so the count is a pure addition an
+ * agent reads beside the page, never a different paging contract. A store
+ * read that fails mid-scan answers its own status — the caller reports
+ * `matched` unknown, never an invented count.
+ */
+export function countBusPageMatches(
+  after: number,
+  filters: BusPageFilters,
+  matchers: BusPageMatchers = {},
+  options: { list?: typeof listBusInboxAfter; root?: string; now?: () => number } = {},
+): BusPageMatchCount {
+  const list = options.list ?? listBusInboxAfter;
+  const read = { root: options.root, now: options.now };
+  let cursor = after, matched = 0;
+  for (let index = 0; index < BUS_PAGE_MATCH_SCAN_PAGES; index += 1) {
+    const page = list(cursor, BUS_INBOX_MAX_READ, read);
+    if (page.status !== 'ok') return { status: page.status };
+    for (const row of page.messages) {
+      if (busPageRowMatch(row, filters, matchers)) matched += 1;
+    }
+    if (page.nextCursor <= cursor) break;
+    cursor = page.nextCursor;
+  }
+  return { status: 'ok', matched };
+}
+
 /** The query keys the raw bus page read accepts, in documentation order. */
 export const BUS_PAGE_QUERY_PARAMS = [
-  'after', 'limit', 'to', 'from', 'excludeFrom', 'id', 'inReplyTo',
+  'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'id', 'inReplyTo',
   'priority', 'kind', 'topic', 'thread', 'job', 'channel', 'bodyKind',
   'result', 'since', 'before', 'contains',
 ] as const;
@@ -136,6 +176,7 @@ export const BUS_PAGE_QUERY_PARAMS = [
 export interface BusPageQueryInput {
   after?: string;
   limit?: string;
+  matched?: string;
   to?: string;
   from?: string;
   excludeFrom?: string;
@@ -155,7 +196,7 @@ export interface BusPageQueryInput {
 }
 
 export type BusPageQueryResult =
-  | { ok: true; after: number; limit: number; refs: BusPageAddressRefs; filters: BusPageFilters }
+  | { ok: true; after: number; limit: number; matched: boolean; refs: BusPageAddressRefs; filters: BusPageFilters }
   | { ok: false; error: string };
 
 /** The bus envelope id grammar every label field shares: printable ASCII, 1..128. */
@@ -191,6 +232,9 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
   if (!Number.isSafeInteger(after) || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) {
     return invalid('Invalid cursor or limit.');
   }
+  // `matched` takes only the literal `true` — the same strictness the
+  // work-feed query's `claims`/`open`/`claimable` flags apply.
+  if (input.matched !== undefined && input.matched !== 'true') return invalid('Invalid matched.');
   const refs: BusPageAddressRefs = {};
   const filters: BusPageFilters = {};
   for (const key of ['to', 'from', 'excludeFrom'] as const) {
@@ -243,5 +287,5 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
     if (needle === null || needle === undefined) return invalid('Invalid contains.');
     filters.contains = needle;
   }
-  return { ok: true, after, limit, refs, filters };
+  return { ok: true, after, limit, matched: input.matched === 'true', refs, filters };
 }
