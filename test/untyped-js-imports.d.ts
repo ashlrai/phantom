@@ -1,11 +1,13 @@
 // Ambient `any` declarations for the untyped JavaScript modules the
-// backend suites import: operational .mjs/.cjs scripts under scripts/
-// and test/helpers that no tsconfig project or sibling .d.mts covers.
-// vitest transpiles without type-checking, so those imports are legal
-// today; under `tsc --strict` (the verify-changed test-file check,
-// scripts/verify-changed.mjs runTestTypecheck) each one is a TS7016
-// "could not find a declaration file" error that says nothing about the
-// test's own correctness. Declaring the wildcards any is the honest
+// file-scoped verify-changed checks' trees import: operational
+// .mjs/.cjs scripts under scripts/ and test/helpers that no tsconfig
+// project or sibling .d.mts covers.
+// vitest and tsx transpile without type-checking, so those imports are
+// legal today; under `tsc --strict` (the verify-changed file-scoped
+// checks, scripts/verify-changed.mjs runFileScopedTypecheck) each one
+// is a TS7016 "could not find a declaration file" error that says
+// nothing about the importing file's own correctness. Declaring the
+// wildcards any is the honest
 // type — the modules genuinely carry none — and TypeScript's file
 // resolution still wins for every specifier that does resolve to a .ts
 // source, so src/ and helper .ts imports keep their real types. Only
@@ -15,6 +17,6 @@
 //
 // This file must stay a global script (no top-level import/export) for
 // the ambient declarations to apply program-wide, and it is always a
-// tsc root in runTestTypecheck — never a diagnostic target.
+// tsc root in the file-scoped checks — never a diagnostic target.
 declare module '*.mjs';
 declare module '*.cjs';

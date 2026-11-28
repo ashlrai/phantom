@@ -77,12 +77,14 @@ export async function runJobBatchStatus(args: readonly string[], deps: JobBatchS
   const read = deps.readDetail ?? getFleetJobDetail;
   const details: Array<FleetJobDetailV1 | null> = jobs.map(() => null);
   let next = 0;
-  async function worker() {
+  // Arrow, not a hoisted declaration: the `jobs` null-guard's narrowing
+  // only reaches closures created after it.
+  const worker = async () => {
     while (next < jobs.length) {
       const index = next++;
       try { details[index] = await read(jobs[index]!); } catch { /* A failed read stays unavailable; other jobs still report. */ }
     }
-  }
+  };
   try {
     await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL_READS, jobs.length) }, () => worker()));
   } catch {
