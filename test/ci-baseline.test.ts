@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; docsMd?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -65,7 +65,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         return success(gateLog);
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.docsMd ? 'docs-md-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -1828,6 +1828,91 @@ describe('CI baseline evidence', () => {
     // A singleton unaffected failure can never prove a master pass.
     const singleton = await analyzeCiBaseline('owner/repo', github({ installSmoke: true, checkoutRef: 'self', count: 1, pass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('parses docs Markdown-selector step failures', () => {
+    const failures = parseBaselineFailures(fixture('docs-md-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/select-docs-markdown-tests.mjs', names: '(docs-markdown-tests)' });
+    expect(failures[0]?.excerpt).toContain('no Markdown-reading tests found');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('docs-md-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('keeps non-selector and suppressed docs-lane step failures unparsed', () => {
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    const pipeline = [
+      'mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)',
+      'if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi',
+      'npm run test:ci -- "${files[@]}"',
+    ];
+    for (const bad of [
+      // A step that is not exactly the selector pipeline stays unattributed.
+      step(['node .github/scripts/select-docs-markdown-tests.mjs'], ['no Markdown-reading tests found']),
+      step(['mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)', 'npm run test:ci -- "${files[@]}"'], ['no Markdown-reading tests found']),
+      step([...pipeline, 'rm -rf /tmp/stale'], ['no Markdown-reading tests found']),
+      step([...pipeline, 'node .github/scripts/ci-fetch-range.mjs'], ['no Markdown-reading tests found']),
+      step(['set -euo pipefail', ...pipeline], ['no Markdown-reading tests found']),
+      // The step failing without the selector's own marker -- a test:ci
+      // infrastructure exit -- stays unknown.
+      step(pipeline, ['Killed', 'Out of memory']),
+      step(pipeline, ['vitest v3.2.4', 'No test files found']),
+      // A cancelled or passing step emits nothing.
+      step(pipeline, ['no Markdown-reading tests found'], '##[error]The operation was canceled.'),
+      step(pipeline, ['test/docs.test.ts > reads the guide'], ''),
+      // A vitest FAIL or TAP `not ok` in the step's output means the
+      // selected tests own the failure: the group is suppressed.
+      step(pipeline, ['no Markdown-reading tests found', 'not ok 1 - reads the guide']),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+    // The suppressed vitest failure itself still parses under its own
+    // identity when the FAIL line is present, and a test-runner verdict
+    // keeps its own (test-ci) group with the selector group suppressed.
+    const vitest = step(pipeline, ['FAIL  |unit| test/docs.test.ts > reads the guide']);
+    expect(parseBaselineFailures(vitest).map(f => f.testId)).toEqual(['test/docs.test.ts > reads the guide']);
+    const runner = step(pipeline, ['no Markdown-reading tests found', '[test-ci] hard-runtime-cap reached after 600000ms (last output 1200ms ago)']);
+    expect(parseBaselineFailures(runner).map(f => f.testId)).toEqual(['scripts/test-ci.mjs > (test-ci)']);
+    // A blank line inside the script block does not disqualify the step.
+    const blank = [
+      '##[group]Run ' + pipeline[0],
+      ...pipeline,
+      '',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      'no Markdown-reading tests found',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(blank).map(f => f.testId)).toEqual(['.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)']);
+  });
+  it('groups docs Markdown-selector failures and attributes script and workflow inputs', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ docsMd: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: '.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [1, 2],
+    });
+    expect(report.groups[0]?.brief).toContain('.github/scripts/select-docs-markdown-tests.mjs > (docs-markdown-tests)');
+    // The selector script and the workflow step that pipes it are the
+    // closed inputs: touching either is pr-caused.
+    for (const touched of ['.github/scripts/select-docs-markdown-tests.mjs', '.github/workflows/ci.yml']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ docsMd: true, touched }).gh);
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
+    }
+    // The script scans the test tree as data, so no import closure or
+    // ambient set reaches it: unrelated changes -- including test files
+    // the selector reads but cannot enumerate -- share the baseline.
+    for (const touched of ['tsconfig.json', 'vitest.config.ts', 'src/core/status.ts', 'docs/README.md', 'test/docs.test.ts', 'test/helpers/mktemp.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ docsMd: true, touched }).gh);
+      expect(shared.groups[0]?.classification, `${touched} -> docs-md`).toBe('shared-baseline');
+    }
+    // A singleton unaffected failure can never prove a master pass.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ docsMd: true, count: 1, pass: true }).gh);
+    expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));

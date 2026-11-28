@@ -558,6 +558,29 @@ like the other non-test identities these groups can never resolve
 through a vitest pass line: `shared-baseline`, `pr-caused` or `unknown`
 -- never `probable-flake`.
 
+The docs lane's "Run tests that read Markdown" step pipes
+`.github/scripts/select-docs-markdown-tests.mjs` through `mapfile`,
+refuses an empty selection with the guard's own `no Markdown-reading
+tests found` line and only then runs `npm run test:ci` on the
+survivors. A selector that exits nonzero -- zero Markdown readers after
+a test rename, or a crash reading `test/` -- leaves stdout empty, so
+the guard fires and the step fails before vitest runs: the marker line
+plus the runner's exit-code marker are the only evidence, no vitest,
+TAP, typecheck or report shape names it. The analyzer qualifies the
+step only when every script line is one of the three pipeline lines and
+all three appear, requires the selector's own marker line in the step
+output (a `test:ci` infrastructure exit without a vitest or watchdog
+shape stays `unknown`), and suppresses the group when a vitest `FAIL`,
+suite `FAIL`, TAP `not ok` or test-runner verdict shows the selected
+tests or the runner own the failure. Failures group under
+`.github/scripts/select-docs-markdown-tests.mjs >
+(docs-markdown-tests)`; the script reads `test/*.test.ts` and
+`test/helpers/*.ts` as data, so the closed input list is the script and
+`.github/workflows/ci.yml` -- a PR that removes the last
+Markdown-reading test classifies `unknown` rather than guessing, and
+like the other non-test identities these groups classify
+`shared-baseline`, `pr-caused` or `unknown` -- never `probable-flake`.
+
 The test runners' own watchdog verdicts get the same treatment.
 `scripts/test-ci.mjs` wraps every `npm run test:ci` invocation -- the
 fast-gate affected-test shards (through `ci-fast-run.mjs`), the quick
