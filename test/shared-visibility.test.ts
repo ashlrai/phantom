@@ -75,6 +75,31 @@ describe('shared visibility', () => {
     expect(again.status).toBe('acquired');
   });
 
+  it('still conflicts when a pull repo case or file path dodges claim-key syntax', () => {
+    const deepFile = `src/${'deep/'.repeat(60)}leaf.ts`;
+    expect(deepFile.length).toBeGreaterThan(256);
+    const createdAt = new Date(NOW).toISOString();
+    const casePull = { repo: 'AshlrAI/Phantom', number: 7, state: 'open' as const, createdAt, files: ['src/cli/x.ts'] };
+    const deepPull = { repo: 'ashlrai/phantom', number: 8, state: 'open' as const, createdAt, files: [deepFile] };
+    const controlPull = { repo: 'ashlrai/phantom', number: 9, state: 'open' as const, createdAt, files: ['src/tab\tfile.ts'] };
+    // Repo names compare case-insensitively on claim keys; the pull export's
+    // own spelling must not slip past pr, repo or path scopes.
+    expect(pullTouchesKey(casePull, 'repo:ashlrai/phantom')).toBe(true);
+    expect(pullTouchesKey(casePull, 'pr:ashlrai/phantom#7')).toBe(true);
+    expect(pullTouchesKey(casePull, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // A file path is a concrete subject: over-256-char paths and control
+    // bytes are legal in git trees even though no claim key can spell them.
+    expect(pullTouchesKey(deepPull, 'path:ashlrai/phantom:**')).toBe(true);
+    expect(pullTouchesKey(controlPull, 'path:ashlrai/phantom:src/**')).toBe(true);
+    expect(pullTouchesKey(deepPull, 'path:ashlrai/phantom:other/**')).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-pull-'));
+    roots.push(root);
+    const blocked = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:**', lane: 'claude', pulls: [deepPull], root, now: NOW,
+    });
+    expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 8, repo: 'ashlrai/phantom' } });
+  });
+
   it('exports the world snapshot and live claims without tokens', () => {
     const root = mkdtempSync(join(tmpdir(), 'world-export-'));
     roots.push(root);
