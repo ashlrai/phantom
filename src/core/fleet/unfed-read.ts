@@ -9,10 +9,11 @@
  * unreadable queue/status.json throws, and the caller decides how to
  * report the failure.
  */
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
+import { diskGuardedJobIds } from './lane-starve.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
@@ -44,6 +45,15 @@ async function readBounded(path: string, maxBytes = MAX_FILE_BYTES): Promise<str
 async function readOptional(path: string, maxBytes = MAX_FILE_BYTES): Promise<string | null> {
   try {
     return await readBounded(path, maxBytes);
+  } catch {
+    return null;
+  }
+}
+
+/** Optional directory listing: an unlistable dir degrades to null, never to a wrong answer. */
+async function listOptional(dir: string): Promise<string[] | null> {
+  try {
+    return await readdir(dir);
   } catch {
     return null;
   }
@@ -88,13 +98,17 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     throw new Error('unfed-status-invalid');
   }
   const ready = await readOptional(join(root, 'queue', 'ready.tsv'));
-  const [slots, models, budget, adaptive, hold, routerQueue] = await Promise.all([
+  const [slots, models, budget, adaptive, hold, routerQueue, runEntries] = await Promise.all([
     readOptional(join(root, 'queue', 'slots.json')),
     readOptional(join(root, 'models.json')),
     readOptional(join(root, 'queue', 'budget-overrides.json')),
     readOptional(join(root, 'queue', 'adaptive.json')),
     readOptional(join(root, 'HOLD')),
     readOptional(join(root, 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
+    // The .diskguard marks are optional evidence like the market inputs: an
+    // unlistable queue/run degrades diskGuardedRows and the disk_guarded
+    // blocked codes to null/absent, never to a guessed zero.
+    listOptional(join(root, 'queue', 'run')),
   ]);
   const nowMs = (options.now ?? Date.now)();
   const [marketRead, jobsRead, capacity] = await Promise.all([
@@ -108,7 +122,8 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const jobsTruncated = jobsRead?.truncated ?? false;
   let current: ReturnType<typeof currentUnfed>;
   try {
-    current = currentUnfed(status, ready, { slots, models, budget, adaptive, hold, routerQueue, nowMs });
+    current = currentUnfed(status, ready, { slots, models, budget, adaptive, hold, routerQueue, nowMs },
+      runEntries === null ? null : diskGuardedJobIds(runEntries));
   } catch (error) {
     // Only status.json shape errors carry currentUnfed's 'invalid status'/
     // 'invalid lane' markers; a malformed market input (slots.json,

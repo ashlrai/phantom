@@ -36,9 +36,11 @@ export interface UnfedResource {
    * Waiting-elsewhere rows this lane does not reject — the
    * `deferred_after_selection` blocked count: rows eligible on paper that
    * still waited (deferral, batch limit, tick end, or a pre-choose gate the
-   * view cannot see). Null when per-row eligibility was never evaluated:
-   * `waitingElsewhere` is unknown, or the lane recorded no blocked codes at
-   * all, so "does not reject" cannot be told from "never checked".
+   * view cannot see). Rows the dispatcher's disk reuse-only gate deferred
+   * carry the observed `disk_guarded` code instead and never count here.
+   * Null when per-row eligibility was never evaluated: `waitingElsewhere`
+   * is unknown, or the lane recorded no blocked codes at all, so "does not
+   * reject" cannot be told from "never checked".
    */
   feedable: number | null;
 }
@@ -301,6 +303,15 @@ export interface UnfedReport {
    * while still being listed here.
    */
   invalidRows: number | null;
+  /**
+   * Market-evaluated waiting rows whose job id carries the dispatcher's
+   * `.diskguard` mark in queue/run — dispatchd's disk reuse-only gate
+   * deferred them before market selection and has not launched them since
+   * (the mark clears on launch). Derived reports record them under the
+   * `disk_guarded` blocked code and never as `feedable`. Null when the
+   * queue/run listing or ready.tsv is unavailable.
+   */
+  diskGuardedRows: number | null;
   unfedLanes: string[];
   /** Upper bound from lane headroom and waiting rows, capped by total waiting work. */
   unfedSlots: number | null;
@@ -469,8 +480,16 @@ function stopWhy(data: Record<string, unknown>): string | null {
  * Throws when status.json has no usable lanes map. `market` carries the
  * dispatcher's own input files; when present and slots.json parses, a derived
  * report recomputes per-lane reason codes instead of leaving them unknown.
+ * `diskGuarded` is the set of job ids carrying the dispatcher's `.diskguard`
+ * mark (see `diskGuardedJobIds` in lane-starve.ts); when it is a set, derived
+ * blocked codes name the observed disk gate (`disk_guarded`) for those rows
+ * instead of the post-selection deferral they never reached, and the report
+ * totals them in `diskGuardedRows`. Pass `null`/omit when the queue/run
+ * listing is unavailable — the counts then stay null, never a guessed zero.
+ * Published `unfed_capacity` blocks stay the dispatcher's own verdict: the
+ * live mark set is not folded into them.
  */
-export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
+export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
   const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
@@ -531,7 +550,21 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
       } else if (view !== null) {
         for (const row of hints.rows) {
           if (row.hint === lane) continue;
-          for (const code of derivedRowCodes(row, lane, view)) blocked[code] = (blocked[code] ?? 0) + 1;
+          const rowCodes = derivedRowCodes(row, lane, view);
+          const guarded = diskGuarded != null && diskGuarded.has(row.id);
+          for (const code of rowCodes) {
+            // A disk-guarded row the market would have passed did not wait on
+            // a post-selection gate — dispatchd's disk reuse-only mark
+            // deferred it before the market ran. Name the observed gate so
+            // feedable does not count a row that cannot launch.
+            const effective = guarded && code === 'deferred_after_selection' ? 'disk_guarded' : code;
+            blocked[effective] = (blocked[effective] ?? 0) + 1;
+          }
+          // The mark is observed evidence independent of the market replay:
+          // a guarded row this lane would reject anyway still records it.
+          if (guarded && !rowCodes.includes('deferred_after_selection')) {
+            blocked['disk_guarded'] = (blocked['disk_guarded'] ?? 0) + 1;
+          }
         }
       }
     }
@@ -565,6 +598,8 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     fleetStopWhy: fleetStop === null ? null : stopWhy(data),
     waiting,
     invalidRows: strict?.invalid ?? null,
+    diskGuardedRows: diskGuarded == null || hints === null ? null
+      : hints.rows.reduce((n, row) => n + (diskGuarded.has(row.id) ? 1 : 0), 0),
     unfedLanes: unfed.map(r => r.lane),
     unfedSlots: resources.some(r => r.unfed === null) ? null
       : waiting === null ? (slotBound === 0 ? 0 : null) : Math.min(waiting, slotBound),
@@ -1111,14 +1146,21 @@ export function renderUnfed(report: UnfedReport): string[] {
     // feedableSlots qualifies the unfed bound: zero means every unfed lane
     // rejects each row waiting elsewhere — unless a fleet stop, not lane
     // eligibility, kept the rows from running, in which case the stop line
-    // below already says why nothing was feedable.
+    // below already says why nothing was feedable. Disk-guarded rows are
+    // named separately: they are held by dispatchd's disk gate, not by a
+    // lane's market verdict.
     let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
     if (report.feedableSlots === 0 && report.fleetStop === null) {
-      unfedLine += ' Unfed lanes reject every row waiting elsewhere.';
+      unfedLine += report.diskGuardedRows !== null && report.diskGuardedRows > 0
+        ? ' Every row waiting elsewhere is lane-rejected or disk-guarded.'
+        : ' Unfed lanes reject every row waiting elsewhere.';
     } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
       unfedLine += ` Up to ${report.feedableSlots} feedable slot(s) across ${report.feedableLanes.join(', ')}.`;
     }
     lines.push(unfedLine);
+  }
+  if (report.diskGuardedRows !== null && report.diskGuardedRows > 0) {
+    lines.push(`Disk guard: ${report.diskGuardedRows} waiting row(s) carry queue/run/*.diskguard — dispatchd's disk reuse-only gate deferred them before market selection; the mark clears when the job launches.`);
   }
   if (report.statusFresh === false) {
     lines.push(report.statusAsOf === null
