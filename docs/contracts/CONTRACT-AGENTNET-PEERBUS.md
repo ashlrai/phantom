@@ -1,8 +1,9 @@
 # RQ-AGENTNET-PEERBUS-1: authenticated team peers
 
 `src/core/agentnet/peer-bus.ts` owns `PeerRequest`, `PeerBusOptions`, `PeerResult`,
-`peerRequestSchema`, `sendPeerMessage(input: unknown, session: PeerSession, options?: PeerBusOptions)`
-and `readPeerInbox(session: PeerSession, after?: number, options?: PeerBusOptions)`.
+`peerRequestSchema`, `sendPeerMessage(input: unknown, session: PeerSession, options?: PeerBusOptions)`,
+`readPeerInbox(session: PeerSession, after?: number, options?: PeerBusOptions)` and
+`countPeerInboxMatches(session: PeerSession, after: number, filters: PeerInboxFilters, options?: PeerBusOptions)`.
 `slack-identities.ts` owns `PeerBinding`, `PeerSession`, `readPeerBindings`,
 `authenticatePeer`, `listPeers`, and `proposeSlackAction`; `cos/peer-plan.ts` owns
 `cosPeerPlanSchema` and `emitCosPeerPlan`. None grants execution or spending authority.
@@ -63,8 +64,18 @@ row, so a filtered read is a view of the page, not a subscription. An ok page
 also reports `admitted` — the admitted page's own size, the peer-admitted
 messages the bounded scan carried before the filters narrowed `messages` — so
 a filtered read answers how much mail the page held ("N admitted, M shown")
-rather than an empty-looking `messages` alone; the count is page-scoped and
-never the whole-store total this paged read does not scan.
+rather than an empty-looking `messages` alone; the count is page-scoped.
+`--matched` is the opt-in whole-store counterpart `admitted` deliberately is
+not: `countPeerInboxMatches` walks every live retained receipt after the same
+`--after` cursor through the same `admittedPeerReceipt` admission proof and
+the same `peerInboxMessageMatches` row rule, reporting the true filtered
+total as `matched` — the same pure-addition count `comms bus read --matched`
+applies, so a peer can tell a dry filter from mail still beyond the page
+without draining every cursor. The count is a pure addition beside the page:
+`nextCursor` still resumes the admitted poll, filters never fabricate rows,
+an unprovable count reports `matched: null` (never an invented 0), and
+`--matched` is refused on every verb but `peers read` — `peers work-feed`'s
+own matched/omitted come from `--limit`, not this flag.
 `peers read --frame <cli>` adds `framed` to an ok page's JSON — the shared
 bounded untrusted block under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers,
 one `[priority id=… from … to …]` bracket and scrubbed summary per admitted

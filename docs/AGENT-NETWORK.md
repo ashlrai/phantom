@@ -528,7 +528,15 @@ phm agentnet identity register reviewer --json
 `--to`, `--since`, `--before`, `--contains`, `--id`, `--kind`, `--body-kind`,
 `--priority`, `--peer-kind`, `--thread`, `--job`, `--result`) applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
-still advances over every scanned row. `--body-kind` is the shared bus reads'
+still advances over every scanned row. The ok page reports `admitted`, the
+admitted page's own size before the filters narrow `messages`; `--matched` is
+the opt-in whole-store counterpart — it walks every live retained receipt
+after the same `--after` cursor through the same admission proof and filter
+rule and reports the true filtered total as `matched` (null when the count
+cannot be proven, never an invented 0), the same pure-addition count
+`comms bus read --matched` applies, so a peer can tell a dry filter from mail
+still beyond the page. `--matched` is refused on every other verb, including
+`peers work-feed` whose own matched/omitted come from `--limit`. `--body-kind` is the shared bus reads'
 spelling of the body-kind discriminator `--kind` also selects; both may appear
 but must agree. `--priority` keeps one exact P0..P3 envelope band — the same
 match every other bus read's `--priority` applies. `peers work-feed` accepts
