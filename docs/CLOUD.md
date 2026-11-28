@@ -1986,7 +1986,27 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   quoting the report's own fix_line and the recorded totals, counts
   and mean wait, with the same owner-side no-change escape, and emit
   only for the fleet's own repository since the phases describe this
-  install's job lifecycle and carry no repository column. They
+  install's job lifecycle and carry no repository column —
+  and the fleet scorecard history journal's sustained week-over-week
+  regressions, the ScorecardSnapshotRecord lines appendScorecardSnapshot
+  writes to ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and
+  one '30d' computeFleetScorecard snapshot per daily
+  snapshotScorecardIfDue pass while the Verse fleet-history service is
+  up (otherwise only visible through readScorecardTrend's Growth
+  charts and the fleet-history API — trend surfaces answering what the
+  scorecard looks like now, never what kept getting worse). A
+  (window, signal) cell becomes an item when the window's newest
+  snapshot sits inside the freshness bound, a same-window snapshot at
+  least 7 days older supplies the baseline, both endpoints' section
+  source reads were healthy and complete at snapshot time, and the
+  recorded values cross the signal's own bar — realized merges at
+  least halved against a >=5 baseline, cost per merged change up >=50%
+  from a positive baseline, proposals filed or rejection lessons
+  written stalled at zero against theirs; a frozen journal, degraded
+  endpoints, thin series and improving moves emit nothing, degraded
+  reads are stated inside the prompts, and items emit only for the
+  fleet's own repository since the journal describes this install's
+  fleet scorecard. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —

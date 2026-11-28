@@ -1,0 +1,458 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { discoverBacklog } from '../src/core/improve/discover.js';
+import {
+  scorecardSeries,
+  scorecardTrendBacklogItems,
+  SCORECARD_TREND_MAX_ITEMS,
+} from '../src/core/improve/scorecard-trend-backlog.js';
+import type { FleetScorecard } from '../src/core/fleet/scorecard.js';
+import type {
+  ScorecardHistoryReadResult,
+  ScorecardSnapshotRecord,
+} from '../src/core/fleet/scorecard-history.js';
+import { validBacklogItem } from '../src/core/cloud/backlog.js';
+
+let home: string;
+let saved: { HOME?: string; ASHLR_HOME?: string };
+beforeEach(() => {
+  saved = { HOME: process.env.HOME, ASHLR_HOME: process.env.ASHLR_HOME };
+  delete process.env.ASHLR_HOME;
+  home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'improve-scorecard-')));
+  process.env.HOME = home;
+});
+afterEach(() => {
+  for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+const NOW = new Date('2026-11-23T12:00:00Z').getTime();
+const DAY = 24 * 60 * 60 * 1000;
+const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
+
+const SQ = { sourceState: 'healthy', complete: true, reasons: [] } as const;
+const DEGRADED_SQ = { sourceState: 'degraded', complete: false, reasons: ['byte-limit'] } as const;
+
+type Sq = typeof SQ | typeof DEGRADED_SQ | { sourceState: 'missing'; complete: boolean; reasons: string[] };
+
+interface SectionInit {
+  /** The recorded field value; undefined leaves the field null (unknown). */
+  value?: number | null;
+  sq?: Sq;
+}
+
+/**
+ * A minimal FleetScorecard carrying only the sections the fold reads;
+ * unspecified sections stay null-valued so they can never fire. Cast
+ * because the real computeFleetScorecard emits every section — the
+ * backlog fold validates each section it touches structurally.
+ */
+function scorecard(init: {
+  merges?: SectionInit;
+  cost?: SectionInit;
+  proposals?: SectionInit;
+  learning?: SectionInit;
+} = {}): FleetScorecard {
+  const sec = (name: string, init_: SectionInit | undefined, fields: Record<string, unknown>) => ({
+    sourceQuality: init_?.sq ?? SQ,
+    [name]: init_?.value ?? null,
+    ...fields,
+  });
+  return {
+    window: '7d',
+    generatedAt: iso(0),
+    proposals: { ...sec('filed', init.proposals, {}), complete: null, partial: null },
+    judge: { sourceQuality: SQ, calls: null, verdicts: null, failures: { parse: null, network: null, total: null }, failureRate: null },
+    merges: { ...sec('realized', init.merges, {}), released: null, releasedState: 'uncommissioned' },
+    cost: {
+      ...sec('perMergedChangeUsd', init.cost, {}),
+      mergedChanges: null, totalCostUsd: null, totalTokensIn: null, totalTokensOut: null, capped: false,
+    },
+    latency: { sourceQuality: SQ, sampleSize: null, dispatchToVerdictMsMedian: null, dispatchToVerdictMsMean: null },
+    learning: { ...sec('rejectionLessonsWritten', init.learning, {}), skillCardsWritten: null },
+    byEngine: [],
+    capability: { sourceQuality: SQ, state: 'unavailable' },
+  } as unknown as FleetScorecard;
+}
+
+function rec(tsMsAgo: number, window: '7d' | '30d', card: FleetScorecard): ScorecardSnapshotRecord {
+  return { ts: iso(tsMsAgo), window, scorecard: card };
+}
+
+function history(records: ScorecardSnapshotRecord[], over: Partial<ScorecardHistoryReadResult> = {}): ScorecardHistoryReadResult {
+  return {
+    records,
+    sourceState: 'healthy',
+    sourcePresent: true,
+    complete: true,
+    stopReasons: [],
+    filesRead: 1,
+    bytesRead: 1024,
+    rowsScanned: records.length,
+    invalidRows: 0,
+    unreadableFiles: 0,
+    ...over,
+  };
+}
+
+/** A 10-day daily '7d' series whose merges.realized steps down at the end. */
+function mergesDeclineHistory(newestRealized: number, priorRealized = 10): ScorecardHistoryReadResult {
+  const records: ScorecardSnapshotRecord[] = [];
+  for (let d = 10; d >= 1; d--) {
+    const realized = d === 1 ? newestRealized : priorRealized;
+    records.push(rec(d * DAY, '7d', scorecard({ merges: { value: realized } })));
+  }
+  return history(records);
+}
+
+describe('scorecardSeries', () => {
+  it('dedupes same-ts window records and drops malformed rows', () => {
+    const good = rec(DAY, '7d', scorecard());
+    const records = [
+      good,
+      { ...good }, // same ts+window → deduped
+      { ts: 'not-a-date', window: '7d', scorecard: scorecard() } as unknown as ScorecardSnapshotRecord,
+      { ts: iso(2 * DAY), window: '14d', scorecard: scorecard() } as unknown as ScorecardSnapshotRecord,
+      { ts: iso(3 * DAY), window: '30d', scorecard: null } as unknown as ScorecardSnapshotRecord,
+      rec(4 * DAY, '30d', scorecard()),
+    ];
+    const series = scorecardSeries(records);
+    expect(series.get('7d')).toHaveLength(1);
+    expect(series.get('30d')).toHaveLength(1);
+  });
+});
+
+describe('scorecardTrendBacklogItems', () => {
+  it('emits a merges-decline item when realized merges at least halve week over week', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mergesDeclineHistory(2),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-decline']);
+    const item = items[0]!;
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(item.repo).toBe('ashlrai/phantom');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('realized merges: 10');
+    expect(item.prompt).toContain('→ 2');
+    expect(item.prompt).toContain('healthy and complete');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('stays quiet below the halving bar, under the merge baseline, or on improvement', async () => {
+    // 10 → 6 is a 40% drop: real, but under the ≥50% bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesDeclineHistory(6), now: new Date(NOW),
+    })).toEqual([]);
+    // Baseline of 4 is under the ≥5 bar even though 4 → 1 is an 75% drop.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesDeclineHistory(1, 4), now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesDeclineHistory(14), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('emits a cost-rise item on a ≥50% week-over-week rise from a positive baseline', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const cost = d === 1 ? 3.5 : 2.0;
+      records.push(rec(d * DAY, '7d', scorecard({ cost: { value: cost } })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-cost-rise']);
+    expect(items[0]!.prompt).toContain('$2');
+    expect(items[0]!.prompt).toContain('$3.5');
+  });
+
+  it('stays quiet on a sub-50% cost rise, a zero baseline, or a null endpoint', async () => {
+    const series = (newest: number | null, prior = 2.0): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ cost: { value: d === 1 ? newest : prior } })));
+      }
+      return history(records);
+    };
+    // 2.0 → 2.9 is +45%.
+    expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: series(2.9), now: new Date(NOW) })).toEqual([]);
+    // prior 0 → newest positive is not a "rise" the bar covers (prior > 0 required).
+    expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: series(5, 0), now: new Date(NOW) })).toEqual([]);
+    // null newest is unknown, never zero.
+    expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: series(null), now: new Date(NOW) })).toEqual([]);
+  });
+
+  it('emits stall items when filed proposals or rejection lessons hit zero against their baselines', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const stalled = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        proposals: { value: stalled ? 0 : 5 },
+        learning: { value: stalled ? 0 : 4 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-proposals-stall',
+      'fleet-scorecard-7d-lessons-stall',
+    ]);
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('keeps stall baselines honest: under-bar priors and non-zero newest stay quiet', async () => {
+    const mk = (newest: number, prior: number): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ proposals: { value: d === 1 ? newest : prior } })));
+      }
+      return history(records);
+    };
+    // prior 2 is under the ≥3 bar.
+    expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: mk(0, 2), now: new Date(NOW) })).toEqual([]);
+    // newest 1 is not a stall.
+    expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: mk(1, 6), now: new Date(NOW) })).toEqual([]);
+  });
+
+  it('evaluates the 30d window independently and ids cells by window', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 20; d >= 1; d--) {
+      records.push(rec(d * DAY, '30d', scorecard({ merges: { value: d === 1 ? 3 : 12 } })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-30d-merges-decline']);
+    expect(items[0]!.prompt).toContain('30d realized merges: 12');
+  });
+
+  it('requires a fresh newest snapshot — a frozen journal emits nothing', async () => {
+    const stale = mergesDeclineHistory(2);
+    // Re-stamp every record so the newest sits 3 days before the fold clock.
+    const shifted = history(stale.records.map((r) => ({
+      ...r, ts: new Date(Date.parse(r.ts) - 3 * DAY).toISOString(),
+    })));
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: shifted, now: new Date(NOW),
+    })).toEqual([]);
+    // And a snapshot dated in the future is equally unusable.
+    const future = history(stale.records.map((r) => ({
+      ...r, ts: new Date(Date.parse(r.ts) + 3 * DAY).toISOString(),
+    })));
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: future, now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('requires a baseline at least 7 days older and a 3-point series', async () => {
+    // Only 6 days of history: newest is fresh but nothing is ≥7d older.
+    const shallow: ScorecardSnapshotRecord[] = [];
+    for (let d = 6; d >= 1; d--) {
+      shallow.push(rec(d * DAY, '7d', scorecard({ merges: { value: d === 1 ? 1 : 9 } })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(shallow), now: new Date(NOW),
+    })).toEqual([]);
+    // Two endpoints a week apart but no third point: too thin to call a trend.
+    const pair: ScorecardSnapshotRecord[] = [
+      rec(8 * DAY, '7d', scorecard({ merges: { value: 10 } })),
+      rec(DAY, '7d', scorecard({ merges: { value: 2 } })),
+    ];
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(pair), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('compares against the newest snapshot at least 7 days older, not the oldest', async () => {
+    // realized: 20 (15d ago) → 8 (8d ago) → 4 (1d ago). Baseline is the 8d-ago
+    // point (4*2=8 ≤ 8 → halved fires); quoting the 15d-ago 20 would mislead.
+    const records = [
+      rec(15 * DAY, '7d', scorecard({ merges: { value: 20 } })),
+      rec(10 * DAY, '7d', scorecard({ merges: { value: 20 } })),
+      rec(8 * DAY, '7d', scorecard({ merges: { value: 8 } })),
+      rec(6 * DAY, '7d', scorecard({ merges: { value: 8 } })),
+      rec(3 * DAY, '7d', scorecard({ merges: { value: 8 } })),
+      rec(DAY, '7d', scorecard({ merges: { value: 4 } })),
+    ];
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-decline']);
+    expect(items[0]!.prompt).toContain('realized merges: 8');
+    expect(items[0]!.prompt).not.toContain('realized merges: 20');
+  });
+
+  it('requires healthy+complete endpoints — degraded sections and nulls stay quiet', async () => {
+    // Newest merges section degraded → no merges item even though values crash.
+    const degradedNewest: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      degradedNewest.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: d === 1 ? 1 : 10, sq: d === 1 ? DEGRADED_SQ : SQ },
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(degradedNewest), now: new Date(NOW),
+    })).toEqual([]);
+
+    // Every ≥7d-old baseline candidate degraded → same quiet.
+    const allBaselineCandidates: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const isEndpoint = d === 1 || d >= 7;
+      allBaselineCandidates.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: d === 1 ? 1 : 10, sq: isEndpoint ? DEGRADED_SQ : SQ },
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(allBaselineCandidates), now: new Date(NOW),
+    })).toEqual([]);
+
+    // Null realized at the newest endpoint is unknown, never zero.
+    const nullNewest: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      nullNewest.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: d === 1 ? null : 10 },
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(nullNewest), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('states degraded reads inside the prompt while still folding proven endpoints', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: history(mergesDeclineHistory(2).records, {
+        complete: false,
+        stopReasons: ['byte-limit'],
+        unreadableFiles: 1,
+        invalidRows: 3,
+      }),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-decline']);
+    expect(items[0]!.prompt).toContain('degraded');
+    expect(items[0]!.prompt).toContain('byte-limit');
+    expect(items[0]!.prompt).toContain('1 partition file(s) unreadable');
+    expect(items[0]!.prompt).toContain('3 invalid row(s) skipped');
+  });
+
+  it('emits nothing for missing history, another repository, or a bad injection', async () => {
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: history([]),
+      now: new Date(NOW),
+    })).toEqual([]);
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/other',
+      history: mergesDeclineHistory(2),
+      now: new Date(NOW),
+    })).toEqual([]);
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: { records: 'nope' } as unknown as ScorecardHistoryReadResult,
+      now: new Date(NOW),
+    })).toEqual([]);
+    // 'phantom' passes the fleet gate but carries no owner/name for the item repo.
+    const bare = await scorecardTrendBacklogItems({
+      repo: 'phantom',
+      history: mergesDeclineHistory(2),
+      now: new Date(NOW),
+    });
+    expect(bare.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-decline']);
+    expect(bare[0]!.repo).toBeUndefined();
+  });
+
+  it('orders signal-major, honours the limit, and derives stable ids', async () => {
+    // Every signal adverse on both windows → 8 candidates, capped at 6.
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 20; d >= 1; d--) {
+      const stalled = d === 1;
+      for (const window of ['7d', '30d'] as const) {
+        records.push(rec(d * DAY, window, scorecard({
+          merges: { value: stalled ? 2 : 10 },
+          cost: { value: stalled ? 4 : 2 },
+          proposals: { value: stalled ? 0 : 5 },
+          learning: { value: stalled ? 0 : 4 },
+        })));
+      }
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items).toHaveLength(SCORECARD_TREND_MAX_ITEMS);
+    // Signal-major order: both merge cells first, then cost, then the
+    // proposals stalls; the cap drops the two lesson cells.
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-merges-decline',
+      'fleet-scorecard-30d-merges-decline',
+      'fleet-scorecard-7d-cost-rise',
+      'fleet-scorecard-30d-cost-rise',
+      'fleet-scorecard-7d-proposals-stall',
+      'fleet-scorecard-30d-proposals-stall',
+    ]);
+    const again = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(again.map((i) => i.id)).toEqual(items.map((i) => i.id));
+    const limited = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW), limit: 2,
+    });
+    expect(limited.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-merges-decline',
+      'fleet-scorecard-30d-merges-decline',
+    ]);
+  });
+});
+
+describe('scorecardTrendBacklogItems through discoverBacklog', () => {
+  it('folds a real partition file into a deduped backlog item', async () => {
+    // The reader resolves ~/.ashlr/scorecard-history under the temp HOME;
+    // the directory must exist at 0700 for the custody worker's private check.
+    const dir = path.join(home, '.ashlr', 'scorecard-history');
+    fs.mkdirSync(path.join(home, '.ashlr'), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const month = new Date().toISOString().slice(0, 7);
+    const lines: string[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const ts = new Date(Date.now() - d * DAY).toISOString();
+      for (const window of ['7d', '30d'] as const) {
+        lines.push(JSON.stringify({
+          ts,
+          window,
+          scorecard: {
+            ...scorecard({ merges: { value: d === 1 ? 2 : 10 } }),
+            window,
+            generatedAt: ts,
+          },
+        }));
+      }
+    }
+    // The custody worker only reads exact-private files — 0600 like
+    // appendScorecardSnapshot's own writes.
+    fs.writeFileSync(path.join(dir, `${month}.jsonl`), lines.join('\n') + '\n', { mode: 0o600 });
+
+    const greenGh = async (args: string[]) => {
+      const p = args[4] ?? '';
+      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+    };
+    const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+    const scored = first.items.filter((i) => i.id.startsWith('fleet-scorecard-'));
+    expect(scored.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-merges-decline',
+      'fleet-scorecard-30d-merges-decline',
+    ]);
+    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+
+    const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+    expect(second.items.filter((i) => i.id.startsWith('fleet-scorecard-')).map((i) => i.id))
+      .toEqual(scored.map((i) => i.id));
+  }, 60_000);
+});
