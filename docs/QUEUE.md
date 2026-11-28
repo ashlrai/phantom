@@ -431,7 +431,13 @@ the waiting-elsewhere rows it does not reject — the `deferred_after_selection`
 blocked count, rows eligible on paper that still waited (deferral, batch
 limit, tick end, or a pre-choose gate). `feedableLanes` lists the unfed lanes
 with at least one such row and `feedableSlots` bounds the slots feedable work
-could fill the same way `unfedSlots` bounds unfed headroom. An unfed lane
+could fill the same way `unfedSlots` bounds unfed headroom. Waiting rows the
+dispatcher's disk reuse-only gate deferred before market selection carry the
+observed `disk_guarded` blocked code instead of `deferred_after_selection` —
+the `queue/run/<job>.diskguard` mark names the gate, the same evidence
+`phm fleet lane-starve` reads — so they never count as feedable, and the
+report totals them as `diskGuardedRows` (null when `queue/run` cannot be
+listed). An unfed lane
 whose every elsewhere row carries a rejection code — `cost_class_unknown`,
 `tier_unavailable`, `quota_exhausted` — adds headroom to `unfedSlots` but
 nothing to `feedableSlots`; when no unfed lane can take a waiting row the
@@ -634,7 +640,9 @@ the waiting-elsewhere rows the lane does not reject — its
 `deferred_after_selection` blocked count — and `feedableLanes`/`feedableSlots`
 roll the same bound up fleet-wide; both stay null where per-row eligibility
 was never evaluated, matching the `unfed`/`unfedSlots` unknown-stays-unknown
-rule.
+rule. Rows carrying the dispatcher's `.diskguard` mark record `disk_guarded`
+instead and never count as feedable; `diskGuardedRows` totals them across the
+waiting set.
 `--json` also carries `statusAsOf` (status.json's `last_tick` as ISO-8601, or
 null) and `statusFresh`: the snapshot is fresh only when `last_tick` parses,
 is not in the future, and is within the same two-minute window the spend

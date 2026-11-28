@@ -1798,6 +1798,18 @@ eligibility was never evaluated (unknown waiting-elsewhere, or a lane that
 recorded no blocked codes). `feedableLanes` lists unfed lanes with feedable
 rows and `feedableSlots` is the fleet bound, null when any lane's feedable
 count is unknown or the waiting total cannot bound a positive estimate.
+`currentUnfed`'s optional fourth argument is the set of job ids carrying the
+dispatcher's `.diskguard` mark (`diskGuardedJobIds` over a `queue/run`
+listing, the same evidence `phm fleet lane-starve` reads). When it is a set,
+the derived blocked pass names each marked waiting-elsewhere row
+`disk_guarded` — replacing `deferred_after_selection` for rows the market
+would have passed, since the disk reuse-only gate deferred them before
+market selection, and recorded beside a row's rejection codes otherwise —
+so `feedable`/`feedableSlots` never count a row the disk gate holds. The
+report's `diskGuardedRows` totals the marked market-evaluated waiting rows
+and stays null when the listing or ready.tsv is unavailable; published
+`unfed_capacity` verdicts are the dispatcher's own and are not folded with
+the live mark set.
 `unfedExitCode(report)` returns 2 when freshness
 is unconfirmed. For fresh reports it returns 1 when any lane is confirmed
 unfed, 2 when no lane is confirmed unfed and the bound is unknown, or 0

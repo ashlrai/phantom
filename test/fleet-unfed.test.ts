@@ -1729,6 +1729,101 @@ describe('derived market reasons', () => {
     expect(codes([])).toEqual([['claude', { repo_unserved: 1 }]]);
     expect(codes(['other-repo'])).toEqual([['claude', { repo_unserved: 1 }]]);
   });
+
+  it('names disk-guarded waiting rows disk_guarded and never feedable', () => {
+    // RQ-F1/RQ-F2 are the two rows codex-personal leaves eligible on paper;
+    // the dispatcher's disk mark held them before market selection, so they
+    // record the observed gate instead of deferred_after_selection.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']));
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    expect(byLane['codex-personal']!.blocked).toEqual({
+      disk_guarded: 2, local_execution_required: 1, missing_capability: 1,
+    });
+    expect(byLane['codex-personal']!.feedable).toBe(0);
+    // A guarded row the lane would reject anyway keeps its rejection codes
+    // and still records the observed mark beside them.
+    expect(byLane.cursor!.blocked).toEqual({
+      tier_unavailable: 2, cost_class_unknown: 4, local_execution_required: 1,
+      missing_capability: 1, disk_guarded: 2,
+    });
+    expect(byLane['codex-local']!.blocked).toEqual({
+      local_opt_in_required: 3, tier_unavailable: 1, missing_capability: 1, disk_guarded: 2,
+    });
+    expect(report).toMatchObject({ diskGuardedRows: 2, feedableLanes: [], feedableSlots: 0 });
+  });
+
+  it('keeps feedable for unguarded eligible rows when only rejected rows are disk-held', () => {
+    // RQ-F3 is market-rejected everywhere it waits elsewhere (pinned to
+    // codex-local); guarding it adds disk_guarded beside the rejections but
+    // leaves the two eligible rows feedable.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F3']));
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    expect(byLane['codex-personal']!.blocked).toEqual({
+      deferred_after_selection: 2, local_execution_required: 1, missing_capability: 1, disk_guarded: 1,
+    });
+    expect(byLane['codex-personal']!.feedable).toBe(2);
+    // RQ-F3 is hinted to codex-local, so it is not waiting-elsewhere there
+    // and its mark never enters that lane's blocked tally.
+    expect(byLane['codex-local']!.blocked).toEqual({
+      local_opt_in_required: 3, tier_unavailable: 1, missing_capability: 1,
+    });
+    expect(report).toMatchObject({ diskGuardedRows: 1, feedableLanes: ['codex-personal'], feedableSlots: 2 });
+  });
+
+  it('keeps diskGuardedRows unknown without a queue/run listing', () => {
+    for (const guarded of [undefined, null]) {
+      const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS }, guarded);
+      expect(report.diskGuardedRows).toBeNull();
+      expect(report.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+    }
+    const listed = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS }, new Set());
+    expect(listed.diskGuardedRows).toBe(0);
+    expect(listed.resources.every(r => !('disk_guarded' in r.blocked))).toBe(true);
+  });
+
+  it('prints the disk-guard footer and the qualified unfed line', () => {
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS },
+      new Set(['RQ-F1', 'RQ-F2']));
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('codex-personal  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (disk_guarded 2, local_execution_required 1, missing_capability 1), 0 feedable');
+    expect(text).toContain('Up to 4 unfed slot(s) across codex-local, codex-personal, cursor; 4 rows waiting. Every row waiting elsewhere is lane-rejected or disk-guarded.');
+    expect(text).toContain('Disk guard: 2 waiting row(s) carry queue/run/*.diskguard — dispatchd\'s disk reuse-only gate deferred them before market selection; the mark clears when the job launches.');
+  });
+
+  it('reads disk-guard marks from queue/run through the CLI', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    mkdirSync(join(dir, 'queue', 'run'));
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F1.diskguard'), '');
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-F3.diskguard'), '');
+    // A mark for a job with no waiting ready row is not counted.
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-GONE.diskguard'), '');
+    const report = JSON.parse((await run()).lines[0]!);
+    expect(report.diskGuardedRows).toBe(2);
+    const cp = report.resources.find((r: any) => r.lane === 'codex-personal');
+    expect(cp.blocked).toMatchObject({ disk_guarded: 2, deferred_after_selection: 1 });
+    expect(cp.feedable).toBe(1);
+    vi.restoreAllMocks();
+    expect((await run([])).lines.join('\n')).toContain('Disk guard: 2 waiting row(s) carry queue/run/*.diskguard');
+  });
+
+  it('keeps diskGuardedRows unknown through the CLI when queue/run cannot be listed', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes: MLANES,
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY2);
+    writeFileSync(join(dir, 'queue', 'slots.json'), SLOTS);
+    // A plain file where the run directory should be: readdir fails ENOTDIR.
+    writeFileSync(join(dir, 'queue', 'run'), 'not a directory');
+    const report = JSON.parse((await run()).lines[0]!);
+    expect(report.diskGuardedRows).toBeNull();
+    expect(report.resources.every((r: any) => !('disk_guarded' in r.blocked))).toBe(true);
+  });
 });
 
 describe('ready row validation', () => {
