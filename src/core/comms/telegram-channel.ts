@@ -912,10 +912,16 @@ export async function buildStatusText(nowMs: number = Date.now(), timeZone?: str
     lines.push(autonomyLine());
   } catch { /* skip */ }
   try {
-    const { listRequests, outstanding } = await import('./requests.js');
-    const out = outstanding();
-    const pending = listRequests({ status: 'pending' }).length;
-    lines.push(`Queue: ${pending} pending${out ? `, awaiting your answer: "${clip(out.text, 80)}"` : ''}`);
+    const { readCommsQueue } = await import('./requests.js');
+    const queue = readCommsQueue();
+    // An unreadable request store reports the queue as unreadable, never a
+    // fabricated zero count — unknown stays unknown.
+    if (queue.status === 'unavailable') {
+      lines.push('Queue: unreadable (request store could not be read)');
+    } else {
+      const awaiting = queue.outstanding ? `, awaiting your answer: "${clip(queue.outstanding.text, 80)}"` : '';
+      lines.push(`Queue: ${queue.pending} pending${awaiting}`);
+    }
   } catch { /* skip */ }
   try {
     const { buildLeaderState } = await import('../vision/leader.js');
