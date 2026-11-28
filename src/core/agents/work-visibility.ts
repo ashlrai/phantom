@@ -205,7 +205,7 @@ export function releaseWorkClaim(input: {
   if (!key || !LANE.test(input.lane) || !['open', 'merge', 'abandon'].includes(input.reason)) {
     return { schema: WORK_CLAIM_SCHEMA, status: 'invalid' };
   }
-  const released = releaseLiveClaimByOwner({ root: input.root, key, owner: input.lane, now: input.now });
+  const released = releaseLiveClaimByOwner({ root: input.root, origin: 'resource', key, owner: input.lane, now: input.now });
   if (released.status === 'released') return { schema: WORK_CLAIM_SCHEMA, status: 'released', key, lane: input.lane, reason: input.reason };
   if (released.status === 'lost') return { schema: WORK_CLAIM_SCHEMA, status: 'missing', key, lane: input.lane, reason: input.reason };
   if (released.status === 'conflict') {

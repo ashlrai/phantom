@@ -2696,7 +2696,14 @@ issued on acquire, `leaseUntil` is epoch milliseconds.
   miss.
 - Renew before `leaseUntil`. An expired claim is free: live means `now <
   leaseUntil`.
-- Only the token holder may renew, release or complete.
+- Only the token holder may renew, release or complete, and only inside its
+  own claim class: the v2 verbs mutate `resource` rows and the message-id
+  journal verbs mutate `message` rows, so a `queue:` key held under another
+  origin — a message claim's `queue:<envelope-id>` lease or a board lease on
+  an item id that parses as a queue key — answers `lost` to the v2 verbs
+  rather than a cross-origin mutation that would leave the owning journal
+  live and report claim drift. Owner-side releases name their claim class
+  the same way.
 - Claims coordinate; they grant no execution authority. Holding one never
   permits a merge, a push, or spending.
 

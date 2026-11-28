@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, waitClaimNextBusWorkJob, type BusClaimResult } from '../src/core/agents/bus-claims.js';
-import { acquireCoordination, listCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, listCoordination, releaseLiveClaimByOwner, settleCoordination, teamClaimKey, upsertBoardLease } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
@@ -278,6 +278,66 @@ describe('executeBusClaimBody', () => {
       expect(executeBusClaimBody(body, 'op-bad', { root, now: NOW })).toEqual({ v: 2, status: 'invalid' });
     }
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
+  });
+});
+
+describe('claim origin scoping', () => {
+  it('keeps v2 renew and release verbs off message-origin queue claims', () => {
+    const root = tempDir('v2claim-origin-');
+    // A message claim dual-writes a `queue:<envelope-id>` coordination row
+    // beside its own journal; the v2 verbs manage resource claims only, so
+    // aimed at that key they answer lost and the row stays untouched —
+    // settling it here would leave the journal lease live and report drift.
+    const message = acquireCoordination({ root, origin: 'message', key: 'queue:env-1',
+      owner: 'agent:atlas', leaseMs: 600_000, leaseUntil: NOW + 600_000,
+      sourceId: 'env-1:1:123', now: NOW });
+    expect(message.status).toBe('acquired');
+    if (message.status !== 'acquired' || !message.token) throw new Error('expected acquired');
+    expect(renew('queue:env-1', message.token, 600_000, root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(release('queue:env-1', message.token, 'released', root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(release('queue:env-1', message.token, 'completed', root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(listCoordination(root, NOW).claims.find(claim => claim.key === 'queue:env-1'))
+      .toMatchObject({ origin: 'message', owner: 'agent:atlas', live: true, leaseUntil: NOW + 600_000 });
+    // The owning path still settles the same row.
+    expect(settleCoordination({ root, origin: 'message', key: 'queue:env-1',
+      token: message.token, outcome: 'released', now: NOW }).status).toBe('released');
+  });
+
+  it('keeps v2 verbs off board leases that share the queue key form', () => {
+    const root = tempDir('v2claim-origin-');
+    // A board lease on an item id that parses as a queue claim key lands as
+    // origin 'board' under the same `queue:` spelling a v2 claim uses.
+    const board = upsertBoardLease({ root, sourceId: 'item-7', owner: 'peer-1',
+      leaseUntil: NOW + 600_000, now: NOW });
+    expect(board.status).toBe('acquired');
+    if (board.status !== 'acquired' || !board.token) throw new Error('expected acquired');
+    expect(listCoordination(root, NOW).claims[0]).toMatchObject({ origin: 'board', key: 'queue:item-7', live: true });
+    expect(renew('queue:item-7', board.token, 600_000, root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(release('queue:item-7', board.token, 'released', root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(listCoordination(root, NOW).claims[0]).toMatchObject({ origin: 'board', live: true });
+  });
+
+  it('scopes releaseLiveClaimByOwner to the caller\'s own claim class', () => {
+    const root = tempDir('v2claim-origin-');
+    const message = acquireCoordination({ root, origin: 'message', key: 'queue:env-2',
+      owner: 'agent:atlas', leaseMs: 600_000, leaseUntil: NOW + 600_000,
+      sourceId: 'env-2:1:124', now: NOW });
+    expect(message.status).toBe('acquired');
+    // A resource-class release by the same owner label cannot splice the
+    // message row — its journal would stay live and drift forever.
+    expect(releaseLiveClaimByOwner({ root, origin: 'resource', key: 'queue:env-2',
+      owner: 'agent:atlas', now: NOW }).status).toBe('lost');
+    expect(listCoordination(root, NOW).claims[0]).toMatchObject({ origin: 'message', live: true });
+    expect(releaseLiveClaimByOwner({ root, origin: 'message', key: 'queue:env-2',
+      owner: 'agent:atlas', now: NOW }).status).toBe('released');
+    // A resource row answers the same way in reverse.
+    const resource = acquireCoordination({ root, origin: 'resource', key: 'repo:a/b',
+      owner: 'lane-1', leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 's-1', now: NOW });
+    expect(resource.status).toBe('acquired');
+    expect(releaseLiveClaimByOwner({ root, origin: 'message', key: 'repo:a/b',
+      owner: 'lane-1', now: NOW }).status).toBe('lost');
+    expect(releaseLiveClaimByOwner({ root, origin: 'resource', key: 'repo:a/b',
+      owner: 'lane-1', now: NOW }).status).toBe('released');
   });
 });
 

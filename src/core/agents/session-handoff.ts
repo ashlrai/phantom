@@ -387,7 +387,7 @@ export async function runSessionTurn<T>(options: ResumeOptions, work: (context: 
   const assertLease = () => {
     if (controller.signal.aborted) refuseHandoff('Session claim lost; stop work.');
     for (const lease of leases) {
-      if (renewCoordination({ root: options.claimsRoot, ...lease, leaseUntil: Date.now() + leaseMs }).status !== 'renewed') {
+      if (renewCoordination({ root: options.claimsRoot, origin: 'resource', ...lease, leaseUntil: Date.now() + leaseMs }).status !== 'renewed') {
         refuseHandoff('Session claim lost; stop work.');
       }
     }
@@ -422,6 +422,6 @@ export async function runSessionTurn<T>(options: ResumeOptions, work: (context: 
     throw error;
   } finally {
     clearInterval(heartbeat);
-    for (const lease of leases.reverse()) settleCoordination({ root: options.claimsRoot, ...lease, outcome: completed ? 'completed' : 'released' });
+    for (const lease of leases.reverse()) settleCoordination({ root: options.claimsRoot, origin: 'resource', ...lease, outcome: completed ? 'completed' : 'released' });
   }
 }

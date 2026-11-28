@@ -214,7 +214,7 @@ export function sweepRepoOrphans(input: {
         const result = post(row.assignedTo, body, `repo-orphan-${digest(`${row.key}:${row.assignedTo}`)}-${generation}`);
         row.disposition = ['posted', 'duplicate'].includes(result.status) ? 'assigned' : 'failed';
       } finally {
-        const settled = settleCoordination({ root, key: row.key, token: reservation.token, outcome: 'released', now: clock() });
+        const settled = settleCoordination({ root, origin: 'resource', key: row.key, token: reservation.token, outcome: 'released', now: clock() });
         if (settled.status !== 'released') report.status = 'partial';
       }
       if (row.disposition === 'assigned') report.assigned++;
@@ -225,7 +225,7 @@ export function sweepRepoOrphans(input: {
     report.status = 'partial';
     return report;
   } finally {
-    const settled = settleCoordination({ root, key, token: lease.token, outcome: 'completed', now: clock() });
+    const settled = settleCoordination({ root, origin: 'resource', key, token: lease.token, outcome: 'completed', now: clock() });
     if (settled.status !== 'completed') report.status = 'partial';
   }
 }
