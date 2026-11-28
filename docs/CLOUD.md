@@ -1612,7 +1612,27 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   outcome stays counterfactual and unobserved, truncated tails
   are stated as lower bounds, and items emit only for the fleet's
   own repository since the journal describes this install's
-  routing.
+  routing —
+  and the scheduled disk-maintenance journals' recurring adverse
+  run verdicts, the pretty-printed disk-maint.v1 documents
+  `phm disk-maint schedule --install`'s units append to
+  ~/.ashlr/logs/disk-maint.jsonl (daily, all classes) and
+  disk-maint-worktrees.jsonl (every 30 minutes, worktree classes
+  only) — applied runs' per-class failures, jobsSource reads of
+  'missing'/'degraded', worktree protectReasons on the
+  evidence-unknown family and report-only reclaimAdvice verdicts
+  of 'insufficient' (otherwise only visible through the units' own
+  log files and a hand-run `phm disk-maint --json` — the standing
+  mitigation's recorded outcomes never became work). A cell becomes
+  an item while its adverse documents span enough distinct UTC
+  days inside the 7-day window measured on the documents' own
+  generatedAt — per class for apply failures, per state for the
+  jobs source, per worktree class and reason for evidence-unknown
+  protects, per unit for the advice verdict; malformed documents,
+  torn mid-writes, stray stderr lines, exact replays and truncated
+  tails count as coverage, and items emit only for the fleet's own
+  repository since the journals describe this install's host and
+  maintenance policy and carry no repo column.
   Fleet, nightly, policy, local-gate, pass^k, friction, tick-health,
   credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
   claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
@@ -1623,7 +1643,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance and session-handoff items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff and disk-maintenance items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -2006,7 +2026,16 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   endpoints, thin series and improving moves emit nothing, degraded
   reads are stated inside the prompts, and items emit only for the
   fleet's own repository since the journal describes this install's
-  fleet scorecard. They
+  fleet scorecard. Disk-maintenance items name the two scheduled
+  journals and the `phm disk-maint [--apply] --json` reports they
+  record, keep the
+  find-why-the-mitigation-keeps-failing framing per cell — the
+  removal path inside applyDiskMaint, the jobs-ledger read bound or
+  path resolution, the failing evidence read behind an
+  evidence-unknown protect, or the reclaim shortlist's coverage of
+  the 150 GB target — with the same owner-side no-change escape, and
+  emit only for the fleet's own repository since the journals
+  describe this install's host and carry no repository column. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —
