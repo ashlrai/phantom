@@ -555,6 +555,19 @@
  *     intake hook that kept throwing or silently stopped being
  *     recorded, and an empty producer family that kept re-earning its
  *     12-hour auto-stop each expiry never became work;
+ *   - the order-notice ledger's recurring skipped deliveries: the
+ *     per-notice {key, status, channel, at, reason?} rows
+ *     sendOrderMergeNotices appends to queue/order-notices.jsonl under
+ *     the fleet runs directory for both merge notices and held-lane
+ *     blocked notices — a 'skipped' row means no sender exists for the
+ *     notice's channel and, because the ledger records the dedupe key
+ *     either way, that owner notification is never retried
+ *     (orderNoticeBacklogItems below). Until now the file's only reader
+ *     was the writer's own dedupe scan and the self-tick record sees
+ *     only that the step exited 0 — 'sent X, skipped Y' is a normal
+ *     outcome — so orders keep arriving on channels nothing can
+ *     deliver to, each notification permanently dropped while the
+ *     machinery reported success, never became work;
  *   - the autonomous-action audit journal's recurring adverse outcomes:
  *     the per-action {ts, action, repo, sandboxId, summary, result}
  *     rows audit() in src/core/sandbox/audit.ts appends to
@@ -2674,6 +2687,7 @@ import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
+import { orderNoticeBacklogItems } from './order-notice-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
 import { repairHandoffBacklogItems } from './repair-handoff-backlog.js';
@@ -3725,6 +3739,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's machinery and carries no repository column.
   await feed('selfTickBacklogItems', () => selfTickBacklogItems({ repo }));
+
+  // Order-notice ledger: the {key, status, channel, at, reason?} rows
+  // sendOrderMergeNotices appends to queue/order-notices.jsonl for the
+  // self-tick's order-notices step — merge notices for jobs that served
+  // Mason's orders and held-lane blocked notices sharing the same
+  // senders, ledger and lock. A 'skipped' row means the notice's
+  // channel has no wired sender and the dedupe key was still recorded,
+  // so that owner notification is never retried; the self-tick record
+  // sees only a clean step exit, so recurring skips never became work.
+  // Until now the file's only reader was the writer's own dedupe scan.
+  // Same bounded tail read and the writer's own row contract; only
+  // 'skipped' rows are evidence, a channel cell emits only at the
+  // recurring bars of rows across distinct UTC days inside the window,
+  // a missing or unreadable ledger yields nothing, a truncated tail
+  // folds lower-bound flagged, keys and entry ids never reach a prompt,
+  // and only the fleet's own repository inherits the items.
+  await feed('orderNoticeBacklogItems', () => orderNoticeBacklogItems({ repo }));
 
   // Autonomous-action audit journal recurring adverse outcomes — the
   // {ts, action, repo, sandboxId, summary, result} rows audit() appends
