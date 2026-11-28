@@ -416,7 +416,7 @@ describe('owner thread', () => {
     const write = console.log;
     console.log = (line?: unknown) => { lines.push(String(line)); };
     try { expect(await cmdCommsOwner(['thread', '--frame', 'devin'], options)).toBe(0); } finally { console.log = write; }
-    expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(empty)', OWNER_THREAD_FRAME_END].join('\n'));
+    expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(empty)', 'matched=0', OWNER_THREAD_FRAME_END].join('\n'));
   });
 
   it('frames an unreadable thread as unavailable, never as an empty conversation', async () => {
@@ -579,6 +579,47 @@ describe('owner thread', () => {
     const view = readOwnerThread(options, 200, { channel: 'telegram', since: 1 });
     expect('unavailable' in view).toBe(true);
     expect(view.awaitingReply).toBeNull();
+    expect(view.matched).toBeNull();
+  });
+
+  it('reports matched as the filtered total before the limit cap', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg one', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em two', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    await acceptOwnerInbound({ channel: 'slack', senderId: 'U0123456789', text: 'sl three', idempotencyKey: 'slack-msg-0003', at: 1_700_000_200_000 }, options);
+    // m1 telegram, m2 email, m3 slack — all live inbound, all still awaiting.
+    const all = readOwnerThread(options, 200);
+    expect(all.matched).toBe(3);
+    expect(all.messages).toHaveLength(3);
+    // The cap slices the page, never the count: matched stays the filtered total.
+    const capped = readOwnerThread(options, 1);
+    expect(capped.matched).toBe(3);
+    expect(capped.messages.map(message => message.seq)).toEqual([3]);
+    const email = readOwnerThread(options, 200, { channel: 'email' });
+    expect(email.matched).toBe(1);
+    // The live-window slices count into matched the same way the view filters do.
+    const awaiting = readOwnerThread(options, 200, { awaiting: true });
+    expect(awaiting.matched).toBe(3);
+    const none = readOwnerThread(options, 200, { contains: 'no-such-text' });
+    expect(none.matched).toBe(0);
+    expect(none.messages).toEqual([]);
+  });
+
+  it('prints the matched footer on the thread CLI', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg one', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em two', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
+    await acceptOwnerInbound({ channel: 'slack', senderId: 'U0123456789', text: 'sl three', idempotencyKey: 'slack-msg-0003', at: 1_700_000_200_000 }, options);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdCommsOwner(['thread', '--limit', '2'], options)).toBe(0);
+      expect(await cmdCommsOwner(['thread', '--frame', 'devin'], options)).toBe(0);
+    } finally { console.log = write; }
+    expect(lines[0]?.trimEnd().endsWith('matched=3')).toBe(true);
+    expect(lines[1]).toContain('matched=3');
+    expect(lines[1]).toContain(OWNER_THREAD_FRAME_BEGIN);
   });
 
   it('filters the thread read by contains text, keeping marks inside the slice', async () => {

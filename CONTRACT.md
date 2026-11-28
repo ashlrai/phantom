@@ -5365,7 +5365,8 @@ beside the full projection the same way.
 `frameOwnerThread(cli, lines)` renders the owner-thread reads
 (`phm comms thread --frame <cli>` and `phm fleet owner-history
 --frame <cli>`) — the already-formatted `seq at channel direction
-text` rows with their awaiting/undelivered/receipt annotations, or
+text` rows with their awaiting/undelivered/receipt annotations and
+the live read's `matched=` filtered-total footer, or
 the `#seq` archive row plus the `archives: …, skipped: …` tail —
 through the same shared line renderer under BEGIN/END UNTRUSTED
 OWNER THREAD markers, so channel-relayed message text reaches a
