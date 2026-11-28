@@ -2655,6 +2655,7 @@ import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
 import { genomeHubBacklogItems } from './genome-hub-backlog.js';
 import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
+import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -2823,6 +2824,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // in-window sweep passes, designed holds never emit, and only the
   // fleet's own repository inherits the items.
   await feed('creditReleaseBacklogItems', () => creditReleaseBacklogItems({ repo }));
+
+  // Daemon producer-maintenance passes: the proposal-repair queue sweep,
+  // dispatch-selection reservation/reslice tallies and the
+  // self-improve-gated rejection-learning sweep record their per-pass
+  // health on each daemon.json tick's producerMaintenance.* fields.
+  // Until now only `phm daemon status` read them — and only the LAST
+  // tick's summary — so a proposals inbox, dispatch-event source,
+  // repair-handoff journal, lifecycle store, queue prune or learning
+  // sweep that keeps failing never became work even though the repair
+  // queue is what turns failed dispatches back into proposals. Same
+  // bounded no-follow state read as the credit-release feed beside it;
+  // an item emits only while its cell recurs across in-window ticks,
+  // designed holds (cadence skips, the proposalRepair config gate,
+  // 'missing' sources, lifecycle dispositions, admission guards) never
+  // emit, postMergeCredit* stays with the credit-release feed, and only
+  // the fleet's own repository inherits the items.
+  await feed('producerMaintenanceBacklogItems', () => producerMaintenanceBacklogItems({ repo }));
 
   // Cross-review journal: the recurring reject reasons and review failures
   // the cross-model review audit log records become backlog items too —
