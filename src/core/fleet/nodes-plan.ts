@@ -82,7 +82,19 @@ export function planNode(node: NodeRow): PlanNode {
 function noReadyNodeWhy(pool: NodesView, lane: string, match: string, selfOnly: boolean): string {
   const advertisers = pool.nodes.filter(node => (!selfOnly || node.isSelf) && node.lanes !== UNKNOWN
     && node.lanes.some(cap => capServesLane(cap, match)));
-  if (advertisers.length === 0) return selfOnly ? `the ${lane} lane cannot run on another computer` : `no computer can run ${lane} jobs`;
+  // Computers on the tailnet that never joined this pool cannot take work
+  // today, but joining is the step that could add capacity for a remote lane:
+  // joinCommand is set only for an unjoined computer while this computer has
+  // a pool to enroll it in, so its presence already proves the enrollment
+  // path exists. Only confirmed-online computers count — an unreachable or
+  // unconfirmed one cannot take work either — and selfOnly lanes never leave
+  // this host, so they skip the note. Every unjoined row carries the same
+  // enrollment command, so the first one's is the one to print.
+  const joinable = selfOnly ? [] : pool.nodes.filter(node => node.joinCommand !== null && node.reachable === true);
+  const joinCommand = joinable[0]?.joinCommand ?? null;
+  const joinNote = joinCommand === null ? '' :
+    `; ${joinable.length} online ${joinable.length === 1 ? 'computer is' : 'computers are'} not joined — on ${joinable.length === 1 ? 'it' : 'each'}, run: ${joinCommand}`;
+  if (advertisers.length === 0) return `${selfOnly ? `the ${lane} lane cannot run on another computer` : `no computer can run ${lane} jobs`}${joinNote}`;
   const states = new Map<string, number>();
   for (const node of advertisers) {
     // A node the live view calls ready can still be full in this plan: earlier
@@ -90,7 +102,7 @@ function noReadyNodeWhy(pool: NodesView, lane: string, match: string, selfOnly: 
     const state = node.stateCode === 'ready' && node.freeSlots === 0 ? 'no free slots left in this plan' : node.state;
     states.set(state, (states.get(state) ?? 0) + 1);
   }
-  return `${selfOnly ? `only this computer can run ${lane}` : `computers that can run ${lane}`}: ${[...states].map(([state, count]) => (count === 1 ? state : `${count} × ${state}`)).join('; ')}`;
+  return `${selfOnly ? `only this computer can run ${lane}` : `computers that can run ${lane}`}: ${[...states].map(([state, count]) => (count === 1 ? state : `${count} × ${state}`)).join('; ')}${joinNote}`;
 }
 
 /** Pure: greedy launch-order assignment over the slots the plan suggests. */

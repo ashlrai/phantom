@@ -117,6 +117,61 @@ describe('readNodesPlan', () => {
     expect(plan.unassigned_reasons[0]!.why).toContain('offline since');
   });
 
+  it('names online computers that could join when a remote lane starves', async () => {
+    // node-c is an online tailnet peer with no node record: it never joined, so
+    // it cannot take work — but the starvation reason names it and the
+    // enrollment command as capacity the lane could still gain.
+    const view = deps(() => tailnet([peer('node-b', true), peer('node-c', true)]),
+      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex'], slots: 1 })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1), job('p2', 'codex-personal', 2)]) });
+    expect(plan.assignable.map(a => a.job)).toEqual(['p1']);
+    expect(plan.unassigned_reasons).toHaveLength(1);
+    expect(plan.unassigned_reasons[0]).toMatchObject({ lane: 'codex-personal', jobs: 1 });
+    expect(plan.unassigned_reasons[0]!.why).toBe(
+      'computers that can run codex-personal: no free slots left in this plan; 1 online computer is not joined — on it, run: phm node join --owner acme --primary primary-mac --backup backup-mac');
+  });
+
+  it('names unjoined computers when no computer advertises the lane', async () => {
+    const view = deps(() => tailnet([peer('node-c', true)]),
+      registry([node('node-a', { caps: ['claude'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    expect(plan.unassigned_reasons).toEqual([{ lane: 'codex-personal', jobs: 1,
+      why: 'no computer can run codex-personal jobs; 1 online computer is not joined — on it, run: phm node join --owner acme --primary primary-mac --backup backup-mac' }]);
+  });
+
+  it('uses plural wording for several unjoined computers', async () => {
+    const view = deps(() => tailnet([peer('node-c', true), peer('node-d', true)]),
+      registry([node('node-a', { caps: ['claude'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    expect(plan.unassigned_reasons[0]!.why).toContain('2 online computers are not joined — on each, run:');
+  });
+
+  it('counts only confirmed-online unjoined computers', async () => {
+    const view = deps(() => tailnet([peer('node-c', false)]),
+      registry([node('node-a', { caps: ['claude'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    expect(plan.unassigned_reasons[0]!.why).toBe('no computer can run codex-personal jobs');
+  });
+
+  it('does not name unjoined computers for a host-bound lane', async () => {
+    // omlx only runs on this host, so an unjoined remote computer can never
+    // take its rows — the starvation reason must not suggest joining one.
+    const view = deps(() => tailnet([peer('node-c', true)]),
+      registry([node('node-a', { caps: ['claude'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('m1', 'omlx', 1)]) });
+    expect(plan.unassigned_reasons).toEqual([{ lane: 'omlx', jobs: 1, why: 'the omlx lane cannot run on another computer' }]);
+  });
+
+  it('names no join command when this computer has no pool', async () => {
+    // The standalone registry is single-host: a tailnet peer has no pool to
+    // join, so joinCommand stays null and the reason names no enrollment.
+    const local: NodesRegistry = { source: 'local', selfNode: 'node-a', pool: null,
+      state: { version: 'drive.nodes.v1', sequence: 9, observedAt: NOW - 1_000, nodes: [node('node-a', { caps: ['claude'] })], leader: null, jobs: [] } satisfies NodesState };
+    const view = deps(() => tailnet([peer('node-c', true)]), local);
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    expect(plan.unassigned_reasons[0]!.why).toBe('no computer can run codex-personal jobs');
+  });
+
   it('resolves a market lane to the node cap the claim bridge requires', async () => {
     // ready.tsv lanes are market lanes; a computer advertises provider caps.
     // codex-personal jobs need the codex cap — the same map the claim bridge
