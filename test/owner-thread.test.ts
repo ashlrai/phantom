@@ -857,6 +857,153 @@ describe('owner thread', () => {
   });
 });
 
+describe('owner thread watch', () => {
+  const idleDeps = { wait: async () => {}, signals: { on: () => {}, off: () => {} } };
+
+  function capture(): { lines: string[]; restore: () => void } {
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    return { lines, restore: () => { console.log = write; } };
+  }
+
+  it('streams the thread view as JSONL snapshots under --watch', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'hello', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    const out = capture();
+    const waits: number[] = [];
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--max-samples', '3', '--interval-ms', '1000', '--json'], options, {
+        wait: async ms => { waits.push(ms); },
+        signals: { on: () => {}, off: () => {} },
+      })).toBe(0);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(3);
+    // Two waits between three samples, each at the requested interval.
+    expect(waits).toEqual([1000, 1000]);
+    for (const line of out.lines) {
+      const sample = JSON.parse(line) as { schema: string; matched: number; messages: Array<{ id: string }> };
+      expect(sample.schema).toBe('comms.owner-thread.v1');
+      expect(sample.matched).toBe(1);
+      expect(sample.messages.map(message => message.id)).toEqual(['m1']);
+    }
+  });
+
+  it('emits only newly-appeared messages under --watch --new-only', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'first', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    const out = capture();
+    let waits = 0;
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--new-only', '--max-samples', '3'], options, {
+        wait: async () => {
+          waits += 1;
+          if (waits === 1) {
+            await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'second', idempotencyKey: 'email-msg-0002', at: 1_700_000_001_000 }, options);
+          }
+        },
+        signals: { on: () => {}, off: () => {} },
+      })).toBe(0);
+    } finally { out.restore(); }
+    const samples = out.lines.map(line => JSON.parse(line) as {
+      matched: number; messages: Array<{ id: string }>; awaitingReply: string[] | null;
+      observation: { bounded: boolean; selectionReduced: boolean; recovered: boolean };
+    });
+    expect(samples).toHaveLength(3);
+    // Sample 1: the existing message is the initial selection.
+    expect(samples[0]!.messages.map(message => message.id)).toEqual(['m1']);
+    expect(samples[0]!.matched).toBe(1);
+    expect(samples[0]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 2: only the message posted during the first wait is new; matched
+    // still reports the whole filtered view, not the fresh subset.
+    expect(samples[1]!.messages.map(message => message.id)).toEqual(['m2']);
+    expect(samples[1]!.matched).toBe(2);
+    expect(samples[1]!.awaitingReply).toEqual(['m2']);
+    expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 3: carryover is not re-emitted and nothing left the page.
+    expect(samples[2]!.messages).toEqual([]);
+    expect(samples[2]!.matched).toBe(2);
+    expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('applies the view filters to every watch sample', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
+    await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em', idempotencyKey: 'email-msg-0002', at: 1_700_000_001_000 }, options);
+    const out = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--channel', 'telegram', '--max-samples', '1'], options, idleDeps)).toBe(0);
+    } finally { out.restore(); }
+    const sample = JSON.parse(out.lines[0]!) as { matched: number; messages: Array<{ channel: string }> };
+    expect(sample.matched).toBe(1);
+    expect(sample.messages.map(message => message.channel)).toEqual(['telegram']);
+  });
+
+  it('emits the unavailable state and exits 1 when the thread cannot be read', async () => {
+    const { options } = fixture();
+    mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(options.runsDir, 'leader', 'owner-thread.json'), 'not json', { mode: 0o600 });
+    const out = capture();
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch', '--max-samples', '2'], options, idleDeps)).toBe(1);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(2);
+    for (const line of out.lines) {
+      const sample = JSON.parse(line) as { unavailable?: boolean; matched: number | null; awaitingReply: string[] | null };
+      expect(sample.unavailable).toBe(true);
+      expect(sample.matched).toBeNull();
+      expect(sample.awaitingReply).toBeNull();
+    }
+  });
+
+  it('stops the watch stream on SIGINT and removes its handlers', async () => {
+    const { options } = fixture();
+    await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'ping', idempotencyKey: 'desktop-msg-01', at: 1_700_000_000_000 }, options);
+    const listeners = new Map<string, () => void>();
+    const signals = {
+      on: (event: string, listener: () => void) => { listeners.set(event, listener); },
+      off: (event: string) => { listeners.delete(event); },
+    };
+    const out = capture();
+    let waits = 0;
+    try {
+      expect(await cmdCommsOwner(['thread', '--watch'], options, {
+        signals,
+        wait: async () => { waits += 1; listeners.get('SIGINT')?.(); },
+      })).toBe(0);
+    } finally { out.restore(); }
+    expect(out.lines).toHaveLength(1);
+    expect(waits).toBe(1);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('refuses watch misuse: tuning flags without --watch, --frame with --watch and bad bounds', async () => {
+    const { options } = fixture();
+    const errors: string[] = [];
+    const write = console.error;
+    console.error = (line?: unknown) => { errors.push(String(line)); };
+    const codes: number[] = [];
+    try {
+      for (const args of [
+        ['thread', '--new-only'], ['thread', '--interval-ms', '1000'], ['thread', '--max-samples', '2'],
+        ['thread', '--new-only', '--interval-ms', '1000'],
+        ['thread', '--watch', '--frame', 'claude'], ['thread', '--frame', 'claude', '--watch'],
+        ['thread', '--watch', '--interval-ms'], ['thread', '--watch', '--interval-ms', '--json'],
+        ['thread', '--watch', '--interval-ms', '999'], ['thread', '--watch', '--interval-ms', '60001'],
+        ['thread', '--watch', '--interval-ms', '1.5'], ['thread', '--watch', '--interval-ms', 'abc'],
+        ['thread', '--watch', '--max-samples'], ['thread', '--watch', '--max-samples', '--json'],
+        ['thread', '--watch', '--max-samples', '0'], ['thread', '--watch', '--max-samples', '10001'],
+        ['thread', '--watch', '--max-samples', '-1'], ['thread', '--watch', '--max-samples', '1.5'],
+      ]) {
+        codes.push(await cmdCommsOwner(args, options, idleDeps));
+      }
+    } finally { console.error = write; }
+    expect(codes).toHaveLength(18);
+    expect(codes.every(code => code === 2)).toBe(true);
+    expect(errors.some(line => line.includes('usage: phm comms thread'))).toBe(true);
+  });
+});
+
 function writeForgedHome(root: string, email: string, slackId: string, handle: string): void {
   const config = join(root, '.ashlr');
   const runs = join(root, '.ashlr-runs');

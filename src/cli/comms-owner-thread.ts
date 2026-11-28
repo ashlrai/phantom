@@ -2,6 +2,7 @@
  * `phm comms status --json`, `phm comms thread --json`, and `phm comms send-owner --json`.
  * Status and thread are reads. send-owner writes only to the configured owner.
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { rejectUnknownOptions } from './args.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameOwnerThread } from '../core/agents/bus-cli-adapters.js';
@@ -20,7 +21,7 @@ import {
   type OwnerThreadReadFilter,
 } from '../core/comms/owner-thread.js';
 
-const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--frame <cli>] [--json]';
+const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]';
 const SEND_USAGE = 'usage: phm comms send-owner --text <message> [--reply-to <key>] [--idempotency-key <key>] [--json]';
 
 const HELLO_USAGE = 'usage: phm comms owner hello [--json]';
@@ -110,6 +111,97 @@ function emit(json: boolean, value: unknown, text: string): void {
   console.log(json ? JSON.stringify(value) : text);
 }
 
+type WatchSignal = 'SIGINT' | 'SIGTERM';
+type SignalSource = {
+  on: (event: WatchSignal, listener: () => void) => unknown;
+  off: (event: WatchSignal, listener: () => void) => unknown;
+};
+
+/** Test seams for `thread --watch`: the signal source and the interval sleep. */
+export interface CommsOwnerThreadDeps {
+  signals?: SignalSource;
+  wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
+}
+
+/**
+ * `phm comms thread --watch`: stream the same `readOwnerThread` view the
+ * single read serves as JSONL — one complete `comms.owner-thread.v1`
+ * snapshot per interval, every view filter and `--limit` applied to each
+ * sample, so an agent waiting on the owner's next message (or watching a
+ * reply land) never polls. `--new-only` emits the initial selection, then
+ * only messages whose `m<seq>` id was absent from the previous sample's
+ * page — additions to the visible page, never a delivery cursor; under it
+ * `messages` is the newly-appeared subset while `matched` still reports
+ * the whole filtered view and the receipt join and the awaiting/undelivered
+ * marks cover only the shown rows, and each sample adds `observation`
+ * {bounded, selectionReduced, recovered}: bounded is always true — the
+ * live window rotates to archives and `--limit` caps the page —
+ * selectionReduced marks message ids the previous sample showed that this
+ * one does not (rotation or a changed filter; messages leaving is the
+ * normal lifecycle, not loss) and recovered marks a sample where the
+ * previous one reported the thread unavailable and this one reads again.
+ * An unreadable thread emits its own `unavailable` snapshot rather than
+ * an invented conversation, and a stream whose last sample was unavailable
+ * exits 1. Snapshots can repeat messages, are process-local observation,
+ * not durable delivery, and SIGINT/SIGTERM stop the stream.
+ */
+async function watchOwnerThread(
+  options: OwnerThreadOptions,
+  limit: number,
+  filter: OwnerThreadReadFilter | undefined,
+  watch: { intervalMs: number; maxSamples?: number; newOnly: boolean },
+  deps: CommsOwnerThreadDeps,
+): Promise<number> {
+  const controller = new AbortController();
+  const signals = deps.signals ?? process;
+  const stop = (): void => controller.abort();
+  signals.on('SIGINT', stop);
+  signals.on('SIGTERM', stop);
+  let previousIds: Set<string> | undefined;
+  let previousUnavailable = false;
+  let lastUnavailable = false;
+  try {
+    for (let samples = 0; !controller.signal.aborted && (watch.maxSamples === undefined || samples < watch.maxSamples); samples++) {
+      const view = readOwnerThread(options, limit, filter);
+      if (controller.signal.aborted) break;
+      lastUnavailable = 'unavailable' in view;
+      if (watch.newOnly) {
+        const currentIds = new Set(view.messages.map(message => message.id));
+        const shown = previousIds;
+        const fresh = shown === undefined ? view.messages : view.messages.filter(message => !shown.has(message.id));
+        const freshIds = new Set(fresh.map(message => message.id));
+        const observation = {
+          bounded: true as const,
+          selectionReduced: shown !== undefined && [...shown].some(id => !currentIds.has(id)),
+          recovered: previousUnavailable && !lastUnavailable,
+        };
+        previousIds = currentIds;
+        previousUnavailable = lastUnavailable;
+        console.log(JSON.stringify({
+          ...view,
+          messages: fresh,
+          receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
+          awaitingReply: view.awaitingReply === null ? null : view.awaitingReply.filter(id => freshIds.has(id)),
+          undeliveredReplies: view.undeliveredReplies === null ? null : view.undeliveredReplies.filter(id => freshIds.has(id)),
+          observation,
+        }));
+      } else {
+        console.log(JSON.stringify(view));
+      }
+      if (watch.maxSamples !== undefined && samples + 1 >= watch.maxSamples) break;
+      try {
+        await (deps.wait ?? ((ms, signal) => delay(ms, undefined, { signal })))(watch.intervalMs, controller.signal);
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      }
+    }
+    return lastUnavailable ? 1 : 0;
+  } finally {
+    signals.off('SIGINT', stop);
+    signals.off('SIGTERM', stop);
+  }
+}
+
 export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOptions()): Promise<number> {
   const status = readOwnerCommsStatus(options);
   if (json) {
@@ -127,10 +219,10 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
   return 0;
 }
 
-export async function cmdCommsOwner(args: string[], options = ownerThreadOptions()): Promise<number> {
+export async function cmdCommsOwner(args: string[], options = ownerThreadOptions(), deps: CommsOwnerThreadDeps = {}): Promise<number> {
   const verb = args[0];
   if (verb === 'thread') {
-    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame'] });
+    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered', '--watch', '--new-only'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame', '--interval-ms', '--max-samples'] });
     if (bad) { console.error(bad.message); console.error(THREAD_USAGE); return 2; }
     const limitRaw = args[args.indexOf('--limit') + 1];
     const limit = args.includes('--limit') ? Number(limitRaw) : 200;
@@ -148,6 +240,43 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
       console.error(THREAD_USAGE);
       return 2;
     }
+    // --watch streams the view as JSONL snapshots — the same rule every
+    // comms and bus watch applies: it takes no --frame (a frame renders one
+    // bounded page, never a stream), and --new-only/--interval-ms/
+    // --max-samples tune the stream so they are refused without it. The
+    // bounds are the ones `phm comms inbox --watch` publishes.
+    const watch = args.includes('--watch');
+    const newOnly = args.includes('--new-only');
+    if (!watch && (newOnly || args.includes('--interval-ms') || args.includes('--max-samples'))) {
+      console.error(THREAD_USAGE);
+      return 2;
+    }
+    if (watch && frame !== undefined) {
+      console.error(THREAD_USAGE);
+      return 2;
+    }
+    let intervalMs = 1_000;
+    let maxSamples: number | undefined;
+    if (watch) {
+      if (args.includes('--interval-ms')) {
+        const raw = args[args.indexOf('--interval-ms') + 1]!;
+        const parsedInterval = /^\d+$/.test(raw) ? Number(raw) : NaN;
+        if (!Number.isSafeInteger(parsedInterval) || parsedInterval < 1_000 || parsedInterval > 60_000) {
+          console.error(THREAD_USAGE);
+          return 2;
+        }
+        intervalMs = parsedInterval;
+      }
+      if (args.includes('--max-samples')) {
+        const raw = args[args.indexOf('--max-samples') + 1]!;
+        const parsedSamples = /^\d+$/.test(raw) ? Number(raw) : NaN;
+        if (!Number.isSafeInteger(parsedSamples) || parsedSamples < 1 || parsedSamples > 10_000) {
+          console.error(THREAD_USAGE);
+          return 2;
+        }
+        maxSamples = parsedSamples;
+      }
+    }
     const parsed = parseOwnerThreadFilterArgs(args);
     if (parsed.error !== undefined) {
       console.error(parsed.error);
@@ -164,6 +293,9 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
           ...(args.includes('--undelivered') ? { undelivered: true as const } : {}),
         }
       : parsed.filter;
+    if (watch) {
+      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, deps);
+    }
     const view = readOwnerThread(options, limit, filter);
     const json = args.includes('--json');
     const awaiting = new Set(view.awaitingReply ?? []);
