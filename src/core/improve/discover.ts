@@ -563,6 +563,17 @@
  *     intake hook that kept throwing or silently stopped being
  *     recorded, and an empty producer family that kept re-earning its
  *     12-hour auto-stop each expiry never became work;
+ *   - the scheduled self-tick's own stdout/stderr journal: the
+ *     launchd/systemd sink selfTickSchedule gives every
+ *     `ashlr fleet self-tick --json` pass —
+ *     ~/.ashlr/logs/self-tick.jsonl, trimmed in place at each run's
+ *     start by capSelfTickLog (selfTickLogBacklogItems below). The
+ *     run-record journal queue/self-tick.jsonl only sees
+ *     invocations that reach runSelfTick — a tick dying before its
+ *     report (uncaught throw, OOM, module-load failure) or refused
+ *     at argv parse leaves stderr here and no record there, so
+ *     recurring pre-report deaths and argument refusals never became
+ *     work;
  *   - the order-notice ledger's recurring skipped deliveries: the
  *     per-notice {key, status, channel, at, reason?} rows
  *     sendOrderMergeNotices appends to queue/order-notices.jsonl under
@@ -2696,6 +2707,7 @@ import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
+import { selfTickLogBacklogItems } from './self-tick-log-backlog.js';
 import { orderNoticeBacklogItems } from './order-notice-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
@@ -3759,6 +3771,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's machinery and carries no repository column.
   await feed('selfTickBacklogItems', () => selfTickBacklogItems({ repo }));
+
+  // Scheduled self-tick stdout/stderr journal: the launchd/systemd
+  // sink every `ashlr fleet self-tick --json` pass appends to —
+  // ~/.ashlr/logs/self-tick.jsonl, trimmed in place by capSelfTickLog.
+  // The queue/self-tick.jsonl record journal only sees runs that
+  // reach runSelfTick; an invocation dying before its report
+  // (uncaught throw, OOM, module-load failure) or refused at argv
+  // parse leaves stderr here and no record there. Until now the
+  // file's only reader was the capper. Same bounded tail read; a
+  // cell emits only at the count bar of fatal signatures or refusals
+  // inside the retained tail (the cap keeps ~512 KiB — too short to
+  // prove multi-day recurrence, so the bar is a count and a
+  // truncated tail is stated as a lower bound), only node's own
+  // death markers and the CLI's refusal line are evidence — every
+  // other stderr line stays coverage — and only the fleet's own
+  // repository inherits the items.
+  await feed('selfTickLogBacklogItems', () => selfTickLogBacklogItems({ repo }));
 
   // Order-notice ledger: the {key, status, channel, at, reason?} rows
   // sendOrderMergeNotices appends to queue/order-notices.jsonl for the
