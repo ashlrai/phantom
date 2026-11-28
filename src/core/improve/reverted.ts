@@ -1,8 +1,11 @@
 /**
  * Which PRs were reverted after merging, from every place the evidence is
  * recorded: the outcome ledger (registered self-improvement PRs), cloud
- * tasks (`outcome.revertedBy`) and the revert-outcomes ledger
- * (`phm fleet reverts --record` detections of fleet PRs). Keys are
+ * tasks (`outcome.revertedBy`), the revert-outcomes ledger
+ * (`phm fleet reverts --record` detections of fleet PRs) and the daemon's
+ * signed post-merge observation ledger (`fleet/post-merge-observations.jsonl` —
+ * the outcome-watcher's automated git-revert detections, which need no
+ * operator-run scan). Keys are
  * `prKey(repo, number)`. A ledger outcome counts only while its last
  * observation is a revert, so a re-landed change is not in the set; the same
  * newest-record rule resolves recorded scan detections. A cloud task's
@@ -11,6 +14,16 @@
  * newest record as re-landed (`relandedBy` set), the task's stale flag
  * yields: the append-only, scan-verified journal wins, the same rule
  * observe-sync applies when it folds the two sources.
+ *
+ * The post-merge observation fold joins each `reverted` row's `mergeCommit`
+ * to the outcome whose newest `merged` observation carries that same commit
+ * sha — the merge commit is the join key both ledgers record — and marks
+ * that outcome's carrier PR. The observation row carries no revert
+ * commit and no re-land signal, so it can only ever ADD a standing revert
+ * for the merge it names; a re-land is a different merge commit (and
+ * usually a different carrier PR), which the join never confuses for the
+ * reverted one. A degraded or missing observation ledger contributes
+ * nothing, the same fail-closed rule the scan journal applies.
  *
  * The other half is the 72h-window revert detector the router reads:
  * `detectRevertOutcomes` / `revertOutcomeRecords` scan a default-branch
@@ -26,6 +39,7 @@
 import { credentialExecFileSync as execFileSync } from '../integrations/secrets.js';
 import { listCloudTasks } from '../cloud/store.js';
 import type { CloudTaskV1 } from '../cloud/types.js';
+import { readPostMergeObservations, type PostMergeObservationReadResult } from '../fleet/post-merge-observations.js';
 import { prKey } from './lesson-trial.js';
 import { revertsCommitBody, type ObserveExec } from './observe.js';
 import { readLedger, scoreOutcomes, type LedgerRecord } from './outcomes.js';
@@ -35,9 +49,11 @@ export function revertedPrKeys(
   tasks: readonly CloudTaskV1[] = listCloudTasks(Number.MAX_SAFE_INTEGER),
   records: readonly LedgerRecord[] = readLedger().records,
   scan: RevertLedgerRead = readRevertOutcomeRecords(),
+  postMerge: () => PostMergeObservationReadResult = readPostMergeObservations,
 ): Set<string> {
   const keys = new Set<string>();
-  for (const o of scoreOutcomes(records)) if (o.reverted && o.pr) keys.add(prKey(o.pr.repository, o.pr.number));
+  const outcomes = scoreOutcomes(records);
+  for (const o of outcomes) if (o.reverted && o.pr) keys.add(prKey(o.pr.repository, o.pr.number));
   // The newest scan record per PR is the journal's freshest verdict on that
   // merge. A task's revertedBy can only be cleared by a manual
   // `phm improve observe` pass, so it stays positive after a re-land the
@@ -57,6 +73,27 @@ export function revertedPrKeys(
   // fleet PRs that no jobs-ledger or cloud-task row ever named. A non-intact
   // ledger contributes nothing — corrupt evidence withholds nothing.
   if (scan.intact) for (const key of standingRevertKeys(scan.records)) keys.add(key);
+  // The daemon's post-merge observation ledger records the same git-revert
+  // evidence automatically on every outcome-watcher pass — no operator scan
+  // required. Its rows name the merge commit, not the PR, so they join
+  // through the outcome ledger's newest `merged` sha per proposal. Only a
+  // healthy read contributes; a degraded or missing ledger adds nothing.
+  try {
+    const observed = postMerge();
+    if (observed.sourceState === 'healthy' && observed.observations.length > 0) {
+      const revertedCommits = new Set<string>();
+      for (const row of observed.observations) {
+        if (row.outcome === 'reverted') revertedCommits.add(row.mergeCommit.toLowerCase());
+      }
+      if (revertedCommits.size > 0) {
+        for (const o of outcomes) {
+          if (o.merged !== null && o.pr !== null && revertedCommits.has(o.merged.sha.toLowerCase())) {
+            keys.add(prKey(o.pr.repository, o.pr.number));
+          }
+        }
+      }
+    }
+  } catch { /* an unreadable observation ledger contributes no evidence */ }
   return keys;
 }
 
