@@ -32,6 +32,15 @@ export interface UnfedResource {
   unfed: boolean | null;
   /** Why those rows did not run here, by reason code. Empty when neither the dispatcher nor derivable market inputs say. */
   blocked: Record<string, number>;
+  /**
+   * Waiting-elsewhere rows this lane does not reject — the
+   * `deferred_after_selection` blocked count: rows eligible on paper that
+   * still waited (deferral, batch limit, tick end, or a pre-choose gate the
+   * view cannot see). Null when per-row eligibility was never evaluated:
+   * `waitingElsewhere` is unknown, or the lane recorded no blocked codes at
+   * all, so "does not reject" cannot be told from "never checked".
+   */
+  feedable: number | null;
 }
 
 export interface UnfedHistoryLane {
@@ -295,6 +304,15 @@ export interface UnfedReport {
   unfedLanes: string[];
   /** Upper bound from lane headroom and waiting rows, capped by total waiting work. */
   unfedSlots: number | null;
+  /** Unfed lanes with at least one waiting-elsewhere row they do not reject. */
+  feedableLanes: string[];
+  /**
+   * Upper bound on slots feedable work could fill: each unfed lane's smaller
+   * count of headroom and feedable rows, capped by total waiting work because
+   * lanes can see the same rows. Null when any lane's feedable count is
+   * unknown, or the waiting total cannot bound a positive estimate.
+   */
+  feedableSlots: number | null;
   resources: UnfedResource[];
   /** Whether older work-market journal bytes were omitted from the window folds. */
   marketTruncated: boolean;
@@ -520,11 +538,21 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     resources.push({
       lane, running: value.running, target, held, utilization: utilization(value.running, target), headroom,
       readyHinted, waitingElsewhere, unfed: canBeUnfed && (waitingElsewhere === null ? null : waitingElsewhere > 0), blocked,
+      // `deferred_after_selection` is the one blocked code that means "this
+      // lane did not reject the row" — every other code is a rejection. A
+      // lane with waiting rows elsewhere but no blocked codes at all never
+      // had per-row eligibility evaluated, so its feedable count stays
+      // unknown rather than reading as zero.
+      feedable: waitingElsewhere === null ? null
+        : waitingElsewhere === 0 ? 0
+        : Object.keys(blocked).length === 0 ? null
+        : blocked['deferred_after_selection'] ?? 0,
     });
   }
   resources.sort((a, b) => a.lane.localeCompare(b.lane));
   const unfed = resources.filter(r => r.unfed === true);
   const slotBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.waitingElsewhere ?? 0), 0);
+  const feedableBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.feedable ?? 0), 0);
   const fleetStop = stop ?? publishedFleetStop(resources);
   return {
     schema: FLEET_UNFED_SCHEMA,
@@ -540,6 +568,9 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     unfedLanes: unfed.map(r => r.lane),
     unfedSlots: resources.some(r => r.unfed === null) ? null
       : waiting === null ? (slotBound === 0 ? 0 : null) : Math.min(waiting, slotBound),
+    feedableLanes: unfed.filter(r => (r.feedable ?? 0) > 0).map(r => r.lane),
+    feedableSlots: resources.some(r => r.feedable === null) ? null
+      : waiting === null ? (feedableBound === 0 ? 0 : null) : Math.min(waiting, feedableBound),
     resources,
   };
 }
@@ -1064,7 +1095,7 @@ export function renderUnfed(report: UnfedReport): string[] {
     const use = r.utilization === null ? 'no target' : `${Math.round(r.utilization * 100)}%`;
     const state = r.held ? '  HELD'
       : r.unfed === null ? `  UNFED?: ${r.headroom} free, elsewhere rows unknown`
-      : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}` : '';
+      : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}, ${r.feedable === null ? 'feedable unknown' : `${r.feedable} feedable`}` : '';
     lines.push(`${r.lane}  ${r.running}/${r.target} running (${use}), ${r.readyHinted ?? 'unknown'} hinted here${state}`);
   }
   for (const lane of report.resourcePlan ?? []) {
@@ -1072,11 +1103,23 @@ export function renderUnfed(report: UnfedReport): string[] {
     lines.push(`plan ${lane.lane}: ${lane.running ?? 'unknown'}/${lane.target ?? 'unknown'} running, ${lane.unfedSlots ?? 'unknown'} unfilled plan slots with waiting work`);
   }
   if (report.resources.length === 0) lines.push('No lanes in queue/status.json.');
-  lines.push(report.unfedSlots === null
-    ? `Unfed capacity unknown: ${report.waiting ?? 'unknown'} rows waiting.`
-    : report.unfedLanes.length === 0
-    ? `No unfed capacity: ${report.waiting ?? 'unknown'} rows waiting.`
-    : `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`);
+  if (report.unfedSlots === null) {
+    lines.push(`Unfed capacity unknown: ${report.waiting ?? 'unknown'} rows waiting.`);
+  } else if (report.unfedLanes.length === 0) {
+    lines.push(`No unfed capacity: ${report.waiting ?? 'unknown'} rows waiting.`);
+  } else {
+    // feedableSlots qualifies the unfed bound: zero means every unfed lane
+    // rejects each row waiting elsewhere — unless a fleet stop, not lane
+    // eligibility, kept the rows from running, in which case the stop line
+    // below already says why nothing was feedable.
+    let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
+    if (report.feedableSlots === 0 && report.fleetStop === null) {
+      unfedLine += ' Unfed lanes reject every row waiting elsewhere.';
+    } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
+      unfedLine += ` Up to ${report.feedableSlots} feedable slot(s) across ${report.feedableLanes.join(', ')}.`;
+    }
+    lines.push(unfedLine);
+  }
   if (report.statusFresh === false) {
     lines.push(report.statusAsOf === null
       ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'

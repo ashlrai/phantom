@@ -48,7 +48,7 @@ function writeStatus(runsDir: string, lanes: Record<string, unknown>): void {
 const report = (over: Partial<UnfedReport> = {}): UnfedReport => ({
   schema: 'fleet.unfed.v1', readOnly: true, source: 'derived', derivedReasons: false,
   statusAsOf: new Date(NOW).toISOString(), statusFresh: true, fleetStop: null, fleetStopWhy: null,
-  waiting: 0, invalidRows: 0, unfedLanes: [], unfedSlots: 0, resources: [],
+  waiting: 0, invalidRows: 0, unfedLanes: [], unfedSlots: 0, feedableLanes: [], feedableSlots: 0, resources: [],
   marketTruncated: false,
   history: { windowHours: 24, available: false, ticks: 0, lanes: [] },
   overrides: { available: false, decided: 0, overridden: 0, byReason: {}, lanes: [] },
