@@ -4,6 +4,8 @@ import { readQueueOrder } from '../core/queue/order.js';
 import { readNodesPlan, type NodesPlan } from '../core/fleet/nodes-plan.js';
 import { defaultNodeProbe, doctorText, readNodesDoctor, type NodeProbe } from '../core/fleet/nodes-doctor.js';
 import { offloadText, readNodesOffload, writeOffloadEnabled, readOffloadEnabled, type NodesOffloadDeps } from '../core/fleet/nodes-offload.js';
+import { defaultRunsDir, dispatchNodeJob, planOnlyAdapter, type NodeDispatchDeps, type NodeDispatchResult } from '../core/fleet/nodes-dispatch.js';
+import { UNKNOWN } from '../core/fleet/runtime-identity.js';
 import { poolText, readNodesPool } from '../core/fleet/nodes-pool.js';
 import { readHostLoad } from '../core/fleet/host-load.js';
 import { parseAdmissionCtl } from '../core/fleet/load-owners.js';
@@ -19,6 +21,7 @@ const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
        phm nodes doctor [--node <name>] [--json]
        phm nodes offload [--dry-run] [--json]
        phm nodes offload on|off
+       phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]
 
 One row per known computer: reachable or not, whether Phantom is running there,
 free memory, CPU headroom, lanes, running jobs and a plain-words state.
@@ -46,7 +49,16 @@ claim is chosen for that computer and one event records why. Running jobs never
 move, a computer never gets more jobs than its free slots, and with no ready
 computer the job keeps waiting here. --dry-run only shows what would move.
 on|off flips the setting.
-Read only: it changes no network, security or pool setting.`;
+dispatch: hand one queued job to another computer. <job-id> must be a job the
+plan assigns to --node <name>; the kill switch <runs dir>/queue/nodes-dispatch.off
+(or ORCH_OFF) refuses first, an unknown computer, an unassignable job and this
+computer's own jobs are refused with the reason, and a computer that is not
+reachable, lacks the lane CLI or is signed out never starts. No remote runner
+is connected yet, so a dispatch that passes the plan checks answers dry-run
+with the steps it would run and starts nothing; --dry-run asks for that plan
+even when a runner is connected. Exit 0 for dry-run or started, 1 for refused,
+2 for bad usage.
+None of these verbs change a network, security or pool setting.`;
 
 const unknownOr = <T>(value: T | 'unknown', show: (known: T) => string): string => (value === 'unknown' ? 'unknown' : show(value));
 
@@ -105,6 +117,43 @@ function cmdNodesPool(args: string[], deps: NodesViewDeps): number {
   return 0;
 }
 
+function dispatchText(result: NodeDispatchResult): string {
+  const lane = result.lane === UNKNOWN ? '' : ` (${result.lane} lane)`;
+  const lines = [`${result.job} -> ${result.node}${lane}: ${result.outcome}.`, result.why];
+  if (result.outcome !== 'refused' && result.steps.length > 0) {
+    lines.push('', result.outcome === 'started' ? 'Ran:' : 'Would run:', ...result.steps.map(step => `  ${step}`));
+  }
+  return lines.join('\n');
+}
+
+/** `phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]`: the plan checks and probe gates live in core/fleet/nodes-dispatch.ts; this only parses argv and prints the verdict. */
+async function cmdNodesDispatch(args: string[], deps: NodesViewDeps, readQueue: typeof readQueueOrder, dispatch: Partial<NodeDispatchDeps>): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
+  let json = false, dryRun = false, node: string | undefined;
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--json' && !json) json = true;
+    else if (arg === '--dry-run' && !dryRun) dryRun = true;
+    else if (arg === '--node' && node === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) node = args[++i]!;
+    // --node=<name> spells the same flag as --node <name>, matching the form
+    // the doctor parser already takes.
+    else if (arg.startsWith('--node=') && node === undefined && arg.length > '--node='.length) node = arg.slice('--node='.length);
+    else if (!arg.startsWith('-')) positional.push(arg);
+    else { console.error(USAGE); return 2; }
+  }
+  const job = positional.length === 1 ? positional[0]! : undefined;
+  if (job === undefined || node === undefined) { console.error(USAGE); return 2; }
+  const result = await dispatchNodeJob({
+    readPlan: dispatch.readPlan ?? (() => readNodesPlan({ view: deps, readQueue: () => readQueue() })),
+    adapter: dispatch.adapter ?? planOnlyAdapter,
+    runsDir: dispatch.runsDir ?? defaultRunsDir(),
+    self: dispatch.self ?? readNodesView(deps).self,
+  }, { job, node, dryRun });
+  console.log(json ? JSON.stringify(result, null, 2) : dispatchText(result));
+  return result.outcome === 'refused' ? 1 : 0;
+}
+
 /** The real host guard reading: load average, the launch guard's file and the memory gate. */
 function defaultReadHost(): ReturnType<NodesOffloadDeps['readHost']> {
   const runs = process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
@@ -131,8 +180,9 @@ async function cmdNodesOffload(args: string[], deps: NodesViewDeps, readQueue: t
   return 0;
 }
 
-export async function cmdNodes(args: string[], deps: NodesViewDeps = defaultNodesViewDeps(), readQueue: typeof readQueueOrder = readQueueOrder, probe: NodeProbe = defaultNodeProbe, offload: Partial<NodesOffloadDeps> = {}): Promise<number> {
+export async function cmdNodes(args: string[], deps: NodesViewDeps = defaultNodesViewDeps(), readQueue: typeof readQueueOrder = readQueueOrder, probe: NodeProbe = defaultNodeProbe, offload: Partial<NodesOffloadDeps> = {}, dispatch: Partial<NodeDispatchDeps> = {}): Promise<number> {
   if (args[0] === 'offload') return cmdNodesOffload(args.slice(1), deps, readQueue, probe, offload);
+  if (args[0] === 'dispatch') return cmdNodesDispatch(args.slice(1), deps, readQueue, dispatch);
   if (args[0] === 'pool') return cmdNodesPool(args.slice(1), deps);
   if (args[0] === 'doctor') return cmdNodesDoctor(args.slice(1), deps, probe);
   if (args[0] === 'plan') return args.slice(1).some(a => a === '--help' || a === '-h') ? (console.log(USAGE), 0) : cmdNodesPlan(args.slice(1), deps, readQueue);

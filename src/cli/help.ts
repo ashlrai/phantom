@@ -344,6 +344,12 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: '{schema:"phantom.nodes-offload.v1", schemaVersion:1, asOf, enabled, mode:dry-run|live, host:{state:busy|fine|unknown,reasons:[load|memory],why}, moves:[{job,lane,node,reasons,why}], stays:[{job,lane,why}], recorded, summary, reasons}; event: phantom.nodes-offload-event.v1 {at,job,lane,from,to,reasons,why}',
   },
   {
+    usage: 'phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]',
+    description: 'Hand one queued job that `phm nodes plan` assigns to <name> to that computer: the queue/nodes-dispatch.off or ORCH_OFF kill switch, self, plan and probe gates (reachable, lane CLI installed, signed in) run first, then one adapter start. No remote runner is connected yet, so a passing dispatch answers dry-run with the steps it would run and starts nothing; --dry-run asks for that plan even when a runner is connected. Exit 0 dry-run or started, 1 refused, 2 bad usage.',
+    safety: 'append',
+    jsonShape: '{schema:"phantom.nodes-dispatch.v1", job, node, lane, accepted, outcome:started|dry-run|refused, why, steps:[string], kill_switch}',
+  },
+  {
     usage: 'phm node bootstrap --dry-run [--json]',
     description: 'Print persistent Linux node setup and future registry lease steps; no provisioning or registry calls. Exit 0 plan, 2 bad usage.',
     safety: 'read',
@@ -1523,6 +1529,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'nodes pool [--json]', desc: 'Your Macs as one pool, this Mac first: online or not, free slots, running jobs, load, free memory and disk, offload on or off, last seen, and a total such as "2 Macs, 11 free slots". Read only.', topic: 'safety' },
   { cmd: 'nodes plan [--json]', desc: 'Plan which queued job fits which computer, with suggested free slots per computer. Read only: it launches and moves nothing.', topic: 'safety' },
   { cmd: 'nodes offload [--dry-run] [--json]', desc: 'Opt-in: when this computer would hold a launch and another computer is ready for the lane (live heartbeat, advertised cap, no known doctor gap), choose that computer for a ready job the node router could claim and record why. --dry-run shows what would move; `nodes offload on|off` flips the setting.', topic: 'safety' },
+  { cmd: 'nodes dispatch <job-id> --node <name> [--dry-run] [--json]', desc: 'Hand one queued job the plan assigns to another computer to that computer, behind the kill switch, self, plan and probe gates. No remote runner is connected yet, so a passing dispatch answers dry-run with the steps it would run; exit 0 dry-run or started, 1 refused, 2 bad usage.', topic: 'safety' },
   { cmd: 'node join|beat|enqueue|plan|pull|complete|status [--json]', desc: 'Join this computer to the node router: caps, owner-scoped jobs, fenced per-job leases.', topic: 'safety' },
   { cmd: 'node bootstrap --dry-run [--json]', desc: 'Plan a persistent Linux node; registry integration is a stub, no provisioning.', topic: 'safety' },
   { cmd: 'sandbox list',                 desc: 'List active git-worktree sandboxes (M21 safety foundation).', topic: 'safety' },
