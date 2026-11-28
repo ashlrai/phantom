@@ -160,11 +160,13 @@ export function nodeCapacityView(state: NodesState | null, now: number) {
 }
 
 /** Why a node's capacity refuses work: 'full' is a measured bound with no
- * room left, 'held' is a measured capacity hold, and 'unknown' is capacity
- * evidence the router cannot see — a missing, stale, future-dated or
- * conflicting sample, or an unattributed live claim that makes every host's
- * load uncertain. Unknown is never reported as full. */
-type CapacityBlock = 'full' | 'held' | 'unknown';
+ * room left, 'held' is a measured capacity hold, 'zero' is an advertised
+ * bound of zero with nothing running — a declared --slots 0 or a hold the
+ * capacity sample cannot express, never an exhausted count — and 'unknown'
+ * is capacity evidence the router cannot see — a missing, stale,
+ * future-dated or conflicting sample, or an unattributed live claim that
+ * makes every host's load uncertain. Unknown is never reported as full. */
+type CapacityBlock = 'full' | 'held' | 'unknown' | 'zero';
 
 /** Plain words for the measured holds a capacity sample can carry (isNodeCapacity). */
 const HELD_WORDS: Record<string, string> = {
@@ -175,20 +177,24 @@ const HELD_WORDS: Record<string, string> = {
 };
 
 /** The capacity fix names what actually blocks. A measured-full host keeps
- * the original sentence; a measured hold names the hold; unmeasured capacity
- * says the free slots are unknown — not zero — and names the beat that
- * re-measures them, instead of claiming the slots are gone. */
+ * the original sentence; a measured hold names the hold; a zero advertised
+ * bound with nothing running names the bound itself — no running work can
+ * free a slot that was never opened — and unmeasured capacity says the free
+ * slots are unknown — not zero — and names the beat that re-measures them,
+ * instead of claiming the slots are gone. */
 function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: ReadonlySet<string>): string {
-  if (!blocks.has('held') && !blocks.has('unknown')) {
+  if (!blocks.has('held') && !blocks.has('unknown') && !blocks.has('zero')) {
     return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or memory headroom to recover.`;
   }
   const heldList = [...held].sort().map(h => HELD_WORDS[h] ?? h).join(', ') || 'a measured hold';
   const clauses: string[] = [];
   if (blocks.has('full')) clauses.push('have no free job slots');
+  if (blocks.has('zero')) clauses.push('advertise zero job slots');
   if (blocks.has('held')) clauses.push(`are held by measured capacity (${heldList})`);
   if (blocks.has('unknown')) clauses.push('have not reported fresh measured capacity — free slots are unknown, not zero');
   const remedies: string[] = [];
   if (blocks.has('full') || blocks.has('held')) remedies.push('Wait for running work to finish or the measured hold to clear.');
+  if (blocks.has('zero')) remedies.push('Raise the advertised bound — pass --slots on join or beat — or wait for the node\'s own capacity measurement to report free slots again.');
   if (blocks.has('unknown')) remedies.push('Keep \'phm node beat --watch\' running — it re-measures capacity each pass — or pass --capacity "$(phm node measure)" on each beat so free slots are measured.');
   return `Nodes owned by '${owner}' ${clauses.join('; ')}. ${remedies.join(' ')}`;
 }
@@ -238,10 +244,15 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
         reasons.set('capacity', 1);
         // A zero bound a fresh measured hold produced is a hold, not an
         // exhausted count; a positive bound with live claims — or a zero bound
-        // whose hold evidence has gone stale — is genuinely full.
+        // still holding claims — is genuinely full. A zero bound with no
+        // claims at all is neither: the advertised admission bound itself is
+        // zero (a declared --slots 0, or a hold the sample cannot express),
+        // so no running work will free a slot.
         const held = node.slots === 0 && node.capacity !== undefined &&
           fresh(node.capacity.sampledAtMs, now, NODE_HEARTBEAT_MS) ? node.capacity.held : undefined;
-        if (held) { capacityBlocks.add('held'); heldWhys.add(held); } else capacityBlocks.add('full');
+        if (held) { capacityBlocks.add('held'); heldWhys.add(held); }
+        else if (claims.get(node.nodeId) === 0) capacityBlocks.add('zero');
+        else capacityBlocks.add('full');
         continue;
       }
       const host = hosts.get(node.nodeId);

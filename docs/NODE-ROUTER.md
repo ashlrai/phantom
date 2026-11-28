@@ -295,7 +295,11 @@ session — `phm node beat` needs both, so the plan names them rather than
 leaving a bare `--probe-auth` that fails as missing-flag). A capacity block
 names what actually refuses the job: a measured-full host says it has no free
 job slots; a measured hold names the hold (memory or disk pressure,
-unmeasured); and capacity the router cannot see — a missing, stale,
+unmeasured); a node whose advertised bound is zero while nothing runs on it
+says it advertises zero job slots and points at raising the bound (`--slots`
+on join or beat) or a fresh capacity measurement reporting free slots again —
+never "wait for work to finish", since no running work can free a slot that
+was never opened; and capacity the router cannot see — a missing, stale,
 future-dated or conflicting sample, or an unattributed live claim — reads
 "free slots are unknown, not zero" and points at `phm node beat --watch` or
 `--capacity "$(phm node measure)"`, never "no free job slots". A `session-expired` error — from `beat`,

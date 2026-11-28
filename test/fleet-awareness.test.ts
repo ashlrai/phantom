@@ -85,6 +85,18 @@ test('late capacity reports cannot undo a host hold or hide its recovery', () =>
   expect(pull().pulled).toBe(true);
 });
 
+test('a pool worker advertising a zero bound names the bound, not exhausted slots', () => {
+  const f = fixture();
+  f.run('join', ['--node', 'parked', '--caps', 'codex', '--slots', '0']);
+  f.enqueue();
+  const [route] = f.plan();
+  expect(route?.nodeId).toBeNull();
+  expect(route?.fix).toContain('advertise zero job slots');
+  expect(route?.fix).not.toContain('no free job slots');
+  expect(route?.fix).not.toContain('Wait for work to finish');
+  expect(route?.fix).toContain('--slots');
+});
+
 test.each([
   { paused: 'disk guard' },
   { admission: { admit: false } },
