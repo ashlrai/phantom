@@ -1791,7 +1791,14 @@ only when it is positive and at most the lane's waiting-elsewhere count.
 Live and historical readers keep valid reasons and lane counts when an
 individual reason count fails this bound.
 `unfedLanes` lists confirmed lanes and `unfedSlots` is null when the fleet-wide
-bound cannot be established. `unfedExitCode(report)` returns 2 when freshness
+bound cannot be established. Each resource's `feedable` counts the
+waiting-elsewhere rows the lane does not reject — its
+`deferred_after_selection` blocked count — and is null where per-row
+eligibility was never evaluated (unknown waiting-elsewhere, or a lane that
+recorded no blocked codes). `feedableLanes` lists unfed lanes with feedable
+rows and `feedableSlots` is the fleet bound, null when any lane's feedable
+count is unknown or the waiting total cannot bound a positive estimate.
+`unfedExitCode(report)` returns 2 when freshness
 is unconfirmed. For fresh reports it returns 1 when any lane is confirmed
 unfed, 2 when no lane is confirmed unfed and the bound is unknown, or 0
 when the report establishes no unfed capacity. The report's `marketTruncated` boolean

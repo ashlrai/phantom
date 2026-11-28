@@ -73,7 +73,7 @@ describe('currentUnfed', () => {
     // The effective target, not the stored one, bounds headroom.
     expect(byLane['codex-cmp']).toEqual({
       lane: 'codex-cmp', running: 1, target: 4, held: false, utilization: 0.25, headroom: 3,
-      readyHinted: 1, waitingElsewhere: 3, unfed: true, blocked: {},
+      readyHinted: 1, waitingElsewhere: 3, unfed: true, blocked: {}, feedable: null,
     });
     expect(byLane['codex-personal']).toMatchObject({ utilization: 1, headroom: 0, unfed: false, waitingElsewhere: 0 });
     // Held and zero-target lanes are never unfed.
@@ -1499,6 +1499,114 @@ describe('derived market reasons', () => {
     });
   });
 
+  it('counts feedable waiting rows per unfed lane and rolls them up', () => {
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // feedable is the deferred_after_selection blocked count: rows the lane
+    // does not reject. cursor rejects every row (cost_class_unknown),
+    // codex-local every open row (local_opt_in_required); only
+    // codex-personal leaves two rows eligible on paper.
+    expect(byLane['codex-personal']!.feedable).toBe(2);
+    expect(byLane.cursor!.feedable).toBe(0);
+    expect(byLane['codex-local']!.feedable).toBe(0);
+    // unfedSlots bounds headroom; feedableSlots bounds the subset that can
+    // actually take a waiting row — here only codex-personal's two slots.
+    expect(report).toMatchObject({
+      unfedLanes: ['codex-local', 'codex-personal', 'cursor'],
+      unfedSlots: 4, feedableLanes: ['codex-personal'], feedableSlots: 2,
+    });
+  });
+
+  it('keeps feedable unknown when no market view evaluated the rows', () => {
+    // slots.json absent: reasons stay unknown, so "does not reject" cannot
+    // be told from "never checked" — feedable is null, never an invented 0.
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: 'not json' });
+    expect(report.derivedReasons).toBe(false);
+    expect(report.resources.every(r => r.feedable === null)).toBe(true);
+    expect(report).toMatchObject({ unfedLanes: ['codex-local', 'codex-personal', 'cursor'], feedableSlots: null });
+    // A fleet stop stamps one code per row instead of eligibility: the
+    // dispatcher's own accounting records no feedable row, matching the
+    // published path's deferred_after_selection-free blocked map.
+    const stopped = currentUnfed(JSON.stringify({ lanes: MLANES, paused: 'hold' }), READY2, { slots: SLOTS });
+    expect(stopped.fleetStop).toBe('admission_stopped');
+    expect(stopped.resources.find(r => r.lane === 'codex-personal')).toMatchObject({
+      feedable: 0, blocked: { admission_stopped: 4 },
+    });
+    expect(stopped).toMatchObject({ feedableLanes: [], feedableSlots: 0 });
+  });
+
+  it('reads feedable from published blocked codes and stays unknown without them', () => {
+    const lanes = {
+      a: { running: 0, target: 2, held: false },
+      b: { running: 0, target: 2, held: false },
+      c: { running: 0, target: 2, held: false },
+    };
+    const unfed_capacity = {
+      waiting: 2,
+      lanes: {
+        a: { waiting_elsewhere: 2, blocked: { deferred_after_selection: 1, quota_exhausted: 1 } },
+        b: { waiting_elsewhere: 2, blocked: { quota_exhausted: 2 } },
+        // No blocked map at all: the dispatcher recorded counts but no
+        // per-row eligibility, so feedable is unknown — never a zero.
+        c: { waiting_elsewhere: 2 },
+      },
+    };
+    const report = currentUnfed(JSON.stringify({ lanes, unfed_capacity }), '');
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    expect(byLane.a).toMatchObject({ feedable: 1, unfed: true });
+    expect(byLane.b).toMatchObject({ feedable: 0, unfed: true });
+    expect(byLane.c).toMatchObject({ feedable: null, unfed: true });
+    expect(report).toMatchObject({ unfedLanes: ['a', 'b', 'c'], feedableLanes: ['a'], feedableSlots: null });
+    // With every lane's blocked map present the fleet bound resolves.
+    const full = currentUnfed(JSON.stringify({
+      lanes,
+      unfed_capacity: {
+        waiting: 2,
+        lanes: {
+          a: { waiting_elsewhere: 2, blocked: { deferred_after_selection: 1, quota_exhausted: 1 } },
+          b: { waiting_elsewhere: 2, blocked: { deferred_after_selection: 2 } },
+          c: { waiting_elsewhere: 2, blocked: { quota_exhausted: 2 } },
+        },
+      },
+    }), '');
+    expect(full).toMatchObject({ feedableLanes: ['a', 'b'], feedableSlots: 2 });
+  });
+
+  const fullReport = (report: ReturnType<typeof currentUnfed>) => ({
+    ...report, marketTruncated: false, history: foldUnfedHistory('', 0, 24),
+    overrides: foldMarketOverrides('', 0, 24), claims: foldClaimOverrides('', 0, 24),
+    decisionOutcomes: foldDecisionOutcomes('', '', 0, 24), rejections: foldRouteRejections('', 0, 24),
+    reroutes: foldReroutes('', 0, 24),
+  });
+
+  it('prints per-lane feedable counts and the fleet feedable bound', () => {
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, { slots: SLOTS });
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('codex-personal  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (deferred_after_selection 2, local_execution_required 1, missing_capability 1), 2 feedable');
+    expect(text).toContain('cursor  0/2 running (0%), 0 hinted here  UNFED: 2 free, 4 rows waiting elsewhere (cost_class_unknown 4, tier_unavailable 2, local_execution_required 1), 0 feedable');
+    expect(text).toContain('Up to 4 unfed slot(s) across codex-local, codex-personal, cursor; 4 rows waiting. Up to 2 feedable slot(s) across codex-personal.');
+  });
+
+  it('says when unfed lanes reject every row waiting elsewhere', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: { a: { running: 0, target: 2, held: false } },
+      unfed_capacity: { waiting: 2, lanes: { a: { waiting_elsewhere: 2, blocked: { quota_exhausted: 2 } } } },
+    }), '');
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (quota_exhausted 2), 0 feedable');
+    expect(text).toContain('Up to 2 unfed slot(s) across a; 2 rows waiting. Unfed lanes reject every row waiting elsewhere.');
+  });
+
+  it('does not claim lane rejection when a fleet stop kept the rows from running', () => {
+    const report = currentUnfed(JSON.stringify({
+      lanes: { a: { running: 0, target: 2, held: false } }, paused: 'hold',
+    }), row('RQ-A', 'b'));
+    expect(report).toMatchObject({ fleetStop: 'admission_stopped', feedableSlots: 0 });
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('Up to 1 unfed slot(s) across a; 1 rows waiting.');
+    expect(text).not.toContain('reject every row');
+  });
+
   it('keeps reasons unknown when slots.json is absent or unparsable', () => {
     for (const market of [undefined, { slots: null }, { slots: 'not json' }]) {
       const report = currentUnfed(JSON.stringify({ lanes: MLANES }), READY2, market);
@@ -1900,7 +2008,7 @@ describe('fleet stop verdicts', () => {
     writeFileSync(join(dir, 'queue', 'ready.tsv'), TWO_WAITING);
     const result = await run([]);
     expect(result.code).toBe(1);
-    expect(result.lines).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (admission_stopped 2)');
+    expect(result.lines).toContain('a  0/2 running (0%), 0 hinted here  UNFED: 2 free, 2 rows waiting elsewhere (admission_stopped 2), 0 feedable');
     expect(result.lines.join('\n')).toContain('Fleet admission stopped (pause file: hold)');
     expect(result.lines.join('\n')).toContain('status.json admission verdict');
   });
