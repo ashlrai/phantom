@@ -55,7 +55,7 @@ function runtime(deps: OwnerThreadApiDeps): OwnerThreadOptions {
   };
 }
 
-const UNAVAILABLE = { schema: 'comms.owner-thread.v1', threadId: 'owner', messages: [], unavailable: true } as const;
+const UNAVAILABLE = { schema: 'comms.owner-thread.v1', threadId: 'owner', messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null } as const;
 
 /** 1..200, or null for anything that is not a plain integer in range. */
 function parseLimit(raw: string | null): number | null {

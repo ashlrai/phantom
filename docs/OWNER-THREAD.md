@@ -76,7 +76,13 @@ one place they can be found. The receipt join and the `awaitingReply` /
 `undeliveredReplies` marks follow the same slice, so a filtered view never
 reports marks for rows it hid; an unreadable thread still answers
 `unavailable` with `awaitingReply: null` and `undeliveredReplies: null`
-whatever the filter. The desktop owner-thread API accepts the same
+whatever the filter. `matched` reports the filtered total before the
+`--limit` cap — the same honest-truncation count `--matched` on the bus
+reads and `matched`/`omitted` on the work feed apply — so a capped page
+never passes a truncated slice off as the whole view; the human output and
+the framed block print it as a `matched=<n>` footer, and an unreadable
+thread reports `matched: null` — unknown stays unknown. The desktop
+owner-thread API accepts the same
 `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
 `awaiting` and `undelivered` (`true`/`false`) query parameters.
 
@@ -91,7 +97,8 @@ store passed off as empty — and the shared 32 KiB clip bound states the
 cut. The archive
 read takes the same flag: `phm fleet owner-history --frame <cli>` frames
 the archived page under the same markers, its `archives:`/`skipped:` tail
-inside the block. The rest of the owner conversation reads take it too:
+inside the block, and the live read's `matched=` footer rides inside the
+block beside the rows it counts. The rest of the owner conversation reads take it too:
 `phm mason thread --frame <cli>` frames the merged owner thread,
 `phm leader thread --frame <cli>` (and its `--legacy` chat) frames the
 Leader's merged inbox/outbox/plan-log view, and `phm leader replies

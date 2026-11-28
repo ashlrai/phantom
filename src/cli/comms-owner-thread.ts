@@ -178,18 +178,25 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
         .map(([channel, receipt]) => `${channel}:${receipt.state}`);
       return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}`;
     });
+    // `matched` is the filtered total before the --limit cap — the same
+    // honest-truncation footer every other paged bus and comms read
+    // prints, so a capped page never passes a truncated slice off as the
+    // whole view. An unreadable thread reports matched: null in --json
+    // and names its own unavailable state, never an invented count.
+    const footer = 'unavailable' in view ? null : `matched=${view.matched}`;
+    const shown = 'unavailable' in view ? ['(owner thread unavailable)']
+      : lines.length > 0 ? lines : ['(empty)'];
     // --frame prints the same rows as one bounded block marked untrusted —
     // every line is channel-relayed text — with --json carrying it as
     // `framed` beside the full view. An unreadable thread frames its own
     // unavailable state, an empty one its '(empty)' line — never a bare
     // marker pair and never an unreadable store passed off as empty.
     if (frame !== undefined) {
-      const framed = frameOwnerThread(frame, 'unavailable' in view ? ['(owner thread unavailable)']
-        : lines.length > 0 ? lines : ['(empty)']);
+      const framed = frameOwnerThread(frame, [...shown, ...(footer === null ? [] : [footer])]);
       emit(json, { ...view, framed }, framed);
       return 'unavailable' in view ? 1 : 0;
     }
-    emit(json, view, lines.join('\n') || '(empty)');
+    emit(json, view, [...shown, ...(footer === null ? [] : [footer])].join('\n'));
     return 'unavailable' in view ? 1 : 0;
   }
   if (verb === 'send-owner') {
