@@ -197,8 +197,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     ];
     // A malformed local-lanes.json is a diagnostic, not a join failure: the
     // node joined without its lane caps, and the reply names the broken file.
-    const lanes = out['localLanes'] as { error?: unknown; fix?: unknown } | undefined;
-    if (typeof lanes?.error === 'string') {
+    // An enabled one names its outcome too — the omlx caps and model it
+    // advertised, or the measured hold keeping them off — so the caps line
+    // never carries an unexplained `omlx`.
+    const lanes = out['localLanes'] as { state?: unknown; error?: unknown; fix?: unknown;
+      caps?: unknown; model?: unknown; slots?: unknown; reason?: unknown } | undefined;
+    if (lanes?.state === 'advertised') {
+      const caps = Array.isArray(lanes.caps) ? lanes.caps.filter((c): c is string => typeof c === 'string').join(', ') : '';
+      const model = typeof lanes.model === 'string' ? ` (model ${lanes.model})` : '';
+      lines.push(`Local model lanes from local-lanes.json: this node advertises ${caps}${model}.`);
+    } else if (lanes?.state === 'held') {
+      const reason = typeof lanes.reason === 'string' ? lanes.reason : 'the local model lane is held';
+      lines.push(`Local model lanes from local-lanes.json are held: ${reason} — no local-model caps advertised; run: phm node lanes`);
+    } else if (typeof lanes?.error === 'string') {
       const fix = typeof lanes.fix === 'string' ? lanes.fix : 'Run: phm node lanes';
       lines.push(`Local model lanes not advertised: ${lanes.error}. ${fix}`);
     }
@@ -535,6 +546,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // Join's lane probe runs once; a malformed local-lanes.json rides the reply
     // as a diagnostic below instead of silently costing the node its lane caps.
     let localLaneError: string | null = null;
+    // What the enabled local-lanes.json did to this join's advertisement: the
+    // omlx caps and picked model it added, or the measured hold that kept them
+    // off. Without it a community node's `omlx` caps read as an unexplained
+    // choice, and a configured lane held by memory pressure vanishes silently —
+    // every other auto-merged cap source (sign-in lanes, installed CLIs) is
+    // already named in the reply.
+    let localLaneAdvert: { caps: string[]; model: string | null; slots: number } | { held: string } | undefined;
     // The sign-in lanes a bare join advertised, named in the reply so the caps
     // list never reads as a choice the operator made.
     let autoCaps: string[] | undefined;
@@ -642,6 +660,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const laneProbe = probeLocalLanePlan(deps.localLanes);
       localLaneError = laneProbe?.configError ?? null;
       const localCaps = laneProbe?.plan.caps ?? [];
+      // An enabled local-lanes.json always reports its outcome: the caps it
+      // advertised (with the picked model and slot count) or the measured hold
+      // that kept them off. Absent, disabled and malformed configs report
+      // nothing here — invalid rides localLaneError instead.
+      if (laneProbe?.config?.enabled === true) {
+        localLaneAdvert = localCaps.length > 0
+          ? { caps: [...localCaps], model: laneProbe.plan.model?.id ?? null, slots: laneProbe.plan.slots }
+          : { held: laneProbe.plan.backoffReason ?? 'the local model lane is held' };
+      }
       if (localCaps.length > 0) {
         const caps = [...new Set([...nodeFleetListItems(flags.get('--caps'), '--caps'), ...localCaps])];
         flags.set('--caps', caps.join(','));
@@ -705,6 +732,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // first-run output says why instead of looking never-configured.
       if (localLaneError !== null) {
         out['localLanes'] = { state: 'invalid', error: localLaneError, fix: 'Run: phm node lanes' };
+      } else if (localLaneAdvert !== undefined) {
+        // An enabled local-lanes.json names what it did to the advertisement:
+        // the omlx caps and picked model now on the node, or the measured hold
+        // keeping them off — the same plan `phm node lanes` prints.
+        out['localLanes'] = 'held' in localLaneAdvert
+          ? { state: 'held', reason: localLaneAdvert.held }
+          : { state: 'advertised', caps: localLaneAdvert.caps,
+            ...(localLaneAdvert.model === null ? {} : { model: localLaneAdvert.model }),
+            slots: localLaneAdvert.slots };
       }
       // An advertised gh cap routes gh jobs only while the node's auth report
       // is ok, so the reply names this machine's login state at join — where

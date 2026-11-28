@@ -78,7 +78,9 @@ oMLX memguard posture of `plan-omlx`), the pick, the slots and the suggested
 `--caps` string. `phm node join` and `phm node worker` merge those caps into
 the node's advertisement automatically — a `--requires omlx-work` job then only
 routes to a node whose measured pick reaches that tier, and `phm node status`
-shows the caps as lanes.
+shows the caps as lanes. The standalone join reply's `localLanes` names the
+outcome: the advertised caps, picked model and slot count, or the measured
+hold keeping them off.
 
 ## Swap backoff
 

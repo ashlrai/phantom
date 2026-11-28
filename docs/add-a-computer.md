@@ -96,8 +96,11 @@ setup above reads the latter) — containing
 `{"schemaVersion":1,"enabled":true}`. Check the plan with `phm node lanes`;
 when the lane is held its reason names the exact file to write. `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
-pool join or worker performs. A malformed `local-lanes.json` is named in the
-standalone join reply (`localLanes` under `--json`) instead of being skipped
+pool join or worker performs — and the reply's `localLanes` (`--json`, with a
+plain-words line in text mode) names what the opt-in did: the advertised caps,
+picked model and slot count, or the measured hold keeping them off. A
+malformed `local-lanes.json` is named in the standalone join reply
+(`localLanes` under `--json`, state `invalid`) instead of being skipped
 silently; `phm node lanes` prints the same parse error. See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
