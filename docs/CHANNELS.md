@@ -240,7 +240,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -963,7 +963,11 @@ the item's own classification, finer than `--source` where one source emits
 several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
 split, the `board` source's `board-delivery`/`board-task` split) — `--severity
 <info|warn|high>` one
-severity band, `--blocking` only items that block, `--id <item-id>` only
+severity band, `--blocking` only items that block and `--non-blocking`
+only items that do not — the same `blocking` true/false split
+`?blocking=` on `GET /api/verse/comms/inbox` and `fleet_comms_inbox`'s
+`blocking` argument already express, with the two flags mutually
+exclusive — `--id <item-id>` only
 the item whose stable `<source>:<ref>` id strictly equals the value — the
 same exact-id match every bus read's `--id` applies, the one dimension
 that pinpoints a single projected item since `--contains` searches

@@ -82,7 +82,9 @@ stdout with or without `--json` — the one exception is `read --frame` without
 Missing is not evidence of a healthy empty inbox. With no verb, `phm comms
 inbox` is instead the unified pending view ([docs/CHANNELS.md](CHANNELS.md#unified-inbox)):
 `--source <name>`, `--kind <name>`, `--severity <info|warn|high>`,
-`--blocking`, `--id <item-id>` (the item's stable `<source>:<ref>` id,
+`--blocking`/`--non-blocking` (only blocking or only non-blocking items —
+the `blocking` true/false split `?blocking=` and `fleet_comms_inbox` already
+express; the two flags are mutually exclusive), `--id <item-id>` (the item's stable `<source>:<ref>` id,
 the exact-id match `--contains` and `--job` cannot make), `--job <id>`,
 `--since <15m|2h|1d|ISO>`, `--before
 <15m|2h|1d|ISO>` (the exclusive upper bound composing with `--since` into
