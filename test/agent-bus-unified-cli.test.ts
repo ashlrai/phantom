@@ -489,6 +489,37 @@ describe('phm agents bus (unified)', () => {
     expect(text.join('\n')).toContain('find me');
   });
 
+  it('prints the shared body summary — never raw body JSON — on show, thread and work next', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    // Typed bodies every bus read summarizes the same way: the note's text and
+    // the claimable work body's `work: <text>` line, not the stored JSON.
+    expect((await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'release checklist', '--id', 'bs-note'])).json)
+      .toMatchObject({ status: 'posted' });
+    expect((await run(['dm', '--from', 'nova', '--to', 'atlas', '--text', 'ack', '--reply-to', 'bs-note', '--id', 'bs-reply'])).json)
+      .toMatchObject({ status: 'posted' });
+    expect(appendBusInbox({ id: 'bs-work', from: 'agent:atlas', to: 'agent:nova', priority: 'P1', ttl: 60_000,
+      body: { kind: 'work', text: 'merge the queue' } as BusEnvelope['body'] }, { root }).status).toBe('posted');
+
+    const shown: string[] = [];
+    expect(await runAgentsBusUnified(['show', 'bs-note', '--root', root], t => shown.push(t), () => {}, {})).toBe(0);
+    expect(shown.join('\n')).toContain('release checklist');
+    expect(shown.join('\n')).not.toContain('"kind"');
+
+    const threadText: string[] = [];
+    expect(await runAgentsBusUnified(['thread', 'bs-note', '--root', root], t => threadText.push(t), () => {}, {})).toBe(0);
+    const threadHuman = threadText.join('\n');
+    expect(threadHuman).toContain('release checklist');
+    expect(threadHuman).toContain('ack');
+    expect(threadHuman).not.toContain('"kind"');
+
+    const workText: string[] = [];
+    expect(await runAgentsBusUnified(['work', 'next', 'nova', '--lease-ms', '60000', '--root', root],
+      t => workText.push(t), () => {}, {})).toBe(0);
+    expect(workText.join('\n')).toContain('work: merge the queue');
+    expect(workText.join('\n')).not.toContain('"kind"');
+  });
+
   it('frames one resolved envelope as untrusted data', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
