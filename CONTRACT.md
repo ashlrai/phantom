@@ -5374,6 +5374,18 @@ labels with the envelope id, priority and scrubbed one-line summary;
 `--json` carries it as `framed` beside the page and an empty page
 frames its own marker pair. Identities
 are routing names and grant no authority.
+`frameTeammateTexts(cli, lines)` renders the unanswered iMessage texts
+allowlisted teammates sent that still wait for a reply
+(`phm fleet teammate-texts --frame <cli>`) — the already-formatted
+`<age>m <rowid> <senderId> <preview>` rows plus a tail carrying the
+observed `N waiting` count and the honest `sourceState=` — through the
+same shared line renderer under BEGIN/END UNTRUSTED TEAMMATE TEXTS
+markers, so channel-relayed text reaches a CLI's next turn as
+marked-untrusted data in a single block and a texts block can never
+pass for a bus page, an inbox or the owner thread; `--json` carries it
+as `framed` beside the full read the same way, a missing or degraded
+ledger names its state on the tail rather than an invented empty inbox,
+and `--frame` is refused with `--answered`, which stays a write.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
