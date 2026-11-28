@@ -562,6 +562,8 @@ its text says `re: <id>`. Unreadable inbox blocks are skipped and counted in
 `skipped.malformedInbox`; an unreadable time is `null`, shown as unknown.
 `phm leader say "<text>"` sends through the verified local-owner inbox writer
 (the same path as `phm leader inbox --text`) and prints the new message id.
+Both accept `--request-id <id>` so a resent compose dedupes; JSON also
+reports `duplicate` when the id was already seen.
 The desktop inbox box and the phone box show the same chat above their Send.
 The default `phm leader thread` shows the whole conversation as plain lines.
 Add `--json` for the `leader.thread.v1` shape or `--text` for explicit plain

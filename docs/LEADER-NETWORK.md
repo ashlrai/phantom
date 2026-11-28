@@ -24,9 +24,14 @@ phm leader tick --wait
 ```
 
 `seat` and `inbox` inspect without calling a model. `inbox --text` records a
-message after policy checks. The existing scheduled `leader tick` processes
-verified pending requests before its normal planning work; the comms poller
-wakes it for pending input. No new daemon or host installation is required.
+message after policy checks. `inbox --text` and `say` accept
+`--request-id <id>`: one id marks one composed message, so a resent compose
+dedupes across the network route, the bus inbox and the owner thread instead
+of landing twice, and the same id under different text is refused. The
+desktop composer mints the same kind of id per message. The existing scheduled
+`leader tick` processes verified pending requests before its normal planning
+work; the comms poller wakes it for pending input. No new daemon or host
+installation is required.
 
 `seat` and `seat pick` return `leader.seat.v1`, `version: 1`: `current`
 (lane, model, lastSuccessAt), `currentSeat` (the current lane's own assessment),

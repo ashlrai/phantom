@@ -158,9 +158,10 @@ describe('phm leader thread / say', () => {
     compose.mockResolvedValue({ ok: true, at: '2026-11-17T15:00:00.000Z', id: REQ });
     const io = capture();
     expect(await runLeaderCli(['say', 'ship', 'it'])).toBe(0);
-    expect(compose).toHaveBeenCalledWith('ship it');
+    expect(compose).toHaveBeenCalledWith('ship it', {}, undefined);
     expect(JSON.parse(io.out.at(-1)!)).toEqual({ ok: true, id: REQ, ts: '2026-11-17T15:00:00.000Z' });
-    expect(await runLeaderCli(['say', '--text', 'again'])).toBe(0);
+    expect(await runLeaderCli(['say', '--request-id', 'req-chat-0001', '--text', 'again'])).toBe(0);
+    expect(compose).toHaveBeenLastCalledWith('again', {}, 'req-chat-0001');
     expect(io.out.at(-1)).toBe(`Sent to the leader (${REQ}).`);
     expect(await runLeaderCli(['say', 'x', '--bogus'])).toBe(2);
     compose.mockResolvedValue({ ok: false, reason: 'local-owner is not verified' });
