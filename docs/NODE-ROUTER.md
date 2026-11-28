@@ -600,7 +600,13 @@ resource plan's machine eligibility count a `codex-personal` job against
 `codex`-capable computers and a `claude-*` job against `claude` ones, while a
 lane that only runs on this host or on an API key (`codex-local`, `omlx`,
 `claude-api`, `devin`, …) never counts a remote node — this computer alone can
-take it when it advertises a serving cap.
+take it when it advertises a serving cap. `phm nodes plan` and
+`phm nodes offload` also mirror the bridge's row refusals the queue view can
+see: a host-bound row (`RQ-FIX-MAIN-`, `RQ-REL-`, `RQ-DESK-`, `RQ-BATCH-`) and
+every code-writing row while `NODE_BRIDGE_WORKTREE_PACK_ENABLED` is false are
+planned only for this computer, and a read-only row counts a remote computer
+only when it advertises the row's `pack:<cap>-file` cap — a lane computer
+without the pack is named as the gap, not counted as a taker.
 
 ## Measured capacity and (node, provider, model) routing
 

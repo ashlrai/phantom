@@ -52,9 +52,14 @@ describe('readNodesPlan', () => {
   });
 
   it('assigns queued jobs in launch order, remote first, never past the suggested slots', async () => {
-    const jobs = [job('j1', 'claude', 1), job('j2', 'claude', 2), job('j3', 'claude', 3), job('j4', 'claude', 4), job('j5', 'gemini', 5)];
-    const plan = await readNodesPlan({ view: healthy(), readQueue: async () => queueOf(jobs) });
-    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([['j1', 'node-b'], ['j2', 'node-b'], ['j3', 'node-a']]);
+    // Read-only rows are the only ones the claim bridge can send remote, and
+    // only to a node advertising the row's pack cap — node-b carries
+    // pack:claude-file, so these RQ-REVIEW-* jobs may land there.
+    const view = deps(() => tailnet([peer('node-b', true), peer('node-c', false)]),
+      registry([node('node-a', { slots: 1 }), node('node-b', { caps: ['claude', 'codex', 'pack:claude-file'], hostStats: stats(8, 4) })]));
+    const jobs = [job('RQ-REVIEW-j1', 'claude', 1), job('RQ-REVIEW-j2', 'claude', 2), job('RQ-REVIEW-j3', 'claude', 3), job('RQ-REVIEW-j4', 'claude', 4), job('j5', 'gemini', 5)];
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf(jobs) });
+    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([['RQ-REVIEW-j1', 'node-b'], ['RQ-REVIEW-j2', 'node-b'], ['RQ-REVIEW-j3', 'node-a']]);
     expect(plan.unassigned).toBe(2);
     expect(plan.nodes.every(n => n.suggested_slots !== 'unknown')).toBe(true);
   });
@@ -102,15 +107,15 @@ describe('readNodesPlan', () => {
 
   it('says when this plan spent the last suggested slot of an advertised lane', async () => {
     const view = deps(() => tailnet([]), registry([node('node-a', { slots: 1 })]));
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('c1', 'claude', 1), job('c2', 'claude', 2)]) });
-    expect(plan.assignable.map(a => a.job)).toEqual(['c1']);
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-c1', 'claude', 1), job('RQ-REVIEW-c2', 'claude', 2)]) });
+    expect(plan.assignable.map(a => a.job)).toEqual(['RQ-REVIEW-c1']);
     expect(plan.unassigned_reasons).toEqual([{ lane: 'claude', jobs: 1, why: 'computers that can run claude: no free slots left in this plan' }]);
   });
 
   it('reports the plain state of computers that advertise a lane but cannot take work', async () => {
     const view = deps(() => tailnet([peer('node-b', false)]),
-      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex'], slots: 1, hostStats: stats(8, 1) })]));
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex', 'pack:codex-file'], slots: 1, hostStats: stats(8, 1) })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-p1', 'codex-personal', 1)]) });
     expect(plan.unassigned).toBe(1);
     expect(plan.unassigned_reasons).toHaveLength(1);
     expect(plan.unassigned_reasons[0]).toMatchObject({ lane: 'codex-personal', jobs: 1 });
@@ -122,9 +127,9 @@ describe('readNodesPlan', () => {
     // it cannot take work — but the starvation reason names it and the
     // enrollment command as capacity the lane could still gain.
     const view = deps(() => tailnet([peer('node-b', true), peer('node-c', true)]),
-      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex'], slots: 1 })]));
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1), job('p2', 'codex-personal', 2)]) });
-    expect(plan.assignable.map(a => a.job)).toEqual(['p1']);
+      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex', 'pack:codex-file'], slots: 1 })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-p1', 'codex-personal', 1), job('RQ-REVIEW-p2', 'codex-personal', 2)]) });
+    expect(plan.assignable.map(a => a.job)).toEqual(['RQ-REVIEW-p1']);
     expect(plan.unassigned_reasons).toHaveLength(1);
     expect(plan.unassigned_reasons[0]).toMatchObject({ lane: 'codex-personal', jobs: 1 });
     expect(plan.unassigned_reasons[0]!.why).toBe(
@@ -134,7 +139,7 @@ describe('readNodesPlan', () => {
   it('names unjoined computers when no computer advertises the lane', async () => {
     const view = deps(() => tailnet([peer('node-c', true)]),
       registry([node('node-a', { caps: ['claude'] })]));
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-p1', 'codex-personal', 1)]) });
     expect(plan.unassigned_reasons).toEqual([{ lane: 'codex-personal', jobs: 1,
       why: 'no computer can run codex-personal jobs; 1 online computer is not joined — on it, run: phm node join --owner acme --primary primary-mac --backup backup-mac' }]);
   });
@@ -142,14 +147,14 @@ describe('readNodesPlan', () => {
   it('uses plural wording for several unjoined computers', async () => {
     const view = deps(() => tailnet([peer('node-c', true), peer('node-d', true)]),
       registry([node('node-a', { caps: ['claude'] })]));
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-p1', 'codex-personal', 1)]) });
     expect(plan.unassigned_reasons[0]!.why).toContain('2 online computers are not joined — on each, run:');
   });
 
   it('counts only confirmed-online unjoined computers', async () => {
     const view = deps(() => tailnet([peer('node-c', false)]),
       registry([node('node-a', { caps: ['claude'] })]));
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-p1', 'codex-personal', 1)]) });
     expect(plan.unassigned_reasons[0]!.why).toBe('no computer can run codex-personal jobs');
   });
 
@@ -168,7 +173,7 @@ describe('readNodesPlan', () => {
     const local: NodesRegistry = { source: 'local', selfNode: 'node-a', pool: null,
       state: { version: 'drive.nodes.v1', sequence: 9, observedAt: NOW - 1_000, nodes: [node('node-a', { caps: ['claude'] })], leader: null, jobs: [] } satisfies NodesState };
     const view = deps(() => tailnet([peer('node-c', true)]), local);
-    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('p1', 'codex-personal', 1)]) });
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-p1', 'codex-personal', 1)]) });
     expect(plan.unassigned_reasons[0]!.why).toBe('no computer can run codex-personal jobs');
   });
 
@@ -177,10 +182,10 @@ describe('readNodesPlan', () => {
     // codex-personal jobs need the codex cap — the same map the claim bridge
     // applies (remoteLaneCap in unfed-market) before a row can leave this host.
     const view = deps(() => tailnet([peer('node-b', true)]),
-      registry([node('node-a'), node('node-b', { caps: ['codex'] })]));
+      registry([node('node-a'), node('node-b', { caps: ['codex', 'pack:codex-file'] })]));
     const plan = await readNodesPlan({ view, readQueue: async () => queueOf([
-      job('p1', 'codex-personal', 1), job('p2', 'codex-personal', 2), job('p3', 'codex-personal', 3)]) });
-    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([['p1', 'node-b'], ['p2', 'node-b'], ['p3', 'node-a']]);
+      job('RQ-REVIEW-p1', 'codex-personal', 1), job('RQ-REVIEW-p2', 'codex-personal', 2), job('RQ-REVIEW-p3', 'codex-personal', 3)]) });
+    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([['RQ-REVIEW-p1', 'node-b'], ['RQ-REVIEW-p2', 'node-b'], ['RQ-REVIEW-p3', 'node-a']]);
     expect(plan.unassigned).toBe(0);
   });
 
@@ -199,6 +204,72 @@ describe('readNodesPlan', () => {
       registry([node('node-a', { caps: ['omlx'] }), node('node-b', { caps: ['omlx'] })]));
     const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('m1', 'omlx', 1)]) });
     expect(plan.assignable).toEqual([{ job: 'm1', node: 'node-a', lane: 'omlx', why: expect.stringContaining('omlx lane') }]);
+  });
+
+  it('keeps host-bound and code-writing rows off remote computers the bridge cannot pay', async () => {
+    // The claim bridge refuses RQ-FIX-MAIN-*/RQ-REL-*/RQ-DESK-*/RQ-BATCH-*
+    // rows as host_bound_job and every code-writing row as pack_inert while
+    // the worktree pack is inert — even for a node advertising the lane cap
+    // and pack:codex-file. The plan must name this computer, never the node.
+    const view = deps(() => tailnet([peer('node-b', true)]),
+      registry([node('node-a'), node('node-b', { caps: ['codex', 'pack:codex-file'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([
+      job('RQ-FIX-MAIN-1', 'codex-personal', 1), job('RQ-PHX-WRITE-1', 'codex-personal', 2)]) });
+    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([
+      ['RQ-FIX-MAIN-1', 'node-a'], ['RQ-PHX-WRITE-1', 'node-a']]);
+    expect(plan.unassigned).toBe(0);
+  });
+
+  it('names this computer as the only taker when a bound row finds it full', async () => {
+    const view = deps(() => tailnet([peer('node-b', true)]),
+      registry([node('node-a', { slots: 1 }), node('node-b', { caps: ['codex', 'pack:codex-file'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([
+      job('RQ-FIX-MAIN-1', 'codex-personal', 1), job('RQ-PHX-WRITE-1', 'codex-personal', 2)]) });
+    expect(plan.assignable.map(a => a.job)).toEqual(['RQ-FIX-MAIN-1']);
+    expect(plan.unassigned).toBe(1);
+    expect(plan.unassigned_reasons).toEqual([{ lane: 'codex-personal', jobs: 1,
+      why: 'the codex-personal lane cannot run code-writing jobs on another computer yet; no free slots left in this plan' }]);
+  });
+
+  it('assigns a host-bound row only here even when this computer lacks the lane', async () => {
+    const view = deps(() => tailnet([peer('node-b', true)]),
+      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex', 'pack:codex-file'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REL-9', 'codex-personal', 1)]) });
+    expect(plan.assignable).toEqual([]);
+    expect(plan.unassigned_reasons).toEqual([{ lane: 'codex-personal', jobs: 1,
+      why: 'this job is bound to this computer; this computer does not advertise codex' }]);
+  });
+
+  it('counts a read-only row against computers advertising its pack, not just the lane', async () => {
+    // RQ-REVIEW-* rows are the only ready rows the bridge can send remote,
+    // and only to a node advertising pack:<cap>-file: node-b serves codex but
+    // lacks the pack, node-c has both, so both jobs land on node-c.
+    const view = deps(() => tailnet([peer('node-b', true), peer('node-c', true)]),
+      registry([node('node-a', { caps: ['claude'] }),
+        node('node-b', { caps: ['codex'] }),
+        node('node-c', { caps: ['codex', 'pack:codex-file'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([
+      job('RQ-REVIEW-1', 'codex-personal', 1), job('RQ-REVIEW-2', 'codex-personal', 2)]) });
+    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([['RQ-REVIEW-1', 'node-c'], ['RQ-REVIEW-2', 'node-c']]);
+    expect(plan.unassigned).toBe(0);
+  });
+
+  it('names the missing pack cap when lane computers cannot run the row', async () => {
+    const view = deps(() => tailnet([peer('node-b', true)]),
+      registry([node('node-a', { caps: ['claude'] }), node('node-b', { caps: ['codex'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-1', 'codex-personal', 1)]) });
+    expect(plan.assignable).toEqual([]);
+    expect(plan.unassigned).toBe(1);
+    expect(plan.unassigned_reasons).toEqual([{ lane: 'codex-personal', jobs: 1,
+      why: 'computers that can run codex-personal do not advertise pack:codex-file' }]);
+  });
+
+  it('lets this computer take a read-only row when no remote advertises its pack', async () => {
+    const view = deps(() => tailnet([peer('node-b', true)]),
+      registry([node('node-a'), node('node-b', { caps: ['codex'] })]));
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([job('RQ-REVIEW-1', 'codex-personal', 1)]) });
+    expect(plan.assignable).toEqual([{ job: 'RQ-REVIEW-1', node: 'node-a', lane: 'codex-personal', why: expect.stringContaining('codex-personal lane') }]);
+    expect(plan.unassigned).toBe(0);
   });
 
   it('keeps unassigned_reasons empty when the queue is unreadable', async () => {
