@@ -1385,41 +1385,38 @@ const TOOLS: NativeToolImpl[] = [
     description:
       'Comms channel status: whether the channel is enabled, which transport is ' +
       'configured (imessage/telegram/none), and pending/outstanding request counts. ' +
-      'Secret-safe — the bot token and handle are NEVER included in the output. Read-only.',
+      'Counts stay null when the request store is unreadable — unknown stays ' +
+      'unknown, never an invented zero. Secret-safe — the bot token and handle ' +
+      'are NEVER included in the output. Read-only.',
     inputSchema: { type: 'object', properties: {} },
     safety: 'read',
     handler: async (_args, cfg) => {
       try {
-        const { listRequests, outstanding } = await import('./comms/requests.js');
+        const { readCommsQueue } = await import('./comms/requests.js');
 
         const comms = ((cfg as unknown) as { comms?: { enabled?: boolean; channel?: string } }).comms;
         const enabled = comms?.enabled === true;
         // channel derived from config — never expose token/handle/credentials
         const channel = comms?.channel ?? 'none';
 
-        const pending = (() => {
-          try { return listRequests({ status: 'pending' }).length; } catch { return 0; }
-        })();
-        const outstandingReq = (() => {
-          try { return outstanding(); } catch { return undefined; }
-        })();
+        const queue = readCommsQueue();
         const ownerThread = await ownerThreadStatus();
 
         return {
           enabled,
           channel,
-          pendingRequests: pending,
-          hasOutstanding: outstandingReq !== undefined,
-          outstandingKind: outstandingReq?.kind ?? null,
-          outstandingType: outstandingReq?.type ?? null,
+          pendingRequests: queue.pending,
+          hasOutstanding: queue.status === 'unavailable' ? null : queue.outstanding !== null,
+          outstandingKind: queue.outstanding?.kind ?? null,
+          outstandingType: queue.outstanding?.type ?? null,
           ownerThread,
         };
       } catch {
         return {
           enabled: false,
           channel: 'none',
-          pendingRequests: 0,
-          hasOutstanding: false,
+          pendingRequests: null,
+          hasOutstanding: null,
           outstandingKind: null,
           outstandingType: null,
           _unavailable: true,

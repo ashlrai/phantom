@@ -232,10 +232,14 @@ vi.mock('../src/core/comms/director-context.js', () => ({
   })),
 }));
 
+const mockReadCommsRequests = vi.fn((..._args: unknown[]) =>
+  ({ status: 'available' as 'available' | 'missing' | 'unavailable',
+    requests: [{ kind: 'decision-needed', id: 'req-001' }] }));
 vi.mock('../src/core/comms/requests.js', () => ({
   listRequests: vi.fn(() => [
     { kind: 'decision-needed', id: 'req-001' },
   ]),
+  readCommsRequests: (...args: unknown[]) => mockReadCommsRequests(...args),
 }));
 
 // Telegram — never actually send
@@ -248,9 +252,9 @@ vi.mock('../src/core/integrations/telegram.js', () => ({
 // Import SUT after mocks
 // ---------------------------------------------------------------------------
 
-const { buildSnapshot } = await import('../src/core/dashboard.ts');
-const { buildVisibilitySnapshot } = await import('../src/core/web/visibility.ts');
-const { buildFleetPulseMessage, sendFleetPulse, dispatchFleetPulse } = await import('../src/core/comms/fleet-pulse.ts');
+const { buildSnapshot } = await import('../src/core/dashboard.js');
+const { buildVisibilitySnapshot } = await import('../src/core/web/visibility.js');
+const { buildFleetPulseMessage, sendFleetPulse, dispatchFleetPulse } = await import('../src/core/comms/fleet-pulse.js');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -408,8 +412,8 @@ describe('M262 — buildVisibilitySnapshot sections', () => {
       unreadableFiles: 0,
     };
     vi.mocked(listProposalsDetailed)
-      .mockReturnValueOnce(degradedRead)
-      .mockReturnValueOnce(degradedRead);
+      .mockReturnValueOnce(degradedRead as never)
+      .mockReturnValueOnce(degradedRead as never);
 
     const vis = await makeVisSnap();
 
@@ -519,6 +523,12 @@ describe('M262 — buildVisibilitySnapshot sections', () => {
   it('director.escalationCount counts decision-needed requests', async () => {
     const vis = await makeVisSnap();
     expect(vis.director.escalationCount).toBe(1);
+  });
+
+  it('director.escalationCount stays null — never a fabricated zero — when the request store is unreadable', async () => {
+    mockReadCommsRequests.mockReturnValueOnce({ status: 'unavailable', requests: [] });
+    const vis = await makeVisSnap();
+    expect(vis.director.escalationCount).toBeNull();
   });
 
   it('director.directorEnabled is false when cfg.comms.director is not set', async () => {
