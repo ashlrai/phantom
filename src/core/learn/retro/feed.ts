@@ -38,7 +38,19 @@
  *     resolves. Revert evidence is the shared `hasRevertEvidence`
  *     vocabulary — a reverted flag, a revert event or state name, or a
  *     parseable reverted_at/revertedAt stamp — and it wins over merge or
- *     success fields on the same row. Non-terminal rows (launch, publish,
+ *     success fields on the same row. Ledger-recorded reverts never
+ *     appear as row fields, though: the fleet's own revert record lives
+ *     in the standing revert set (`improve/reverted.ts revertedPrKeys` —
+ *     outcome-ledger, cloud-task and `phm fleet reverts --record`
+ *     detections), which jobs.jsonl rows never carry. When the caller
+ *     supplies that set, a fleet merge verdict whose own unambiguous PR
+ *     claim stands in it counts `failed` too — the same join the router
+ *     outcome fold, reward feed and skill nudge apply — stamped at feed
+ *     time so the correction wins the latest-observation merge over the
+ *     stale `succeeded` row a same-timestamp rewrite would lose. A PR
+ *     claim contested by another job, or one the set does not name,
+ *     changes nothing — unknown stays unknown. Non-terminal rows
+ *     (launch, publish,
  *     running) contribute identity fields but never a status. A
  *     `task_outcome` row's `outcome` is the batch member's session word
  *     (done/skipped/failed/deferred/unreported — 'failed' means the line
@@ -66,6 +78,7 @@ import type { CloudTaskOutcome, CloudTaskV1 } from '../../cloud/types.js';
 import { listDevinTasks } from '../../devin/store.js';
 import type { DevinTaskV1 } from '../../devin/types.js';
 import { hasRevertEvidence } from '../../fleet/slot-yield.js';
+import { revertedPrKeys as resolveRevertedPrKeys } from '../../improve/reverted.js';
 import { parseLedgerTs } from '../../metrics/loop.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../../router/outcomes.js';
 import { writePrivateFileAtomicallyAsync } from '../../util/private-file-write.js';
@@ -96,6 +109,21 @@ const PLAYBOOK_KEYS = ['playbook', 'work_class'] as const;
 const URL_KEYS = ['url', 'pr_url', 'prUrl', 'pr'] as const;
 
 const PR_URL_PATTERN = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/\d+\/?$/;
+
+/**
+ * The standing revert set's key shape — `owner/repo#n`, all lowercase —
+ * identical to the pullRequestKey helpers outcome-learning, reward-feed,
+ * skill-nudge, context-pack and pick-grade-sync each declare for the same
+ * join. Kept local for the same reason: feed.ts never imports the router
+ * fold's private helpers.
+ */
+const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/?#\s]+)\/([^/?#\s]+)\/pull\/([1-9]\d*)\/?$/i;
+
+/** `owner/repo#n` (lowercase) for a pull URL; null when the URL is not that shape. */
+function pullRequestKey(url: string): string | null {
+  const match = GITHUB_PULL_URL.exec(url);
+  return match ? `${match[1]}/${match[2]}#${match[3]}`.toLowerCase() : null;
+}
 
 const SUCCEEDED_STATES = new Set(['MERGED', 'SUCCEEDED', 'SUCCESS', 'PASSED']);
 const FAILED_STATES = new Set(['FAILED', 'FAILURE', 'ERROR', 'CLOSED', 'TIMED_OUT', 'TIMEOUT', 'REVERTED', 'REVERT']);
@@ -201,15 +229,32 @@ interface JobAccum {
   status: NightlyJob['status'] | null;
   at: number;
   updatedAt: string;
+  /** First non-empty PR URL field on the row that set the current terminal status; null when it named none. */
+  verdictUrl: string | null;
 }
 
 /**
  * Fold jobs.jsonl text into one contract row per job: the latest terminal
  * observation wins, identity fields fill from any row, and rows that cannot
  * prove repo + arm + a canonical timestamp are dropped. Pure; never throws.
+ *
+ * `revertedPrKeys` is the optional standing revert set (`owner/repo#n`,
+ * improve/reverted.ts revertedPrKeys). When supplied, a `succeeded` job
+ * whose terminal verdict row names a PR URL claimed by exactly that job
+ * and standing in the set reclassifies `failed` — the merge did not hold.
+ * The reclassified row is stamped at `nowMs`: the stored succeeded row
+ * carries the merge row's own timestamp, and mergeLatestObservations keeps
+ * the existing row on a tie, so reusing it would lose the correction
+ * forever. Contested claims (a URL another job also names) and URLs the
+ * set does not cover resolve nothing — the same unambiguous-claim rule
+ * outcome-learning and reward-feed apply.
  */
-export function foldFleetJobs(text: string, nowMs: number): NightlyJob[] {
+export function foldFleetJobs(
+  text: string, nowMs: number, revertedPrKeys?: ReadonlySet<string>,
+): NightlyJob[] {
   const jobs = new Map<string, JobAccum>();
+  const prClaims = new Map<string, Set<string>>();
+  const joinReverts = revertedPrKeys !== undefined && revertedPrKeys.size > 0;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let row: Record<string, unknown>;
@@ -222,9 +267,15 @@ export function foldFleetJobs(text: string, nowMs: number): NightlyJob[] {
     if (!id || !RETRO_ID_PATTERN.test(id)) continue;
     const at = ledgerTs(row);
     if (at === null || at > nowMs) continue;
+    const claimUrl = firstString(row, URL_KEYS);
+    if (claimUrl !== null) {
+      const claimants = prClaims.get(claimUrl) ?? new Set<string>();
+      claimants.add(id);
+      prClaims.set(claimUrl, claimants);
+    }
     let acc = jobs.get(id);
     if (!acc) {
-      acc = { repo: null, arm: null, playbook: null, status: null, at: 0, updatedAt: '' };
+      acc = { repo: null, arm: null, playbook: null, status: null, at: 0, updatedAt: '', verdictUrl: null };
       jobs.set(id, acc);
     }
     acc.repo ??= repoOf(row);
@@ -235,12 +286,32 @@ export function foldFleetJobs(text: string, nowMs: number): NightlyJob[] {
       acc.status = status;
       acc.at = at;
       acc.updatedAt = new Date(at).toISOString();
+      acc.verdictUrl = claimUrl;
+    }
+  }
+  // PR URL → its single claiming job, kept only for unambiguous claims —
+  // the same rule prUrlClaims in routing/outcome-learning applies, built
+  // only when the caller supplied standing revert keys.
+  const soleClaimant = new Map<string, string>();
+  if (joinReverts) {
+    for (const [url, claimants] of prClaims) {
+      if (claimants.size === 1) soleClaimant.set(url, [...claimants][0]!);
     }
   }
   const out: NightlyJob[] = [];
   for (const [id, acc] of jobs) {
     if (acc.status === null || acc.repo === null || acc.arm === null || !acc.updatedAt) continue;
-    out.push({ v: 1, id, repo: acc.repo, arm: acc.arm, playbook: acc.playbook, status: acc.status, updatedAt: acc.updatedAt });
+    let status = acc.status;
+    let updatedAt = acc.updatedAt;
+    if (status === 'succeeded' && acc.verdictUrl !== null && revertedPrKeys !== undefined
+        && Number.isFinite(nowMs)) {
+      const key = pullRequestKey(acc.verdictUrl);
+      if (key !== null && revertedPrKeys.has(key) && soleClaimant.get(acc.verdictUrl) === id) {
+        status = 'failed';
+        updatedAt = new Date(nowMs).toISOString();
+      }
+    }
+    out.push({ v: 1, id, repo: acc.repo, arm: acc.arm, playbook: acc.playbook, status, updatedAt });
   }
   return out.sort(byId);
 }
@@ -468,6 +539,15 @@ export interface NightlyFeedOptions {
   /** Task-store readers; default to the real cloud/devin stores. Injectable for tests. */
   cloudTasks?: () => readonly CloudTaskV1[];
   devinTasks?: () => readonly DevinTaskV1[];
+  /**
+   * Standing reverted-PR keys for the fleet-jobs fold — the same set
+   * `improve/reverted.ts revertedPrKeys` resolves (outcome ledger, cloud
+   * task `revertedBy`, `phm fleet reverts --record` detections). Defaults
+   * to that resolver; injectable for tests. A throwing or absent resolver
+   * means no join — unknown stays unknown and merge rows keep their
+   * recorded verdict.
+   */
+  revertedPrKeys?: () => ReadonlySet<string>;
 }
 
 /**
@@ -488,13 +568,29 @@ function collectTaskEvidence(
   }
 }
 
+/**
+ * The standing revert set for the fleet-jobs fold, or undefined when the
+ * evidence cannot be resolved — the same fail-closed rule
+ * collectTaskEvidence applies: unknown stays unknown and the fold leaves
+ * merge rows at their recorded verdict rather than asserting "not
+ * reverted".
+ */
+function collectRevertedPrKeys(opts: NightlyFeedOptions): ReadonlySet<string> | undefined {
+  try {
+    return (opts.revertedPrKeys ?? resolveRevertedPrKeys)();
+  } catch {
+    return undefined;
+  }
+}
+
 /** Refresh retro-input/jobs.jsonl. Runs inside the nightly state lock, once per due night. */
 async function feedJobsInput(
   dir: string, runsDir: string, taskJobs: readonly NightlyJob[], nowMs: number,
+  revertedKeys?: ReadonlySet<string>,
 ): Promise<void> {
   const tail = await readLedgerTail(join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE), NIGHTLY_MAX_BYTES);
   if (tail.state !== 'read') return;
-  const incoming = [...foldFleetJobs(tail.text, nowMs), ...taskJobs];
+  const incoming = [...foldFleetJobs(tail.text, nowMs, revertedKeys), ...taskJobs];
   await writeMergedNightlyInput(join(dir, 'jobs.jsonl'), incoming, extractNightlyJob, 'nightly job feed');
 }
 
@@ -521,9 +617,10 @@ export async function ensureNightlyInputs(opts: NightlyFeedOptions = {}): Promis
   const tasks = collectTaskEvidence(opts, nowMs);
   const dir = join(learnHome(), 'retro-input');
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const revertedKeys = collectRevertedPrKeys(opts);
   try {
     await inspectNightlyDirectory(true, true);
-    await feedJobsInput(dir, runsDir, tasks?.jobs ?? [], nowMs);
+    await feedJobsInput(dir, runsDir, tasks?.jobs ?? [], nowMs, revertedKeys);
   } catch {
     // Best-effort producer: readNightlyInputs() remains the availability gate.
   }
