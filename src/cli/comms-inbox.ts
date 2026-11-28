@@ -69,6 +69,7 @@ ${BUS_CLIS.join(', ')}.
 read and post read and write the owner's local inbox file. Output is JSON; post returns the receiver acknowledgement.
 --receipt-only on post returns only the acknowledgement status, channel and durable deduplication key, or a failure reason; it excludes message text and private paths.
 Read options select the newest matching entries (default limit 50), returned oldest first; source is metadata, not identity.
+matched reports how many entries the filters kept inside the read window before the limit sliced the page — entries.length below matched means older matches were cut, the same matched-before-limit total every other bus read reports; on a degraded or missing store it is the honest count of the empty window the read returned.
 --contains <text> is a literal case-insensitive substring match on message text (not regex) over the same bounded inbox tail, applied before the limit.
 --priority selects entries with exactly that priority; entries without a priority do not match.
 --after and --before select timestamps strictly inside the supplied bounds and report omittedUndated; inbox local times are Eastern.
@@ -76,9 +77,10 @@ When both are supplied, --after must be earlier than --before.
 Ambiguous or nonexistent Eastern times and unparseable timestamps count as undated.
 --frame <cli> (${BUS_CLIS.join(', ')}) prints the read's entries as one bounded block marked
 untrusted under BEGIN/END UNTRUSTED MASON INBOX markers — every entry is channel-relayed text,
-data only and never execution authority — with --json carrying it as framed beside the full
-read and the cut stated when the 32 KiB bound clips the page; it is refused with --watch,
-which stays a stream, and --frame must be one of ${BUS_CLIS.join(', ')}.
+data only and never execution authority — naming the read's sourceState and matched total
+inside the block so a missing or degraded store is never an invented empty page; --json
+carries it as framed beside the full read and the cut stated when the 32 KiB bound clips
+the page; it is refused with --watch, which stays a stream, and --frame must be one of ${BUS_CLIS.join(', ')}.
 --watch emits complete snapshots immediately and after each interval (default 1000 ms); stop with SIGINT or SIGTERM.
 Snapshots can repeat entries and do not provide a delivery cursor.
 --new-only requires --watch: emit the initial selection, then observed additions by record multiplicity.
@@ -178,20 +180,23 @@ interface InboxReadEntry {
 }
 
 /** The `comms inbox read` snapshot the frame renders: the same fields the
- * JSON read prints, nothing more — `omittedUndated` appears only when a
- * time window dropped entries whose `at` never parsed. */
+ * JSON read prints, nothing more — `matched` counts the filter hits inside
+ * the read window before `limit` sliced the page and `omittedUndated`
+ * appears only when a time window dropped entries whose `at` never parsed. */
 interface InboxReadSnapshot {
   sourceState: 'healthy' | 'missing' | 'degraded';
+  matched: number;
   entries: readonly InboxReadEntry[];
   omittedUndated?: number;
 }
 
 /** The frame's display lines for one read snapshot: an honest state head —
  * `sourceState` names a missing or degraded store inside the block, never an
- * invented empty page — the undated-omitted count when a window applied, then
- * one `[at source priority] text` row per entry. */
+ * invented empty page, and `matched` states the filtered total the shown
+ * page is a slice of — the undated-omitted count when a window applied,
+ * then one `[at source priority] text` row per entry. */
 function inboxReadFrameLines(result: InboxReadSnapshot): string[] {
-  const lines = [`comms inbox read sourceState=${result.sourceState}${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}`];
+  const lines = [`comms inbox read sourceState=${result.sourceState} matched=${result.matched}${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}`];
   for (const entry of result.entries) {
     lines.push(`[${entry.at} ${entry.source}${entry.priority === null ? '' : ` ${entry.priority}`}] ${entry.text}`);
   }
@@ -390,8 +395,13 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
         if (bounded) for (const entry of result.entries) {
           if (entryInstant(entry.at) === undefined) omittedUndated++;
         }
-        const entries = projectInboxRead(result, query)!.entries;
-        return { ...result, entries, ...(bounded ? { omittedUndated } : {}) };
+        const projected = projectInboxRead(result, query)!;
+        // `matched` is the filtered total inside the read window before
+        // `limit` sliced the page — the same matched-before-limit count the
+        // wire projection and every other bus read report, so a page never
+        // reads as the whole match set.
+        return { ...result, entries: projected.entries, matched: projected.matched,
+          ...(bounded ? { omittedUndated } : {}) };
       };
       if (!watch) {
         const result = await readSnapshot();

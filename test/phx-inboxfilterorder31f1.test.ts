@@ -24,7 +24,7 @@ describe('source-filtered inbox chronology', () => {
       'newest telegram', 'newer desktop', 'middle telegram', 'older desktop', 'older telegram',
     ]);
     const wire = projectInboxRead({ sourceState: 'healthy', entries: parsed }, { limit: 2, source: 'TELEGRAM' });
-    expect(wire).toMatchObject({ source: 'TELEGRAM', limit: 2, dropped: 0, entries: [
+    expect(wire).toMatchObject({ source: 'TELEGRAM', limit: 2, dropped: 0, matched: 3, entries: [
       { at: '2026-10-31 00:13', source: 'Telegram', priority: 'P0', text: 'middle telegram' },
       { at: '2026-10-31 00:13', source: 'telegram', priority: 'P0', text: 'newest telegram' },
     ] });

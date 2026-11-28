@@ -41,7 +41,7 @@ it('intersects priority, source and after before selecting the newest matches in
     '## Undated note\nno priority\n',
   ].join(''));
   expect(await run('read', '--priority', 'P0', '--source', 'mObIlE', '--limit', '2', '--after', '2026-10-31T04:13:00Z', '--json')).toEqual({
-    code: 0, body: { sourceState: 'healthy', omittedUndated: 1, entries: [
+    code: 0, body: { sourceState: 'healthy', omittedUndated: 1, matched: 3, entries: [
       { at: '2026-10-31 00:16', source: 'MOBILE', priority: 'P0', text: 'second match' },
       { at: '2026-10-31 00:17', source: 'mobile', priority: 'P0', text: 'last match' },
     ] },
@@ -62,7 +62,7 @@ it('filters all supported priorities exactly, excludes null and handles empty se
     expect(result.body.entries.map((entry: { text: string }) => entry.text)).toEqual([`message ${priority}`]);
   }
   expect(await run('read', '--priority', 'P3', '--source', 'desktop')).toEqual({
-    code: 0, body: { sourceState: 'healthy', entries: [] },
+    code: 0, body: { sourceState: 'healthy', matched: 0, entries: [] },
   });
 });
 
@@ -72,7 +72,7 @@ it('searches the bounded reader tail beyond the default reader limit', async () 
     ...Array.from({ length: 55 }, (_, i) => heading('01', 'desktop', 'P1', `other message ${i}`)),
   ].join(''));
   expect(await run('read', '--priority', 'P0')).toEqual({
-    code: 0, body: { sourceState: 'healthy', entries: [
+    code: 0, body: { sourceState: 'healthy', matched: 1, entries: [
       { at: '2026-10-31 00:00', source: 'mobile', priority: 'P0', text: 'older urgent message' },
     ] },
   });
@@ -86,7 +86,7 @@ it('rejects invalid, missing, repeated and post priority flags', async () => {
     ['read', '--priority', 'P0', '--priority', 'P1'], ['read', '--source', '--priority', 'P0'],
     ['post', '--file', '-', '--priority', 'P0'], ['post', '--priority', 'P0', '--file', '-'],
   ]) expect(await run(...args)).toEqual({ code: 2, body: { status: 'invalid' } });
-  expect(await run('read', '--priority', 'P0')).toEqual({ code: 0, body: { sourceState: 'missing', entries: [] } });
+  expect(await run('read', '--priority', 'P0')).toEqual({ code: 0, body: { sourceState: 'missing', matched: 0, entries: [] } });
 });
 
 it('documents priority and persistent default receipts in help', async () => {

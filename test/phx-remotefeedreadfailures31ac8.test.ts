@@ -19,7 +19,7 @@ const runs: FleetRunsV1 = {
   events: [], codexPersonal: null, inbox: [], drop: null,
 };
 const inbox: FleetInboxReadV1 = {
-  v: 1, generatedAt, sourceState: 'healthy', limit: 12, source: 'phone agent', dropped: 0,
+  v: 1, generatedAt, sourceState: 'healthy', limit: 12, source: 'phone agent', dropped: 0, matched: 1,
   entries: [{ at: generatedAt, source: 'phone agent', priority: null, text: 'Inspect job-1' }],
 };
 const bus: FleetBusFeedV1 = {
@@ -28,7 +28,7 @@ const bus: FleetBusFeedV1 = {
 };
 const queue: FleetQueueV1 = {
   v: 1, generatedAt, sources: { ready: 'healthy', skips: 'healthy' }, total: 1, ready: 1, parked: 0,
-  malformed: 0, byLane: [{ lane: 'default', ready: 1, parked: 0 }], groups: [], unmetDeps: [], skips: [], skipsLast24h: 0,
+  malformed: 0, unhinted: 0, byLane: [{ lane: 'default', ready: 1, parked: 0 }], groups: [], unmetDeps: [], skips: [], skipsLast24h: 0,
 };
 
 class GatewayError extends Error {

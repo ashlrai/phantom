@@ -39,7 +39,7 @@ it('filters the bounded tail by interval, source and priority before selecting t
   ].join(''));
   const result = await run('read', '--before', '2026-10-31T04:17:00Z', '--after', '2026-10-31T04:12:00Z',
     '--source', 'MOBILE', '--priority', 'P0', '--limit', '2', '--json');
-  expect(result).toEqual({ code: 0, body: { sourceState: 'healthy', omittedUndated: 0, entries: [
+  expect(result).toEqual({ code: 0, body: { sourceState: 'healthy', omittedUndated: 0, matched: 2, entries: [
     { at: '2026-10-31 00:13', source: 'Mobile', priority: 'P0', text: 'shared context' },
     { at: '2026-10-31 00:14', source: 'mobile', priority: 'P0', text: 'second match' },
   ] } });
@@ -105,7 +105,7 @@ it('rejects invalid bounds, duplicates, flag values and reversed or equal interv
 it('preserves source health and documents before', async () => {
   const { command, log, run } = await setup();
   expect(await run('read', '--before', '2026-01-01T00:00:00Z')).toEqual({
-    code: 0, body: { sourceState: 'missing', entries: [], omittedUndated: 0 },
+    code: 0, body: { sourceState: 'missing', matched: 0, entries: [], omittedUndated: 0 },
   });
   expect(await command(['read', '--help'])).toBe(0);
   expect(String(log.mock.calls.at(-1)?.[0])).toContain('--before <RFC3339-with-zone>');

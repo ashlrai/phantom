@@ -75,8 +75,8 @@ stdout with or without `--json` — the one exception is `read --frame` without
 | --- | --- | --- |
 | post accepted or duplicate | 0 | `{ok:true,ack:{channel:"cli",status:"accepted"\|"duplicate",dedupeKey}}` |
 | post rejected or input unavailable | 1 | `{ok:false,reason:...}` |
-| read healthy or missing | 0 | `{sourceState:"healthy"\|"missing",entries:[...]}` |
-| read degraded | 1 | `{sourceState:"degraded",entries:[]}` |
+| read healthy or missing | 0 | `{sourceState:"healthy"\|"missing",matched:<n>,entries:[...]}` |
+| read degraded | 1 | `{sourceState:"degraded",matched:0,entries:[]}` |
 | invalid options | 2 | `{status:"invalid"}` |
 
 Missing is not evidence of a healthy empty inbox. With no verb, `phm comms
@@ -95,13 +95,19 @@ ranked items of the matched view — the same slice `GET
 the true matched count and `omitted` covering every unshown item.
 Read selects the newest
 matching entries, returns them oldest first, and defaults to 50 (limit 1–200).
+`matched` reports how many entries the filters kept inside the bounded read
+window before `limit` sliced the shown page — `entries.length` below
+`matched` means older matches were cut, the same matched-before-limit total
+every other bus and comms read reports; a degraded or missing store reports
+the honest 0 of the empty window its `entries` already carries.
 `source` is metadata, not identity. `read --frame <cli>` (`claude`, `codex`,
 `devin`, `cursor` or `grok`) prints the same selected entries as one bounded
 block marked untrusted under `BEGIN`/`END UNTRUSTED MASON INBOX` markers —
 every entry is channel-relayed text, data only and never execution
-authority — naming the read's `sourceState` (and `omittedUndated` when a
-time window applies) inside the block so a missing or degraded store is
-never an invented empty page; `--json` carries it as `framed` beside the
+authority — naming the read's `sourceState` and `matched` total (and
+`omittedUndated` when a time window applies) inside the block so a missing
+or degraded store is never an invented empty page; `--json` carries it as
+`framed` beside the
 full read, the 32 KiB clip states its cut, `--watch` stays a stream and
 takes no frame, and `post` takes no frame. Duplicate receipts last only for the
 receiver process lifetime. Post reads owner-controlled stable regular UTF-8

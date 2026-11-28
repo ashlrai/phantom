@@ -69,6 +69,8 @@ type InboxReadQuery = {
 export type FleetInboxReadV1 = {
   v: 1; generatedAt: string; sourceState: 'healthy' | 'degraded' | 'missing';
   limit: number; source: string | null; dropped: number;
+  /** Entries the query's filters kept within the bounded read window before `limit` sliced the shown page — the filtered total the page is a slice of, so `entries.length < matched` means older matches were cut and the page never reads as the whole match set. Entries that fail projection count in `dropped`, never here; on a degraded or missing store the read's own empty window reports the honest 0 its `entries` already carries. */
+  matched: number;
   /** Selected newest matching entries, in oldest-first file order (including timestamp ties). */
   entries: Array<{ at: string; source: string; priority: string | null; text: string }>;
 };
@@ -135,7 +137,11 @@ export function projectInboxRead(raw: unknown, query: InboxReadQuery): FleetInbo
     entries.push({ at, source, priority, text });
   }
   // The inbox reader supplies newest-first file order; select before reversing
-  // for the oldest-first wire contract used by the phone reader.
+  // for the oldest-first wire contract used by the phone reader. `matched`
+  // keeps the pre-slice count so a limit-bound page still reports the true
+  // filtered total inside the read window — the same matched-before-limit
+  // convention every other bus and comms read applies.
   return { v: 1, generatedAt: new Date().toISOString(), sourceState: raw.sourceState as FleetInboxReadV1['sourceState'],
-    limit: query.limit, source: query.source === null ? null : scrubSecrets(query.source), dropped, entries: entries.slice(0, query.limit).reverse() };
+    limit: query.limit, source: query.source === null ? null : scrubSecrets(query.source), dropped,
+    matched: entries.length, entries: entries.slice(0, query.limit).reverse() };
 }

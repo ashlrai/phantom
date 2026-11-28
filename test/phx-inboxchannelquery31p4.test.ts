@@ -44,7 +44,7 @@ it('selects exact case-insensitive sources before limiting, in projection order'
   const raw = await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER });
   const expected = projectInboxRead(raw, { source: 'MoBiLe', limit: 2 })!;
   const result = await run('read', '--source', 'MoBiLe', '--limit', '2', '--json');
-  expect(result).toEqual({ code: 0, body: { sourceState: 'healthy', entries: expected.entries } });
+  expect(result).toEqual({ code: 0, body: { sourceState: 'healthy', matched: expected.matched, entries: expected.entries } });
   expect(result.body.entries.map((entry: { text: string }) => entry.text)).toEqual(['middle mobile', 'new mobile']);
   expect((await run('read', '--source', 'mobile-extra')).body.entries.map((entry: { text: string }) => entry.text)).toEqual(['other channel']);
   expect((await run('read', '--source', '--mobile')).body.entries.map((entry: { text: string }) => entry.text)).toEqual(['dash label']);
@@ -67,12 +67,12 @@ it('honors the query default and both limit boundaries', async () => {
 
 it('preserves default output and health for missing and degraded readers', async () => {
   const { runsDir, run } = await setup();
-  expect(await run('read')).toEqual({ code: 0, body: { sourceState: 'missing', entries: [] } });
-  expect(await run('read', '--source', 'mobile')).toEqual({ code: 0, body: { sourceState: 'missing', entries: [] } });
+  expect(await run('read')).toEqual({ code: 0, body: { sourceState: 'missing', matched: 0, entries: [] } });
+  expect(await run('read', '--source', 'mobile')).toEqual({ code: 0, body: { sourceState: 'missing', matched: 0, entries: [] } });
   await mkdir(runsDir);
   await writeFile(join(runsDir, 'leader'), 'fake non-directory');
-  expect(await run('read', '--limit', '1')).toEqual({ code: 1, body: { sourceState: 'degraded', entries: [] } });
-  expect(await run('read', '--json')).toEqual({ code: 1, body: { sourceState: 'degraded', entries: [] } });
+  expect(await run('read', '--limit', '1')).toEqual({ code: 1, body: { sourceState: 'degraded', matched: 0, entries: [] } });
+  expect(await run('read', '--json')).toEqual({ code: 1, body: { sourceState: 'degraded', matched: 0, entries: [] } });
 });
 
 it('keeps the original unfiltered default and rejects malformed or post-only combinations without mutation', async () => {
@@ -87,8 +87,8 @@ it('keeps the original unfiltered default and rejects malformed or post-only com
   const original = await readInboxEntries({ runsDir });
   expect(original.entries).toHaveLength(20);
   const projected = projectInboxRead(await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER }), { source: null, limit: 50 })!;
-  expect(await run('read')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: projected.entries } });
-  expect(await run('read', '--json')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: projected.entries } });
+  expect(await run('read')).toEqual({ code: 0, body: { sourceState: 'healthy', matched: projected.matched, entries: projected.entries } });
+  expect(await run('read', '--json')).toEqual({ code: 0, body: { sourceState: 'healthy', matched: projected.matched, entries: projected.entries } });
   for (const args of [
     ['read', '--source'], ['read', '--source', '--json'], ['read', '--source', ''],
     ['read', '--source', 'mobile', '--source', 'desktop'], ['read', '--source', 'bad/source'],

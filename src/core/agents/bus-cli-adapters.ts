@@ -742,8 +742,9 @@ export function frameAgentChat(cli: BusCli, lines: readonly string[]): string {
  * scrubbed at projection but never authenticated as fleet data, so a host
  * feeding the read to a CLI's next turn needs it marked exactly like a bus
  * page. Input is the already-formatted read lines: the honest
- * `sourceState=`/`omittedUndated=` head — a missing or degraded store names
- * its state inside the block, never an invented empty page — then one
+ * `sourceState=`/`matched=`/`omittedUndated=` head — a missing or degraded
+ * store names its state inside the block, never an invented empty page —
+ * then one
  * `[at source priority] text` row per entry, flattened so no row can open
  * a second framed row. `phm fleet inbox-acks --frame <cli>` frames the
  * same MASON-INBOX.md store's ack-state rows under these same markers

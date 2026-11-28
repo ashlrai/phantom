@@ -14,10 +14,10 @@ async function request(api: ReturnType<typeof createFleetRunsApi>, url: string, 
   const req = Readable.from(method === 'POST' ? [JSON.stringify(body)] : []) as unknown as IncomingMessage;
   req.url = url; req.method = method; req.headers = { 'content-type': 'application/json', 'x-ashlr-token': 'test-token' };
   let status = 0; let wire: unknown;
-  const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
-    end(text: string) { wire = JSON.parse(text); } } as unknown as ServerResponse;
+  const res = { headersSent: false, writeHead(code: number) { status = code; res.headersSent = true; },
+    end(text: string) { wire = JSON.parse(text); } };
   const ctx = { token: 'test-token', allowDispatch } as VerseApiContext;
-  const handled = await api(ctx, req, res, url.split('?')[0]!, method);
+  const handled = await api(ctx, req, res as unknown as ServerResponse, url.split('?')[0]!, method);
   return { handled, status, wire };
 }
 
@@ -45,7 +45,7 @@ describe('inbox read query and projection', () => {
       { ...entry('bad'), text: '/Users/x' }, { ...entry('bad2'), text: 'x'.repeat(6001) },
       { ...entry('bad3'), priority: 1 }, entry('middle', 'desktop'), { ...entry('old', 'telegram'), priority: null },
     ] }, { limit: 3, source: 'TELEGRAM' });
-    expect(result).toMatchObject({ v: 1, sourceState: 'healthy', limit: 3, source: 'TELEGRAM', dropped: 4,
+    expect(result).toMatchObject({ v: 1, sourceState: 'healthy', limit: 3, source: 'TELEGRAM', dropped: 4, matched: 2,
       entries: [{ ...entry('old', 'telegram'), priority: null }, entry('new')] });
     expect(result?.generatedAt).toEqual(expect.any(String));
     expect(JSON.stringify(result)).not.toContain('private');
@@ -71,10 +71,22 @@ describe('inbox read query and projection', () => {
       timed('2026-10-31 00:11', 'mobile', 'P0', 'too early match'),
       timed('not a date', 'mobile', 'P0', 'undated match'),
     ] }, parsed);
-    expect(result).toMatchObject({ dropped: 0, entries: [
+    expect(result).toMatchObject({ dropped: 0, matched: 2, entries: [
       { at: '2026-10-31 00:13', source: 'Mobile', priority: 'P0', text: 'first MATCH here' },
       { at: '2026-10-31 00:14', source: 'mobile', priority: 'P0', text: 'second match here' },
     ] });
+  });
+  it('reports the filtered total before limit slices the page', () => {
+    const result = projectInboxRead({ sourceState: 'healthy', entries: [
+      entry('new'), entry('middle', 'desktop'), entry('old', 'telegram'),
+    ] }, { limit: 2, source: null });
+    expect(result).toMatchObject({ matched: 3, entries: [entry('middle', 'desktop'), entry('new')] });
+    const filtered = projectInboxRead({ sourceState: 'healthy', entries: [
+      entry('new'), entry('middle', 'desktop'), entry('old', 'telegram'),
+    ] }, { limit: 1, source: 'TELEGRAM' });
+    expect(filtered).toMatchObject({ matched: 2, entries: [entry('new')] });
+    const empty = projectInboxRead({ sourceState: 'missing', entries: [] }, { limit: 50, source: null });
+    expect(empty).toMatchObject({ matched: 0, entries: [] });
   });
   it('keeps undated and out-of-window entries when no time bound is set', () => {
     const result = projectInboxRead({ sourceState: 'healthy', entries: [
@@ -100,9 +112,9 @@ describe('fleet inbox read route', () => {
   it('reads defaults, limits and source filters without dispatch authority', async () => {
     const readInbox = vi.fn(async (_limit: number) => raw);
     const api = createFleetRunsApi({ readInbox });
-    expect(await request(api, INBOX)).toMatchObject({ handled: true, status: 200, wire: { limit: 50, source: null, entries: [entry('old', 'telegram'), entry('middle', 'desktop'), entry('new')] } });
-    expect((await request(api, INBOX + '?limit=2')).wire).toMatchObject({ entries: [entry('middle', 'desktop'), entry('new')] });
-    expect((await request(api, INBOX + '?source=Telegram')).wire).toMatchObject({ entries: [entry('old', 'telegram'), entry('new')] });
+    expect(await request(api, INBOX)).toMatchObject({ handled: true, status: 200, wire: { limit: 50, source: null, matched: 3, entries: [entry('old', 'telegram'), entry('middle', 'desktop'), entry('new')] } });
+    expect((await request(api, INBOX + '?limit=2')).wire).toMatchObject({ matched: 3, entries: [entry('middle', 'desktop'), entry('new')] });
+    expect((await request(api, INBOX + '?source=Telegram')).wire).toMatchObject({ matched: 2, entries: [entry('old', 'telegram'), entry('new')] });
     expect(readInbox.mock.calls.map(args => args[0])).toEqual([200, 200, 200]);
   });
   it('reads with the shared filters composed into one window', async () => {
@@ -127,7 +139,7 @@ describe('fleet inbox read route', () => {
   });
   it('counts bad entries, preserves missing state and handles reader errors', async () => {
     const api = createFleetRunsApi({ readInbox: async () => ({ sourceState: 'missing', entries: [entry('ok'), { text: 'missing' }, { ...entry('bad'), text: '/Users/x' }] }) });
-    expect(await request(api, INBOX)).toMatchObject({ status: 200, wire: { sourceState: 'missing', dropped: 2, entries: [entry('ok')] } });
+    expect(await request(api, INBOX)).toMatchObject({ status: 200, wire: { sourceState: 'missing', dropped: 2, matched: 1, entries: [entry('ok')] } });
     const failed = createFleetRunsApi({ readInbox: async () => { throw new Error('private'); } });
     expect(await request(failed, INBOX)).toMatchObject({ status: 503, wire: { code: 'INBOX_UNAVAILABLE' } });
   });

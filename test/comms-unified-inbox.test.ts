@@ -4246,7 +4246,7 @@ describe('phm comms inbox cli', () => {
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
     }
     expect(await command(['read', '--json'])).toBe(0);
-    expect(JSON.parse(lines().at(-1)!)).toEqual({ sourceState: 'missing', entries: [] });
+    expect(JSON.parse(lines().at(-1)!)).toEqual({ sourceState: 'missing', matched: 0, entries: [] });
   });
 
   it('filters the unified JSON view by source, severity and blocking', async () => {
