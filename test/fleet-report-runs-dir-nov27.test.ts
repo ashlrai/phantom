@@ -52,7 +52,7 @@ function recording(body: string | ((path: string) => string)) {
 describe('fleet status readers honor ASHLR_RUNS_DIR', () => {
   it('fleet starved reads queue/status.json under the override', async () => {
     const { calls, read } = recording(STATUS);
-    await cmdFleetStarved([], read, async () => ({ lanes: {}, waiting_elsewhere: 0 }));
+    await cmdFleetStarved([], read, async () => ({ lanes: {}, waiting_elsewhere: 0, open_rows: null }));
     expect(calls).toEqual([join(ENV_DIR, 'queue', 'status.json')]);
   });
 

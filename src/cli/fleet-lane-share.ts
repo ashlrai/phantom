@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
+import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_LANE_SHARE_SCHEMA = 'fleet.lane-share.v1';
@@ -36,10 +37,10 @@ export type FleetLaneShareReader = (path: string) => Promise<string>;
 const USAGE = `Usage: ashlr fleet lane-share [--json]
 Read queue/status.json and print each lane's share of the fleet: one line per lane with running of target and queued, then fleet running against the admission cap. Read-only.
 A lane is marked starved when it has ${FLEET_LANE_SHARE_STARVED_QUEUED} or more queued and none running, full when its running equals its launch target (the configured target tightened by the controller's effective_target shed); starved wins when both are true.
-Exits 1 when a lane is starved while the admission reason starts with at_cap (queued work parked because the whole fleet is full). Unreadable status exits 2.
+Exits 1 when a lane is starved while the admission reason starts with at_cap (queued work parked because the whole fleet is full). Missing, unreadable or invalid status exits 2.
 Related: ashlr fleet admission, ashlr fleet trim.`;
 
-const UNREADABLE = 'Queue status is unreadable or invalid.';
+const COMMAND = 'phm fleet lane-share';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
@@ -128,15 +129,17 @@ export async function cmdFleetLaneShare(
     console.error(USAGE);
     return 2;
   }
-  try {
-    const view = sanitizePublicJson(explainFleetLaneShare(JSON.parse(
-      await reader(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json')),
-    ))) as FleetLaneShareView;
-    console.log(args.includes('--json') ? JSON.stringify(view) : formatFleetLaneShare(view));
-    return view.status === 'red' ? 1 : 0;
-  } catch {
-    const body = { schema: FLEET_LANE_SHARE_SCHEMA, readOnly: true, error: UNREADABLE };
-    console.log(args.includes('--json') ? JSON.stringify(body) : UNREADABLE);
+  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  // Same classified read fleet starved and unfed serve: the whole report is
+  // this one file, so a failure names the probed path and the no-fleet fix.
+  const result = await readQueueStatusReport(statusPath, reader, status =>
+    sanitizePublicJson(explainFleetLaneShare(status)) as FleetLaneShareView);
+  if (!result.ok) {
+    const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
+    console.log(args.includes('--json') ? JSON.stringify({ schema: FLEET_LANE_SHARE_SCHEMA, readOnly: true, error }) : error);
     return 2;
   }
+  const view = result.report;
+  console.log(args.includes('--json') ? JSON.stringify(view) : formatFleetLaneShare(view));
+  return view.status === 'red' ? 1 : 0;
 }
