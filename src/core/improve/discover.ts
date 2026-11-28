@@ -85,6 +85,14 @@
  *     (emptyTagBacklogItems below), so finishes the fleet already
  *     classified become work instead of sitting in `phm empties`-family
  *     reports someone had to run;
+ *   - the compressor outcome journal's recurring signals: the
+ *     {agent, role, triggeredAt, tokensSaved, costImpactUsd,
+ *     queryLatencyMs} rows the context-compression machinery appends to
+ *     compressor-outcomes.jsonl under the Ashlr state home — a dominant
+ *     compression tier, agent attribution stuck at 'unknown' and
+ *     contract-drift lines (compressorOutcomesBacklogItems below), so
+ *     compression spend and tier mix become work instead of sitting in
+ *     the web visibility lifetime sum;
  *   - the signed post-merge observation ledger's recurring adverse
  *     outcomes: the reverted, regressed and followed-up rows the
  *     outcome-watcher and post-merge-stability passes record to
@@ -2640,6 +2648,7 @@ import { appendDiscoveryPass } from './discovery-pass-journal.js';
 import { creditReleaseBacklogItems } from './credit-release-backlog.js';
 import { crossReviewBacklogItems } from './xreview-backlog.js';
 import { emptyTagBacklogItems } from './empty-tag-backlog.js';
+import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
@@ -3007,6 +3016,17 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // ledger reads; a missing jobs ledger or an unjoinable tags ledger
   // yields no items, and only the fleet's own repository inherits them.
   await feed('emptyTagBacklogItems', () => emptyTagBacklogItems({ repo }));
+
+  // Compressor outcome journal: the context-compression machinery's
+  // per-event outcome rows under the Ashlr state home — compression
+  // tier dominance, agent-attribution gaps and contract-drift lines —
+  // become backlog items too. Until now the journal's only reader was
+  // the web visibility lifetime tokenSaved sum, a display projection,
+  // so recurring compression signals never queued work. Same bounded
+  // tail read and the same recorded-evidence bar: a signal emits only
+  // at its recurring threshold inside the window, a missing journal
+  // yields no items, and only the fleet's own repository inherits them.
+  await feed('compressorOutcomesBacklogItems', () => compressorOutcomesBacklogItems({ repo }));
 
   // Post-merge observation ledger: the signed adverse outcomes the
   // outcome-watcher and post-merge-stability passes record — merges that
