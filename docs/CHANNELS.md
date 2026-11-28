@@ -240,7 +240,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -1008,7 +1008,27 @@ INBOX` markers — the same frame every `agents bus` read's `--frame`
 produces — with `--json` carrying it as `framed` beside the full view and
 the cut stated when the 32 KiB bound clips the page, so a host can hand a
 CLI's next turn the whole pending-work picture as marked-untrusted data in
-one block. `GET /api/verse/comms/inbox` —
+one block. `--watch` streams the same filtered view as JSONL — one complete
+snapshot of the same `UnifiedInbox` JSON per interval (default 1000 ms;
+`--interval-ms` 1000–60000, `--max-samples` 1–10000) — so an agent or
+operator watches pending work arrive without polling; every view filter and
+`--limit` applies to each sample, the stream stays a stream that takes no
+`--frame`, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
+emits the initial selection, then only items whose stable `<source>:<ref>`
+id was absent from the previous sample's page — additions to the visible
+page, never a delivery cursor; under it `items` is the newly-appeared
+subset while `total`, `sources` and `omitted` still report the whole
+matched view (`omitted` then counts every matched item the sample did not
+list, carryover included), and each sample adds `observation` `{bounded,
+selectionReduced, recovered}`: `bounded` is always true — per-source caps
+and the item cap can hide arrivals — `selectionReduced` marks items the
+previous sample showed that this one does not (resolved, expired or hidden
+by a degraded source; pending items leaving is the normal lifecycle, not
+loss) and `recovered` marks a sample where every source degraded or
+unavailable last time is healthy again. Snapshots can repeat items and are
+process-local observation, not durable delivery; `--new-only`,
+`--interval-ms` and `--max-samples` are refused without `--watch`.
+`GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `blocking=true|false`,
 `id`, `job`, `since`, `before`, `contains`, each at most once, plus `limit` 1–200 default

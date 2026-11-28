@@ -4239,7 +4239,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--frame <cli>] [--json]');
+    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json'],
       ['--id'], ['--id', 'has space'], ['--id', 'x'.repeat(257)]]) {
       expect(await command(args)).toBe(2);
@@ -4661,6 +4661,152 @@ describe('phm comms inbox cli', () => {
     const narrowed = lines().at(-1)!;
     expect(narrowed).toContain('1 pending matching source=bus');
     expect(narrowed).not.toContain('needs-you  Rotate');
+  });
+
+  it('streams the unified view as JSONL snapshots under --watch', async () => {
+    postWork('cli-watch');
+    const waits: number[] = [];
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async ms => { waits.push(ms); },
+      signals: { on: () => {}, off: () => {} },
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await command(['--watch', '--max-samples', '3', '--interval-ms', '1000'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox);
+    expect(samples).toHaveLength(3);
+    expect(waits).toEqual([1000, 1000]);
+    for (const sample of samples) {
+      expect(sample.total).toBe(1);
+      expect(sample.items.map(i => i.id)).toEqual(['bus:cli-watch']);
+    }
+    // --watch is a stream: one JSON view per line, never the human rendering.
+    expect(log.mock.calls.every(c => String(c[0]).startsWith('{'))).toBe(true);
+  });
+
+  it('emits only newly-appeared items under --watch --new-only', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) postWork('cli-new-1');
+        if (waits === 2) postWork('cli-new-2');
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '3'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])));
+    expect(samples).toHaveLength(3);
+    // Sample 1: the verified-empty pending set is the initial selection.
+    expect(samples[0]!.items).toEqual([]);
+    expect(samples[0]!.total).toBe(0);
+    expect(samples[0]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 2: the item posted during the first wait is the only new one.
+    expect(samples[1]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-new-1']);
+    expect(samples[1]!.total).toBe(1);
+    expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 3: cli-new-1 is carryover; only cli-new-2 is new, while total and
+    // omitted still describe the whole matched view.
+    expect(samples[2]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-new-2']);
+    expect(samples[2]!.total).toBe(2);
+    expect(samples[2]!.omitted).toBe(1);
+    expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('marks items leaving the page under --new-only observation.selectionReduced', async () => {
+    postWork('cli-gone', { ttl: 3_600_000 });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) { now += 2 * 3_600_000; postWork('cli-stay'); }
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '3'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])));
+    expect(samples).toHaveLength(3);
+    expect(samples[0]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-gone']);
+    // cli-gone expired during the first wait: cli-stay is new and the departed
+    // id marks selectionReduced — pending items leaving is the normal lifecycle.
+    expect(samples[1]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-stay']);
+    expect(samples[1]!.total).toBe(1);
+    expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: true, recovered: false });
+    // The carryover item is not re-emitted and nothing left since last sample.
+    expect(samples[2]!.items).toEqual([]);
+    expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('stops the watch stream on SIGINT/SIGTERM and removes its handlers', async () => {
+    postWork('cli-sig');
+    const listeners = new Map<string, () => void>();
+    const signals = {
+      on: (event: string, listener: () => void) => { listeners.set(event, listener); },
+      off: (event: string) => { listeners.delete(event); },
+    };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot, signals,
+      wait: async () => { waits += 1; listeners.get('SIGINT')?.(); },
+    });
+    expect(await command(['--watch'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox);
+    expect(samples).toHaveLength(1);
+    expect(samples[0]!.total).toBe(1);
+    expect(waits).toBe(1);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('applies the view filters to every watch sample', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    postWork('cli-watch-bus');
+    postWork('cli-watch-bus-2');
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {},
+      signals: { on: () => {}, off: () => {} },
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await command(['--watch', '--source', 'bus', '--limit', '1', '--max-samples', '2'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox);
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.filter).toEqual({ source: 'bus' });
+      expect(sample.items).toHaveLength(1);
+      expect(sample.items[0]!.source).toBe('bus');
+      // total/omitted and the per-source counts keep the unfiltered store truth.
+      expect(sample.total).toBe(2);
+      expect(sample.omitted).toBe(1);
+      expect(sample.sources['needs-you'].pending).toBe(1);
+    }
+  });
+
+  it('refuses watch misuse: flags without --watch, --frame with --watch, bad bounds and duplicates', async () => {
+    const { command, lines } = setupCli();
+    for (const args of [
+      ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
+      ['--new-only', '--interval-ms', '1000'],
+      ['--watch', '--frame', 'claude'], ['--watch', '--frame', 'devin'],
+      ['--frame', 'claude', '--watch'],
+      ['--watch', '--interval-ms'], ['--watch', '--interval-ms', '--json'],
+      ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
+      ['--watch', '--interval-ms', '1.5'], ['--watch', '--interval-ms', 'abc'],
+      ['--watch', '--interval-ms', '1000', '--interval-ms', '2000'],
+      ['--watch', '--max-samples'], ['--watch', '--max-samples', '--json'],
+      ['--watch', '--max-samples', '0'], ['--watch', '--max-samples', '10001'],
+      ['--watch', '--max-samples', '-1'], ['--watch', '--max-samples', '1.5'],
+      ['--watch', '--max-samples', '2', '--max-samples', '3'],
+      ['--watch', '--new-only', '--new-only'], ['--watch', '--watch'],
+      ['--watch', 'extra'], ['--watch', '--source'],
+    ]) {
+      expect(await command(args), args.join(' ')).toBe(2);
+      expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
+    }
   });
 });
 
