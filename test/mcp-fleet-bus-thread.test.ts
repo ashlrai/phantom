@@ -35,6 +35,7 @@ const okThread = (over: Record<string, unknown> = {}): BusThreadResult => ({
   requestedId: 'm-1',
   rootFound: true,
   messages: [receipt('m-1', 3), receipt('m-2', 7, 'm-1'), receipt('m-3', 9, 'm-2')],
+  total: 3,
   scannedThrough: 10,
   complete: true,
   sourceFailure: null,

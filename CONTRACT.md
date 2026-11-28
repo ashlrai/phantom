@@ -5585,9 +5585,13 @@ shared bus-read filter set `BusThreadFilters` declares — `to`/`from`/
 projected chain members only under the same matcher rules `followBusStream`
 builds, so the walk, `rootFound` and the scan honesty fields still describe
 the whole chain and a root whose every member a filter excludes reports
-`rootFound: true` with an empty `messages`, never a proven miss. It backs
-`phm agents bus thread <id>`; a `wh-…` claim-holder hint id is not an envelope
-id and reports `rootFound: false`, never `show`'s wake-hint resolution.
+`rootFound: true` with an empty `messages`, never a proven miss. `total`
+reports the unfiltered chain member count — every live receipt the `inReplyTo`
+walk selected — so a filtered read's shown-of-total count
+(`messages.length` of `total`) never reads as a chain that was genuinely
+small. It backs `phm agents bus thread <id>`; a `wh-…` claim-holder hint id
+is not an envelope id and reports `rootFound: false`, never `show`'s
+wake-hint resolution.
 
 `src/core/agents/bus-dead-letter.ts` is the shared defensive parse of the
 transport dead-letter report every bus dead-letter surface reads — the

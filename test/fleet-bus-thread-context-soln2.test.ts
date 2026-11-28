@@ -129,6 +129,10 @@ it('applies the shared bus-read filters to the projected chain members only', as
   const all = await runArgs([]);
   expect(all.code).toBe(0);
   expect(ids(all.result)).toEqual(['root', 'mid', 'deep', 'chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep', 'other']);
+  // `total` is the unfiltered chain size: the 9 live members the inReplyTo
+  // walk selected, equal to messages.length only when nothing was filtered.
+  expect(all.result.total).toBe(9);
+  expect(all.result.total).toBe(all.result.messages.length);
   // Sender include/exclude through exact labels (no registry in this root).
   expect(ids((await runArgs(['--from', 'fake-a'])).result)).toEqual(['root', 'deep', 'other']);
   expect(ids((await runArgs(['--exclude-from', 'fake-a'])).result))
@@ -170,6 +174,13 @@ it('applies the shared bus-read filters to the projected chain members only', as
   const none = await runArgs(['--priority', 'P3']);
   expect(none.code).toBe(0);
   expect(none.result).toMatchObject({ rootFound: true, messages: [], complete: true, scannedThrough: 10 });
+  // `total` still reports the 9-member chain the filter hid every member of —
+  // the no-match is honest about a real chain, not an empty one.
+  expect(none.result.total).toBe(9);
+  // A partial filter narrows messages but leaves total at the chain size.
+  const partial = await runArgs(['--from', 'fake-a']);
+  expect(partial.result.messages).toHaveLength(3);
+  expect(partial.result.total).toBe(9);
   // --since/--before take the shared grammar; epoch-ms bounds work the same.
   expect(ids((await runArgs(['--since', '4000'])).result))
     .toEqual(['chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep', 'other']);

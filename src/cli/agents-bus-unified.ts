@@ -994,7 +994,12 @@ function showJobLine(job: BusEnvelopeLookupJob): string {
  * chain reads exactly like the single-envelope lookup repeated.
  */
 function threadHuman(thread: BusThreadResult, id: string): string[] {
-  const verdict = !thread.complete ? 'incomplete' : thread.rootFound ? `${thread.messages.length} message(s)` : 'not-found';
+  // `total` is the unfiltered chain size: "M of N" when filters hid members,
+  // the plain count otherwise, so a filtered read never reads as a small chain.
+  const count = thread.total > thread.messages.length
+    ? `${thread.messages.length} of ${thread.total} message(s)`
+    : `${thread.messages.length} message(s)`;
+  const verdict = !thread.complete ? 'incomplete' : thread.rootFound ? count : 'not-found';
   const lines = [`thread ${id}: ${verdict}; scanned through ${thread.scannedThrough}` +
     (thread.sourceFailure === null ? '' : ` sourceFailure=${thread.sourceFailure}`)];
   for (const m of thread.messages) {
