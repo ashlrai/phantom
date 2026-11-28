@@ -49,7 +49,12 @@ messages will arrive. The limit (1–100, default 50) counts live records scanne
 before filters; expired records advance the cursor without counting. `--to`,
 `--from` and `--exclude-from` match the literal routing label or any other
 label of the same registered agent identity (an unresolvable label or
-unreadable registry keeps exact matching); `--id`, `--in-reply-to` and
+unreadable registry keeps exact matching); `--with` keeps only the
+two-way exchange the `--to` agent and one peer name — an envelope's `to`
+matching the `--to` ref's labels and its `from` the peer's, the same
+pairwise rule `fleet bus-follow --with` applies, and requiring `--to`
+since with no addressed agent there is no exchange to bind;
+`--id`, `--in-reply-to` and
 `--priority` stay exact and case-sensitive. All filters combine. A cursor
 beyond the retained end is invalid; do not silently reset it and replay work.
 `read --frame <cli>` adds a `framed` field to the `ok` page: the same bounded
