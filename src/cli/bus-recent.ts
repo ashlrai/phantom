@@ -11,8 +11,11 @@ Every filter is the same vocabulary \`phm messages\` parses — the matching rul
 did agent Y send" is one filtered read here too. --before keeps only messages
 received strictly before its cutoff, so --since and --before read one closed
 [since, before) window. No message text beyond that summary is shown. --json
-prints bus.recent.v1 {schema, as_of, messages:[{at, from, to, kind, summary}]};
-messages is null when the bus could not be read. --frame <cli> prints the same
+prints bus.recent.v1 {schema, as_of, messages:[{at, from, to, kind, summary}],
+matched, skipped}; messages and matched are null when the bus could not be
+read — unknown, never an invented empty list — matched is the true filtered
+total the shared pipeline kept and skipped counts damaged bus rows. --frame
+<cli> prints the same
 read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS
 TIMELINE markers — the same frame \`phm messages --frame\` produces — with
 --json carrying it as framed beside the full projection and the cut stated
