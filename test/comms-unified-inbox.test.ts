@@ -942,7 +942,7 @@ describe('dead-letter reports in the bus source', () => {
       detail: 'reason exhausted · 2 attempts · kind task · original orig-env-1 · correlation corr-dead-1 · cursor 1',
       since: new Date(now).toISOString(),
       expiresAt: new Date(now + 7 * 24 * 3_600_000).toISOString(),
-      act: [`phm agents bus show ${id}`, 'phm comms bus read --to bus.dead-letter'],
+      act: [`phm agents bus show ${id}`, 'phm agents bus dead-letters', 'phm comms bus read --to bus.dead-letter'],
     });
     expect(items[0]!.jobIds).toBeUndefined();
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });

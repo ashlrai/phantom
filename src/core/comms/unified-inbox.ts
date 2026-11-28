@@ -2408,6 +2408,7 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
           expiresAt: iso(now + envelope.ttl),
           act: [
             `phm agents bus show ${envelope.id}`,
+            'phm agents bus dead-letters',
             `phm comms bus read --to ${BUS_DEAD_LETTER_ADDRESS}`,
           ],
         });
