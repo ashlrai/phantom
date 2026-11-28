@@ -421,9 +421,15 @@ export function acquireCoordination(input: CoordinationAcquire): CoordinationRes
     started: input.started ?? null,
   };
   const outcome = withStore(input.root, now, data => {
+    // A team lease is the soft coordination class: the same owner's other
+    // claims never block it and it never blocks the same owner's claims.
+    // The exemption must see the team row on either side — scoping it to
+    // `drafted.origin === 'team'` alone made the pair's outcome depend on
+    // which claim landed first, so a resource claim was refused by a live
+    // team lease its own owner held while the reverse order acquired both.
     const conflict = data.claims.find(row => overlaps(row, drafted, now) &&
       !(row.origin === drafted.origin && row.sourceId === drafted.sourceId) &&
-      !(drafted.origin === 'team' && row.owner === drafted.owner));
+      !(row.owner === drafted.owner && (drafted.origin === 'team' || row.origin === 'team')));
     if (conflict) return { status: 'conflict' as const, holder: { owner: conflict.owner, key: conflict.key, leaseUntil: conflict.leaseUntil } };
     const index = data.claims.findIndex(row => row.origin === drafted.origin && row.sourceId === drafted.sourceId);
     const held = index >= 0 ? data.claims[index] : undefined;

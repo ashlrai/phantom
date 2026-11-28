@@ -3290,7 +3290,12 @@ Outside implementers (Dot included) call only the HTTP contract above.
 
 Message-id claims, team leases, and bus-board task claims write their leases
 through `src/core/agents/claim-store.ts`, so overlap is decided in one table.
-A second live claim on an overlapping key is rejected. A team lease's `path`
+A second live claim on an overlapping key is rejected — with one deliberate
+exception: a `team` lease is the soft coordination class, so it never
+conflicts with a live claim held by the same owner and the same owner's
+claims never conflict with it, in either acquisition order. Claims between
+different owners, and between two non-`team` claims of the same owner, still
+conflict. A team lease's `path`
 is a prefix claim — it covers the path and everything beneath it — so it
 overlaps a bus `path:` glob that matches any path in that subtree, in either
 acquire order. The bus side stays an exact glob: a wildcard-free
