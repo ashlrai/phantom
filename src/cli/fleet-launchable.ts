@@ -1,7 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { launchableExitCode, planLaunchable } from '../core/fleet/launchable.js';
+import { launchableExitCode, planLaunchable, type LaunchablePlan } from '../core/fleet/launchable.js';
+import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 const SCHEMA = 'fleet.launchable.v1';
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -16,7 +17,8 @@ tick is older than two minutes, in the future, missing or not a dispatchd
 status document — a stale snapshot is reported as the last published state,
 never as live. Exit 1 if any lane has more free slots than launchable jobs
 plus lane-open supply on a fresh snapshot; exit 2 when the verdict is
-unknown or the data is unreadable.`;
+unknown or queue data cannot be read — a missing, unreadable or invalid
+status.json names the probed path.`;
 
 async function read(path: string, optional = false, maxBytes = MAX_BYTES): Promise<string> {
   try {
@@ -39,42 +41,69 @@ async function exists(path: string, file = false): Promise<boolean> {
   }
 }
 
+const COMMAND = 'phm fleet launchable';
+
 /** Read-only: never changes holds or launches work. */
 export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(USAGE); return 2; }
   const json = args.includes('--json');
+  const queue = join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'queue');
+  const statusPath = join(queue, 'status.json');
+  const fail = (error: string): number => {
+    console.log(json ? JSON.stringify({ schema: SCHEMA, readOnly: true, error }) : error);
+    return 2;
+  };
+  // status.json is the verdict's only required input, so its failure is
+  // classified like the sibling fleet reads — a missing file names the
+  // probed path and the no-fleet fix, unreadable and invalid name the path —
+  // instead of the content-free error a first run dead-ends on.
+  let statusText: string;
   try {
-    const queue = join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'queue');
-    const [statusText, ready, skipped, routerQueue, hold] = await Promise.all([
-      read(join(queue, 'status.json')), read(join(queue, 'ready.tsv'), true),
+    statusText = await read(statusPath);
+  } catch (error) {
+    const failure = (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unreadable';
+    return fail(queueStatusFailureMessage(COMMAND, statusPath, failure));
+  }
+  // The optional queue inputs keep their ''-on-missing contract, but a
+  // present file that cannot be read still fails the report — named as
+  // queue data, never blamed on the status document.
+  let ready: string, skipped: string, routerQueue: string, hold: boolean;
+  try {
+    [ready, skipped, routerQueue, hold] = await Promise.all([
+      read(join(queue, 'ready.tsv'), true),
       read(join(queue, 'skipped-empty.tsv'), true),
       read(join(queue, 'router-queue.md'), true, ROUTER_QUEUE_MAX_BYTES),
       exists(join(queue, 'FILLER_HOLD')),
     ]);
-    const plan = await planLaunchable(
+  } catch {
+    return fail(`Cannot read queue data under ${queue}: an input file exists but cannot be read.`);
+  }
+  let plan: LaunchablePlan;
+  try {
+    plan = await planLaunchable(
       { statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );
-    const rows = plan.lanes;
-    const openRows = plan.openRows;
-    if (json) console.log(JSON.stringify({
-      schema: SCHEMA, readOnly: true, fillerHold: hold, openRows,
-      statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh, lanes: rows,
-    }));
-    else {
-      console.log(rows.map(l => `${l.lane}: ${l.launchable} launchable, ${l.free} free slots (${l.running}/${l.target} running)`).join('\n') || 'No lanes.');
-      if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane.`);
-      if (plan.statusFresh === false) {
-        console.log(plan.statusAsOf === null
-          ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
-          : `Status snapshot is stale: last dispatcher tick ${plan.statusAsOf}; counts above are the last published state, not live.`);
-      }
-    }
-    return launchableExitCode(plan);
   } catch {
-    const error = 'Cannot read queue data or valid lane status.';
-    console.log(json ? JSON.stringify({ schema: SCHEMA, readOnly: true, error }) : error);
-    return 2;
+    // planLaunchable throws only on the status document — market-rejected
+    // ready rows are counted invalid, never fatal.
+    return fail(queueStatusFailureMessage(COMMAND, statusPath, 'invalid'));
   }
+  const rows = plan.lanes;
+  const openRows = plan.openRows;
+  if (json) console.log(JSON.stringify({
+    schema: SCHEMA, readOnly: true, fillerHold: hold, openRows,
+    statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh, lanes: rows,
+  }));
+  else {
+    console.log(rows.map(l => `${l.lane}: ${l.launchable} launchable, ${l.free} free slots (${l.running}/${l.target} running)`).join('\n') || 'No lanes.');
+    if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane.`);
+    if (plan.statusFresh === false) {
+      console.log(plan.statusAsOf === null
+        ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
+        : `Status snapshot is stale: last dispatcher tick ${plan.statusAsOf}; counts above are the last published state, not live.`);
+    }
+  }
+  return launchableExitCode(plan);
 }

@@ -51,7 +51,20 @@ export function diskGuardedJobIds(entryNames: readonly string[]): Set<string> {
 }
 
 const PARKED = /^PARKED/i;
-const DISPATCHER_MAX_AGE_MS = 60_000;
+/** Newest acceptable dispatcher tick age for a live verdict. */
+export const DISPATCHER_MAX_AGE_MS = 60_000;
+
+/** The live-verdict refusal for a status document whose last_tick cannot
+ * support one — missing, unparseable, in the future or older than
+ * DISPATCHER_MAX_AGE_MS. Kept distinct from the malformed-document throws so
+ * the CLI can say the dispatcher is not publishing fresh status instead of
+ * calling the file invalid. */
+export class StaleDispatcherTickError extends Error {
+  constructor() {
+    super('unusable dispatcher tick');
+    this.name = 'StaleDispatcherTickError';
+  }
+}
 
 export interface StarvedLane {
   lane: string;
@@ -161,7 +174,7 @@ export function findStarvedLanes(
   if (now !== undefined) {
     const tick = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
     if (!Number.isFinite(tick) || tick > now || now - tick > DISPATCHER_MAX_AGE_MS) {
-      throw new Error('unusable dispatcher tick');
+      throw new StaleDispatcherTickError();
     }
   }
   const ctx = marketContext(market === undefined ? undefined : { ...market, nowMs: market.nowMs ?? now });

@@ -259,11 +259,32 @@ describe('fleet launchable', () => {
   });
   it('fails closed on missing or malformed status and rejects invalid arguments', async () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(2);
-    expect(report().error).toMatch(/Cannot read/);
+    const missing = report().error as string;
+    expect(missing).toContain(`No dispatcher status at ${join(queue, 'status.json')}`);
+    expect(missing).toContain('set ASHLR_RUNS_DIR');
+    writeFileSync(join(queue, 'status.json'), 'not json');
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report().error).toBe(
+      `Cannot read queue status: ${join(queue, 'status.json')} is not a valid dispatchd status document.`);
     status({ bad: { target: '2', running: 0 } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report().error).toContain('not a valid dispatchd status document');
     expect(await cmdFleetLaunchable(['--bad'])).toBe(2);
     expect(await cmdFleetLaunchable(['--help'])).toBe(0);
     expect(FLEET_SUBCOMMAND_LOADERS.launchable).toBeTypeOf('function');
+  });
+  it('names the probed path when status.json exists but cannot be read', async () => {
+    mkdirSync(join(queue, 'status.json'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report().error).toBe(
+      `Cannot read queue status: ${join(queue, 'status.json')} exists but cannot be read.`);
+  });
+  it('reports an unreadable queue input as queue data, never as a status problem', async () => {
+    status({ alpha: { target: 1, running: 0 } });
+    mkdirSync(join(queue, 'ready.tsv'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    const error = report().error as string;
+    expect(error).toContain('Cannot read queue data');
+    expect(error).not.toContain('status.json');
   });
 });
