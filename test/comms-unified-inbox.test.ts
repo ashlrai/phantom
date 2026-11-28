@@ -16,7 +16,8 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
 import type { StuckFixRow } from '../src/core/fleet/stuck-fixes.js';
 import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
@@ -6610,5 +6611,128 @@ describe('readUnifiedInbox inbox acks', () => {
     // An owed ack names no job — --job never matches it.
     const byJob = await readAcks(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'inbox-acks')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox subagents', () => {
+  const AT = '2026-11-07T10:00:00.000Z';
+  type StoreRecord = SubagentStoreRead['records'][number];
+  const record = (id: string, over: Partial<StoreRecord> = {}): StoreRecord => ({
+    schema: 'subagent.v1', id, parent_id: 'session-123', depth: 1, tier: 'fast',
+    lane: 'claude-personal', model: 'model-a',
+    tools_allowed: ['read', 'search'], write_scope: ['src/'],
+    max_tokens: 16000, max_cost_class: 'included',
+    state: 'held', result_ref: null, created_at: AT,
+    reason_codes: ['apply-inert-no-scoped-live-path'],
+    task_digest: 'a'.repeat(64),
+    ...over,
+  });
+  const store = (records: StoreRecord[], over: Record<string, unknown> = {}) =>
+    ({ state: 'available' as const, records, truncated: false, unreadable: 0, ...over });
+  const held = record('sa-0123456789abcdef');
+
+  it('lists unsettled records and hides settled ones', async () => {
+    const inbox = await read({
+      readSubagents: () => store([
+        held,
+        record('sa-1111111111111111', { state: 'planned', created_at: '2026-11-07T09:00:00.000Z' }),
+        record('sa-2222222222222222', { state: 'running', parent_id: 'sa-0123456789abcdef', depth: 2, lane: null, model: null, reason_codes: [] }),
+        record('sa-3333333333333333', { state: 'completed', result_ref: 'run:1' }),
+        record('sa-4444444444444444', { state: 'failed', result_ref: 'run:2' }),
+        record('sa-5555555555555555', { state: 'refused' }),
+      ]),
+    });
+    expect(inbox.sources.subagents).toEqual({ state: 'healthy', pending: 3 });
+    const items = inbox.items.filter(i => i.source === 'subagents');
+    expect(items.map(i => i.id).sort()).toEqual([
+      'subagents:sa-0123456789abcdef', 'subagents:sa-1111111111111111', 'subagents:sa-2222222222222222',
+    ]);
+    const byId = new Map(items.map(i => [i.id, i]));
+    const item = byId.get('subagents:sa-0123456789abcdef')!;
+    expect(item).toMatchObject({
+      kind: 'subagent-plan', severity: 'warn', blocking: false,
+      title: 'Subagent sa-0123456789abcdef: held',
+      since: AT, expiresAt: null,
+    });
+    expect(item.detail).toContain('parent session-123');
+    expect(item.detail).toContain('tier fast');
+    expect(item.detail).toContain('claude-personal');
+    expect(item.detail).toContain('model-a');
+    expect(item.detail).toContain('src/');
+    expect(item.detail).toContain('apply-inert-no-scoped-live-path');
+    expect(item.act).toEqual(['phm subagent result sa-0123456789abcdef', 'phm subagent list --parent session-123']);
+    expect(item.jobIds).toBeUndefined();
+    const running = byId.get('subagents:sa-2222222222222222')!;
+    expect(running.title).toBe('Subagent sa-2222222222222222: running');
+    expect(running.detail).toContain('lane unrouted');
+  });
+
+  it('reports missing, degraded and unavailable honestly, never an empty pass-off', async () => {
+    const missing = await read({ readSubagents: () => ({ state: 'missing' as const, records: [], truncated: false, unreadable: 0 }) });
+    expect(missing.sources.subagents).toEqual({ state: 'missing', pending: 0 });
+
+    const degraded = await read({ readSubagents: () => store([held], { unreadable: 1 }) });
+    expect(degraded.sources.subagents).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'subagents')).toHaveLength(1);
+
+    const truncated = await read({ readSubagents: () => store([held], { truncated: true }) });
+    expect(truncated.sources.subagents).toEqual({ state: 'degraded', pending: 1 });
+
+    const unavailable = await read({ readSubagents: () => ({ state: 'unavailable' as const, records: [], truncated: false, unreadable: 0 }) });
+    expect(unavailable.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'subagents')).toHaveLength(0);
+
+    const throwing = await read({ readSubagents: () => { throw new Error('boom'); } });
+    expect(throwing.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'subagents')).toHaveLength(0);
+  });
+
+  it('reads real record files through the default store path', async () => {
+    const home = join(root, 'sub-home');
+    const dir = join(home, '.ashlr/subagents');
+    await writeSubagentRecord(held, { home });
+    await writeSubagentRecord(record('sa-9999999999999999', { state: 'completed', result_ref: 'run:9', created_at: '2026-11-07T11:00:00.000Z' }), { home });
+    // A torn record file degrades the source but the valid one still lists.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'sa-aaaaaaaaaaaaaaaa.json'), '{not json', { mode: 0o600 });
+    // A non-record name is definitionally not a subagent record — ignored.
+    writeFileSync(join(dir, 'notes.json'), '{}', { mode: 0o600 });
+    const inbox = await read({ subagentStoreDir: dir });
+    expect(inbox.sources.subagents).toEqual({ state: 'degraded', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'subagents');
+    expect(items.map(i => i.id)).toEqual(['subagents:sa-0123456789abcdef']);
+    expect(items[0]!.since).toBe(AT);
+  });
+
+  it('reports an absent or non-private store directory honestly', async () => {
+    const absent = await read({ subagentStoreDir: join(root, 'no-such-dir') });
+    expect(absent.sources.subagents).toEqual({ state: 'missing', pending: 0 });
+
+    const file = join(root, 'store-file');
+    writeFileSync(file, 'x', { mode: 0o600 });
+    const notDir = await read({ subagentStoreDir: file });
+    expect(notDir.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+
+    const open = join(root, 'open-store');
+    mkdirSync(open, { mode: 0o777 });
+    chmodSync(open, 0o777);
+    const writable = await read({ subagentStoreDir: open });
+    expect(writable.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+  });
+
+  it('narrows under --source, --kind, --since and never joins --job', async () => {
+    const pending = {
+      readSubagents: () => store([held, record('sa-7777777777777777', { created_at: '2026-11-06T10:00:00.000Z' })]),
+    };
+    const all = await read(pending);
+    expect(all.items.filter(i => i.source === 'subagents')).toHaveLength(2);
+    const byKind = await read({ ...pending, filter: { kind: 'subagent-plan' } });
+    expect(byKind.items.filter(i => i.source === 'subagents')).toHaveLength(2);
+    const bySince = await read({ ...pending, filter: { since: Date.parse('2026-11-07T00:00:00.000Z') } });
+    expect(bySince.items.filter(i => i.source === 'subagents').map(i => i.id)).toEqual(['subagents:sa-0123456789abcdef']);
+    // A record's parent_id is a session label, not a provable job citation —
+    // --job never matches, even when the label looks like one.
+    const byJob = await read({ ...pending, filter: { job: 'session-123' } });
+    expect(byJob.items.filter(i => i.source === 'subagents')).toHaveLength(0);
   });
 });

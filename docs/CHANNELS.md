@@ -522,6 +522,27 @@ gate, `org.agents.v1` schema mirrored locally for the Tier-1 closure,
 chart invariants, secret-shape refusal and ledger contiguity — so an absent
 store is `missing` and any refusal `unavailable`, never an empty backlog
 passed off as fact) — plus
+unsettled `subagent.v1` records (`~/.ashlr/subagents/*.json`, the held
+child plans `phm subagent spawn --apply` persists awaiting the
+scoped-dispatch path their own `next_step` names — until now visible only
+through `phm subagent list --parent` and `phm subagent result <id>`,
+which both need an id known up front, so queued child work accumulated
+invisibly; each `planned`/`held`/`running` record lists one warn,
+non-blocking `subagent-plan` item — spawning children is agent work, never
+Mason-blocking — with `since` the record's `created_at`, `expiresAt` null
+because a held record waits for dispatch wiring or a result record, never
+a guessed deadline, detail carrying parent, depth, tier, lane/model, write
+scope and reason codes, and acts `phm subagent result <id>` /
+`phm subagent list --parent <parent>`; `completed`/`failed`/`refused`
+records are settled and never list, the record keeps only a task digest
+and `parent_id` is a session label rather than a provable job citation, so
+items carry no `jobIds` and `--job` never matches; the `subagent.v1`
+schema is mirrored locally for the Tier-1 closure like the org-plane
+read, and a record file that fails the mirror or sits past the bounded
+scan could hide a held plan, so `unreadable`/`truncated` degrade the
+source — pending stays a stated floor, never a complete count passed off
+as fact; an absent store is `missing` and an uninspectable or
+non-private one `unavailable`) — plus
 Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
