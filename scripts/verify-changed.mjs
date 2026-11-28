@@ -141,6 +141,20 @@ const SCRIPTS_DIR = 'scripts';
 const BACKEND_SRC_FILE = /^src\/(?!web-ui\/|raycast\/)/;
 
 /**
+ * examples/ and benchmarks/ hold the last authored TypeScript trees no
+ * tsconfig project covers: the runnable agent demos, plugin samples and
+ * eval harnesses that ESLint lints but cannot type-check and that tsx
+ * transpiles without checking — the same hole the file-scoped test/
+ * check closed, so the check is file-scoped the same way (see
+ * examplesTypecheckFiles below). examples/universe-site/ stays out on
+ * the same boundary DETACHED_SCRIPT_TREE draws for src/raycast: it
+ * owns its toolchain, down to its own tsconfig.
+ */
+const EXAMPLES_DIR = 'examples';
+const BENCHMARKS_DIR = 'benchmarks';
+const EXAMPLES_OWNED_SUBTREE = 'examples/universe-site/';
+
+/**
  * Shipped .html pages embed three grammars no other check reads: classic and
  * module <script> bodies, JSON script payloads (ld+json, importmap,
  * speculationrules) and <style> rules. ESLint never looks inside markup, the
@@ -343,6 +357,20 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // to check and stay out.
     testTypecheckFiles: changed.filter((path) =>
       existing.has(path) && path.startsWith('test/') && TS_FAMILY_FILE.test(path)),
+    // examples/ (minus the self-toolchained universe-site subtree) and
+    // benchmarks/ are the remaining authored TypeScript no check
+    // type-checked: ESLint lints changed files but cannot type-check,
+    // no vitest lane covers them, and tsx transpiles without checking.
+    // The whole set is small but its members import the backend src/
+    // closure, so — like test/ — the check is file-scoped: the changed
+    // .ts-family files are the tsc roots and only diagnostics located
+    // in them fail the run; pre-existing errors in unchanged files they
+    // import print as a WARN count. Deletions carry no file to check
+    // and stay out.
+    examplesTypecheckFiles: changed.filter((path) =>
+      existing.has(path) && TS_FAMILY_FILE.test(path) &&
+      ((path.startsWith(`${EXAMPLES_DIR}/`) && !path.startsWith(EXAMPLES_OWNED_SUBTREE)) ||
+       path.startsWith(`${BENCHMARKS_DIR}/`))),
     realioLaneCheck: changed.some((path) => REALIO_LANE_TEST_FILE.test(path) || REALIO_LANE_INPUTS.has(path)),
     verseSyncIoCheck: changed.some((path) => VERSE_ROUTE_FILE.test(path) || path === VERSE_SYNC_IO_CHECKER),
     llmsIndexCheck: changed.some((path) =>
@@ -2611,16 +2639,17 @@ export function runScriptsTypecheck(root, files, spawn = spawnSync) {
 
 /**
  * Ambient `any` declarations for the untyped JavaScript modules the
- * backend suites import — operational .mjs/.js scripts under scripts/
- * and test/helpers that no tsconfig project or sibling .d.mts covers.
- * vitest transpiles without checking, so those imports are legal today;
- * under tsc strict each one is a TS7016 "could not find a declaration
- * file" error that says nothing about the test's own correctness.
- * Declaring the wildcards any is the honest type — the modules
- * genuinely carry none — and file resolution still wins for every
- * specifier that does resolve to a .ts source, so src/ imports keep
- * their real types. The file is always a program root in
- * runTestTypecheck, never a diagnostic target.
+ * file-scoped checks' trees import — operational .mjs/.js scripts
+ * under scripts/ and test/helpers, and any .mjs/.cjs an example or
+ * benchmark reaches, that no tsconfig project or sibling .d.mts
+ * covers. vitest and tsx transpile without checking, so those imports
+ * are legal today; under tsc strict each one is a TS7016 "could not
+ * find a declaration file" error that says nothing about the file's
+ * own correctness. Declaring the wildcards any is the honest type —
+ * the modules genuinely carry none — and file resolution still wins
+ * for every specifier that does resolve to a .ts source, so src/
+ * imports keep their real types. The file is always a program root in
+ * the file-scoped checks, never a diagnostic target.
  */
 const TEST_TYPECHECK_SHIM = 'test/untyped-js-imports.d.ts';
 
@@ -2633,22 +2662,23 @@ function normalizeTscPath(path) {
 }
 
 /**
- * Type-check the changed backend test files in one tsc run — the same
- * file-list invocation the contrib and scripts checks share, plus
- * --esModuleInterop (the backend tsconfig sets it and suites rely on
- * default-import interop) and the untyped-JS shim root. Unlike those
- * whole-program checks the verdict is file-scoped: tsc still follows
- * each file's imports into src/ and test/helpers, but only diagnostics
- * located in the changed files themselves fail the run — the same
- * changed-file boundary the lane lints apply. Diagnostics in unchanged
- * files are pre-existing debt the diff did not introduce; they print
- * as a bounded WARN count instead of failing, and are caught when
- * their own file changes. A non-zero tsc result with no parseable
- * diagnostics at all (compiler-level failure, spawn error, signal)
- * still fails.
+ * Type-check changed TypeScript files outside every tsconfig project —
+ * backend test files, examples and benchmarks — in one file-scoped tsc
+ * run: the same file-list invocation the contrib and scripts checks
+ * share, plus --esModuleInterop (the backend tsconfig sets it and the
+ * suites and examples rely on default-import interop), --jsx react-jsx
+ * and the untyped-JS shim root. Unlike those whole-program checks the
+ * verdict is file-scoped: tsc still follows each file's imports into
+ * src/ and sibling helpers, but only diagnostics located in the changed
+ * files themselves fail the run — the same changed-file boundary the
+ * lane lints apply. Diagnostics in unchanged files are pre-existing
+ * debt the diff did not introduce; they print as a bounded WARN count
+ * instead of failing, and are caught when their own file changes. A
+ * non-zero tsc result with no parseable diagnostics at all
+ * (compiler-level failure, spawn error, signal) still fails.
  */
-export function runTestTypecheck(root, files, spawn = spawnSync) {
-  const roots = [...new Set([TEST_TYPECHECK_SHIM, ...files])];
+function runFileScopedTypecheck(root, files, spawn, label, shim) {
+  const roots = [...new Set([shim, ...files])];
   const result = spawn(process.execPath,
     ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
      '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
@@ -2657,11 +2687,11 @@ export function runTestTypecheck(root, files, spawn = spawnSync) {
   if (result.error || result.signal) {
     if (result.stderr) console.error(result.stderr.trimEnd());
     if (result.error) console.error(result.error.message);
-    console.log('FAIL test typecheck');
+    console.log(`FAIL ${label} typecheck`);
     return false;
   }
   if (result.status === 0) {
-    console.log('PASS test typecheck');
+    console.log(`PASS ${label} typecheck`);
     return true;
   }
   const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
@@ -2686,22 +2716,41 @@ export function runTestTypecheck(root, files, spawn = spawnSync) {
     // error text) rather than file diagnostics.
     if (result.stdout) console.log(result.stdout.trimEnd());
     if (result.stderr) console.error(result.stderr.trimEnd());
-    console.log('FAIL test typecheck');
+    console.log(`FAIL ${label} typecheck`);
     return false;
   }
   if (otherDiagnostics.length > 0) {
     const files = [...new Set(otherDiagnostics.map((line) => normalizeTscPath(line.match(TSC_DIAGNOSTIC_LINE)[1])))].sort();
     const shown = files.slice(0, 10).join(', ');
-    console.log(`WARN test typecheck: ${otherDiagnostics.length} pre-existing diagnostic(s) in ${files.length} unchanged file(s) suppressed (${shown}${files.length > 10 ? ', …' : ''}); they fail when their own file changes`);
+    console.log(`WARN ${label} typecheck: ${otherDiagnostics.length} pre-existing diagnostic(s) in ${files.length} unchanged file(s) suppressed (${shown}${files.length > 10 ? ', …' : ''}); they fail when their own file changes`);
   }
 
   if (ownDiagnostics.length > 0) {
     for (const line of ownDiagnostics) console.log(line);
-    console.log('FAIL test typecheck');
+    console.log(`FAIL ${label} typecheck`);
     return false;
   }
-  console.log('PASS test typecheck');
+  console.log(`PASS ${label} typecheck`);
   return true;
+}
+
+/**
+ * Type-check the changed backend test files — the file-scoped verdict
+ * runFileScopedTypecheck documents, with the test tree's shim root.
+ */
+export function runTestTypecheck(root, files, spawn = spawnSync) {
+  return runFileScopedTypecheck(root, files, spawn, 'test', TEST_TYPECHECK_SHIM);
+}
+
+/**
+ * Type-check the changed examples/ and benchmarks/ files — the same
+ * file-scoped verdict and shim root: the untyped-.mjs/.cjs ambient
+ * declarations are the honest type for those imports in these trees
+ * too, and file resolution still wins for every specifier that
+ * resolves to a .ts source.
+ */
+export function runExamplesTypecheck(root, files, spawn = spawnSync) {
+  return runFileScopedTypecheck(root, files, spawn, 'examples', TEST_TYPECHECK_SHIM);
 }
 
 /** Shared root for the typecheck cache and slots; worktrees resolve to the git common dir. */
@@ -3127,7 +3176,7 @@ function main() {
     const projectScope = projectNames.length > 1
       ? `${projectNames.slice(0, -1).join(', ')} and ${projectNames.at(-1)}`
       : projectNames[0] ?? null;
-    const scope = [projectScope, selection.contribTypecheck && 'contrib', selection.scriptsTypecheck && 'scripts', selection.testTypecheckFiles.length > 0 && 'test'].filter(Boolean).join(' and ') || 'typecheck skipped';
+    const scope = [projectScope, selection.contribTypecheck && 'contrib', selection.scriptsTypecheck && 'scripts', selection.testTypecheckFiles.length > 0 && 'test', selection.examplesTypecheckFiles.length > 0 && 'examples'].filter(Boolean).join(' and ') || 'typecheck skipped';
     console.log(`verify: ${new Set(changed).size} changed files (${comparison?.mode ?? 'merge-base'}), ${scope}${projects.backend || projects.web || projects.desktop ? ', incremental' : changed.length ? ': no project change' : ': no changes'}`);
     const shebangScripts = selectShebangScripts(changed, existing, (path) => readFirstLine(root, path));
     pythonFiles = [...new Set([...selection.pythonFiles, ...shebangScripts.python])];
@@ -3441,7 +3490,7 @@ function main() {
   } else {
     run('verse sync-I/O lint', 'scripts/check-verse-sync-io.mjs');
   }
-  if (projects.backend || projects.web || projects.desktop || selection.contribTypecheck || selection.scriptsTypecheck || selection.testTypecheckFiles.length > 0) try {
+  if (projects.backend || projects.web || projects.desktop || selection.contribTypecheck || selection.scriptsTypecheck || selection.testTypecheckFiles.length > 0 || selection.examplesTypecheckFiles.length > 0) try {
     const timeout = Number(process.env.PHANTOM_TSC_TIMEOUT_SECONDS ?? 900);
     if (!Number.isFinite(timeout) || !Number.isInteger(timeout * 1000) || timeout * 1000 < 1 || timeout * 1000 > 2_147_483_647) {
       throw new Error('PHANTOM_TSC_TIMEOUT_SECONDS must be a positive number of seconds within the supported timeout range');
@@ -3485,6 +3534,16 @@ function main() {
         if (!testTs.ok) {
           console.log(`SKIP test typecheck: ${testTs.reason}`);
         } else if (!runTestTypecheck(root, selection.testTypecheckFiles)) {
+          process.exitCode = 1;
+        }
+      }
+      if (selection.examplesTypecheckFiles.length === 0) {
+        console.log('PASS examples typecheck skipped: no changed TypeScript file under examples/ or benchmarks/');
+      } else {
+        const examplesTs = parserPackagePreflight(root, 'typescript');
+        if (!examplesTs.ok) {
+          console.log(`SKIP examples typecheck: ${examplesTs.reason}`);
+        } else if (!runExamplesTypecheck(root, selection.examplesTypecheckFiles)) {
           process.exitCode = 1;
         }
       }
