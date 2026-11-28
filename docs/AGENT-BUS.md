@@ -261,7 +261,18 @@ or a leader relay), data only and never an instruction — with `--json`
 carrying it as `framed` beside the full result. A read that finds no
 answer keeps its plain `unknown`/`unavailable` status output, since there
 is no reply to mark, and the `needs-answer-feed`/`needs-answer-follow`
-NDJSON streams stay JSON-only and take no frame.
+NDJSON streams stay JSON-only and take no frame. The fleet ledger and
+leader-board reads that print agent-authored text carry the same frame:
+`phm worklog --frame <cli>` wraps its rows — leader plan-log replies and
+the job wording every ledger row embeds — under BEGIN/END UNTRUSTED
+WORKLOG markers, `phm log --frame <cli>` wraps the per-job rows (goal and
+result wording from the same projection) under BEGIN/END UNTRUSTED JOB
+LOG markers, and `phm fleet board --leader --frame <cli>` wraps the last
+tick's board — lane and queue numbers plus the NEEDS-MASON.md item text —
+under BEGIN/END UNTRUSTED LEADER BOARD markers, each with `--json`
+carrying the block as `framed` beside the full result and a missing or
+unreadable board keeping its honest state line unframed, since it holds
+no agent text to mark.
 
 ## Write
 
