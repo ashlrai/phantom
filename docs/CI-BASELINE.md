@@ -611,6 +611,46 @@ closure. Like the other non-test identities these groups can never
 resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
 `unknown` -- never `probable-flake`.
 
+The scheduled native broker lane gets the same treatment.
+`native-macos-broker-foundation` in `.github/workflows/ci.yml` runs only
+on the six-hourly master schedule and workflow dispatch -- never on PR
+heads -- and drives the `desktop/src-tauri` crate through `rustfmt
+--edition 2021 --check` on the crate's entry files (which follows `mod`
+declarations into every reachable module), `cargo check --lib --locked`,
+`cargo clippy --lib --locked -- -D warnings` and `cargo test --lib
+--locked`, all with `--manifest-path desktop/src-tauri/Cargo.toml`.
+Three identities cover the step outputs. rustfmt's
+`Diff in <file> at line N:` (newer builds print `Diff at <file>:<N>:`)
+and `Incorrect newline style in <file>` headers group per file under
+`<file> > (rustfmt)`; its lines are self-evidencing and need no cargo
+context. rustc diagnostics -- including clippy's, since `-D warnings`
+promotes lints to `error:` headers -- group per file under `<file> >
+(rust)` like `(typecheck)`, and `test <name> ... FAILED` lines group
+under `<file> > (rust-test) <name>` by the `panicked at
+<path>:<line>:<col>` inside that test's `---- <name> stdout|stderr ----`
+capture block; a FAILED test with no recorded panic location stays
+unparsed. Diagnostics and test verdicts require cargo execution context
+in the same log (a `##[group]Run` step echo naming cargo/rustc/rustfmt,
+cargo's progress words, `error: could not compile`, `test result:` or
+`running N tests`), so quoted rustc-shaped text in another suite's
+excerpt cannot mint a phantom group, and `warning:` diagnostics never
+count. Locations resolve package-relative (`src/…`, `build.rs` mean
+`desktop/src-tauri/…`), repo-relative, or absolute through the Actions
+checkout marker; only `.rs` files under `desktop/src-tauri/` outside
+`target/` count, so generated build-script output, registry and
+toolchain paths stay unparsed. The dependency sets are closed input
+lists: `(rustfmt)` reads the crate sources, the rustfmt config files
+rustfmt discovers walking up from each source, and the workflow (the
+edition flag and file list live there); `(rust)` and `(rust-test)` add
+the manifests and lockfile, `build.rs`, the `.cargo`/`rust-toolchain`
+files that can change flags or the compiler, and the tauri
+config/capabilities/permissions `generate_context!` resolves at compile
+time. Bundle-only inputs -- icons, plists, the linux config merge --
+never reach the lib-only steps, so they stay out.
+Like the other non-test identities these groups can never resolve
+through a vitest pass line: `shared-baseline`, `pr-caused` or `unknown`
+-- never `probable-flake`.
+
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in
 the group but contribute only one head toward that threshold. Test/import

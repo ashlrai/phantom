@@ -2148,6 +2148,192 @@ function parseCompanionSmokeFailures(log: string): Failure[] {
   return out.length === declaredFail ? out : [];
 }
 
+// The `native-macos-broker-foundation` job on the six-hourly master
+// schedule (and workflow_dispatch) runs the desktop/src-tauri crate
+// through four steps -- `rustfmt --edition 2021 --check` on the crate's
+// entry files (which follows `mod` declarations into every reachable
+// module), `cargo check --lib --locked`, `cargo clippy --lib --locked
+// -- -D warnings` and `cargo test --lib --locked -- --nocapture`. None
+// of their failure output carries a vitest, typecheck, TAP, lint or
+// report shape, so a red run used to mark masterKnown false and leave
+// every open PR unknown with no fix queued. Three identities cover the
+// step outputs:
+//
+//   - `(rustfmt)` per file: rustfmt's check mode prints
+//     `Diff in <path> at line <N>:` per file needing formatting, or
+//     `Incorrect newline style in <path>` when only line endings
+//     differ. The path is the one rustfmt was invoked with or the
+//     mod-resolved module path -- repo-relative here because the step
+//     runs from the checkout root.
+//   - `(rust)` per file: rustc diagnostics under `error[EXXXX]:` or
+//     `error:` headers with a `--> <path>:<line>:<col>` location,
+//     merged per file like `(typecheck)`. Clippy's `-D warnings` run
+//     promotes its lints to `error:` headers, so lint breaks parse the
+//     same way; plain `warning:` diagnostics never fail a step and
+//     stay unparsed. Location-less cargo errors (`could not compile`,
+//     `aborting due to previous error`, `test failed`, linker
+//     failures) carry no file and stay unparsed -- the per-file
+//     diagnostics beside them still group.
+//   - `(rust-test) <name>` per test: cargo's `test <name> ... FAILED`
+//     lines grouped by the `panicked at <path>:<line>:<col>` location
+//     inside that test's `---- <name> stdout|stderr ----` capture
+//     block. A FAILED test with no recorded panic location (process
+//     abort, did-not-panic expectation) stays unparsed rather than
+//     guessed at a file.
+//
+// Paths resolve three ways: package-relative (`src/lib.rs`, `build.rs`
+// -- cargo prints rustc locations relative to the package root even
+// though the step invokes it from the checkout root with
+// --manifest-path, so `src/…` means `desktop/src-tauri/src/…`), already
+// repo-relative (`desktop/src-tauri/…`), or absolute through the same
+// `/<work>/<repo>/<repo>/` Actions checkout marker as TAP and lint
+// headers. Only `.rs` files under `desktop/src-tauri/` outside
+// `target/` count: that is the only crate this job compiles, generated
+// build-script output has no PR owner, and registry/toolchain paths
+// (`/cargo/registry/…`, `/rustc/…`) never resolve to repo files.
+//
+// rustc and test evidence additionally requires cargo execution
+// context in the same log -- a `##[group]Run` step echo naming
+// cargo/rustc/rustfmt, cargo's own progress words (Compiling,
+// Checking, Fresh-free Downloading/Downloaded/Updating/Adding/
+// Locking/Blocking), `error: could not compile`, `test result:` or
+// `running N tests` -- so a vitest excerpt or fixture quoting
+// rustc-shaped text cannot mint a phantom group. rustfmt's own lines
+// are self-evidencing and need no extra gate.
+//
+// Like the other parenthesized gate identities these can never resolve
+// through a vitest pass line: shared-baseline, pr-caused or unknown --
+// never probable-flake.
+const RUST_MAX = 64;
+const RUST_ERROR_HEADER = /^error(?:\[[A-Z0-9]+\])?:\s+\S/;
+const RUST_LOCATION = /^-->\s*([^\s:]+):(\d+):(\d+)/;
+const RUSTFMT_DIFF = /^Diff in (\S+) at line \d+:$/;
+const RUSTFMT_DIFF_AT = /^Diff at (\S+):\d+:$/;
+const RUSTFMT_NEWLINE = /^Incorrect newline style in (\S+)$/;
+const RUST_TEST_FAILED = /^test\s+(\S+)\s+\.\.\.\s+FAILED\s*$/;
+const RUST_TEST_BLOCK = /^----\s+(\S+)\s+(?:stdout|stderr)\s+----\s*$/;
+const RUST_TEST_BLOCK_END = /^(?:failures:|test result:|----\s|##\[)/;
+const RUST_TEST_PANIC = /panicked at\s+([^\s:]+):(\d+):(\d+)/;
+const CARGO_CONTEXT = /^(?:##\[group\]Run\b.*\b(?:cargo|rustc|rustfmt)\b|(?:Compiling|Checking|Downloading|Downloaded|Updating|Adding|Locking|Blocking)\s+\S|error: could not compile |test result: |running \d+ tests?$|Doc-tests )/;
+
+// Resolve one rustc/rustfmt path to a repo-relative .rs file, or null.
+// Package-relative spellings (`src/…`, `build.rs`) gain the
+// desktop/src-tauri prefix cargo compiles from; absolute runner paths
+// resolve through the doubled repo-name checkout marker; anything else
+// -- escapes, non-.rs files, paths outside the crate, and generated
+// code under target/ (build-script output no PR file can own) -- stays
+// unparsed.
+function rustRepoFile(raw: string, repo: string | undefined): string | null {
+  let path = raw.trim().replace(/\\/g, '/');
+  if (path.startsWith('file://')) path = path.slice('file://'.length);
+  if (path.startsWith('/')) {
+    const repoName = repo?.split('/')[1];
+    if (repoName === undefined) return null;
+    const marker = `/${repoName}/${repoName}/`;
+    const at = path.indexOf(marker);
+    if (at < 0) return null;
+    path = path.slice(at + marker.length);
+  } else if (!path.startsWith('desktop/src-tauri/')) {
+    path = `desktop/src-tauri/${path}`;
+  }
+  if (!path.startsWith('desktop/src-tauri/') || path.startsWith('desktop/src-tauri/target/') || !path.endsWith('.rs')) return null;
+  if (posix.normalize(path) !== path || path.includes('..') || posix.isAbsolute(path)) return null;
+  return path;
+}
+
+function parseRustFailures(log: string, repo?: string): Failure[] {
+  const output = lines(log);
+  const cargoContext = output.some(line => CARGO_CONTEXT.test(line));
+  const out: Failure[] = [];
+
+  // rustfmt --check: one `Diff in <file> at line N:` (newer builds
+  // print `Diff at <file>:<N>:`) or `Incorrect newline style in <file>`
+  // header per file needing formatting; merge repeats per file like
+  // the typecheck map.
+  const rustfmt = new Map<string, string[]>();
+  for (const line of output) {
+    const diff = RUSTFMT_DIFF.exec(line) ?? RUSTFMT_DIFF_AT.exec(line);
+    const newline = diff === null ? RUSTFMT_NEWLINE.exec(line) : null;
+    const raw = diff?.[1] ?? newline?.[1];
+    if (raw === undefined) continue;
+    const file = rustRepoFile(raw, repo);
+    if (file === null) continue;
+    let parts = rustfmt.get(file);
+    if (parts === undefined) {
+      if (rustfmt.size >= RUST_MAX) continue;
+      parts = [];
+      rustfmt.set(file, parts);
+    }
+    if (parts.length < 8) parts.push(line);
+  }
+  for (const [file, parts] of rustfmt) {
+    out.push({ file, names: '(rustfmt)', testId: `${file} > (rustfmt)`, excerpt: clean(parts.join('\n')) });
+  }
+
+  if (!cargoContext) return out;
+
+  // rustc/clippy diagnostics: `error[EXXXX]:`/`error:` headers own the
+  // following `--> path:line:col` location (within a few lines, before
+  // the next error header). All diagnostics for one file merge into a
+  // single `(rust)` failure, the `(typecheck)` convention.
+  const rustc = new Map<string, string[]>();
+  for (let i = 0; i < output.length; i++) {
+    const line = output[i]!;
+    if (!RUST_ERROR_HEADER.test(line)) continue;
+    let located: { file: string; header: string; location: string } | null = null;
+    for (let j = i + 1; j < output.length && j <= i + 6; j++) {
+      const next = output[j]!;
+      if (RUST_ERROR_HEADER.test(next) || next.startsWith('##[')) break;
+      const loc = RUST_LOCATION.exec(next);
+      if (loc === null) continue;
+      const file = rustRepoFile(loc[1]!, repo);
+      if (file !== null) located = { file, header: line, location: next };
+      break;
+    }
+    if (located === null) continue;
+    let parts = rustc.get(located.file);
+    if (parts === undefined) {
+      if (rustc.size >= RUST_MAX) continue;
+      parts = [];
+      rustc.set(located.file, parts);
+    }
+    if (parts.length < 16) parts.push(located.header, located.location);
+  }
+  for (const [file, parts] of rustc) {
+    out.push({ file, names: '(rust)', testId: `${file} > (rust)`, excerpt: clean(parts.join('\n')) });
+  }
+
+  // cargo test: `test <name> ... FAILED` lines pair with the
+  // `panicked at <path>:line:col` inside that test's capture block.
+  const failed = new Map<string, { line: string; panic: string | null; file: string | null }>();
+  let block: string | null = null;
+  for (const line of output) {
+    const mark = RUST_TEST_FAILED.exec(line);
+    if (mark !== null) {
+      if (failed.size < RUST_MAX && !failed.has(mark[1]!)) failed.set(mark[1]!, { line, panic: null, file: null });
+      continue;
+    }
+    const head = RUST_TEST_BLOCK.exec(line);
+    if (head !== null) { block = head[1]!; continue; }
+    if (RUST_TEST_BLOCK_END.test(line)) { block = null; continue; }
+    if (block === null || !failed.has(block)) continue;
+    const panic = RUST_TEST_PANIC.exec(line);
+    if (panic === null) continue;
+    const entry = failed.get(block)!;
+    if (entry.file === null) {
+      entry.file = rustRepoFile(panic[1]!, repo);
+      entry.panic = line;
+    }
+  }
+  for (const [name, entry] of failed) {
+    if (entry.file === null) continue;
+    const names = `(rust-test) ${name}`;
+    const excerpt = entry.panic === null ? entry.line : `${entry.line}\n${entry.panic}`;
+    out.push({ file: entry.file, names, testId: `${entry.file} > ${names}`, excerpt: clean(excerpt) });
+  }
+  return out;
+}
+
 // The spawned Vitest run's direct repo inputs, shared by both runner
 // identities: the config that collects and times the suites, the
 // mock-compat config and setup files it loads, the lane-membership and
@@ -2179,6 +2365,126 @@ const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
 const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
 };
+
+// The native broker crate's tracked source set -- every .rs file under
+// desktop/src-tauri/src/ (the four rustfmt entry points plus every
+// module they reach, including voice/). rustc compiles the crate as one
+// unit, so a sibling module's API change can break any file's
+// diagnostics; rustfmt follows the same mod graph from its entry
+// files. Files added later stay unattributed until this list is
+// refreshed, the same convention the other closed input lists use.
+const RUST_CRATE_SOURCES = [
+  'desktop/src-tauri/src/activity_watch.rs',
+  'desktop/src-tauri/src/app_menu.rs',
+  'desktop/src-tauri/src/browser_input.rs',
+  'desktop/src-tauri/src/browser_pane.rs',
+  'desktop/src-tauri/src/child_reaper.rs',
+  'desktop/src-tauri/src/computer.rs',
+  'desktop/src-tauri/src/desktop_prefs.rs',
+  'desktop/src-tauri/src/devin_reader.rs',
+  'desktop/src-tauri/src/fleet_ops.rs',
+  'desktop/src-tauri/src/health_watch.rs',
+  'desktop/src-tauri/src/hotkey.rs',
+  'desktop/src-tauri/src/launch_state.rs',
+  'desktop/src-tauri/src/lib.rs',
+  'desktop/src-tauri/src/main.rs',
+  'desktop/src-tauri/src/media_guard.rs',
+  'desktop/src-tauri/src/native_launchd_broker.rs',
+  'desktop/src-tauri/src/native_metadata_launch.rs',
+  'desktop/src-tauri/src/native_update_client.rs',
+  'desktop/src-tauri/src/native_update_runtime.rs',
+  'desktop/src-tauri/src/native_updates.rs',
+  'desktop/src-tauri/src/notify.rs',
+  'desktop/src-tauri/src/owner_assist.rs',
+  'desktop/src-tauri/src/power.rs',
+  'desktop/src-tauri/src/power_activity.rs',
+  'desktop/src-tauri/src/release_smoke.rs',
+  'desktop/src-tauri/src/shell_contract.rs',
+  'desktop/src-tauri/src/sidecar_guard.rs',
+  'desktop/src-tauri/src/sidecar_supervisor.rs',
+  'desktop/src-tauri/src/tray.rs',
+  'desktop/src-tauri/src/voice/capture.rs',
+  'desktop/src-tauri/src/voice/e2e.rs',
+  'desktop/src-tauri/src/voice/engine.rs',
+  'desktop/src-tauri/src/voice/lexicon.rs',
+  'desktop/src-tauri/src/voice/mod.rs',
+  'desktop/src-tauri/src/voice/model.rs',
+  'desktop/src-tauri/src/voice/omlx.rs',
+  'desktop/src-tauri/src/voice/parakeet.rs',
+  'desktop/src-tauri/src/voice/permission.rs',
+  'desktop/src-tauri/src/voice/protocol.rs',
+  'desktop/src-tauri/src/voice/stream.rs',
+  'desktop/src-tauri/src/voice/whisper.rs',
+  'desktop/src-tauri/src/voice_hotkey.rs',
+  'desktop/src-tauri/src/window_state.rs',
+] as const;
+
+// Toolchain and manifest inputs mirroring the job's own native-input
+// fingerprint (.github/workflows/ci.yml's cargo-inputs step): the
+// workflow pins the Rust toolchain and the rustfmt file list, the
+// manifests and lockfile shape dependency resolution, and
+// .cargo/rust-toolchain files can change flags or the compiler. Absent
+// today, they still count if a PR adds them.
+const RUST_TOOLCHAIN_INPUTS = [
+  '.github/workflows/ci.yml',
+  'Cargo.toml',
+  'Cargo.lock',
+  '.cargo/config',
+  '.cargo/config.toml',
+  'rust-toolchain',
+  'rust-toolchain.toml',
+  'desktop/src-tauri/Cargo.toml',
+  'desktop/src-tauri/Cargo.lock',
+  'desktop/src-tauri/.cargo/config',
+  'desktop/src-tauri/.cargo/config.toml',
+  'desktop/src-tauri/rust-toolchain',
+  'desktop/src-tauri/rust-toolchain.toml',
+] as const;
+
+// rustfmt reads only source text plus its own config files (discovered
+// by walking up from each source file) and the edition flag the
+// workflow passes -- manifests and tauri inputs cannot change a format
+// diff, so `(rustfmt)` gets the narrower set.
+const RUSTFMT_INPUTS: readonly string[] = [
+  ...RUST_CRATE_SOURCES,
+  '.github/workflows/ci.yml',
+  'rustfmt.toml',
+  '.rustfmt.toml',
+  'desktop/rustfmt.toml',
+  'desktop/.rustfmt.toml',
+  'desktop/src-tauri/rustfmt.toml',
+  'desktop/src-tauri/.rustfmt.toml',
+];
+
+// `(rust)` compile diagnostics and `(rust-test) <name>` failures share
+// the inputs the lib-only steps can observe as file-located evidence:
+// the crate sources and build.rs, the manifests and lockfile (dependency
+// and feature changes surface as rustc errors in src files), the
+// .cargo/rust-toolchain files (flags and compiler), the workflow (the
+// toolchain pin, rustfmt file list and step commands), and the tauri
+// config/capabilities/permissions that generate_context! and
+// tauri-build resolve at compile time. Bundle-only inputs -- icons,
+// Info.plist, Entitlements.plist, the linux config merge -- never reach
+// `cargo check --lib`/`clippy`/`test --lib`, and their failures print
+// build-script errors with no file location, so they stay out.
+const RUST_INPUTS: readonly string[] = [
+  ...RUST_CRATE_SOURCES,
+  ...RUST_TOOLCHAIN_INPUTS,
+  'desktop/src-tauri/build.rs',
+  'desktop/src-tauri/tauri.conf.json',
+  'desktop/src-tauri/capabilities/launch.json',
+  'desktop/src-tauri/capabilities/main.json',
+  'desktop/src-tauri/capabilities/verse-remote.json',
+  'desktop/src-tauri/permissions/desktop-session.toml',
+];
+
+// `(rust-test)` names carry the test path after the identity, so the
+// closed input lists resolve by prefix like the dependency-audit names.
+function rustFailureInputs(names: string): readonly string[] | undefined {
+  if (names === '(rustfmt)') return RUSTFMT_INPUTS;
+  if (names === '(rust)' || names.startsWith('(rust-test) ')) return RUST_INPUTS;
+  return undefined;
+}
 
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
@@ -2298,6 +2604,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseCompanionSmokeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseRustFailures(log, repo)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -2742,13 +3052,14 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     freshness.push({ pr: pr.number, head: pr.headRefOid, state: known ? 'fresh' : 'unknown', ...(!known ? { reason: incomplete ? 'incomplete-check' : 'unreadable-log-or-unverified-checkout' } : {}) });
     if (!known) continue;
     for (const failure of found) {
-      // Lint-guard, first-paint, test-runner and install-step failures are
-      // per-file/per-arm/per-runner/per-manifest like eslint: the checkers
-      // grep source text, measure bundle bytes, wrap the suite run or read
-      // the dependency manifests, and never read a file's imports, so the
-      // dependency set is each gate's closed input list rather than the
-      // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      // Lint-guard, first-paint, test-runner, install-step and Rust
+      // failures are per-file/per-arm/per-runner/per-manifest like
+      // eslint: the checkers grep source text, measure bundle bytes,
+      // wrap the suite run, read the dependency manifests or compile
+      // one crate, and never read a file's imports, so the dependency
+      // set is each gate's closed input list rather than the import
+      // closure walk.
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? rustFailureInputs(failure.names);
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
