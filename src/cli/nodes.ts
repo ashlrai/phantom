@@ -85,6 +85,9 @@ async function cmdNodesDoctor(args: string[], deps: NodesViewDeps, probe: NodePr
     if (arg === '--help' || arg === '-h') { console.log(USAGE); return 0; }
     if (arg === '--json' && !json) json = true;
     else if (arg === '--node' && node === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) node = args[++i]!;
+    // --node=<name> spells the same flag as --node <name> — the form the node,
+    // org and pool parsers already take — so a scripted doctor read accepts it.
+    else if (arg.startsWith('--node=') && node === undefined && arg.length > '--node='.length) node = arg.slice('--node='.length);
     else { console.error(USAGE); return 2; }
   }
   const report = await readNodesDoctor({ view: deps, probe }, node);
@@ -141,6 +144,9 @@ export async function cmdNodes(args: string[], deps: NodesViewDeps = defaultNode
     if (arg === '--json' && !json) json = true;
     else if (arg === '--discover' && !discover) discover = true;
     else if (arg === '--can-take' && lane === null && validCap(args[i + 1])) lane = args[++i]!;
+    // --can-take=<lane> spells the same flag as --can-take <lane>, matching the
+    // --flag=value form the node, org and pool parsers already take.
+    else if (arg.startsWith('--can-take=') && lane === null && validCap(arg.slice('--can-take='.length))) lane = arg.slice('--can-take='.length);
     else { console.error(USAGE); return 2; }
   }
   const view = readNodesView(deps);

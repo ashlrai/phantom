@@ -316,6 +316,18 @@ describe('phm nodes doctor', () => {
     expect(await cmdNodes(['doctor', '--bogus'], deps([]), undefined, fake({}))).toBe(2);
   });
 
+  it('--node=<name> spells the same flag as --node <name>', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdNodes(['doctor', '--node=studio-mac', '--json'], deps([['studio-mac', true]]), undefined,
+      fake({ 'home-mac': healthy(), 'studio-mac': healthy() }));
+    expect(code).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0]));
+    expect(report.nodes.map((n: { name: string }) => n.name)).toEqual(['studio-mac']);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdNodes(['doctor', '--node='], deps([['studio-mac', true]]), undefined, fake({}))).toBe(2);
+    expect(await cmdNodes(['doctor', '--node=studio-mac', '--node', 'home-mac'], deps([['studio-mac', true]]), undefined, fake({}))).toBe(2);
+  });
+
   it('human output prints a fix line', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     await cmdNodes(['doctor'], deps([['studio-mac', true]]), undefined,

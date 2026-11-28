@@ -434,6 +434,15 @@ describe('phm nodes', () => {
     expect((await run(['--can-take', 'codex-personal'])).out).toContain('Suggested computer: node-b.');
   });
 
+  it('--can-take=<lane> spells the same flag as --can-take <lane>', async () => {
+    const json = JSON.parse((await run(['--can-take=codex', '--json'])).out);
+    expect(json.canTake).toBe('codex');
+    expect(json.nodes.map((row: { name: string }) => row.name)).toEqual(['node-a', 'node-b']);
+    expect(json.placement).toMatchObject({ lane: 'codex', node: 'node-b', target: 'remote' });
+    vi.restoreAllMocks();
+    expect((await run(['--can-take=gemini'])).out).toBe('No computer can take a gemini job now. Run `phm nodes` to see why.');
+  });
+
   it('says "Only this Mac." when no other computer is known', async () => {
     const solo = await run([], deps(tailnet([]), NO_POOL));
     expect(solo.out.split('\n')).toContain('Only this Mac.');
@@ -447,7 +456,8 @@ describe('phm nodes', () => {
       'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | jobs 0',
     ].join('\n'));
     vi.restoreAllMocks();
-    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--json', '--json']]) {
+    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
+      ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
       expect(await run(bad)).toMatchObject({ code: 2, err: 1 });
       vi.restoreAllMocks();
     }
