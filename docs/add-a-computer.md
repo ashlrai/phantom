@@ -181,6 +181,17 @@ Job ids are single-use: a repeat `enqueue` under an existing id changes
 nothing, and its `--json` reply names the stored job's state and which spec
 fields differ — pick a new id for different work.
 
+`--requires` narrows which nodes may take the job: a comma-separated list of
+capabilities the claiming node must advertise, so a job that needs `codex`
+never lands on a node that only runs `aider`. An unmatched requirement is
+reported, not hidden — `plan` (and the enqueue reply) prints `nobody` with the
+missing caps and the rejoin that advertises them:
+
+```sh
+phm node enqueue --job codex-only-1 --owner acme --requires codex --json
+phm node plan --owner acme
+```
+
 A bare `enqueue` is a connectivity ping: the job carries no instructions.
 To hand the node real work, embed the task text — the prompt `pull` prints
 under `Task:` for the operator (or their agent) to run. `--task-part` carries
