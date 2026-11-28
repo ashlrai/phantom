@@ -17,11 +17,18 @@ export async function cmdFleetUnfed(args: string[]): Promise<number> {
   let json = false;
   let windowHours: number | undefined;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--window' && windowHours === undefined && /^\d+(\.\d+)?$/.test(args[i + 1] ?? '')) {
-      windowHours = Number(args[++i]);
-      if (windowHours <= 0 || windowHours > UNFED_MAX_WINDOW_HOURS) { console.error(USAGE); return 2; }
-    } else { console.error(USAGE); return 2; }
+    const arg = args[i]!;
+    if (arg === '--json' && !json) { json = true; continue; }
+    // --window=<hours> spells the same flag as --window <hours> — the form the
+    // node, org, nodes and pool parsers already take.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== '--window' || windowHours !== undefined) { console.error(USAGE); return 2; }
+    const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
+    if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw)) { console.error(USAGE); return 2; }
+    if (eq === -1) i++;
+    windowHours = Number(raw);
+    if (windowHours <= 0 || windowHours > UNFED_MAX_WINDOW_HOURS) { console.error(USAGE); return 2; }
   }
   let report: UnfedReport;
   try {

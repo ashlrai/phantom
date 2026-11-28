@@ -1035,7 +1035,8 @@ describe('phm fleet unfed', () => {
     const help = await run(['--help']);
     expect(help.code).toBe(0);
     expect(help.lines[0]).toContain('Usage: phm fleet unfed');
-    for (const args of [['--nope'], ['--window'], ['--window', '0'], ['--window', '169'], ['--window', 'abc'], ['--json', '--json']]) {
+    for (const args of [['--nope'], ['--window'], ['--window', '0'], ['--window', '169'], ['--window', 'abc'],
+      ['--window='], ['--window=0'], ['--window=169'], ['--window=abc'], ['--window=1', '--window=2'], ['--json=x'], ['--json', '--json']]) {
       const bad = await run(args);
       expect(bad.code).toBe(2);
       expect(bad.errors).toBe(1);
@@ -1178,6 +1179,12 @@ describe('phm fleet unfed', () => {
     const json = await run(['--json', '--window', '1']);
     expect(json.code).toBe(1);
     const report = JSON.parse(json.lines[0]!);
+    // --window=<hours> is the inline spelling of the same flag; it reports the
+    // identical window the separate form does.
+    vi.restoreAllMocks();
+    const eqJson = await run(['--json', '--window=1']);
+    expect(eqJson.code).toBe(json.code);
+    expect(JSON.parse(eqJson.lines[0]!).history.windowHours).toBe(1);
     expect(report).toMatchObject({
       schema: 'fleet.unfed.v1', readOnly: true, source: 'derived',
       unfedLanes: ['codex-cmp'], unfedSlots: 3,
