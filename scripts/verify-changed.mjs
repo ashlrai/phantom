@@ -100,8 +100,9 @@ const DETACHED_SCRIPT_FILE = /\.(?:[cm]?[jt]sx?)$/;
  * it through the shared manifests, so the trigger names those inputs; a
  * new cross-boundary import must extend it. examples/ and the root
  * configs stay outside every project on their own boundaries — each
- * needs its own verified program before a check can claim it. test/ is
- * covered per changed file by runTestTypecheck below, not as a program.
+ * needs its own verified program before a check can claim it; test/
+ * and the repository-root files get the file-scoped check below
+ * instead, not a program.
  */
 const CONTRIB_DIR = 'contrib';
 const CONTRIB_ROUTER_DIR = 'contrib/router';
@@ -134,8 +135,9 @@ const SHARED_MANIFEST_FILE = /^package(?:-lock)?\.json$/;
  * join the trigger. docs/, examples/ and the root configs stay outside:
  * scripts import no test/ module (the shipped fixture bundle rejects
  * test/ inputs outright), and each remaining tree needs its own verified
- * program before a check can claim it. test/ gets a file-scoped check
- * instead — see testTypecheckFiles below.
+ * program before a check can claim it. test/ and the repository-root
+ * files get a file-scoped check instead — see testTypecheckFiles and
+ * rootTypecheckFiles below.
  */
 const SCRIPTS_DIR = 'scripts';
 const BACKEND_SRC_FILE = /^src\/(?!web-ui\/|raycast\/)/;
@@ -371,6 +373,20 @@ export function selectChangedFiles(changedPaths, existingPaths) {
       existing.has(path) && TS_FAMILY_FILE.test(path) &&
       ((path.startsWith(`${EXAMPLES_DIR}/`) && !path.startsWith(EXAMPLES_OWNED_SUBTREE)) ||
        path.startsWith(`${BENCHMARKS_DIR}/`))),
+    // The .ts-family files at the repository root — the vitest and
+    // vite configs that drive every lane — are the last authored
+    // TypeScript no check type-checked: every tsconfig project is
+    // rooted at a subdirectory (src/, src/web-ui/, desktop/), the
+    // tree-scoped selections above all require a directory prefix,
+    // ESLint lints changed files but cannot type-check, and vitest
+    // transpiles its configs without checking — so a type error in a
+    // lane's own config ships silently until the lane runs. The set
+    // is tiny but its members import the test/ helpers and package
+    // types, so the check is file-scoped like test/'s: the changed
+    // files are the tsc roots and only diagnostics located in them
+    // fail the run. Deletions carry no file to check and stay out.
+    rootTypecheckFiles: changed.filter((path) =>
+      existing.has(path) && TS_FAMILY_FILE.test(path) && !path.includes('/')),
     realioLaneCheck: changed.some((path) => REALIO_LANE_TEST_FILE.test(path) || REALIO_LANE_INPUTS.has(path)),
     verseSyncIoCheck: changed.some((path) => VERSE_ROUTE_FILE.test(path) || path === VERSE_SYNC_IO_CHECKER),
     llmsIndexCheck: changed.some((path) =>
@@ -2663,7 +2679,8 @@ function normalizeTscPath(path) {
 
 /**
  * Type-check changed TypeScript files outside every tsconfig project —
- * backend test files, examples and benchmarks — in one file-scoped tsc
+ * backend test files, examples and benchmarks, and the repository-root
+ * configs — in one file-scoped tsc
  * run: the same file-list invocation the contrib and scripts checks
  * share, plus --esModuleInterop (the backend tsconfig sets it and the
  * suites and examples rely on default-import interop), --jsx react-jsx
@@ -2751,6 +2768,16 @@ export function runTestTypecheck(root, files, spawn = spawnSync) {
  */
 export function runExamplesTypecheck(root, files, spawn = spawnSync) {
   return runFileScopedTypecheck(root, files, spawn, 'examples', TEST_TYPECHECK_SHIM);
+}
+
+/**
+ * Type-check the changed .ts-family files at the repository root — the
+ * vitest/vite configs every lane loads — with the same file-scoped
+ * verdict and shim root: their test/config/*.mjs imports are the same
+ * untyped modules the shim declares for the other trees.
+ */
+export function runRootTypecheck(root, files, spawn = spawnSync) {
+  return runFileScopedTypecheck(root, files, spawn, 'root', TEST_TYPECHECK_SHIM);
 }
 
 /** Shared root for the typecheck cache and slots; worktrees resolve to the git common dir. */
@@ -3176,7 +3203,7 @@ function main() {
     const projectScope = projectNames.length > 1
       ? `${projectNames.slice(0, -1).join(', ')} and ${projectNames.at(-1)}`
       : projectNames[0] ?? null;
-    const scope = [projectScope, selection.contribTypecheck && 'contrib', selection.scriptsTypecheck && 'scripts', selection.testTypecheckFiles.length > 0 && 'test', selection.examplesTypecheckFiles.length > 0 && 'examples'].filter(Boolean).join(' and ') || 'typecheck skipped';
+    const scope = [projectScope, selection.contribTypecheck && 'contrib', selection.scriptsTypecheck && 'scripts', selection.testTypecheckFiles.length > 0 && 'test', selection.examplesTypecheckFiles.length > 0 && 'examples', selection.rootTypecheckFiles.length > 0 && 'root'].filter(Boolean).join(' and ') || 'typecheck skipped';
     console.log(`verify: ${new Set(changed).size} changed files (${comparison?.mode ?? 'merge-base'}), ${scope}${projects.backend || projects.web || projects.desktop ? ', incremental' : changed.length ? ': no project change' : ': no changes'}`);
     const shebangScripts = selectShebangScripts(changed, existing, (path) => readFirstLine(root, path));
     pythonFiles = [...new Set([...selection.pythonFiles, ...shebangScripts.python])];
@@ -3490,7 +3517,7 @@ function main() {
   } else {
     run('verse sync-I/O lint', 'scripts/check-verse-sync-io.mjs');
   }
-  if (projects.backend || projects.web || projects.desktop || selection.contribTypecheck || selection.scriptsTypecheck || selection.testTypecheckFiles.length > 0 || selection.examplesTypecheckFiles.length > 0) try {
+  if (projects.backend || projects.web || projects.desktop || selection.contribTypecheck || selection.scriptsTypecheck || selection.testTypecheckFiles.length > 0 || selection.examplesTypecheckFiles.length > 0 || selection.rootTypecheckFiles.length > 0) try {
     const timeout = Number(process.env.PHANTOM_TSC_TIMEOUT_SECONDS ?? 900);
     if (!Number.isFinite(timeout) || !Number.isInteger(timeout * 1000) || timeout * 1000 < 1 || timeout * 1000 > 2_147_483_647) {
       throw new Error('PHANTOM_TSC_TIMEOUT_SECONDS must be a positive number of seconds within the supported timeout range');
@@ -3544,6 +3571,16 @@ function main() {
         if (!examplesTs.ok) {
           console.log(`SKIP examples typecheck: ${examplesTs.reason}`);
         } else if (!runExamplesTypecheck(root, selection.examplesTypecheckFiles)) {
+          process.exitCode = 1;
+        }
+      }
+      if (selection.rootTypecheckFiles.length === 0) {
+        console.log('PASS root typecheck skipped: no changed TypeScript file at the repository root');
+      } else {
+        const rootTs = parserPackagePreflight(root, 'typescript');
+        if (!rootTs.ok) {
+          console.log(`SKIP root typecheck: ${rootTs.reason}`);
+        } else if (!runRootTypecheck(root, selection.rootTypecheckFiles)) {
           process.exitCode = 1;
         }
       }

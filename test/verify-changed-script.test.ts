@@ -27,6 +27,7 @@ describe('changed verification selection', () => {
       scriptsTypecheck: true,
       testTypecheckFiles: [],
       examplesTypecheckFiles: [],
+      rootTypecheckFiles: [],
       realioLaneCheck: false,
       verseSyncIoCheck: false,
       llmsIndexCheck: false,
@@ -38,7 +39,7 @@ describe('changed verification selection', () => {
 
   it('excludes deleted files from lint while retaining deleted web paths for typecheck', () => {
     expect(selectChangedFiles(['src/gone.ts', 'src/web-ui/old screen.tsx'], [])).toEqual({
-      lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: true, authorityDrift: true, fleetRegistry: false, docsCheck: true, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: true, testTypecheckFiles: [], examplesTypecheckFiles: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false,
+      lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: true, authorityDrift: true, fleetRegistry: false, docsCheck: true, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: true, testTypecheckFiles: [], examplesTypecheckFiles: [], rootTypecheckFiles: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false,
     });
   });
 
@@ -70,7 +71,7 @@ describe('changed verification selection', () => {
     expect(selectChangedFiles(['notes.md'], ['notes.md']).lintFiles).toEqual([]);
     const paths = ['a.js', 'b.cjs', 'c.mjs', 'd.ts', 'e.cts', 'f.mts', 'g.tsx', 'h.jsx'];
     expect(selectChangedFiles(paths, paths).lintFiles).toEqual(paths);
-    expect(selectChangedFiles([], [])).toEqual({ lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: false, authorityDrift: false, fleetRegistry: false, docsCheck: false, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: false, testTypecheckFiles: [], examplesTypecheckFiles: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false });
+    expect(selectChangedFiles([], [])).toEqual({ lintFiles: [], pythonFiles: [], shellFiles: [], perlFiles: [], powershellFiles: [], batsFiles: [], jsonFiles: [], jsonlFiles: [], encodingFiles: [], xmlFiles: [], rustFiles: [], swiftFiles: [], yamlFiles: [], tomlFiles: [], cssFiles: [], snapFiles: [], patchFiles: [], htmlFiles: [], seatbeltFiles: [], mdcFiles: [], binaryFiles: [], detachedScriptFiles: [], webTypecheck: false, authorityDrift: false, fleetRegistry: false, docsCheck: false, quarantineCheck: false, contribTypecheck: false, scriptsTypecheck: false, testTypecheckFiles: [], examplesTypecheckFiles: [], rootTypecheckFiles: [], realioLaneCheck: false, verseSyncIoCheck: false, llmsIndexCheck: false, launcherDigestCheck: false, capsGeneratedCheck: false, versionSyncCheck: false });
   });
 
   it('selects the docs check for markdown changes and deletions, not modified code', () => {
