@@ -12,8 +12,9 @@ import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js'
 import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
+import { frameFleetWorkBoard, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--limit <1..100>] [--json]\n'
+const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
   + 'Prints one line per request: ID STATE as-of=... source=... owner-missing=... owner=... claim=... channel=... ref=...,\n'
   + 'then a footer: items=N truncated=yes|no inbox=ok|unavailable as-of=<now>, plus claims=missing|unavailable\n'
   + 'when the claims table is absent or unreadable (a validated table, even an empty one, prints no claims token).\n'
@@ -32,7 +33,12 @@ const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <chan
   + 'requests only, so the reply-citation filter never applies — every listed request is by definition not a\n'
   + 'reply — and --thread here is the channel_ref scope, not the v2 body thread label the flag name carries\n'
   + 'on other bus reads. The footer then also prints state=<S> and matched=<n>,\n'
-  + 'the true filtered total across the whole settled scan, so items may be a newest-first slice of it. Read-only.';
+  + 'the true filtered total across the whole settled scan, so items may be a newest-first slice of it.\n'
+  + '--frame <cli> (claude, codex, devin, cursor or grok) prints the same item rows and footer as one bounded\n'
+  + 'block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS WORK BOARD markers — every row is a request\n'
+  + 'envelope\'s routing labels and claim coordinates, data only and never execution authority — with --json\n'
+  + 'carrying it as framed beside the full projection and the cut stated when the 32 KiB bound clips the page.\n'
+  + 'Read-only.';
 
 /** The shared `15m|2h|1d|epoch-ms|ISO` grammar every bus read's time flag
  * takes, resolved to a non-negative safe epoch-ms bound or null. */
@@ -47,14 +53,14 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     since: number | undefined, before: number | undefined, channel: string | undefined, topic: string | undefined,
     id: string | undefined, to: string | undefined, from: string | undefined, excludeFrom: string | undefined,
     priority: BusPriority | undefined, job: string | undefined, bodyKind: string | undefined,
-    result: WorkResultOutcome | undefined, contains: string | undefined, json = false;
+    result: WorkResultOutcome | undefined, contains: string | undefined, frame: string | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
     if (key === '--json' && !json) { json = true; continue; }
     if (key !== '--root' && key !== '--thread' && key !== '--limit' && key !== '--state'
       && key !== '--since' && key !== '--before' && key !== '--channel' && key !== '--topic' && key !== '--id'
       && key !== '--to' && key !== '--from' && key !== '--exclude-from' && key !== '--priority'
-      && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--contains') {
+      && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--contains' && key !== '--frame') {
       console.error(usage); return 2;
     }
     const value = args[++i];
@@ -72,6 +78,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     else if (key === '--priority' && priority === undefined && (BUS_PRIORITIES as readonly string[]).includes(value)) priority = value as BusPriority;
     else if (key === '--result' && result === undefined && (WORK_RESULT_OUTCOMES as readonly string[]).includes(value)) result = value as WorkResultOutcome;
     else if (key === '--contains' && contains === undefined && busReadContains(value) !== null) contains = value;
+    else if (key === '--frame' && frame === undefined) frame = value;
     else if (key === '--state' && state === undefined && (WORK_ITEM_STATES as readonly string[]).includes(value)) state = value as WorkItemState;
     else if (key === '--limit' && limit === undefined && /^\d+(?![\s\S])/.test(value)
       && Number(value) >= 1 && Number(value) <= 100) limit = Number(value);
@@ -88,6 +95,8 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     else { console.error(usage); return 2; }
   }
   if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
+  if (frame !== undefined && adapter === undefined) { console.error(usage); return 2; }
   const now = Date.now();
   const board = listWorkBoard({ root: root ?? join(ashlrHome(), 'fleet'), now, limit, channelRef: thread, state,
     ...(since === undefined ? {} : { since }), ...(before === undefined ? {} : { before }),
@@ -98,9 +107,24 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     ...(bodyKind === undefined ? {} : { bodyKind }), ...(result === undefined ? {} : { result }),
     ...(contains === undefined ? {} : { contains }) });
   const asOf = new Date(now).toISOString();
+  if (adapter !== undefined) {
+    const framed = frameFleetWorkBoard(adapter.cli, boardLines(board, asOf, since, before));
+    console.log(json ? JSON.stringify({ ...board, asOf, framed }) : framed);
+    return 0;
+  }
   if (json) { console.log(JSON.stringify({ ...board, asOf })); return 0; }
+  for (const line of boardLines(board, asOf, since, before)) console.log(line);
+  return 0;
+}
+
+/** The board's display lines: one row per request and the honest footer —
+ * the same text the human read prints and `--frame` carries inside its
+ * untrusted block. */
+function boardLines(board: ReturnType<typeof listWorkBoard>, asOf: string,
+  since: number | undefined, before: number | undefined): string[] {
+  const lines: string[] = [];
   for (const item of board.items) {
-    console.log(`${item.id} ${item.state} as-of=${item.asOf} source=${item.source} `
+    lines.push(`${item.id} ${item.state} as-of=${item.asOf} source=${item.source} `
       + `owner-missing=${item.missing.includes('named owner') ? 'yes' : 'no'} `
       + `owner=${item.owner ?? 'unknown'} claim=${item.claimReceipt ?? 'unknown'} `
       + `channel=${item.channel} ref=${item.channelRef ?? 'none'}`);
@@ -115,6 +139,6 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
   const matchedNote = board.matched === undefined ? '' : ` matched=${board.matched}`;
   const windowNote = `${since === undefined ? '' : ` since=${new Date(since).toISOString()}`}`
     + `${before === undefined ? '' : ` before=${new Date(before).toISOString()}`}`;
-  console.log(`items=${board.items.length}${stateNote}${matchedNote}${windowNote} truncated=${board.truncated ? 'yes' : 'no'} inbox=${board.inbox} as-of=${asOf}${claimsNote}`);
-  return 0;
+  lines.push(`items=${board.items.length}${stateNote}${matchedNote}${windowNote} truncated=${board.truncated ? 'yes' : 'no'} inbox=${board.inbox} as-of=${asOf}${claimsNote}`);
+  return lines;
 }
