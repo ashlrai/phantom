@@ -1113,7 +1113,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_claims',
-      description: 'Read-only fresh claims from the host coordination ledger, newest first (at most 50, task capped at 200 characters). Claims are advisory and grant no execution authority. Unknown means ownership is unknown, not absent. Returns no messages, proposals or lease material. Takes no arguments; no caller path, root or working directory is accepted.',
+      description: 'Read-only fresh claims from the host coordination ledger, newest first (at most 50, task capped at 200 characters). coverage.matched counts every live claim the ledger reported and coverage.omitted the truncation the cap hid — matched = claims.length + omitted on every read, with nulls while the ledger state is unknown, the same coverage contract fleet_coordination_returns reports. Claims are advisory and grant no execution authority. Unknown means ownership is unknown, not absent. Returns no messages, proposals or lease material. Takes no arguments; no caller path, root or working directory is accepted.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },
