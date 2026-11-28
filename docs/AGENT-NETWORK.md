@@ -87,6 +87,16 @@ on this computer, and changes nothing. A fact it cannot confirm (Tailscale
 missing, the node list on another computer) is `unknown` with the reason. The
 desktop Computers pane shows the same rows as cards.
 
+`phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]` hands one
+queued job to another computer. The job must be one `phm nodes plan` assigns
+to that computer; the `queue/nodes-dispatch.off` file or `ORCH_OFF` in the
+runs directory refuses first, this computer's own jobs stay with the local
+launcher, and an unreachable computer, a missing lane CLI or a signed-out
+lane never starts. No remote runner is connected yet, so a dispatch that
+passes the plan checks answers `dry-run` with the steps it would run and
+starts nothing; `--dry-run` asks for that plan even when a runner is
+connected. Exit 0 for dry-run or started, 1 for refused, 2 for bad usage.
+
 Then run one bounded worker batch:
 
 ```sh
