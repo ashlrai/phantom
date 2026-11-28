@@ -1,7 +1,8 @@
 /**
  * The shared queue/status.json read for fleet report commands
- * (fleet starved, lane-share, trim, admission --details, shed-plan — the
- * same projection `phm fleet unfed` already serves through unfed-read.ts).
+ * (fleet starved, lane-share, trim, admission --details, shed-plan,
+ * lane-starve and launchable — the same projection `phm fleet unfed`
+ * already serves through unfed-read.ts).
  *
  * Every one of those commands answers entirely from the dispatcher's status
  * document, so a read failure is the whole report — and the failure kinds

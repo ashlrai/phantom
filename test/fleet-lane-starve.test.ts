@@ -521,10 +521,44 @@ describe('cmdFleetLaneStarve', () => {
     expect(code).toBe(0);
     expect(JSON.parse(lines[0]!).lanes).toEqual([]);
   });
-  it('exits 2 when status.json is missing', async () => {
+  it('exits 2 naming the probed path and the no-fleet fix when status.json is missing', async () => {
     const { code, lines } = await run();
     expect(code).toBe(2);
-    expect(JSON.parse(lines[0]!).error).toMatch(/Cannot read/);
+    const error = JSON.parse(lines[0]!).error as string;
+    expect(error).toContain(`No dispatcher status at ${join(dir, 'queue', 'status.json')}`);
+    expect(error).toContain('phm fleet lane-starve reads the local dispatcher');
+    expect(error).toContain('set ASHLR_RUNS_DIR');
+  });
+  it('exits 2 naming the probed path when status.json cannot be read or is invalid', async () => {
+    // A directory where the file belongs reads as present-but-unreadable.
+    mkdirSync(join(dir, 'queue', 'status.json'));
+    const unreadable = await run();
+    expect(unreadable.code).toBe(2);
+    expect(JSON.parse(unreadable.lines[0]!).error).toBe(
+      `Cannot read queue status: ${join(dir, 'queue', 'status.json')} exists but cannot be read.`);
+    rmSync(join(dir, 'queue', 'status.json'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'status.json'), 'not json');
+    const invalid = await run();
+    expect(invalid.code).toBe(2);
+    expect(JSON.parse(invalid.lines[0]!).error).toBe(
+      `Cannot read queue status: ${join(dir, 'queue', 'status.json')} is not a valid dispatchd status document.`);
+  });
+  it('degrades an unreadable ready.tsv to unknown instead of failing or blaming status.json', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), STATUS);
+    mkdirSync(join(dir, 'queue', 'ready.tsv'));
+    const { code, lines } = await run();
+    expect(code).toBe(1);
+    const report = JSON.parse(lines[0]!);
+    expect(report.lanes[0]).toMatchObject({ lane: 'claude-api', ready: null, filler: null, real: null });
+    expect(report.open_rows).toBeNull();
+  });
+  it('exits 2 naming FILLER_HOLD when the hold file cannot be read', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), STATUS);
+    mkdirSync(join(dir, 'queue', 'FILLER_HOLD'));
+    const { code, lines } = await run();
+    expect(code).toBe(2);
+    expect(JSON.parse(lines[0]!).error).toContain(join(dir, 'queue', 'FILLER_HOLD'));
+    expect(JSON.parse(lines[0]!).error).toContain('cannot be read');
   });
   it.each([
     { paused: true },
@@ -559,9 +593,9 @@ describe('cmdFleetLaneStarve', () => {
     writeFileSync(join(dir, 'queue', 'ready.tsv'), READY);
     const { code, lines } = await run();
     expect(code).toBe(2);
-    expect(JSON.parse(lines[0]!)).toEqual({
-      schema: 'fleet.lane-starve.v1', readOnly: true, error: expect.stringContaining('last_tick'),
-    });
+    const error = JSON.parse(lines[0]!).error as string;
+    expect(error).toContain('last_tick');
+    expect(error).toContain(join(dir, 'queue', 'status.json'));
   });
   it('still reports starvation at the inclusive freshness boundary', async () => {
     vi.mocked(Date.now).mockReturnValue(NOW + 60_000);
