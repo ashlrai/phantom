@@ -2187,6 +2187,25 @@
  *     stays in-flight context, never failure, truncated tails are
  *     stated as lower bounds, and items emit only for the fleet's own
  *     repository since the loop is this install's machinery;
+ *   - the ideation tick's run journal: the daily `phm fleet ideation
+ *     tick --config <path> --apply --json` unit appends one
+ *     single-line result document per completed run — or the one
+ *     contract error line per run that died before its verdict — to
+ *     ~/.ashlr/logs/ideation.jsonl, whose only other surfaces were
+ *     the log file itself, `phm fleet ideation-status` and the
+ *     sibling outcome fold of the RQ-IDEA proposals a queued session
+ *     later produces, so a tick that kept failing before it could
+ *     queue — or kept completing without applying — minted nothing
+ *     and never became work (ideationTickBacklogItems below).
+ *     Documents carry no timestamp, so recurrence is measured in
+ *     recorded runs — each axis emits only while its adverse verdict
+ *     holds on the newest IDEATION_TICK_MIN_RUNS consecutive runs; a
+ *     failure run is unmeasured for the planned axis and breaks it.
+ *     Lines count only under the writer's contract, stderr noise and
+ *     torn document fragments are coverage never guesses, truncated
+ *     tails are stated as lower bounds, and items emit only for the
+ *     fleet's own repository since the journal describes this
+ *     install's ideation loop;
  *   - the agent bus's transport dead-letter sink: the `status`
  *     envelopes the file-bus router files under the reserved
  *     `bus.dead-letter` address when a message's bounded retry budget
@@ -2610,6 +2629,7 @@ import { crossReviewBacklogItems } from './xreview-backlog.js';
 import { emptyTagBacklogItems } from './empty-tag-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
+import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
 import { claudeRecoveryBacklogItems } from './claude-recovery-backlog.js';
@@ -5425,6 +5445,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the item since the loop is this
   // install's machinery.
   await feed('ideationOutcomeBacklogItems', () => ideationOutcomeBacklogItems({ repo }));
+
+  // Ideation-tick run journal (~/.ashlr/logs/ideation.jsonl under the
+  // user's home — the stdout+stderr sink ideationSchedule gives the
+  // daily `phm fleet ideation tick --config <path> --apply --json`
+  // unit): one single-line JSON result document per completed run —
+  // session id, status, the ideationQuality fold, applied — or the
+  // one contract error line per run that died before its verdict.
+  // Until now the journal had no reader at all: ideation-status is a
+  // point-in-time report and ideationOutcomeBacklogItems folds the
+  // RQ-IDEA proposal outcomes a queued session later produces, so a
+  // tick that kept failing before it could queue — or kept
+  // completing without --apply — minted nothing and left no folded
+  // evidence anywhere (ideationTickBacklogItems below). Documents
+  // carry no timestamp, so recurrence is honest run-counting: each
+  // axis emits only while its adverse verdict holds on the newest
+  // IDEATION_TICK_MIN_RUNS consecutive recorded runs — a failure run
+  // is unmeasured for the planned axis and breaks it. Lines count
+  // only under the writer's contract; stderr noise, usage errors and
+  // torn document fragments are coverage, never guessed; truncated
+  // tails are stated as lower bounds; and only the fleet's own
+  // repository inherits the items since the journal describes this
+  // install's ideation loop.
+  await feed('ideationTickBacklogItems', () => ideationTickBacklogItems({ repo }));
 
   // Agent-bus dead-letter sink: the `status` envelopes the file-bus
   // router files under the reserved `bus.dead-letter` address when a
