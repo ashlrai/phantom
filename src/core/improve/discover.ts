@@ -1103,6 +1103,27 @@
  *     days inside the 7-day window, actor values are counted never
  *     emitted, reason text is never folded, and items emit only for
  *     the fleet's own repository since the rows carry no repo column;
+ *   - the harness state file's non-terminal starvation cells: the same
+ *     ~/.ashlr/learn/harness/state.json the learning API reads for
+ *     current status, folded for what the authority ledger never sees —
+ *     experiments still 'queued' past two drain cycles, 'running'
+ *     experiments whose recorded heartbeat is a day stale (the lazy
+ *     sweep inside runNextExperiment, gated on idle/overnight windows,
+ *     is the only code that fails a dead runner), open hypotheses
+ *     aging past a week without an experiment.start, and the store
+ *     itself when it exists but cannot be read as a v1 state (the
+ *     registry then silently falls back to the empty baseline and
+ *     every mutation fails closed) — until now a point-in-time view
+ *     was the only reader, so a starving experiment track never
+ *     became work (harnessQueueBacklogItems below). The file is read
+ *     once through readPrivateFileCapped at the registry's own 2 MiB
+ *     cap; an absent file is a clean registry and yields nothing, a
+ *     degraded store yields one item, rows that cannot be validated
+ *     are skipped, staleness is measured against the system's own
+ *     bounds (RUNNER_STALE_MS's day-sized backlog bar, the 48 h queued
+ *     bar, the 7 d/21 d hypothesis bars), and items emit only for the
+ *     fleet's own repository since the file describes this install's
+ *     harness, never another target's;
  *   - the spawn-proposal journal's recurring all-duplicate cells: the
  *     {v, at, parent, owner, proposed, applied, duplicates} rows
  *     QueueStore.propose (src/core/queue/store.ts) appends to
@@ -2543,6 +2564,7 @@ import { postrunBacklogItems } from './postrun-backlog.js';
 import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
+import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
 import { betAuditBacklogItems } from './bet-audit-backlog.js';
 import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
@@ -4175,6 +4197,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emitted, reason text is never folded, and only the fleet's own
   // repository inherits the items since the rows carry no repo column.
   await feed('harnessBacklogItems', () => harnessBacklogItems({ repo }));
+
+  // Harness experiment queue: the same state file's NON-terminal cells —
+  // experiments still 'queued' or 'running' past their staleness bounds and
+  // open hypotheses aging without an experiment.start, plus the store
+  // itself when it exists but cannot be read as a v1 state. The ledger
+  // feed above sees only terminal verdicts; the queue's starvation paths
+  // (executor preflight refusing silently, no idle/overnight window
+  // reaching runNextExperiment, its lazy stale-lease sweep never firing,
+  // hypotheses outpacing experiment.start) write no rows anywhere, so a
+  // stalled self-improvement track was invisible to the backlog. The file
+  // is read once through readPrivateFileCapped at the registry's own cap;
+  // an absent file is a clean registry, a degraded store yields one item,
+  // unvalidatable rows are skipped, and items emit only for the fleet's
+  // own repository.
+  await feed('harnessQueueBacklogItems', () => harnessQueueBacklogItems({ repo }));
 
   // Spawn-proposal journal: the {v, at, parent, owner, proposed,
   // applied, duplicates} rows QueueStore.propose appends to
