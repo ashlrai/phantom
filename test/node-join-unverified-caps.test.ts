@@ -71,6 +71,19 @@ describe('unverifiedCliCaps', () => {
     })).toEqual([]);
   });
 
+  it('verifies a cap whose CLI sits at a Windows package-manager location', () => {
+    // %AppData%\npm is npm's global prefix on Windows — an `npm i -g` install
+    // there must not read as an unverified advertisement.
+    expect(unverifiedCliCaps(['gemini'], {
+      home: '/Users/air', execPath: '/nonexistent/node',
+      executable: path => path === '/Users/air/AppData/Roaming/npm/gemini',
+    })).toEqual([]);
+    expect(unverifiedCliCaps(['goose'], {
+      home: '/Users/air', execPath: '/nonexistent/node',
+      executable: path => path === '/Users/air/scoop/shims/goose.exe',
+    })).toEqual([]);
+  });
+
   it('returns an empty list when every named CLI is present or no cap names one', () => {
     expect(unverifiedCliCaps(['codex', 'aider'], {
       home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true,

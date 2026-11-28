@@ -224,17 +224,32 @@ describe('SSH routing and device-local provider lanes', () => {
       '/Users/air/.opencode/bin/codex', '/Users/air/bin/codex',
       '/Users/air/.cargo/bin/codex', '/Users/air/go/bin/codex',
       '/Users/air/.proto/shims/codex', '/Users/air/.deno/bin/codex',
-      '/usr/bin/codex', '/bin/codex', '/snap/bin/codex']);
+      '/usr/bin/codex', '/bin/codex', '/snap/bin/codex',
+      '/Users/air/AppData/Roaming/npm/codex', '/Users/air/AppData/Local/pnpm/codex',
+      '/Users/air/AppData/Local/Yarn/bin/codex', '/Users/air/AppData/Local/mise/shims/codex',
+      '/Users/air/scoop/shims/codex',
+      '/Users/air/AppData/Roaming/npm/codex.exe', '/Users/air/AppData/Local/pnpm/codex.exe',
+      '/Users/air/AppData/Local/Yarn/bin/codex.exe', '/Users/air/AppData/Local/mise/shims/codex.exe',
+      '/Users/air/scoop/shims/codex.exe']);
     expect(resolveProviderBinary('codex', { home: '/Users/air', executable: path => path === '/Users/air/.npm-global/bin/codex' }))
       .toBe('/Users/air/.npm-global/bin/codex');
   });
-  it('resolves provider CLIs installed only in Linux or version-manager locations', () => {
+  it('resolves provider CLIs installed only in Linux, version-manager or Windows locations', () => {
     const run = vi.fn(() => ({ status: 0 })) as unknown as typeof spawnSync;
     const linuxOnly = { home: '/home/dev', execPath: '/usr/bin/node', executable: (path: string) => path === '/usr/bin/codex' };
     expect(resolveProviderBinary('codex', linuxOnly)).toBe('/usr/bin/codex');
     expect(probeProviderBinaries(run, linuxOnly)).toEqual({ codex: '/usr/bin/codex' });
     const miseShim = { home: '/home/dev', execPath: '/usr/bin/node', executable: (path: string) => path === '/home/dev/.local/share/mise/shims/claude' };
     expect(resolveProviderBinary('claude', miseShim)).toBe('/home/dev/.local/share/mise/shims/claude');
+    // npm's Windows global prefix is %AppData%\npm: the extensionless POSIX
+    // shim it drops beside the .cmd/.ps1 pair resolves the provider lane.
+    const winNpm = { home: '/Users/air', execPath: '/nonexistent/node',
+      executable: (path: string) => path === '/Users/air/AppData/Roaming/npm/codex' };
+    expect(resolveProviderBinary('codex', winNpm)).toBe('/Users/air/AppData/Roaming/npm/codex');
+    // Scoop links <name>.exe shims — the only form a Scoop install exposes.
+    const scoopExe = { home: '/Users/air', execPath: '/nonexistent/node',
+      executable: (path: string) => path === '/Users/air/scoop/shims/claude.exe' };
+    expect(resolveProviderBinary('claude', scoopExe)).toBe('/Users/air/scoop/shims/claude.exe');
   });
   it('keeps every pre-existing install location ahead of the appended Linux locations', () => {
     const executable = (path: string) => ['/usr/bin/codex', '/opt/homebrew/bin/codex'].includes(path);

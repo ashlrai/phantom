@@ -36,13 +36,30 @@ export function providerBinaryCandidates(provider: NodeProvider, deps: ProviderB
  * directories appended after the Node prefix, then the community-CLI install
  * locations, resolve only when nothing earlier exists, so an existing
  * resolution never changes. They exist so a contributor node on Linux can
- * find the same provider CLIs, and so a community agent CLI installed the
+ * find the same provider CLIs, so a community agent CLI installed the
  * documented way — opencode's `~/.opencode/bin`, a `pnpm add -g` global bin,
- * a cargo/go/deno user bin — is found instead of reported missing. PATH is
- * never consulted. */
+ * a cargo/go/deno user bin — is found instead of reported missing, and so a
+ * Windows contributor's `npm i -g` install is found too: npm's global prefix
+ * there is `%AppData%\npm`, pnpm and Yarn keep their global bins under
+ * `%LocalAppData%`, mise's shims live beside it, and Scoop links every
+ * command into `~/scoop/shims`. PATH is never consulted. */
 export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): string[] {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return [];
   const home = deps.home ?? homedir();
+  // The Windows package-manager homes go last so every pre-existing
+  // resolution keeps its precedence; joined from home they are ordinary
+  // relative paths on POSIX and simply never exist there. Scoop's shims —
+  // and native Windows installs — are `<name>.exe` files, so each of these
+  // dirs also contributes a .exe candidate; the `.cmd`/`.ps1` shims npm,
+  // pnpm and Yarn drop beside the POSIX script are never listed because no
+  // spawn without a shell can run them.
+  const winDirs = isAbsolute(home) ? [
+    join(home, 'AppData', 'Roaming', 'npm'),
+    join(home, 'AppData', 'Local', 'pnpm'),
+    join(home, 'AppData', 'Local', 'Yarn', 'bin'),
+    join(home, 'AppData', 'Local', 'mise', 'shims'),
+    join(home, 'scoop', 'shims'),
+  ] : [];
   const dirs = ['/opt/homebrew/bin', '/usr/local/bin',
     ...(isAbsolute(home) ? [join(home, '.local', 'bin'), join(home, '.npm-global', 'bin')] : []),
     dirname(deps.execPath ?? process.execPath),
@@ -57,8 +74,10 @@ export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): s
         join(home, '.cargo', 'bin'), join(home, 'go', 'bin'),
         join(home, '.proto', 'shims'), join(home, '.deno', 'bin')]
       : []),
-    '/usr/bin', '/bin', '/snap/bin'];
-  return [...new Set(dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)))];
+    '/usr/bin', '/bin', '/snap/bin',
+    ...winDirs];
+  return [...new Set([...dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)),
+    ...winDirs.map(dir => join(dir, `${name}.exe`))])];
 }
 
 /** Executable regular file at an allowlisted path; the presence check the

@@ -35,8 +35,13 @@ references. Provider binaries are resolved without a `PATH` lookup: the first
 executable regular file among `/opt/homebrew/bin`, `/usr/local/bin`,
 `~/.local/bin`, `~/.npm-global/bin` and the running Node's `bin` directory,
 then the version-manager shims (`~/.volta/bin`, `~/.bun/bin`,
-`~/.local/share/mise/shims`, `~/.asdf/shims`) and the Linux system locations
-`/usr/bin`, `/bin`, `/snap/bin`
+`~/.local/share/mise/shims`, `~/.asdf/shims`), the community-CLI install
+locations (`~/Library/pnpm`, `~/.local/share/pnpm`, `~/.opencode/bin`, `~/bin`,
+`~/.cargo/bin`, `~/go/bin`, `~/.proto/shims`, `~/.deno/bin`) and the Linux
+system locations `/usr/bin`, `/bin`, `/snap/bin`, and finally the Windows
+package-manager homes (`%AppData%\npm`, `%LocalAppData%\pnpm`,
+`%LocalAppData%\Yarn\bin`, `%LocalAppData%\mise\shims`, `~/scoop/shims`, each
+also probed as `<name>.exe`)
 (`resolveProviderBinary` in `src/core/drive/nodes/provider-binary.ts`). The
 later directories only resolve when nothing earlier exists, so an existing
 installation keeps its precedence. A lane is

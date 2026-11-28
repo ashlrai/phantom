@@ -82,6 +82,29 @@ describe('installedAgentClis', () => {
     expect(installedAgentClis({ home: '/home/dev', execPath: '/nonexistent/node',
       executable: path => path === '/home/dev/.cargo/bin/goose' })).toEqual(['goose']);
   });
+
+  it('finds community CLIs at the Windows package-manager locations', () => {
+    // A Windows contributor's `npm i -g` lands in %AppData%\npm — the
+    // extensionless POSIX shim npm drops beside the .cmd/.ps1 pair — pnpm
+    // and Yarn keep their global bins under %LocalAppData%, and Scoop links
+    // each command as a <name>.exe shim. Before these dirs a Windows install
+    // read as missing on every probe.
+    const deps = { home: '/Users/air', execPath: '/nonexistent/node' };
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/AppData/Roaming/npm/gemini' }))
+      .toEqual(['gemini']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/AppData/Local/pnpm/copilot' }))
+      .toEqual(['copilot']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/AppData/Local/Yarn/bin/droid' }))
+      .toEqual(['droid']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/AppData/Local/mise/shims/opencode' }))
+      .toEqual(['opencode']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/scoop/shims/goose.exe' }))
+      .toEqual(['goose']);
+    // The .cmd/.ps1 shims npm, pnpm and Yarn drop beside the POSIX script are
+    // never candidates: no spawn without a shell can run them.
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/AppData/Roaming/npm/gemini.cmd' }))
+      .toEqual([]);
+  });
 });
 
 describe('standalone join installed-CLI candidates', () => {
