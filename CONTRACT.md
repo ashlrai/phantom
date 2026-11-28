@@ -5426,6 +5426,18 @@ the human read prints, through the same shared line renderer under
 BEGIN/END UNTRUSTED NEEDS-YOU LIST markers; an unavailable ledger
 answers its own error and frames nothing, and `--json` carries the
 block as `framed` beside the full read the same way.
+`frameFleetNeedsTriage(cli, view)` renders the `phm fleet needs-triage`
+read (`--frame <cli>`; an `--apply` run frames the same report beside its
+resolution counts) — the NEEDS-MASON.md items the classifier split into
+auto-resolvable and hard-limit buckets, every item text agent-authored —
+as one bounded block under BEGIN/END UNTRUSTED NEEDS TRIAGE markers: a
+`fleet needs-triage status=`/`applied=` head that keeps an unavailable or
+missing ledger's state inside the block rather than inventing counts, the
+`N auto-resolvable, M need the owner` summary, one `[id] auto:` or
+`[id] hard-limit (<limit>):` row per item with the agent-authored text
+scrubbed, flattened and clipped at the shared per-field bound, and the
+`ok/duplicate/failed` counts tail an apply adds; `--json` carries the
+block as `framed` beside the full report the same way.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
