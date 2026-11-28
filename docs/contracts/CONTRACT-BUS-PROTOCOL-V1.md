@@ -64,8 +64,11 @@ status.
   cursor — the same count the addressed bus reads report. It is not a
   filter and never alters the page: `limit` still counts scanned records
   and `nextCursor` still resumes the scan; an unprovable count reports
-  `null`, never an invented 0. `watch`, `group read` and the write verbs
-  take no `--matched`.
+  `null`, never an invented 0. `watch` and the write verbs take no
+  `--matched`. `group read` takes the same flag with the count scoped to
+  the subscription's own `group:<room>:<topic>` address — every retained
+  receipt after the cursor addressed there that the page filters also
+  keep — so a room poll learns its true backlog without paging it.
 - Filtered reads keep the cursor, limit and checkpoint semantics documented in
   `phm comms bus --help`. Checkpoints bind the new filters into their identity.
 

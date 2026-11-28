@@ -2998,8 +2998,12 @@ across every live retained receipt after the page's cursor, counted by
 the same `countBusPageMatches` walk `fleet_bus_inbox`'s `matched` and
 `GET /api/verse/agent-bus?matched=true` share — while `limit` still
 counts scanned records and `nextCursor` still resumes the scan, so the
-count never changes what the page shows or where it resumes; `watch`,
-`group read` and the write verbs take no `matched`, it binds nothing
+count never changes what the page shows or where it resumes. `group
+read` takes the same flag through `countGroupMatches`, the count scoped
+to the subscription's own `group:<room>:<topic>` address — every
+retained receipt after the cursor addressed there that the page filters
+also keep — so a room poll learns its true backlog without paging it.
+`watch` and the write verbs take no `matched`, it binds nothing
 into a `--checkpoint` filter identity, and a count the store cannot
 prove reports `null`, never an invented 0.
 
