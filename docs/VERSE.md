@@ -1138,6 +1138,11 @@ not a failed task end. Retros come from a sweep over the last 30 days of what
 is already recorded (the authority ledger, the inbox, cloud and Devin task
 files and the Leader's action log), so nothing is hooked into the merge path,
 and re-sweeping writes nothing new. A sweep writes at most 40 new retros.
+Each completed sweep also appends one outcome row — when it ran, how many
+retros and knowledge candidates it produced, and which sources were
+unavailable — to `~/.ashlr/learn/retro-sweeps.jsonl`, so a sweep whose
+sources keep failing is visible evidence instead of a fresh timestamp that
+looks like a quiet window.
 
 Each retro has a stable root-cause code (for example `gate:files-over-cap`,
 `verify:typecheck`, `revert:ci-red`, `closed:by-mason`), what to do differently,

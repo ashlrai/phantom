@@ -2035,7 +2035,26 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   evidence-unknown protect, or the reclaim shortlist's coverage of
   the 150 GB target — with the same owner-side no-change escape, and
   emit only for the fleet's own repository since the journals
-  describe this install's host and carry no repository column. They
+  describe this install's host and carry no repository column —
+  and the retro sweep outcome journal's recurring source failures,
+  the learn.retro-sweep.v1 rows recordRetroSweep appends to
+  ~/.ashlr/learn/retro-sweeps.jsonl at the end of every completed
+  runSweep — {sweptAt, created, candidates, modelRefined,
+  unavailable} (otherwise the outcome reached only the POST
+  /api/verse/learning/lessons/sweep response, since the hourly
+  sweep-timer and the stale-GET kick discard the result and
+  retro-sweep.json keeps cursors only, so a sweep whose sources kept
+  failing produced created:0 with a fresh sweptAt — indistinguishable
+  from a quiet window — and the learning pipeline could stall
+  silently forever). A source cell becomes an item while in-window
+  completed sweep rows carrying it in their unavailable list span
+  enough distinct UTC days inside the 7-day window, partial-evidence
+  labels (execution-feedback-partial, execution-proposal-join)
+  count as degradation the sweep itself flags, missing or degraded
+  journals and off-vocabulary rows emit nothing, a truncated tail
+  read is stated as a lower bound, and items emit only for the
+  fleet's own repository since the journal describes this install's
+  learning machinery. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —
