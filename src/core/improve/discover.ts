@@ -280,6 +280,21 @@
  *     reports and joins someone had to run — so chronic underused
  *     capacity, systematic requirement mismatches, unroutable work and
  *     hint-vocabulary drift never became work;
+ *   - the fleet-ledger idle-samples journal: the per-pass occupancy
+ *     snapshots fleet_ledger.py appends to
+ *     metrics/fleet-ledger-idle-samples.jsonl — per lane the running
+ *     count, slot target and held flag — folded under the sampler's
+ *     own idle definition (target > 0 with a numeric running count is
+ *     eligible, running == 0 inside it is idle) so a lane that keeps
+ *     a positive target while running nothing becomes work
+ *     (laneIdleBacklogItems below). Until now the journal's only
+ *     readers were the sampler's own brief fold and the node-capacity
+ *     rollup — reports someone had to open — so a lane whose launch
+ *     path was broken or never selected looked like ordinary rows in
+ *     a file nobody read. A lane emits only at the recurring bars of
+ *     eligible samples, idle share and distinct UTC days inside the
+ *     window, and only for the fleet's own repository since the
+ *     journal describes this install's lanes;
  *   - the pre-launch dupcheck gate's precision ledger: the
  *     queue.dupcheck-event.v1 rows `phm queue dupcheck --gate` records
  *     for every claimed job — skip, warn or launch — plus the outcome
@@ -2509,6 +2524,7 @@ import { strayStopBacklogItems } from './stray-stop-backlog.js';
 import { anomaliesBacklogItems } from './anomalies-backlog.js';
 import { lessonTrialBacklogItems } from './lesson-trial-backlog.js';
 import { unfedBacklogItems } from './unfed-backlog.js';
+import { laneIdleBacklogItems } from './lane-idle-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -3141,6 +3157,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the items since the
   // journal describes this install's dispatcher and lanes.
   await feed('unfedBacklogItems', () => unfedBacklogItems({ repo }));
+
+  // Fleet-ledger idle samples: the fleet-ledger sampler's per-pass
+  // occupancy snapshots — per lane running count, slot target and held
+  // flag — folded under the sampler's own idle definition (target > 0
+  // with a numeric running count is eligible, running == 0 inside it
+  // is idle). Until now the journal only ever fed the sampler's own
+  // brief fold and the node-capacity rollup — reports someone had to
+  // open — so a lane keeping a positive target while running nothing
+  // never became work. Same bounded tail read; a lane emits only at
+  // the recurring bars of eligible samples, idle share and distinct
+  // UTC days inside the window, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's lanes.
+  await feed('laneIdleBacklogItems', () => laneIdleBacklogItems({ repo }));
 
   // Work-market posture journal: the same journal's per-tick `posture`
   // events — each lane's posture_reason/cost_class_reason verdicts —
