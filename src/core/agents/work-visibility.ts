@@ -2,7 +2,7 @@
  * Shared visibility: a compact per-lane brief and claim-before-work.
  * Claims coordinate. They grant no execution authority. Tokens stay in the store.
  */
-import { claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
+import { canonClaimPath, claimKeysOverlap, globMatches, parseClaimKey } from './bus-v2-schema.js';
 import {
   acquireCoordination, listCoordination, releaseLiveClaimByOwner,
   type CoordinationView,
@@ -84,15 +84,19 @@ export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {
   if (pull.state !== 'open') return false;
   const parsed = parseClaimKey(key);
   if (!parsed) return pull.workKey === key;
-  if (parsed.kind === 'pr') return pull.repo === parsed.repo && pull.number === parsed.number;
-  if (parsed.kind === 'repo') return pull.repo === parsed.repo;
+  // Claim repos compare case-insensitively (parseClaimKey lowercases them);
+  // the pull export's own spelling must not dodge the match.
+  const repo = typeof pull.repo === 'string' ? pull.repo.toLowerCase() : pull.repo;
+  if (parsed.kind === 'pr') return repo === parsed.repo && pull.number === parsed.number;
+  if (parsed.kind === 'repo') return repo === parsed.repo;
   if (parsed.kind === 'queue') return pull.workKey === key || pull.workKey === parsed.queue;
   if (parsed.kind === 'path') {
-    if (pull.repo !== parsed.repo || !pull.files?.length) return false;
-    return pull.files.some((file) => {
-      const other = `path:${parsed.repo}:${file.replace(/^\/+/, '')}`;
-      return parseClaimKey(other) !== undefined && claimKeysOverlap(key, other);
-    });
+    if (repo !== parsed.repo || !pull.files?.length) return false;
+    // A pull file is a concrete subject, not a claim key: match the claim
+    // glob against it directly. Routing the path through parseClaimKey
+    // dropped every file a claim key cannot spell — over 256 chars or
+    // carrying control bytes — letting an open pull miss a claim it touches.
+    return pull.files.some((file) => typeof file === 'string' && globMatches(parsed.glob, canonClaimPath(file)));
   }
   return false;
 }
