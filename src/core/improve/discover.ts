@@ -257,6 +257,19 @@
  *     slots until the next reaper pass — become work instead of sitting
  *     in a write-only audit file `phm fleet stray-slots` only ever
  *     serves live;
+ *   - the Eng Ops self-aware detector stream: the open/resolved/
+ *     withdrawn/sample rows self_aware.py appends to
+ *     <runs>/ledger/incidents.jsonl — the same file the autofix pass's
+ *     IncidentStatusLine rows share, told apart by the detector+event
+ *     schema — folded into recurring lane-stall, launchd-exit,
+ *     launchd-runs, host-load and generic detector cells
+ *     (selfAwareBacklogItems below). Until now no reader folded the
+ *     detector stream at all: autofix-backlog validates only the
+ *     IncidentStatusLine contract, the INCIDENT-<key>.md bus files
+ *     feed per-incident fixers, and the derived rq-outbox and
+ *     incident-lane journals have no readers — so which lanes keep
+ *     stalling, which launchd jobs keep exiting and how often host
+ *     load fires outside dispatchd never became work;
  *   - the cloud lesson holdout trial's adverse verdicts: the randomized
  *     served-vs-holdout landing comparison lessonTrial folds from the
  *     cloud task files and revert ledgers — overall and per knowledge
@@ -2615,6 +2628,7 @@ import { gatewayShadowBacklogItems } from './gateway-shadow-backlog.js';
 import { seatShadowBacklogItems } from './seat-shadow-backlog.js';
 import { stuckJobBacklogItems } from './stuck-job-backlog.js';
 import { strayStopBacklogItems } from './stray-stop-backlog.js';
+import { selfAwareBacklogItems } from './self-aware-backlog.js';
 import { anomaliesBacklogItems } from './anomalies-backlog.js';
 import { lessonTrialBacklogItems } from './lesson-trial-backlog.js';
 import { unfedBacklogItems } from './unfed-backlog.js';
@@ -3221,6 +3235,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // as enrichment, truncated tails are stated as lower bounds, and only
   // the fleet's own repository inherits the items.
   await feed('strayStopBacklogItems', () => strayStopBacklogItems({ repo }));
+
+  // Eng Ops self-aware detector stream: the open/resolved/withdrawn/
+  // sample rows self_aware.py appends to <runs>/ledger/incidents.jsonl
+  // — shared with the autofix pass's IncidentStatusLine rows, told apart
+  // by the detector+event schema — become backlog items too. Until now
+  // no reader folded the detector stream: autofix-backlog validates
+  // only the IncidentStatusLine contract, the INCIDENT-<key>.md bus
+  // files feed per-incident fixers, and the derived rq-outbox and
+  // incident-lane journals have no readers. A (class, group) cell emits
+  // only at the recurring bar of opens inside the window or when its
+  // oldest open is older than the stuck bar, the fleet's own repository
+  // only, and truncated tails are stated as lower bounds.
+  await feed('selfAwareBacklogItems', () => selfAwareBacklogItems({ repo }));
 
   // Dispatchd guard anomaly ledger: the live dispatcher's own alert
   // trail — one {ts, job, kind, detail} row per guard alert appended
