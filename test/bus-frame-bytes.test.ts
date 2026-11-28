@@ -5,11 +5,12 @@ import {
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
+  NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetWorkBoard, frameMasonInboxRead,
-  frameOwnerThread, framePeerMail,
+  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetNeedsAnswer, frameFleetWorkBoard,
+  frameMasonInboxRead, frameOwnerThread, framePeerMail,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
@@ -64,6 +65,9 @@ describe('bus frame UTF-8 byte budget', () => {
     ['agent-roster', AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
       (text: string) => frameAgentRoster('codex',
         Array(200).fill(`claude  sess-1  ${text}  running  mason  1  2026-01-01T00:00:00.000Z  -`))],
+    ['needs-answer', NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
+      (text: string) => frameFleetNeedsAnswer('codex',
+        Array(200).fill(`nm-000000000000 answered via cli at 2026-01-01T00:00:00.000Z (bus cursor 1)\nitem: ${text}\nreply: ${text}`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
