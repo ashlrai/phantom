@@ -5334,6 +5334,27 @@ a single block and an envelope block can never pass for an inbox
 page, a chain or a feed; `--json` carries it as `framed` beside the
 full lookup the same way, and a not-found or unreadable lookup
 answers its own status rather than an invented envelope.
+`frameBusIdentities(cli, lines)` renders the identity-registry reads
+(`agents bus id list --frame <cli>` and `agents bus id show [<ref>]
+--frame <cli>`) — the already-formatted identity and participant rows
+`id list` prints (plus its honest `No identities registered.` empty
+line) or the `id show` identity card — through the same shared line
+renderer under BEGIN/END UNTRUSTED AGENT BUS IDENTITIES markers, so
+the directory every bus label resolves through reaches a CLI's next
+turn as marked-untrusted data in a single block; `--json` carries it
+as `framed` beside the full projection the same way, and a read that
+cannot complete — `unknown`, `invalid`, `unavailable`, `unset` or
+`unknown-agent` — answers its own status rather than an invented
+roster. `frameBusChannelList(cli, lines)` renders the channel-roster
+read (`agents bus channel list [--agent <handle>] --frame <cli>`) —
+the already-formatted `#name members=… createdBy=… createdAt=…` rows
+and the honest `channels=… source=… agent=…` footer — through the same
+shared line renderer under BEGIN/END UNTRUSTED AGENT BUS CHANNELS
+markers, so the "which rooms exist and who may post" directory reaches
+a CLI's next turn as marked-untrusted data in a single block and a
+roster block can never pass for a channel transcript, which frames
+under the inbox MESSAGES markers; `--json` carries it as `framed`
+beside the full projection the same way.
 `frameOwnerThread(cli, lines)` renders the owner-thread reads
 (`phm comms thread --frame <cli>` and `phm fleet owner-history
 --frame <cli>`) — the already-formatted `seq at channel direction

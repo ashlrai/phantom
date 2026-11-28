@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AGENT_CHAT_FRAME_BEGIN, AGENT_CHAT_FRAME_END, AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
+  AGENT_CHANNELS_FRAME_BEGIN, AGENT_CHANNELS_FRAME_END, AGENT_CHAT_FRAME_BEGIN, AGENT_CHAT_FRAME_END,
+  AGENT_IDENTITIES_FRAME_BEGIN, AGENT_IDENTITIES_FRAME_END, AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
   BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END,
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
@@ -11,7 +12,7 @@ import {
   NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
-  frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
+  frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
   frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -126,6 +127,12 @@ describe('bus frame UTF-8 byte budget', () => {
       routing: { decision: { path: 'fallback', lane: null, model: null, reason_codes: ['no-candidates'] },
         rejected: [], tierCeiling: 'frontier' },
     })],
+    ['bus-identities', AGENT_IDENTITIES_FRAME_BEGIN, AGENT_IDENTITIES_FRAME_END,
+      (text: string) => frameBusIdentities('codex',
+        Array(200).fill(`atlas           agt_0123456789abcdef0123  runtimes=claude/claude/${text}  aliases=${text}`))],
+    ['bus-channels', AGENT_CHANNELS_FRAME_BEGIN, AGENT_CHANNELS_FRAME_END,
+      (text: string) => frameBusChannelList('codex',
+        Array(200).fill(`#${text}  members=atlas,nova  createdBy=atlas  createdAt=2026-01-01T00:00:00.000Z`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {

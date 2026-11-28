@@ -11,7 +11,7 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkMine, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusIdentities, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkMine, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
   type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
@@ -39,14 +39,14 @@ import { seatParticipants } from '../core/bots/seats.js';
 export const AGENTS_BUS_UNIFIED_VERBS = new Set(['id', 'dm', 'post', 'channel', 'handoff', 'wake', 'inbox', 'follow', 'wakes', 'show', 'thread', 'adapters', 'claim', 'work', 'status', 'dead-letters']);
 
 export const AGENTS_BUS_UNIFIED_HELP = `ashlr agents bus id register [<handle>] [--cli <cli>] [--provider <p>] [--model <m>] [--alias <label>]... [--display <name>]
-ashlr agents bus id list
-ashlr agents bus id show [<ref>]
+ashlr agents bus id list [--frame <cli>]
+ashlr agents bus id show [<ref>] [--frame <cli>]
 ashlr agents bus dm --to <agent> --text <text> [--kind note|context] [--from <agent>] [--priority P0..P3] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus post --to <label> --text <text> [--kind note|context] [--from <agent>] [--priority P0..P3] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus channel create <name> [--from <agent>] [--member <agent>]...
 ashlr agents bus channel join|leave <name> [--agent <agent>]
 ashlr agents bus channel post <name> --text <text> [--kind note|context] [--from <agent>] [--topic <t>] [--thread <t>] [--ref <ref>]... [--reply-to <id>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
-ashlr agents bus channel list [--agent <agent>]
+ashlr agents bus channel list [--agent <agent>] [--frame <cli>]
 ashlr agents bus channel read <name> [--topic <t>] [--from <agent>] [--exclude-from <agent>] [--thread <t>] [--priority P0..P3] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--after <cursor>] [--limit <1..100>] [--frame <cli>]
 ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <agent>] [--priority ..] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
@@ -794,7 +794,17 @@ ref is omitted — to its registered identity: the agt_ id, agent:<handle>
 address, aliases, runtimes and member channels, plus the detected session
 CLI on the self view; an unresolvable ref reports unknown, a malformed one
 invalid, an unreadable registry unavailable and a missing PHM_AGENT_ID
-unset — never a guessed identity.
+unset — never a guessed identity. --frame <cli> on the registry reads —
+id list, id show and channel list — prints the same lines as one bounded
+block marked untrusted: id list and id show under BEGIN/END UNTRUSTED
+AGENT BUS IDENTITIES markers, channel list under BEGIN/END UNTRUSTED
+AGENT BUS CHANNELS markers, the same scrub, flattening and 32 KiB clip
+bound every other bus --frame read applies with the cut stated, so a host
+can hand the directory every label resolves through to a CLI's next turn
+as data in a single block; --json carries it as framed beside the full
+projection, an empty registry frames its own No-identities line, and a
+read that cannot complete still answers its own status rather than an
+invented roster.
 dead-letters lists the transport dead-letter sink's retained
 delivery-failure reports — every live envelope the router filed under the
 reserved bus.dead-letter address when delivery provably never landed — in
@@ -1182,6 +1192,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'id' && sub === 'list') {
       noExtra(2);
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const read = readAgentRegistry(options);
       if (read.status !== 'ok') return finish(read, '');
       const participants = await seatParticipants();
@@ -1189,8 +1201,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...read.registry.identities.map(i => `${i.handle.padEnd(16)} ${i.id}  runtimes=${i.runtimes.map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-'}${i.aliases.length ? `  aliases=${i.aliases.join(',')}` : ''}`),
         ...participants.map(p => `${p.participantId.padEnd(16)} ${p.provider}  seat=${p.status}`),
       ];
-      out(json ? JSON.stringify({ status: 'ok', identities: read.registry.identities, channels: read.registry.channels, participants })
-        : lines.join('\n') || 'No identities registered.');
+      const payload = { status: 'ok', identities: read.registry.identities, channels: read.registry.channels, participants };
+      const shown = lines.length ? lines : ['No identities registered.'];
+      const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, shown);
+      out(json ? JSON.stringify(framed === undefined ? payload : { ...payload, framed })
+        : framed ?? shown.join('\n'));
       return 0;
     }
     if (verb === 'id' && sub === 'register') {
@@ -1210,6 +1225,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'id' && sub === 'show') {
       noExtra(3);
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = busAgentView(arg, env, options);
       if (result.status !== 'ok') return finish(result, '');
       const runtimes = result.identity.runtimes
@@ -1217,14 +1234,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       // displayName is stored text: control characters flatten before it reaches a line.
       // eslint-disable-next-line no-control-regex
       const display = result.identity.displayName.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
-      out(json ? JSON.stringify(result) : [
+      const lines = [
         `${result.identity.handle} ${result.identity.id} ${result.address}` +
           (result.self ? ` cli=${result.cli ?? '-'}` : ''),
         `  display=${display === '' ? '-' : display} created=${new Date(result.identity.createdAt).toISOString()}`,
         `  runtimes=${runtimes}`,
         ...(result.identity.aliases.length ? [`  aliases=${result.identity.aliases.join(',')}`] : []),
         `  channels=${result.channels.join(',') || '-'}`,
-      ].join('\n'));
+      ];
+      const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, lines);
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
+        : framed ?? lines.join('\n'));
       return 0;
     }
     if (verb === 'dm') {
@@ -1242,12 +1262,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'channel' && sub === 'list') {
       noExtra(2);
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = listBusChannels(one('--agent'), options);
       if (result.status !== 'ok') return finish(result, '');
-      out(json ? JSON.stringify(result) : [
+      const lines = [
         ...result.channels.map(c => `#${c.name}  members=${c.members.join(',') || '-'}  createdBy=${c.createdBy}  createdAt=${new Date(c.createdAt).toISOString()}`),
         `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}`,
-      ].join('\n'));
+      ];
+      const framed = frame === undefined ? undefined : frameBusChannelList(frame as BusCli, lines);
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
+        : framed ?? lines.join('\n'));
       return 0;
     }
     if (verb === 'channel' && arg !== undefined && extra.length === 0) {

@@ -398,7 +398,19 @@ the CLI this process detected (`self: true`, `cli`). A well-formed ref that
 names no identity is `unknown`, a non-label ref `invalid`, an unreadable
 registry `unavailable` and a missing `PHM_AGENT_ID` on the self path `unset` —
 unknown identity state is reported, never guessed, and the read writes
-nothing. `fleet_agent_identity` (the isolated fleet MCP tool) serves the
+nothing. `--frame <cli>` on the registry reads prints the same lines as one
+bounded block marked untrusted: `id list` and `id show` under BEGIN/END
+UNTRUSTED AGENT BUS IDENTITIES markers — handles, `agt_` ids, aliases,
+display names, runtime strings, member channels and the seat-participant
+projection are registered routing text, never authentication — and
+`channel list` under BEGIN/END UNTRUSTED AGENT BUS CHANNELS markers, the
+same scrub, flattening and 32 KiB clip bound every other bus `--frame` read
+applies with the cut stated, so a host can hand the directory every label
+resolves through to a CLI's next turn as data in a single block; `--json`
+carries it as `framed` beside the full projection, an empty registry frames
+its own `No identities registered.` line, and a read that cannot complete
+still answers its own status rather than an invented roster.
+`fleet_agent_identity` (the isolated fleet MCP tool) serves the
 same card for a required `agent` ref — the shared server has no per-caller
 `PHM_AGENT_ID`, so the no-ref self view never runs there — under the
 identical `busAgentView` validation, so an MCP-connected agent resolves a
@@ -441,9 +453,13 @@ never authenticated identities.
 
 Channel posts are refused unless the sender is a member
 (`phm agents bus channel create|join|leave`). `phm agents bus channel list
-[--agent <handle>]` is the read side: it prints every registry channel with
-its member handles, creator and creation time, or only the channels one
-resolved identity belongs to. A missing registry is a verified-empty list
+[--agent <handle>] [--frame <cli>]` is the read side: it prints every
+registry channel with its member handles, creator and creation time, or
+only the channels one resolved identity belongs to — `--frame` wraps the
+same rows and `channels=… source=… agent=…` footer as one bounded block
+under BEGIN/END UNTRUSTED AGENT BUS CHANNELS markers, the channel
+roster's own markers so it can never pass for a channel transcript or an
+identity card. A missing registry is a verified-empty list
 (`source: missing`), an unreadable one is `unavailable` — never an empty
 list — and membership is a routing label set (who may post), not proof of
 presence or authority. `fleet_agent_channels` (the isolated fleet MCP
