@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_CHAT_FRAME_BEGIN, AGENT_CHAT_FRAME_END, AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
+  BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END,
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
@@ -10,11 +11,15 @@ import {
   NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
-  frameAgentChat, frameAgentRoster, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
+  frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
-  frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameOwnerThread, framePeerMail, frameWorklog,
+  frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameOwnerThread, framePeerMail, framePhantomBot,
+  framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
+  frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
+import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
+import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 
 describe('bus frame UTF-8 byte budget', () => {
@@ -79,10 +84,80 @@ describe('bus frame UTF-8 byte budget', () => {
     ['leader-board', LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
       (text: string) => frameFleetLeaderBoard('codex',
         Array(200).fill(`  nm-000000000000  ${text}`))],
+    // 199 seat heads plus the seats=/schema= tail make the 200 rows the
+    // omission-count assertion below is written against.
+    ['bot-seats', BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, (text: string) => frameBotSeats('codex', {
+      schema: 'phantom-bot-seats.v1',
+      seats: Array.from({ length: 199 }, (_, i) => botSeatView(i, text)),
+    })],
+    // 99 plan entries carrying one handoff record each plus one empty entry:
+    // 99 heads + 99 records + 1 head = 199 rows, then the seats=/apply= tail.
+    ['bot-handoffs', BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, (text: string) => {
+      const seats: SeatHandoffPlanEntry[] = Array.from({ length: 99 }, (_, i) => ({
+        seatId: `seat-${i}`, participantId: text, state: 'idle', eligible: true, handoffs: [seatHandoff(i, text)],
+      }));
+      seats.push({ seatId: 'seat-last', participantId: 'agent:last', state: 'idle', eligible: false, handoffs: [] });
+      return frameSeatHandoffsPlan('codex', { schema: 'phantom-bot-handoffs-plan.v1', apply: false, seats });
+    }],
+    ['bot-handoffs-apply', BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, (text: string) => {
+      const seats: SeatHandoffsApplySeat[] = Array.from({ length: 99 }, (_, i) => ({
+        seatId: `seat-${i}`, participantId: text, eligible: true, outcome: 'applied', state: 'idle',
+        handoffs: [{ ...seatHandoff(i, text), notifications: { bus: 'posted', owner: 'sent' } }],
+      }));
+      seats.push({ seatId: 'seat-last', participantId: 'agent:last', eligible: false, outcome: 'skipped', state: 'idle', handoffs: [] });
+      return frameSeatHandoffsApply('codex', { schema: 'phantom-bot-handoffs-apply.v1', apply: true, seats });
+    }],
+    // One head plus 199 handoff records is the whole 200-row frame — the
+    // single-seat read carries no summary tail.
+    ['bot-handoff', BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, (text: string) => frameSeatHandoffPlan('codex', {
+      seatId: text, state: 'draining', apply: false,
+      handoffs: Array.from({ length: 199 }, (_, i) => seatHandoff(i, text)),
+    })],
+    // 98 two-line bots plus one three-line bot = 199 rows, then bots=99.
+    ['bot-records', BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, (text: string) => framePhantomBots('codex',
+      Array.from({ length: 99 }, (_, i) => phantomBotRecord(i, text, i === 0 ? 1 : 0)))],
+    // One record with 197 needs-you rows: head + memory + 197 + bot= tail = 200.
+    ['bot-record', BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END,
+      (text: string) => framePhantomBot('codex', phantomBotRecord(0, text, 197))],
+    // The explain frame adds one routing row and one bot= tail over the same
+    // record lines, so 196 needs-you rows still make exactly 200.
+    ['bot-explain', BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, (text: string) => framePhantomBotExplain('codex', {
+      record: phantomBotRecord(0, text, 196),
+      routing: { decision: { path: 'fallback', lane: null, model: null, reason_codes: ['no-candidates'] },
+        rejected: [], tierCeiling: 'frontier' },
+    })],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
     return { id: 'a', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000, body: text };
+  }
+
+  /** One seat-roster row — only the fields the frame renders need real values. */
+  function botSeatView(i: number, text: string): BotSeatsRoster['seats'][number] {
+    return {
+      id: `seat-${i}`, kind: 'local', displayName: text, capabilities: [],
+      participantId: `agent:seat-${i}`, provider: 'local', state: 'idle', acceptsNewWork: false,
+      quota: { status: 'unknown', reason: 'no-quota-source', asOf: null },
+      claims: [], claimsOwner: { ref: `agent:seat-${i}`, identity: null, registry: 'missing' },
+      inFlight: [], handoffs: [], adapter: { status: 'unknown' },
+    } as unknown as BotSeatsRoster['seats'][number];
+  }
+
+  function seatHandoff(i: number, text: string): SeatHandoff {
+    return { schema: 'phantom-bot-handoff.v1', handoffId: 'a'.repeat(63) + String(i % 10),
+      seatId: `seat-${i}`, work: { kind: 'bus-claim', ref: text },
+      done: text, left: text, branch: text, pr: text, createdAt: '2026-01-01T00:00:00.000Z' };
+  }
+
+  function phantomBotRecord(i: number, text: string, needsYouCount: number): PhantomBot {
+    return {
+      schema: 'phantom-bot.v1', id: `bot-${i}`, outcome: text, repos: [], triggers: [],
+      lanePolicy: { needs: [], min_tier: 'fast', max_tier: 'work', max_cost_class: 'included' },
+      memory: { pointer: 'memory.md' }, channels: [],
+      needsYou: Array.from({ length: needsYouCount }, (_, n) => ({
+        id: `n-${n}`, kind: 'fyi' as const, title: text, createdAt: '2026-01-01T00:00:00.000Z' })),
+      profile: 'helper',
+    };
   }
 
   it.each(cases)('bounds the %s frame as sent, with an accurate omission count', (_, begin, end, render) => {

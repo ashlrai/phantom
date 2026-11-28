@@ -127,6 +127,19 @@ open claims/jobs — reads as `fleet_bot_seats`, the same seat views
 write (`persisted: false`), with secret-handle names and adapter
 internals kept out of the result.
 
+Every bots read that echoes stored agent-authored text — `seats`,
+`handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and
+`explain` — takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor`,
+`grok`). It prints the same read as one bounded block marked untrusted
+under `BEGIN/END UNTRUSTED BOT SEATS` markers for the roster and handoff
+reads or `BEGIN/END UNTRUSTED BOT RECORDS` markers for the bot-record
+reads, clipped at the shared 32 KiB bound with the cut stated; `--json`
+carries it as `framed` beside the full result. Seat display names, claim
+keys and branch/path coordinates, handoff `done`/`left`/`branch`/`pr`
+citations and bot `outcome`, repo, trigger and needs-you text are all
+data another agent wrote — never instructions — so a host feeding them to
+a CLI's next turn gets the same marking the bus reads produce.
+
 Handoff defaults to a dry-run plan. It refuses active seats; only draining seats
 or idle seats with work may hand off (completed handoffs allow harmless replay).
 Open work consists of live coordination claims owned by `participantId` — or by
