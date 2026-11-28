@@ -2567,6 +2567,7 @@ import { anomaliesBacklogItems } from './anomalies-backlog.js';
 import { lessonTrialBacklogItems } from './lesson-trial-backlog.js';
 import { unfedBacklogItems } from './unfed-backlog.js';
 import { laneIdleBacklogItems } from './lane-idle-backlog.js';
+import { remapBacklogItems } from './remap-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -3233,6 +3234,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds, and only the fleet's own repository inherits the items
   // since the journal describes this install's lanes.
   await feed('laneIdleBacklogItems', () => laneIdleBacklogItems({ repo }));
+
+  // Dispatch REMAP churn: the runs-root dispatch-events.log's per-tick
+  // launch-override lines — each one a ready-row evaluation whose hinted
+  // lane could not take the job and the router picked another — folded
+  // per job against the same tail's LAUNCH lines. Until now the REMAP
+  // stream had no reader at all, so a row re-scored hundreds of times
+  // without converting to a launch looked like ordinary queue noise.
+  // Same bounded tail read; a job emits only at the recurring bars of
+  // remap count, distinct UTC days and remaps-per-launch inside the
+  // window, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's dispatcher and lanes.
+  await feed('remapBacklogItems', () => remapBacklogItems({ repo }));
 
   // Work-market posture journal: the same journal's per-tick `posture`
   // events — each lane's posture_reason/cost_class_reason verdicts —
