@@ -172,6 +172,80 @@ describe('phm node beat --watch', () => {
     expect(sample).toMatchObject({ slots: 0, held: 'memory-pressure' });
   });
 
+  it('announces a measured capacity hold once, not every pass', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(3, ac);
+    const lines = capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+      baseDeps(ac, { run, measure: () => ({ ramBytes: GIB, slots: 0, held: 'memory-pressure' }) }));
+    const holds = lines.filter(l => l.includes('capacity held'));
+    expect(holds).toHaveLength(1);
+    expect(holds[0]).toContain('memory pressure');
+    expect(holds[0]).toContain('phm node status');
+  });
+
+  it('announces hold entry, a reason change, the clear and a lost measurement — each once', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(6, ac);
+    const lines = capture();
+    const seq: Array<() => NodeCapacity> = [
+      () => ({ ramBytes: GIB, slots: 0, held: 'memory-pressure' }),
+      () => ({ ramBytes: GIB, slots: 0, held: 'memory-pressure' }),
+      () => ({ ramBytes: GIB, slots: 0, held: 'cpu-pressure' }),
+      () => ready,
+      () => ({ ramBytes: GIB, slots: 0, held: 'disk-pressure' }),
+      () => { throw new Error('denied'); },
+    ];
+    let i = 0;
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'],
+      baseDeps(ac, { run, measure: () => seq[Math.min(i++, seq.length - 1)]!() }));
+    const events = lines.filter(l => l.startsWith('capacity'));
+    expect(events).toEqual([
+      expect.stringContaining('memory pressure'),
+      expect.stringContaining('cpu pressure'),
+      expect.stringContaining('hold cleared'),
+      expect.stringContaining('disk pressure'),
+      expect.stringContaining('measurement unavailable'),
+    ]);
+  });
+
+  it('stays silent on a ready node and never claims a hold a caller --capacity replaced', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(2, ac);
+    const lines = capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch'], baseDeps(ac, { run }));
+    expect(lines.filter(l => l.startsWith('capacity'))).toHaveLength(0);
+
+    const ac2 = new AbortController();
+    const second = recorder(2, ac2);
+    const measure = vi.fn(() => ({ ramBytes: GIB, slots: 0, held: 'cpu-pressure' as const }));
+    const lines2 = capture();
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch', '--capacity', '{"fixed":true}'],
+      baseDeps(ac2, { run: second.run, measure }));
+    expect(measure).not.toHaveBeenCalled();
+    expect(lines2.filter(l => l.startsWith('capacity'))).toHaveLength(0);
+  });
+
+  it('reports hold transitions as watch events under --json', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(3, ac);
+    const lines = capture();
+    const seq: Array<() => NodeCapacity> = [
+      () => ({ ramBytes: GIB, slots: 0, held: 'host-slots-exhausted' }),
+      () => ({ ramBytes: GIB, slots: 0, held: 'host-slots-exhausted' }),
+      () => ready,
+    ];
+    let i = 0;
+    await cmdNodeBeatWatch(['--node', 'n1', '--session', '1', '--watch', '--json'],
+      baseDeps(ac, { run, measure: () => seq[Math.min(i++, seq.length - 1)]!() }));
+    const events = lines.map(l => { try { return JSON.parse(l) as { watch?: { event?: string; held?: string } }; } catch { return null; } })
+      .filter((l): l is { watch: { event: string; held?: string } } => l?.watch?.event !== undefined);
+    expect(events).toEqual([
+      { schemaVersion: 1, command: 'beat', watch: { event: 'capacity-held', held: 'host-slots-exhausted' } },
+      { schemaVersion: 1, command: 'beat', watch: { event: 'capacity-cleared' } },
+    ]);
+  });
+
   it('propagates the first failing beat exit code and stops', async () => {
     const ac = new AbortController();
     const { seen, run } = recorder(10, ac, [0, 1]);
