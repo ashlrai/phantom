@@ -95,7 +95,12 @@ comms pause gate sends only; intake is local record-keeping and is not
 gated by them.
 
 `--lanes` is the candidate set. Omit it and the run reports no lane rather
-than picking one. The run report lists each inbox message's mail class and
+than picking one. `laneReason` on the run report, the run journal and
+`status`'s `lastRun` carries the router's own rationale for the pick —
+bounded and secret-scrubbed — names the lane the router wanted when that
+pick fell outside `--lanes`, and states plainly when no lane could be
+chosen or the router itself failed. The run report lists each inbox
+message's mail class and
 scrubbed one-line summary under `summaries`, and the same per-message
 decisions are appended to the run journal `status` reads. `--dir` selects
 an isolated runs directory. `drafts`
