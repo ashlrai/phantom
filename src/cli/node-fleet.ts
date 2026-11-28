@@ -10,6 +10,11 @@ import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
 import type { NodeBeatWatchDeps } from './node-beat-watch.js';
 
+/** The login fix each sign-in lane the join reply can name runs: the provider
+ * CLIs' own commands plus gh's — gh is the auth lane, not a NodeProvider, so
+ * PROVIDER_LOGIN_COMMANDS does not carry it. */
+const JOIN_LOGIN_COMMANDS: Readonly<Record<string, string>> = { ...PROVIDER_LOGIN_COMMANDS, gh: 'gh auth login' };
+
 export interface NodeFleetDeps {
   store?: NodesStore;
   now?: () => number;
@@ -252,7 +257,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const providerSignIn = out['providerSignIn'] as Record<string, string> | undefined;
     if (providerSignIn !== undefined) {
       for (const [provider, verdict] of Object.entries(providerSignIn)) {
-        const login = PROVIDER_LOGIN_COMMANDS[provider as keyof typeof PROVIDER_LOGIN_COMMANDS] ?? `${provider} login`;
+        const login = JOIN_LOGIN_COMMANDS[provider] ?? `${provider} login`;
         lines.push(verdict === 'signed-out'
           ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
           : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
@@ -697,9 +702,19 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // could not complete — never a verdict. Providers with no allowlisted
         // binary stay unlisted; the autoCaps/installedClis lines already cover
         // "nothing installed", and 'ok' providers are the autoCaps themselves.
-        const signIn = providerProbes?.filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
-          .map(p => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown'] as const);
-        if (signIn !== undefined && signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
+        const signIn: [string, string][] = (providerProbes ?? [])
+          .filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
+          .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown']);
+        // gh's verdict rides joinGhAuth, not providerProbes: 'missing' means
+        // the gh binary ran `auth status` and reported no login — installed
+        // but not signed in, the same 'signed-out' case a provider CLI gets,
+        // and the same first-run gap. 'unknown' stays unlisted: it cannot
+        // tell an absent gh from a failed check, and naming it "installed"
+        // would be a lie. An advertised gh reports under ghAuth instead.
+        if (joinGhAuth === 'missing' && !(out['caps'] as string[] | undefined)?.includes('gh')) {
+          signIn.push(['gh', 'signed-out']);
+        }
+        if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
       }
       // The node joined without its lane caps; name the broken file so the
       // first-run output says why instead of looking never-configured.
