@@ -2616,6 +2616,7 @@ import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
 import { genomeHubBacklogItems } from './genome-hub-backlog.js';
 import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
+import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5468,6 +5469,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the playbook describes this install's learned
   // lessons.
   await feed('visionPlaybookBacklogItems', () => visionPlaybookBacklogItems({ repo }));
+  // Work-board notifier outcome journal (<stateDir>/attempts.jsonl —
+  // boardNotifyDir resolves it under ~/.ashlr-runs or $ASHLR_RUNS_DIR):
+  // cmdFleetBoardNotify, run by the self-tick's board-notify step, now
+  // appends one row per plan drop and per send result that is not a
+  // durable receipt, because sent.jsonl records only 'sent'/'duplicate'
+  // receipts by design and the per-pass deliveries report lives only in
+  // the overwritten last-run JSON — a channel whose sender keeps
+  // refusing or timing out, a ledger sink that keeps failing, and items
+  // that reach ASSIGNED/BLOCKED/VERIFIED without the evidence their
+  // notice must cite left no durable trace anything could fold
+  // (boardNotifyBacklogItems below). Rows count only under the writer's
+  // v:1 contract — postable states, the plan/send stage pairing and the
+  // three non-delivered send outcomes; 'already notified' drops are the
+  // dedupe working and never count; cells emit only at the recurring
+  // bars across distinct UTC days inside the 7-day window; truncated
+  // tails are stated as lower bounds; quoted strings are scrubbed and
+  // capped; and only the fleet's own repository inherits the items
+  // since the journal describes this install's notifier.
+  await feed('boardNotifyBacklogItems', () => boardNotifyBacklogItems({ repo }));
   return { items, errors };
 }
 

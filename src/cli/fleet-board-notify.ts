@@ -4,8 +4,9 @@
  * notices that carry their required evidence, and reply in the thread the
  * request came from through the existing senders. RUNNING and RECEIVED
  * never post; the sent ledger keeps every delivered `(itemId, state)`
- * entry once-only and every distinct meaningful delta once-only, and
- * the first pass only baselines the snapshot so history
+ * entry once-only and every distinct meaningful delta once-only, plan
+ * drops and failed sends are journaled to `attempts.jsonl` beside it,
+ * and the first pass only baselines the snapshot so history
  * is never replayed into threads. `--dry-run` prints the plan and writes
  * or sends nothing; the ~/.ashlr/KILL switch halts sends the same way it
  * halts every other outward channel. Labels grant no authority. */
@@ -20,9 +21,9 @@ import { validateBusEnvelope } from '../core/fleet/bus-envelope.js';
 import { appendBusInbox } from '../core/fleet/bus-inbox.js';
 import { postBusReply } from '../core/fleet/bus-reply-post.js';
 import { CHANNEL_BUS_TTL_MS } from '../core/fleet/channel-bus-publish.js';
-import { boardNotifyDir, boardNotifyLedgerPath, diffBoard, planNotifications,
-  readBoardNotifySent, readBoardNotifySnapshot, sendNotifications, snapshotAfterSend,
-  snapshotBoard, writeBoardNotifySnapshot,
+import { appendBoardNotifyAttempts, boardNotifyAttemptRows, boardNotifyDir, boardNotifyLedgerPath,
+  diffBoard, planNotifications, readBoardNotifySent, readBoardNotifySnapshot, sendNotifications,
+  snapshotAfterSend, snapshotBoard, writeBoardNotifySnapshot,
   type BoardNotice, type BoardNotifySender, type BoardNotifySenders } from '../core/fleet/work-board-notify.js';
 import { killSwitchOn } from '../core/sandbox/policy.js';
 import { scrubSecrets } from '../core/util/scrub.js';
@@ -226,6 +227,11 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     };
   }
   const results = await sendNotifications(plan.notices, { senders: tracked, ledgerPath });
+  // sent.jsonl owns durable receipts only; the attempt journal is the
+  // durable trace of everything else this pass decided — plan drops and
+  // non-delivered sends — so recurring failures reach the improvement
+  // backlog instead of dying in this overwritten report.
+  const attempts = appendBoardNotifyAttempts(dir, boardNotifyAttemptRows(plan, results, new Date(now).toISOString()));
   const delivered = results.filter(r => r.status === 'sent' || r.status === 'duplicate');
   const resultEvidence = (r: typeof results[number]): NoticeDelivery | undefined =>
     r.status === 'sent' || r.status === 'duplicate' ? evidence.get(r.notice) : undefined;
@@ -248,7 +254,7 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     // `sent` is the legacy count of durable sender receipts (incl. dedupes). It
     // is NOT a count of Slack deliveries: see `queued`, `busPosted`, `deliveries`.
     sent: delivered.length, queued, busPosted, pending: pending.size, dropped: plan.dropped,
-    deliveries,
+    deliveries, attemptJournal: attempts.ok ? 'ok' : 'failed',
     lines: [
       ...(!saved ? ['board-notify: snapshot could not be saved; retry after restoring state storage'] : []),
       `board-notify: transitions=${transitions.length} planned=${plan.notices.length} receipts=${delivered.length} queued=${queued} bus-posted=${busPosted} pending=${pending.size} dropped=${plan.dropped.length}`,
