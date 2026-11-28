@@ -1809,6 +1809,33 @@ describe('fleet flag value validation', () => {
     expect(executeNodeFleet('enqueue', taskArgs('codex-file', `sha256:${sha('do the thing')}`), f.a))
       .toEqual({ jobId: 'j1', enqueued: true });
   });
+  it('refuses an oversized --result as usage naming the flag, not the masked store failure', () => {
+    const f = fixture();
+    const worker = f.a.join('solo', { owners: ['o'] })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o', requires: [], secrets: [] });
+    const claim = f.a.pull(worker)!.claim;
+    const leaseArgs = ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+    // --result is the one free-text flag with a store bound (64 KiB of UTF-8
+    // bytes). Over it used to reach DriveNodes.complete's plain
+    // 'Invalid drive job result', which the dispatcher showed with the
+    // ids/caps/secrets fix and exit 1 — wrong guidance for a size refusal.
+    // The byte count is the store's own rule: multi-byte text over the byte
+    // bound is refused even when its character count is under it.
+    const err = run('complete', [...leaseArgs, '--result', 'x'.repeat(64 * 1024 + 1)], f);
+    expect(err).toMatchObject({ code: 'bad-result', exit: 2 });
+    expect(err.message).toContain('--result');
+    expect(err.message).toContain('65536');
+    expect(err.fix).toContain('phm node --help');
+    expect(run('complete', [...leaseArgs, '--result', 'é'.repeat(40_000)], f)).toMatchObject({ code: 'bad-result', exit: 2 });
+    // The refusal recorded nothing: the job is still claimed and completable.
+    expect(f.a.snapshot().jobs[0].state).toBe('running');
+    // Exactly at the bound still completes — the store's own check is `>`,
+    // and the pre-check must not narrow it.
+    expect(executeNodeFleet('complete', [...leaseArgs, '--result', 'x'.repeat(64 * 1024)], f.a))
+      .toMatchObject({ completed: true });
+  });
   it('keeps the --json envelope on the new usage refusals', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
@@ -1824,6 +1851,13 @@ describe('fleet flag value validation', () => {
       const taskless = await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--json'], { store });
       expect(taskless).toBe(2);
       expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-pack' });
+      // An oversized complete --result is the same usage refusal end to end:
+      // exit 2 with bad-result, never the exit-1 'rejected' the masked store
+      // error produced.
+      const big = await cmdNodeFleet('complete', ['--job', 'j1', '--node', 'n', '--session', '1',
+        '--token', '1', '--leader-token', '1', '--result', 'x'.repeat(70_000), '--json'], { store });
+      expect(big).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-result' });
     } finally { vi.restoreAllMocks(); }
   });
 });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { DriveNodes, JobClaim, JobSpec, NodeProfile } from './index.js';
+import { NODE_JOB_RESULT_LIMIT, type DriveNodes, type JobClaim, type JobSpec, type NodeProfile } from './index.js';
 import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample } from './state.js';
@@ -559,7 +559,16 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     }
     case 'complete': {
       const request = claimOf(flags, nodeFix);
-      const done = nodes.complete(request, flags.get('--result') ?? '');
+      const result = flags.get('--result') ?? '';
+      // --result is the one free-text flag with a store bound; over it the
+      // store's plain 'Invalid drive job result' would surface with the
+      // wrong fix (ids/caps/secrets) and exit 1. Refuse as usage first, the
+      // same rule every other bounded flag follows.
+      if (Buffer.byteLength(result) > NODE_JOB_RESULT_LIMIT) {
+        throw new UsageError('bad-result', `--result is limited to ${NODE_JOB_RESULT_LIMIT} bytes (64 KiB).`,
+          'Shorten the result text, or pass a reference to where the full output is stored. Run: phm node --help');
+      }
+      const done = nodes.complete(request, result);
       if (!done) throw claimRefusal(request, new UsageError('lease-lost',
         'Completion refused: the lease is gone or the job is already complete.',
         'Discard this run\'s result. Another node holds a newer token or the job finished.', 1));

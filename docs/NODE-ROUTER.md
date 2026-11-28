@@ -335,11 +335,12 @@ are `bad-caps` or `bad-requires`; a comma list carrying an empty entry — a
 stray, leading, trailing or doubled comma — is refused the same way on every
 list flag (`--owner`, `--caps`, `--requires`, `--secrets`) rather than silently
 dropped; a `--secrets` name outside
-`SCREAMING_SNAKE_CASE` is `bad-secrets`; and an embedded task whose digest is
+`SCREAMING_SNAKE_CASE` is `bad-secrets`; an embedded task whose digest is
 not `sha256:<64 lowercase hex>` or does not match the text is
-`bad-task-sha256`, while text the pack cannot carry is `bad-task`. These are
-usage errors (exit 2) before anything is recorded — never an operational
-failure about the registry. A verb missing its required `--owner` names what
+`bad-task-sha256`, while text the pack cannot carry is `bad-task`; and a
+`complete --result` over 64 KiB (65,536 UTF-8 bytes) is `bad-result`. These
+are usage errors (exit 2) before anything is recorded — never an
+operational failure about the registry. A verb missing its required `--owner` names what
 the store already knows — the scopes present, or the `phm node join --owner
 <scope>` that creates the first on an empty store — instead of a bare "add
 --owner" dead end.
