@@ -5,8 +5,10 @@ import {
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
+  WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END,
   frameAgentChat, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameMasonInboxRead, frameOwnerThread, framePeerMail,
+  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetWorkBoard, frameMasonInboxRead,
+  frameOwnerThread, framePeerMail,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
@@ -54,6 +56,10 @@ describe('bus frame UTF-8 byte budget', () => {
     })],
     ['peer-mail', PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
       (text: string) => framePeerMail('codex', Array(200).fill(envelope(text)))],
+    ['work-board', WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END,
+      (text: string) => frameFleetWorkBoard('codex',
+        Array(200).fill(`req-x RECEIVED as-of=t source=receivedAt owner-missing=yes owner=unknown `
+          + `claim=unknown channel=bus ref=${text}`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
