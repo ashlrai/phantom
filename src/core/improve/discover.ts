@@ -2474,6 +2474,30 @@
  *     the resume expiry; unreadable journals emit one item at the
  *     recurring count; items emit only for the fleet's own repository
  *     since the journals describe this install's session machinery;
+ *   - the fleet scorecard history journal's sustained week-over-week
+ *     regressions: the ScorecardSnapshotRecord lines
+ *     appendScorecardSnapshot writes to
+ *     ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and one
+ *     '30d' computeFleetScorecard snapshot per daily
+ *     snapshotScorecardIfDue pass while the Verse fleet-history service
+ *     is up — whose only readers were point-in-time trend surfaces
+ *     (readScorecardTrend feeding the Growth charts and the
+ *     fleet-history API), so realized merges that kept halving, cost
+ *     per merged change that kept climbing, and proposal or lesson
+ *     writers that silently stalled never became work
+ *     (scorecardTrendBacklogItems below). A (window, signal) cell
+ *     emits only when the window's newest snapshot sits inside the
+ *     freshness bound, a same-window snapshot at least 7 days older
+ *     supplies the baseline, both endpoints' section source reads were
+ *     healthy and complete at snapshot time, and the recorded values
+ *     cross the signal's own bar — merges at least halved against a
+ *     >=5 baseline, cost per merged change up >=50% from a positive
+ *     baseline, proposals filed or rejection lessons written stalled
+ *     at zero against theirs; a frozen journal, degraded endpoints,
+ *     thin series and improving moves all emit nothing, degraded reads
+ *     are stated inside the prompts, and only the fleet's own
+ *     repository inherits the items since the journal describes this
+ *     install's fleet scorecard;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2675,6 +2699,7 @@ import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
+import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5611,6 +5636,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the journals describe this install's session
   // machinery (sessionHandoffBacklogItems below).
   await feed('sessionHandoffBacklogItems', () => sessionHandoffBacklogItems({ repo }));
+
+  // Fleet scorecard history journal: the append-only
+  // ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl partitions
+  // appendScorecardSnapshot writes — one '7d' and one '30d'
+  // computeFleetScorecard snapshot per daily snapshotScorecardIfDue
+  // pass while the Verse fleet-history service is up. Until now the
+  // journal's only readers were point-in-time trend surfaces —
+  // readScorecardTrend feeding the Growth charts and the
+  // fleet-history API — each answering what the trend looks like now,
+  // never what kept getting worse. A (window, signal) cell emits only
+  // when the window's newest snapshot sits inside the freshness bound
+  // (a frozen journal cannot evidence a current regression), a
+  // same-window snapshot at least 7 days older supplies the baseline,
+  // both endpoints' section source reads were healthy and complete at
+  // snapshot time, and the recorded values cross the signal's own bar
+  // — realized merges at least halved against a >=5 baseline, cost per
+  // merged change up >=50% from a positive baseline, proposals filed
+  // or rejection lessons written stalled at zero against theirs;
+  // degraded reads are stated inside the prompts as lower-bound
+  // interior history, and only the fleet's own repository inherits
+  // the items since the journal describes this install's fleet
+  // scorecard and carries no repository column
+  // (scorecardTrendBacklogItems below).
+  await feed('scorecardTrendBacklogItems', () => scorecardTrendBacklogItems({ repo }));
   return { items, errors };
 }
 
