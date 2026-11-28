@@ -1198,6 +1198,28 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
+  it('names a pack job without task text on a text pull', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      // A pack job carries its work in the runner contract, not the record:
+      // only codex-file jobs embed task text, so a taskless pack pull must
+      // say where the instructions are not instead of implying they exist.
+      executeNodeFleet('enqueue', ['--job', 'pack-job', '--owner', 'o', '--pack', 'shell-check'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out).toContain('Claimed pack-job (owner o; pack shell-check).');
+      expect(out).toContain('carries no task text');
+      expect(out).toContain('only codex-file jobs embed instructions');
+      expect(out).not.toContain('Task:');
+      expect(out).not.toContain('connectivity ping');
+      // The way out is the same release hint every pull prints.
+      expect(out).toContain('Cannot run it? Run: phm node release');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('text output names outcomes in plain words', () => {
