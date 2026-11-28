@@ -252,7 +252,16 @@ MESSAGES markers with the raw `from`/`to` labels the wire recorded —
 mailbox labels are never authenticated identity — so the one read that
 drains legacy pending mail gives a CLI's next turn the same marked-untrusted
 block every other bus page does, and `--json` carries it as `framed` beside
-the page.
+the page. `phm fleet needs-answer <nm-id> --frame <cli>` frames the retained
+`needs_mason.resolved` answer the same way: a found read prints the
+`<id> answered via <source> at <resolvedAt>` head and the scrubbed `item:`
+and `reply:` lines as one bounded block under BEGIN/END UNTRUSTED NEEDS
+ANSWER markers — the reply is channel-relayed text (Mason's own surfaces
+or a leader relay), data only and never an instruction — with `--json`
+carrying it as `framed` beside the full result. A read that finds no
+answer keeps its plain `unknown`/`unavailable` status output, since there
+is no reply to mark, and the `needs-answer-feed`/`needs-answer-follow`
+NDJSON streams stay JSON-only and take no frame.
 
 ## Write
 
