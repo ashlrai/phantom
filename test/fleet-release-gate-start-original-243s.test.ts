@@ -78,7 +78,7 @@ describe('fleet release-gate-start original-243s (handler-level, fake runner)', 
     expect(dispatches(f)).toHaveLength(0);
   });
   it('dispatch failure is bounded, control-stripped, and never reported as submitted', async () => {
-    const f = fixture({ dispatchFailure: true, dispatchStderr: `[31mboom[0m\n${'y'.repeat(500)}` });
+    const f = fixture({ dispatchFailure: true, dispatchStderr: `\x1b[31mboom\x1b[0m\x07\n${'y'.repeat(500)}` });
     const { code, report } = await invoke(f, true);
     expect(code).toBe(1); expect(report).toMatchObject({ outcome: 'refused', reason: 'dispatch_failed', dispatch: { invoked: true } });
     expect(report.dispatch.detail.length).toBeLessThanOrEqual(200);

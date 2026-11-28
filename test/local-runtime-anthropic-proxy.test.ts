@@ -224,7 +224,7 @@ describe('anthropic proxy — numeric request attribution', () => {
       const parse = vi.spyOn(JSON, 'parse');
       let forwarded: Buffer;
       try {
-        forwarded = normaliseMessagesBody(raw, undefined, (record) => seen.push(record));
+        forwarded = normaliseMessagesBody(raw, undefined, (record) => { seen.push(record); });
         expect(parse).toHaveBeenCalledTimes(1);
       } finally {
         parse.mockRestore();
@@ -246,12 +246,12 @@ describe('anthropic proxy — numeric request attribution', () => {
   it('preserves verbatim whitespace and reports absent versus unmeasured fields', () => {
     const seen: AnthropicRequestAttribution[] = [];
     const raw = Buffer.from('{ "messages": [] }');
-    expect(normaliseMessagesBody(raw, undefined, (record) => seen.push(record))).toBe(raw);
+    expect(normaliseMessagesBody(raw, undefined, (record) => { seen.push(record); })).toBe(raw);
     expect(seen[0]).toMatchObject({ parsed: 1, systemSerializedChars: 0,
       toolsSerializedChars: 0, messageCount: 0, toolDefinitionCount: 0 });
     for (const value of ['{oops', 'null', '[]']) {
       const malformed = Buffer.from(value);
-      expect(normaliseMessagesBody(malformed, undefined, (record) => seen.push(record))).toBe(malformed);
+      expect(normaliseMessagesBody(malformed, undefined, (record) => { seen.push(record); })).toBe(malformed);
       expect(seen.at(-1)).toMatchObject({ parsed: 0, systemSerializedChars: null,
         messagesSerializedChars: null, toolsSerializedChars: null, messageCount: null });
     }
@@ -269,7 +269,7 @@ describe('anthropic proxy — numeric request attribution', () => {
   it('observes only messages POSTs and never changes request or response bytes', async () => {
     const records: AnthropicRequestAttribution[] = [];
     const { upstream, proxy } = await fixture(undefined, {
-      onRequestAttribution: (record) => records.push(record),
+      onRequestAttribution: (record) => { records.push(record); },
     });
     const raw = '{ "messages": [{"role":"user","content":"secret"}] }';
     const reply = await call(proxy, '/v1/messages', { method: 'POST', body: raw });
@@ -283,7 +283,7 @@ describe('anthropic proxy — numeric request attribution', () => {
   it('reports capped traffic as unmeasured while forwarding every byte', async () => {
     const records: AnthropicRequestAttribution[] = [];
     const { upstream, proxy } = await fixture(undefined, {
-      maxNormalisedBodyBytes: 8, onRequestAttribution: (record) => records.push(record),
+      maxNormalisedBodyBytes: 8, onRequestAttribution: (record) => { records.push(record); },
     });
     const raw = JSON.stringify(CLAUDE_CODE_BODY);
     await call(proxy, '/v1/messages', { method: 'POST', body: raw });
@@ -497,7 +497,7 @@ describe('anthropic proxy — malformed input never becomes a proxy failure', ()
     ['empty', ''],
     ['a bare JSON array', '[1,2,3]'],
     ['a JSON string', '"just a string"'],
-    ['binary junk', ' '],
+    ['binary junk', '\x00\x01\x02'],
   ])('forwards %s verbatim', async (_label, raw) => {
     const { upstream, proxy } = await fixture();
     await call(proxy, '/v1/messages', { method: 'POST', body: raw });
