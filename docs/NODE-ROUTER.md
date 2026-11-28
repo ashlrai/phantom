@@ -186,7 +186,11 @@ live (the same hint a session-expired error prints; the join-managed
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
-when any node drifted, mark producer withdrawals, carry the
+when any node drifted, mark producer withdrawals, name each job's required caps,
+pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names only,
+never values, and only the fields the job carries, so a bare connectivity-ping
+job keeps its one-word state) so a queue survey answers what a job demands
+without claiming it, carry the
 same fix `phm node plan` prints on a job that still has no taker, and an
 empty scope says so with the join command; `enqueue` says when the job id already
 exists — and when the stored job's spec differs from the request it names the

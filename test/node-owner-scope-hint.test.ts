@@ -271,8 +271,10 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       // The caps fix ends in its concrete rejoin — profile and slot bound
       // preserved — so it carries --watch too.
       expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, rejoin with: phm node join --node box --owner ops --caps build --slots 0 --watch");
-      // The capacity fix names no join command, so it is never rewritten.
-      expect(fixOf(out, 'j3'), verb).toBe("Nodes owned by 'ops' have no free job slots. Wait for work to finish or memory headroom to recover.");
+      // The capacity fix names no join command, so it is never rewritten. The
+      // node advertised --slots 0, a declared zero bound — the 'zero' wording,
+      // not the 'full' one a measured-out host gets.
+      expect(fixOf(out, 'j3'), verb).toBe("Nodes owned by 'ops' advertise zero job slots. Raise the advertised bound — pass --slots on join or beat — or wait for the node's own capacity measurement to report free slots again.");
     }
   });
 
