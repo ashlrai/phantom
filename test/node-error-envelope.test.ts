@@ -8,7 +8,7 @@
  * subcommands.
  */
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -258,6 +258,29 @@ describe('node store path honesty under a relocated ASHLR_HOME', () => {
       const out = lastJson(lines);
       expect(out.error.message).toContain('Private storage');
       expect(out.error.message).not.toContain('Universe storage');
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('fleet names corrupt nodes.json content instead of blaming flags or permissions', async () => {
+    const home = relocatedHome();
+    try {
+      const dir = join(home, 'nodes');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = join(dir, 'nodes.json');
+      vi.stubEnv('ASHLR_HOME', home);
+      const lines = capture();
+      // Wrong-schema JSON and unparseable bytes are both a corrupt registry
+      // file: the fix must name it, never the --caps/secret flag checklist.
+      for (const bytes of ['{"version":"drive.nodes.v1","sequence":0}', 'not json{']) {
+        writeFileSync(file, bytes);
+        chmodSync(file, 0o600);
+        expect(await cmdNodeFleet('status', ['--owner', 'scope', '--json'])).toBe(1);
+        const out = lastJson(lines);
+        expect(out.error.message).toBe('Drive nodes state file is corrupt');
+        expect(out.error.fix).toContain(join(dir, 'nodes.json'));
+        expect(out.error.fix).not.toContain('caps');
+        expect(out.error.fix).toContain('lost');
+      }
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -275,6 +275,23 @@ describe('job leases: no job runs twice', () => {
       const sy = y.join('y', { owners: ['o'] })!;
       x.enqueue('race', { owner: 'o' });
       expect([x.pull(sx), y.pull(sy)].filter(Boolean)).toHaveLength(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('names corrupt registry content instead of flag-validation state', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-router-')));
+    try {
+      const priv = join(dir, 'n');
+      mkdirSync(priv, { mode: 0o700 });
+      const file = join(priv, 'nodes.json');
+      const x = new DriveNodes(new LocalNodesStore(priv));
+      // Valid JSON with the wrong schema and unparseable bytes are both a
+      // corrupt file — never the 'Invalid drive ...' flag refusals.
+      for (const bytes of ['{"version":"drive.nodes.v1","sequence":0}', 'not json{']) {
+        writeFileSync(file, bytes);
+        chmodSync(file, 0o600);
+        expect(() => x.snapshot()).toThrow('Drive nodes state file is corrupt');
+      }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
