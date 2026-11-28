@@ -1,8 +1,9 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
+import { setTimeout, clearTimeout } from 'node:timers';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
@@ -2602,6 +2603,17 @@ export function contribProgramFiles(root, readdir = readdirSync) {
 }
 
 /**
+ * The file-list typecheck argv the contrib and scripts checks share —
+ * one source for the synchronous runners and the parallel orchestrator
+ * so the two paths can never drift on the flags that are the contract.
+ */
+export function fileListTypecheckArgs(files) {
+  return ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
+    '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
+    '--strict', '--skipLibCheck', ...files];
+}
+
+/**
  * Type-check a file-list program in one tsc run with the flags the
  * contrib and scripts checks share — file-list mode ignores
  * tsconfig.json, so the flags are the contract, and tsc follows each
@@ -2612,20 +2624,11 @@ export function contribProgramFiles(root, readdir = readdirSync) {
  * checks — a compiler is a compiler on a shared machine.
  */
 function runFileListTypecheck(root, files, spawn, label) {
-  const result = spawn(process.execPath,
-    ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
-     '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
-     '--strict', '--skipLibCheck', ...files],
-    { cwd: root, encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL' });
-  if (result.status !== 0) {
-    if (result.stdout) console.log(result.stdout.trimEnd());
-    if (result.stderr) console.error(result.stderr.trimEnd());
-    if (result.error) console.error(result.error.message);
-    console.log(`FAIL ${label} typecheck`);
-    return false;
-  }
-  console.log(`PASS ${label} typecheck`);
-  return true;
+  const result = spawn(process.execPath, fileListTypecheckArgs(files), {
+    cwd: root, encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL' });
+  const report = fileListTypecheckReport(result, label);
+  printCheckEntries(report.entries);
+  return report.ok;
 }
 
 /**
@@ -2710,6 +2713,42 @@ function normalizeTscPath(path) {
 }
 
 /**
+ * The file-scoped typecheck argv the test, examples and root checks
+ * share — file-list mode ignores tsconfig.json, so the flags are the
+ * contract, and the untyped-JS shim is always a program root. One
+ * source for the synchronous runners and the parallel orchestrator.
+ */
+export function fileScopedTypecheckArgs(files, shim = TEST_TYPECHECK_SHIM) {
+  return ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
+    '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
+    '--strict', '--skipLibCheck', '--esModuleInterop', '--jsx', 'react-jsx',
+    ...new Set([shim, ...files])];
+}
+
+/**
+ * Split a file-scoped tsc run's diagnostics into the changed files' own
+ * errors, pre-existing errors in unchanged files and unparseable error
+ * lines. tsc prints diagnostic paths relative to cwd — repo paths stay
+ * repo-relative, anything else can come back with `..` segments or
+ * absolute — so both sides resolve against root before comparing.
+ */
+export function classifyScopedTypecheckDiagnostics(root, output, files) {
+  const changed = new Set(files.map((path) => resolve(root, path)));
+  const ownDiagnostics = [];
+  const otherDiagnostics = [];
+  let unparsedErrors = 0;
+  for (const line of output.split('\n')) {
+    const match = line.match(TSC_DIAGNOSTIC_LINE);
+    if (!match) {
+      if (/\berror\b/.test(line)) unparsedErrors++;
+      continue;
+    }
+    (changed.has(resolve(root, match[1])) ? ownDiagnostics : otherDiagnostics).push(line);
+  }
+  return { ownDiagnostics, otherDiagnostics, unparsedErrors };
+}
+
+/**
  * Type-check changed TypeScript files outside every tsconfig project —
  * backend test files, examples and benchmarks, and the repository-root
  * configs — in one file-scoped tsc
@@ -2727,60 +2766,11 @@ function normalizeTscPath(path) {
  * (compiler-level failure, spawn error, signal) still fails.
  */
 function runFileScopedTypecheck(root, files, spawn, label, shim) {
-  const roots = [...new Set([shim, ...files])];
-  const result = spawn(process.execPath,
-    ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
-     '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
-     '--strict', '--skipLibCheck', '--esModuleInterop', '--jsx', 'react-jsx', ...roots],
+  const result = spawn(process.execPath, fileScopedTypecheckArgs(files, shim),
     { cwd: root, encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL' });
-  if (result.error || result.signal) {
-    if (result.stderr) console.error(result.stderr.trimEnd());
-    if (result.error) console.error(result.error.message);
-    console.log(`FAIL ${label} typecheck`);
-    return false;
-  }
-  if (result.status === 0) {
-    console.log(`PASS ${label} typecheck`);
-    return true;
-  }
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  // tsc prints diagnostic paths relative to cwd — repo paths stay
-  // repo-relative, anything else can come back with `..` segments or
-  // absolute — so both sides resolve against root before comparing.
-  const changed = new Set(files.map((path) => resolve(root, path)));
-  const ownDiagnostics = [];
-  const otherDiagnostics = [];
-  let unparsedErrors = 0;
-  for (const line of output.split('\n')) {
-    const match = line.match(TSC_DIAGNOSTIC_LINE);
-    if (!match) {
-      if (/\berror\b/.test(line)) unparsedErrors++;
-      continue;
-    }
-    (changed.has(resolve(root, match[1])) ? ownDiagnostics : otherDiagnostics).push(line);
-  }
-  if (unparsedErrors > 0 || (ownDiagnostics.length === 0 && otherDiagnostics.length === 0)) {
-    // A non-zero exit the file-scoped read cannot classify: a compiler
-    // or environment failure (bad flags, missing types, spawn-level
-    // error text) rather than file diagnostics.
-    if (result.stdout) console.log(result.stdout.trimEnd());
-    if (result.stderr) console.error(result.stderr.trimEnd());
-    console.log(`FAIL ${label} typecheck`);
-    return false;
-  }
-  if (otherDiagnostics.length > 0) {
-    const files = [...new Set(otherDiagnostics.map((line) => normalizeTscPath(line.match(TSC_DIAGNOSTIC_LINE)[1])))].sort();
-    const shown = files.slice(0, 10).join(', ');
-    console.log(`WARN ${label} typecheck: ${otherDiagnostics.length} pre-existing diagnostic(s) in ${files.length} unchanged file(s) suppressed (${shown}${files.length > 10 ? ', …' : ''}); they fail when their own file changes`);
-  }
-
-  if (ownDiagnostics.length > 0) {
-    for (const line of ownDiagnostics) console.log(line);
-    console.log(`FAIL ${label} typecheck`);
-    return false;
-  }
-  console.log(`PASS ${label} typecheck`);
-  return true;
+  const report = scopedTypecheckReport(root, result, files, label);
+  printCheckEntries(report.entries);
+  return report.ok;
 }
 
 /**
@@ -2993,6 +2983,18 @@ export function copyBuildInfo(source, destination) {
   }
 }
 
+/**
+ * The native-first diagnostic verdict shared by the synchronous runner
+ * and the parallel orchestrator: true on a clean run, false on a real
+ * diagnostic exit or a timeout (never retried), null on a crash that
+ * falls back to tsc.
+ */
+export function nativeTypecheckVerdict(result) {
+  if (result.error?.code === 'ETIMEDOUT') return false;
+  if (result.error || result.signal || result.status === null || result.status > 2) return null;
+  return result.status === 0;
+}
+
 /** Native diagnostics (exit 1/2) are final; only crashes use the JS compiler. */
 export function runNativeTypecheck(root, timeout, spawn = spawnSync, exists = existsSync, config = 'tsconfig.json') {
   const binary = resolve(root, 'node_modules/.bin/tsgo');
@@ -3000,12 +3002,9 @@ export function runNativeTypecheck(root, timeout, spawn = spawnSync, exists = ex
   const result = spawn(binary, typecheckArgs(root, config), {
     cwd: root, stdio: 'inherit', timeout: timeout * 1000, killSignal: 'SIGKILL',
   });
-  if (result.error?.code === 'ETIMEDOUT') return false;
-  if (result.error || result.signal || result.status === null || result.status > 2) {
-    console.warn('Native compiler crashed; falling back to tsc');
-    return null;
-  }
-  return result.status === 0;
+  const verdict = nativeTypecheckVerdict(result);
+  if (verdict === null) console.warn('Native compiler crashed; falling back to tsc');
+  return verdict;
 }
 
 /** Run one tsconfig project with the backend's native-first diagnostic policy. */
@@ -3024,6 +3023,429 @@ export function runWebTypecheck(root, timeout, run, spawn = spawnSync, exists = 
 /** Run the desktop compiler (fleet-map components, desktop scripts) the same way. */
 export function runDesktopTypecheck(root, timeout, run, spawn = spawnSync, exists = existsSync) {
   return runProjectTypecheck(root, timeout, run, 'desktop/tsconfig.json', 'desktop', spawn, exists);
+}
+
+/* ------------------------------------------------------------------ */
+/* Parallel typecheck phase                                            */
+/*                                                                     */
+/* The typecheck checks are independent compilers — file-list,        */
+/* file-scoped and per-project — that the serial runner executed one   */
+/* at a time inside a single machine-wide slot. On a diff that         */
+/* selects several of them the wall time was the sum of every tsc/     */
+/* tsgo run, which is what made verify-changed slow for outside        */
+/* agents. The phase below runs the same checks concurrently, bounded  */
+/* by the slots it holds: it acquires up to PHANTOM_TSC_SLOTS slots    */
+/* (one per concurrent compiler) so the machine-wide cap on concurrent */
+/* typechecks is preserved exactly, then prints each check's buffered  */
+/* output in the canonical order the serial runner used.               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One ordered output entry a typecheck check produced. `stream` selects
+ * the console channel so buffered parallel results print exactly where
+ * the serial runners printed them: compiler diagnostics to stdout,
+ * spawn/environment errors to stderr, verdict lines to stdout.
+ */
+
+/** Live typecheck children, killed if the phase is interrupted. */
+const activeTypecheckChildren = new Set();
+
+/**
+ * Promise twin of the spawnSync contract the typecheck runners share,
+ * with piped output so parallel checks never interleave on the
+ * terminal. Resolves the same {status, stdout, stderr, error, signal}
+ * shape; a `timeoutMs` kill reports error.code 'ETIMEDOUT' exactly like
+ * spawnSync's timeout does.
+ */
+export function spawnTypecheckAsync(cmd, args, options = {}) {
+  const { cwd, timeoutMs, killSignal = 'SIGKILL' } = options;
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolvePromise({ status: null, stdout: '', stderr: '', error, signal: null });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const timer = timeoutMs === undefined || timeoutMs === null
+      ? null
+      : setTimeout(() => { timedOut = true; child.kill(killSignal); }, timeoutMs);
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      activeTypecheckChildren.delete(child);
+      resolvePromise(result);
+    };
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => finish({ status: null, stdout, stderr, error, signal: null }));
+    child.on('close', (status, signal) => {
+      const error = timedOut
+        ? Object.assign(new Error(`spawn ${cmd} ETIMEDOUT`), { code: 'ETIMEDOUT' })
+        : undefined;
+      finish({ status, stdout, stderr, error, signal });
+    });
+    activeTypecheckChildren.add(child);
+  });
+}
+
+/** Captured child output as ordered log/err entries, trimEnd like the runners print. */
+function spawnResultEntries(result) {
+  const entries = [];
+  if (result.stdout) entries.push({ stream: 'log', text: result.stdout.trimEnd() });
+  if (result.stderr) entries.push({ stream: 'err', text: result.stderr.trimEnd() });
+  if (result.error) entries.push({ stream: 'err', text: result.error.message });
+  return entries;
+}
+
+/** Print a check's buffered entries on their recorded streams. */
+function printCheckEntries(entries) {
+  for (const entry of entries) {
+    if (entry.stream === 'err') console.error(entry.text);
+    else console.log(entry.text);
+  }
+}
+
+/**
+ * The file-list verdict as data: the same PASS/FAIL rule and message
+ * order runFileListTypecheck prints, shared with the parallel phase.
+ */
+export function fileListTypecheckReport(result, label) {
+  if (result.status !== 0) {
+    return { ok: false, entries: [...spawnResultEntries(result), { stream: 'log', text: `FAIL ${label} typecheck` }] };
+  }
+  return { ok: true, entries: [{ stream: 'log', text: `PASS ${label} typecheck` }] };
+}
+
+/**
+ * The file-scoped verdict as data: the same classification, WARN
+ * suppression and PASS/FAIL order runFileScopedTypecheck prints,
+ * shared with the parallel phase.
+ */
+export function scopedTypecheckReport(root, result, files, label) {
+  if (result.error || result.signal) {
+    const entries = [];
+    if (result.stderr) entries.push({ stream: 'err', text: result.stderr.trimEnd() });
+    if (result.error) entries.push({ stream: 'err', text: result.error.message });
+    entries.push({ stream: 'log', text: `FAIL ${label} typecheck` });
+    return { ok: false, entries };
+  }
+  if (result.status === 0) {
+    return { ok: true, entries: [{ stream: 'log', text: `PASS ${label} typecheck` }] };
+  }
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const { ownDiagnostics, otherDiagnostics, unparsedErrors } =
+    classifyScopedTypecheckDiagnostics(root, output, files);
+  if (unparsedErrors > 0 || (ownDiagnostics.length === 0 && otherDiagnostics.length === 0)) {
+    // A non-zero exit the file-scoped read cannot classify: a compiler
+    // or environment failure (bad flags, missing types, spawn-level
+    // error text) rather than file diagnostics.
+    const entries = [];
+    if (result.stdout) entries.push({ stream: 'log', text: result.stdout.trimEnd() });
+    if (result.stderr) entries.push({ stream: 'err', text: result.stderr.trimEnd() });
+    entries.push({ stream: 'log', text: `FAIL ${label} typecheck` });
+    return { ok: false, entries };
+  }
+  const entries = [];
+  if (otherDiagnostics.length > 0) {
+    const unchanged = [...new Set(otherDiagnostics.map((line) => normalizeTscPath(line.match(TSC_DIAGNOSTIC_LINE)[1])))].sort();
+    const shown = unchanged.slice(0, 10).join(', ');
+    entries.push({ stream: 'log', text: `WARN ${label} typecheck: ${otherDiagnostics.length} pre-existing diagnostic(s) in ${unchanged.length} unchanged file(s) suppressed (${shown}${unchanged.length > 10 ? ', …' : ''}); they fail when their own file changes` });
+  }
+  if (ownDiagnostics.length > 0) {
+    for (const line of ownDiagnostics) entries.push({ stream: 'log', text: line });
+    entries.push({ stream: 'log', text: `FAIL ${label} typecheck` });
+    return { ok: false, entries };
+  }
+  entries.push({ stream: 'log', text: `PASS ${label} typecheck` });
+  return { ok: true, entries };
+}
+
+/**
+ * Acquire up to `wanted` typecheck slots under one shared deadline — the
+ * parallel phase's way to hold exactly as many slots as it will run
+ * compilers under, so the machine-wide cap still bounds concurrent tsc
+ * processes (each held slot authorizes one concurrent check). Returns
+ * the held slots — possibly fewer than `wanted` when the deadline cut
+ * the scan short — or null when none could be taken; slots already
+ * taken are released before returning null.
+ */
+export function acquireTscSlots(slotsDir, options = {}) {
+  const { wanted = 1, count = 3, maxWaitMs = 900_000, now = Date.now, ...rest } = options;
+  const deadline = now() + maxWaitMs;
+  const slots = [];
+  for (let index = 0; index < wanted; index += 1) {
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    const slot = acquireTscSlot(slotsDir, { ...rest, count, maxWaitMs: remaining });
+    if (slot === null) break;
+    slots.push(slot);
+  }
+  if (slots.length === 0) return null;
+  return slots;
+}
+
+/**
+ * Async twin of withTscSlot for the parallel phase: hold every acquired
+ * slot while body(slots) runs, releasing all on success, failure,
+ * timeout-free exit and on SIGINT/SIGTERM/SIGHUP — which also kills any
+ * in-flight typecheck children before re-raising the signal, so an
+ * interrupted run never leaks a compiler or a slot.
+ */
+export async function withTscSlots(slotsDir, options, body) {
+  const slots = acquireTscSlots(slotsDir, options);
+  if (slots === null) return { acquired: false };
+  const releaseAll = () => {
+    for (const slot of slots) {
+      try { slot.release(); } catch { /* release must never throw during exit */ }
+    }
+  };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const handlers = signals.map((signal) => {
+    const handler = () => {
+      for (const child of activeTypecheckChildren) {
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      }
+      releaseAll();
+      process.kill(process.pid, signal);
+    };
+    process.once(signal, handler);
+    return [signal, handler];
+  });
+  process.on('exit', releaseAll);
+  try {
+    return { acquired: true, result: await body(slots) };
+  } finally {
+    process.off('exit', releaseAll);
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+    releaseAll();
+  }
+}
+
+/**
+ * Run check jobs with at most `concurrency` in flight, preserving
+ * submission order in the returned results. A job that throws reports
+ * as its own failure instead of sinking the phase — the serial runner
+ * let one check's exception abort the rest, but a parallel phase that
+ * loses every other verdict to one bad job reports less, not more.
+ */
+export async function runCheckPool(jobs, concurrency) {
+  const results = new Array(jobs.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= jobs.length) return;
+      const job = jobs[index];
+      try {
+        results[index] = await job.run();
+      } catch (error) {
+        results[index] = {
+          ok: false,
+          entries: [
+            { stream: 'err', text: error instanceof Error ? error.message : String(error) },
+            { stream: 'log', text: `FAIL ${job.label}` },
+          ],
+        };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), jobs.length) }, worker));
+  return results;
+}
+
+/** A skip line is a zero-cost job so printed order stays canonical. */
+function skipTypecheckJob(text) {
+  return { label: text, compiles: false, run: async () => ({ ok: true, entries: [{ stream: 'log', text }] }) };
+}
+
+/** Whole-program file-list check (contrib/, scripts/) as a pool job. */
+function fileListTypecheckJob(root, files, label, spawnAsync) {
+  return {
+    label: `${label} typecheck`,
+    compiles: true,
+    run: async () => {
+      const result = await spawnAsync(process.execPath, fileListTypecheckArgs(files), {
+        cwd: root, timeoutMs: 300_000,
+      });
+      return fileListTypecheckReport(result, label);
+    },
+  };
+}
+
+/** Changed-file-scoped check (test/, examples+benchmarks/, root) as a pool job. */
+function scopedTypecheckJob(root, files, label, spawnAsync) {
+  return {
+    label: `${label} typecheck`,
+    compiles: true,
+    run: async () => {
+      const result = await spawnAsync(process.execPath, fileScopedTypecheckArgs(files), {
+        cwd: root, timeoutMs: 300_000,
+      });
+      return scopedTypecheckReport(root, result, files, label);
+    },
+  };
+}
+
+/**
+ * One tsconfig project check as a pool job, preserving the serial
+ * runner's native-first policy: tsgo when installed (diagnostic exits
+ * are final, crashes fall back), then tsc through run()'s verdict —
+ * timeout is a failure, never a retry. `cache` marks the backend
+ * project, whose tsc fallback alone wraps the shared tsbuildinfo
+ * copyin/copyout the serial block performed.
+ */
+function projectTypecheckJob(root, { config, nativeLabel, tscLabel, cache }, timeout, spawnAsync, exists) {
+  return {
+    label: tscLabel,
+    compiles: true,
+    run: async () => {
+      const entries = [];
+      const tsgo = resolve(root, 'node_modules/.bin/tsgo');
+      if (exists(tsgo)) {
+        const native = await spawnAsync(tsgo, typecheckArgs(root, config), {
+          cwd: root, timeoutMs: timeout * 1000,
+        });
+        const verdict = nativeTypecheckVerdict(native);
+        if (verdict !== null) {
+          // The serial runner streamed the native child's output and
+          // printed only the verdict — spawn errors never reached the
+          // log for a diagnostic-or-timeout result.
+          if (native.stdout) entries.push({ stream: 'log', text: native.stdout.trimEnd() });
+          if (native.stderr) entries.push({ stream: 'err', text: native.stderr.trimEnd() });
+          entries.push({ stream: 'log', text: `${verdict ? 'PASS' : 'FAIL'} ${nativeLabel}` });
+          return { ok: verdict, entries };
+        }
+        entries.push({ stream: 'err', text: 'Native compiler crashed; falling back to tsc' });
+      }
+      let cachePaths = null;
+      if (cache) {
+        cachePaths = tscCachePaths(root);
+        try {
+          copyBuildInfo(cachePaths.shared, cachePaths.local);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }
+      const tsc = await spawnAsync(process.execPath,
+        ['node_modules/typescript/bin/tsc', ...typecheckArgs(root, config)],
+        { cwd: root, timeoutMs: timeout * 1000 });
+      if (tsc.stdout) entries.push({ stream: 'log', text: tsc.stdout.trimEnd() });
+      if (tsc.stderr) entries.push({ stream: 'err', text: tsc.stderr.trimEnd() });
+      const passed = !tsc.error && tsc.status === 0;
+      if (tsc.error?.code === 'ETIMEDOUT') {
+        entries.push({ stream: 'log', text: `FAIL tsc timed out after ${timeout}s` });
+      } else {
+        entries.push({ stream: 'log', text: `${passed ? 'PASS' : 'FAIL'} ${tscLabel}` });
+      }
+      if (tsc.error && tsc.error.code !== 'ETIMEDOUT' && tsc.error.message) {
+        entries.push({ stream: 'err', text: tsc.error.message });
+      }
+      if (passed && cache) copyBuildInfo(cachePaths.local, cachePaths.shared);
+      return { ok: passed, entries };
+    },
+  };
+}
+
+/**
+ * Build the typecheck phase's job list in the serial runner's canonical
+ * order — contrib, scripts, test, examples, root, backend, web, desktop —
+ * with each check's skip/empty/preflight conditions evaluated exactly as
+ * the serial block evaluated them, so the printed PASS/SKIP lines are
+ * identical; only the scheduling changed.
+ */
+export function buildTypecheckJobs(root, { selection, projects, timeout, spawnAsync = spawnTypecheckAsync, exists = existsSync } = {}) {
+  const jobs = [];
+  const typescript = () => parserPackagePreflight(root, 'typescript', exists);
+
+  if (!selection.contribTypecheck) {
+    jobs.push(skipTypecheckJob('PASS contrib typecheck skipped: no contrib program input changed'));
+  } else {
+    const preflight = typescript();
+    if (!preflight.ok) {
+      jobs.push(skipTypecheckJob(`SKIP contrib typecheck: ${preflight.reason}`));
+    } else {
+      const files = contribProgramFiles(root);
+      jobs.push(files.length === 0
+        ? skipTypecheckJob('PASS contrib typecheck skipped: no program files under contrib/')
+        : fileListTypecheckJob(root, files, 'contrib', spawnAsync));
+    }
+  }
+
+  if (!selection.scriptsTypecheck) {
+    jobs.push(skipTypecheckJob('PASS scripts typecheck skipped: no scripts program input changed'));
+  } else {
+    const preflight = typescript();
+    if (!preflight.ok) {
+      jobs.push(skipTypecheckJob(`SKIP scripts typecheck: ${preflight.reason}`));
+    } else {
+      const files = scriptsProgramFiles(root);
+      jobs.push(files.length === 0
+        ? skipTypecheckJob('PASS scripts typecheck skipped: no program files under scripts/')
+        : fileListTypecheckJob(root, files, 'scripts', spawnAsync));
+    }
+  }
+
+  if (selection.testTypecheckFiles.length === 0) {
+    jobs.push(skipTypecheckJob('PASS test typecheck skipped: no changed TypeScript file under test/'));
+  } else {
+    const preflight = typescript();
+    jobs.push(!preflight.ok
+      ? skipTypecheckJob(`SKIP test typecheck: ${preflight.reason}`)
+      : scopedTypecheckJob(root, selection.testTypecheckFiles, 'test', spawnAsync));
+  }
+
+  if (selection.examplesTypecheckFiles.length === 0) {
+    jobs.push(skipTypecheckJob('PASS examples typecheck skipped: no changed TypeScript file under examples/ or benchmarks/'));
+  } else {
+    const preflight = typescript();
+    jobs.push(!preflight.ok
+      ? skipTypecheckJob(`SKIP examples typecheck: ${preflight.reason}`)
+      : scopedTypecheckJob(root, selection.examplesTypecheckFiles, 'examples', spawnAsync));
+  }
+
+  if (selection.rootTypecheckFiles.length === 0) {
+    jobs.push(skipTypecheckJob('PASS root typecheck skipped: no changed TypeScript file at the repository root'));
+  } else {
+    const preflight = typescript();
+    jobs.push(!preflight.ok
+      ? skipTypecheckJob(`SKIP root typecheck: ${preflight.reason}`)
+      : scopedTypecheckJob(root, selection.rootTypecheckFiles, 'root', spawnAsync));
+  }
+
+  if (!projects.backend) {
+    jobs.push(skipTypecheckJob('PASS backend typecheck skipped: no backend change'));
+  } else {
+    jobs.push(projectTypecheckJob(root,
+      { config: 'tsconfig.json', nativeLabel: 'tsgo --noEmit', tscLabel: 'tsc --noEmit', cache: true },
+      timeout, spawnAsync, exists));
+  }
+
+  if (!projects.web) {
+    jobs.push(skipTypecheckJob('PASS web typecheck skipped: no changed path under src/web-ui/'));
+  } else {
+    jobs.push(projectTypecheckJob(root,
+      { config: 'src/web-ui/tsconfig.json', nativeLabel: 'web typecheck', tscLabel: 'web typecheck', cache: false },
+      timeout, spawnAsync, exists));
+  }
+
+  if (!projects.desktop) {
+    jobs.push(skipTypecheckJob('PASS desktop typecheck skipped: no desktop change'));
+  } else {
+    jobs.push(projectTypecheckJob(root,
+      { config: 'desktop/tsconfig.json', nativeLabel: 'desktop typecheck', tscLabel: 'desktop typecheck', cache: false },
+      timeout, spawnAsync, exists));
+  }
+
+  return jobs;
 }
 
 /** Scope the guard's failing file lists while preserving unexpected failures. */
@@ -3189,7 +3611,7 @@ export function verifyForceRequested(argv, env = process.env) {
   return /^(?:1|true|yes|on)$/i.test(env.PHANTOM_VERIFY_FORCE ?? '');
 }
 
-function main() {
+async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   let comparison;
   let dedupe = null;
@@ -3559,95 +3981,21 @@ function main() {
     if (!Number.isFinite(timeout) || !Number.isInteger(timeout * 1000) || timeout * 1000 < 1 || timeout * 1000 > 2_147_483_647) {
       throw new Error('PHANTOM_TSC_TIMEOUT_SECONDS must be a positive number of seconds within the supported timeout range');
     }
-    const held = withTscSlot(tscSlotsDir(root), { count: tscSlotCount(), maxWaitMs: timeout * 1000 }, () => {
-      mkdirSync(resolve(root, '.ashlr-gate/verify'), { recursive: true });
-      if (!selection.contribTypecheck) {
-        console.log('PASS contrib typecheck skipped: no contrib program input changed');
-      } else {
-        const contrib = parserPackagePreflight(root, 'typescript');
-        if (!contrib.ok) {
-          console.log(`SKIP contrib typecheck: ${contrib.reason}`);
-        } else {
-          const contribFiles = contribProgramFiles(root);
-          if (contribFiles.length === 0) {
-            console.log('PASS contrib typecheck skipped: no program files under contrib/');
-          } else if (!runContribTypecheck(root, contribFiles)) {
-            process.exitCode = 1;
-          }
-        }
+    mkdirSync(resolve(root, '.ashlr-gate/verify'), { recursive: true });
+    const jobs = buildTypecheckJobs(root, { selection, projects, timeout });
+    const compilers = jobs.reduce((count, job) => count + (job.compiles ? 1 : 0), 0);
+    const held = await withTscSlots(tscSlotsDir(root), {
+      wanted: Math.min(Math.max(compilers, 1), tscSlotCount()),
+      count: tscSlotCount(),
+      maxWaitMs: timeout * 1000,
+    }, async (slots) => {
+      console.log(`typecheck: ${compilers} compiler run(s), ${slots.length} at a time`);
+      const results = await runCheckPool(jobs, slots.length);
+      for (const result of results) {
+        printCheckEntries(result.entries);
+        if (!result.ok) process.exitCode = 1;
       }
-      if (!selection.scriptsTypecheck) {
-        console.log('PASS scripts typecheck skipped: no scripts program input changed');
-      } else {
-        const scripts = parserPackagePreflight(root, 'typescript');
-        if (!scripts.ok) {
-          console.log(`SKIP scripts typecheck: ${scripts.reason}`);
-        } else {
-          const scriptsFiles = scriptsProgramFiles(root);
-          if (scriptsFiles.length === 0) {
-            console.log('PASS scripts typecheck skipped: no program files under scripts/');
-          } else if (!runScriptsTypecheck(root, scriptsFiles)) {
-            process.exitCode = 1;
-          }
-        }
-      }
-      if (selection.testTypecheckFiles.length === 0) {
-        console.log('PASS test typecheck skipped: no changed TypeScript file under test/');
-      } else {
-        const testTs = parserPackagePreflight(root, 'typescript');
-        if (!testTs.ok) {
-          console.log(`SKIP test typecheck: ${testTs.reason}`);
-        } else if (!runTestTypecheck(root, selection.testTypecheckFiles)) {
-          process.exitCode = 1;
-        }
-      }
-      if (selection.examplesTypecheckFiles.length === 0) {
-        console.log('PASS examples typecheck skipped: no changed TypeScript file under examples/ or benchmarks/');
-      } else {
-        const examplesTs = parserPackagePreflight(root, 'typescript');
-        if (!examplesTs.ok) {
-          console.log(`SKIP examples typecheck: ${examplesTs.reason}`);
-        } else if (!runExamplesTypecheck(root, selection.examplesTypecheckFiles)) {
-          process.exitCode = 1;
-        }
-      }
-      if (selection.rootTypecheckFiles.length === 0) {
-        console.log('PASS root typecheck skipped: no changed TypeScript file at the repository root');
-      } else {
-        const rootTs = parserPackagePreflight(root, 'typescript');
-        if (!rootTs.ok) {
-          console.log(`SKIP root typecheck: ${rootTs.reason}`);
-        } else if (!runRootTypecheck(root, selection.rootTypecheckFiles)) {
-          process.exitCode = 1;
-        }
-      }
-      if (projects.backend) {
-        const native = runNativeTypecheck(root, timeout);
-        if (native !== null) {
-          console.log(`${native ? 'PASS' : 'FAIL'} tsgo --noEmit`);
-          if (!native) process.exitCode = 1;
-        } else {
-          const cache = tscCachePaths(root);
-          try {
-            copyBuildInfo(cache.shared, cache.local);
-          } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
-          }
-          if (run('tsc --noEmit', 'node_modules/typescript/bin/tsc', typecheckArgs(root), timeout)) {
-            copyBuildInfo(cache.local, cache.shared);
-          }
-        }
-      } else console.log('PASS backend typecheck skipped: no backend change');
-      if (projects.web) {
-        if (!runWebTypecheck(root, timeout, run)) process.exitCode = 1;
-      } else {
-        console.log('PASS web typecheck skipped: no changed path under src/web-ui/');
-      }
-      if (projects.desktop) {
-        if (!runDesktopTypecheck(root, timeout, run)) process.exitCode = 1;
-      } else {
-        console.log('PASS desktop typecheck skipped: no desktop change');
-      }
+      return results;
     });
     if (!held.acquired) {
       console.log(`FAIL tsc slot wait: no typecheck slot freed within ${timeout}s`);
@@ -3667,4 +4015,9 @@ function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`FAIL verify-changed: ${error?.stack ?? error}`);
+    process.exitCode = 1;
+  });
+}
