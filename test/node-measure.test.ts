@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { nodeBeatCapacity, nodeSampleHostId } from '../src/core/drive/nodes/capacity-sample.js';
+import { hostnameNodeId } from '../src/core/drive/nodes/node-id.js';
 import { isNodeCapacity, type NodeCapacitySample } from '../src/core/drive/nodes/state.js';
 import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
 import { cmdNodeMeasure } from '../src/cli/node-measure.js';
@@ -59,6 +60,17 @@ describe('nodeBeatCapacity', () => {
   it('sanitizes the host id to the sample alphabet and length', () => {
     expect(nodeSampleHostId(() => 'a'.repeat(300))).toHaveLength(100);
     expect(nodeSampleHostId(() => 'my mac.local')).toBe('my-mac.local');
+  });
+});
+
+describe('hostnameNodeId', () => {
+  it('folds the hostname into the node-id alphabet every join path shares', () => {
+    expect(hostnameNodeId(() => 'My MacBook Pro.local')).toBe('My-MacBook-Pro.local');
+    expect(hostnameNodeId(() => 'a'.repeat(300))).toHaveLength(100);
+    // A leading non-alphanumeric survives the fold and fails validId — each
+    // caller (join, pool join, capacity) refuses it by name rather than
+    // inventing an id.
+    expect(hostnameNodeId(() => '_hidden')).toBe('_hidden');
   });
 });
 

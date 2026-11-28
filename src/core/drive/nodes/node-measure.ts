@@ -25,6 +25,7 @@ import * as os from 'node:os';
 import { parseLinuxMemory, parseMemoryPressure, parseVmStat } from '../../resources/telemetry-parsers.js';
 import { parseLinuxPressureLevel, parseSwapUsage } from '../../run/host-headroom.js';
 import { childrenFromRows, harnessFor, harnessSessions, type ProcessRow } from './harness-adapters.js';
+import { hostnameNodeId } from './node-id.js';
 import type { NodeSnapshot, ProcessSource } from './capacity-model.js';
 
 export type CommandRunner = (file: string, args: string[], timeoutMs: number) => Promise<string | null>;
@@ -68,7 +69,8 @@ export const defaultMeasureHost: MeasureHost = {
 
 export interface MeasureOptions {
   host?: MeasureHost;
-  /** Node id written to the document; defaults to the short host name. */
+  /** Node id written to the document; defaults to this computer's sanitized
+   * hostname — the same id a bare `phm node join` advertises. */
   node?: string;
   /** CPU utilisation window. */
   cpuWindowMs?: number;
@@ -228,7 +230,7 @@ export async function measureNode(options: MeasureOptions = {}): Promise<NodeSna
   // os.loadavg() always returns [0,0,0] on Windows; that stub is not a load reading.
   const load = io.platform === 'win32' ? null : io.loadavg();
   return {
-    node: options.node ?? io.hostname().replace(/\.local$/, ''),
+    node: options.node ?? hostnameNodeId(io.hostname),
     measuredAtMs: io.now(),
     platform: io.platform,
     cpu: { cores: after.length, load: load !== null && load.length === 3 && load.every(Number.isFinite) ? [load[0]!, load[1]!, load[2]!] : null,

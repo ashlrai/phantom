@@ -914,6 +914,21 @@ describe('standalone join node id default', () => {
       expect(out['next']).toBe(`phm node beat --node My-MacBook-Pro --session ${out['session']} --watch`);
     } finally { vi.restoreAllMocks(); }
   });
+  it('keeps the .local suffix so the id matches the capacity document node', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      // os.hostname() reports 'Foo.local' on macOS; join, pool join and
+      // `phm node capacity` share one hostname fold, so all three advertise
+      // 'Foo.local' — a route plan's nodeId then names the joined node.
+      const code = await cmdNodeFleet('join', ['--owner', 'acme', '--caps', 'build', '--json'],
+        { store, hostname: () => 'My MacBook Pro.local' });
+      expect(code).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ nodeId: 'My-MacBook-Pro.local' });
+      expect(store.state.nodes.map(n => n.nodeId)).toEqual(['My-MacBook-Pro.local']);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('an explicit --node still wins over the hostname default', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });

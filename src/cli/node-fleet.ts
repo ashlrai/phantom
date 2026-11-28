@@ -4,6 +4,7 @@ import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/node
 import { PROVIDER_LOGIN_COMMANDS, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
+import { hostnameNodeId } from '../core/drive/nodes/node-id.js';
 import { validId, type NodeAuth } from '../core/drive/nodes/state.js';
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
@@ -566,7 +567,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // prints (node-pool.ts) instead of the bare missing-flag error, which never
       // says why --node is needed on a join that was meant to default it.
       if (!flags.has('--node')) {
-        const id = (deps.hostname ?? hostname)().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
+        const id = hostnameNodeId(deps.hostname ?? hostname);
         if (!validId(id)) throw new UsageError('missing-flag',
           'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.',
           'Pass --node <id>: node ids start with a letter or digit and use only letters, digits and . _ : / - . Run: phm node --help');

@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
 import type { NodeCapacity } from './capacity.js';
+import { hostnameNodeId } from './node-id.js';
 import type { NodeCapacitySample } from './state.js';
 
 /**
@@ -11,9 +12,10 @@ const REPORTABLE_HELD: ReadonlySet<string> = new Set([
   'memory-unmeasured', 'memory-pressure', 'disk-unmeasured', 'disk-pressure',
 ]);
 
-/** The physical-host id a capacity sample carries; one transform for worker and manual beats. */
+/** The physical-host id a capacity sample carries; the same hostname fold a
+ * default node id uses, so worker and manual beats group by one transform. */
 export function nodeSampleHostId(host: () => string = hostname): string {
-  return host().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
+  return hostnameNodeId(host);
 }
 
 export interface BeatCapacityReport {
