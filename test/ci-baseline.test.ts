@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; masterHeadBranch?: string; prEvent?: string; prHeadBranch?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -103,12 +103,27 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
     } else if (endpoint.includes('/actions/runs?')) {
       const isMaster = endpoint.includes(master);
       const conclusion = (isMaster ? options.masterRunConclusion : undefined) ?? options.runConclusion;
-      value = { total_count: 1, workflow_runs: [{ id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, ...(conclusion !== undefined ? { conclusion } : {}) }] };
+      value = { total_count: 1, workflow_runs: [{ id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, event: isMaster ? options.masterEvent : options.prEvent, head_branch: isMaster ? options.masterHeadBranch : options.prHeadBranch, ...(conclusion !== undefined ? { conclusion } : {}) }] };
     } else throw new Error(`unexpected call ${args.join(' ')}`);
     return success(JSON.stringify(value));
   };
   return { gh, calls };
 }
+
+/** A `with:` block for a synthetic actions/checkout step echo. */
+const checkoutWith = (lines: string) => `##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n${lines}##[endgroup]\n`;
+const CHECKOUT_UNPINNED = checkoutWith('  fetch-depth: 0\n  persist-credentials: false\n');
+const checkoutRefLog = (ref: string) => checkoutWith(`  ref: ${ref}\n  fetch-depth: 0\n`);
+
+/** Swaps the default two-line git-echo prefix of the given job logs for a
+ *  checkout-step prefix, for head-proof variants the fixture options do not
+ *  cover. Only valid while the base mock emits the default prefix. */
+const withJobLogPrefix = (gh: CloudGh, jobIds: number[], prefix: string): CloudGh => async args => {
+  const result = await gh(args);
+  const endpoint = args[1] ?? '';
+  if (!jobIds.some(id => endpoint.endsWith(`/jobs/${id}/logs`))) return result;
+  return { ...result, stdout: `${prefix}${result.stdout.split('\n').slice(2).join('\n')}` };
+};
 
 describe('CI baseline evidence', () => {
   it.each(['  ref: master\n', ''])(
@@ -538,6 +553,94 @@ describe('CI baseline evidence', () => {
       expect(report.groups).toEqual([]);
       expect(report.freshness.every(p => p.state === 'unknown')).toBe(true);
     }
+  });
+  it.each(['push', 'schedule', 'workflow_dispatch'] as const)(
+    'verifies an unpinned checkout on a %s master run',
+    async event => {
+      // The scheduled ops workflows (unrelated-pr-recover, preflight-fixer,
+      // perf-budget, companion-smoke, release-flow-metrics, custody) and
+      // push-triggered master runs checkout the default ref unpinned; on
+      // those events the unpinned checkout resolves to the run's head SHA,
+      // so it is valid head proof. Without this every tip they touch read
+      // master unknown and freshness stayed unreachable.
+      const { gh } = github({ count: 1, pass: true, masterEvent: event, masterHeadBranch: 'master' });
+      const report = await analyzeCiBaseline('owner/repo', withJobLogPrefix(gh, [10, 30], CHECKOUT_UNPINNED));
+      expect(report.master).toEqual({ head: master, known: true });
+      expect(report.groups[0]).toMatchObject({ master: 'pass', classification: 'probable-flake' });
+      expect(report.freshness.map(p => p.state)).toEqual(['fresh']);
+    },
+  );
+  it('keeps an unpinned checkout unverifiable when the run event is unknown or a pull request', async () => {
+    for (const event of [undefined, 'pull_request'] as const) {
+      const { gh } = github({ count: 1, pass: true, masterEvent: event, masterHeadBranch: 'master' });
+      const report = await analyzeCiBaseline('owner/repo', withJobLogPrefix(gh, [10, 30], CHECKOUT_UNPINNED));
+      expect(report.master).toEqual({ head: master, known: false });
+    }
+  });
+  it('resolves a branch-name checkout ref only on push and schedule master runs', async () => {
+    // `ref: master` on a push/schedule run names the run's own head_branch,
+    // whose tip is the head SHA; on workflow_dispatch the selected ref can
+    // be a tag or another branch, so a named ref stays unverifiable there,
+    // as does any other branch name.
+    for (const [event, ref, known] of [
+      ['push', 'master', true],
+      ['schedule', 'master', true],
+      ['workflow_dispatch', 'master', false],
+      ['push', 'release', false],
+    ] as const) {
+      const { gh } = github({ count: 1, pass: true, masterEvent: event, masterHeadBranch: 'master' });
+      const report = await analyzeCiBaseline('owner/repo', withJobLogPrefix(gh, [10, 30], checkoutRefLog(ref)));
+      expect(report.master).toEqual({ head: master, known });
+    }
+  });
+  it('keeps pull_request unpinned and own-branch checkouts unverifiable', async () => {
+    // On pull_request events the unpinned default is the merge commit, not
+    // the head, and a branch-name ref resolves to that branch's tip —
+    // neither proves the analyzed head, so freshness still fails closed.
+    const { gh } = github({ count: 1, pass: true, prEvent: 'pull_request', prHeadBranch: 'feature' });
+    const unpinned = await analyzeCiBaseline('owner/repo', withJobLogPrefix(gh, [20], CHECKOUT_UNPINNED));
+    expect(unpinned.freshness.map(p => p.state)).toEqual(['unknown']);
+    const ownBranch = await analyzeCiBaseline('owner/repo', withJobLogPrefix(gh, [20], checkoutRefLog('feature')));
+    expect(ownBranch.freshness.map(p => p.state)).toEqual(['unknown']);
+  });
+  it('reads every page of a capped master runs list', async () => {
+    // A quiet tip accumulates hundreds of scheduled ops runs; a single
+    // per_page=100 page can no longer prove the list complete, so the read
+    // pages until total_count is covered or the cap is hit.
+    const { gh } = github({ count: 1, pass: true });
+    let pages = 0;
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
+      pages += 1;
+      const pad = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({
+        id: from + i, workflow_id: 1, status: 'completed', head_sha: master,
+        path: '.github/workflows/ci.yml',
+      }));
+      const workflow_runs = pages === 1
+        ? [{ id: 1, workflow_id: 1, status: 'completed', head_sha: master, path: '.github/workflows/ci.yml' }, ...pad(2, 99)]
+        : pad(101, 50);
+      return { ok: true, stdout: JSON.stringify({ total_count: 150, workflow_runs }), stderr: '' };
+    });
+    expect(pages).toBe(2);
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh']);
+  });
+  it('marks the master runs list unknown past the page cap', async () => {
+    const { gh } = github({ count: 1, pass: true });
+    let pages = 0;
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
+      pages += 1;
+      const workflow_runs = Array.from({ length: 100 }, (_, i) => ({
+        id: pages * 1000 + i, workflow_id: 1, status: 'completed', head_sha: master,
+        path: '.github/workflows/ci.yml',
+      }));
+      return { ok: true, stdout: JSON.stringify({ total_count: 501, workflow_runs }), stderr: '' };
+    });
+    expect(pages).toBe(5);
+    expect(report.master).toEqual({ head: master, known: false });
   });
   it('does not infer independence with unresolved imports', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ imports: "import helper from '#helper';" }).gh);

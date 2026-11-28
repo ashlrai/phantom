@@ -43,10 +43,20 @@ dependency-audit job), recording `actions/checkout` steps whose resolved
 Every Git SHA echo and source-binding receipt in the same job log must
 identify the analyzed head, even when both forms of proof appear together.
 A later conflicting receipt invalidates earlier matching proof. For jobs
-using checkout ref echoes as proof, the ref must equal the analyzed head exactly. An
-unpinned checkout (which falls back to the event's merge commit on pull
-requests), a non-SHA ref or a second checkout of anything else leaves the
-job unverifiable. A log with a checkout step and no valid head proof keeps
+using checkout ref echoes as proof, the ref must equal the analyzed head exactly —
+with one event-aware exception. On `push`, `schedule` and
+`workflow_dispatch` runs the unpinned checkout resolves to the ref tip the
+run recorded as its head SHA rather than a merge commit, and a `ref:`
+naming the run's own head branch resolves the same way on `push` and
+`schedule` (dispatch can select tags and other refs, so a named ref there
+stays unverifiable). That is the only proof the scheduled ops workflows —
+the unrelated-PR recoverer, the preflight fixer, the perf and
+companion-smoke drift runs, release-flow metrics and the custody lane —
+can ever emit, and without it every tip they land on read master unknown.
+On `pull_request` events nothing changes: an unpinned checkout falls back
+to the merge commit, a branch-name ref resolves to that branch's tip, and
+a non-SHA ref or a second checkout of anything else still leaves the job
+unverifiable. A log with a checkout step and no valid head proof keeps
 freshness unknown even when it contains no recognizable failure or test pass.
 Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
@@ -624,11 +634,12 @@ verbose per-test line (`✓ file > suite > test`) resolves only the named
 test, while the default reporter's green-module line (`✓ file (N tests)`)
 resolves any failure identity in that file because every test the module
 contains passed on that run. Other pass output does not establish a test
-pass. The scan caps open PRs, runs, and jobs
-at 100 each. A run or job listing supplies evidence only when its item count
-matches `total_count` and each item has a distinct, valid ID. Incomplete or
-capped listings leave that evidence unknown. Master reproduction remains an
-explicit step in the fix brief.
+pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
+listings up to 500 runs (five 100-run pages) since scheduled ops runs can
+put hundreds on one quiet tip. A run or job listing supplies evidence only
+when its item count matches `total_count` and each item has a distinct,
+valid ID. Incomplete or capped listings leave that evidence unknown.
+Master reproduction remains an explicit step in the fix brief.
 
 Groups also come from master evidence alone. The observation groups
 above require an open PR to reproduce a failure, but master runs at

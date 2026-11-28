@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files: { path: string }[] };
-type Run = { id: number; head_sha: string; workflow_id: number; status: string; conclusion?: string; path?: string };
+type Run = { id: number; head_sha: string; workflow_id: number; status: string; conclusion?: string; path?: string; event?: string; head_branch?: string };
 type Job = { id: number; conclusion: string; head_sha: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number };
 
@@ -53,6 +53,10 @@ function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, to
     rows.every(row => Number.isSafeInteger(row?.id) && row.id > 0) &&
     new Set(rows.map(row => row.id)).size === rows.length;
 }
+
+/** Pages of 100 the runs list may span before the read counts as capped —
+ *  scheduled ops workflows alone can put hundreds of runs on one quiet tip. */
+const RUNS_LIST_MAX_PAGES = 5;
 
 const clean = (s: string) => scrubSecrets(stripVTControlCharacters(s)).slice(0, 2000);
 const lines = (s: string) => stripVTControlCharacters(s).split('\n').map(l => l.replace(/^\d{4}-\d\d-\d\dT\S+\s+/, '').trim());
@@ -102,13 +106,45 @@ const BOUND_LINE = /^Bound candidate ([a-f0-9]{40}) to event (?:tree|merge) [a-f
 // event default (the merge commit on pull_request), and a second checkout
 // of anything else makes the workspace ambiguous, so either leaves the
 // job unverifiable.
+//
+// The event default is not always the merge commit: on `push`, `schedule`
+// and `workflow_dispatch` runs the unpinned checkout resolves to the ref
+// tip the run recorded as its head SHA, so it verifies exactly like a
+// pinned `ref:` — that is the only proof the scheduled ops workflows
+// (the unrelated-PR recoverer, the preflight fixer, the perf and
+// companion-smoke drift runs, release-flow metrics, the custody contract
+// lane) can ever emit, and without it every one of their runs on a tip
+// marked master unknown. A `ref:` naming the run's own head_branch
+// resolves the same way on `push` and `schedule` (the branch tip is the
+// head SHA); `workflow_dispatch` can select tags and other refs, so a
+// named ref there stays unverifiable, as does every named ref on
+// pull_request events (it resolves to that branch's tip, not the PR
+// merge). Everything else — a different branch, tag, PR ref, expression
+// or SHA — still never verifies.
 const CHECKOUT_GROUP = /^##\[group\]Run actions\/checkout@\S/;
 const CHECKOUT_GROUP_END = '##[endgroup]';
 const CHECKOUT_WITH = 'with:';
 const CHECKOUT_ENV = 'env:';
-const CHECKOUT_REF = /^ref:\s*([a-f0-9]{40})$/;
+const CHECKOUT_REF = /^ref:\s*(\S+)\s*$/;
 
-function checkoutRefsVerify(output: string[], head: string): boolean {
+/** Events whose unpinned checkout resolves to the run's own head SHA. */
+const CHECKOUT_EVENT_HEAD = new Set(['push', 'schedule', 'workflow_dispatch']);
+/** Of those, the events where a branch-name `ref:` provably resolves to the
+ *  run's head_branch tip — dispatch can select tags and other refs, so a
+ *  named ref there stays unverifiable. */
+const CHECKOUT_EVENT_BRANCH_REF = new Set(['push', 'schedule']);
+
+interface CheckoutRunContext {
+  /** The workflow run's trigger event (`push`, `pull_request`, `schedule`, ...). */
+  event?: string;
+  /** The run's head branch name (`master` on default-branch runs). */
+  headBranch?: string;
+}
+
+function checkoutRefsVerify(output: string[], head: string, run?: CheckoutRunContext): boolean {
+  const eventHead = run?.event !== undefined && CHECKOUT_EVENT_HEAD.has(run.event);
+  const branchRef = eventHead && run?.event !== undefined && CHECKOUT_EVENT_BRANCH_REF.has(run.event) &&
+    typeof run.headBranch === 'string' && run.headBranch !== '';
   let groups = 0;
   let bad = false;
   let inCheckout = false;
@@ -117,7 +153,8 @@ function checkoutRefsVerify(output: string[], head: string): boolean {
   const close = () => {
     if (!inCheckout) return;
     groups++;
-    if (ref !== head) bad = true;
+    const resolves = ref === head || (ref === null ? eventHead : branchRef && ref === run?.headBranch);
+    if (!resolves) bad = true;
     inCheckout = false;
     inWith = false;
     ref = null;
@@ -2266,11 +2303,31 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       return r.ok ? JSON.parse(r.stdout) as T : null;
     } catch { return null; }
   }
-  async function masterRunsAt(ref: string): Promise<Run[] | null> {
-    const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
-    if (!data || !completeActionsPage(data.workflow_runs, data.total_count)) return null;
+  /** Every page of a workflow-runs list, or null when the API cannot prove the
+   *  list complete inside the page cap — the same unknown a truncated single
+   *  page produced, never a partial read. Rows must carry unique positive ids
+   *  across pages, matching completeActionsPage's contract per page. */
+  async function listWorkflowRuns(endpoint: string): Promise<Run[] | null> {
+    const all: Run[] = [];
     const seen = new Set<number>();
-    return data.workflow_runs
+    for (let page = 1; page <= RUNS_LIST_MAX_PAGES; page += 1) {
+      const data = await json<{ workflow_runs: Run[]; total_count: number }>(`${endpoint}&page=${page}`);
+      if (!data || !Array.isArray(data.workflow_runs) || !Number.isSafeInteger(data.total_count) || data.total_count < 0) return null;
+      for (const row of data.workflow_runs) {
+        if (row === null || typeof row !== 'object' || !Number.isSafeInteger(row.id) || row.id <= 0 || seen.has(row.id)) return null;
+        seen.add(row.id);
+        all.push(row);
+      }
+      if (all.length === data.total_count) return all;
+      if (all.length > data.total_count || data.workflow_runs.length < 100) return null;
+    }
+    return null;
+  }
+  async function masterRunsAt(ref: string): Promise<Run[] | null> {
+    const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
+    if (runs === null) return null;
+    const seen = new Set<number>();
+    return runs
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
       .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }
@@ -2321,7 +2378,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // through the runner's resolved `with: ref:` echo instead; it
       // verifies only when every checkout step in the log pins `ref:` to
       // the head.
-      if (checkoutRefsVerify(output, head)) {
+      if (checkoutRefsVerify(output, head, { event: run.event, headBranch: run.head_branch })) {
         result.push({ conclusion: job.conclusion, text: r.stdout });
         continue;
       }
@@ -2667,13 +2724,13 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const freshness: { pr: number; head: string; state: string; reason?: string }[] = [];
   const observations: Observation[] = [];
   for (const pr of prs) {
-    const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
-    if (!data || !completeActionsPage(data.workflow_runs, data.total_count) || data.workflow_runs.length === 0) {
+    const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
+    if (runs === null || runs.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
     }
     const seen = new Set<number>();
-    const latest = data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    const latest = runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;
