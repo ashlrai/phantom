@@ -142,7 +142,7 @@ export async function cmdFleetImessageTasks(args: string[], deps: FleetImessageT
         const report = taskReport.parse(visible);
         const healthy = report.state === 'healthy' && report.ok !== false;
         const tasks = healthy ? (report.tasks ?? []).filter(task => teammateTaskLedgerMatch(task, filter)) : [];
-        visible = { ...visible, selection: filter, matched: healthy ? tasks.length > 0 : null, tasks };
+        visible = { ...visible, selection: filter, matched: healthy ? tasks.length : null, tasks };
       }
     }
     output(JSON.stringify(visible, null, json ? undefined : 2));
