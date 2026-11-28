@@ -634,6 +634,7 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-fast-inputs.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
+  '.github/scripts/ci-os-paths.mjs': ['.github/workflows/ci.yml'],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1406,6 +1407,13 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fast-inputs.mjs': '(fast-inputs)',
   'ci-green-reuse.mjs': '(green-reuse)',
   'ci-mcp-selection.mjs': '(mcp-selection)',
+  // ci-os-paths runs as the classify job's single-line "Classify
+  // OS-sensitive paths" step on every pull_request and merge_group: a
+  // pure diff classifier whose only failure output is its own error
+  // line (a changedPaths git failure), and a classify failure skips
+  // every lane-dependent job -- without the group those PRs read
+  // unknown and queue no fix.
+  'ci-os-paths.mjs': '(os-paths)',
 };
 const CI_SCRIPT_GATE_FILES = new Set(Object.keys(CI_SCRIPT_GATES).map(base => `.github/scripts/${base}`));
 const CI_STEP_GROUP = /^##\[group\]Run(?:\s+(.*))?$/;
