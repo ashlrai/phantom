@@ -281,6 +281,14 @@ BEGIN/END UNTRUSTED BOT SEATS markers, and `phm bots list|show|explain
 triggers, lane needs, memory pointer and needs-you titles — under
 BEGIN/END UNTRUSTED BOT RECORDS markers, each with `--json` carrying the
 block as `framed` beside the full result at the same 32 KiB clip bound.
+`phm fleet teammate-texts --frame <cli>` frames the unanswered iMessage
+texts allowlisted teammates sent that still wait for a reply — every
+preview is channel-relayed text — under BEGIN/END UNTRUSTED TEAMMATE
+TEXTS markers, with `--json` carrying the block as `framed` beside the
+full read, the observed waiting count and the honest `sourceState=` on
+the tail so a missing or degraded ledger names its state inside the
+block rather than an invented empty inbox, and `--frame` refused with
+`--answered`, which stays a write.
 
 ## Write
 
