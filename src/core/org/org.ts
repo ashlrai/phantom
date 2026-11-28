@@ -19,6 +19,10 @@ function fail(message: string): never { throw new OrgError(message); }
 export const ORG_FILE_MAX_BYTES = 256 * 1024;
 export const orgIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const orgShareSchema = z.number().min(0).max(100);
+/** True when `id` could be declared in org.toml. joinOrg quotes a refused id
+ * into "add this" guidance only when it is declarable — an id that fails
+ * orgIdSchema can never be added, so suggesting it would teach a broken edit. */
+const declarableOrgId = (id: string): boolean => orgIdSchema.safeParse(id).success;
 export const orgJoinRecordSchema = z.object({
   v: z.literal(1),
   member: orgIdSchema,
@@ -255,12 +259,23 @@ export function joinOrg(org: Org, req: { member: string; machine: string; optIn:
   // Identity refusals name the declared ids and who fixes a missing one: a first
   // join on a new machine hits exactly these errors, and "not declared" alone
   // cannot tell a typo from an entry the leader has not added to org.toml yet.
+  // The notes below name the org.toml fields the leader must declare — fields,
+  // not a TOML layout, because org.toml files in the wild use both
+  // [[members.x]] blocks and inline arrays and only the leader's file knows
+  // which syntax it already has. Only declarable ids are quoted: an id that
+  // fails orgIdSchema can never be added, so suggesting it teaches a broken edit.
   const memberIds = org.members.map((x) => x.id);
+  const memberNote = declarableOrgId(req.member) && declarableOrgId(req.machine)
+    ? ` The leader adds a [[members]] entry — id "${req.member}", a name and a role — with "${req.machine}" under its machines and each offered lane under its contributions.`
+    : '';
   const m = org.members.find((x) => x.id === req.member)
-    ?? fail(`Unknown member ${req.member}. This org.toml declares: ${memberIds.join(', ')}. If yours is missing, ask the leader to add it to org.toml before join.`);
+    ?? fail(`Unknown member ${req.member}. This org.toml declares: ${memberIds.join(', ')}. If yours is missing, ask the leader to add it to org.toml before join.${memberNote}`);
   const machineIds = m.machines.map((x) => x.id);
+  const machineNote = declarableOrgId(req.machine)
+    ? ` It is id "${req.machine}" under ${m.id}'s machines list.`
+    : '';
   const mach = m.machines.find((x) => x.id === req.machine)
-    ?? fail(`${req.machine} is not a declared machine of ${m.id}. Declared machines: ${machineIds.length ? machineIds.join(', ') : 'none'}. Pick a declared id, or ask the leader to add this machine to org.toml.`);
+    ?? fail(`${req.machine} is not a declared machine of ${m.id}. Declared machines: ${machineIds.length ? machineIds.join(', ') : 'none'}. Pick a declared id, or ask the leader to add this machine to org.toml.${machineNote}`);
   const here = opts.host ?? hostname();
   if (mach.host && !sameHost(mach.host, here)) {
     // The declared host pins the machine to one computer. Name the way
@@ -277,7 +292,7 @@ export function joinOrg(org: Org, req: { member: string; machine: string; optIn:
   const laneIds = m.contributions.map((x) => x.lane);
   const lanes = req.optIn.map((o) => {
     const c = m.contributions.find((x) => x.lane === o.lane)
-      ?? fail(`${m.id} does not declare lane ${o.lane}. Declared lanes: ${laneIds.length ? laneIds.join(', ') : 'none'}. Pick a declared lane, or ask the leader to add the contribution in org.toml.`);
+      ?? fail(`${m.id} does not declare lane ${o.lane}. Declared lanes: ${laneIds.length ? laneIds.join(', ') : 'none'}. Pick a declared lane, or ask the leader to add the contribution in org.toml.${declarableOrgId(o.lane) ? ` It is lane "${o.lane}" with a share (0-100) under ${m.id}'s contributions.` : ''}`);
     const share = o.share ?? c.share;
     if (!Number.isFinite(share) || share < 0 || share > c.share) fail(`Share for ${o.lane} must be between 0 and the declared ${c.share}.`);
     return { lane: o.lane, share };

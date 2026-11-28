@@ -173,6 +173,34 @@ describe('join', () => {
     expect(() => joinOrg(o3, { member: 'newbie', machine: 'n-mac', optIn: [] }, { dir }))
       .toThrow(/Declared machines: none/);
   });
+  it('names the org.toml fields the leader must declare on identity refusals', () => {
+    const dir = tmp();
+    const o = org();
+    // A declarable member+machine pair gets the full [[members]] entry guidance.
+    expect(() => joinOrg(o, { member: 'ghost', machine: 'ghost-mac', optIn: [] }, { dir }))
+      .toThrow(/before join\. The leader adds a \[\[members\]\] entry — id "ghost", a name and a role — with "ghost-mac" under its machines and each offered lane under its contributions\./);
+    // An undeclared machine names the field it joins under the known member.
+    expect(() => joinOrg(o, { member: 'evan-deloria', machine: 'evan-laptop', optIn: [] }, { dir }))
+      .toThrow(/add this machine to org\.toml\. It is id "evan-laptop" under evan-deloria's machines list\./);
+    // An undeclared lane names the contribution fields under the member.
+    expect(() => joinOrg(o, { member: 'evan-deloria', machine: 'evan-mac', optIn: [{ lane: 'devin' }] }, { dir }))
+      .toThrow(/add the contribution in org\.toml\. It is lane "devin" with a share \(0-100\) under evan-deloria's contributions\./);
+  });
+  it('omits the add-this guidance when an id could never be declared', () => {
+    const dir = tmp();
+    const o = org();
+    const messageOf = (fn: () => unknown): string => { try { fn(); } catch (e) { return String(e); } return ''; };
+    // orgIdSchema ids only: quoting an undeclarable id would teach a broken edit.
+    expect(messageOf(() => joinOrg(o, { member: 'Bad ID!', machine: 'm!', optIn: [] }, { dir })))
+      .not.toContain('The leader adds');
+    expect(messageOf(() => joinOrg(o, { member: 'evan-deloria', machine: 'BAD!', optIn: [] }, { dir })))
+      .not.toContain('It is id');
+    expect(messageOf(() => joinOrg(o, { member: 'evan-deloria', machine: 'evan-mac', optIn: [{ lane: 'BAD!' }] }, { dir })))
+      .not.toContain('It is lane');
+    // A valid member beside an undeclarable machine still gets no member snippet.
+    expect(messageOf(() => joinOrg(o, { member: 'ghost', machine: 'BAD!', optIn: [] }, { dir })))
+      .not.toContain('The leader adds');
+  });
   it('replaces the whole record and names the lanes a re-join dropped', () => {
     const dir = tmp();
     const o = org();
