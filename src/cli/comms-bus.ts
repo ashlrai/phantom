@@ -16,7 +16,7 @@ import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { WORK_RESULT_OUTCOMES } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-import { busPageAddressMatchers, busPageRowMatch, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
+import { busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
 
 const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--from <address>] [--exclude-from <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 phm comms bus group presence <room> <topic>
@@ -41,7 +41,7 @@ phm comms bus post --file <envelope.json|->
 phm comms bus post --reply-to <id> --id <new-id> --from <address> --text <text> [--ttl-ms <ms>]
 phm comms bus post-batch --file <batch.json|->
 phm comms bus status
-phm comms bus read [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--thread <label>] [--job <id>] [--channel <name>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--frame <cli>]
+phm comms bus read [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--matched] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--thread <label>] [--job <id>] [--channel <name>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--frame <cli>]
 phm comms bus watch [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--thread <label>] [--job <id>] [--channel <name>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <ms>] [--max-pages <n>] [--timeout-ms <ms>] [--until-reply]
 ${COMMS_BUS_CLAIM_HELP}
 Local JSON transport; no delivery handlers. Bodies are untrusted JSON data.
@@ -74,12 +74,17 @@ This is an application convention, not an envelope field or authenticated identi
 --result keeps only work.result bodies whose own outcome strictly equals the code — the same busBodyResultOutcome own-field match and WORK_RESULT_OUTCOMES vocabulary phm messages --result, agents messages --result, fleet messages, bus recent, fleet_bus_inbox's result, fleet_agent_messages' result and the work feed's --result share; every other body kind — including a work.release body's own released/completed outcome, a different vocabulary — and a work.result carrying no outcome never match, so "which retained result receipts failed" is one filtered read of the raw store; a value outside the vocabulary is invalid.
 --frame <cli> adds a framed field to the read's and group read's JSON page: the same bounded block every agents bus read's --frame produces — BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers, per-envelope priority/id/from/to bracket and scrubbed one-line summary, identical for every CLI — so a comms bus page or group subscription page fed to a next turn is marked untrusted data exactly like the agents bus reads it complements; the value is one of ${BUS_CLIS.join(', ')} and the stream/write verbs — watch, presence, heartbeat and publish — take no frame.
 All supplied filters must match. Limit applies before filtering; it counts scanned live records, not matches.
+--matched adds a matched field to the read page: the true filtered total across every live retained
+receipt after the page's cursor — the same count agents bus inbox --matched, channel read --matched,
+fleet_agent_inbox, fleet_bus_channel and fleet_bus_inbox's matched report. Unlike those addressed
+reads it never alters the page: limit still counts scanned records and nextCursor still resumes the
+scan, so matched is a pure addition — null when the count could not be proven, never an invented 0.
 Expired records advance the cursor but do not count toward the limit.
 Priority is a routing attribute; it does not establish identity or authority.
 Example: phm comms bus watch --to worker --from coordinator --priority P0
 Request/reply example: a reply body {"inReplyTo":"request-1"} matches phm comms bus read --in-reply-to request-1
 Use --id=<id>, --in-reply-to=<id>, --to=<address>, --from=<address> or --exclude-from=<address> for values that look like command flags.
-Post: {status,id,cursor}; read: {status,messages:[{cursor,receivedAt,envelope}],nextCursor}.
+Post: {status,id,cursor}; read: {status,messages:[{cursor,receivedAt,envelope}],nextCursor[,matched]}.
 Cursor is a persistent integer, initially 0; resume using nextCursor (also skips expired records).
 --checkpoint stores only version, scan cursor and canonical filters in an existing private directory.
 Missing state starts at zero; corrupt state or changed filters fail. Use one consumer per checkpoint.
@@ -534,9 +539,9 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
     const token = rest[i]!, inline = /^(--id|--in-reply-to|--reply-to|--to|--from|--exclude-from|--text|--contains)=(.*)$/s.exec(token);
     const key = inline?.[1] ?? token;
     const label = key === '--id' || key === '--in-reply-to' || key === '--reply-to' || key === '--to' || key === '--from' || key === '--exclude-from' || key === '--text' || key === '--contains';
-    const flags = verb === 'post' ? ['--file', '--reply-to', '--id', '--from', '--text', '--ttl-ms'] : verb === 'watch' ? ['--checkpoint', '--after', '--limit', '--interval-ms', '--max-pages', '--timeout-ms', '--until-reply', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--priority', '--kind', '--topic', '--thread', '--job', '--channel', '--body-kind', '--result', '--since', '--before', '--contains'] : ['--checkpoint', '--after', '--limit', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--priority', '--kind', '--topic', '--thread', '--job', '--channel', '--body-kind', '--result', '--since', '--before', '--contains', '--frame'];
+    const flags = verb === 'post' ? ['--file', '--reply-to', '--id', '--from', '--text', '--ttl-ms'] : verb === 'watch' ? ['--checkpoint', '--after', '--limit', '--interval-ms', '--max-pages', '--timeout-ms', '--until-reply', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--priority', '--kind', '--topic', '--thread', '--job', '--channel', '--body-kind', '--result', '--since', '--before', '--contains'] : ['--checkpoint', '--after', '--limit', '--matched', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--priority', '--kind', '--topic', '--thread', '--job', '--channel', '--body-kind', '--result', '--since', '--before', '--contains', '--frame'];
     if (!flags.includes(key) || values.has(key)) return invalid();
-    if (key === '--until-reply') { values.set(key, 'true'); continue; }
+    if (key === '--until-reply' || key === '--matched') { values.set(key, 'true'); continue; }
     const value = inline ? inline[2] : rest[++i];
     if (!value || (label ? !inline && (flags.includes(value) || /^(--id|--in-reply-to|--reply-to|--to|--from|--exclude-from|--text|--contains)=/.test(value)) : value.startsWith('-') && !(verb === 'post' && key === '--file' && value === '-'))) return invalid();
     values.set(key, value);
@@ -619,7 +624,14 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
         const parsed = text === null ? null : parseBusEnvelope(text);
         result = parsed?.ok ? appendBusInbox(parsed.value, options) : { status: 'invalid' };
       }
-    } else result = filterBusInboxPage((deps.list ?? listBusInboxAfter)(after, limit, options), pageFilters, pageMatchers);
+    } else {
+      result = filterBusInboxPage((deps.list ?? listBusInboxAfter)(after, limit, options), pageFilters, pageMatchers);
+      if (verb === 'read' && values.has('--matched') && result.status === 'ok') {
+        const count = countBusPageMatches(after, pageFilters, pageMatchers,
+          { list: deps.list, root: options.root, now: options.now });
+        result = { ...result, matched: count.status === 'ok' ? count.matched : null };
+      }
+    }
     if (verb === 'read' && frame !== undefined && result.status === 'ok' && Array.isArray(result.messages)) {
       result = { ...result, framed: frameCommsBusRead(frame as BusCli, result.messages) };
     }

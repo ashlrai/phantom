@@ -12,7 +12,7 @@ import { BUS_PROTOCOL_KINDS, isTopicPattern } from '../core/fleet/bus-protocol.j
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
-import { busPageAddressMatchers, filterBusInboxPage, type BusPageFilters } from '../core/fleet/bus-page-filters.js';
+import { busPageAddressMatchers, countBusPageMatches, filterBusInboxPage, type BusPageFilters } from '../core/fleet/bus-page-filters.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 
 export const MAX_FLEET_BUS_INBOX_READ = BUS_INBOX_MAX_READ;
@@ -42,6 +42,9 @@ export interface FleetBusInboxArgs {
   from?: string;
   /** Optional read filters — the same dimensions `phm comms bus read` applies. */
   filters?: FleetBusInboxFilters;
+  /** Also report `matched` — the true filtered total across the whole retained
+   * store after `after`; the scanned page and `nextCursor` stay unchanged. */
+  matched?: boolean;
 }
 
 export interface FleetBusInboxDeps {
@@ -49,7 +52,7 @@ export interface FleetBusInboxDeps {
   list?: typeof listBusInboxAfter;
 }
 
-const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from',
+const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from', 'matched',
   'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'bodyKind', 'result', 'channel', 'since', 'before', 'contains']);
 /** The printable-label rule `--thread`, `--job` and the address fields share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -137,8 +140,11 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
   const contains = busReadContains(args['contains']);
   if (contains === null) return null;
   if (contains !== undefined) filters.contains = contains;
+  const matched = args['matched'];
+  if (matched !== undefined && typeof matched !== 'boolean') return null;
 
   return { after, limit, to: to as string | undefined, from: from as string | undefined,
+    ...(matched === undefined ? {} : { matched }),
     ...(Object.keys(filters).length === 0 ? {} : { filters }) };
 }
 
@@ -151,10 +157,13 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
  * unknown identity state never widens a page. The limit counts scanned live
  * records before filtering (the CLI's contract), so an unmatched page still
  * advances nextCursor without replay; expired records advance it unseen and
- * never count. `sourceState` stays honest: missing, unavailable and retryable
- * stores surface as themselves, never as an invented successful empty page.
- * Envelope ttl is the remaining lifetime measured from the original receipt —
- * reading never renews it.
+ * never count. `matched` additionally reports the true filtered total across
+ * every live retained receipt after `after` — the same count the addressed
+ * inbox reads report — without touching the page or its resume cursor, and
+ * stays null when the count cannot be proven. `sourceState` stays honest:
+ * missing, unavailable and retryable stores surface as themselves, never as
+ * an invented successful empty page. Envelope ttl is the remaining lifetime
+ * measured from the original receipt — reading never renews it.
  */
 export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBusInboxDeps = {}) {
   const inspect = deps.inspect ?? inspectBusInbox, list = deps.list ?? listBusInboxAfter;
@@ -171,17 +180,27 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
     filters: filters ?? null,
   };
   if (inspection.source !== 'available') {
-    return { ...base, sourceState: inspection.source, messages: null, returnedMessages: null, nextCursor: null };
+    return { ...base, sourceState: inspection.source, messages: null, returnedMessages: null, nextCursor: null,
+      ...(input.matched ? { matched: null } : {}) };
   }
   const page = list(input.after, input.limit);
   if (page.status !== 'ok') {
-    return { ...base, sourceState: page.status, messages: null, returnedMessages: null, nextCursor: null };
+    return { ...base, sourceState: page.status, messages: null, returnedMessages: null, nextCursor: null,
+      ...(input.matched ? { matched: null } : {}) };
   }
   const matchers = busPageAddressMatchers({ to: input.to, from: input.from, excludeFrom: filters?.excludeFrom });
   const filtered = filterBusInboxPage(page, filters ?? {}, matchers);
   const messages = filtered.status === 'ok' ? filtered.messages : [];
+  // `matched` counts every filter-kept live receipt after `after` through the
+  // same page walk the addressed inbox reads run; the shown page and its
+  // nextCursor are untouched, so resuming never skips an unshown match. A
+  // count the store cannot prove reports null — unknown, never an invented 0.
+  const count = input.matched
+    ? countBusPageMatches(input.after, filters ?? {}, matchers, { list })
+    : undefined;
   return {
     ...base, sourceState: 'ok' as const, messages,
     returnedMessages: messages.length, nextCursor: page.nextCursor,
+    ...(input.matched ? { matched: count?.status === 'ok' ? count.matched : null } : {}),
   };
 }

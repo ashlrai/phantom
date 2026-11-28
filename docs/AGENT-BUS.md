@@ -22,7 +22,13 @@ CLI read and an MCP read can never disagree about what a filter keeps.
 `limit` still counts scanned records before filtering: a page whose
 filters match nothing returns `messages: []` and still advances
 `nextCursor`, and the phone gateway continues to admit only the bare
-`after`/`limit` shape.  GET `/api/verse/agent-bus/status` returns
+`after`/`limit` shape. `matched=true` adds `matched` — the true filtered
+total across every live retained receipt after `after`, the same count
+`phm comms bus read --matched`, `fleet_bus_inbox`'s `matched` and the
+addressed inbox reads report — counted by the shared
+`countBusPageMatches` page walk without touching the shown page or its
+resume cursor; it is `null` when the count cannot be proven, never an
+invented 0.  GET `/api/verse/agent-bus/status` returns
 `{ v: 1, source, retainedCount, retainedBytes, maxMessages, maxBytes,
 liveCount, expiredCount }`.  Read endpoints need a current read session and
 return 401 if absent or expired; `source` is `missing` when the store has
@@ -2958,7 +2964,16 @@ so every other body kind, including a `work.release` body's own
 never match, the envelope-level audit trail the feed's per-job
 newest-result `--result` cannot show; a value outside the vocabulary is
 invalid and a `comms bus --checkpoint` consumer binds the `--result`
-value into its filter identity the same way.
+value into its filter identity the same way. `--matched` is not a
+filter: on `comms bus read` it adds `matched` — the true filtered total
+across every live retained receipt after the page's cursor, counted by
+the same `countBusPageMatches` walk `fleet_bus_inbox`'s `matched` and
+`GET /api/verse/agent-bus?matched=true` share — while `limit` still
+counts scanned records and `nextCursor` still resumes the scan, so the
+count never changes what the page shows or where it resumes; `watch`,
+`group read` and the write verbs take no `matched`, it binds nothing
+into a `--checkpoint` filter identity, and a count the store cannot
+prove reports `null`, never an invented 0.
 
 ### 4. Work feed
 

@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { appendBusInbox, inspectBusInbox, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
 import {
-  busPageAddressMatchers, busPageRowMatch, filterBusInboxPage, parseBusPageQuery,
+  busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, parseBusPageQuery,
   type BusPageFilters, type BusPageMatchers,
 } from '../src/core/fleet/bus-page-filters.js';
 import { createAgentBusApi } from '../src/core/verse/agent-bus-api.js';
@@ -31,17 +31,17 @@ const okPage = (messages: BusInboxReceipt[], nextCursor = 99): BusInboxPage =>
 
 describe('parseBusPageQuery', () => {
   it('defaults to the unfiltered first page', () => {
-    expect(parseBusPageQuery({})).toEqual({ ok: true, after: 0, limit: 50, refs: {}, filters: {} });
+    expect(parseBusPageQuery({})).toEqual({ ok: true, after: 0, limit: 50, matched: false, refs: {}, filters: {} });
   });
   it('parses every filter with the same rules the CLI and MCP reads apply', () => {
     const parsed = parseBusPageQuery({
-      after: '10', limit: '5', to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c',
+      after: '10', limit: '5', matched: 'true', to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c',
       id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
       thread: 't-1', job: 'RQ-1', channel: 'eng', bodyKind: 'work.post',
       result: 'failed', since: '60000', before: '120000', contains: 'Deploy  Parser',
     });
     expect(parsed).toEqual({
-      ok: true, after: 10, limit: 5,
+      ok: true, after: 10, limit: 5, matched: true,
       refs: { to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c' },
       filters: {
         id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
@@ -50,10 +50,11 @@ describe('parseBusPageQuery', () => {
       },
     });
   });
-  it('rejects malformed cursors, limits and filter values', () => {
+  it('rejects malformed cursors, limits, matched values and filter values', () => {
     for (const input of [
       { after: '-1' }, { after: '01' }, { after: '99999999999999999999' },
       { limit: '0' }, { limit: '101' }, { limit: 'abc' },
+      { matched: 'false' }, { matched: '1' }, { matched: '' }, { matched: 'TRUE' }, { matched: 'yes' },
       { to: 'bad label' }, { from: 'x'.repeat(129) }, { excludeFrom: '' },
       { id: 'has space' }, { inReplyTo: 'tab\there' },
       { priority: 'P9' }, { kind: 'bogus' }, { topic: 'not a topic' }, { topic: 'fleet' },
@@ -159,6 +160,49 @@ describe('busPageAddressMatchers', () => {
   });
 });
 
+describe('countBusPageMatches', () => {
+  function setup() {
+    const root = mkdtempSync(join(tmpdir(), 'bus-match-count-'));
+    roots.push(root);
+    const options = { root, now: () => 1_000 };
+    const post = (env: unknown) => appendBusInbox(env, options);
+    const list = (after?: number, limit?: number) => listBusInboxAfter(after, limit, options);
+    return { post, list };
+  }
+  it('counts every filter-kept live receipt after the cursor across the whole store', () => {
+    const { post, list } = setup();
+    post(envelope('c-1', { priority: 'P0' }));
+    post(envelope('c-2', { from: 'carol' }));
+    post(envelope('c-3', { body: { kind: 'work.result', outcome: 'failed' } }));
+    post(envelope('c-4', { to: 'group:eng:general' }));
+    const count = (after: number, filters: BusPageFilters = {}, matchers: BusPageMatchers = {}) =>
+      countBusPageMatches(after, filters, matchers, { list });
+    expect(count(0)).toEqual({ status: 'ok', matched: 4 });
+    // The count starts at the page's own cursor: rows at or below it stay out.
+    expect(count(2)).toEqual({ status: 'ok', matched: 2 });
+    expect(count(0, { priority: 'P0' })).toEqual({ status: 'ok', matched: 1 });
+    expect(count(0, { result: 'failed' })).toEqual({ status: 'ok', matched: 1 });
+    expect(count(0, { channel: 'eng' })).toEqual({ status: 'ok', matched: 1 });
+    expect(count(0, {}, { from: (v: string) => v === 'carol' })).toEqual({ status: 'ok', matched: 1 });
+    expect(count(0, { job: 'RQ-404' })).toEqual({ status: 'ok', matched: 0 });
+    // A cursor past the store's high-water mark is the page read's own invalid.
+    expect(count(99)).toEqual({ status: 'invalid' });
+  });
+  it('propagates a mid-scan store failure instead of inventing a count', () => {
+    let calls = 0;
+    const list = (): BusInboxPage => {
+      calls += 1;
+      return calls === 1 ? okPage([receipt(1, 1_000, envelope('c-1'))], 7) : { status: 'unavailable' };
+    };
+    expect(countBusPageMatches(0, {}, {}, { list })).toEqual({ status: 'unavailable' });
+    expect(calls).toBe(2);
+  });
+  it('answers invalid when the cursor is already beyond the store', () => {
+    const { list } = setup();
+    expect(countBusPageMatches(500, {}, {}, { list })).toEqual({ status: 'invalid' });
+  });
+});
+
 describe('GET /api/verse/agent-bus filters', () => {
   const token = 'fake-mutation-token';
   function setup() {
@@ -231,6 +275,28 @@ describe('GET /api/verse/agent-bus filters', () => {
     const next = await get(`${PATH}?after=1&limit=1&contains=absent`);
     expect(next.wire).toMatchObject({ status: 'ok', messages: [], nextCursor: 2 });
   });
+  it('reports the filtered total under matched=true without touching the page', async () => {
+    const { seed } = setup();
+    seed(envelope('m-1', { priority: 'P0' }), 1_000);
+    seed(envelope('m-2'), 2_000);
+    seed(envelope('m-3', { from: 'carol' }), 3_000);
+    // limit still counts scanned records: one row shows while matched counts all three.
+    const page = await get(`${PATH}?limit=1&matched=true`);
+    expect(page.status).toBe(200);
+    expect(page.wire).toMatchObject({ status: 'ok', matched: 3, nextCursor: 1 });
+    expect(ids(page.wire)).toEqual(['m-1']);
+    const filtered = await get(`${PATH}?matched=true&priority=P0`);
+    expect(filtered.wire).toMatchObject({ status: 'ok', matched: 1 });
+    expect(ids(filtered.wire)).toEqual(['m-1']);
+    const none = await get(`${PATH}?matched=true&job=RQ-404`);
+    expect(none.wire).toMatchObject({ status: 'ok', matched: 0, messages: [] });
+    // The count starts at the request's own cursor: rows at or below it stay out.
+    const rest = await get(`${PATH}?after=1&matched=true`);
+    expect(rest.wire).toMatchObject({ status: 'ok', matched: 2 });
+    // Without the flag the field stays absent — the page shape is unchanged.
+    const plain = await get(`${PATH}?limit=1`);
+    expect(plain.wire).not.toHaveProperty('matched');
+  });
   it('rejects malformed filter values and unknown keys before reading', async () => {
     const { seed } = setup();
     seed(envelope('m-1'), 1_000);
@@ -238,6 +304,7 @@ describe('GET /api/verse/agent-bus filters', () => {
       '?after=-1', '?limit=0', '?limit=101', '?priority=P9', '?kind=bogus',
       '?topic=bad topic', '?result=maybe', '?channel=Bad', '?since=garbage',
       '?contains=', '?to=bad label', '?root=fake', '?limit=1&limit=2',
+      '?matched=false', '?matched=1', '?matched=', '?matched=yes',
     ]) {
       const res = await get(PATH + query);
       expect(res.status, query).toBe(400);
