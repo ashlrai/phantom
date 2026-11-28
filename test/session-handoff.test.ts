@@ -101,7 +101,7 @@ it('refuses concurrent ownership, releases partial acquisitions and retains no c
   expect(listCoordination(f.options.claimsRoot).claims.filter(c => c.live).map(c => c.key)).toEqual(['repo:test/fixture']);
   if ('token' in held && held.token) {
     expect(await readFile(f.packet, 'utf8')).not.toContain(held.token);
-    settleCoordination({ root: f.options.claimsRoot, key: 'repo:test/fixture', token: held.token, outcome: 'released' });
+    settleCoordination({ root: f.options.claimsRoot, origin: 'resource', key: 'repo:test/fixture', token: held.token, outcome: 'released' });
   }
 });
 

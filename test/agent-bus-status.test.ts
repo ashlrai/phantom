@@ -275,7 +275,7 @@ describe('claimDrift section', () => {
 
     // Settle only the coordination side. The bus journal still shows a live
     // lease the coordination table no longer holds — DRIFT, never verified.
-    expect(releaseLiveClaimByOwner({ root: options.root, key: 'queue:w-drift-1',
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message', key: 'queue:w-drift-1',
       owner: 'agent:atlas' }).status).toBe('released');
     expect(readUnifiedBusStatus(options).claimDrift)
       .toEqual({ state: 'DRIFT', matched: 0, busOnly: 1, coordOnly: 0, ownerMismatch: 0 });
@@ -299,7 +299,7 @@ describe('claimDrift section', () => {
     expect(appendBusInbox(claimEnvelope('w-drift-2'), { root: options.root, now: options.now }).status).toBe('posted');
     expect(mutateBusWorkClaim({ action: 'acquire', id: 'w-drift-2', owner: 'agent:atlas',
       leaseMs: 60_000, root: options.root }).status).toBe('acquired');
-    expect(releaseLiveClaimByOwner({ root: options.root, key: 'queue:w-drift-2',
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message', key: 'queue:w-drift-2',
       owner: 'agent:atlas' }).status).toBe('released');
     expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:w-drift-2',
       owner: 'agent:nova', leaseMs: 60_000, leaseUntil: at + 60_000,

@@ -443,13 +443,20 @@ export function acquireCoordination(input: CoordinationAcquire): CoordinationRes
   return outcome as CoordinationResult;
 }
 
+/**
+ * Renew one live lease addressed by claim key and fencing token. `origin`
+ * names the claim class the caller owns — the row lookup never crosses it,
+ * so a v2 `resource` verb aimed at a `queue:` key held by a `message` claim
+ * or a `board` lease answers `lost` instead of mutating a row whose owning
+ * journal would drift out of agreement.
+ */
 export function renewCoordination(input: {
-  root?: string; key: string; token: string; leaseUntil: number; now?: number;
+  root?: string; origin: CoordinationOrigin; key: string; token: string; leaseUntil: number; now?: number;
 }): CoordinationResult {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || !integer(input.leaseUntil) || input.leaseUntil <= now) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const row = data.claims.find(item => item.key === input.key && item.state === 'live');
+    const row = data.claims.find(item => item.origin === input.origin && item.key === input.key && item.state === 'live');
     if (!row) return { status: 'lost' as const };
     if (!live(row, now)) return { status: 'expired' as const };
     if (!tokensMatch(row.token, input.token)) return { status: 'mismatched-token' as const };
@@ -460,13 +467,19 @@ export function renewCoordination(input: {
   return outcome as CoordinationResult;
 }
 
+/**
+ * Settle one live lease addressed by claim key and fencing token. `origin`
+ * scopes the row lookup to the caller's own claim class — the same rule
+ * `renewCoordination` applies — so settling a `queue:` key never splices a
+ * `message` journal partner or a `board` lease the caller does not own.
+ */
 export function settleCoordination(input: {
-  root?: string; key: string; token: string; outcome: 'released' | 'completed'; now?: number;
+  root?: string; origin: CoordinationOrigin; key: string; token: string; outcome: 'released' | 'completed'; now?: number;
 }): CoordinationResult {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || (input.outcome !== 'released' && input.outcome !== 'completed')) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const index = data.claims.findIndex(item => item.key === input.key && item.state === 'live');
+    const index = data.claims.findIndex(item => item.origin === input.origin && item.key === input.key && item.state === 'live');
     const row = index >= 0 ? data.claims[index] : undefined;
     if (!row) return { status: 'lost' as const };
     if (!live(row, now)) return { status: 'expired' as const };
@@ -521,12 +534,18 @@ export function clearBoardLease(sourceId: string, owner: string, root?: string, 
   return result.status === 'lost' ? { status: 'released' } : result;
 }
 
-/** Drop one live lease when the caller is the owner. A different holder is a conflict. The token stays in the store. */
-export function releaseLiveClaimByOwner(input: { root?: string; key: string; owner: string; now?: number }): CoordinationResult {
+/**
+ * Drop one live lease when the caller is the owner. A different holder is a
+ * conflict. The token stays in the store. `origin` scopes the lookup to the
+ * caller's own claim class, so an owner label that also names a `message` or
+ * `board` row's holder can never splice a lease whose owning journal would
+ * drift out of agreement.
+ */
+export function releaseLiveClaimByOwner(input: { root?: string; origin: CoordinationOrigin; key: string; owner: string; now?: number }): CoordinationResult {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || !LABEL.test(input.owner)) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const index = data.claims.findIndex(row => row.key === input.key && live(row, now));
+    const index = data.claims.findIndex(row => row.origin === input.origin && row.key === input.key && live(row, now));
     const row = index >= 0 ? data.claims[index] : undefined;
     if (!row) return { status: 'lost' as const };
     if (row.owner !== input.owner) {

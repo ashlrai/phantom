@@ -155,7 +155,7 @@ function acquire(body: AcquireBody, opId: string, options: BusClaimOptions, now:
 }
 
 function renew(body: RenewBody, options: BusClaimOptions, now: number): BusClaimResult {
-  const gate = renewCoordination({ root: options.root, key: body.claimKey, token: body.token,
+  const gate = renewCoordination({ root: options.root, origin: 'resource', key: body.claimKey, token: body.token,
     leaseUntil: now + body.leaseMs, now });
   if (gate.status === 'renewed' && gate.leaseUntil !== undefined) {
     return { v: 2, status: 'renewed', claim: { claimKey: body.claimKey, leaseUntil: gate.leaseUntil } };
@@ -168,7 +168,7 @@ function renew(body: RenewBody, options: BusClaimOptions, now: number): BusClaim
 }
 
 function release(body: ReleaseBody, options: BusClaimOptions, now: number): BusClaimResult {
-  const gate = settleCoordination({ root: options.root, key: body.claimKey, token: body.token,
+  const gate = settleCoordination({ root: options.root, origin: 'resource', key: body.claimKey, token: body.token,
     outcome: body.outcome, now });
   if (gate.status === 'released' || gate.status === 'completed') {
     return { v: 2, status: gate.status, claimKey: body.claimKey };

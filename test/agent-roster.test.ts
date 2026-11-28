@@ -181,7 +181,7 @@ describe('agent roster probes', () => {
       expect(JSON.stringify(roster)).not.toContain(acquired.status === 'acquired' ? acquired.token : 'token');
     } finally {
       if (acquired.status === 'acquired' && acquired.token) {
-        settleCoordination({ key: 'queue:job-1', token: acquired.token, outcome: 'released', now });
+        settleCoordination({ origin: 'message', key: 'queue:job-1', token: acquired.token, outcome: 'released', now });
       }
     }
   });

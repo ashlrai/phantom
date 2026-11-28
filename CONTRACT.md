@@ -3656,8 +3656,14 @@ is the same message-id claim journal `fleet bus-claim`/`comms bus claim` drive:
 verbs take `--token`; the result echoes the id, exit 0 on
 acquired/renewed/released/completed, 2 on invalid, 1 otherwise.
 `work.claim` acquire/renew run through `acquireCoordination`/`renewCoordination`
-and `work.release` through `settleCoordination` on the one coordination table
-with `origin:'resource'`; lease source ids are `agentbus:<opId>:<sha256-16 of
+and `work.release` through `settleCoordination` on the one coordination table.
+Every verb — renew, settle and the owner-side `releaseLiveClaimByOwner` —
+takes the caller's claim class as `origin` and resolves only rows of that
+class, so a `queue:` key held by a `message` claim or `board` lease answers
+`lost` to the v2 verbs rather than a cross-origin mutation that would leave
+the owning journal live and report claim drift; the message journal's own
+verbs pass `origin:'message'` and resource callers `origin:'resource'`.
+Lease source ids are `agentbus:<opId>:<sha256-16 of
 claimKey>` so an operation id retried on the same key replaces its own lease
 while reuse on another key cannot relocate it. Claims coordinate only and grant
 no execution authority; the token returns only to its acquirer.
