@@ -40,7 +40,8 @@ of holding its lease until expiry; \`--decline\` also bars this session from bei
 again (a permanent inability such as a missing secret name or a pack the node cannot run).
 \`result\`
 reads one job's outcome back inside its owner scope — pending, running (with the
-claiming node), or completed with the accepted result text — and never changes
+claiming node), or completed with the accepted result text — \`complete
+--result\` is capped at 64 KiB of UTF-8 — and never changes
 anything. State lives in
 ~/.ashlr/nodes (or $ASHLR_HOME/nodes). Each node uses only its own local login; tokens are
 never copied or sent, and jobs carry secret NAMES, never values.

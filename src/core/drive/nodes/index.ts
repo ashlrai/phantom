@@ -66,6 +66,10 @@ export interface JobView {
 
 /** Withdrawal result text; producerWithdrawn distinguishes it from a node result. */
 export const WITHDRAWN_RESULT = 'withdrawn';
+/** `complete` result bound in UTF-8 bytes. The CLI refuses an over-limit
+ * `--result` as usage naming the flag before this store check can surface as
+ * a masked operational failure. */
+export const NODE_JOB_RESULT_LIMIT = 64 * 1024;
 /** `withdrawn`: fenced terminal now (or earlier), safe to run elsewhere. `held`: a live claim still owns it. */
 export interface WithdrawOutcome {
   state: 'withdrawn' | 'held' | 'completed' | 'absent';
@@ -448,7 +452,7 @@ export class DriveNodes implements QueueV1 {
   }
 
   complete(claim: JobClaim, result: string): boolean {
-    if (typeof result !== 'string' || Buffer.byteLength(result) > 64 * 1024) throw new Error('Invalid drive job result');
+    if (typeof result !== 'string' || Buffer.byteLength(result) > NODE_JOB_RESULT_LIMIT) throw new Error('Invalid drive job result');
     return this.transaction((state, now) => {
       if (!this.currentClaim(state, claim, now)) return false;
       const job = state.jobs.find(j => j.id === claim.jobId)!;
