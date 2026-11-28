@@ -5848,6 +5848,16 @@ post-merge outcomes. `adverseRate` is `adverse / resolved`. Rates with zero
 resolved outcomes are null. CI direction is `insufficient-data` when either
 required-check bucket lacks resolved outcomes.
 
+`buildFleetEvalReport` accepts an optional `communitySeats` input — the
+`readOutsidePrCommunitySeats` result for the outside-PR outcome journal —
+and reports it as `communitySeats` (`windowDays`, `since`, `seats`,
+`coverage`) plus `sources.communitySeats` (`state`, `truncated`,
+`ignored`). The section is advisory context: outside PRs carry no
+lane/work_class and never enter the merged cohort, group rollups or
+rankings. `communitySeats` is null unless the read state is 'read';
+`sources.communitySeats.state` is 'unreported' when the caller supplies no
+read, distinct from 'missing' (no journal yet) and the degraded states.
+
 ## Recovery skill ledger fold
 
 `skillNudgeJobsFromLedger(text, revertedPrKeys?, nowMs?)` accepts an
