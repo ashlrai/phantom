@@ -1464,7 +1464,10 @@ Read-only by default; it writes nothing and changes no routing by itself.
 corrupt ledger). Recorded detections then reach both revert-evidence
 consumers under their usual unambiguous-PR-claim rule:
 `revertedPrKeys` — the set that withholds knowledge notes whose every
-cited PR was reverted — and `readRouterOutcomes`'s `reverted` join, so
+cited PR was reverted (it also folds the daemon's automated
+post-merge-observation `reverted` rows, joining each row's merge commit
+to the outcome ledger's `merged` sha) — and `readRouterOutcomes`'s
+`reverted` join, so
 held-merge tallies in `phm fleet router-weights` and `phm node route`
 see reverts that only git history proves. The ledger resolves
 newest-record-per-PR, so a later scan that finds the revert itself was
