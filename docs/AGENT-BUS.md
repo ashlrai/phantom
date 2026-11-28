@@ -288,7 +288,17 @@ TEXTS markers, with `--json` carrying the block as `framed` beside the
 full read, the observed waiting count and the honest `sourceState=` on
 the tail so a missing or degraded ledger names its state inside the
 block rather than an invented empty inbox, and `--frame` refused with
-`--answered`, which stays a write.
+`--answered`, which stays a write. The NEEDS-MASON ledger reads carry the
+same marking under their own families: `phm fleet needs --frame <cli>`
+wraps the open items and the needs-you reply-delivery receipts — every
+item and pending-reply text is agent-authored — under BEGIN/END
+UNTRUSTED NEEDS-MASON ITEMS markers with `--json` carrying it as
+`framed` beside the full view, and `phm needs-you` (list, `batch` and
+`log`; `resolve` is the action verb and takes none) wraps its rows —
+item titles, classifier reasons, one-tap answers and audit records —
+under BEGIN/END UNTRUSTED NEEDS-YOU LIST markers the same way, an
+unreadable ledger naming its state inside the block or answering its own
+error rather than an invented empty list.
 
 ## Write
 

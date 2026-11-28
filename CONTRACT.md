@@ -5393,6 +5393,26 @@ pass for a bus page, an inbox or the owner thread; `--json` carries it
 as `framed` beside the full read the same way, a missing or degraded
 ledger names its state on the tail rather than an invented empty inbox,
 and `--frame` is refused with `--answered`, which stays a write.
+`frameFleetNeeds(cli, view)` renders the NEEDS-MASON.md pending-items
+read plus the needs-you reply-delivery receipts (`phm fleet needs
+--frame <cli>`) — an honest `status=` head (an unavailable ledger names
+its state inside the block, never an invented empty list), one
+`[id] text` row per open item with the agent-authored body scrubbed and
+clipped, the resolve hint, then the delivery section's pending rows with
+their ledger text or `(ledger text unknown)`, the unreadable-receipt
+count and the `delivered=` tail — through the same shared line renderer
+under BEGIN/END UNTRUSTED NEEDS-MASON ITEMS markers, so a needs block
+can never pass for an owner thread, a bus page or an inbox; `--json`
+carries it as `framed` beside the full view the same way.
+`frameNeedsYouList(cli, lines)` renders the `phm needs-you` reads — the
+classified pending list, its one-message batch and the auto-resolve
+audit log (`--frame <cli>` on each; `resolve` is the action verb and
+takes none) — a `needs-you ledger=`/`batch`/`audit` state head naming
+the store's honesty state, then the same item, message or record rows
+the human read prints, through the same shared line renderer under
+BEGIN/END UNTRUSTED NEEDS-YOU LIST markers; an unavailable ledger
+answers its own error and frames nothing, and `--json` carries the
+block as `framed` beside the full read the same way.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the

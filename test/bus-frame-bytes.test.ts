@@ -9,13 +9,14 @@ import {
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
-  NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END,
+  NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END, NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
-  frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameOwnerThread, framePeerMail, framePhantomBot,
+  frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
+  frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
   frameTeammateTexts, frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
@@ -140,6 +141,12 @@ describe('bus frame UTF-8 byte budget', () => {
       (text: string) => frameTeammateTexts('codex',
         [...Array.from({ length: 199 }, (_, i) => `30m  ${i}  imessage:abc123def4567890  ${text}`),
           '199 waiting, oldest 30m sourceState=healthy'])],
+    // 199 item rows plus the ledger-state head make the 200 rows the
+    // omission-count assertion below is written against.
+    ['needs-you', NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
+      (text: string) => frameNeedsYouList('codex',
+        [`needs-you ledger=available hardLimit=199 auto=0 probe=${text}`,
+          ...Array.from({ length: 199 }, (_, i) => `  ${i + 1}. ${text} (reason) — yes / no: ${text}`)])],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
