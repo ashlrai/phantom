@@ -1631,11 +1631,32 @@ describe('beat --capacity sample honesty', () => {
   it('refuses a malformed or wrong-shaped --capacity as usage, never a store failure', () => {
     const f = fixture();
     const worker = f.a.join('laptop', { owners: ['acme'] })!;
-    for (const bad of ['not json', '', 'null', '[]', '{"hostId":"x"}', JSON.stringify({ ...sample, extra: 1 })]) {
+    for (const bad of ['not json', 'null', '[]', '{"hostId":"x"}', JSON.stringify({ ...sample, extra: 1 })]) {
       const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, bad), f.a));
       expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
       expect(err.fix).toContain('phm node measure');
     }
+  });
+  it('reads an empty --capacity as no sample — the $(phm node measure) paste when measure exits 1', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 4 })!;
+    // `phm node measure` exits 1 without printing on a hold the sample cannot
+    // express, so `--capacity "$(phm node measure)"` arrives as an empty value.
+    // Like the optional list flags, empty means absent: the beat lands without
+    // touching capacity or the advertised slot bound — never a bad-capacity
+    // refusal that would drop the keep-alive beat.
+    for (const args of [
+      beatArgs(worker.session, ''),
+      ['--node', 'laptop', '--session', String(worker.session), '--capacity='],
+    ]) {
+      expect(executeNodeFleet('beat', args, f.a)).toMatchObject({ nodeId: 'laptop' });
+      const node = f.a.snapshot().nodes.find(n => n.nodeId === 'laptop')!;
+      expect(node.capacity).toBeUndefined();
+      expect(node.slots).toBe(4);
+    }
+    // A whitespace-only value is not the empty paste: it stays a usage error.
+    const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, ' '), f.a));
+    expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
   });
   it('the --json envelope names --capacity instead of the store', async () => {
     const lines: string[] = [];

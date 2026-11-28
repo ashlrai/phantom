@@ -232,6 +232,11 @@ reports `memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
 reading wrongly ready. A `--capacity`
 value that is not one JSON object in that shape is refused as `bad-capacity`
 (exit 2) before the beat is recorded; its fix prints the `measure` command.
+An empty value is the exception: `--capacity "$(phm node measure)"` on a beat
+whose `measure` exited 1 arrives as `--capacity ""`, and empty means no
+sample — the beat lands without one, exactly like omitting the flag (the same
+contract the optional list flags follow), so the paste pattern is safe to keep
+in a loop.
 
 A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:
