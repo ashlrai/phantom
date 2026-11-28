@@ -610,7 +610,11 @@ derived report follows that. Independently of `source`, `fleetStop` names the
 tick's fleet-wide stop in the dispatcher's own codes — `admission_stopped`
 when the PAUSE file, disk guard or load gate kept the market from running,
 `global_admission` when the launch budget or fleet cap was spent — or `null`
-when no stop is recorded. The verdict comes from status.json's `paused`
+when no stop is recorded. `fleetStopWhy` names the recorded reason when
+status.json kept one: the PAUSE file's parsed reasons, the admission gate's
+reasons, the joined admission reason, or the cap/launch-budget comparison;
+it stays null when the stop kept no readable detail. The verdict comes from
+status.json's `paused`
 and `admission` fields even when no lanes have blocked rows. Published
 `blocked` codes provide fallback evidence. Derived per-lane reasons use
 the fleet-wide stop when one is recorded.

@@ -2,11 +2,13 @@
  * Per-resource utilization and unfed capacity for the shared work queue
  * (RQ-SHARED-QUEUE-1). A resource is unfed when it has free slots while
  * runnable rows wait under another lane's hint. Pure: text in, report out.
- * Counts and reason codes only; no job ids, task text or credentials.
+ * Counts, reason codes and bounded fleet-stop reason text only; no job ids,
+ * task text or credentials.
  */
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
+import { parsePauseFile } from './pause-state.js';
 import { derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
@@ -269,6 +271,15 @@ export interface UnfedReport {
    * fallback evidence. Null when no stop is recorded.
    */
   fleetStop: FleetStopCode | null;
+  /**
+   * Why the recorded fleet stop fired, in the dispatcher's own words where
+   * it kept them: the PAUSE file's parsed reasons (the same parse
+   * pause-state.ts applies), the admission gate's reasons, the joined
+   * `admission.reason`, or the cap/launch-budget comparison — bounded plain
+   * text assembled only from status.json's own fields. Null when no stop
+   * was recorded or the stop kept no readable detail.
+   */
+  fleetStopWhy: string | null;
   /** Ready rows still waiting (market-evaluated rows; see invalidRows). */
   waiting: number | null;
   /**
@@ -374,6 +385,67 @@ function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode 
   return global ? 'global_admission' : null;
 }
 
+/** One line of dispatcher- or operator-authored reason text, bounded for the report. */
+function clipReason(value: string, max = 240): string {
+  const plain = Array.from(value, char => {
+    const code = char.codePointAt(0)!;
+    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
+  }).join('').replace(/\s+/g, ' ').trim();
+  const points = Array.from(plain);
+  return points.length > max ? `${points.slice(0, max - 1).join('')}…` : plain;
+}
+
+/**
+ * The recorded reason a tick's fleet stop fired, assembled only from
+ * status.json's own fields: the `paused` marker parsed exactly like the
+ * PAUSE file pause-state.ts reads, the same-tick admission block's
+ * `gate_reason`/`reason`, and — when the dispatcher kept no reason string —
+ * the cap and launch-budget comparisons fleetStopVerdict already reads.
+ * Null when the stop carried no readable detail; the caller keeps its
+ * generic wording rather than inventing a cause.
+ */
+function stopWhy(data: Record<string, unknown>): string | null {
+  const clauses: string[] = [];
+  const paused = data.paused;
+  if (typeof paused === 'string' && paused.trim().length > 0) {
+    const p = parsePauseFile(paused);
+    const since = p.since === null ? '' : `, since ${p.since}`;
+    clauses.push(p.reasons.length > 0
+      ? `pause file: ${clipReason(p.reasons.join('; '))}${since}`
+      : `pause file on${since}`);
+  } else if (paused === true) {
+    clauses.push('pause file on');
+  } else if (paused) {
+    clauses.push('pause recorded');
+  }
+  const admission = isRecord(data.admission) ? data.admission : null;
+  // The same tick guard fleetStopVerdict applies: a stale or foreign
+  // admission block is not this tick's stop evidence.
+  const tickAdmission = admission !== null &&
+    (admission.ts === undefined || admission.ts === data.last_tick) ? admission : null;
+  const gate = tickAdmission?.gate_reason;
+  if (typeof gate === 'string' && gate.trim().length > 0) {
+    clauses.push(`admission gate: ${clipReason(gate)}`);
+  }
+  const reason = tickAdmission?.reason;
+  if (clauses.length === 0 && typeof reason === 'string' && reason.trim().length > 0) {
+    clauses.push(clipReason(reason));
+  }
+  if (clauses.length === 0 && tickAdmission !== null) {
+    const launched = Array.isArray(data.launched_this_tick) ? data.launched_this_tick.length : null;
+    const claimLimit = count(tickAdmission.claim_limit) ? tickAdmission.claim_limit : null;
+    if (launched !== null && claimLimit !== null && launched >= claimLimit) {
+      clauses.push(`launch budget spent: ${launched} launches reached claim_limit ${claimLimit}`);
+    }
+    const cap = count(tickAdmission.cap) ? tickAdmission.cap : null;
+    const running = count(tickAdmission.running) ? tickAdmission.running : null;
+    if (cap !== null && running !== null && running >= cap) {
+      clauses.push(`fleet cap reached: running ${running} >= cap ${cap}`);
+    }
+  }
+  return clauses.length === 0 ? null : clipReason(clauses.join('; '), 400);
+}
+
 /**
  * The current picture from queue/status.json and queue/ready.tsv (null when unavailable).
  * Throws when status.json has no usable lanes map. `market` carries the
@@ -453,6 +525,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
   resources.sort((a, b) => a.lane.localeCompare(b.lane));
   const unfed = resources.filter(r => r.unfed === true);
   const slotBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.waitingElsewhere ?? 0), 0);
+  const fleetStop = stop ?? publishedFleetStop(resources);
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
@@ -460,7 +533,8 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     derivedReasons: ctx !== null && readyTsv !== null,
     statusAsOf,
     statusFresh,
-    fleetStop: stop ?? publishedFleetStop(resources),
+    fleetStop,
+    fleetStopWhy: fleetStop === null ? null : stopWhy(data),
     waiting,
     invalidRows: strict?.invalid ?? null,
     unfedLanes: unfed.map(r => r.lane),
@@ -1012,9 +1086,10 @@ export function renderUnfed(report: UnfedReport): string[] {
     lines.push(`${report.invalidRows} ready row(s) fail work-market validation (job id, tier or requirements) and can never launch; fix or drop them.`);
   }
   if (report.fleetStop !== null) {
+    const why = report.fleetStopWhy;
     lines.push(report.fleetStop === 'admission_stopped'
-      ? 'Fleet admission stopped (pause, disk guard or load gate): the market was not evaluated this tick.'
-      : 'Fleet admission closed at the global cap or launch budget: rows evaluated after the limit record global_admission.');
+      ? `Fleet admission stopped${why === null ? ' (pause, disk guard or load gate)' : ` (${why})`}: the market was not evaluated this tick.`
+      : `Fleet admission closed${why === null ? ' at the global cap or launch budget' : ` (${why})`}: rows evaluated after the limit record global_admission.`);
   }
   if (report.source === 'derived') {
     lines.push(report.derivedReasons
