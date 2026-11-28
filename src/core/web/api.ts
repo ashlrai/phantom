@@ -122,6 +122,7 @@ import { handleRunEventsSse, RUN_EVENTS_PATH_RE } from './run-stream.js';
 import { buildHostSummary, HOST_SUMMARY_PATH } from './host-summary.js';
 import { handleUiSettingsApi, UI_SETTINGS_PATH } from './ui-settings-api.js';
 import { handleVerseApi, isVerseApiPath, verseSessionsDigest, verseSessionsSnapshot, verseAccountReadingsDigest } from '../verse/verse-api.js';
+import { fleetBoardDigest } from '../fleet/leader-journal.js';
 import { handleIdeasDraftApi, isIdeasDraftPath } from './ideas-draft-route.js';
 // V2 autonomy control plane (mounted BEFORE handleVerseApi — see handleApi).
 import { handleVerseControlApi, isVerseControlPath } from '../verse/control-api.js';
@@ -230,7 +231,7 @@ let sseHistoryProjection: SseHistoryProjection | null = null;
  * No `topics` parameter means every group (the historical behaviour).
  */
 export const SSE_TOPICS = [
-  'verse-sessions', 'verse-account-readings', 'runs', 'swarms', 'inbox', 'daemon', 'fleet-activity', 'fleet-compute', 'snapshot', 'leader-thread',
+  'verse-sessions', 'verse-account-readings', 'runs', 'swarms', 'inbox', 'daemon', 'fleet-activity', 'fleet-compute', 'snapshot', 'leader-thread', 'fleet-board',
 ] as const;
 export type SseTopic = typeof SSE_TOPICS[number];
 
@@ -959,6 +960,33 @@ function handleSseEvents(
     } catch { /* unavailable publications never imply a completed reading */ }
   }
 
+  // Fleet board: the Leader rewrites coordination/leader-board.json once per
+  // tick from another process, so the file's size:mtime digest is the cheap
+  // per-tick check fleetBoardDigest was written for. The payload is
+  // invalidation-only ({changed:true}) — the pane refetches /api/fleet/board,
+  // which carries the board itself; the digest never leaves the process. The
+  // first sample sets the baseline silently: the pane's own mount fetch
+  // already holds the current board, so an immediate invalidation would only
+  // force a duplicate read. undefined = not yet sampled; null is a real
+  // digest state (absent/unreadable board) and diffs against it push like any
+  // other change.
+  let fleetBoardDigestState: string | null | undefined;
+  let fleetBoardDigestInFlight = false;
+  function pushFleetBoardIfChanged(): void {
+    if (cleaned || backpressured || fleetBoardDigestInFlight || !topics.has('fleet-board')) return;
+    fleetBoardDigestInFlight = true;
+    void fleetBoardDigest()
+      .then((digest) => {
+        if (cleaned || backpressured) return;
+        if (fleetBoardDigestState !== undefined && digest !== fleetBoardDigestState) {
+          sendNamed('fleet-board', { changed: true });
+        }
+        fleetBoardDigestState = digest;
+      })
+      .catch(() => { /* a failed stat is not a change */ })
+      .finally(() => { fleetBoardDigestInFlight = false; });
+  }
+
   // Emit one full update (runs, swarms, inbox, daemon slices) for the
   // subscribed topics.
   async function emitUpdate(): Promise<void> {
@@ -1062,6 +1090,7 @@ function handleSseEvents(
   const intervalId = setInterval(() => {
     pushVerseSessionsIfChanged();
     pushAccountReadingsIfChanged();
+    pushFleetBoardIfChanged();
     // External dispatchd and node workers don't share this process. The
     // console resamples its local observations on this bounded cadence.
     if (topics.has('fleet-compute') && !cleaned && !backpressured && Date.now() - lastComputePulse >= 3 * SSE_POLL_MS) {
