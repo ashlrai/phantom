@@ -761,9 +761,23 @@ describe('phm node CLI', () => {
 describe('local auth probe', () => {
   it('reads only the exit status and never captures output', () => {
     const run = vi.fn().mockReturnValue({ status: 0, error: undefined });
-    expect(probeLocalAuth(run as never)).toBe('ok');
+    // executable: () => false leaves no allowlisted gh, so the probe falls back
+    // to the bare name — the PATH-only behavior this machine's real gh would
+    // otherwise resolve past.
+    expect(probeLocalAuth(run as never, { executable: () => false })).toBe('ok');
     expect(run).toHaveBeenCalledWith('gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
     expect(probeLocalAuth((() => ({ status: 1 })) as never)).toBe('missing');
     expect(probeLocalAuth((() => ({ error: new Error('ENOENT') })) as never)).toBe('unknown');
+  });
+
+  it('spawns the allowlisted gh binary when one is installed, without a PATH lookup', () => {
+    // A sanitized environment (sandboxed agent, launchd) can strip PATH while gh
+    // still sits at a standard install path; the probe must find it there and
+    // report the real verdict instead of 'unknown'.
+    const run = vi.fn().mockReturnValue({ status: 0, error: undefined });
+    const deps = { home: '/nonexistent-home', execPath: '/nonexistent-node',
+      executable: (path: string) => path === '/opt/homebrew/bin/gh' };
+    expect(probeLocalAuth(run as never, deps)).toBe('ok');
+    expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
   });
 });
