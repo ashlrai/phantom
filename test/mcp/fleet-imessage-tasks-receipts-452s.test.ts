@@ -47,7 +47,7 @@ async function connect(
   await client.connect(clientTransport);
   return client;
 }
-const parse = (result: { content?: unknown }) => JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+const parse = (result: unknown) => JSON.parse(((result as { content: Array<{ text: string }> }).content)[0]!.text);
 
 /** The real adapter through the real server, pointed at the temp runs dir. */
 function realTasksReader(deps: FleetImessageTasksDeps = {}): FleetReaders['imessageTasks'] {
@@ -208,7 +208,7 @@ describe('fleet_imessage_tasks over MCP', () => {
     const selected = parse(await client.callTool({
       name: 'fleet_imessage_tasks', arguments: { jobId: 'RQ-PHX-BULK-000', limit: 5 },
     }));
-    expect(selected).toMatchObject({ jobId: 'RQ-PHX-BULK-000', matched: true, sourceState: 'ok', ledgerState: 'present' });
+    expect(selected).toMatchObject({ jobId: 'RQ-PHX-BULK-000', matched: 1, sourceState: 'ok', ledgerState: 'present' });
     expect(selected.tasks.map((row: { jobId: string }) => row.jobId)).toEqual(['RQ-PHX-BULK-000']);
     // Unfiltered reads keep the newest `limit` rows in collector order.
     const page = parse(await client.callTool({ name: 'fleet_imessage_tasks', arguments: { limit: 5 } }));
@@ -218,7 +218,7 @@ describe('fleet_imessage_tasks over MCP', () => {
     const miss = parse(await client.callTool({
       name: 'fleet_imessage_tasks', arguments: { jobId: 'RQ-PHX-BULK-999' },
     }));
-    expect(miss).toMatchObject({ jobId: 'RQ-PHX-BULK-999', matched: false, sourceState: 'ok', tasks: [] });
+    expect(miss).toMatchObject({ jobId: 'RQ-PHX-BULK-999', matched: 0, sourceState: 'ok', tasks: [] });
   });
 
   it('distinguishes a missing ledger from a healthy empty assignment', async () => {
@@ -228,7 +228,7 @@ describe('fleet_imessage_tasks over MCP', () => {
     const selected = parse(await client.callTool({
       name: 'fleet_imessage_tasks', arguments: { jobId: 'RQ-PHX-TQ-1' },
     }));
-    expect(selected).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: false, tasks: [] });
+    expect(selected).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: 0, tasks: [] });
   });
 
   it('reports a corrupt ledger as fixed unavailable evidence, never an empty page', async () => {
