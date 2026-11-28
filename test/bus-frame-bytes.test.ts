@@ -10,11 +10,13 @@ import {
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
   NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END, NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
+  FLEET_COORDINATION_FRAME_BEGIN, FLEET_COORDINATION_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
+  frameCommsBusRead, frameCommsDrafts, frameFleetCoordinationBoard, frameFleetCoordinationInbox,
+  frameFleetCoordinationReturns, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
   frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -24,6 +26,8 @@ import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core
 import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
 import type { PhantomBot } from '../src/core/agents/phantom-bot.js';
 import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import type { FleetBoard } from '../src/core/fleet/coordination.js';
+import type { CoordinationReturnsView } from '../src/core/fleet/coordination-returns-view.js';
 
 describe('bus frame UTF-8 byte budget', () => {
   const cases = [
@@ -180,6 +184,53 @@ describe('bus frame UTF-8 byte budget', () => {
       profile: 'helper',
     };
   }
+
+  /** The coordination frames open with a state head, so the shared
+   * lines[1]-carries-text assertion cannot see them; this check keeps the
+   * same byte bound, marker pair and honest omission count for all three. */
+  function coordinationBoard(text: string): FleetBoard {
+    return {
+      schema: 'fleet.coordination.v1', state: 'known', expiredClaims: 0,
+      claims: Array.from({ length: 67 }, (_, i) => ({ id: `c-${i}`, repo: 'o/r', task: text, agent: 'agent:a', claimedAt: 0, expiresAt: 1 })),
+      messages: Array.from({ length: 66 }, (_, i) => ({ id: `m-${i}`, from: 'a', to: 'b', body: text, at: 0, expiresAt: 1 })),
+      proposals: Array.from({ length: 66 }, (_, i) => ({ id: `p-${i}`, repo: 'o/r', task: text, to: 'b', at: 0, expiresAt: 1, executionAuthorized: false as const })),
+    };
+  }
+
+  function coordinationReturns(text: string): CoordinationReturnsView {
+    return {
+      v: 1, source: 'coordination-ledger', asOf: '2026-01-01T00:00:00.000Z', state: 'known',
+      coverage: { parsedTotal: 199, matched: 199, omitted: 0, unparsed: 0 },
+      returns: Array.from({ length: 199 }, (_, i) => ({
+        claimId: `claim-${i}`, repo: 'o/r', result: 'VERIFIED', evidenceKind: 'tests',
+        pr: null, head: null, evidence: text, from: 'agent:a',
+        at: '2026-01-01T00:00:00.000Z', expiresAt: '2026-01-02T00:00:00.000Z',
+        temporal: 'current', toJSON: () => ({ temporal: 'current' }),
+      })),
+      unparsed: 0,
+    } as CoordinationReturnsView;
+  }
+
+  it('bounds the fleet coordination frames as sent, with an accurate omission count', () => {
+    const text = '測試🚀'.repeat(250);
+    const frames: [string, string][] = [
+      ['board', frameFleetCoordinationBoard('codex', coordinationBoard(text))],
+      ['inbox', frameFleetCoordinationInbox('codex', {
+        schema: 'fleet.coordination.v1', state: 'known', proposals: [],
+        messages: Array.from({ length: 199 }, (_, i) => ({ id: `m-${i}`, from: 'a', to: 'b', body: text, at: 0, expiresAt: 1 })),
+      }, 'bob')],
+      ['returns', frameFleetCoordinationReturns('codex', coordinationReturns(text))],
+    ];
+    for (const [verb, frame] of frames) {
+      const lines = frame.split('\n');
+      expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(BUS_INBOX_FRAME_MAX);
+      expect(lines[0]).toBe(FLEET_COORDINATION_FRAME_BEGIN);
+      expect(lines.at(-1)).toBe(FLEET_COORDINATION_FRAME_END);
+      expect(lines.slice(1).join('\n')).toContain('測試🚀');
+      // 200 input rows (one state head plus 199 records) minus the shown rows.
+      expect(lines.at(-2)).toBe(`(${200 - (lines.length - 3)} more coordination lines not shown; read the ${verb} again)`);
+    }
+  });
 
   it.each(cases)('bounds the %s frame as sent, with an accurate omission count', (_, begin, end, render) => {
     const frame = render('測試🚀'.repeat(250));

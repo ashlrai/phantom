@@ -5426,6 +5426,21 @@ the human read prints, through the same shared line renderer under
 BEGIN/END UNTRUSTED NEEDS-YOU LIST markers; an unavailable ledger
 answers its own error and frames nothing, and `--json` carries the
 block as `framed` beside the full read the same way.
+`frameFleetCoordinationBoard(cli, board)`, `frameFleetCoordinationInbox(cli, view, agent)`
+and `frameFleetCoordinationReturns(cli, view)` render the advisory
+fleet coordination ledger reads (`phm fleet coordination
+board|inbox|returns --frame <cli>`) — the `fleet.coordination.v1`
+claims, addressed messages and proposals, or the RESULT receipts —
+through the same shared line renderer under BEGIN/END UNTRUSTED FLEET
+COORDINATION markers: a `state=` head keeps an unreadable ledger's
+unknown state and unknown counts inside the block rather than an
+invented empty board, each claim/message/proposal/receipt row carries
+its agent-authored task, body or evidence text scrubbed and clipped at
+the shared per-field bound, and the returns frame keeps each receipt's
+`temporal` qualification and the `parsedTotal`/`matched`/`omitted`/
+`unparsed` coverage counters honest; `--json` carries the block as
+`framed` beside the full view the same way, and the write verbs
+(claim, release, return, handoff, post, assign) take no frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the

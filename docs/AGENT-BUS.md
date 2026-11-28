@@ -298,7 +298,18 @@ UNTRUSTED NEEDS-MASON ITEMS markers with `--json` carrying it as
 item titles, classifier reasons, one-tap answers and audit records —
 under BEGIN/END UNTRUSTED NEEDS-YOU LIST markers the same way, an
 unreadable ledger naming its state inside the block or answering its own
-error rather than an invented empty list.
+error rather than an invented empty list. The advisory fleet coordination
+ledger reads (`fleet.coordination.v1`) carry the same marking under their
+own family: `phm fleet coordination board|inbox|returns --frame <cli>`
+wraps the live claims, the addressed messages and proposals, or the
+RESULT receipts — claim tasks, message bodies, proposal repo+task text
+and receipt evidence are all agent-authored, and a receipt's `temporal`
+qualification and the coverage counters stay honest inside the block —
+under BEGIN/END UNTRUSTED FLEET COORDINATION markers, with `--json`
+carrying the block as `framed` beside the full view, an unreadable ledger
+naming `state=unknown` with unknown counts inside the block rather than
+an invented empty board, and the write verbs (claim, release, return,
+handoff, post, assign) taking no frame.
 
 ## Write
 

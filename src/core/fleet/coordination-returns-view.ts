@@ -214,3 +214,6 @@ export function projectCoordinationReturns(board: FleetBoard | null, nowMs: numb
       omitted: Math.max(0, matched.length - 50), unparsed },
     returns: matched.sort((a, b) => b.at - a.at).slice(0, 50).map(entry => entry.row), unparsed };
 }
+
+/** The `returns` read's public projection — the CLI frame renderer shares it. */
+export type CoordinationReturnsView = ReturnType<typeof projectCoordinationReturns>;
