@@ -4239,7 +4239,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json'],
       ['--id'], ['--id', 'has space'], ['--id', 'x'.repeat(257)]]) {
       expect(await command(args)).toBe(2);
@@ -4250,7 +4250,7 @@ describe('phm comms inbox cli', () => {
   });
 
   it('filters the unified JSON view by source, severity and blocking', async () => {
-    const { command, json } = setupCli();
+    const { command, lines, json } = setupCli();
     writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- Rotate the deploy secret for the example app\n');
     postWork('cli-bus', { priority: 'P0' });
     postWork('cli-bus2');
@@ -4273,6 +4273,22 @@ describe('phm comms inbox cli', () => {
     expect(report.filter).toEqual({ blocking: true });
     expect(report.total).toBe(1);
     expect(report.items[0]!.source).toBe('needs-you');
+
+    // --non-blocking is the complement the ?blocking=false query param and
+    // fleet_comms_inbox's blocking:false already serve: only items that do
+    // not block, with the same filter echo and unfiltered source counts.
+    expect(await command(['--non-blocking', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ blocking: false });
+    expect(report.total).toBe(2);
+    expect(report.items.every(i => i.blocking === false)).toBe(true);
+    expect(report.items.map(i => i.source).sort()).toEqual(['bus', 'bus']);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    // The human view names the applied complement the same way the
+    // ?blocking=false query param does.
+    expect(await command(['--non-blocking'])).toBe(0);
+    expect(lines().join('\n')).toContain('matching blocking=false');
 
     expect(await command(['--source', 'bus', '--severity', 'info', '--json'])).toBe(0);
     report = json();
@@ -4605,6 +4621,8 @@ describe('phm comms inbox cli', () => {
       ['--severity'], ['--severity', 'P0'], ['--severity', 'warn', '--severity', 'info'],
       ['--blocking', '--blocking'], ['--json', '--source'], ['--source', '--json'],
       ['--source', 'read'], ['--blocking', 'true'],
+      ['--blocking', '--non-blocking'], ['--non-blocking', '--blocking'],
+      ['--non-blocking', '--non-blocking'], ['--non-blocking', 'true'],
       ['--job'], ['--job', ''], ['--job', '--json'], ['--job', 'bad job'],
       ['--job', 'x'.repeat(129)], ['--job', 'RQ-1', '--job', 'RQ-2'],
       ['--job', 'RQ-1', '--source'], ['--json', '--job'],

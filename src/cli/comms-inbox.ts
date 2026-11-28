@@ -11,7 +11,7 @@ import { INBOX_MAX_CHARS, readInboxEntries } from '../core/fleet/mason-inbox.js'
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
-const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
+const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
@@ -36,7 +36,10 @@ one source's items, --kind one item kind — the item's own classification,
 finer than --source where one source emits several kinds (the bus source's
 bus-work/bus-handoff/bus-dead-letter/forum-mention split, the board source's board-delivery/board-task
 split) — --severity one severity band, --blocking only items that
-block, --id only the item whose stable <source>:<ref> id strictly equals
+block and --non-blocking only items that do not — the same
+blocking:true/false split ?blocking= on GET /api/verse/comms/inbox and
+fleet_comms_inbox's blocking argument already express, with the two
+flags mutually exclusive — --id only the item whose stable <source>:<ref> id strictly equals
 the value — the exact-id match every bus read's --id applies, so an agent
 holding a cited item id re-resolves exactly that item across every source
 in one read (--contains searches title/detail only, never the id, and
@@ -152,7 +155,7 @@ function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
     ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
     ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
     ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
-    ...(filter.blocking === undefined ? [] : ['blocking']),
+    ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
     ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
     ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
     ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
@@ -228,7 +231,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
     const invalid = (): number => { console.log(JSON.stringify({ status: 'invalid' })); return 2; };
     // Bare `inbox` — optionally --json plus view filters — is the unified pending view.
     if (args.length === 0 || args[0] !== 'read' && args[0] !== 'post') {
-      let json = false, blocking = false, watch = false, newOnly = false;
+      let json = false, blocking: boolean | undefined, watch = false, newOnly = false;
       let source: UnifiedInboxSource | undefined, kind: UnifiedInboxKind | undefined,
         severity: UnifiedInboxSeverity | undefined, itemId: string | undefined,
         job: string | undefined, contains: string | undefined, frame: string | undefined;
@@ -239,6 +242,7 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
         const arg = args[i]!;
         if (arg === '--json' && !seen.has(arg)) { seen.add(arg); json = true; continue; }
         if (arg === '--blocking' && !seen.has(arg)) { seen.add(arg); blocking = true; continue; }
+        if (arg === '--non-blocking' && !seen.has(arg)) { seen.add(arg); blocking = false; continue; }
         if (arg === '--watch' && !seen.has(arg)) { seen.add(arg); watch = true; continue; }
         if (arg === '--new-only' && !seen.has(arg)) { seen.add(arg); newOnly = true; continue; }
         if ((arg === '--interval-ms' || arg === '--max-samples') && !seen.has(arg)) {
@@ -335,22 +339,25 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
         }
         return invalid();
       }
+      // --blocking and --non-blocking name opposite ends of the same
+      // tri-state filter — together they ask for nothing.
+      if (seen.has('--blocking') && seen.has('--non-blocking')) return invalid();
       if (!watch && (newOnly || intervalMs !== undefined || maxSamples !== undefined)) return invalid();
       // --frame renders one bounded page; --watch stays a stream like `read --watch`.
       if (watch && frame !== undefined) return invalid();
       const filter: UnifiedInboxFilter | undefined =
-        source === undefined && kind === undefined && severity === undefined && !blocking &&
+        source === undefined && kind === undefined && severity === undefined && blocking === undefined &&
           itemId === undefined &&
           job === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined ? undefined
           : { ...(source === undefined ? {} : { source }),
               ...(kind === undefined ? {} : { kind }),
               ...(severity === undefined ? {} : { severity }),
+              ...(blocking === undefined ? {} : { blocking }),
               ...(itemId === undefined ? {} : { id: itemId }),
               ...(job === undefined ? {} : { job }),
               ...(sinceMs === undefined ? {} : { since: sinceMs }),
               ...(beforeMs === undefined ? {} : { before: beforeMs }),
-              ...(contains === undefined ? {} : { contains }),
-              ...(blocking ? { blocking: true } : {}) };
+              ...(contains === undefined ? {} : { contains }) };
       // One sample of the view: the filtered read with --limit's edge slice —
       // the same slice GET /api/verse/comms/inbox and fleet_comms_inbox apply;
       // total stays the true matched count and omitted covers the unshown
