@@ -203,6 +203,27 @@ describe('authenticated fleet projection across two homes', () => {
     expect(fleetReplicaStatus().lastError).toBe('Fleet leader snapshot unavailable over SSH');
   });
 
+  it('names an unconfigured leader instead of answering bare nulls', async () => {
+    useHost('muse');
+    const status = fleetReplicaStatus();
+    expect(status).toMatchObject({ leader: null, source: null, receivedAt: null,
+      lastAttemptAt: null, lastError: null });
+    expect(status.reason).toContain('phm node replica sync --leader');
+    // sync with no leader configured answers the same named state without dialing.
+    expect(await syncFleetReplica({})).toMatchObject({ leader: null, reason: status.reason });
+    expect(readOnlySsh).not.toHaveBeenCalled();
+    // A saved leader clears the reason.
+    await syncFleetReplica({ leader: 'leader-mac', ssh: leaderRpc });
+    expect(fleetReplicaStatus().reason).toBeNull();
+  });
+
+  it('reports the pool primary as serving the snapshot, not missing a leader', () => {
+    useHost('muse');
+    put('.ashlr/node-pool/config.json', { role: 'primary', node: 'muse', owner: 'ashlr',
+      primary: 'leader-alias', backup: 'backup-alias' });
+    expect(fleetReplicaStatus().reason).toContain('pool primary');
+  });
+
   it('refuses malformed peer input and distinguishes an empty cache from zero capacity', async () => {
     await expect(serveFleetReplica({ report: { ...report, machine: '../muse' } })).rejects.toThrow('Invalid fleet machine report');
     useHost('muse');
