@@ -2180,6 +2180,101 @@ const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
 };
 
+// The custody workflow (.github/workflows/custody.yml) tests and builds
+// the Swift package under tools/custody on macos-15 and syntax-checks
+// scripts/install-custody.sh; it fires on master pushes touching those
+// paths, a weekly cron and dispatch -- never on pull requests. Its
+// failure output is the Swift toolchain's, which no other parser
+// reads: swiftc and XCTest both print `<path>.swift:<line>[:<column>]:
+// error: <message>` -- compile diagnostics carry a column, assertion
+// failures (`-[Suite test] : XCTAssert...`) do not -- with absolute
+// runner paths that resolve through the same `/<repo>/<repo>/`
+// checkout marker as TAP locations. The installer check prints bash's
+// `<file>: line <N>: <message>` syntax verdict. Package-level driver
+// errors (`error: emit-module command failed`, `error: fatalError`),
+// legacy `** ... FAILED **` terminators, `Test Case ...` verdicts and
+// the runner's `##[error]` step marker carry no file, so they group
+// under the workflow file itself -- and only when no file-scoped
+// diagnostic did, so one red run is not counted twice. Without these
+// shapes a red custody run marked masterKnown false on every tip it
+// landed on and queued no fix; with them its failures group per file
+// under a `(custody)` identity -- a parenthesized gate name that can
+// never resolve through a vitest pass line, so shared-baseline,
+// pr-caused or unknown, never probable-flake. Evidence counts only
+// inside a log echoing one of the workflow's three step commands, the
+// diagnostic path must resolve under tools/custody/ and the bash
+// verdict must name scripts/install-custody.sh, so swift or bash
+// output in any other job's log stays unparsed.
+const CUSTODY_NAMES = '(custody)';
+const CUSTODY_FILE = '.github/workflows/custody.yml';
+const CUSTODY_INSTALLER = 'scripts/install-custody.sh';
+const CUSTODY_PACKAGE = 'tools/custody/';
+const CUSTODY_MAX = 32;
+const CUSTODY_LINES_PER_FILE = 8;
+const CUSTODY_STEP = /(?:\bswift\s+(?:test|build)\b[^\n]*--package-path\s+tools\/custody\b|\bbash\s+-n\s+scripts\/install-custody\.sh\b)/;
+const CUSTODY_SWIFT_ERROR = /^(\S+?\.swift):(\d+)(?::(\d+))?:\s*error:\s*(.*\S)\s*$/;
+const CUSTODY_BASH_ERROR = /^(\S+): line (\d+): (.*\S)\s*$/;
+const CUSTODY_LOOSE = /^(?:error:|fatal error:|\*\*\s*[A-Z ]*FAILED\s+\*\*|Test Case '-\[[^\]]+\]' failed\b|##\[error\])/;
+
+// Absolute diagnostics resolve through the `/<repo>/<repo>/` checkout
+// marker; a relative path is already repo-relative (bash prints the
+// script argument as passed). Anything else -- an absolute path with
+// no marker, `..` escapes, non-normalized paths -- stays unparsed.
+function custodyRepoPath(raw: string, repo: string | undefined): string | null {
+  let path = raw.replace(/\\/g, '/');
+  if (posix.isAbsolute(path)) {
+    const repoName = repo?.split('/')[1];
+    if (repoName === undefined) return null;
+    const marker = `/${repoName}/${repoName}/`;
+    const at = path.indexOf(marker);
+    if (at < 0) return null;
+    path = path.slice(at + marker.length);
+  }
+  if (!path || posix.normalize(path) !== path || path.includes('..') || posix.isAbsolute(path)) return null;
+  return path;
+}
+
+function parseCustodyFailures(log: string, repo?: string): Failure[] {
+  const output = lines(log);
+  if (!output.some(line => CUSTODY_STEP.test(line))) return [];
+  const byFile = new Map<string, string[]>();
+  const loose: string[] = [];
+  const add = (file: string, line: string) => {
+    let parts = byFile.get(file);
+    if (parts === undefined) {
+      if (byFile.size >= CUSTODY_MAX) return;
+      parts = [];
+      byFile.set(file, parts);
+    }
+    // swiftc repeats each diagnostic across compile phases; the exact
+    // line is the dedup key and the per-file cap bounds one cascade.
+    if (parts.length < CUSTODY_LINES_PER_FILE && !parts.includes(line)) parts.push(line);
+  };
+  for (const line of output) {
+    const swift = CUSTODY_SWIFT_ERROR.exec(line);
+    if (swift !== null) {
+      const file = custodyRepoPath(swift[1]!, repo);
+      if (file !== null && file.startsWith(CUSTODY_PACKAGE)) add(file, line);
+      continue;
+    }
+    const bash = CUSTODY_BASH_ERROR.exec(line);
+    if (bash !== null) {
+      const file = custodyRepoPath(bash[1]!, repo);
+      if (file === CUSTODY_INSTALLER) add(file, line);
+      continue;
+    }
+    if (loose.length < CUSTODY_LINES_PER_FILE && CUSTODY_LOOSE.test(line)) loose.push(line);
+  }
+  const out: Failure[] = [];
+  for (const [file, parts] of byFile) {
+    out.push({ file, names: CUSTODY_NAMES, testId: `${file} > ${CUSTODY_NAMES}`, excerpt: clean(parts.join('\n')) });
+  }
+  if (out.length === 0 && loose.length > 0) {
+    out.push({ file: CUSTODY_FILE, names: CUSTODY_NAMES, testId: `${CUSTODY_FILE} > ${CUSTODY_NAMES}`, excerpt: clean(loose.join('\n')) });
+  }
+  return out;
+}
+
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
   const typecheck = new Map<string, Failure>();
@@ -2298,6 +2393,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseCompanionSmokeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseCustodyFailures(log, repo)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -2662,6 +2761,45 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     return docsPagesListing;
   }
 
+  // The custody gate's touched set is the workflow's own path filter:
+  // every blob under tools/custody/ plus the installer script and the
+  // workflow file. Swift sources have no import closure to walk and
+  // SwiftPM globs its Sources/ and Tests/ trees, so a static file list
+  // would go stale the first time the package grows; the package set
+  // comes from one recursive master tree listing per analysis -- the
+  // same enumeration convention publicDocsPages uses. An unreadable or
+  // truncated tree fails the set closed (unknown), never an empty
+  // package.
+  let custodyListing: Promise<Set<string> | null> | null = null;
+  function custodyPackageFiles(): Promise<Set<string> | null> {
+    custodyListing ??= (async () => {
+      try {
+        const r = await gh(['api', `repos/${repo}/git/trees/${ref}?recursive=1`]);
+        if (!r.ok) return null;
+        const data = JSON.parse(r.stdout) as { tree?: unknown; truncated?: unknown } | null;
+        if (!Array.isArray(data?.tree) || data.truncated === true) return null;
+        const files = new Set<string>();
+        for (const entry of data.tree as { path?: unknown; type?: unknown; mode?: unknown }[]) {
+          if (entry?.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) continue;
+          const path = entry.path;
+          if (typeof path !== 'string' || !path.startsWith(CUSTODY_PACKAGE)) continue;
+          files.add(path);
+        }
+        return files;
+      } catch { return null; }
+    })();
+    return custodyListing;
+  }
+
+  async function custodyDeps(): Promise<Set<string> | null> {
+    const files = await custodyPackageFiles();
+    if (files === null) return null;
+    const deps = new Set(files);
+    deps.add(CUSTODY_INSTALLER);
+    deps.add(CUSTODY_FILE);
+    return deps;
+  }
+
   const harnessFileCache = new Map<string, Promise<Set<string> | null>>();
   function harnessAmbient(file: string): Promise<Set<string> | null> {
     let pending = harnessFileCache.get(file);
@@ -2749,7 +2887,11 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
       const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
-      const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
+      // Custody failures share one names identity but their dependency
+      // set is the whole tools/custody package plus the installer and
+      // workflow file -- enumerated from the master tree listing, not a
+      // static list SwiftPM's directory globbing would stale.
+      const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : failure.names === CUSTODY_NAMES ? await custodyDeps() : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
       // the generator-input deps decide touched. The version-sync gate reads
@@ -2759,10 +2901,11 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // benchmark gate a tsx script plus its import closure and seeded
       // toolchain inputs, the eslint/realio-lane/verse-sync-io lint guards
       // and the first-paint budget arms read closed input lists outside
-      // the harness, and the secret-shape/
+      // the harness, the custody gate runs the Swift toolchain outside
+      // it entirely, and the secret-shape/
       // secret-scan/version-provenance trust gates have no vitest harness
       // at all, so the ambient set cannot reach any of them.
-      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file));
+      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || failure.names === CUSTODY_NAMES || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file));
       const ambient = usesHarness ? await harnessAmbient(failure.file) : new Set<string>();
       let touched: boolean | null = null;
       if (pr.files?.some(f => f.path === failure.file)) {

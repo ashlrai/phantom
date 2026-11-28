@@ -1,0 +1,19 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Run swift test --package-path tools/custody
+swift test --package-path tools/custody
+shell: /bin/bash -e {0}
+##[endgroup]
+Building for debugging...
+[0/8] Write sources
+[3/8] Write ashlr-custody-entitlement.plist
+error: emit-module command failed with exit code 1 (use -v to see invocation)
+[6/16] Compiling CustodyCore Commands.swift
+/home/runner/work/repo/repo/tools/custody/Sources/CustodyCore/Commands.swift:177:1: error: expressions are not allowed at the top level
+/home/runner/work/repo/repo/tools/custody/Sources/CustodyCore/Commands.swift:177:12: error: consecutive statements on a line must be separated by ';'
+/home/runner/work/repo/repo/tools/custody/Sources/CustodyCore/Commands.swift:177:26: error: expected an attribute name
+/home/runner/work/repo/repo/tools/custody/Sources/CustodyCore/GrantContract.swift:42:13: error: cannot find 'now' in scope
+error: fatalError
+##[error]Process completed with exit code 1.

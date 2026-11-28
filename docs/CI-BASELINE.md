@@ -611,6 +611,34 @@ closure. Like the other non-test identities these groups can never
 resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
 `unknown` -- never `probable-flake`.
 
+The custody helper gets the same treatment.
+`.github/workflows/custody.yml` runs `swift test` and `swift build -c
+release` against the package under `tools/custody` on macos-15 and
+`bash -n scripts/install-custody.sh`, on master pushes touching those
+paths, a weekly cron and dispatch -- never on pull requests. Its
+failure output is the Swift toolchain's: swiftc and XCTest both print
+`<path>.swift:<line>[:<column>]: error: <message>` (compile diagnostics
+carry a column, assertion failures do not) with absolute runner paths
+resolved through the checkout marker, and the installer check prints
+bash's `<file>: line <N>: <message>` verdict. Diagnostics group per
+file under `<file> > (custody)`; package-level driver errors
+(`error: emit-module command failed`, `error: fatalError`), legacy
+`** ... FAILED **` terminators, `Test Case ...` verdicts and the
+runner's `##[error]` step marker carry no file and group under
+`.github/workflows/custody.yml > (custody)` only when no file-scoped
+diagnostic did. Evidence counts only inside a log echoing one of the
+workflow's three step commands, the diagnostic path must resolve under
+`tools/custody/` and the bash verdict must name
+`scripts/install-custody.sh`, so swift or bash output in any other
+job's log stays unparsed. The dependency set is the workflow's own
+path filter -- every blob under `tools/custody/` from one recursive
+master tree listing plus the installer script and workflow file --
+because SwiftPM globs its Sources/ and Tests/ trees and a static list
+would go stale as the package grows; an unreadable or truncated tree
+fails the set closed. Like the other non-test identities these groups
+can never resolve through a vitest pass line: `shared-baseline`,
+`pr-caused` or `unknown` -- never `probable-flake`.
+
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in
 the group but contribute only one head toward that threshold. Test/import

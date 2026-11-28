@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; custody?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -65,7 +65,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         return success(gateLog);
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.custody ? 'custody-shared' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -2565,6 +2565,127 @@ describe('CI baseline evidence', () => {
     const empty = await analyzeCiBaseline('owner/repo', github({ count: 0, smoke: true }).gh);
     expect(empty.groups.map(g => g.testId)).toEqual(smoke.map(g => g.testId));
     expect(empty.groups.every(g => g.prs.length === 0 && g.action === 'queue-master-fix')).toBe(true);
+  });
+  it('parses custody workflow failures as per-file gate failures', () => {
+    // The custody workflow's swift test/build and installer checks print
+    // toolchain diagnostics no vitest/TAP/tsc shape reads: `<path>.swift:
+    // <line>[:<col>]: error:` lines with absolute runner paths. Each
+    // file groups under `(custody)`; the file-less driver errors in the
+    // same log do not double-count while file-scoped diagnostics exist.
+    const failures = parseBaselineFailures(fixture('custody-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'tools/custody/Sources/CustodyCore/Commands.swift > (custody)',
+      'tools/custody/Sources/CustodyCore/GrantContract.swift > (custody)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'tools/custody/Sources/CustodyCore/Commands.swift', names: '(custody)' });
+    expect(failures[0]?.excerpt).toContain('expressions are not allowed at the top level');
+    expect(failures[1]?.excerpt).toContain('cannot find');
+    // Timestamped job-log lines keep the diagnostics.
+    const stamped = fixture('custody-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('parses custody XCTest, installer and file-less verdicts', () => {
+    const step = 'swift test --package-path tools/custody\n';
+    // XCTest assertion failures print `path:line: error:` without a column.
+    const xctest = parseBaselineFailures(`${step}/home/runner/work/repo/repo/tools/custody/Tests/CustodyCoreTests/StrictJSONTests.swift:7: error: -[CustodyCoreTests.StrictJSONTests testParses] : XCTAssertEqual failed: ("a") is not equal to ("b")\nTest Case '-[CustodyCoreTests.StrictJSONTests testParses]' failed (0.01 seconds).\n`, 'owner/repo');
+    expect(xctest.map(f => f.testId)).toEqual(['tools/custody/Tests/CustodyCoreTests/StrictJSONTests.swift > (custody)']);
+    // The installer check prints bash's `<file>: line <N>:` verdict and
+    // its echoed source line.
+    const bash = parseBaselineFailures(`bash -n scripts/install-custody.sh\nscripts/install-custody.sh: line 42: syntax error near unexpected token \`('\nscripts/install-custody.sh: line 42: \`foo('\n`, 'owner/repo');
+    expect(bash.map(f => f.testId)).toEqual(['scripts/install-custody.sh > (custody)']);
+    expect(bash[0]?.excerpt).toContain('syntax error');
+    // Driver errors, legacy terminators and the runner's step marker
+    // carry no file: they group under the workflow file.
+    const loose = parseBaselineFailures(`swift build -c release --package-path tools/custody\nerror: Dependencies could not be resolved because the package has no network access\n** BUILD FAILED **\n##[error]Process completed with exit code 1.\n`, 'owner/repo');
+    expect(loose.map(f => f.testId)).toEqual(['.github/workflows/custody.yml > (custody)']);
+    expect(loose[0]?.excerpt).toContain('Dependencies could not be resolved');
+    const crashed = parseBaselineFailures(`${step}Test Case '-[CustodyCoreTests.CrashTests testBoom]' failed (1.2 seconds).\n`, 'owner/repo');
+    expect(crashed.map(f => f.testId)).toEqual(['.github/workflows/custody.yml > (custody)']);
+  });
+  it('keeps unrecognized custody output unparsed', () => {
+    const diag = '/home/runner/work/repo/repo/tools/custody/Sources/CustodyCore/Commands.swift:1:1: error: broken\n';
+    for (const log of [
+      // No custody step echo: the same diagnostic in another job's log
+      // is not custody evidence.
+      diag,
+      // A .swift diagnostic outside tools/custody never resolves.
+      `swift test --package-path tools/custody\n/home/runner/work/repo/repo/src/core/swift/file.swift:1:1: error: broken\n`,
+      // An absolute path with no checkout marker cannot resolve.
+      `swift test --package-path tools/custody\n/opt/other/tools/custody/Sources/X.swift:1:1: error: broken\n`,
+      // Bash verdicts for any other script stay unparsed.
+      `bash -n scripts/install-custody.sh\nscripts/other.sh: line 3: syntax error near unexpected token \`x'\n`,
+      // File-less verdicts without the step echo stay unparsed.
+      'error: emit-module command failed with exit code 1\n',
+      // A green custody run prints no failure shape.
+      `swift test --package-path tools/custody\nBuilding for debugging...\nBuild complete! (1.00s)\nTest Suite 'All tests' passed\n`,
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups custody failures and attributes the package input set', async () => {
+    const tree = [
+      { path: 'tools/custody/Package.swift', type: 'blob', mode: '100644' },
+      { path: 'tools/custody/Sources/CustodyCore/Commands.swift', type: 'blob', mode: '100644' },
+      { path: 'tools/custody/Sources/CustodyCore/GrantContract.swift', type: 'blob', mode: '100644' },
+      { path: 'tools/custody/Tests/CustodyCoreTests/StrictJSONTests.swift', type: 'blob', mode: '100644' },
+      { path: 'tools/custody/README.md', type: 'blob', mode: '100644' },
+    ];
+    const report = await analyzeCiBaseline('owner/repo', github({ custody: true, tree }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'tools/custody/Sources/CustodyCore/Commands.swift > (custody)',
+      'tools/custody/Sources/CustodyCore/GrantContract.swift > (custody)',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The workflow's own path filter is the touched set: any custody
+    // package file -- sources or tests, SwiftPM globs both -- the
+    // installer or the workflow itself is pr-caused.
+    for (const touched of ['tools/custody/Sources/CustodyCore/Commands.swift', 'tools/custody/Tests/CustodyCoreTests/StrictJSONTests.swift', 'scripts/install-custody.sh', '.github/workflows/custody.yml']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ custody: true, tree, touched }).gh);
+      expect(caused.groups.every(g => g.action === 'pr-caused'), touched).toBe(true);
+    }
+    // Everything else -- including the toolchain manifests the vitest
+    // harness would ambient in -- stays unattributed baseline evidence.
+    for (const touched of ['docs/README.md', 'package.json']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ custody: true, tree, touched }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // An unreadable or truncated tree fails the dependency set closed.
+    for (const options of [{ treeError: true }, { treeTruncated: true }] as const) {
+      const unknown = await analyzeCiBaseline('owner/repo', github({ custody: true, tree, ...options }).gh);
+      expect(unknown.groups.every(g => g.classification === 'unknown'), JSON.stringify(options)).toBe(true);
+    }
+    // Parenthesized custody identities can never resolve through a
+    // vitest pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ custody: true, tree, count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('emits master-observed custody failures no open PR reproduced', async () => {
+    // The custody workflow never runs on PR heads, so its diagnostics
+    // are master evidence only: they group with no PR victims, leave
+    // master known (a red run no longer poisons freshness) and queue a
+    // master fix through the same path as any shared-baseline break.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared' }).gh);
+    expect(report.master.known).toBe(true);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const custody = report.groups.filter(g => g.file.startsWith('tools/custody/'));
+    expect(custody.map(g => g.testId)).toEqual([
+      'tools/custody/Sources/CustodyCore/Commands.swift > (custody)',
+      'tools/custody/Sources/CustodyCore/GrantContract.swift > (custody)',
+    ]);
+    for (const group of custody) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+    const dir = mkdtempSync(join(tmpdir(), 'ci-baseline-')); dirs.push(dir);
+    const queued = enqueueBaselineFixes(report, join(dir, 'router-queue.md'));
+    for (const group of custody) expect(queued).toContain(group.jobId);
   });
   it('keeps TAP indentation on timestamped job-log lines', () => {
     const block = [
