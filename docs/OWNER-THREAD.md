@@ -20,6 +20,7 @@ phm comms thread --contains "deploy window" --json
 phm comms thread --reply-to telegram-msg-1 --json
 phm comms thread --awaiting --json
 phm comms thread --undelivered --json
+phm comms thread --watch --new-only
 phm comms send-owner --text "Synthetic reply" --json
 ```
 
@@ -104,6 +105,30 @@ block beside the rows it counts. The rest of the owner conversation reads take i
 Leader's merged inbox/outbox/plan-log view, and `phm leader replies
 --frame <cli>` frames the plan-log replies — each under the same markers
 with the same `framed` JSON field.
+
+`--watch` streams the same view as JSONL — one complete
+`comms.owner-thread.v1` snapshot per interval (default 1000 ms;
+`--interval-ms` 1000..60000, `--max-samples` 1..10000) — so an agent
+waiting on the owner's next message never polls; every view filter and
+`--limit` applies to each sample and the stream takes no `--frame`.
+`--new-only` (requires `--watch`) emits the initial selection, then only
+messages whose `m<seq>` id was absent from the previous sample's page —
+additions to the visible page, never a delivery cursor; under it
+`messages` is the newly-appeared subset while `matched` still reports
+the whole filtered view, the receipt join and the awaiting/undelivered
+marks cover only the shown rows, and each sample adds `observation`
+{bounded, selectionReduced, recovered}: bounded is always true — the
+live window rotates to archives and `--limit` caps the page —
+selectionReduced marks message ids the previous sample showed that this
+one does not (rotation or a changed filter; messages leaving is the
+normal lifecycle, not loss) and recovered marks a sample where the
+previous one reported the thread unavailable and this one reads again.
+An unreadable thread emits its own `unavailable` snapshot rather than an
+invented conversation, a stream whose last sample was unavailable exits
+1, snapshots can repeat messages and are process-local observation, not
+durable delivery, and SIGINT/SIGTERM stop the stream;
+`--new-only`, `--interval-ms` and `--max-samples` are refused without
+`--watch`.
 
 The thread read joins the per-channel delivery receipts written at send time:
 `receipts` maps each outbound message id to `{ channel: { state, reason? } }`
