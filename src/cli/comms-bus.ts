@@ -1,4 +1,4 @@
-import { groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup } from '../core/fleet/bus-group.js';
+import { countGroupMatches, groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup } from '../core/fleet/bus-group.js';
 import { failedBusBatch, MAX_BUS_BATCH_BYTES, postBusBatch } from '../core/fleet/bus-batch-post.js';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -18,7 +18,7 @@ import { busReadContains } from '../core/agents/bus-unified.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
 
-const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--from <address>] [--exclude-from <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
+const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--matched] [--from <address>] [--exclude-from <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 phm comms bus group presence <room> <topic>
 phm comms bus group heartbeat <room> <topic> <id> <member> <online|offline>
 phm comms bus group publish <room> <topic> <id> <from> <ttl-ms> <json-body>
@@ -37,6 +37,12 @@ narrow shown rows, never the scan — keep reading nextCursor until it stops adv
 --frame <cli> attaches the same bounded untrusted block the read verb's --frame produces to the
 page's framed field, so a group subscription page fed to a next turn is marked untrusted data
 exactly like every other retained-envelope bus read.
+--matched adds a matched field to the read page: the true filtered total across every live
+retained receipt after the page's cursor addressed to this room+topic — the same count
+comms bus read --matched reports, scoped to the subscription's own address. Like read's
+--matched it is a pure addition: it never alters the page, nextCursor still resumes the scan,
+and an unprovable count reports null, never an invented 0. presence, heartbeat and publish
+take no --matched.
 phm comms bus post --file <envelope.json|->
 phm comms bus post --reply-to <id> --id <new-id> --from <address> --text <text> [--ttl-ms <ms>]
 phm comms bus post-batch --file <batch.json|->
@@ -468,43 +474,57 @@ function parseGroupReadFilters(args: string[], options: BusInboxOptions): ((row:
 }
 
 /**
- * Pull the `--frame <cli>` page option out of a `group read` flag tail — the
- * one retained-envelope bus read `comms bus` serves that carried no
- * untrusted-data frame. It takes the same `--frame <cli>`/`--frame=<cli>`
- * spellings and the same BUS_CLIS vocabulary `read --frame` validates; every
- * other token stays for the shared page-filter parser. Returns null on a
- * missing, repeated or unknown value — an argument error, never a widened
- * page. The option is only legal after the positional cursor, inside this
+ * Pull the `--frame <cli>` and `--matched` page options out of a `group read`
+ * flag tail. `--frame` takes the same `--frame <cli>`/`--frame=<cli>`
+ * spellings and the same BUS_CLIS vocabulary `read --frame` validates;
+ * `--matched` is the bare no-value flag `read --matched` takes, reporting the
+ * room+topic subscription's true filtered total through `countGroupMatches`.
+ * Every other token stays for the shared page-filter parser. Returns null on
+ * a missing, repeated or unknown value — an argument error, never a widened
+ * page. The options are only legal after the positional cursor, inside this
  * tail; `group read <room> <topic> --frame …` keeps failing the cursor rule.
  */
-function takeGroupReadFrame(args: string[]): { frame?: BusCli; rest: string[] } | null {
+function takeGroupReadOptions(args: string[]): { frame?: BusCli; matched: boolean; rest: string[] } | null {
   const rest: string[] = [];
-  let frame: BusCli | undefined;
+  let frame: BusCli | undefined, matched = false;
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
     const inline = /^--frame=(.*)$/s.exec(token);
-    if (inline === null && token !== '--frame') { rest.push(token); continue; }
+    if (inline === null && token !== '--frame' && token !== '--matched') { rest.push(token); continue; }
+    if (token === '--matched') {
+      if (matched) return null;
+      matched = true;
+      continue;
+    }
     if (frame !== undefined) return null;
     const value = inline ? inline[1] : args[++i];
     if (value === undefined || value === '' || (inline === null && value.startsWith('--'))) return null;
     if (!(BUS_CLIS as readonly string[]).includes(value)) return null;
     frame = value as BusCli;
   }
-  return { frame, rest };
+  return { frame, matched, rest };
 }
 
 async function groupCommand(args: string[], options: BusInboxOptions, deps: CommsBusDependencies): Promise<number> {
   const [verb, room, topic, ...rest] = args;
-  let result: { status: string; framed?: string } = { status: 'invalid' };
+  let result: { status: string; framed?: string; matched?: number | null } = { status: 'invalid' };
   if (room && topic) {
     if (verb === 'read' && rest.length >= 1 && /^(0|[1-9][0-9]*)$/.test(rest[0]!)) {
-      const tail = takeGroupReadFrame(rest.slice(1));
+      const tail = takeGroupReadOptions(rest.slice(1));
       const match = tail === null ? null : parseGroupReadFilters(tail.rest, options);
       const page = match === null ? { status: 'invalid' as const }
         : subscribeGroup(room, topic, Number(rest[0]), 100, options, match);
       result = tail?.frame !== undefined && page.status === 'ok'
         ? { ...page, framed: frameCommsBusRead(tail.frame, page.messages) }
         : page;
+      // --matched reports the room+topic subscription's true filtered total —
+      // the same count comms bus read --matched adds, scoped to this address —
+      // without touching the page: nextCursor still resumes the scan and an
+      // unprovable count reports null, never an invented 0.
+      if (tail?.matched === true && page.status === 'ok' && match !== null) {
+        const count = countGroupMatches(room, topic, Number(rest[0]), match, options);
+        result = { ...result, matched: count.status === 'ok' ? count.matched : null };
+      }
     } else if (verb === 'presence' && rest.length === 0) {
       result = groupPresence(room, topic, options);
     } else if (verb === 'heartbeat' && rest.length === 3 && (rest[2] === 'online' || rest[2] === 'offline')) {

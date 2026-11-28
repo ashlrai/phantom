@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { groupAddress, groupAddressTopicOf, groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup, GROUP_PRESENCE_TTL_MS } from '../src/core/fleet/bus-group.js';
+import { countGroupMatches, groupAddress, groupAddressTopicOf, groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup, GROUP_PRESENCE_TTL_MS } from '../src/core/fleet/bus-group.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -87,6 +87,35 @@ describe('group bus', () => {
     expect(folded.members).toEqual([]);
     expect(folded.asOf).toBe(new Date(100 + GROUP_PRESENCE_TTL_MS + 1000).toISOString());
   });
+  it('counts the room+topic matched total the page cannot report on its own', () => {
+    const root = setup();
+    const at = { root, now: () => 100 };
+    publishGroupMessage({ id: 'm1', room: 'team', topic: 'work', from: 'codex', ttl: 10000, body: { text: 'ship it' } }, at);
+    publishGroupPresence({ id: 'p1', room: 'team', topic: 'work', member: 'devin', state: 'online' }, at);
+    publishGroupMessage({ id: 'm2', room: 'team', topic: 'work', from: 'claude', ttl: 10000, body: { text: 'looks good' } }, at);
+    // Rows outside the subscription address never count, whatever the predicate.
+    publishGroupMessage({ id: 'm3', room: 'team', topic: 'other', from: 'codex', ttl: 10000, body: { text: 'off topic' } }, at);
+    publishGroupMessage({ id: 'm4', room: 'ops', topic: 'work', from: 'codex', ttl: 10000, body: { text: 'other room' } }, at);
+    // With no predicate the count is every live retained receipt addressed to
+    // group:team:work — m1, the p1 heartbeat and m2, never m3 or m4.
+    expect(countGroupMatches('team', 'work', 0, undefined, at)).toEqual({ status: 'ok', matched: 3 });
+    // The predicate narrows exactly like subscribeGroup's match hook: only the
+    // group.message payloads, the heartbeat's group.presence body excluded.
+    const messages = countGroupMatches('team', 'work', 0,
+      row => (row.envelope.body as { kind?: string }).kind === 'group.message', at);
+    expect(messages).toEqual({ status: 'ok', matched: 2 });
+    // The count starts at the page's own cursor: rows at or below it stay out.
+    const page = subscribeGroup('team', 'work', 0, 100, at);
+    if (page.status !== 'ok') throw new Error('read failed');
+    const first = page.messages[0];
+    if (first === undefined) throw new Error('expected a row');
+    expect(countGroupMatches('team', 'work', first.cursor, () => true, at)).toEqual({ status: 'ok', matched: 2 });
+    expect(countGroupMatches('team', 'work', page.nextCursor, () => true, at)).toEqual({ status: 'ok', matched: 0 });
+    // A malformed room or topic is an argument error; a failed store read
+    // answers its own status so the caller reports matched unknown, never 0.
+    expect(countGroupMatches('bad room', 'work', 0, undefined, at)).toEqual({ status: 'invalid' });
+    expect(countGroupMatches('team', 'work', 0, undefined, at, () => ({ status: 'unavailable' }))).toEqual({ status: 'unavailable' });
+  });
 });
 
 it('exposes group publishing and cursor reads through the comms CLI', async () => {
@@ -123,6 +152,48 @@ it('applies the shared bus page filters to comms bus group read', async () => {
   // An invalid filter is an argument error, never a widened page.
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--priority', 'P9'], { root, now: () => 101 }, deps)).toBe(2);
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--to', 'x'], { root, now: () => 101 }, deps)).toBe(2);
+});
+
+it('reports the room+topic matched total under comms bus group read --matched', async () => {
+  const { cmdCommsBus } = await import('../src/cli/comms-bus.js');
+  const root = setup();
+  const output: string[] = [];
+  const deps = { emit: (value: string) => { output.push(value); } };
+  const at = { root, now: () => 100 };
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'work', 'm1', 'codex', '10000', '{"text":"ship it"}'], at, deps)).toBe(0);
+  expect(await cmdCommsBus(['group', 'heartbeat', 'team', 'work', 'p1', 'devin', 'online'], at, deps)).toBe(0);
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'work', 'm2', 'claude', '10000', '{"text":"looks good"}'], at, deps)).toBe(0);
+  // A different topic's row shares the store but never the subscription address.
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'other', 'm3', 'codex', '10000', '{"text":"off topic"}'], at, deps)).toBe(0);
+  const read = async (args: string[]) => {
+    expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', ...args], { root, now: () => 101 }, deps)).toBe(0);
+    return JSON.parse(output.at(-1)!) as Record<string, unknown>;
+  };
+  // --matched adds the true filtered total across the whole retained scan —
+  // every live receipt addressed to group:team:work — beside the shown page.
+  const page = await read(['--matched']);
+  expect(page.status).toBe('ok');
+  expect(page.matched).toBe(3);
+  expect((page.messages as unknown[]).length).toBe(3);
+  // The count composes with the same filters the page applies.
+  const messages = await read(['--matched', '--body-kind', 'group.message']);
+  expect(messages.matched).toBe(2);
+  expect((messages.messages as { envelope: { id: string } }[]).map(row => row.envelope.id)).toEqual(['m1', 'm2']);
+  // Without the flag the field stays absent — the page shape is unchanged.
+  const plain = await read([]);
+  expect('matched' in plain).toBe(false);
+  // --matched coexists with --frame and never alters nextCursor.
+  const framed = await read(['--matched', '--frame', 'codex']);
+  expect(framed.matched).toBe(3);
+  expect(framed.framed as string).toContain('BEGIN');
+  expect(framed.nextCursor).toBe(page.nextCursor);
+  // --matched is a bare flag on read only: valued, repeated and write-verb
+  // spellings are argument errors, never a silently ignored option.
+  expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--matched=true'], at, deps)).toBe(2);
+  expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--matched', '--matched'], at, deps)).toBe(2);
+  expect(await cmdCommsBus(['group', 'presence', 'team', 'work', '--matched'], at, deps)).toBe(2);
+  expect(await cmdCommsBus(['group', 'heartbeat', 'team', 'work', 'h', 'devin', 'online', '--matched'], at, deps)).toBe(2);
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'work', 'x', 'codex', '1000', '{}', '--matched'], at, deps)).toBe(2);
 });
 
 it('applies the shared body-citation filters to comms bus group read', async () => {

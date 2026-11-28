@@ -1,5 +1,5 @@
 /** Group rooms are a convention over the local durable bus, not an identity boundary. */
-import { appendBusInbox, listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import type { BusJsonValue, BusPriority } from './bus-envelope.js';
 
 const NAME = /^[a-z0-9](?:[a-z0-9_-]{0,31})$/;
@@ -78,6 +78,41 @@ export function subscribeGroup(room: string, topic: string, after: number, limit
   const page = listBusInboxAfter(after, limit, options);
   if (page.status !== 'ok') return page;
   return { ...page, messages: page.messages.filter(row => row.envelope.to === address && (match === undefined || match(row))) };
+}
+
+/** The same bounded page-walk `countBusPageMatches` applies — a filtered total is a floor the store's own record cap bounds. */
+const GROUP_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
+
+export type GroupMatchCount =
+  | { status: 'ok'; matched: number }
+  | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
+
+/**
+ * The true filtered total `subscribeGroup`'s page cannot report on its own:
+ * every live retained receipt after `after` addressed to `group:<room>:<topic>`
+ * that the caller's `match` predicate also keeps, counted by the same page
+ * walk `countBusPageMatches` runs. The room+topic address check
+ * `subscribeGroup` applies first stays first here, so a row outside the room
+ * never reaches `match`, and filters never fabricate rows. A store read that
+ * fails mid-scan answers its own status — the caller reports `matched`
+ * unknown, never an invented count.
+ */
+export function countGroupMatches(room: string, topic: string, after: number,
+  match: ((row: BusInboxReceipt) => boolean) | undefined,
+  options: BusInboxOptions = {}, list: typeof listBusInboxAfter = listBusInboxAfter): GroupMatchCount {
+  let address: string;
+  try { address = groupAddress(room, topic); } catch { return { status: 'invalid' }; }
+  let cursor = after, matched = 0;
+  for (let index = 0; index < GROUP_MATCH_SCAN_PAGES; index += 1) {
+    const page = list(cursor, BUS_INBOX_MAX_READ, options);
+    if (page.status !== 'ok') return { status: page.status };
+    for (const row of page.messages) {
+      if (row.envelope.to === address && (match === undefined || match(row))) matched += 1;
+    }
+    if (page.nextCursor <= cursor) break;
+    cursor = page.nextCursor;
+  }
+  return { status: 'ok', matched };
 }
 
 /**
