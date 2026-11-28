@@ -926,7 +926,7 @@ describe('standalone join node id default', () => {
       expect(store.state.nodes.map(n => n.nodeId)).toEqual(['laptop']);
     } finally { vi.restoreAllMocks(); }
   });
-  it('a hostname that cannot form a valid id keeps the missing-flag refusal', async () => {
+  it('a hostname that cannot form a valid id names the cause and the --node fix', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
@@ -935,8 +935,12 @@ describe('standalone join node id default', () => {
       const code = await cmdNodeFleet('join', ['--owner', 'acme', '--json'],
         { store, hostname: () => '_hidden', providerLanes: () => [] });
       expect(code).toBe(2);
+      // The refusal names why --node is needed — the hostname default failed —
+      // the same cause the pool join's refusal prints, not a bare "add --node".
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
-        error: { code: 'missing-flag', message: expect.stringContaining('--node') } });
+        error: { code: 'missing-flag',
+          message: expect.stringContaining('hostname cannot form a node id'),
+          fix: expect.stringContaining('--node') } });
       expect(store.state.nodes).toEqual([]);
     } finally { vi.restoreAllMocks(); }
   });

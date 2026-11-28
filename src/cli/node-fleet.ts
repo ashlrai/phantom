@@ -562,11 +562,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the same default a pool join applies. Like the version cap below it stays
       // in the CLI layer: runNodeFleet is shared with the SSH endpoint, where the
       // joining worker — not this host — owns the node id it reports. A hostname
-      // that cannot form a valid id leaves --node unset so the missing-flag error
-      // still asks for one explicitly.
+      // that cannot form a valid id gets the same named refusal the pool join
+      // prints (node-pool.ts) instead of the bare missing-flag error, which never
+      // says why --node is needed on a join that was meant to default it.
       if (!flags.has('--node')) {
         const id = (deps.hostname ?? hostname)().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
-        if (validId(id)) flags.set('--node', id);
+        if (!validId(id)) throw new UsageError('missing-flag',
+          'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.',
+          'Pass --node <id>: node ids start with a letter or digit and use only letters, digits and . _ : / - . Run: phm node --help');
+        flags.set('--node', id);
       }
       // A bare join (no --caps) advertises the lanes this machine's own
       // sign-ins support — the same exit-code-only probe a pool worker runs —
