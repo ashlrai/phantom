@@ -239,6 +239,30 @@ describe('executeBusClaimBody', () => {
       .toMatchObject({ status: 'conflict' });
   });
 
+  it('exempts same-owner team leases in both acquisition orders', () => {
+    // A team lease is the soft coordination class: the same owner's other
+    // claims never block it and it never blocks the same owner's claims.
+    // Resource claim first — the team lease still acquires beside it.
+    const root = tempDir('v2claim-');
+    expect(acquire('path:ashlrai/phantom:src/x', 'alice', 600_000, 'op-1', root)).toMatchObject({ status: 'acquired' });
+    expect(acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' }), owner: 'alice',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-1',
+      teamTarget: { repo: 'ashlrai/phantom', path: 'src' }, now: NOW }).status).toBe('acquired');
+    // The reverse order must agree — before the fix this answered conflict
+    // naming the owner's own team lease as the holder.
+    const root2 = tempDir('v2claim-');
+    expect(acquireCoordination({ root: root2, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' }), owner: 'alice',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-2',
+      teamTarget: { repo: 'ashlrai/phantom', path: 'src' }, now: NOW }).status).toBe('acquired');
+    expect(acquire('path:ashlrai/phantom:src/x', 'alice', 600_000, 'op-1', root2)).toMatchObject({ status: 'acquired' });
+    // Mutual exclusion across principals is untouched: a different owner's
+    // claim still conflicts with the live team lease.
+    expect(acquire('path:ashlrai/phantom:src/x', 'bob', 600_000, 'op-2', root2))
+      .toMatchObject({ status: 'conflict', holder: { owner: 'alice' } });
+  });
+
   it('lets non-overlapping keys coexist across claim forms', () => {
     const root = tempDir('v2claim-');
     expect(acquire('repo:ashlrai/phantom', 'a', 600_000, 'op-1', root)).toMatchObject({ status: 'acquired' });
