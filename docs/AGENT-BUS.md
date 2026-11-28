@@ -303,7 +303,13 @@ UNTRUSTED NEEDS-MASON ITEMS markers with `--json` carrying it as
 item titles, classifier reasons, one-tap answers and audit records —
 under BEGIN/END UNTRUSTED NEEDS-YOU LIST markers the same way, an
 unreadable ledger naming its state inside the block or answering its own
-error rather than an invented empty list.
+error rather than an invented empty list. `phm fleet needs-triage
+--frame <cli>` frames the same ledger's auto/hard-limit classification
+report — item text included — under BEGIN/END UNTRUSTED NEEDS TRIAGE
+markers with `--json` carrying it as `framed` beside the full report,
+an `--apply` run framing the same report beside its resolution counts,
+and an unavailable or missing ledger naming `status=` inside the block
+rather than inventing a triage.
 
 ## Write
 

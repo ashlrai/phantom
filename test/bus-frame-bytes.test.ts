@@ -9,13 +9,14 @@ import {
   JOB_LOG_FRAME_BEGIN, JOB_LOG_FRAME_END,
   LEADER_BOARD_FRAME_BEGIN, LEADER_BOARD_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
-  NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END, NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
+  NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END, NEEDS_TRIAGE_FRAME_BEGIN, NEEDS_TRIAGE_FRAME_END,
+  NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
-  frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
+  frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
   frameTeammateTexts, frameWorklog,
@@ -180,6 +181,25 @@ describe('bus frame UTF-8 byte budget', () => {
       profile: 'helper',
     };
   }
+
+  /** The needs-triage frame opens with a static status/applied head, so the
+   * shared lines[1]-carries-text assertion cannot see it; this check keeps
+   * the same byte bound, marker pair and honest omission count. */
+  it('bounds the needs-triage frame as sent, with an accurate omission count', () => {
+    const text = '測試🚀'.repeat(250);
+    const frame = frameFleetNeedsTriage('codex', {
+      status: 'available', applied: false,
+      auto: Array.from({ length: 99 }, (_, i) => ({ id: `nm-auto-${i}`, text })),
+      hardLimit: Array.from({ length: 99 }, (_, i) => ({ id: `nm-hard-${i}`, text, limit: 'money' as const, reason: 'money or billing' })),
+    });
+    const lines = frame.split('\n');
+    expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(BUS_INBOX_FRAME_MAX);
+    expect(lines[0]).toBe(NEEDS_TRIAGE_FRAME_BEGIN);
+    expect(lines.at(-1)).toBe(NEEDS_TRIAGE_FRAME_END);
+    expect(lines.slice(1).join('\n')).toContain('測試🚀');
+    // 2 head/summary rows plus 198 item rows is the whole 200-row frame.
+    expect(lines.at(-2)).toBe(`(${200 - (lines.length - 3)} more needs-triage lines not shown; read the triage again)`);
+  });
 
   it.each(cases)('bounds the %s frame as sent, with an accurate omission count', (_, begin, end, render) => {
     const frame = render('測試🚀'.repeat(250));
