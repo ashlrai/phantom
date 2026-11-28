@@ -2873,7 +2873,14 @@ registry, keep exact-label matching. `fleet bus-follow --to` resolves its stream
 same way, once when the stream starts: mail addressed under any label of the
 named identity — or to a `group:<channel>:<topic>` address of a channel it
 belongs to, minus the identity's own channel posts — streams, and an
-unresolvable `--to` or an unreadable registry keeps exact-label matching. `phm comms bus read|watch` resolves its `--to`,
+unresolvable `--to` or an unreadable registry keeps exact-label matching.
+While the registry stays unreadable a row only the degraded `--to`, `--from`
+or `--with` matchers reject may still be addressed mail once it recovers, so
+the stream holds its checkpoint behind the first such row — later matches
+still emit and a resume after recovery replays the held span
+at-least-once — instead of checkpointing past mail that might be ours;
+registry-free filters and `--exclude-from` drops still advance checkpoints
+exactly like before. `phm comms bus read|watch` resolves its `--to`,
 `--from` and `--exclude-from` address filters the same way, once per read:
 a filter naming any label of a registered identity matches every label of
 that identity, and an unresolvable label or an unreadable registry keeps
@@ -2905,7 +2912,8 @@ registered spelling of the peer, so "stream only our private pending thread
 with the reviewer" is one filtered follow instead of the room traffic `--to`
 also carries; `--with` requires `--to`, an unresolvable ref on either side
 and an unreadable registry keep exact-label matching, and filtered rows
-still advance checkpoints like every other filter —
+still advance checkpoints like every other filter — except the
+unreadable-registry hold the `--to` paragraph describes —
 `--priority` keeps one `P0`–`P3`, `--thread` keeps `note`/`context` bodies
 carrying that thread label, `--since <15m|2h|1d|ISO>` keeps rows received
 at or after the cutoff, and `--before <15m|2h|1d|ISO>` keeps rows received

@@ -5152,7 +5152,12 @@ every registered spelling of the peer through the same
 `agentRefAddressMatcher` rule `--from`/`--exclude-from` apply, an
 unresolvable ref on either side and an unreadable registry keeping
 exact-label matching — each
-skipping non-matching rows while checkpoints still advance past them.
+skipping non-matching rows while checkpoints still advance past them,
+except that while the identity registry is unreadable the `--to`,
+`--from` and `--with` include matchers degrade to exact labels and the
+checkpoint holds behind the first row only they reject — the scan still
+advances and later matches still emit — so a resume after recovery
+replays that span instead of skipping mail that might have matched.
 `bus-page-filters.ts` (`src/core/fleet/`) owns the one page-filter
 contract the durable-store reads share: `BusPageFilters` (the scalar and
 body dimensions — `id`, `inReplyTo`, `priority`, `kind`, `topic`,
