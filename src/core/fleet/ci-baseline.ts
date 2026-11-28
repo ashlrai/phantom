@@ -2100,6 +2100,124 @@ function parseTestRunnerFailures(log: string): Failure[] {
   return out;
 }
 
+// Two scheduled ops workflows run a repo script on master tips whose
+// failure output no earlier parser owns.
+// unrelated-pr-recover.yml (.github/scripts/ci-unrelated-recover.mjs,
+// every twenty minutes plus dispatch) aborts through `recover
+// abort|refuse reason=<code>` lines, reports per-action `recover result
+// ... ok=false status=<n>` rows and exits nonzero on a fatal mutation;
+// release-flow-metrics.yml (.github/scripts/ci-release-metrics.mjs
+// --write ..., weekly plus dispatch) catches its error and writes only
+// `error.message` to stderr before exit 1. Both steps' distinctive
+// evidence is the runner's `##[error]Process completed with exit code`
+// marker: no vitest FAIL, TAP `not ok`, tsc diagnostic or report shape
+// names the step, so a red run parsed zero failures, marked masterKnown
+// false on every tip it shared a head with -- hours to days while
+// master sits quiet -- and queued no fix for the broken script itself.
+// The same `##[group]Run` step tracking as the helper gates applies: a
+// step qualifies only when every script line is a `set -<flags>` shell
+// builtin, a `node --test` companion or exactly one whitelisted
+// `.github/scripts/` invocation, and a companion `not ok`/FAIL line
+// suppresses the group because the TAP parser already owns that
+// evidence. Each failure groups under the script as
+// `.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)`
+// or `.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)`;
+// like the other non-test identities these can never resolve through a
+// vitest pass line: shared-baseline, pr-caused or unknown -- never
+// probable-flake.
+const OPS_RECOVER_FILE = '.github/scripts/ci-unrelated-recover.mjs';
+const OPS_RECOVER_NAMES = '(unrelated-pr-recover)';
+const OPS_METRICS_FILE = '.github/scripts/ci-release-metrics.mjs';
+const OPS_METRICS_NAMES = '(release-flow-metrics)';
+const OPS_WORKFLOW_MAX = 8;
+const OPS_SET_LINE = /^set\s+-[A-Za-z]+(?:\s+[A-Za-z]+)?$/;
+const OPS_WORKFLOW_GATES: Record<string, { file: string; names: string }> = {
+  'ci-unrelated-recover.mjs': { file: OPS_RECOVER_FILE, names: OPS_RECOVER_NAMES },
+  'ci-release-metrics.mjs': { file: OPS_METRICS_FILE, names: OPS_METRICS_NAMES },
+};
+const OPS_WORKFLOW_INPUTS: Record<string, readonly string[]> = {
+  [OPS_RECOVER_NAMES]: [OPS_RECOVER_FILE, '.github/workflows/unrelated-pr-recover.yml'],
+  [OPS_METRICS_NAMES]: [OPS_METRICS_FILE, '.github/scripts/github-repository-binding.mjs', '.github/workflows/release-flow-metrics.yml'],
+};
+
+function parseOpsWorkflowFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the runner's step-failure marker.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  const bases = new Set<string>();
+  let gate: { file: string; names: string } | null = null;
+  let suppressed = false;
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; gate = null; disqualified = false; bases.clear(); suppressed = false; recent.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '' || CI_STEP_NODE_TEST.test(line) || OPS_SET_LINE.test(line)) return;
+    const match = CI_STEP_GATE.exec(line);
+    const entry = match === null ? undefined : OPS_WORKFLOW_GATES[match[1]!];
+    if (entry === undefined) { disqualified = true; return; }
+    bases.add(match![1]!);
+  };
+  // A step attributes to an ops gate only when its script lines name
+  // exactly one whitelisted helper; set builtins, node --test companions
+  // and blank lines are allowed.
+  const resolveGate = () => {
+    const base = !disqualified && bases.size === 1 ? [...bases][0]! : null;
+    return base === null ? null : OPS_WORKFLOW_GATES[base]!;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= OPS_WORKFLOW_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        if (run[1] !== undefined && run[1] !== '') noteScriptLine(run[1]);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        gate = resolveGate();
+        phase = 'output';
+        suppressed = false;
+        recent.length = 0;
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        gate = resolveGate();
+        phase = 'output';
+        suppressed = false;
+        recent.length = 0;
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (gate !== null && !suppressed) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: gate.file, names: gate.names, testId: `${gate.file} > ${gate.names}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line)) suppressed = true;
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
 // The scheduled companion-smoke workflow (.github/workflows/
 // companion-smoke.yml) builds the ref and runs
 // `node scripts/companion-workflow-smoke.mjs --published`, which prints
@@ -2294,6 +2412,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseTestRunnerFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseOpsWorkflowFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -2748,7 +2870,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? OPS_WORKFLOW_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

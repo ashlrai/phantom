@@ -594,6 +594,29 @@ job-memory, lifecycle (`started`/`exited`), aggregate
 unparsed: `exited` lines fire on ordinary test failures and on the
 stop-others SIGTERM cascade, so they can never be runner identities.
 
+Two scheduled ops workflows get the same step-attributed treatment.
+`.github/workflows/unrelated-pr-recover.yml` runs `node --test
+.github/tests/ci-unrelated-recover.test.mjs` then `node
+.github/scripts/ci-unrelated-recover.mjs` in one step every twenty
+minutes and on dispatch, and `.github/workflows/release-flow-metrics.yml`
+runs `node .github/scripts/ci-release-metrics.mjs --write
+.github/metrics/release-flow.json` weekly and on dispatch. Their
+script-step failures print no vitest, TAP, typecheck or report shape
+-- the recover script's `recover abort|refuse reason=<code>` lines and
+fatal `recover result ... ok=false` rows, the metrics script's bare
+`error.message` on stderr -- so without step attribution a red run
+parsed zero failures, marked `masterKnown` false on every tip it
+shared a head with and queued no fix for the broken script itself. A
+step qualifies only when every script line is a `set -<flags>`
+builtin, a `node --test` companion or exactly one whitelisted
+`.github/scripts/` invocation, and a companion `not ok` suppresses the
+group the TAP parser already owns. Failures group under
+`.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)`
+and `.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)`
+with closed input lists -- each script, its workflow file, and the
+repository-binding import for metrics -- so they classify
+`shared-baseline`, `pr-caused` or `unknown`, never `probable-flake`.
+
 The scheduled companion smoke gets the same treatment.
 `.github/workflows/companion-smoke.yml` builds the ref and runs
 `node scripts/companion-workflow-smoke.mjs --published`, which prints

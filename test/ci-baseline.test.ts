@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; opsWorkflows?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -65,7 +65,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         return success(gateLog);
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.opsWorkflows ? 'ops-workflows' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -2537,6 +2537,104 @@ describe('CI baseline evidence', () => {
     // pass line: a singleton unaffected failure stays unknown.
     const singleton = await analyzeCiBaseline('owner/repo', github({ smoke: true, count: 1, pass: true, filePass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('parses scheduled ops workflow script-step failures', () => {
+    // unrelated-pr-recover aborts through `recover abort|refuse
+    // reason=` lines and release-flow-metrics writes only the caught
+    // error message; both steps' distinctive evidence is the runner's
+    // `##[error]Process completed with exit code` marker.
+    const failures = parseBaselineFailures(fixture('ops-workflows'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      '.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)',
+      '.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-unrelated-recover.mjs', names: '(unrelated-pr-recover)' });
+    expect(failures[0]?.excerpt).toContain('recover abort reason=state-unreadable');
+    expect(failures[1]).toMatchObject({ file: '.github/scripts/ci-release-metrics.mjs', names: '(release-flow-metrics)' });
+    expect(failures[1]?.excerpt).toContain('missing scheduled run list');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('ops-workflows').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    const recover = ['set -euo pipefail', 'node --test .github/tests/ci-unrelated-recover.test.mjs', 'node .github/scripts/ci-unrelated-recover.mjs'];
+    const fatal = step(recover, ['recover result rerun-jobs pr=42 ok=false status=500', 'recover done actions=0']);
+    expect(parseBaselineFailures(fatal).map(f => f.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)']);
+    expect(parseBaselineFailures(fatal)[0]?.excerpt).toContain('ok=false status=500');
+    // A step qualifies only when every script line is a set builtin, a
+    // node --test companion or the same whitelisted gate invocation:
+    // trailing commands, other scripts, two gates, a bare test step,
+    // uses: actions, cancelled and passing steps stay unparsed, and a
+    // companion `not ok` suppresses the group the TAP parser owns.
+    for (const bad of [
+      step(['node .github/scripts/ci-unrelated-recover.mjs', 'npm test'], ['boom']),
+      step([...recover, 'curl https://example.invalid'], ['boom']),
+      step(['node .github/scripts/ci-unrelated-recover.mjs', 'node .github/scripts/ci-release-metrics.mjs'], ['boom']),
+      step(['node .github/scripts/ci-pack-smoke.mjs capture'], ['boom']),
+      step(['node --test .github/tests/ci-release-metrics.test.mjs'], ['not ok 1 - metrics math']),
+      step(recover, ['TAP version 13', 'not ok 1 - recover state normalize']),
+      step(['node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json'], ['{"ok":true}'], ''),
+      step(['actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'], ['with:', '  name: release-flow-metrics']),
+      step(recover, ['recover abort reason=state-unreadable'], '##[error]The operation was canceled.'),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups scheduled ops workflow failures and attributes workflow and script inputs', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ opsWorkflows: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      '.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)',
+      '.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // Each gate's closed input list is its script, the workflow step
+    // that invokes it (plus the repository-binding import for metrics):
+    // touching any of them is pr-caused for that group only, and
+    // toolchain manifests stay unattributed -- these steps run no
+    // vitest harness.
+    for (const [touched, metrics, recover] of [
+      ['.github/scripts/ci-release-metrics.mjs', 'pr-caused', 'queue-master-fix'],
+      ['.github/scripts/github-repository-binding.mjs', 'pr-caused', 'queue-master-fix'],
+      ['.github/workflows/release-flow-metrics.yml', 'pr-caused', 'queue-master-fix'],
+      ['.github/scripts/ci-unrelated-recover.mjs', 'queue-master-fix', 'pr-caused'],
+      ['.github/workflows/unrelated-pr-recover.yml', 'queue-master-fix', 'pr-caused'],
+      ['package.json', 'queue-master-fix', 'queue-master-fix'],
+      ['tsconfig.json', 'queue-master-fix', 'queue-master-fix'],
+      ['docs/README.md', 'queue-master-fix', 'queue-master-fix'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ opsWorkflows: true, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get('.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)'), touched).toBe(metrics);
+      expect(byId.get('.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)'), touched).toBe(recover);
+    }
+    // Parenthesized ops identities can never resolve through a vitest
+    // pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ opsWorkflows: true, count: 1, pass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('emits master-observed ops workflow failures no open PR reproduced', async () => {
+    // Both ops workflows run only on master schedules and dispatches,
+    // so their script-step failures are master evidence: they group
+    // with no PR victims, keep master.known true and queue a fix.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'ops-workflows' }).gh);
+    expect(report.master.known).toBe(true);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const ops = report.groups.filter(g => g.file.startsWith('.github/scripts/ci-'));
+    expect(ops.map(g => g.testId)).toEqual([
+      '.github/scripts/ci-release-metrics.mjs > (release-flow-metrics)',
+      '.github/scripts/ci-unrelated-recover.mjs > (unrelated-pr-recover)',
+    ]);
+    for (const group of ops) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
   });
   it('emits master-observed failures no open PR reproduced', async () => {
     // The scheduled companion smoke never runs on PR heads, so its FAIL
