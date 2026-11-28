@@ -217,13 +217,43 @@ export function releaseWorkClaim(input: {
   return { schema: WORK_CLAIM_SCHEMA, status: 'unavailable', key, lane: input.lane, reason: input.reason };
 }
 
+/** One bottleneck row as the brief carries it: the observe item's id,
+ * metric name and measured value — unit, owner and before/after deltas stay
+ * in the observe snapshot, out of the 4KB brief. */
+export interface BriefBottleneck {
+  id: string;
+  metric: string;
+  value: number | null;
+}
+
+/** What `worldBriefBottlenecks` accepts: a plain `WorldModel` (which carries
+ * no observe view) or any world read that may — `readWorldModel` returns
+ * `CachedWorld` (WorldModel plus `views.observe`), and injected fixtures may
+ * carry just the bottleneck slice. */
+export type WorldBottleneckCarrier = WorldModel | {
+  views?: { observe?: { bottlenecks?: { top?: readonly BriefBottleneck[] } } };
+};
+
+/** The bottleneck rows a world read already carries, projected to the brief's
+ * compact shape. Every `buildContextBrief` caller shares this projection so
+ * the CLI brief, the MCP brief and the leader office can never disagree
+ * about which observe rows count; a world model without an observe view
+ * (a plain `WorldModel`, or an unreadable/absent bottlenecks.v1 whose `top`
+ * is empty) yields no rows — unknown stays absent, never an invented count. */
+export function worldBriefBottlenecks(world: WorldBottleneckCarrier): BriefBottleneck[] {
+  const views = 'views' in world ? world.views : undefined;
+  return (views?.observe?.bottlenecks?.top ?? []).map((item) => ({
+    id: item.id, metric: item.metric, value: item.value,
+  }));
+}
+
 export interface BriefParts {
   nowMs: number;
   lane: string;
   world: WorldModel;
   claims: readonly CoordinationView[];
   pulls: readonly OpenWorkPull[];
-  bottlenecks?: readonly { id: string; metric: string; value: number | null }[];
+  bottlenecks?: readonly BriefBottleneck[];
 }
 
 function pacingFor(world: WorldModel, lane: string): ContextBrief['pacing'] {

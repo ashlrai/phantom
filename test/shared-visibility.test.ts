@@ -1,14 +1,20 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools } from '../src/core/mcp-native.js';
-import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim } from '../src/core/agents/work-visibility.js';
+import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
 import { listCoordination } from '../src/core/agents/claim-store.js';
 import { projectWorldModel } from '../src/core/world/project.js';
 import { writeWorldExport, worldExportPath } from '../src/core/world/export.js';
 import { presentUsageSensors } from '../src/core/usage/sensor-reading.js';
 import { cmdAgentContext, cmdWorkClaim } from '../src/cli/work-visibility.js';
+import { readWorldModel, type CachedWorld } from '../src/core/world/read.js';
+
+vi.mock('../src/core/world/read.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/world/read.js')>();
+  return { ...actual, readWorldModel: vi.fn() };
+});
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');
 const roots: string[] = [];
@@ -133,5 +139,38 @@ describe('shared visibility', () => {
     expect(mcp.isError).toBeUndefined();
     expect(JSON.parse(mcp.content[0]!.text).status).toBe('released');
     expect(mcp.content[0]!.text).not.toContain('token');
+  });
+
+  it('projects the observe bottlenecks into the brief on the CLI and the MCP tool alike', async () => {
+    // A full observe row: the brief keeps only id, metric and value.
+    const row = { id: 'ci-minutes', metric: 'ci_minutes', value: 90, unit: 'minutes', owner: 'eng-ops', before: 120, after: 90, verifiedAt: new Date(NOW).toISOString() };
+    const expected = [{ id: 'ci-minutes', metric: 'ci_minutes', value: 90 }];
+    expect(worldBriefBottlenecks({ views: { observe: { bottlenecks: { top: [row] } } } })).toEqual(expected);
+    // A plain WorldModel and an empty observe top both stay empty — never an invented count.
+    expect(worldBriefBottlenecks(world())).toEqual([]);
+    expect(worldBriefBottlenecks({ views: { observe: { bottlenecks: { top: [] } } } })).toEqual([]);
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--json'], {
+        readWorld: async () => ({ ...world(), views: { observe: { bottlenecks: { top: [row] } } } }),
+        claims: () => [],
+      })).toBe(0);
+    } finally { console.log = log; }
+    const cliBrief = JSON.parse(lines[0]!) as { bottlenecks: unknown[] };
+    expect(cliBrief.bottlenecks).toEqual(expected);
+
+    // The MCP brief reads the same world model — it must carry the same rows,
+    // not the empty list it reported before the shared projection existed.
+    vi.mocked(readWorldModel).mockResolvedValue({
+      ...world(), views: { observe: { bottlenecks: { state: 'live', reason: null, source: 'eng-ops', top: [row] } } },
+    } as unknown as CachedWorld);
+    const mcp = await callNativeTool('phm_context_brief', { lane: 'claude' });
+    expect(mcp.isError).toBeUndefined();
+    const mcpBrief = JSON.parse(mcp.content[0]!.text) as { bottlenecks: unknown[]; bytes: number };
+    expect(mcpBrief.bottlenecks).toEqual(expected);
+    expect(mcpBrief.bytes).toBeLessThanOrEqual(BRIEF_MAX_BYTES);
   });
 });

@@ -578,14 +578,18 @@ const TOOLS: NativeToolImpl[] = [
     description: 'Compact under-4KB brief for one lane: live claims, open pulls, bottlenecks, blind spots, and that lane pacing. Read-only.',
     inputSchema: { type: 'object', properties: { lane: { type: 'string' } }, required: ['lane'], additionalProperties: false },
     safety: 'read',
-    handler: async (args) => (await import('./agents/work-visibility.js')).buildContextBrief({
-      nowMs: Date.now(),
-      lane: String(args['lane'] ?? ''),
-      world: await (await import('./world/read.js')).readWorldModel(),
-      claims: (await import('./agents/claim-store.js')).listCoordination().claims,
-      pulls: [],
-      bottlenecks: [],
-    }),
+    handler: async (args) => {
+      const model = await (await import('./world/read.js')).readWorldModel();
+      const { buildContextBrief, worldBriefBottlenecks } = await import('./agents/work-visibility.js');
+      return buildContextBrief({
+        nowMs: Date.now(),
+        lane: String(args['lane'] ?? ''),
+        world: model,
+        claims: (await import('./agents/claim-store.js')).listCoordination().claims,
+        pulls: [],
+        bottlenecks: worldBriefBottlenecks(model),
+      });
+    },
   },
   {
     name: 'phm_claim_acquire',
