@@ -372,6 +372,12 @@ phm node replica sync --leader leader-mac --json
 phm node replica status --json
 ```
 
+`status` names the saved leader, the snapshot's source and freshness, and the
+last sync error. On a computer with no leader configured every field is null
+and `reason` says so — naming `sync --leader` as the fix, or reporting that
+this computer is the pool primary serving the snapshot rather than reading a
+replica.
+
 The alias overrides the pool's primary alias; omit it on pool workers whose
 primary also runs the fleet leader. A leader without a node-pool config must
 have a readable Leader board before it serves snapshots. The authenticated
