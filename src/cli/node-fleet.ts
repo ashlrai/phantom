@@ -410,7 +410,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const expires = typeof out['expiresAt'] === 'number' ? new Date(out['expiresAt']).toISOString() : 'unknown';
     return `Renewed ${String(out['jobId'])}; the lease expires ${expires}.`;
   }
-  if (verb === 'complete') return `Completed ${String(out['jobId'])}.`;
+  if (verb === 'complete') {
+    // next is the pull that asks for more work on the still-live session —
+    // set by the dispatcher, absent only if a caller reached text() without it.
+    const next = typeof out['next'] === 'string' ? ` Run: ${out['next']} for the next job.` : '';
+    return `Completed ${String(out['jobId'])}.${next}`;
+  }
   if (verb === 'release') {
     // The claim is already fenced dead by the time this prints; declined means
     // this session is barred from the job, not that the job is gone.
@@ -723,6 +728,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (autoCaps === undefined && Array.isArray(caps)) {
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
+      }
+    }
+    // complete closes the manual claim loop pull opened; name the pull that
+    // asks for the next job on the still-live session, the same way join
+    // names its keep-alive beat. This stays in the CLI layer like join's
+    // next: runNodeFleet is shared with the SSH endpoint, where a pool worker
+    // pulls on its own loop and a hand-typed `phm node pull` would mislead.
+    if (verb === 'complete') {
+      const nodeId = flags.get('--node'), session = flags.get('--session');
+      if (nodeId !== undefined && session !== undefined) {
+        out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
       }
     }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one

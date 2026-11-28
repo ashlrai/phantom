@@ -169,7 +169,9 @@ commands. Run the printed `complete` command with your result text before
 the 30-second claim lapses; for work that takes longer, `phm node renew`
 with the same lease flags under `--watch` keeps the claim — and this node's
 session — alive on its own (see
-[NODE-ROUTER.md](NODE-ROUTER.md)). If `plan` routed the job to a different
+[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
+asks for the next job on the same live session — run it to keep the loop
+going while work remains. If `plan` routed the job to a different
 node, pull on that node instead. Read the outcome back with:
 
 ```sh

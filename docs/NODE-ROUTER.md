@@ -197,9 +197,11 @@ withdrawn job keeps its id reserved and the only fix for different work is a new
 id;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
-`complete` and `leave` name what happened, a refused `leave` names the
-live session and its command, and `release` says the job is pending again —
-with `--decline`, that this session is barred from being offered it.
+`complete` and `leave` name what happened — `complete` also names the `pull`
+that asks for the next job on the still-live session (its `next` field in
+`--json`) — a refused `leave` names the live session and its command, and
+`release` says the job is pending again — with `--decline`, that this
+session is barred from being offered it.
 
 Add `--json` to any verb for deterministic output:
 `{"schemaVersion":1,"command":"pull",...}` on success, or

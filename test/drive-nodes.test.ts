@@ -1245,7 +1245,7 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('renew', lease, deps)).toBe(0);
       expect(last(lines)).toMatch(/^Renewed j1; the lease expires \d{4}-\d{2}-\d{2}T/);
       expect(await cmdNodeFleet('complete', [...lease, '--result', 'done'], deps)).toBe(0);
-      expect(last(lines)).toBe('Completed j1.');
+      expect(last(lines)).toBe(`Completed j1. Run: phm node pull --node box --session ${session} for the next job.`);
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('job j1 completed by box');
       expect(await cmdNodeFleet('withdraw', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
@@ -1276,6 +1276,22 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('complete names the pull that asks for the next job', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const claim = executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
+        { token: number; leaderToken: number };
+      const lease = ['--job', 'j1', '--node', 'box', '--session', session,
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+      // The --json reply carries the same next command the text line prints, so
+      // an agent driving the loop reads it without parsing prose.
+      expect(await cmdNodeFleet('complete', [...lease, '--result', 'done', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'complete', jobId: 'j1', completed: true,
+        next: `phm node pull --node box --session ${session}` });
     } finally { vi.restoreAllMocks(); }
   });
   it('enqueue names the stored spec when a retry conflicts on the job id', async () => {
