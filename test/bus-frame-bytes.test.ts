@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AGENT_CHAT_FRAME_BEGIN, AGENT_CHAT_FRAME_END, BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
+  AGENT_CHAT_FRAME_BEGIN, AGENT_CHAT_FRAME_END, AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
+  BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
   BUS_INBOX_FRAME_MAX, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END,
   MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END,
-  frameAgentChat, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
+  frameAgentChat, frameAgentRoster, frameBusChannelRead, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetWorkBoard, frameMasonInboxRead,
   frameOwnerThread, framePeerMail,
 } from '../src/core/agents/bus-cli-adapters.js';
@@ -60,6 +61,9 @@ describe('bus frame UTF-8 byte budget', () => {
       (text: string) => frameFleetWorkBoard('codex',
         Array(200).fill(`req-x RECEIVED as-of=t source=receivedAt owner-missing=yes owner=unknown `
           + `claim=unknown channel=bus ref=${text}`))],
+    ['agent-roster', AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
+      (text: string) => frameAgentRoster('codex',
+        Array(200).fill(`claude  sess-1  ${text}  running  mason  1  2026-01-01T00:00:00.000Z  -`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {
