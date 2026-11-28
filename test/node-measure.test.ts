@@ -99,11 +99,15 @@ describe('phm node measure', () => {
     const out = lastJson(lines);
     expect(out.error).toMatchObject({ code: 'held', message: expect.stringContaining('host-slots-exhausted') });
     expect(out.error.fix).toContain('Omit --capacity');
+    expect(out.error.fix).toContain('--slots 0');
   });
 
   it('is reachable through the node dispatcher and listed in its help', async () => {
     const lines = capture();
     expect(await cmdNode(['measure', '--help'])).toBe(0);
     expect(lines.join('\n')).toContain('phm node measure');
+    // The exit-1 guidance must name the whole held beat: omit --capacity and
+    // pass --slots 0, or the node keeps its last slots and reads wrongly ready.
+    expect(lines.join('\n')).toContain('--slots 0');
   });
 });

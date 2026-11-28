@@ -1635,6 +1635,9 @@ describe('beat --capacity sample honesty', () => {
       const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, bad), f.a));
       expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
       expect(err.fix).toContain('phm node measure');
+      // A held node's beat is omit --capacity AND --slots 0: without the zero
+      // bound the node keeps its last advertised slots and reads wrongly ready.
+      expect(err.fix).toContain('--slots 0');
     }
   });
   it('the --json envelope names --capacity instead of the store', async () => {
