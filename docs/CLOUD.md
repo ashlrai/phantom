@@ -1569,6 +1569,25 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   bounds, and items emit only for the fleet's own repository since
   the ledger is this install's rescue record and carries no
   repository column —
+  and the session-handoff checkpoint journals' recurring failover
+  pressure, stranded open state and unreadable files, the
+  session-handoff.v1 revision records checkpointSession atomically
+  rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
+  handoff save` — rate-limit, quota-exhausted and budget signals
+  beside plain checkpoints and completions (otherwise only visible
+  through `phm checkpoint handoff list|show`, the
+  fleet_session_handoffs MCP tool, unified-inbox, bus-status and
+  bus-work-mine — point-in-time surfaces answering what one
+  checkpoint says now, never what keeps happening). A (lane, signal)
+  cell becomes an item while its handoffPressure revisions — the
+  fleet's own failover verdict — span enough distinct UTC days
+  inside the 7-day window, a lane's stranded cell becomes an item
+  while distinct jobs' latest open revisions sit past
+  planSessionResume's 24-hour expiry, unreadable journals become one
+  item at the recurring count, journals are read under the same
+  validation `show` applies, truncated scans are stated as lower
+  bounds, and items emit only for the fleet's own repository since
+  the journals describe this install's session machinery —
   and the route shadow journal's recurring adverse divergence
   cells, the advisory route.shadow.v1 records `phm route shadow
   eval --record` appends to metrics/route.shadow.jsonl under the
@@ -1604,7 +1623,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow and producer-maintenance items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance and session-handoff items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name

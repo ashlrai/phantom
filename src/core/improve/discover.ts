@@ -2456,6 +2456,24 @@
  *     loadConfigReadOnly cast the three consumer call sites use, and
  *     items emit only for the fleet's own repository since the
  *     playbook describes this install's learned lessons;
+ *   - the session-handoff checkpoint journals' recurring failover
+ *     pressure and stranded state: the session-handoff.v1 revision
+ *     records checkpointSession atomically rewrites to
+ *     <runs>/handoffs/<job>.jsonl on every `phm checkpoint handoff
+ *     save` — rate-limit, quota-exhausted and budget signals beside
+ *     plain checkpoints and completions — whose only readers were
+ *     point-in-time surfaces (`phm checkpoint handoff list|show`,
+ *     fleet_session_handoffs, unified-inbox, bus-status,
+ *     bus-work-mine), so a lane whose sessions kept forcing failovers
+ *     and jobs whose latest checkpoint aged past planSessionResume's
+ *     24-hour expiry never became work
+ *     (sessionHandoffBacklogItems below). A (lane, signal) cell emits
+ *     only at the recurring bars of handoffPressure revisions across
+ *     distinct UTC days inside the 7-day window; a lane's stranded
+ *     cell emits when distinct jobs' latest open revisions sit past
+ *     the resume expiry; unreadable journals emit one item at the
+ *     recurring count; items emit only for the fleet's own repository
+ *     since the journals describe this install's session machinery;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2656,6 +2674,7 @@ import { genomeHubBacklogItems } from './genome-hub-backlog.js';
 import { visionPlaybookBacklogItems } from './vision-playbook-backlog.js';
 import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
+import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5573,6 +5592,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // capped; and only the fleet's own repository inherits the items
   // since the journal describes this install's notifier.
   await feed('boardNotifyBacklogItems', () => boardNotifyBacklogItems({ repo }));
+  // Session-handoff checkpoint journals (<runs>/handffs/<job>.jsonl —
+  // checkpointSession's atomic session-handoff.v1 revision history):
+  // until now their only readers were point-in-time surfaces —
+  // `phm checkpoint handoff list|show`, fleet_session_handoffs,
+  // unified-inbox, bus-status and bus-work-mine — each answering what
+  // one checkpoint says now, never what keeps happening. Same store
+  // resolution and per-file validation as listSessionHandoffs under
+  // the writer's HANDOFF_LOG_BYTES cap; a (lane, signal) cell emits
+  // only at the recurring bars of handoffPressure revisions —
+  // rate-limit, quota-exhausted, budget-at-or-under-threshold — across
+  // distinct UTC days inside the window, a lane's stranded cell emits
+  // when distinct jobs' latest open revisions sit past planSessionResume's
+  // 24-hour expiry (they can never resume but still list 'open'), and
+  // unreadable journals emit one item at the recurring count; truncated
+  // scans are stated as lower bounds, journal ids are scrubbed before
+  // they reach a prompt, and only the fleet's own repository inherits
+  // the items since the journals describe this install's session
+  // machinery (sessionHandoffBacklogItems below).
+  await feed('sessionHandoffBacklogItems', () => sessionHandoffBacklogItems({ repo }));
   return { items, errors };
 }
 
