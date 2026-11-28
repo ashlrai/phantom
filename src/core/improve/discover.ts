@@ -2498,6 +2498,23 @@
  *     are stated inside the prompts, and only the fleet's own
  *     repository inherits the items since the journal describes this
  *     install's fleet scorecard;
+ *   - the scheduled disk-maintenance journals' recurring adverse run
+ *     verdicts: the pretty-printed disk-maint.v1 documents
+ *     `phm disk-maint schedule --install`'s units append to
+ *     ~/.ashlr/logs/disk-maint.jsonl (daily, all classes) and
+ *     disk-maint-worktrees.jsonl (every 30 minutes, worktree classes
+ *     only) — applied runs' per-class failures, jobsSource reads of
+ *     'missing'/'degraded', worktree protectReasons on the
+ *     evidence-unknown family and report-only reclaimAdvice verdicts
+ *     of 'insufficient', each folded per unit and key across distinct
+ *     UTC days inside the 7-day window measured on the documents'
+ *     own generatedAt
+ *     (diskMaintBacklogItems below). Until now both journals had no
+ *     reader at all beyond the log files and a hand-run
+ *     `phm disk-maint --json`, so the standing mitigation's own
+ *     recorded outcomes never became work; items emit only for the
+ *     fleet's own repository since the journals describe this
+ *     install's host and carry no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2701,6 +2718,7 @@ import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
+import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5674,6 +5692,46 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // scorecard and carries no repository column
   // (scorecardTrendBacklogItems below).
   await feed('scorecardTrendBacklogItems', () => scorecardTrendBacklogItems({ repo }));
+  // Scheduled disk-maintenance journals (~/.ashlr/logs/
+  // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's
+  // home): `phm disk-maint schedule --install` writes a launchd agent
+  // or systemd user timer that runs `phm disk-maint [--apply] --json`
+  // daily — and every 30 minutes for `--worktrees`, the
+  // worktrees-runs/worktrees-jobs classes only — appending the
+  // report's stdout AND stderr to the log, one pretty-printed
+  // disk-maint.v1 document per completed run carrying generatedAt,
+  // apply, freeGb, jobsSource, per-class candidate/byte/complete
+  // tallies plus the worktree classes' scanned/reapable/protected and
+  // reapReasons/protectReasons breakdowns, totals, the reclaimAdvice
+  // verdict (nulled on applied runs) and, on applied runs, the
+  // per-class results with freedBytes/failures/refusals. Until now
+  // both journals had no reader at all — the reports' only other
+  // surfaces are the units' own log files and `phm disk-maint --json`
+  // run by hand — so an apply pass that kept failing removals, a jobs
+  // ledger the worktree reaper and artifact classifier could no
+  // longer read, worktrees kept on evidence-unknown reasons run after
+  // run, and a reclaim shortlist the writer itself reports cannot
+  // cover the gap to the 150 GB target never became work
+  // (diskMaintBacklogItems below). Documents DO carry generatedAt, so
+  // recurrence is measured in recorded time: a cell emits only at
+  // three adverse documents across two distinct UTC days inside the
+  // 7-day window — apply failures per class, degraded/missing
+  // jobsSource per state, evidence-unknown protect reasons per
+  // worktree class, and 'insufficient' reclaim advice per unit.
+  // Documents count only under the writer's logged contract (the
+  // closed schema/jobsSource/class/action/status/advice
+  // vocabularies, non-negative finite byte figures, safe-integer
+  // counts, the apply overlay's results/totals pairing); the writer's
+  // JSON.stringify(..., 2) framing puts document braces alone on
+  // column 0, so a column-0 `{` inside an open document counts as a
+  // crashed mid-write and an unterminated tail is a torn fragment,
+  // never a run; non-document lines between reports (stderr noise
+  // shares the file) count as coverage; exact document replays count
+  // once; truncated tails are stated as lower bounds; and only the
+  // fleet's own repository inherits the items since the journals
+  // describe this install's host and maintenance policy and carry no
+  // repo column.
+  await feed('diskMaintBacklogItems', () => diskMaintBacklogItems({ repo }));
   return { items, errors };
 }
 
