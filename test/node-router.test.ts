@@ -114,6 +114,28 @@ describe('node router', () => {
     expect(route.fix).not.toContain('advertises gh');
   });
 
+  it('names the runnable auth fix over a capacity wait when nodes block differently', () => {
+    const f = fixture();
+    const a = f.box.join('node-a', { owners: ['acme'], caps: ['gh'] })!;
+    f.box.heartbeat(a, { auth: 'missing' });
+    const b = f.box.join('node-b', { owners: ['acme'], caps: ['gh'], slots: 1 })!;
+    const leader = f.box.heartbeat(b, { auth: 'ok' })!.leader!;
+    // node-b's only slot is busy; node-a passed every fence but auth and its
+    // room was never measured — it can sit idle with free slots, so the
+    // runnable auth fix outranks the "wait for work to finish" capacity fix.
+    f.box.enqueue('job-0', { owner: 'acme' });
+    expect(f.box.claim(leader, b, 'job-0')).not.toBeNull();
+    f.box.enqueue('job-1', { owner: 'acme', requires: ['gh'] });
+    const route = f.box.plan().find(r => r.jobId === 'job-1')!;
+    expect(route.nodeId).toBeNull();
+    expect(route.fix).toContain('gh auth login');
+    expect(route.fix).toContain(`phm node beat --node node-a --session ${a.session} --probe-auth`);
+    expect(route.fix).not.toContain('no free job slots');
+    // The printed fix is the real one: that beat routes the job to node-a.
+    f.box.heartbeat(a, { auth: 'ok' });
+    expect(f.box.plan().find(r => r.jobId === 'job-1')!.nodeId).toBe('node-a');
+  });
+
   it('names the all-declined fix when the cap-ready node released the job unrun', () => {
     const f = fixture();
     const a = f.box.join('node-a', { owners: ['acme'], caps: ['gh'] })!;

@@ -302,12 +302,16 @@ standalone path), no measured free slot, or no node with a local `gh` login
 (`gh auth login`,
 then the `--probe-auth` beat the fix prints with the blocked node's id and
 session — `phm node beat` needs both, so the plan names them rather than
-leaving a bare `--probe-auth` that fails as missing-flag). A capacity block
-names what actually refuses the job: a measured-full host says it has no free
-job slots; a measured hold names the hold (memory or disk pressure,
-unmeasured); a node whose advertised bound is zero while nothing runs on it
-says it advertises zero job slots and points at raising the bound (`--slots`
-on join or beat) or a fresh capacity measurement reporting free slots again —
+leaving a bare `--probe-auth` that fails as missing-flag). When nodes in the
+scope block for different reasons the plan prefers the runnable fix: a node
+stopped at the `gh` auth fence was never measured for room, so the auth fix is
+printed ahead of a capacity wait that only the already-eligible nodes could
+satisfy. A capacity block names what actually refuses the job: a
+measured-full host says it has no free job slots; a measured hold names the
+hold (memory or disk pressure, unmeasured); a node whose advertised bound is
+zero while nothing runs on it says it advertises zero job slots and points at
+raising the bound (`--slots` on join or beat) or a fresh capacity measurement
+reporting free slots again —
 never "wait for work to finish", since no running work can free a slot that
 was never opened; and capacity the router cannot see — a missing, stale,
 future-dated or conflicting sample, or an unattributed live claim — reads
