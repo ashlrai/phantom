@@ -2632,6 +2632,21 @@
  *     malformed lines are counted never folded, truncated tails are
  *     stated as lower bounds, and each cell self-targets the
  *     repository its rows measured;
+ *   - the caps-sweep journal's recurring per-lane starvation verdicts:
+ *     the status 'event' EMPTY_READY <lane> rows the pinned
+ *     dispatcher's adaptive-lane path appends to
+ *     export/caps-sweep.jsonl each time a lane's target finds zero
+ *     runnable ready lines it can take — its own hinted rows plus
+ *     spill from held or saturated lanes — with `live` recording the
+ *     running count at the verdict, folded per lane across distinct
+ *     UTC days inside the 7-day window
+ *     (emptyReadyBacklogItems below). Until now the journal had no
+ *     reader at all: `phm fleet unfed` folds work-market unfed_capacity
+ *     for work that exists but cannot spill, laneIdleBacklogItems
+ *     folds occupancy snapshots and lane-starve reads ready.tsv live,
+ *     but the dispatcher's own persisted starvation verdict never
+ *     became work; items emit only for the fleet's own repository
+ *     since the journal describes this install's dispatcher;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2847,6 +2862,7 @@ import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
+import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6044,6 +6060,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // truncated tails are stated as recorded floors, and each cell
   // self-targets the repository its rows measured.
   await feed('mergedPerDayBacklogItems', () => mergedPerDayBacklogItems());
+
+  // Caps-sweep journal EMPTY_READY starvation: the pinned dispatcher's
+  // dynamic-caps sweep appends one status 'event' row per transition
+  // into no_ready_lines to export/caps-sweep.jsonl — the lane's
+  // adaptive target found zero runnable ready lines it could take,
+  // with `live` recording the running count at the verdict (0 =
+  // advertised capacity ran nothing; >0 = running yet nothing more to
+  // take). Until now the journal had no reader at all: `phm fleet
+  // unfed` folds work-market unfed_capacity for work that exists but
+  // cannot spill, laneIdleBacklogItems folds occupancy snapshots, and
+  // lane-starve reads ready.tsv live — but the dispatcher's own
+  // persisted starvation verdict never became work. Same bounded tail
+  // read and the writer's row contract; only EMPTY_READY 'event' rows
+  // are evidence (the one-time audit and dedupe-first rows never
+  // recur), a lane cell emits only at the recurring bars of
+  // transitions across distinct UTC days inside the window, a missing
+  // or unreadable journal yields nothing, a truncated tail folds
+  // lower-bound flagged, and only the fleet's own repository inherits
+  // the items since the journal describes this install's dispatcher.
+  await feed('emptyReadyBacklogItems', () => emptyReadyBacklogItems({ repo }));
   return { items, errors };
 }
 
