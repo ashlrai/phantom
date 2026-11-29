@@ -6,6 +6,7 @@ import * as nodesView from '../src/core/fleet/nodes-view.js';
 import { buildFleetResourcePlan, readFleetResourcePlan, writeFleetResourceAdvice } from '../src/core/usage/resource-live/fleet-plan.js';
 import { resourceLivePath } from '../src/core/usage/resource-live/store.js';
 import { routeExpiringCapacity } from '../src/core/fleet/resource-queue-route.js';
+import { readResourceQueue } from '../src/core/fleet/resource-queue.js';
 import { readUnfedReport } from '../src/core/fleet/unfed-read.js';
 import { recordLeaderBoard } from '../src/core/fleet/leader-board.js';
 import { readFleetBoard } from '../src/core/fleet/leader-journal.js';
@@ -20,7 +21,7 @@ const caps = ['codex', 'agy'];
 const deadline = iso(now + 2 * hr);
 const node: nodesView.NodeRow = { name: 'fixture', isSelf: true, reachable: true, lastSeen: iso(now), heartbeatAgeSeconds: 0,
   phantom: 'running', freeMemoryBytes: 8_000_000_000, freeMemoryPercent: 60, load: 1, cpuHeadroomPercent: 75,
-  lanes: caps, jobsRunning: ['current'], freeSlots: 2, stateCode: 'ready', state: 'ready', joined: true, joinCommand: null };
+  lanes: caps, auth: 'unknown', jobsRunning: ['current'], freeSlots: 2, stateCode: 'ready', state: 'ready', joined: true, joinCommand: null };
 const status = (last_tick = iso(now)) => ({ schema: 'dispatchd.status.v1', last_tick, lanes: Object.fromEntries(lanes.map(lane =>
   [lane, { running: 1, ceiling: 3, hard_cap: 2, held: false, queued: 10 }])) });
 const readings = [{ id: 'codex-personal', used: 18 }, { id: 'antigravity', used: 20 }].map(row =>
@@ -154,7 +155,8 @@ describe('fleet resource plan', () => {
       const ineligible = row('cap', { needs: ['missing'] }) + row('private', { data_class: 'restricted' }) +
         row('alone', { exclusive: true }) + row('tier', {}, 'frontier') +
         row('PARKED-dep', {}) + row('retired', {}) + row('held', {});
-      const ready = '# original\n' + ineligible + row('first', spec) + row('second', spec);
+      const shadows = row('first', spec) + 'PARKED-dep\tsecond\tagy\twork\tphantom\tfixture.md\n';
+      const ready = '# original\n' + ineligible + row('first', spec) + row('second', spec) + shadows;
       await writeFile(join(dir, 'queue/ready.tsv'), ready);
       await writeFile(join(dir, 'queue/RETIRED'), 'retired\n');
       await writeFile(join(dir, 'queue/router-queue.md'), '- HOLD-SECURITY held (tier=work): needs review\n');
@@ -189,8 +191,32 @@ describe('fleet resource plan', () => {
       expect(await readFile(join(dir, 'queue/ready.tsv.bak'), 'utf8')).toBe(ready);
       const updated = await readFile(join(dir, 'queue/ready.tsv'), 'utf8');
       expect(updated).toContain(ineligible);
+      expect(updated.slice(-shadows.length)).toBe(shadows);
       expect(updated).toContain(`first\tphantom\tagy\twork\tfixture.md\t${JSON.stringify({ ...spec, preferred_lane: 'agy', max_cost_class: 'included' })}`);
       expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
     } finally { nodes.mockRestore(); await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('counts each ready job once by its first valid row for reroute and demand', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'phantom-resource-queue-'));
+    try {
+      await mkdir(join(dir, 'queue'));
+      const snapshot = { schema: 'dispatchd.status.v1', last_tick: iso(now), paused: null,
+        admission: { admit: true, decision: 'admit' },
+        lanes: { agy: { running: 1, target: 2, held: false } } };
+      await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({
+        agy: { cost_class: 'included', capabilities: ['git'], tiers: ['work'], data_class: 'internal' },
+      }));
+      const spec = JSON.stringify({ needs: ['git'], data_class: 'internal', min_tier: 'work' });
+      const row = (id: string) => `${id}\tphantom\tagy\twork\tfixture.md\t${spec}\n`;
+      const invalid = 'dup\tphantom\tagy\tinvalid\tfixture.md\n';
+      const ready = invalid + row('dup') + row('dup') + row('shadow') + 'PARKED-dep\tshadow\tagy\twork\tphantom\tfixture.md\n' +
+        row('lanepark') + `lanepark\tphantom\tPARKED-dep\twork\tfixture.md\t${spec}\n` + row('solo');
+      await writeFile(join(dir, 'queue/ready.tsv'), ready);
+      const queue = await readResourceQueue(dir, now, snapshot);
+      expect(queue?.rows.map(entry => [entry.row.id, entry.index, entry.spec !== null])).toEqual([
+        ['dup', 1, true], ['shadow', 3, true], ['lanepark', 5, true], ['solo', 7, true],
+      ]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });

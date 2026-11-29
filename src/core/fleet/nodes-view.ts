@@ -18,7 +18,7 @@ import { sampleHostStats } from '../drive/nodes/capacity.js';
 import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
 import { NODE_OFFLINE_MS, nodeCanAcceptWork } from '../drive/nodes/router.js';
-import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
+import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
 import { isVersionCap } from '../drive/nodes/phm-version.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
@@ -58,6 +58,13 @@ export interface NodeRow {
   load: number | Unknown;
   cpuHeadroomPercent: number | Unknown;
   lanes: string[] | Unknown;
+  /** The gh-login verdict this computer's live sessions last reported — the
+   * join that advertised `gh` or a `--probe-auth` beat. 'ok' when any live
+   * session reports a working login, 'missing' when none does but a check
+   * ran and refused, 'unknown' when no live session has reported (never
+   * probed, or the check could not complete). Routing refuses gh jobs
+   * without 'ok', so this is the same fence planRoutes applies. */
+  auth: NodeAuth;
   /** IDs of jobs that computer holds a running claim on. */
   jobsRunning: string[] | Unknown;
   freeSlots: number | Unknown;
@@ -298,6 +305,12 @@ export function buildNodesView(
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
       ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
       lanes: machine.records.length ? [...new Set((live.length ? live : machine.records).flatMap(laneCaps))].sort() : UNKNOWN,
+      // The gh fence routing applies is per live session: one 'ok' session
+      // can take gh work even when a sibling session never probed, so the
+      // row reports 'ok' on any live ok, 'missing' when a check ran and
+      // refused but none passed, and 'unknown' when nothing live reported.
+      auth: live.some(record => record.auth === 'ok') ? 'ok'
+        : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
       jobsRunning: jobs, freeSlots: slots, stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
     };

@@ -67,6 +67,7 @@
 import { constants } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { scrubSecrets } from '../util/scrub.js';
+import { launchVerdictLine } from './fleet-held.js';
 import { HELD_LOOKBACK_MS, summarizeLaneHeld, type LaneHeld, type LaunchFile } from './lane-held.js';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -1223,9 +1224,9 @@ async function readLaunchFiles(runsDir: string, nowMs: number): Promise<LaunchFi
         if (!info.isFile() || info.size > 4096 || info.mtimeMs > nowMs || nowMs - info.mtimeMs > HELD_LOOKBACK_MS) return;
         const buffer = Buffer.alloc(4096);
         const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-        const line = buffer.toString('utf8', 0, bytesRead).split(/\r?\n/).find(l => l.trim())?.trim() ?? '';
-        const firstLine = scrubSecrets(line).replace(/(?:~\/|\/)[^\s"'<>]*/g, '[path]').slice(0, 300);
-        found.push({ job: name.slice(0, -7), atMs: info.mtimeMs, firstLine });
+        const line = launchVerdictLine(buffer.toString('utf8', 0, bytesRead));
+        const verdict = scrubSecrets(line).replace(/(?:~\/|\/)[^\s"'<>]*/g, '[path]').slice(0, 300);
+        found.push({ job: name.slice(0, -7), atMs: info.mtimeMs, verdict });
       } catch { /* A record removed mid-scan is not a launch. */ }
       finally { await file.close(); }
     }));

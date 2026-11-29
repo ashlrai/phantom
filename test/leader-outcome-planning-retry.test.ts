@@ -16,6 +16,19 @@ import { capacityFromSeat } from '../src/core/routing/headroom.js';
 import type { LeaderOutcomeRefinement } from '../src/core/vision/leader-types.js';
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import { fakeLedger, makeApplyDeps, makePolicy, useTmpHome } from './helpers/leader-310b-fakes.js';
+
+vi.mock('../src/core/resources/local-memory-fit.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/resources/local-memory-fit.js')>();
+  const gib = 1024 ** 3;
+  return {
+    ...actual,
+    localModelFit: (model: string | null, contextTokens?: number) => actual.localModelFit(model, contextTokens, {
+      models: [{ id: 'qwen', engine: 'ollama', residentBytes: 8 * gib }],
+      memory: { totalBytes: 64 * gib, freeBytes: 48 * gib, swapGrowth: 0 },
+    }),
+  };
+});
+
 const home = useTmpHome();
 const NOW = Date.parse('2026-10-02T12:00:00.000Z');
 const AT = new Date(NOW).toISOString();
