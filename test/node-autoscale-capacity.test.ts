@@ -640,6 +640,46 @@ describe('phm node capacity / route CLI', () => {
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
   });
 
+  it('attributes route input-file failures to the flag that named them', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-readerr-'));
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const doc = computeNodeCapacity(snap({ measuredAtMs: Date.now() }));
+    const cap = file('cap.json', doc);
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // A missing input names its flag and the path as typed — a relative
+      // spelling must stay relative, never the resolved absolute path a raw
+      // ENOENT would print.
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', 'missing-costs.json', '--jobs', jobs, '--json'])).toBe(2);
+      let err = JSON.parse(lines.at(-1)!).error;
+      expect(err.code).toBe('usage');
+      expect(err.message).toContain('--costs');
+      expect(err.message).toContain('missing-costs.json');
+      expect(err.message).not.toContain(dir);
+      expect(err.message).not.toContain('ENOENT');
+      // Malformed JSON names the flag and file, and never echoes a slice of
+      // the file's contents the way a raw SyntaxError message can (V8 embeds
+      // ~10 chars around the failure position).
+      const bad = join(dir, 'bad-jobs.json');
+      writeFileSync(bad, 'LEAKED_CONTENT');
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', bad, '--json'])).toBe(2);
+      err = JSON.parse(lines.at(-1)!).error;
+      expect(err.message).toContain('--jobs');
+      expect(err.message).toContain('bad-jobs.json');
+      expect(err.message).toContain('not valid JSON');
+      expect(err.message).not.toContain('LEAKED');
+    } finally { console.log = log; }
+  });
+
   it('trims --exhausted items and refuses a real provider beside an empty entry', async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');

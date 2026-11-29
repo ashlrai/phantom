@@ -74,6 +74,29 @@ async function readJsonFile(path: string): Promise<unknown> {
   } finally { await handle.close(); }
 }
 
+/** One route input file read, attributed to the flag that named it. A raw fs
+ * error resolves the path to an absolute one the operator never typed, and a
+ * JSON.parse SyntaxError can embed a slice of the file's contents while naming
+ * no file at all — with five file flags in play the reply must say which input
+ * failed. The path stays exactly as typed. */
+async function readRouteFile(flag: string, path: string): Promise<unknown> {
+  try {
+    return await readJsonFile(path);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error(`${flag}: ${path} is not valid JSON`);
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') {
+      const reason = code === 'ENOENT' ? 'no such file or directory'
+        : code === 'EACCES' || code === 'EPERM' ? 'permission denied'
+        : code === 'EISDIR' ? 'is a directory'
+        : code === 'ENOTDIR' ? 'a path component is not a directory'
+        : code;
+      throw new Error(`${flag}: cannot read ${path} (${reason})`);
+    }
+    throw new Error(`${flag}: ${error instanceof Error ? error.message : 'unreadable input'}`);
+  }
+}
+
 /** Atomic replace in the target's own directory; never follows a symlink at the target. */
 export async function writeCapacityDoc(path: string, doc: NodeCapacityDoc): Promise<void> {
   const target = resolve(path);
@@ -154,11 +177,11 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
   if (!capacity.length || !costsPath || !jobsPath) return fail(json, 'route', `--capacity, --costs and --jobs are required\n${NODE_CAPACITY_USAGE}`);
   try {
     const docs = await Promise.all(capacity.map(async p => {
-      const doc = parseNodeCapacityDoc(await readJsonFile(p));
-      if (!doc) throw new Error(`${p} is not a ${NODE_CAPACITY_SCHEMA} document`);
+      const doc = parseNodeCapacityDoc(await readRouteFile('--capacity', p));
+      if (!doc) throw new Error(`--capacity ${p} is not a ${NODE_CAPACITY_SCHEMA} document`);
       return doc;
     }));
-    const costs = await readJsonFile(costsPath), jobs = await readJsonFile(jobsPath);
+    const costs = await readRouteFile('--costs', costsPath), jobs = await readRouteFile('--jobs', jobsPath);
     if (!Array.isArray(costs) || !costs.every(c => record(c) && typeof c.provider === 'string' && typeof c.model === 'string' &&
         typeof c.harness === 'string' && typeof c.tokensPerJob === 'number' && typeof c.minutesPerJob === 'number')) {
       throw new Error('--costs must be an array of {provider, model, harness, tokensPerJob, minutesPerJob, local?}');
@@ -167,7 +190,8 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
         (j.providers === undefined || strings(j.providers)) && (j.models === undefined || strings(j.models)))) {
       throw new Error('--jobs must be an array of {id, providers?, models?, tokenWeight?}');
     }
-    const outcomesRaw = flagValues(args, '--outcomes')[0] ? await readJsonFile(flagValues(args, '--outcomes')[0]!) : {};
+    const outcomesPath = flagValues(args, '--outcomes')[0];
+    const outcomesRaw = outcomesPath === undefined ? {} : await readRouteFile('--outcomes', outcomesPath);
     if (!record(outcomesRaw)) throw new Error('--outcomes must be an object of {provider: {attempts, merged}}');
     let ledger: RouteLaneOutcomes | null = null;
     if (args.includes('--outcomes-ledger')) {
@@ -176,7 +200,8 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
         return fail(json, 'route', `jobs ledger ${ledger.path} state=${ledger.state}; --outcomes-ledger needs a readable metrics/jobs.jsonl`, 2);
       }
     }
-    const meta = flagValues(args, '--nodes')[0] ? await readJsonFile(flagValues(args, '--nodes')[0]!) : {};
+    const nodesPath = flagValues(args, '--nodes')[0];
+    const meta = nodesPath === undefined ? {} : await readRouteFile('--nodes', nodesPath);
     if (!record(meta)) throw new Error('--nodes must be an object of {node: {providers?, localModels?, overheadMinutes?}}');
     const nodes: RouteNode[] = docs.map(doc => {
       const m = record(meta[doc.node]) ? meta[doc.node] as Record<string, unknown> : {};
