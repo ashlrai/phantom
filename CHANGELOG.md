@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.96 |
-| Latest dated changelog release (2026-11-29) | 3.30.96 |
+| Source package | 3.30.97 |
+| Latest dated changelog release (2026-11-29) | 3.30.97 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,35 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [3.30.97](https://github.com/ashlrai/phantom/compare/v3.30.96...v3.30.97) (2026-11-29)
-
-
-### Changes
-
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795955647-N17:** ([#11232](https://github.com/ashlrai/phantom/issues/11232)) ([cd0cebf](https://github.com/ashlrai/phantom/commit/cd0cebf609eed2aa3db7cc255ae2176962cd0378))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795955882-N17:** ([#11231](https://github.com/ashlrai/phantom/issues/11231)) ([f9ed810](https://github.com/ashlrai/phantom/commit/f9ed81086d5f51892a923e6e66d3dcc7dfeb8747))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795957112-N17:** ([#11238](https://github.com/ashlrai/phantom/issues/11238)) ([94fa8eb](https://github.com/ashlrai/phantom/commit/94fa8eb4a6a150d28d55c1dc52b686c37c9d8662))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795958501-N17:** ([#11240](https://github.com/ashlrai/phantom/issues/11240)) ([41b0369](https://github.com/ashlrai/phantom/commit/41b0369e5d3cf4f3592c9fab79b0af5d30202ffc))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795959327-N17:** ([#11245](https://github.com/ashlrai/phantom/issues/11245)) ([5fb42e0](https://github.com/ashlrai/phantom/commit/5fb42e0f644203cbf33908baf752cde647b3c2f8))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795960092-N17:** ([#11249](https://github.com/ashlrai/phantom/issues/11249)) ([7b89601](https://github.com/ashlrai/phantom/commit/7b896016448310c8003420d41b34b64f9e350fd0))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795960734-N17:** ([#11252](https://github.com/ashlrai/phantom/issues/11252)) ([2563461](https://github.com/ashlrai/phantom/commit/256346197ca0f6b9b174612420c57849224ea8be))
-* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795961428-N17:** ([#11257](https://github.com/ashlrai/phantom/issues/11257)) ([9fea662](https://github.com/ashlrai/phantom/commit/9fea6624159d82c0c1c233ecd7cf03f1c3c79aa5))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795953031-N17:** ([#11230](https://github.com/ashlrai/phantom/issues/11230)) ([9a6482b](https://github.com/ashlrai/phantom/commit/9a6482b5b7210bb40b84e197f51162af119be829))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795956282-N17:** ([#11243](https://github.com/ashlrai/phantom/issues/11243)) ([9361191](https://github.com/ashlrai/phantom/commit/9361191abfda6e733b504276d4685e73b1ee79bb))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795959319-N17:** ([#11248](https://github.com/ashlrai/phantom/issues/11248)) ([971783d](https://github.com/ashlrai/phantom/commit/971783dee81b045a69dae4b53a24aece370dc0dc))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795959559-N17:** ([#11246](https://github.com/ashlrai/phantom/issues/11246)) ([fe1bd43](https://github.com/ashlrai/phantom/commit/fe1bd436fd17e626d28e3c8a22437c640a39ea42))
-* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795960492-N17:** ([#11258](https://github.com/ashlrai/phantom/issues/11258)) ([11dc1b1](https://github.com/ashlrai/phantom/commit/11dc1b14787cc9f59a33a70643fc6fe6c1e93124))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795957186-N17:** ([#11236](https://github.com/ashlrai/phantom/issues/11236)) ([3580e98](https://github.com/ashlrai/phantom/commit/3580e98e1df93232269dce8bd516332a90045299))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795958434-N17:** ([#11244](https://github.com/ashlrai/phantom/issues/11244)) ([5c97f9d](https://github.com/ashlrai/phantom/commit/5c97f9d43046f8c1f5916ec1103b810b40c51cbd))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795959274-N17:** ([#11251](https://github.com/ashlrai/phantom/issues/11251)) ([2033c3e](https://github.com/ashlrai/phantom/commit/2033c3efbbd538af118b35132ddbf556475f0f9d))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795959997-N17:** ([#11250](https://github.com/ashlrai/phantom/issues/11250)) ([18483cd](https://github.com/ashlrai/phantom/commit/18483cde45afb5cce0ff89a6ccde4ce3779e2c96))
-* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795961464-N17:** ([#11256](https://github.com/ashlrai/phantom/issues/11256)) ([525fb77](https://github.com/ashlrai/phantom/commit/525fb776185de618c9135c69dac78326dd97576f))
-* **RQ-PHX-RECUTCOMMSN29A:** RQ-PHX-RECUTCOMMSN29A ([#11253](https://github.com/ashlrai/phantom/issues/11253)) ([1f40db2](https://github.com/ashlrai/phantom/commit/1f40db20a8b470e0d7755a166837031b06b73b65))
-* **RQ-PHX-RECUTFLEETCOREN28D:** Fleet Core recut ([#11235](https://github.com/ashlrai/phantom/issues/11235)) ([ce34edd](https://github.com/ashlrai/phantom/commit/ce34edd2368d544a982721016a4fe05ff2ec6f7a))
-* **RQ-PHX-RECUTSCRIPTSN28C:** RQ-PHX-RECUTSCRIPTSN28C ([#11233](https://github.com/ashlrai/phantom/issues/11233)) ([1c93e1b](https://github.com/ashlrai/phantom/commit/1c93e1b8399d2ba090dbc3ee95afafdaffda31c6))
-* **RQ-PHX-RECUTSCRIPTSN29A:** RQ-PHX-RECUTSCRIPTSN29A ([#11259](https://github.com/ashlrai/phantom/issues/11259)) ([e3fe45c](https://github.com/ashlrai/phantom/commit/e3fe45c88ebaead3d54cc41db2152e185568e228))
-* **RQ-PHX-SLACKDMFAILEDPROBE1083S:** RQ-PHX-SLACKDMFAILEDPROBE1083S ([#11242](https://github.com/ashlrai/phantom/issues/11242)) ([78c963b](https://github.com/ashlrai/phantom/commit/78c963bb6578ff267872af1a8cba07a70fe15834))
 
 ## [Unreleased]
 
@@ -197,6 +168,35 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.97] - 2026-11-29
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795955647-N17:** ([#11232](https://github.com/ashlrai/phantom/issues/11232)) ([cd0cebf](https://github.com/ashlrai/phantom/commit/cd0cebf609eed2aa3db7cc255ae2176962cd0378))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795955882-N17:** ([#11231](https://github.com/ashlrai/phantom/issues/11231)) ([f9ed810](https://github.com/ashlrai/phantom/commit/f9ed81086d5f51892a923e6e66d3dcc7dfeb8747))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795957112-N17:** ([#11238](https://github.com/ashlrai/phantom/issues/11238)) ([94fa8eb](https://github.com/ashlrai/phantom/commit/94fa8eb4a6a150d28d55c1dc52b686c37c9d8662))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795958501-N17:** ([#11240](https://github.com/ashlrai/phantom/issues/11240)) ([41b0369](https://github.com/ashlrai/phantom/commit/41b0369e5d3cf4f3592c9fab79b0af5d30202ffc))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795959327-N17:** ([#11245](https://github.com/ashlrai/phantom/issues/11245)) ([5fb42e0](https://github.com/ashlrai/phantom/commit/5fb42e0f644203cbf33908baf752cde647b3c2f8))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795960092-N17:** ([#11249](https://github.com/ashlrai/phantom/issues/11249)) ([7b89601](https://github.com/ashlrai/phantom/commit/7b896016448310c8003420d41b34b64f9e350fd0))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795960734-N17:** ([#11252](https://github.com/ashlrai/phantom/issues/11252)) ([2563461](https://github.com/ashlrai/phantom/commit/256346197ca0f6b9b174612420c57849224ea8be))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795961428-N17:** ([#11257](https://github.com/ashlrai/phantom/issues/11257)) ([9fea662](https://github.com/ashlrai/phantom/commit/9fea6624159d82c0c1c233ecd7cf03f1c3c79aa5))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795953031-N17:** ([#11230](https://github.com/ashlrai/phantom/issues/11230)) ([9a6482b](https://github.com/ashlrai/phantom/commit/9a6482b5b7210bb40b84e197f51162af119be829))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795956282-N17:** ([#11243](https://github.com/ashlrai/phantom/issues/11243)) ([9361191](https://github.com/ashlrai/phantom/commit/9361191abfda6e733b504276d4685e73b1ee79bb))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795959319-N17:** ([#11248](https://github.com/ashlrai/phantom/issues/11248)) ([971783d](https://github.com/ashlrai/phantom/commit/971783dee81b045a69dae4b53a24aece370dc0dc))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795959559-N17:** ([#11246](https://github.com/ashlrai/phantom/issues/11246)) ([fe1bd43](https://github.com/ashlrai/phantom/commit/fe1bd436fd17e626d28e3c8a22437c640a39ea42))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795960492-N17:** ([#11258](https://github.com/ashlrai/phantom/issues/11258)) ([11dc1b1](https://github.com/ashlrai/phantom/commit/11dc1b14787cc9f59a33a70643fc6fe6c1e93124))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795957186-N17:** ([#11236](https://github.com/ashlrai/phantom/issues/11236)) ([3580e98](https://github.com/ashlrai/phantom/commit/3580e98e1df93232269dce8bd516332a90045299))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795958434-N17:** ([#11244](https://github.com/ashlrai/phantom/issues/11244)) ([5c97f9d](https://github.com/ashlrai/phantom/commit/5c97f9d43046f8c1f5916ec1103b810b40c51cbd))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795959274-N17:** ([#11251](https://github.com/ashlrai/phantom/issues/11251)) ([2033c3e](https://github.com/ashlrai/phantom/commit/2033c3efbbd538af118b35132ddbf556475f0f9d))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795959997-N17:** ([#11250](https://github.com/ashlrai/phantom/issues/11250)) ([18483cd](https://github.com/ashlrai/phantom/commit/18483cde45afb5cce0ff89a6ccde4ce3779e2c96))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795961464-N17:** ([#11256](https://github.com/ashlrai/phantom/issues/11256)) ([525fb77](https://github.com/ashlrai/phantom/commit/525fb776185de618c9135c69dac78326dd97576f))
+* **RQ-PHX-RECUTCOMMSN29A:** RQ-PHX-RECUTCOMMSN29A ([#11253](https://github.com/ashlrai/phantom/issues/11253)) ([1f40db2](https://github.com/ashlrai/phantom/commit/1f40db20a8b470e0d7755a166837031b06b73b65))
+* **RQ-PHX-RECUTFLEETCOREN28D:** Fleet Core recut ([#11235](https://github.com/ashlrai/phantom/issues/11235)) ([ce34edd](https://github.com/ashlrai/phantom/commit/ce34edd2368d544a982721016a4fe05ff2ec6f7a))
+* **RQ-PHX-RECUTSCRIPTSN28C:** RQ-PHX-RECUTSCRIPTSN28C ([#11233](https://github.com/ashlrai/phantom/issues/11233)) ([1c93e1b](https://github.com/ashlrai/phantom/commit/1c93e1b8399d2ba090dbc3ee95afafdaffda31c6))
+* **RQ-PHX-RECUTSCRIPTSN29A:** RQ-PHX-RECUTSCRIPTSN29A ([#11259](https://github.com/ashlrai/phantom/issues/11259)) ([e3fe45c](https://github.com/ashlrai/phantom/commit/e3fe45c88ebaead3d54cc41db2152e185568e228))
+* **RQ-PHX-SLACKDMFAILEDPROBE1083S:** RQ-PHX-SLACKDMFAILEDPROBE1083S ([#11242](https://github.com/ashlrai/phantom/issues/11242)) ([78c963b](https://github.com/ashlrai/phantom/commit/78c963bb6578ff267872af1a8cba07a70fe15834))
 
 ## [3.30.96] - 2026-11-29
 
