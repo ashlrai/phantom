@@ -51,6 +51,7 @@ describe('recordSlackOutbound + readSlackOutboundJournal', () => {
     expect(recordSlackOutbound(pass({ status: 'board-unavailable', reason: 'board-state-unknown', planned: undefined, sent: undefined, failed: undefined, skipped: undefined }), { runsDir })).toBe('recorded');
     const read = readSlackOutboundJournal({ runsDir });
     expect(read.state).toBe('ok');
+    expect(read.skipped).toBe(0);
     expect(read.entries).toHaveLength(2);
     // Newest-first: the pass row was appended last.
     expect(read.entries[0]).toMatchObject({ kind: 'notice-pass', status: 'board-unavailable', reason: 'board-state-unknown' });
@@ -113,6 +114,10 @@ describe('recordSlackOutbound + readSlackOutboundJournal', () => {
     ].join('\n'), { mode: 0o600 });
     const read = readSlackOutboundJournal({ runsDir });
     expect(read.state).toBe('degraded');
+    // Three damaged lines skipped and counted: bad JSON, a status outside
+    // the delivery vocabulary and an unparseable `at`. The trailing empty
+    // line carries no row and is not counted.
+    expect(read.skipped).toBe(3);
     expect(read.entries).toHaveLength(1);
     expect(read.entries[0]).toMatchObject({ kind: 'delivery', status: 'sent' });
   });
@@ -122,7 +127,9 @@ describe('recordSlackOutbound + readSlackOutboundJournal', () => {
     mkdirSync(join(runsDir, 'slack-bridge'), { recursive: true, mode: 0o700 });
     writeFileSync(slackOutboundJournalPath(runsDir), '{torn\n', { mode: 0o600 });
     expect(recordSlackOutbound(delivery(), { runsDir })).toBe('failed');
-    expect(readSlackOutboundJournal({ runsDir }).state).toBe('degraded');
+    const read = readSlackOutboundJournal({ runsDir });
+    expect(read.state).toBe('degraded');
+    expect(read.skipped).toBe(1);
   });
 
   it('keeps only whole rows within the retention cap', () => {
