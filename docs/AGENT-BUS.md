@@ -334,9 +334,11 @@ block as `framed` beside the full result at the same 32 KiB clip bound.
 texts allowlisted teammates sent that still wait for a reply — every
 preview is channel-relayed text — under BEGIN/END UNTRUSTED TEAMMATE
 TEXTS markers, with `--json` carrying the block as `framed` beside the
-full read, the observed waiting count and the honest `sourceState=` on
-the tail so a missing or degraded ledger names its state inside the
-block rather than an invented empty inbox, and `--frame` refused with
+full read, the observed waiting count and the honest `sourceState=` plus
+coverage flags (`windowed=1` when the bounded tail left older rows
+unobserved, `skipped=N` for damaged rows dropped) on the tail so a
+missing, degraded or partial ledger names its state inside the block
+rather than an invented empty inbox, and `--frame` refused with
 `--answered`, which stays a write. `phm fleet teammates --frame <cli>`
 frames the roster read beside it — every configured counterpart, declared
 teammate and allowlisted non-self iMessage handle with its channel,
