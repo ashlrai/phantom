@@ -161,4 +161,32 @@ describe('phm org', () => {
       expect(await cmdOrg([])).toBe(1);
     } finally { log.mockRestore(); error.mockRestore(); }
   });
+
+  it('starts the groups read alongside the org map instead of after it', async () => {
+    const tree = fleetOrgTree(map([session('RQ-A', 'claude')]), { runs: runs([lane('claude', 1, 8, 0)]) });
+    mocks.read.mockReset();
+    mocks.groups.mockReset();
+    let releaseMap!: (value: { tree: FleetOrgTree }) => void;
+    mocks.read.mockReturnValue(new Promise(resolve => { releaseMap = resolve; }));
+    mocks.groups.mockResolvedValue({ schema: 'fleet.org-groups.v1', root: 'leader', nodes: [] });
+    const out: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation(line => { out.push(String(line)); });
+    try {
+      const pending = cmdOrg(['--json']);
+      // The groups projection must already be in flight while the map read is
+      // still pending — that overlap is what keeps the command from paying
+      // both source passes back to back.
+      await vi.waitFor(() => expect(mocks.groups).toHaveBeenCalledTimes(1));
+      expect(mocks.read).toHaveBeenCalledWith(60);
+      releaseMap({ tree });
+      expect(await pending).toBe(0);
+      expect(JSON.parse(out.at(-1)!)).toMatchObject({ schema: 'fleet.org.v1',
+        groups: { schema: 'fleet.org-groups.v1' } });
+      // --text still never pays for the groups projection.
+      mocks.groups.mockClear();
+      mocks.read.mockResolvedValue({ tree });
+      expect(await cmdOrg(['--text'])).toBe(0);
+      expect(mocks.groups).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
+  });
 });

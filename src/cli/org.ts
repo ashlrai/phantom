@@ -148,14 +148,19 @@ async function liveOrg(args: string[]): Promise<number> {
   // operational 'error' a thrown mapWindowMinutes would surface as.
   const minutes = mapWindowMinutesOrNull(minutesArg);
   if (minutes === null) return orgUsage(asJson, 'org', '--minutes must be a whole number from 1 to 1440');
-  // Sanitizing keeps the shape; it only rewrites home paths and secret-shaped strings.
-  const tree = sanitizePublicJson((await readFleetOrgMap(minutes)).tree) as FleetOrgTree;
-  if (asText) { console.log(renderOrgTreeText(tree)); return 0; }
   // `groups` is the tree the Map's "By org" view draws (fleet.org-groups.v1: leader, lanes, jobs, guardian, loops, unassigned).
-  // An unreadable live map is null, not an empty tree, and does not fail the rest.
-  const { readFleetOrgGroups } = await import('../core/verse/fleet-org-groups-api.js');
-  const groups = await readFleetOrgGroups().then(value => sanitizePublicJson(value), () => null);
-  console.log(JSON.stringify({ ...tree, groups }, null, 2));
+  // It is a second projection over the same fleet sources through the live map,
+  // so on the JSON path it starts alongside the org-map read — the two source
+  // passes overlap instead of adding their waits. An unreadable live map is
+  // null, not an empty tree, and does not fail the rest; --text never fetches it.
+  const mapPromise = readFleetOrgMap(minutes);
+  const groupsPromise = asText ? null : import('../core/verse/fleet-org-groups-api.js')
+    .then(({ readFleetOrgGroups }) => readFleetOrgGroups())
+    .then(value => sanitizePublicJson(value), () => null);
+  // Sanitizing keeps the shape; it only rewrites home paths and secret-shaped strings.
+  const tree = sanitizePublicJson((await mapPromise).tree) as FleetOrgTree;
+  if (asText) { console.log(renderOrgTreeText(tree)); return 0; }
+  console.log(JSON.stringify({ ...tree, groups: await groupsPromise }, null, 2));
   return 0;
 }
 
