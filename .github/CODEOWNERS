@@ -792,6 +792,7 @@
 /test/improve-routine-backlog.test.ts @masonwyatt23
 /test/improve-runs-history-backlog.test.ts @masonwyatt23
 /test/improve-runtime-journal-backlog.test.ts @masonwyatt23
+/test/improve-scanner-coverage-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-history-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-source-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-trend-backlog.test.ts @masonwyatt23

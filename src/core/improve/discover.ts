@@ -94,6 +94,13 @@
  *     (emptyTagBacklogItems below), so finishes the fleet already
  *     classified become work instead of sitting in `phm empties`-family
  *     reports someone had to run;
+ *   - the persisted backlog's scanner coverage envelope: the
+ *     'unavailable' ScannerObservation rows and scanner-deadline skips
+ *     buildBacklog writes to ~/.ashlr/backlog.json for scanners that
+ *     fail, exceed their per-invocation deadline or read an
+ *     inconsistent source (scannerCoverageBacklogItems below), so a
+ *     scanner going dark across enrolled repos becomes work instead of
+ *     the fleet silently discovering less every tick;
  *   - the compressor outcome journal's recurring signals: the
  *     {agent, role, triggeredAt, tokensSaved, costImpactUsd,
  *     queryLatencyMs} rows the context-compression machinery appends to
@@ -3197,6 +3204,7 @@ import { appendDiscoveryPass } from './discovery-pass-journal.js';
 import { creditReleaseBacklogItems } from './credit-release-backlog.js';
 import { crossReviewBacklogItems } from './xreview-backlog.js';
 import { emptyTagBacklogItems } from './empty-tag-backlog.js';
+import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
@@ -3638,6 +3646,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // ledger reads; a missing jobs ledger or an unjoinable tags ledger
   // yields no items, and only the fleet's own repository inherits them.
   await feed('emptyTagBacklogItems', () => emptyTagBacklogItems({ repo }));
+
+  // Portfolio scanner coverage envelope: the 'unavailable' observations
+  // and scanner-deadline skips buildBacklog persists to
+  // ~/.ashlr/backlog.json — scanners that keep failing, exceeding their
+  // per-invocation deadline or reading an inconsistent source — become
+  // backlog items too. Until now nothing read the unavailable half of the
+  // envelope: `phm backlog` and onboard consume items only, so a scanner
+  // going dark meant the fleet silently discovered less work every tick.
+  // Same sanitized loadBacklog read; 'phase-cancelled' stays with the
+  // tick-health feed (it folds the phase timeout itself) and
+  // 'legacy-empty-result' is informational, not a failure. A cell emits
+  // only while actionable unavailable rows span enough enrolled repos
+  // with a fresh newest observation, and only the fleet's own repository
+  // inherits the items.
+  await feed('scannerCoverageBacklogItems', () => scannerCoverageBacklogItems({ repo }));
 
   // Compressor outcome journal: the context-compression machinery's
   // per-event outcome rows under the Ashlr state home — compression
