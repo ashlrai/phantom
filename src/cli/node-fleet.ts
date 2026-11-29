@@ -291,7 +291,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const providerSignIn = out['providerSignIn'] as Record<string, string> | undefined;
     if (providerSignIn !== undefined) {
       for (const [provider, verdict] of Object.entries(providerSignIn)) {
-        const login = PROVIDER_LOGIN_COMMANDS[provider as keyof typeof PROVIDER_LOGIN_COMMANDS] ?? `${provider} login`;
+        // gh's login command differs from the provider CLIs' (`gh auth
+        // login`, not `gh login`); a bare join's providerSignIn can name it.
+        const login = provider === 'gh' ? 'gh auth login'
+          : PROVIDER_LOGIN_COMMANDS[provider as keyof typeof PROVIDER_LOGIN_COMMANDS] ?? `${provider} login`;
         lines.push(verdict === 'signed-out'
           ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
           : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
@@ -841,9 +844,15 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // could not complete — never a verdict. Providers with no allowlisted
         // binary stay unlisted; the autoCaps/installedClis lines already cover
         // "nothing installed", and 'ok' providers are the autoCaps themselves.
-        const signIn = providerProbes?.filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
-          .map(p => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown'] as const);
-        if (signIn !== undefined && signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
+        // gh's verdict comes from the same bare-join probe but not from
+        // providerProbes: 'missing' is its unambiguous signed-out — a gh
+        // binary ran `auth status` and refused — while 'unknown' also covers
+        // an absent gh, so it never claims "installed".
+        const signIn = providerProbes
+          ?.filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
+          .map((p): [string, 'signed-out' | 'unknown'] => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown']) ?? [];
+        if (joinGhAuth === 'missing') signIn.push(['gh', 'signed-out']);
+        if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
       }
       // The node joined without its lane caps; name the broken file so the
       // first-run output says why instead of looking never-configured.
