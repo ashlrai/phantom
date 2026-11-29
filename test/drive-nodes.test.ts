@@ -313,6 +313,19 @@ describe('drive node leases', () => {
   });
 });
 
+describe('node view capability lanes', () => {
+  it('reports every advertised capability as a lane, version stamp aside', () => {
+    const f = fixture();
+    // A community node advertising only non-model caps must not read lanes: []
+    // — the view reports the same capability set `phm nodes` does, minus the
+    // phm-<version> build stamp. caps stays the raw advertisement.
+    f.a.join('helper', { owners: ['o'], caps: ['aider', 'build', 'phm-9.9.9'] });
+    const node = f.a.view(['o']).nodes.find(n => n.nodeId === 'helper')!;
+    expect(node.caps).toEqual(['aider', 'build', 'phm-9.9.9']);
+    expect(node.lanes).toEqual(['aider', 'build']);
+  });
+});
+
 describe('release: decline versus retry (CLI + router)', () => {
   const lease = (c: { nodeId: string; session: number; jobId: string; token: number; leaderToken: number }) =>
     ['--job', c.jobId, '--node', c.nodeId, '--session', String(c.session), '--token', String(c.token), '--leader-token', String(c.leaderToken)];
