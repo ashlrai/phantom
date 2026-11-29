@@ -60,11 +60,25 @@ export function parseCoordinationInboxFilters(input: CoordinationInboxFilterInpu
   return { ok: true, filters };
 }
 
+/** The per-class page the inbox read serves; coverage reports what the cap hid. */
+const INBOX_VIEW_CAP = 50;
+
+export interface CoordinationInboxCoverage {
+  /** Filtered rows the class held before the page cap; null while the ledger state is unknown — never an invented 0. */
+  matched: number | null;
+  /** Matched rows the cap left out, so matched = shown + omitted on every read. */
+  omitted: number | null;
+}
+
 export interface CoordinationInboxView {
   schema: 'fleet.coordination.v1';
   state: 'known' | 'unknown';
   messages: FleetMessage[];
   proposals: FleetAssignment[];
+  /** Per-class honest totals: each class keeps the first INBOX_VIEW_CAP rows
+   * in the ledger's own order — the oldest pending first, the order a polling
+   * agent drains — and reports the filtered total it cut. */
+  coverage: { messages: CoordinationInboxCoverage; proposals: CoordinationInboxCoverage };
 }
 
 const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
@@ -78,9 +92,18 @@ const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
  * proposals whose repo and task carry the needle; `--from` keeps only posts
  * the named sender label wrote, so every proposal drops out of a sender
  * read. An unknown board stays unknown with empty lists — filters never
- * fabricate rows.
+ * fabricate rows. Each class pages at most INBOX_VIEW_CAP rows in ledger
+ * order and reports its filtered total under `coverage` — matched is the
+ * count before the cap, omitted the rows it hid — the same honest-truncation
+ * pair the claims and returns reads report, with nulls while the ledger
+ * state is unknown.
  */
 export function projectCoordinationInbox(board: FleetBoard, agent: string, filters: CoordinationInboxFilters = {}): CoordinationInboxView {
+  const unknown: CoordinationInboxCoverage = { matched: null, omitted: null };
+  if (board.state !== 'known') {
+    return { schema: board.schema, state: board.state, messages: [], proposals: [],
+      coverage: { messages: unknown, proposals: unknown } };
+  }
   const windowed = (at: number): boolean =>
     (filters.since === undefined || at >= filters.since) &&
     (filters.before === undefined || at < filters.before);
@@ -94,5 +117,16 @@ export function projectCoordinationInbox(board: FleetBoard, agent: string, filte
     proposal.to === agent &&
     windowed(proposal.at) &&
     (needle === undefined || fold(`${proposal.repo} ${proposal.task}`).includes(needle)));
-  return { schema: board.schema, state: board.state, messages, proposals };
+  // Each class pages in the ledger's own order — oldest pending first, the
+  // order a polling agent drains — capped at INBOX_VIEW_CAP with the same
+  // matched/omitted coverage the claims and returns reads report, so a busy
+  // inbox never passes a truncated slice off as the whole set.
+  const page = <T>(rows: T[]): { shown: T[]; coverage: CoordinationInboxCoverage } => ({
+    shown: rows.slice(0, INBOX_VIEW_CAP),
+    coverage: { matched: rows.length, omitted: Math.max(0, rows.length - INBOX_VIEW_CAP) },
+  });
+  const messagePage = page(messages), proposalPage = page(proposals);
+  return { schema: board.schema, state: board.state,
+    messages: messagePage.shown, proposals: proposalPage.shown,
+    coverage: { messages: messagePage.coverage, proposals: proposalPage.coverage } };
 }
