@@ -25,11 +25,13 @@ import type { LaneHealth } from './lane-badge.js';
 import { describeMapFilter, jobMapState, MAP_FILTER_EMPTY, type MapFilterResult, type MapState } from './map-filter.js';
 import type { FleetLaneSnapshot } from './lane-console.js';
 import type { ResourceLedgerV1 } from './runs-resource-ledger.js';
-import type { LiveJob, LiveJobsReport } from './live-jobs.js';
+import { isStaleLiveJob, type LiveJob, type LiveJobsReport } from './live-jobs.js';
 
-/** TODO RQ-STUCKREAPN23KQ8: share its stale rule once it lands. Missing evidence stays unknown. */
-export const staleMapJob = (job: LiveJob, now: number): boolean =>
-  job.processLive === false && now - Date.parse(job.started) > 48 * 3_600_000;
+/** The jobs feed's own stale rule (live-jobs.ts): a confirmed-gone process past the shared horizon is dead evidence. Missing evidence stays unknown. */
+export const staleMapJob = (job: LiveJob, now: number): boolean => {
+  const startedMs = Date.parse(job.started);
+  return isStaleLiveJob(job.processLive, Number.isFinite(startedMs) ? startedMs : null, now);
+};
 
 export const LIVE_MAP_WINDOW_MINUTES = 15;
 /** An edge whose newest message is this recent pulses. */
