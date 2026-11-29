@@ -14,10 +14,10 @@ export function slotWords(computer: ComputerCard): string {
 export function MachinesChips({ computers }: { computers: ComputerCard[] | undefined }) {
   if (computers === undefined) return <p className={styles.quiet}>Looking for your computers…</p>;
   if (computers.length === 0) return <p className={styles.quiet}>Computers unknown.</p>;
-  if (computers.length === 1 && computers[0]!.isSelf) return <p className={styles.quiet}>Only this Mac.</p>;
+  if (computers.length === 1 && computers[0]!.isSelf) return <p className={styles.quiet}>Only this computer.</p>;
   return <ul className={styles.machines}>{computers.map((c, i) =>
     <li className={styles.machine} data-state={c.stateCode} key={`${i}:${c.name}`} title={c.state}>
-      <strong>{c.name}</strong>{c.isSelf ? ' (this Mac)' : ''} · {slotWords(c)}
+      <strong>{c.name}</strong>{c.isSelf ? ' (this computer)' : ''} · {slotWords(c)}
     </li>)}</ul>;
 }
 
