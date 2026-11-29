@@ -5747,23 +5747,28 @@ peer-mail backlog `phm agentnet peers read` would return for this host's
 live-enrolled callsigns (`probePeerInbox` — `readPeerBindings` filtered to
 unexpired sessions at the resolved bindings path, `readPeerLedgerRows` over
 `<busRoot>/agentnet/coordination.json`, `readWorkDispatchJournal` over
-`<busRoot>/agentnet/work-dispatch.json` and a bounded `listBusInboxAfter`
-scan, all under the same `agentnetBusRoot` the peer verbs resolve; a
-retained envelope counts when a live ledger row satisfies the sessioned
+`<busRoot>/agentnet/work-dispatch.json` and the tolerant `scanBusInbox`
+live-receipt scan every sibling bus view uses, all under the same
+`agentnetBusRoot` the peer verbs resolve; a retained envelope counts when
+a live ledger row satisfies the sessioned
 read's id/target/instant/24h-window/digest proof or the journal proves the
-work.result outcome to the addressed callsign — `source` plus `pending`
-and a `truncated` flag for a partial scan; 0 on a verified-empty peer
+work.result outcome to the addressed callsign — `source` plus `pending`,
+a `skipped` count of damaged retained rows the scan dropped and a
+`truncated` flag marking `pending` a floor when coverage was partial; 0 on
+a verified-empty peer
 plane or bus store, null when any admission input cannot be read, never
 callsigns, digests, threads or bodies), the transport dead-letter sink's
-retained delivery-failure reports (`probeDeadLetters` — a bounded
-`listBusInboxAfter` scan of the same bus store `options.root` selects,
+retained delivery-failure reports (`probeDeadLetters` — the same tolerant
+`scanBusInbox` live-receipt scan of the bus store `options.root` selects,
 counting live envelopes addressed to `bus.dead-letter`, the reserved
 address the router's `createFileDeadLetterSink` files `status` letters
 under when delivery provably never landed; `source` plus a `pending`
 count, a `reasons` tally by the recorded `body.payload.deadLetter.reason`
 — `exhausted`, `expired`, `no-route`, or `other` for a letter whose
 stored body the defensive read cannot parse, the buckets always summing
-to `pending` — and a `truncated` flag for a partial scan; 0 on a
+to `pending` — a `skipped` count of damaged retained rows and a
+`truncated` flag marking the tally a floor when coverage was partial; 0
+on a
 verified-missing or verified-empty store, null when unreadable, never
 envelope ids, original parties or bodies), the
 session-handoff journal store (`listSessionHandoffs` over

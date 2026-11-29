@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -78,10 +78,10 @@ describe('readUnifiedBusStatus', () => {
     // A verifiably absent dispatch policy allows no peers or repos: real zeros.
     expect(status.peerDispatchPolicy).toEqual({ source: 'missing', peers: 0, repositories: 0 });
     // No enrolled callsign can hold admitted peer mail: 0 is proven.
-    expect(status.peerInbox).toEqual({ source: 'missing', pending: 0, truncated: false });
+    expect(status.peerInbox).toEqual({ source: 'missing', pending: 0, skipped: 0, truncated: false });
     // A verifiably absent bus store retains no dead letters: real zeros.
     expect(status.deadLetters).toEqual({ source: 'missing', pending: 0,
-      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, truncated: false });
+      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
     // A verifiably absent handoff store holds no journals: 0 is the real count.
     expect(status.sessionHandoffs).toEqual({ source: 'missing', journals: 0, open: 0,
       awaitingFailover: 0, unreadable: 0, truncated: false });
@@ -775,7 +775,7 @@ describe('peerInbox section', () => {
     ]);
 
     const status = readUnifiedBusStatus(options);
-    expect(status.peerInbox).toEqual({ source: 'available', pending: 1, truncated: false });
+    expect(status.peerInbox).toEqual({ source: 'available', pending: 1, skipped: 0, truncated: false });
     // The rest of the probe is untouched: the ledger itself still reports live rows.
     expect(status.peerLedger).toEqual({ source: 'available', liveRows: 4 });
   });
@@ -794,18 +794,18 @@ describe('peerInbox section', () => {
       ...body, peer: 'agent1', consumer: 'agent0', digest: 'c'.repeat(64), at: NOW,
       sent: 'complete', outcome: 'complete' }] }), { mode: 0o600 });
 
-    expect(readUnifiedBusStatus(options).peerInbox).toEqual({ source: 'available', pending: 1, truncated: false });
+    expect(readUnifiedBusStatus(options).peerInbox).toEqual({ source: 'available', pending: 1, skipped: 0, truncated: false });
   });
 
   it('reports verified-empty peer planes without touching the bus store', () => {
     // Enrolled but every session expired: no callsign can authenticate, so 0 is proven.
     const expired = setup(NOW);
     writeBindings(expired, [binding(1, NOW - 1)]);
-    expect(readUnifiedBusStatus(expired).peerInbox).toEqual({ source: 'available', pending: 0, truncated: false });
+    expect(readUnifiedBusStatus(expired).peerInbox).toEqual({ source: 'available', pending: 0, skipped: 0, truncated: false });
     // Enrolled with a live session but no bus store: no retained mail exists.
     const empty = setup(NOW);
     writeBindings(empty, [binding(1, NOW + 60_000)]);
-    expect(readUnifiedBusStatus(empty).peerInbox).toEqual({ source: 'missing', pending: 0, truncated: false });
+    expect(readUnifiedBusStatus(empty).peerInbox).toEqual({ source: 'missing', pending: 0, skipped: 0, truncated: false });
   });
 
   it('degrades only the peerInbox section when an admission input cannot be read', () => {
@@ -813,7 +813,7 @@ describe('peerInbox section', () => {
     writeBindings(corruptBindings, [binding(1, NOW + 60_000)]);
     writeFileSync(bindingsFile(corruptBindings), '{not json', { mode: 0o600 });
     expect(readUnifiedBusStatus(corruptBindings).peerInbox)
-      .toEqual({ source: 'unavailable', pending: null, truncated: null });
+      .toEqual({ source: 'unavailable', pending: null, skipped: null, truncated: null });
 
     const corruptLedger = setup(NOW);
     writeBindings(corruptLedger, [binding(1, NOW + 60_000)]);
@@ -821,7 +821,7 @@ describe('peerInbox section', () => {
     mkdirSync(join(corruptLedger.root!, 'agentnet'), { recursive: true, mode: 0o700 });
     writeFileSync(join(corruptLedger.root!, 'agentnet', 'coordination.json'), '{not json', { mode: 0o600 });
     expect(readUnifiedBusStatus(corruptLedger).peerInbox)
-      .toEqual({ source: 'unavailable', pending: null, truncated: null });
+      .toEqual({ source: 'unavailable', pending: null, skipped: null, truncated: null });
 
     const corruptJournal = setup(NOW);
     writeBindings(corruptJournal, [binding(1, NOW + 60_000)]);
@@ -829,15 +829,36 @@ describe('peerInbox section', () => {
     mkdirSync(join(corruptJournal.root!, 'agentnet'), { recursive: true, mode: 0o700 });
     writeFileSync(join(corruptJournal.root!, 'agentnet', 'work-dispatch.json'), '{not json', { mode: 0o600 });
     expect(readUnifiedBusStatus(corruptJournal).peerInbox)
-      .toEqual({ source: 'unavailable', pending: null, truncated: null });
+      .toEqual({ source: 'unavailable', pending: null, skipped: null, truncated: null });
 
     const corruptStore = setup(NOW);
     writeBindings(corruptStore, [binding(1, NOW + 60_000)]);
     postPeerMail(corruptStore, peerId(1), 'agent1');
     writeFileSync(join(corruptStore.root!, 'bus-inbox', 'messages.json'), '{not json', { mode: 0o600 });
     const status = readUnifiedBusStatus(corruptStore);
-    expect(status.peerInbox).toEqual({ source: 'unavailable', pending: null, truncated: null });
+    expect(status.peerInbox).toEqual({ source: 'unavailable', pending: null, skipped: null, truncated: null });
     expect(status.store.source).toBe('unavailable');
+  });
+
+  it('skips a damaged retained row and counts it instead of failing the section', () => {
+    const options = setup(NOW);
+    writeBindings(options, [binding(1, NOW + 60_000)]);
+    const admitted = postPeerMail(options, peerId(1), 'agent1');
+    writeLedger(options, [ledgerRow(admitted.original.id, 'agent1', NOW, admitted.digest)]);
+    // Unadmitted peer-shaped mail plus one damaged retained row: the
+    // tolerant scan skips and counts the bad row, so the admitted count
+    // stays a verified floor — never the whole section going unavailable.
+    appendBusInbox(peerEnvelope(peerId(9), 'agent1'), { root: options.root, now: () => NOW });
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[snapshot.rows.length - 1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    expect(readUnifiedBusStatus(options).peerInbox)
+      .toEqual({ source: 'available', pending: 1, skipped: 1, truncated: true });
+    // A damaged file header still fails the whole section — never an invented count.
+    writeFileSync(file, 'not json');
+    expect(readUnifiedBusStatus(options).peerInbox)
+      .toEqual({ source: 'unavailable', pending: null, skipped: null, truncated: null });
   });
 });
 
@@ -878,7 +899,7 @@ describe('deadLetters section', () => {
 
     expect(readUnifiedBusStatus(options).deadLetters).toEqual({
       source: 'available', pending: 5,
-      reasons: { exhausted: 1, expired: 1, noRoute: 1, other: 2 }, truncated: false });
+      reasons: { exhausted: 1, expired: 1, noRoute: 1, other: 2 }, skipped: 0, truncated: false });
   });
 
   it('classifies a whitespace-padded reason like the dedicated dead-letter read', () => {
@@ -893,7 +914,7 @@ describe('deadLetters section', () => {
     post(options, paddedNoRoute);
     expect(readUnifiedBusStatus(options).deadLetters).toEqual({
       source: 'available', pending: 2,
-      reasons: { exhausted: 1, expired: 0, noRoute: 1, other: 0 }, truncated: false });
+      reasons: { exhausted: 1, expired: 0, noRoute: 1, other: 0 }, skipped: 0, truncated: false });
     // The canonical `busDeadLetterReason` the dedicated reads apply agrees
     // letter-for-letter on the same stored bodies.
     expect(busDeadLetterReason(busDeadLetterReport(paddedExhausted.body))).toBe('exhausted');
@@ -921,7 +942,7 @@ describe('deadLetters section', () => {
       readReasons[item.reasonKind === 'no-route' ? 'noRoute' : item.reasonKind]++;
     }
     expect(status).toEqual({ source: 'available', pending: read.matched,
-      reasons: readReasons, truncated: false });
+      reasons: readReasons, skipped: 0, truncated: false });
   });
 
   it('reports a verified-empty sink on a live store with no letters', () => {
@@ -930,7 +951,7 @@ describe('deadLetters section', () => {
       body: { kind: 'dm', text: 'hi' } });
     expect(readUnifiedBusStatus(options).deadLetters).toEqual({
       source: 'available', pending: 0,
-      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, truncated: false });
+      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
   });
 
   it('degrades only the deadLetters section when the bus store cannot be read', () => {
@@ -939,11 +960,33 @@ describe('deadLetters section', () => {
     writeFileSync(join(options.root!, 'bus-inbox', 'messages.json'), '{not json', { mode: 0o600 });
     const status = readUnifiedBusStatus(options);
     expect(status.deadLetters)
-      .toEqual({ source: 'unavailable', pending: null, reasons: null, truncated: null });
+      .toEqual({ source: 'unavailable', pending: null, reasons: null, skipped: null, truncated: null });
     expect(status.store.source).toBe('unavailable');
     // peerInbox never reached the store — with no enrolled callsign its
     // verified-empty verdict stands on its own inputs.
-    expect(status.peerInbox).toEqual({ source: 'missing', pending: 0, truncated: false });
+    expect(status.peerInbox).toEqual({ source: 'missing', pending: 0, skipped: 0, truncated: false });
+  });
+
+  it('skips a damaged retained row and counts it instead of failing the tally', () => {
+    const options = setup(NOW);
+    post(options, letter('dl-1', 'exhausted'));
+    post(options, letter('dl-2', 'expired'));
+    post(options, { id: 'dm-1', from: 'agent0', to: 'agent1', priority: 'P2', ttl: 60_000,
+      body: { kind: 'dm', text: 'hi' } });
+    // One damaged retained row must not hide the two live letters: the
+    // tolerant scan skips and counts it, so pending and reasons stay a
+    // verified floor — the same coverage `agents bus dead-letters` reports.
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[snapshot.rows.length - 1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    expect(readUnifiedBusStatus(options).deadLetters).toEqual({
+      source: 'available', pending: 2,
+      reasons: { exhausted: 1, expired: 1, noRoute: 0, other: 0 }, skipped: 1, truncated: true });
+    // A damaged file header still fails the whole section — never an invented tally.
+    writeFileSync(file, 'not json');
+    expect(readUnifiedBusStatus(options).deadLetters)
+      .toEqual({ source: 'unavailable', pending: null, reasons: null, skipped: null, truncated: null });
   });
 });
 
@@ -1378,9 +1421,9 @@ describe('phm agents bus status', () => {
     expect(json.peerLedger).toEqual({ source: 'missing', liveRows: 0 });
     expect(json.peerBindings).toEqual({ source: 'missing', peers: 0, active: 0 });
     expect(json.peerDispatchPolicy).toEqual({ source: 'missing', peers: 0, repositories: 0 });
-    expect(json.peerInbox).toEqual({ source: 'missing', pending: 0, truncated: false });
+    expect(json.peerInbox).toEqual({ source: 'missing', pending: 0, skipped: 0, truncated: false });
     expect(json.deadLetters).toEqual({ source: 'missing', pending: 0,
-      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, truncated: false });
+      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false });
     expect(json.sessionHandoffs).toEqual({ source: 'missing', journals: 0, open: 0,
       awaitingFailover: 0, unreadable: 0, truncated: false });
     // The CLI forwards only --root, so the ledger resolves its own locator
@@ -1415,8 +1458,8 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('peerLedger missing liveRows=0');
     expect(lines.join('\n')).toContain('peerBindings missing peers=0 active=0');
     expect(lines.join('\n')).toContain('peerDispatchPolicy missing peers=0 repositories=0');
-    expect(lines.join('\n')).toContain('peerInbox missing pending=0 truncated=false');
-    expect(lines.join('\n')).toContain('deadLetters missing pending=0 exhausted=0 expired=0 noRoute=0 other=0 truncated=false');
+    expect(lines.join('\n')).toContain('peerInbox missing pending=0 skipped=0 truncated=false');
+    expect(lines.join('\n')).toContain('deadLetters missing pending=0 exhausted=0 expired=0 noRoute=0 other=0 skipped=0 truncated=false');
     expect(lines.join('\n')).toContain('sessionHandoffs missing journals=0 open=0 awaitingFailover=0 unreadable=0 truncated=false');
     expect(lines.join('\n')).toContain('fleetCoordination missing messages=0 proposals=0 returns=0');
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
