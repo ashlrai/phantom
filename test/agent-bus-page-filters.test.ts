@@ -37,7 +37,7 @@ describe('parseBusPageQuery', () => {
     const parsed = parseBusPageQuery({
       after: '10', limit: '5', matched: 'true', to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c',
       id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
-      thread: 't-1', job: 'RQ-1', channel: 'eng', bodyKind: 'work.post',
+      thread: 't-1', job: 'RQ-1', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
       result: 'failed', since: '60000', before: '120000', contains: 'Deploy  Parser',
     });
     expect(parsed).toEqual({
@@ -45,7 +45,7 @@ describe('parseBusPageQuery', () => {
       refs: { to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c' },
       filters: {
         id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
-        thread: 't-1', job: 'RQ-1', channel: 'eng', bodyKind: 'work.post',
+        thread: 't-1', job: 'RQ-1', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
         result: 'failed', since: 60_000, before: 120_000, contains: 'deploy parser',
       },
     });
@@ -60,6 +60,7 @@ describe('parseBusPageQuery', () => {
       { priority: 'P9' }, { kind: 'bogus' }, { topic: 'not a topic' }, { topic: 'fleet' },
       { thread: 'has space' }, { job: '' }, { bodyKind: 'bad kind' },
       { result: 'maybe' }, { channel: 'Bad_Channel' },
+      { groupTopic: 'Bad_Channel' }, { groupTopic: 'has space' }, { groupTopic: '' },
       { since: 'garbage' }, { since: '-5' }, { before: 'yesterdayish' },
       { contains: '' }, { contains: 'x'.repeat(513) },
     ]) {
@@ -122,6 +123,11 @@ describe('busPageRowMatch / filterBusInboxPage', () => {
     expect(ids({ result: 'failed' })).toEqual(['m-2']);
     expect(ids({ result: 'complete' })).toEqual([]);
     expect(ids({ channel: 'eng' })).toEqual(['m-1']);
+    // groupTopic matches the exact topic component of a group:<room>:<topic>
+    // address across rooms — 'eng' is m-1's room, never its topic.
+    expect(ids({ groupTopic: 'general' })).toEqual(['m-1']);
+    expect(ids({ groupTopic: 'eng' })).toEqual([]);
+    expect(ids({ channel: 'eng', groupTopic: 'general' })).toEqual(['m-1']);
     expect(ids({ kind: 'task' })).toEqual(['m-3']);
     expect(ids({ topic: 'fleet.deploy' })).toEqual(['m-3']);
     expect(ids({ topic: 'fleet.*' })).toEqual(['m-3']);
@@ -220,6 +226,8 @@ describe('countBusPageMatches', () => {
     expect(count(0, { priority: 'P0' })).toEqual({ status: 'ok', matched: 1 });
     expect(count(0, { result: 'failed' })).toEqual({ status: 'ok', matched: 1 });
     expect(count(0, { channel: 'eng' })).toEqual({ status: 'ok', matched: 1 });
+    expect(count(0, { groupTopic: 'general' })).toEqual({ status: 'ok', matched: 1 });
+    expect(count(0, { groupTopic: 'alerts' })).toEqual({ status: 'ok', matched: 0 });
     expect(count(0, {}, { from: (v: string) => v === 'carol' })).toEqual({ status: 'ok', matched: 1 });
     // The to↔peer exchange counts the same rows the page filter keeps: c-1
     // and c-3 are alice→bob, c-2 is carol→bob and c-4 is alice→group:eng.
@@ -297,6 +305,9 @@ describe('GET /api/verse/agent-bus filters', () => {
     expect(ids((await get(`${PATH}?thread=t-1`)).wire)).toEqual(['m-1']);
     expect(ids((await get(`${PATH}?job=RQ-9`)).wire)).toEqual(['m-2']);
     expect(ids((await get(`${PATH}?channel=eng`)).wire)).toEqual(['m-1']);
+    expect(ids((await get(`${PATH}?groupTopic=general`)).wire)).toEqual(['m-1']);
+    expect(ids((await get(`${PATH}?channel=eng&groupTopic=general`)).wire)).toEqual(['m-1']);
+    expect(ids((await get(`${PATH}?groupTopic=alerts`)).wire)).toEqual([]);
     expect(ids((await get(`${PATH}?kind=task`)).wire)).toEqual(['m-3']);
     expect(ids((await get(`${PATH}?topic=fleet.*`)).wire)).toEqual(['m-3']);
     expect(ids((await get(`${PATH}?bodyKind=work.result`)).wire)).toEqual(['m-2']);
@@ -366,7 +377,7 @@ describe('GET /api/verse/agent-bus filters', () => {
     seed(envelope('m-1'), 1_000);
     for (const query of [
       '?after=-1', '?limit=0', '?limit=101', '?priority=P9', '?kind=bogus',
-      '?topic=bad topic', '?result=maybe', '?channel=Bad', '?since=garbage',
+      '?topic=bad topic', '?result=maybe', '?channel=Bad', '?groupTopic=Bad', '?groupTopic=', '?groupTopic=has%20space', '?since=garbage',
       '?contains=', '?to=bad label', '?root=fake', '?limit=1&limit=2',
       '?matched=false', '?matched=1', '?matched=', '?matched=yes',
       '?with=alice', '?from=alice&with=bob', '?to=bob&with=bad%20label',

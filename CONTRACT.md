@@ -5239,10 +5239,11 @@ replays that span instead of skipping mail that might have matched.
 `bus-page-filters.ts` (`src/core/fleet/`) owns the one page-filter
 contract the durable-store reads share: `BusPageFilters` (the scalar and
 body dimensions — `id`, `inReplyTo`, `priority`, `kind`, `topic`,
-`thread`, `job`, `channel`, `bodyKind`, `result`, `since`, `before`,
-`contains`), `BusPageAddressRefs`/`BusPageMatchers` (the `to`/`from`/
-`excludeFrom` labels resolved through `busPageAddressMatchers`, the same
-registry read with exact-label fallback), `busPageRowMatch`/
+`thread`, `job`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`,
+`before`, `contains`), `BusPageAddressRefs`/`BusPageMatchers` (the
+`to`/`from`/`excludeFrom` labels resolved through
+`busPageAddressMatchers`, the same registry read with exact-label
+fallback), `busPageRowMatch`/
 `filterBusInboxPage` (the single row predicate and page narrow that keep
 the scanned page's own `nextCursor`, so a filtered page that matches
 nothing still advances without replay) and `parseBusPageQuery`/

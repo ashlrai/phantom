@@ -1,6 +1,6 @@
 /**
  * Durable local bus, shared with `phm comms bus`:
- * GET /api/verse/agent-bus[?after=0&limit=50&matched=true&to=…&from=…&excludeFrom=…&with=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&channel=eng&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
+ * GET /api/verse/agent-bus[?after=0&limit=50&matched=true&to=…&from=…&excludeFrom=…&with=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&channel=eng&groupTopic=general&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
  * reads a cursor page (limit 1..100) narrowed by the shared bus page filter
  * set — the same predicates `phm comms bus read|watch`, `fleet bus-follow`
  * and the fleet MCP `fleet_bus_inbox` apply, resolved through

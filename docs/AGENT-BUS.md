@@ -18,7 +18,7 @@ rule `fleet bus-follow --with`, `agents bus inbox --with` and `phm messages
 exchange to bind — `id` and
 `inReplyTo` are exact own-field matches, `priority` is one P0–P3 band,
 `kind` one protocol kind, `topic` a topic name or `ns.*` prefix, and
-`thread`, `job`, `channel`, `bodyKind`, `result`, `since`, `before` and
+`thread`, `job`, `channel`, `groupTopic`, `bodyKind`, `result`, `since`, `before` and
 `contains` are the same body, address and receipt-time matches
 `phm comms bus read|watch --…`, `fleet bus-follow` and `fleet_bus_inbox`
 apply — all validated by `parseBusPageQuery` and narrowed by
@@ -3163,8 +3163,9 @@ rows still advance `bus-follow` checkpoints and `comms bus` page cursors
 exactly like every other filter, and a `comms bus --checkpoint` consumer
 binds the `--channel` value into its filter identity, so a room change
 fails closed. `--group-topic <topic>` on `comms bus read|watch` and
-`fleet bus-follow`, and `groupTopic` on `fleet_bus_inbox`, match the exact
-topic component of a well-formed `group:<room>:<topic>` address. The value
+`fleet bus-follow`, `groupTopic` on `fleet_bus_inbox`, and `groupTopic`
+on `GET /api/verse/agent-bus` match the exact topic component of a
+well-formed `group:<room>:<topic>` address. The value
 uses the channel-name grammar and matches across rooms. Combine it with
 `--channel` / `channel` to select one room and one topic. The
 `--topic` / `topic` filter continues to match the protocol-v1 body topic.
