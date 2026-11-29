@@ -89,11 +89,28 @@ describe('fleet coordination inbox real MCP handler', () => {
     expect(before.value.proposals).toEqual([]);
   });
 
+  it('reports coverage for proposals beyond the first 50 matches', async () => {
+    const proposals = Array.from({ length: 55 }, (_, i): coordination.FleetAssignment => ({
+      id: `p-bulk-${i}`, repo: 'ashlrai/phantom', task: `Review item ${i}`, to: 'bob',
+      at: now - 100 + i, expiresAt: now + 86_400_000, executionAuthorized: false,
+    }));
+    vi.mocked(coordination.readFleetBoard).mockReturnValue({ ...board, proposals });
+
+    const { value } = await read();
+    expect(value.proposals).toEqual(proposals.slice(0, 50));
+    expect(value.coverage).toEqual({ messages: { matched: 3, omitted: 0 }, proposals: { matched: 55, omitted: 5 } });
+
+    const filtered = await read({ agent: 'bob', contains: 'Review item 54' });
+    expect(filtered.value.proposals).toEqual([proposals[54]]);
+    expect(filtered.value.coverage).toEqual({ messages: { matched: 0, omitted: 0 }, proposals: { matched: 1, omitted: 0 } });
+  });
+
   it('reports an unreadable ledger as unknown without exposing thrown text', async () => {
     vi.mocked(coordination.readFleetBoard).mockImplementation(() => { throw new Error('private-reader-detail'); });
     const { result, text, value } = await read();
     expect(result.isError).not.toBe(true);
-    expect(value).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [] });
+    expect(value).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [],
+      coverage: { messages: { matched: null, omitted: null }, proposals: { matched: null, omitted: null } } });
     expect(text).not.toContain('private-reader-detail');
   });
 
