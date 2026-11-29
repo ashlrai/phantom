@@ -173,10 +173,10 @@ export type FleetBusThreadResult = FleetBusThreadMeta & BusThreadResult;
 
 /**
  * One reply-thread read through the shared `readBusThread` projection —
- * the identical bounded page walk `ashlr fleet bus-thread --id` runs, so
+ * the identical tolerant store scan `ashlr fleet bus-thread --id` runs, so
  * the live-only TTL recheck, the `inReplyTo` descendant selection, the
- * `scannedThrough` cursor and the `complete`/`sourceFailure` honesty can
- * never diverge between the CLI and this tool. The read runs with
+ * `scannedThrough` cursor and the `complete`/`sourceFailure`/`skipped`
+ * honesty can never diverge between the CLI and this tool. The read runs with
  * `liveEvidence`, so each message also carries the `held`/`holder`/`job`/
  * `fromAgent` annotations the unified bus reads report, and any parsed
  * filters apply the same member-narrowing rule the CLI flags do. The
@@ -184,7 +184,9 @@ export type FleetBusThreadResult = FleetBusThreadMeta & BusThreadResult;
  * verdict — a live root whose every member a filter excludes still
  * reports `rootFound: true` with an empty `messages`, never a proven
  * miss — `messages` keeps every selected live receipt that satisfies the
- * filters in cursor order and a failed or incomplete walk keeps its own
+ * filters in cursor order, `skipped` counts the damaged retained rows the
+ * tolerant scan passed over (absent when the store is unreadable) and a
+ * failed or incomplete scan keeps its own
  * `complete: false` and `sourceFailure` reason — never an invented thread
  * or a proven-empty list passed off as a miss.
  */

@@ -1176,16 +1176,26 @@ untouched. `fleet_bus_thread` (the isolated fleet MCP tool) serves the
 every live envelope whose own `inReplyTo` field transitively cites it, in
 cursor order, including the kindless `{inReplyTo, text}` replies the
 classified projections never group — under the identical printable
-`id` rule, with `rootFound`/`complete`/`sourceFailure` keeping a proven
-miss distinct from an unreadable walk and no caller root or path
+`id` rule, with `rootFound`/`complete`/`sourceFailure`/`skipped` keeping a
+proven miss distinct from an unreadable walk and no caller root or path
 accepted. `phm agents bus thread <id>` serves the same reply-chain read
 on the unified surface itself — the identical `readBusThread` projection,
-printable `id` rule, `rootFound`/`complete`/`sourceFailure` honesty and
+printable `id` rule, `rootFound`/`complete`/`sourceFailure`/`skipped`
+honesty and
 live evidence — so an agent already working `agents bus` reconstructs one
 exchange's raw chain without dropping to the fleet command family; like
 `fleet bus-thread` it takes a wire id only, so a `wh-…` claim-holder hint
 id reports `not-found` here rather than resolving through `show`'s
-wake-hint path. All three surfaces take the shared bus-read filters —
+wake-hint path. All three surfaces read the store through the same
+tolerant `scanBusInbox` snapshot every sibling bus view uses: a damaged
+retained row is skipped and counted in `skipped` (0 on a clean or
+verified-missing scan, absent when the store is unreadable) rather than
+failing the whole chain the way the strict paged walk did, while a
+damaged file header, unsafe path or invalid clock still answers
+`unavailable`/`clock` — `scannedThrough` reports the store's high-water
+mark, so `complete`/`sourceFailure` keep naming a store-level failure and
+`skipped` the verified row coverage behind the projection. All three
+surfaces take the shared bus-read filters —
 `--to`/`--from`/`--exclude-from` resolved through the identity registry
 with exact-label fallback, `--with`, `--channel`, `--topic`, `--job`,
 `--priority`, `--thread`, `--in-reply-to`, `--body-kind`, `--result`, the

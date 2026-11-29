@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetBusThread } from '../src/cli/fleet-bus-thread.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../src/core/fleet/bus-inbox.js';
 import { projectBusThread } from '../src/core/fleet/bus-thread-context.js';
 
 const roots: string[] = [];
@@ -14,8 +14,8 @@ function setup() {
   const options = { root, now: () => 100 };
   const post = (id: string, body: unknown = null, ttl = 1000) => expect(appendBusInbox(envelope(id, body, ttl), options).status).toBe('posted');
   const output = vi.fn(), error = vi.fn();
-  const run = async (id: string, list = listBusInboxAfter, now = 150) => {
-    const code = await cmdFleetBusThread(['--id', id, '--json'], { root, now: () => now }, { list, output, error });
+  const run = async (id: string, scan = scanBusInbox, now = 150) => {
+    const code = await cmdFleetBusThread(['--id', id, '--json'], { root, now: () => now }, { scan, output, error });
     return { code, result: JSON.parse(output.mock.lastCall![0]) };
   };
   return { root, options, post, output, error, run };
@@ -45,44 +45,82 @@ it('returns cursor-ordered live descendants even when replies precede parents, u
   expect(h.output.mock.calls.at(-1)![0]).not.toContain('\u001b');
 }, 60000);
 
-it('finds a thread spanning pages and handles expired and missing roots', async () => {
+it('finds a thread across the whole retained store in one scan and handles expired and missing roots', async () => {
   const h = setup();
   h.post('early-child', { inReplyTo: 'late-parent' });
   h.post('expired-root', null, 50);
   h.post('expired-root-child', { inReplyTo: 'expired-root' });
   for (let i = 0; i < 105; i++) h.post(`filler-${i}`);
   h.post('root'); h.post('late-parent', { inReplyTo: 'root' });
-  const list = vi.fn(listBusInboxAfter);
-  const { code, result } = await h.run('root', list);
+  const scan = vi.fn(scanBusInbox);
+  const { code, result } = await h.run('root', scan);
   expect(code).toBe(0);
-  expect(list.mock.calls.map(call => call[0])).toEqual([0, 101]);
+  // One atomic snapshot scan replaces the two-page strict walk: the whole
+  // 110-cursor store is covered in a single read, and scannedThrough is the
+  // store's high-water mark.
+  expect(scan).toHaveBeenCalledTimes(1);
   expect(result.scannedThrough).toBe(110);
+  expect(result.skipped).toBe(0);
   expect(result.messages.map((row: BusInboxReceipt) => row.envelope.id)).toEqual(['early-child', 'root', 'late-parent']);
-  const failing: typeof listBusInboxAfter = (after, limit, options) => after === 0 ? listBusInboxAfter(after, limit, options) : { status: 'unavailable' };
+  const failing: typeof scanBusInbox = () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null });
   const failed = await h.run('root', failing);
   expect(failed.code).toBe(1);
-  expect(failed.result).toMatchObject({ rootFound: false, complete: false, sourceFailure: 'unavailable', scannedThrough: 101 });
+  expect(failed.result).toMatchObject({ rootFound: false, complete: false, sourceFailure: 'unavailable', scannedThrough: 0 });
+  // An unreadable store leaves coverage unproven — skipped stays absent,
+  // never an invented zero.
+  expect(failed.result).not.toHaveProperty('skipped');
   for (const id of ['expired-root', 'missing']) {
     const missing = await h.run(id);
     expect(missing.code).toBe(1);
-    expect(missing.result).toMatchObject({ rootFound: false, messages: [], complete: true, sourceFailure: null });
+    expect(missing.result).toMatchObject({ rootFound: false, messages: [], complete: true, sourceFailure: null, skipped: 0 });
   }
 }, 300000);
 
-it('rejects malformed pages without claiming completeness', async () => {
+it('answers unavailable without claiming completeness when the store scan fails', async () => {
   const h = setup();
-  const broken: typeof listBusInboxAfter = () => ({ status: 'ok', nextCursor: 0, messages: [
-    { cursor: 1, receivedAt: 100, envelope: envelope('root') as BusInboxReceipt['envelope'] },
-  ] });
-  expect((await h.run('root', broken)).result).toMatchObject({ complete: false, sourceFailure: 'invalid-page', scannedThrough: 0 });
+  const broken: typeof scanBusInbox = () => { throw new Error('scan failed'); };
+  const result = await h.run('root', broken);
+  expect(result.code).toBe(1);
+  expect(result.result).toMatchObject({ complete: false, sourceFailure: 'unavailable', scannedThrough: 0 });
+  expect(result.result).not.toHaveProperty('skipped');
 });
 
-it('drops messages that expire while pages are being read', async () => {
+it('skips a damaged retained row and counts it instead of failing the whole chain', async () => {
+  const h = setup();
+  h.post('d-root', { text: 'root' });
+  h.post('d-reply', { inReplyTo: 'd-root', text: 'reply' });
+  h.post('d-other', { text: 'unrelated' });
+  // A clean scan verifies every row: skipped is the real zero, never absent.
+  const clean = await h.run('d-root');
+  expect(clean.result).toMatchObject({ rootFound: true, complete: true, skipped: 0 });
+  expect(clean.result.messages.map((row: BusInboxReceipt) => row.envelope.id)).toEqual(['d-root', 'd-reply']);
+  // Corrupting one retained row must not hide the surviving chain — the
+  // strict paged read answered unavailable for the whole thread.
+  const file = join(h.root, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+  snapshot.rows[1].envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot));
+  const damaged = await h.run('d-root');
+  expect(damaged.code).toBe(0);
+  expect(damaged.result).toMatchObject({ rootFound: true, complete: true, sourceFailure: null, skipped: 1 });
+  expect(damaged.result.messages.map((row: BusInboxReceipt) => row.envelope.id)).toEqual(['d-root']);
+  // Human output names the skipped coverage the same way every sibling read does.
+  const text = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'd-root'], { root: h.root, now: () => 150 }, { output: text })).toBe(0);
+  expect(text.mock.calls.flat().join('\n')).toContain('Skipped 1 damaged bus record.');
+  // A damaged file header still answers unavailable — skipped stays absent.
+  writeFileSync(file, '{invalid', { mode: 0o600 });
+  const broken = await h.run('d-root');
+  expect(broken.code).toBe(1);
+  expect(broken.result).toMatchObject({ rootFound: false, complete: false, sourceFailure: 'unavailable', scannedThrough: 0 });
+  expect(broken.result).not.toHaveProperty('skipped');
+});
+
+it('drops messages that expire while the store is being read', async () => {
   const output = vi.fn(), now = vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(150);
-  const list: typeof listBusInboxAfter = () => ({ status: 'ok', nextCursor: 1, messages: [
-    { cursor: 1, receivedAt: 100, envelope: envelope('root', null, 50) as BusInboxReceipt['envelope'] },
-  ] });
-  expect(await cmdFleetBusThread(['--id', 'root', '--json'], { now }, { list, output })).toBe(1);
+  const scan: typeof scanBusInbox = (): BusInboxScan => ({ source: 'available', skipped: 0, highWater: 1,
+    rows: [{ cursor: 1, receivedAt: 100, envelope: envelope('root', null, 50) as BusInboxReceipt['envelope'] }] });
+  expect(await cmdFleetBusThread(['--id', 'root', '--json'], { now }, { scan, output })).toBe(1);
   expect(JSON.parse(output.mock.lastCall![0])).toMatchObject({ rootFound: false, messages: [], complete: true });
 });
 
@@ -330,11 +368,11 @@ it('pages the filtered chain members under --limit with matched/omitted', async 
 }, 60000);
 
 it('rejects invalid options before reading and exposes the convention-resolved export', async () => {
-  const list = vi.fn(listBusInboxAfter), output = vi.fn(), error = vi.fn();
+  const scan = vi.fn(scanBusInbox), output = vi.fn(), error = vi.fn();
   for (const args of [[], ['--id'], ['--id', '--json'], ['--id='], ['--id', 'bad id'], ['--id', 'x', '--id', 'y'], ['--id', 'x', '--unknown'], ['--id', 'x', '--json', '--json']]) {
-    expect(await cmdFleetBusThread(args, {}, { list, output, error })).toBe(2);
+    expect(await cmdFleetBusThread(args, {}, { scan, output, error })).toBe(2);
   }
-  expect(list).not.toHaveBeenCalled();
+  expect(scan).not.toHaveBeenCalled();
   const resolved = resolveFleetSubcommand('bus-thread');
   expect(resolved).toEqual({ module: './fleet-bus-thread.js', exportName: 'cmdFleetBusThread' });
   const module = await import('../src/cli/fleet-bus-thread.js');

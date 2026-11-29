@@ -1,5 +1,5 @@
 import { validateBusEnvelope, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { type BusInboxOptions, listBusInboxAfter } from '../core/fleet/bus-inbox.js';
+import { type BusInboxOptions, scanBusInbox } from '../core/fleet/bus-inbox.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { BUS_THREAD_READ_LIMIT_MAX, readBusThread, validBusThreadFilters, type BusThreadFilters } from '../core/fleet/bus-thread-context.js';
 import type { WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
@@ -9,7 +9,7 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = `Usage: ashlr fleet bus-thread --id <id> [--json] [--frame <cli>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..${BUS_THREAD_READ_LIMIT_MAX}>]`;
 interface Dependencies {
-  list?: typeof listBusInboxAfter;
+  scan?: typeof scanBusInbox;
   output?: (text: string) => void;
   error?: (text: string) => void;
 }
@@ -27,7 +27,7 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
   const error = deps.error ?? (text => console.error(text));
   const invalid = (): number => { error(`Invalid arguments. ${usage}`); return 2; };
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    output(`${usage}\nReads retained live local context only; --json rows carry the same held/holder/job/fromAgent live evidence the unified bus reads annotate. The filter flags are the shared bus-read set — they narrow the projected chain members, never the inReplyTo walk, so rootFound/total/complete still describe the whole chain — total is the unfiltered member count, printed as "M of N" when filters hid members. --with keeps only the two-way exchange the --to agent and one peer name — one endpoint an agent-identity label, the other the peer's, in either direction, so a channel-addressed member's group: to is a room, never the peer — the same pairwise rule phm messages --agent --with, agents conversations --with, work mine --with and the v1 claim scan's --with apply; it replaces the --to addressed-to narrowing so both legs of the dialogue list, and it requires --to: with no addressed agent there is no exchange for the peer to pair with. --limit <1..${BUS_THREAD_READ_LIMIT_MAX}> keeps the first rows of the filtered cursor order and reports matched (the filtered total before the slice) and omitted (the members beyond the shown page) beside them, the same honest-truncation pair agents bus claim list --limit applies, so a capped read never passes a truncated slice off as the whole chain; without it every member returns and no counts are invented. --frame <cli> prints the same chain — the verdict header and every retained envelope — as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub, flattening and 32 KiB clip bound the unified agents bus thread --frame applies, so a host can hand a whole exchange to a CLI's next turn as data in a single block; --json carries it as framed beside the full projection. Routing labels are not authenticated identities.`);
+    output(`${usage}\nReads retained live local context only; --json rows carry the same held/holder/job/fromAgent live evidence the unified bus reads annotate. The store is read through the same tolerant snapshot scan every sibling bus view uses: a damaged retained row is skipped and counted in skipped (absent when the store is unreadable), so one bad row never hides the whole chain. The filter flags are the shared bus-read set — they narrow the projected chain members, never the inReplyTo walk, so rootFound/total/complete still describe the whole chain — total is the unfiltered member count, printed as "M of N" when filters hid members. --with keeps only the two-way exchange the --to agent and one peer name — one endpoint an agent-identity label, the other the peer's, in either direction, so a channel-addressed member's group: to is a room, never the peer — the same pairwise rule phm messages --agent --with, agents conversations --with, work mine --with and the v1 claim scan's --with apply; it replaces the --to addressed-to narrowing so both legs of the dialogue list, and it requires --to: with no addressed agent there is no exchange for the peer to pair with. --limit <1..${BUS_THREAD_READ_LIMIT_MAX}> keeps the first rows of the filtered cursor order and reports matched (the filtered total before the slice) and omitted (the members beyond the shown page) beside them, the same honest-truncation pair agents bus claim list --limit applies, so a capped read never passes a truncated slice off as the whole chain; without it every member returns and no counts are invented. --frame <cli> prints the same chain — the verdict header and every retained envelope — as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub, flattening and 32 KiB clip bound the unified agents bus thread --frame applies, so a host can hand a whole exchange to a CLI's next turn as data in a single block; --json carries it as framed beside the full projection. Routing labels are not authenticated identities.`);
     return 0;
   }
   let id: string | undefined, json = false, frame: BusCli | undefined, limit: number | undefined;
@@ -79,7 +79,7 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
   }
   if (!validBusThreadFilters(filters)) return invalid();
   const result = readBusThread(id, { ...options, liveEvidence: true, filters,
-    ...(limit === undefined ? {} : { limit }) }, deps.list);
+    ...(limit === undefined ? {} : { limit }) }, deps.scan);
   const safe = (value: unknown): string => JSON.stringify(sanitizePublicJson(value)).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   // `total` is the unfiltered chain size: "M of N" when filters hid members,
   // the plain count otherwise, so a filtered read never reads as a small
@@ -93,6 +93,7 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
   const lines = [
     `Bus thread ${safe(id)}: ${result.complete ? result.rootFound ? `${count}${pageNote}` : 'not found' : 'incomplete (source failure)'}; scanned through ${result.scannedThrough}.`,
     ...result.messages.map(row => `${row.cursor} ${safe(row.envelope)}`),
+    ...((result.skipped ?? 0) > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
   ];
   const framed = frame === undefined ? undefined : frameBusThread(frame, lines);
   if (json) output(JSON.stringify(framed === undefined ? result : { ...result, framed }));

@@ -5845,8 +5845,15 @@ or `{ status: 'ok'; thread }` carrying the `fleet.bus-thread.v1` result
 every live envelope whose own `inReplyTo` field transitively cites it, in
 cursor order, each row annotated with the same `held`/`holder`/`job`/
 `fromAgent` evidence `readAgentInbox`, `readAgentChannel` and
-`readBusEnvelopeById` report, and `rootFound`/`complete`/`sourceFailure`
-keeping a proven miss distinct from an unreadable walk. `filters` is the
+`readBusEnvelopeById` report, and `rootFound`/`complete`/`sourceFailure`/
+`skipped` keeping a proven miss distinct from an unreadable walk. The store
+is read through the same tolerant `scanBusInbox` snapshot every sibling bus
+read uses — a damaged retained row is skipped and counted in `skipped` (0 on
+a clean or verified-missing scan, absent when the store is unreadable, so
+unproven coverage never reads as a verified zero) rather than failing the
+whole chain the way the strict paged walk did, while a damaged file header,
+unsafe path or invalid clock still answers `unavailable`/`clock` — and
+`scannedThrough` reports the store's high-water mark. `filters` is the
 shared bus-read filter set `BusThreadFilters` declares — `to`/`from`/
 `excludeFrom`/`with`/`channel`/`topic`/`job`/`priority`/`thread`/`inReplyTo`/
 `bodyKind`/`result`/`since`/`before`/`contains` — applied by `readBusThread` to the

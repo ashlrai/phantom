@@ -6,8 +6,10 @@
  * bodies, `job` on job-citing bodies, `fromAgent` on every row), so an agent
  * working `agents bus` reconstructs one exchange's raw `inReplyTo` chain —
  * kindless `{inReplyTo, text}` replies included — without dropping to the
- * fleet command family. The read stays read-only: it walks the same bounded
- * live pages, rechecks TTL before projecting and reports
+ * fleet command family. The read stays read-only: it scans the same tolerant
+ * live snapshot every sibling bus view reads — a damaged retained row is
+ * skipped and counted in `skipped` rather than failing the whole chain —
+ * rechecks TTL before projecting and reports
  * `rootFound`/`complete`/`sourceFailure` so a proven miss never reads as an
  * unreadable walk. A `wh-…` claim-holder wake-hint id is not an envelope id
  * and reports `not-found` here exactly as it does on the fleet read — hint
@@ -28,8 +30,11 @@ export type AgentBusThread =
  * not a printable routing label is `invalid` before any store read; a valid
  * id returns the `fleet.bus-thread.v1` result verbatim — `rootFound` false
  * is a proven miss (expired, reclaimed or never posted), `complete` false
- * with `sourceFailure` naming why means the bounded walk could not finish,
- * never an invented empty thread. `filters` is the shared bus-read filter
+ * with `sourceFailure` naming why means the store scan could not finish,
+ * never an invented empty thread, and `skipped` counts the damaged
+ * retained rows the tolerant scan passed over — absent when the store
+ * itself is unreadable, so unproven coverage never reads as a verified
+ * zero. `filters` is the shared bus-read filter
  * set `fleet bus-thread`, `fleet_bus_thread` and `agents bus inbox` apply —
  * validated here like every other read's filters, so a malformed value is
  * `invalid` before the store is touched and a valid one narrows `messages`

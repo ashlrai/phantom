@@ -324,8 +324,9 @@ command family. It is a chain read, not the --thread conversation
 label the sends stamp and the inbox filters match. The result lists
 the root receipt plus every live envelope whose own inReplyTo field
 transitively cites it, in cursor order, with rootFound/complete/
-sourceFailure keeping a proven miss distinct from an unreadable walk;
-a wh-… claim-holder hint id is not an envelope id and reports
+sourceFailure keeping a proven miss distinct from an unreadable walk and
+skipped counting the damaged retained rows the tolerant store scan passed
+over (absent when the store is unreadable); a wh-… claim-holder hint id is not an envelope id and reports
 not-found rather than resolving through show's wake-hint path.
 thread takes the shared bus-read filters — --to/--from/--exclude-from
 resolved through the registry with exact-label fallback, --channel,
@@ -1087,7 +1088,8 @@ function threadHuman(thread: BusThreadResult, id: string): string[] {
         (m.holder ? ` holder=${m.holder}` : '')]),
       ...(m.job === undefined ? [] : [showJobLine(m.job)]));
   }
-  return lines;
+  return [...lines,
+    ...((thread.skipped ?? 0) > 0 ? [`Skipped ${thread.skipped} damaged bus record${thread.skipped === 1 ? '' : 's'}.`] : [])];
 }
 
 export async function runAgentsBusUnified(argv: string[], out: (text: string) => void, err: (text: string) => void,
