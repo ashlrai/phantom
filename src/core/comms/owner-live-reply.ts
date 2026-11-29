@@ -20,7 +20,7 @@ export const OWNER_LIVE_REPLY_INTERVAL_MS = 60 * 60 * 1000;
 const KEEP_HASHES = 50;
 const STATE_FILE = 'owner-live-reply.json';
 
-interface ReplyState { lastSentAt: number; hashes: string[]; delivered: Record<string, PhoneChannel[]> }
+interface ReplyState { lastSentAt: number; hashes: string[]; delivered: Record<string, string[]> }
 
 export type OwnerLiveReplyReason = 'sent' | 'planned' | 'no-channel-on' | 'no-reply' | 'already-sent' | 'too-soon' | 'not-delivered' | 'halted';
 
@@ -31,6 +31,9 @@ export interface OwnerLiveReplyReport {
   /** Per-channel plain reason for channels that were not on. */
   skipped: { channel: PhoneChannel; reason: string }[];
 }
+
+const destinationHash = (channel: PhoneChannel, ownerId: string): string =>
+  `sha256:${createHash('sha256').update(JSON.stringify([channel, ownerId])).digest('hex')}`;
 
 export const replyHash = (text: string): string => createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex');
 
@@ -53,11 +56,10 @@ function readState(path: string): StateRead {
   if (o.delivered !== undefined && (typeof o.delivered !== 'object' || o.delivered === null || Array.isArray(o.delivered))) return { kind: 'unknown' };
   const evidence = (o.delivered ?? {}) as Record<string, unknown>;
   const delivered: ReplyState['delivered'] = {};
-  for (const hash of hashes) {
-    if (!Object.hasOwn(evidence, hash)) continue;
-    const channels = evidence[hash];
-    if (!Array.isArray(channels) || !channels.every(c => typeof c === 'string' && (PHONE_CHANNELS as readonly string[]).includes(c))) return { kind: 'unknown' };
-    delivered[hash] = PHONE_CHANNELS.filter(c => channels.includes(c));
+  for (const [hash, entries] of Object.entries(evidence)) {
+    if (!Array.isArray(entries) || !entries.every(c => typeof c === 'string' &&
+      ((PHONE_CHANNELS as readonly string[]).includes(c) || /^sha256:[0-9a-f]{64}$/.test(c)))) return { kind: 'unknown' };
+    if (hashes.includes(hash)) delivered[hash] = entries;
   }
   return { kind: 'ready', state: { lastSentAt: o.lastSentAt, hashes, delivered } };
 }
@@ -99,7 +101,11 @@ export async function sendLeaderReplyToPhone(
     const known = state.hashes.includes(hash);
     // A legacy hash has no destination evidence and must retain global dedupe.
     if (known && !Object.hasOwn(state.delivered, hash)) return done('already-sent');
-    const pending = on.filter(channel => !state.delivered[hash]?.includes(channel));
+    const pending = on.filter(channel => {
+      const ownerId = options.settings.owners[channel];
+      const receipts = state.delivered[hash] ?? [];
+      return !receipts.includes(channel) && (!ownerId || !receipts.includes(destinationHash(channel, ownerId)));
+    });
     if (known && pending.length === 0) return done('already-sent');
     if (now - state.lastSentAt < OWNER_LIVE_REPLY_INTERVAL_MS) return done('too-soon');
     const thread = readOwnerThread(options);
@@ -109,19 +115,21 @@ export async function sendLeaderReplyToPhone(
     const refs = new Map<OwnerChannel, string>();
     for (const m of thread.messages) if (m.direction === 'inbound' && m.channelRef) refs.set(m.channel, m.channelRef);
     const sent: PhoneChannel[] = [];
+    const receipts: string[] = [];
     for (const channel of pending) {
       const transport = options.transports?.[channel];
       const ownerId = options.settings.owners[channel];
       if (!transport || !ownerId) continue;
       const ref = refs.get(channel);
       try {
-        const result = await transport.deliver({ idempotencyKey: `owner-live-${hash.slice(0, 24)}-${channel}`, text: newest.text, ownerId, ...(ref ? { channelRef: ref } : {}) });
-        if (result.status === 'sent' || result.status === 'duplicate') sent.push(channel);
+        const destination = destinationHash(channel, ownerId);
+        const result = await transport.deliver({ idempotencyKey: `owner-live-${hash.slice(0, 24)}-${destination.slice(7, 31)}`, text: newest.text, ownerId, ...(ref ? { channelRef: ref } : {}) });
+        if (result.status === 'sent' || result.status === 'duplicate') { sent.push(channel); receipts.push(destination); }
       } catch { /* a failed channel is simply not counted */ }
     }
     const hashes = (known ? state.hashes : [...state.hashes, hash]).slice(-KEEP_HASHES);
     const delivered = Object.fromEntries(hashes.filter(h => Object.hasOwn(state.delivered, h)).map(h => [h, state.delivered[h]!]));
-    delivered[hash] = [...(state.delivered[hash] ?? []), ...sent];
+    delivered[hash] = [...(state.delivered[hash] ?? []), ...receipts];
     writeState(dir, { lastSentAt: sent.length > 0 ? now : state.lastSentAt, hashes, delivered });
     if (sent.length === 0) return done('not-delivered');
     return done('sent', sent);
