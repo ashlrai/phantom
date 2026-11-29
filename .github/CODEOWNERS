@@ -614,6 +614,7 @@
 /test/improve-autopilot-backlog.test.ts @masonwyatt23
 /test/improve-backlog-leverage.test.ts @masonwyatt23
 /test/improve-backoff-skip-backlog.test.ts @masonwyatt23
+/test/improve-batch-tuning-backlog.test.ts @masonwyatt23
 /test/improve-bet-audit-backlog.test.ts @masonwyatt23
 /test/improve-bet-outcome-backlog.test.ts @masonwyatt23
 /test/improve-board-notify-backlog.test.ts @masonwyatt23

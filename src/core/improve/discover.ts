@@ -2734,6 +2734,20 @@
  *     reader anywhere in src/; items emit only for the fleet's own
  *     repository since the snapshot describes this install's
  *     dispatcher;
+ *   - the batcher's per-lane size-tuning state: the
+ *     queue/batch-tuning.json document (dispatchd.batch-tuning.v1)
+ *     contrib/mac/dispatchd.py rewrites on every batch reap —
+ *     batcher.tune's per-lane {size, updated_at, history[≤20]} record
+ *     of each RQ-BATCH-* session's shrink/grow/hold verdict. A lane
+ *     pinned at MIN_SIZE whose retained moves still record adverse
+ *     reaps is the exhausted-lever case: batching is net-negative
+ *     there and the tuner's only lever (size) cannot go lower.
+ *     Until now the file's only reader was dispatchd's own
+ *     size_for → status.json size_target projection — no src/
+ *     reader folded the pattern into work
+ *     (batchTuningBacklogItems below). Items emit only for the
+ *     fleet's own repository since the tuning state describes this
+ *     install's dispatcher;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2957,6 +2971,7 @@ import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
+import { batchTuningBacklogItems } from './batch-tuning-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6315,6 +6330,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the item since the snapshot
   // describes this install's dispatcher.
   await feed('processSnapshotBacklogItems', () => processSnapshotBacklogItems({ repo }));
+
+  // Batcher size-tuning state (queue/batch-tuning.json under the runs
+  // dir): dispatchd.py rewrites the dispatchd.batch-tuning.v1 document
+  // on every batch reap with batcher.tune's per-lane verdicts — size,
+  // updated_at and the last 20 {ts, from, to, reason, members} moves.
+  // Until now the file's only reader was dispatchd itself (size_for →
+  // the status.json batching.size_target projection), so a lane pinned
+  // at the MIN_SIZE floor still recording timeouts, low completion or
+  // slower-than-single throughput never became work even though the
+  // tuner's only lever (size) is already exhausted there.
+  // batchTuningBacklogItems emits only for a lane at the floor with at
+  // least 3 contract-validated adverse moves across 2 distinct UTC days
+  // inside the 7-day window whose latest windowed move is still adverse
+  // — a grow or hold as the newest receipt means the tuner recovered —
+  // and only the fleet's own repository inherits the item since the
+  // tuning state describes this install's dispatcher.
+  await feed('batchTuningBacklogItems', () => batchTuningBacklogItems({ repo }));
   return { items, errors };
 }
 
