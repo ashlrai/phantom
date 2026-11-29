@@ -2213,6 +2213,25 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'next', '--lease-ms', '60000', '--in-reply-to', 'has space'],
       { PHM_AGENT_ID: 'atlas' })).toMatchObject({ code: 2, json: { status: 'invalid' } });
 
+    // --with keeps only the exchange the addressee and one peer name — the
+    // same pairwise rule work mine --with's next section lists: lyra's post
+    // claims under --with lyra while nova's older exchange mail and a
+    // stranger's higher-priority post stay out of the scan.
+    expect((await run(['id', 'register', 'lyra'])).json).toMatchObject({ status: 'created' });
+    expect(appendBusInbox({ id: 'wn-peer', from: 'agent:lyra', to: 'agent:atlas', priority: 'P1', ttl: 3_600_000,
+      body: { kind: 'work', text: 'peer exchange' } as BusEnvelope['body'] }, { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'wn-stranger', from: 'agent:stranger', to: 'agent:atlas', priority: 'P0', ttl: 3_600_000,
+      body: { kind: 'work', text: 'stranger work' } as BusEnvelope['body'] }, { root }).status).toBe('posted');
+    const peer = await run(['work', 'next', 'atlas', '--lease-ms', '60000', '--with', 'lyra']);
+    expect(peer.json).toMatchObject({ status: 'acquired',
+      receipt: { envelope: { id: 'wn-peer' } } });
+    // The held peer receipt is the only exchange candidate — the stranger's
+    // higher-priority post and nova's exchange mail never enter the scan.
+    expect(await run(['work', 'next', 'atlas', '--lease-ms', '60000', '--with', 'lyra']))
+      .toMatchObject({ code: 0, json: { status: 'empty', candidates: 1, held: 1 } });
+    expect(await run(['work', 'next', '--lease-ms', '60000', '--with', 'has space'],
+      { PHM_AGENT_ID: 'atlas' })).toMatchObject({ code: 2 });
+
     // Usage errors exit 2; a lease past the cap is an invalid result, not a claim.
     expect(await run(['work', 'next'])).toMatchObject({ code: 2 });
     expect(await run(['work', 'next', '--lease-ms', '60000'], {})).toMatchObject({ code: 2 });

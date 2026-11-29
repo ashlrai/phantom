@@ -2257,7 +2257,7 @@ beside the full projection.
 [--body-kind <kind>] [--contains <text>] [--since
 <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel
 <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>]
-[--wait-ms <1..300000>] [--frame <cli>]` is the claim half of the loop `work
+[--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]` is the claim half of the loop `work
 mine`
 opens: it takes the next claimable work envelope addressed to the agent —
 the same live `kind:'work'`/protocol-`task` receipts the digest's `next`
@@ -2278,7 +2278,7 @@ carries that exact kind discriminator — the same `busBodyKind`
 own-field match every bus read's `--body-kind` applies, splitting the
 claimable set into the legacy `work` convention and the protocol-v1
 `task` envelopes `isClaimableWork` accepts; `--contains`, `--since`, `--before`, `--priority`,
-`--channel`, `--topic`, `--from` and `--exclude-from`
+`--channel`, `--topic`, `--from`, `--exclude-from` and `--with`
 narrow the
 claimable set under the same rules every bus read applies — the scrubbed
 one-line summary substring, the inclusive `receivedAt` cutoff, the
@@ -2286,8 +2286,12 @@ exclusive `receivedAt` ceiling composing with `--since` into one
 `[since, before)` window, the
 exact P0..P3 band, the `group:<name>:*` room prefix, the exact topic
 component of a well-formed `group:<room>:<topic>` address — composing
-with `--channel` into one room and one topic — and the sender
-identity-label match —
+with `--channel` into one room and one topic — the sender
+identity-label match, and the pairwise exchange the `--to` address and
+one peer name — one endpoint an agent-identity label, the other the
+peer's, so a channel-addressed assignment's `group:` `to` is a room,
+never the peer, and drops exactly like it does under `inbox --with` and
+`work mine --with`, which `--from` alone would not exclude —
 so "claim the next work about X", "claim the next
 urgent one" or "claim this hinted envelope" is one atomic step rather than a filtered list followed by a
 claim-by-id, a claim can never pick work newer than the window the
@@ -2977,7 +2981,8 @@ flag that runs the same bounded wait `fleet bus-wait-claim` provides, so
 neither surface needs a fleet verb to block for work), `fleet bus-next`
 and `fleet bus-wait-claim` — take the same `--id <envelope-id>`, `--in-reply-to <id>`, `--body-kind <kind>`, `--contains <text>`, `--since
 <15m|2h|1d|ISO>`, `--before <15m|2h|1d|ISO>`, `--priority <P0|P1|P2|P3>`,
-`--channel <name>`, `--topic <topic>`, `--from <agent>` and `--exclude-from <agent>`
+`--channel <name>`, `--topic <topic>`, `--from <agent>`, `--exclude-from <agent>`
+and `--with <agent>`
 read filters, applied inside
 the claim scan under the identical rules the reads use (the exact wire id,
 the body's own `inReplyTo` citation and `busBodyKind` discriminator —
@@ -2992,11 +2997,17 @@ priority band, the `group:<name>:*` room prefix and the exact topic
 component of a well-formed `group:<room>:<topic>` address — each decided
 on the raw `to` label under the channel-name grammar, so `--channel` and
 `--topic` compose into one room and one topic while a bare `group:<room>`,
-a deeper label or a non-group address never resolves a topic — and the
+a deeper label or a non-group address never resolves a topic — the
 sender identity-label match `agentRefAddressMatcher`
 shares — a sender ref resolving through the registry matches every label
 of that identity while an unresolvable ref or unreadable registry keeps
-exact-label matching, so unknown identity state never widens a claim),
+exact-label matching, so unknown identity state never widens a claim —
+and the pairwise exchange `--with` keeps: one endpoint a label of the
+`--to` ref, the other a label of the peer, in either direction under the
+same `agentRefAddressMatcher` rule, a `group:` room address never standing
+as either side so channel-addressed work drops exactly like it does under
+`inbox --with` and `work mine --with`'s next section, which this claim
+then reproduces atomically),
 so the claimable set is exactly what the matching read
 would list and a filtered claim can never pick work the read would hide —
 including work newer than the window it reviewed. All four also take

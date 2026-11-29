@@ -389,6 +389,49 @@ it('applies the channel and sender filters to the claimable scan and its empty t
     .toEqual({ status: 'empty', candidates: 2, held: 0 });
 });
 
+it('applies the with exchange filter to the claimable scan and its empty totals', () => {
+  expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'coord', aliases: ['coordinator'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'noisy' }, { root }).status).toBe('created');
+  // eng: worker-a + coord — the peer's room post is pending for the member
+  // but its group: to is a room, never the agent, so the exchange drops it.
+  expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a', members: ['coord'] }, { root }).status).toBe('created');
+  post('peer-dm', { to: 'worker-a', from: 'coordinator', priority: 'P0' });
+  post('peer-room', { to: 'group:eng:general', from: 'agent:coord', priority: 'P1' });
+  post('other-dm', { to: 'worker-a', from: 'noisy', priority: 'P2' });
+  post('ghost-dm', { to: 'worker-a', from: 'ghost', priority: 'P3' });
+  const take = (filters: Partial<BusNextRequest>) => {
+    const result = claimNextBusWork({ ...request(), ...filters });
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error(`expected a claim, got ${result.status}`);
+    expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
+    return result.receipt.envelope.id;
+  };
+
+  // --with keeps only the exchange worker-a and coord name — the same
+  // pairwise rule work mine --with's next section and every bus read's
+  // --with apply: the alias-sent DM claims while the peer's room post,
+  // pending for the member but addressed to a group: room that is never
+  // the agent, and the other senders stay out.
+  expect(take({ with: 'coord' })).toBe('peer-dm');
+  // The completed DM stays a live candidate; nothing else pairs the two.
+  expect(claimNextBusWork({ ...request(), with: 'coord' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  // --from coord alone would also take the peer's room post — the exchange
+  // filter is the narrower private-thread rule the read shows.
+  expect(take({ from: 'coord' })).toBe('peer-room');
+  // An unresolvable peer ref keeps exact-label matching: only the literal
+  // 'ghost' sender pairs, never a widened identity guess.
+  expect(take({ with: 'ghost' })).toBe('ghost-dm');
+  // The exchange composes with the room filter into an honest empty: a
+  // group: to never stands as an endpoint of the pair.
+  expect(claimNextBusWork({ ...request(), channel: 'eng', with: 'coord' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+  // The one receipt no exchange named still claims unfiltered.
+  expect(take({})).toBe('other-dm');
+  // Unfiltered, all four addressed receipts count — completed ones included.
+  expect(claimNextBusWork(request())).toEqual({ status: 'empty', candidates: 4, held: 0 });
+});
+
 it('keeps sender filters on exact-label matching when the registry is unreadable', () => {
   post('alias-sent', { from: 'coordinator', priority: 'P0' });
   post('literal-sent', { from: 'coord', priority: 'P1' });
@@ -566,6 +609,9 @@ it('rejects malformed channel, topic, from and exclude-from filters before scann
     { from: 'x'.repeat(129) },
     { excludeFrom: 'has space' },
     { excludeFrom: '' },
+    { with: 'has space' },
+    { with: '' },
+    { with: 'x'.repeat(129) },
     { id: 'has space' },
     { id: '' },
     { id: 'x'.repeat(129) },
