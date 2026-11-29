@@ -179,6 +179,16 @@ function packCapProvider(cap: string): NodeProvider | null {
   return match !== null && isNodeProvider(match[1]) ? match[1] : null;
 }
 
+/** The sign-in-probed provider a cap's work runs through, or null: the
+ * provider lane cap itself (`codex`, `claude`) or a provider-suffixed pack
+ * cap (`pack:codex-file`, `pack:claude-worktree`) whose runner spawns that
+ * provider's own CLI. Every other cap — build, gh, community harnesses,
+ * runner-declared packs — has no Phantom sign-in probe, so null. The same
+ * mapping unverifiedCliCaps uses for its binary check. */
+export function capSignInProvider(cap: string): NodeProvider | null {
+  return isNodeProvider(cap) ? cap : packCapProvider(cap);
+}
+
 /**
  * Advertised caps that name a known agent CLI with no executable binary at
  * the allowlisted install locations — the explicit `--caps` honesty check.
@@ -198,7 +208,7 @@ export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryD
   const missing = new Set<string>();
   for (const cap of caps) {
     if (missing.has(cap)) continue;
-    const provider = isNodeProvider(cap) ? cap : packCapProvider(cap);
+    const provider = capSignInProvider(cap);
     if (provider !== null) {
       if (!providerBinaryCandidates(provider, deps).some(path => executable(path))) missing.add(cap);
       continue;

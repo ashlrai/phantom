@@ -54,8 +54,15 @@ plain-words line with the provider's login command — the most common
 first-run gap is a CLI installed but never logged in. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
 yourself — an explicit list replaces the sign-in detection entirely
-(local-model and version caps still merge in), and a `--caps` that names no
-capability is refused: omit the flag to auto-detect or name at least one.
+(local-model and version caps still merge in). A `--caps` that names `codex`,
+`claude` or a provider-suffixed pack cap such as `pack:codex-file` still pays
+the same exit-code-only sign-in check for exactly those providers, and the
+reply names an installed-but-not-signed-in one under `providerSignIn` the
+same way (`signed-out` or `unknown`, with the login command in text mode):
+the lane is already advertised, so signing in is the whole fix — jobs
+requiring it will route here and cannot run until the CLI is signed in. A
+`--caps` that names no capability is refused: omit the flag to auto-detect or
+name at least one.
 The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other
@@ -67,8 +74,9 @@ advertise them. An explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — or a
 provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
 provider's CLI) is checked for the CLI's binary at the usual install
-locations (file presence only; nothing is executed and no sign-in is
-checked). The reply names any cap it cannot
+locations — file presence only, so the binary check executes nothing and
+reads no credential (the provider sign-in verdict described above is the
+join's one execution). The reply names any cap it cannot
 find under `unverifiedCaps` in `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
 is installed, so install it or rejoin without the cap. `phm node status` and

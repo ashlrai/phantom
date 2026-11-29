@@ -10,8 +10,11 @@
  * (`signed-out` is the CLI's own refusal, `unknown` a check that could not
  * complete) plus, in text mode, the provider's login command and the re-join
  * that advertises the lane. Providers with no allowlisted binary stay
- * unlisted, 'ok' providers are the autoCaps themselves, and an explicit
- * --caps skips the probe entirely.
+ * unlisted and 'ok' providers are the autoCaps themselves. An explicit
+ * --caps skips the lane probe but still pays the same verdict for exactly
+ * the providers its caps name — the lane cap itself or a provider-suffixed
+ * pack that runs its CLI — since the advertisement is the operator's claim
+ * and the verdict is its only sign-in evidence.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { spawnSync } from 'node:child_process';
@@ -79,6 +82,19 @@ describe('probeProviderStates', () => {
     const states = probeProviderStates(run, { ...deps, executable });
     expect(states.map(s => s.signIn)).toEqual(['ok', 'failed']);
   });
+
+  it('narrows the probe to the providers a caller names', () => {
+    // An explicit --caps codex join pays the codex check only — never a
+    // claude spawn its reply would discard.
+    const run = vi.fn((command: string) => ({ status: command.endsWith('/codex') ? 0 : 1 })) as unknown as typeof spawnSync;
+    const executable = () => true;
+    const states = probeProviderStates(run, { ...deps, executable }, ['codex']);
+    expect(states).toEqual([
+      { provider: 'codex', binary: expect.stringContaining('/codex'), signIn: 'ok' },
+    ]);
+    expect(vi.mocked(run).mock.calls).toHaveLength(1);
+    expect(String(vi.mocked(run).mock.calls[0]![0])).toContain('/codex');
+  });
 });
 
 describe('join providerSignIn reply', () => {
@@ -123,7 +139,7 @@ describe('join providerSignIn reply', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('omits providerSignIn when every provider is ok or absent, and on explicit --caps', async () => {
+  it('omits providerSignIn when every provider is ok or absent, and on --caps naming no sign-in provider', async () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
@@ -131,8 +147,9 @@ describe('join providerSignIn reply', () => {
         { store, phmVersion: version, providerStates: () => [codexOk, codexAbsent], installedClis: () => [] })).toBe(0);
       expect(JSON.parse(lines.at(-1)!)['providerSignIn']).toBeUndefined();
       lines.length = 0;
-      // An explicit --caps skips the sign-in probe entirely: no providerStates
-      // seam is consulted and the reply carries no providerSignIn.
+      // An explicit --caps naming no sign-in provider skips the probe
+      // entirely: no providerStates seam is consulted and the reply carries
+      // no providerSignIn.
       const states = vi.fn(() => [claudeFailed]);
       expect(await cmdNodeFleet('join', ['--node', 'm-caps', '--owner', 'acme', '--caps', 'build', '--json'],
         { store, phmVersion: version, providerStates: states, installedClis: () => [] })).toBe(0);
@@ -140,6 +157,92 @@ describe('join providerSignIn reply', () => {
       expect(reply.providerSignIn).toBeUndefined();
       expect(reply.autoCaps).toBeUndefined();
       expect(states).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('explicit --caps providerSignIn reply', () => {
+  const codexFailed: ProviderProbe = { provider: 'codex', binary: '/opt/homebrew/bin/codex', signIn: 'failed' };
+  const claudeUnknown: ProviderProbe = { provider: 'claude', binary: '/opt/homebrew/bin/claude', signIn: 'unknown' };
+  // cliBinaryDeps answers "every CLI binary exists" so unverifiedCliCaps
+  // stays silent and the only reply annotation under test is providerSignIn.
+  const binaries = { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true };
+
+  it('names a signed-out provider the caps advertise, scoped to the named providers', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // --caps codex advertises the lane on the operator's claim; the probe
+      // pays the codex verdict only — claude's failed probe is discarded
+      // because no cap names it.
+      const states = vi.fn(() => [codexFailed, claudeFailed]);
+      expect(await cmdNodeFleet('join', ['--node', 'm-explicit', '--owner', 'acme', '--caps', 'codex', '--json'],
+        { store, phmVersion: version, providerStates: states, cliBinaryDeps: binaries })).toBe(0);
+      const reply = JSON.parse(lines.at(-1)!);
+      expect(reply.autoCaps).toBeUndefined();
+      expect(reply.providerSignIn).toEqual({ codex: 'signed-out' });
+      expect(reply.caps).toContain('codex');
+      expect(states).toHaveBeenCalledTimes(1);
+      lines.length = 0;
+      expect(await cmdNodeFleet('join', ['--node', 'm-explicit-text', '--owner', 'acme', '--caps', 'codex'],
+        { store, phmVersion: version, providerStates: () => [codexFailed], cliBinaryDeps: binaries })).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('codex is installed but not signed in');
+      expect(text).toContain('`codex login`');
+      // The lane is already advertised — the fix is sign-in alone, not a re-join.
+      expect(text).toContain('jobs will route here and cannot run');
+      expect(text).not.toContain('join again');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('probes the provider a provider-suffixed pack cap executes', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // pack:codex-file runs `codex exec`, so its sign-in evidence is codex's —
+      // the lane cap itself need not be advertised for the verdict to matter.
+      expect(await cmdNodeFleet('join', ['--node', 'm-pack', '--owner', 'acme', '--caps', 'pack:codex-file', '--json'],
+        { store, phmVersion: version, providerStates: () => [codexFailed, codexAbsent], cliBinaryDeps: binaries })).toBe(0);
+      const reply = JSON.parse(lines.at(-1)!);
+      expect(reply.providerSignIn).toEqual({ codex: 'signed-out' });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('omits providerSignIn when every advertised provider verifies ok, is absent or unchecked', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // codex ok needs no warning; aider is a community harness with no
+      // Phantom sign-in probe, so its cap never reaches the provider check.
+      expect(await cmdNodeFleet('join', ['--node', 'm-verified', '--owner', 'acme', '--caps', 'codex,aider', '--json'],
+        { store, phmVersion: version, providerStates: () => [codexOk], cliBinaryDeps: binaries })).toBe(0);
+      const reply = JSON.parse(lines.at(-1)!);
+      expect(reply.providerSignIn).toBeUndefined();
+      // 'absent' is already named by unverifiedCaps when the binary is missing;
+      // the sign-in verdict stays silent on it either way.
+      lines.length = 0;
+      expect(await cmdNodeFleet('join', ['--node', 'm-absent', '--owner', 'acme', '--caps', 'codex', '--json'],
+        { store, phmVersion: version, providerStates: () => [codexAbsent],
+          cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false } })).toBe(0);
+      const absent = JSON.parse(lines.at(-1)!);
+      expect(absent.providerSignIn).toBeUndefined();
+      expect(absent.unverifiedCaps).toEqual(['codex']);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('reports an unverifiable explicit-join check as unknown, never signed-out', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      expect(await cmdNodeFleet('join', ['--node', 'm-explicit-unknown', '--owner', 'acme', '--caps', 'claude', '--json'],
+        { store, phmVersion: version, providerStates: () => [claudeUnknown], cliBinaryDeps: binaries })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)['providerSignIn']).toEqual({ claude: 'unknown' });
+      lines.length = 0;
+      expect(await cmdNodeFleet('join', ['--node', 'm-explicit-unknown-text', '--owner', 'acme', '--caps', 'claude'],
+        { store, phmVersion: version, providerStates: () => [claudeUnknown], cliBinaryDeps: binaries })).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('claude is advertised but its sign-in check could not complete');
+      expect(text).toContain('`claude auth login`');
     } finally { vi.restoreAllMocks(); }
   });
 });

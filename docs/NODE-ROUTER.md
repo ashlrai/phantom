@@ -106,7 +106,13 @@ provider's CLI — is
 looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never
-refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
+refuses the join. A cap that names `codex`, `claude` or a provider-suffixed
+pack also pays the sign-in verdict a bare join runs — the same
+exit-code-only status check, scoped to just the advertised providers — and
+an installed-but-not-signed-in one is named under `providerSignIn`
+(`signed-out` or `unknown`) with its login command, since jobs requiring
+the lane will route here whether or not the CLI can run; the lane is already
+advertised, so signing in is the whole fix. A job with no live node prints a `phm node join --owner` fix that names the
 caps it needs.
 
 To send real work instead of an empty claim, embed the task text in the job:

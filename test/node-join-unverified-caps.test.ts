@@ -152,7 +152,7 @@ describe('standalone join unverified advertised caps', () => {
       const store = new MemoryStore();
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,codex,aider', '--json'],
-        { store, phmVersion: () => null,
+        { store, phmVersion: () => null, providerStates: () => [],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true } });
       expect(code).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('unverifiedCaps');
