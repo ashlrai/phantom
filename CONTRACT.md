@@ -5747,12 +5747,21 @@ cursor order, each row annotated with the same `held`/`holder`/`job`/
 `readBusEnvelopeById` report, and `rootFound`/`complete`/`sourceFailure`
 keeping a proven miss distinct from an unreadable walk. `filters` is the
 shared bus-read filter set `BusThreadFilters` declares — `to`/`from`/
-`excludeFrom`/`channel`/`topic`/`job`/`priority`/`thread`/`inReplyTo`/
+`excludeFrom`/`with`/`channel`/`topic`/`job`/`priority`/`thread`/`inReplyTo`/
 `bodyKind`/`result`/`since`/`before`/`contains` — applied by `readBusThread` to the
 projected chain members only under the same matcher rules `followBusStream`
 builds, so the walk, `rootFound` and the scan honesty fields still describe
 the whole chain and a root whose every member a filter excludes reports
-`rootFound: true` with an empty `messages`, never a proven miss. `total`
+`rootFound: true` with an empty `messages`, never a proven miss. `with` is
+the pairwise exchange filter the `phm messages --agent --with`, `agents
+conversations --with`, `work mine --with` and v1 claim-scan `--with`
+reads share — one endpoint a label of the `to` identity, the other a
+label of the peer, in either direction, so channel-addressed members
+never match — and it replaces the `to` addressed-to predicate rather
+than narrowing it, the way `--agent`'s membership clause yields to the
+exchange on `phm messages`, so both legs of the dialogue list;
+`validBusThreadFilters` requires `to` beside it: with no addressed agent
+there is no exchange for the peer to pair with. `total`
 reports the unfiltered chain member count — every live receipt the `inReplyTo`
 walk selected — so a filtered read's shown-of-total count
 (`messages.length` of `total`) never reads as a chain that was genuinely

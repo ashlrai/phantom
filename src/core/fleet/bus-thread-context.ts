@@ -90,7 +90,22 @@ export const BUS_THREAD_READ_LIMIT_MAX = 1_000;
  * channel posts the sender identity wrote itself excluded), `from` keeps
  * the sender-inclusion rule and `excludeFrom` the sender-exclusion rule
  * (`agentRefAddressMatcher`); an unreadable registry or unresolvable ref
- * keeps exact-label matching, never widening. `channel` keeps members
+ * keeps exact-label matching, never widening. `with` keeps only the
+ * two-way exchange the `to` ref and one peer name — the same pairwise
+ * rule `phm messages --agent --with`, `agents conversations --with`,
+ * `work mine --with` and the v1 claim scan's `--with` apply, decided on
+ * each member's own `to`/`from` endpoints through
+ * `agentRefAddressMatcher` on both refs: one endpoint a label of the
+ * `to` identity, the other a label of the peer, in either direction, so
+ * a chain member the agent sent to the peer and one the peer sent back
+ * both stay while mail to or from anyone else drops — a `group:` room
+ * address resolves to no identity label on either side, so
+ * channel-addressed members never match. The pairwise replaces the
+ * `to` addressed-to predicate rather than narrowing it, the way
+ * `phm messages --agent --with` swaps the agent-membership clause for
+ * the exchange, so both legs of the dialogue list; `with` requires
+ * `to`: with no addressed agent there is no exchange for the pairwise
+ * rule to bind. `channel` keeps members
  * addressed to `group:<channel>:*`; `topic` keeps members whose `to`
  * parses to that exact topic component of a well-formed
  * `group:<room>:<topic>` address through the shared `groupAddressTopicOf` —
@@ -111,6 +126,11 @@ export interface BusThreadFilters {
   to?: string;
   from?: string;
   excludeFrom?: string;
+  /** Peer routing ref naming the other half of the `to`↔peer exchange —
+   * requires `to`; the pairwise verdict binds identity labels on both
+   * ends, in either direction, replacing the `to` addressed-to predicate
+   * so channel-addressed members never match and both legs list. */
+  with?: string;
   channel?: string;
   /** Keep only members addressed to a well-formed `group:<room>:<topic>`
    * label carrying this exact topic component — decided on the raw `to`
@@ -142,6 +162,12 @@ export function validBusThreadFilters(filters: BusThreadFilters | undefined): bo
   return (filters.to === undefined || label(filters.to)) &&
     (filters.from === undefined || label(filters.from)) &&
     (filters.excludeFrom === undefined || label(filters.excludeFrom)) &&
+    (filters.with === undefined || label(filters.with)) &&
+    // `with` binds the `to` anchor into the pairwise exchange — with no
+    // addressed agent there is no exchange for the peer to pair with, the
+    // same refusal `fleet bus-follow --with` and `phm messages --agent
+    // --with` apply.
+    (filters.with === undefined || filters.to !== undefined) &&
     (filters.channel === undefined || agentChannelNameSchema.safeParse(filters.channel).success) &&
     (filters.topic === undefined || agentChannelNameSchema.safeParse(filters.topic).success) &&
     (filters.job === undefined || label(filters.job)) &&
@@ -246,22 +272,50 @@ function annotateThreadSenders(messages: BusThreadMessage[], options: BusInboxOp
  * work-result, thread-label, receivedAt-window and contains rules every
  * bus read shares, resolved against one registry read so a thread can
  * never disagree with the inbox or follow about what a ref or needle
- * names. Returns undefined when no filter is set.
+ * names. `with` swaps the `to` addressed-to predicate for the pairwise
+ * exchange predicate the claim scan, `work mine --with`,
+ * `phm messages --agent --with` and `agents conversations --with` build:
+ * `agentRefAddressMatcher` on the `to` ref and on the peer, either
+ * endpoint satisfying one side and the other the peer — a `group:` room
+ * address resolves to no identity label on either side, so
+ * channel-addressed members never match, and both legs of the exchange
+ * list. Returns undefined when
+ * no filter is set.
  */
 function busThreadRowFilter(filters: BusThreadFilters, options: BusInboxOptions): ((row: BusInboxReceipt) => boolean) | undefined {
   if (Object.values(filters).every(value => value === undefined)) return undefined;
-  const registryRead = filters.to === undefined && filters.from === undefined && filters.excludeFrom === undefined
+  const registryRead = filters.to === undefined && filters.from === undefined && filters.excludeFrom === undefined &&
+    filters.with === undefined
     ? undefined : readAgentRegistry(options);
   const registry = registryRead?.status === 'ok' ? registryRead.registry : undefined;
-  const addressedTo = filters.to === undefined ? undefined : agentPendingAddressMatcher(filters.to, registry);
   const channelPrefix = filters.channel === undefined ? undefined : `group:${filters.channel}:`;
   const fromMatch = filters.from === undefined ? undefined : agentRefAddressMatcher(filters.from, registry);
   const excludeFromMatch = filters.excludeFrom === undefined ? undefined : agentRefAddressMatcher(filters.excludeFrom, registry);
+  // The caller ran validBusThreadFilters, so `with` always arrives beside
+  // `to`; both refs still resolve through the same one registry read with
+  // exact-label fallback, so an unresolvable ref or unreadable registry
+  // keeps literal-label matching and never widens the exchange.
+  const withExchange = filters.with === undefined || filters.to === undefined ? undefined : (() => {
+    const agentAddress = agentRefAddressMatcher(filters.to!, registry);
+    const peerMatch = agentRefAddressMatcher(filters.with!, registry);
+    return (to: string, from: string) =>
+      (agentAddress(to) && peerMatch(from)) || (peerMatch(to) && agentAddress(from));
+  })();
+  // `with`+`to` is the exchange read, not an addressed-to narrowing: the
+  // pairwise rule `work mine --with`, `phm messages --agent --with` and
+  // `agents conversations --with` share replaces the addressed-to
+  // predicate the way `--agent`'s membership clause does there, so the
+  // chain's both directions of the exchange list — conjoining the
+  // addressed-to rule on top would keep only the peer's inbound leg and
+  // hide the asks the exchange is reconstructed to show.
+  const addressedTo = filters.to === undefined || withExchange !== undefined
+    ? undefined : agentPendingAddressMatcher(filters.to, registry);
   // The caller ran validBusThreadFilters, so the needle is normalized text or absent.
   const containsNeedle = busReadContains(filters.contains) ?? undefined;
   return row => {
     const envelope = row.envelope;
     if (addressedTo !== undefined && !addressedTo(envelope.to, envelope.from)) return false;
+    if (withExchange !== undefined && !withExchange(envelope.to, envelope.from)) return false;
     if (channelPrefix !== undefined && !envelope.to.startsWith(channelPrefix)) return false;
     if (filters.topic !== undefined && groupAddressTopicOf(envelope.to) !== filters.topic) return false;
     if (filters.inReplyTo !== undefined && !busBodyInReplyToMatch(envelope.body, filters.inReplyTo)) return false;

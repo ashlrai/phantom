@@ -7,7 +7,7 @@ import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBusThread } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = `Usage: ashlr fleet bus-thread --id <id> [--json] [--frame <cli>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..${BUS_THREAD_READ_LIMIT_MAX}>]`;
+const usage = `Usage: ashlr fleet bus-thread --id <id> [--json] [--frame <cli>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..${BUS_THREAD_READ_LIMIT_MAX}>]`;
 interface Dependencies {
   list?: typeof listBusInboxAfter;
   output?: (text: string) => void;
@@ -15,10 +15,10 @@ interface Dependencies {
 }
 
 /** The value flags the shared bus-read filter set adds beside --id/--json; each takes exactly one value. */
-const FILTER_VALUE_FLAGS = new Set(['--to', '--from', '--exclude-from', '--channel', '--topic', '--job', '--priority',
+const FILTER_VALUE_FLAGS = new Set(['--to', '--from', '--exclude-from', '--with', '--channel', '--topic', '--job', '--priority',
   '--thread', '--in-reply-to', '--body-kind', '--result', '--since', '--before', '--contains']);
 /** The string-valued filters and the BusThreadFilters field each flag fills. */
-const STRING_FILTERS = { '--to': 'to', '--from': 'from', '--exclude-from': 'excludeFrom', '--channel': 'channel',
+const STRING_FILTERS = { '--to': 'to', '--from': 'from', '--exclude-from': 'excludeFrom', '--with': 'with', '--channel': 'channel',
   '--topic': 'topic', '--job': 'job', '--thread': 'thread', '--in-reply-to': 'inReplyTo', '--body-kind': 'bodyKind',
   '--contains': 'contains' } as const;
 
@@ -27,7 +27,7 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
   const error = deps.error ?? (text => console.error(text));
   const invalid = (): number => { error(`Invalid arguments. ${usage}`); return 2; };
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    output(`${usage}\nReads retained live local context only; --json rows carry the same held/holder/job/fromAgent live evidence the unified bus reads annotate. The filter flags are the shared bus-read set — they narrow the projected chain members, never the inReplyTo walk, so rootFound/total/complete still describe the whole chain — total is the unfiltered member count, printed as "M of N" when filters hid members. --limit <1..${BUS_THREAD_READ_LIMIT_MAX}> keeps the first rows of the filtered cursor order and reports matched (the filtered total before the slice) and omitted (the members beyond the shown page) beside them, the same honest-truncation pair agents bus claim list --limit applies, so a capped read never passes a truncated slice off as the whole chain; without it every member returns and no counts are invented. --frame <cli> prints the same chain — the verdict header and every retained envelope — as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub, flattening and 32 KiB clip bound the unified agents bus thread --frame applies, so a host can hand a whole exchange to a CLI's next turn as data in a single block; --json carries it as framed beside the full projection. Routing labels are not authenticated identities.`);
+    output(`${usage}\nReads retained live local context only; --json rows carry the same held/holder/job/fromAgent live evidence the unified bus reads annotate. The filter flags are the shared bus-read set — they narrow the projected chain members, never the inReplyTo walk, so rootFound/total/complete still describe the whole chain — total is the unfiltered member count, printed as "M of N" when filters hid members. --with keeps only the two-way exchange the --to agent and one peer name — one endpoint an agent-identity label, the other the peer's, in either direction, so a channel-addressed member's group: to is a room, never the peer — the same pairwise rule phm messages --agent --with, agents conversations --with, work mine --with and the v1 claim scan's --with apply; it replaces the --to addressed-to narrowing so both legs of the dialogue list, and it requires --to: with no addressed agent there is no exchange for the peer to pair with. --limit <1..${BUS_THREAD_READ_LIMIT_MAX}> keeps the first rows of the filtered cursor order and reports matched (the filtered total before the slice) and omitted (the members beyond the shown page) beside them, the same honest-truncation pair agents bus claim list --limit applies, so a capped read never passes a truncated slice off as the whole chain; without it every member returns and no counts are invented. --frame <cli> prints the same chain — the verdict header and every retained envelope — as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub, flattening and 32 KiB clip bound the unified agents bus thread --frame applies, so a host can hand a whole exchange to a CLI's next turn as data in a single block; --json carries it as framed beside the full projection. Routing labels are not authenticated identities.`);
     return 0;
   }
   let id: string | undefined, json = false, frame: BusCli | undefined, limit: number | undefined;

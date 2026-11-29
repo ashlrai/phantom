@@ -22,7 +22,14 @@
  * sibling tool already takes — `to`/`from`/`excludeFrom` resolved through
  * the server-side registry with exact-label fallback, `channel`, `topic`,
  * `job`, `priority`, `thread`, `inReplyTo`, `bodyKind`, `result`, the
- * `[since, before)` receivedAt window and `contains` — and they narrow the
+ * `[since, before)` receivedAt window and `contains` — and `with` keeps
+ * only the two-way exchange the `to` agent and one peer name, one endpoint
+ * an agent-identity label and the other the peer's in either direction,
+ * replacing the `to` addressed-to narrowing so both legs of the dialogue
+ * list — the same pairwise rule `phm messages --agent --with`,
+ * `agents conversations --with`, `work mine --with` and the v1 claim
+ * scan's `--with` apply, requiring `to` because with no addressed agent
+ * there is no exchange for the peer to pair with — and they narrow the
  * listed chain members only: the `inReplyTo` walk, `rootFound` and the
  * `scannedThrough`/`complete`/`sourceFailure` honesty fields still
  * describe the whole chain, so a root whose every member a filter
@@ -61,9 +68,9 @@ const BUS_ID = /^[\x21-\x7e]{1,128}$/;
 /** The printable-label rule the shared filter refs take — the same grammar fleet_agent_messages applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const THREAD_KEYS = new Set(['id', 'to', 'from', 'excludeFrom', 'channel', 'topic', 'job', 'priority',
+const THREAD_KEYS = new Set(['id', 'to', 'from', 'excludeFrom', 'with', 'channel', 'topic', 'job', 'priority',
   'thread', 'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains', 'limit']);
-const LABEL_KEYS = ['to', 'from', 'excludeFrom', 'job', 'thread', 'inReplyTo', 'bodyKind'] as const;
+const LABEL_KEYS = ['to', 'from', 'excludeFrom', 'with', 'job', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface FleetBusThreadArgs {
   /** Envelope wire id the reply thread roots at. */
@@ -84,7 +91,9 @@ export interface FleetBusThreadArgs {
  * channel-name schema, `priority`/`result` their enums, `since`/`before` the shared
  * 15m/2h/1d/epoch-ms/ISO grammar resolved through `parseSince` to a safe
  * non-negative epoch-ms integer and `contains` the bounded
- * `busReadContains` needle. Unknown keys, wrong types, caller roots and
+ * `busReadContains` needle; `with` additionally requires `to`, the same
+ * pairing `validBusThreadFilters` enforces on the CLI path. Unknown keys,
+ * wrong types, caller roots and
  * malformed values are all refused before the store is touched.
  */
 export function parseFleetBusThreadArgs(args: Record<string, unknown>): FleetBusThreadArgs | null {
@@ -100,6 +109,10 @@ export function parseFleetBusThreadArgs(args: Record<string, unknown>): FleetBus
     filters[key] = value;
     any = true;
   }
+  // `with` pairs the addressed agent into the exchange — with no `to`
+  // there is no anchor for the peer to pair with, the same refusal
+  // `validBusThreadFilters` applies on the CLI path.
+  if (filters.with !== undefined && filters.to === undefined) return null;
   const channel = args.channel;
   if (channel !== undefined) {
     if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
