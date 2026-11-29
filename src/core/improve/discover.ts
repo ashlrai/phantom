@@ -3005,6 +3005,7 @@ import { generatorYieldBacklogItems } from './generator-yield-backlog.js';
 import { incidentGateBacklogItems } from './incident-gate-backlog.js';
 import { jevBacklogItems } from './jev-backlog.js';
 import { worktreeReapBacklogItems } from './worktree-reap-backlog.js';
+import { worktreeRetireBacklogItems } from './worktree-retire-backlog.js';
 import { reapEventsBacklogItems } from './reap-events-backlog.js';
 import { gapProposalBacklogItems } from './gap-proposal-backlog.js';
 import { recutLoopBacklogItems } from './recut-loop-backlog.js';
@@ -4025,6 +4026,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the items since the journals
   // describe this install's pinned reaper and carry no repo column.
   await feed('reapEventsBacklogItems', () => reapEventsBacklogItems({ repo }));
+
+  // Per-job worktree-retirement events on the runs-ROOT
+  // dispatch-events.log — the same file the ready-lock, flash-refused
+  // and remap feeds tail for their own event families, while the
+  // retirement vocabulary belongs to the pinned ops scripts that
+  // publish, archive and prune finished jobs' worktrees. reap-one.sh's WT_KEPT_*/WT_QUARANTINED/
+  // PUBLISH_*/ARCHIVE_NOT_* rows, archive-reap.sh's ARCHIVE_SCRUB_HIT/
+  // ARCHIVE_SKIP/ARCHIVE_REAP_* rows, wt_closed_prune.py's and
+  // dispatchd.py's REAP_SKIP rows, and the ARCHIVE_IDLE_H_* env
+  // refusals all record adverse retirements — secret-shaped salvage
+  // aborts, git-safety gate refusals, publishes that never reach a PR,
+  // salvage skips and whole-run blindness blocks. Until now no fold
+  // parsed them: the worktree-reap feed owns only the in-repo
+  // self-tick's queue/worktree-reap.jsonl audit and reap-events owns
+  // the reap-merged.sh batch journals, so a retirement pipeline that
+  // kept refusing removals or aborting publishes looked like ordinary
+  // finished jobs between the event rows — never work. Same bounded
+  // tail read; the adverse signatures emit only at the recurring bars
+  // of recorded rows across distinct UTC days inside the 7-day window,
+  // designed keeps (wt_closed_prune's retention whys, the success and
+  // exclusion rows) never count, unrecognized REAP_SKIP whys stay
+  // visible as their own cells, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's pinned pipeline and
+  // carries no repo column.
+  await feed('worktreeRetireBacklogItems', () => worktreeRetireBacklogItems({ repo }));
 
   // Gap-proposal journal: the self-supply proposer's own record of what
   // it queued — gap ids `phm jobs gaps --propose` keeps re-writing to

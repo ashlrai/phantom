@@ -812,6 +812,7 @@
 /test/improve-vision-playbook-backlog.test.ts @masonwyatt23
 /test/improve-worked-ledger-backlog.test.ts @masonwyatt23
 /test/improve-worktree-reap-backlog.test.ts @masonwyatt23
+/test/improve-worktree-retire-backlog.test.ts @masonwyatt23
 /test/ingest-doctor-owner-preservation-769s.test.ts @masonwyatt23
 /test/int4-confine-engines-310b.test.ts @masonwyatt23
 /test/intent-fleet-merge-observe-preservation-231s.test.ts @masonwyatt23
