@@ -286,3 +286,63 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
     } finally { vi.restoreAllMocks(); }
   });
 });
+
+describe('join names the other owner scopes the store knows', () => {
+  // A mistyped --owner is silent at join: the node lands in a scope the store
+  // may not know while populated ones exist, and only a later status/list on
+  // the empty scope names them. The standalone join reply names the scopes it
+  // does not — minus the ones this node joined — in --json and text, the same
+  // correction the scoped verbs print on an empty view.
+  async function joinReply(store: MemoryStore, args: string[]): Promise<{ code: number; json?: Record<string, unknown>; text?: string }> {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const code = await cmdNodeFleet('join', args, { store });
+      const last = lines.at(-1)!;
+      return { code, ...(args.includes('--json') ? { json: JSON.parse(last) as Record<string, unknown> } : { text: last }) };
+    } finally { vi.restoreAllMocks(); }
+  }
+
+  it('names other known scopes in text and --json, never the joined ones', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    const text = await joinReply(store, ['--node', 'laptop', '--owner', 'acme', '--caps', 'build']);
+    expect(text.code).toBe(0);
+    expect(text.text).toContain('This store also knows owner scopes: ops, personal');
+    // acme is the scope this node joined, so it is never named as an "other".
+    expect(text.text).not.toContain('owner scopes: acme');
+    const json = await joinReply(store, ['--node', 'tablet', '--owner', 'globex', '--caps', 'build', '--json']);
+    expect(json.code).toBe(0);
+    expect(json.json).toMatchObject({ command: 'join', owners: ['globex'], knownScopes: ['acme', 'ops', 'personal'] });
+  });
+
+  it('omits the hint when the join covers every scope the store knows', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    // Joining the one populated scope leaves no "other" scope to name.
+    const same = await joinReply(store, ['--node', 'laptop', '--owner', 'ops', '--caps', 'build', '--json']);
+    expect(same.code).toBe(0);
+    expect(same.json).toMatchObject({ command: 'join', owners: ['ops'] });
+    expect(same.json).not.toHaveProperty('knownScopes');
+    // A multi-owner join that already spans every known scope names none either.
+    const store2 = new MemoryStore();
+    const nodes2 = new DriveNodes(store2);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes2);
+    const multi = await joinReply(store2, ['--node', 'laptop', '--owner', 'ops,personal', '--caps', 'build']);
+    expect(multi.code).toBe(0);
+    expect(multi.text).not.toContain('also knows owner scopes');
+  });
+
+  it('a fresh store joins with no knownScopes — there is no other scope to name', async () => {
+    const store = new MemoryStore();
+    const json = await joinReply(store, ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json']);
+    expect(json.code).toBe(0);
+    expect(json.json).toMatchObject({ command: 'join', owners: ['acme'] });
+    expect(json.json).not.toHaveProperty('knownScopes');
+    const text = await joinReply(store, ['--node', 'desktop', '--owner', 'acme', '--caps', 'build']);
+    expect(text.text).not.toContain('also knows owner scopes');
+  });
+});

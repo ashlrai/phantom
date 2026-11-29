@@ -317,6 +317,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (unverified !== undefined && unverified.length > 0) {
       lines.push(`Advertised caps with no agent CLI found on this machine: ${unverified.join(', ')} — jobs that require them will route here and cannot run until the CLI is installed (or rejoin without the cap).`);
     }
+    // The join names the other owner scopes this store already knows, minus
+    // the ones this node joined: a mistyped --owner is otherwise silent until
+    // a later status on the empty scope corrects it, and jobs under the other
+    // scopes will not route here.
+    const known = out['knownScopes'] as string[] | undefined;
+    if (known !== undefined && known.length > 0) {
+      lines.push(`This store also knows owner scopes: ${known.join(', ')} — jobs under them will not route to this node.`);
+    }
     return lines.join('\n');
   }
   if (verb === 'beat') {
@@ -845,6 +853,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
       }
+      // A mistyped --owner lands silently at join: the node joins a scope the
+      // store may not know while populated ones exist, and only a later
+      // status/list on the empty scope names them. The join is the first
+      // command a new node runs, so name the other scopes the store knows —
+      // minus the ones this node just joined — while the correction is still
+      // cheap. The joined node's own owners are already in the store, so they
+      // filter out and only genuinely other scopes remain.
+      const joinedOwners = out['owners'] as string[];
+      const otherScopes = (knownOwnerScopes(drive) ?? []).filter(s => !joinedOwners.includes(s));
+      if (otherScopes.length > 0) out['knownScopes'] = otherScopes;
     }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
     // `phm node plan` routes, so name that assignment — a node id, or the plan's
