@@ -2102,7 +2102,12 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recorded >=3 realized merges at the baseline, kept >=3 dispatches
   coming and recorded zero realized merges at the newest endpoint
   (engine-merge-stall), or whose cost per realized merge rose >=50%
-  with >=3 merges on both endpoints (engine-cost-rise) — each cell
+  with >=3 merges on both endpoints (engine-cost-rise), or whose
+  recorded tokens per realized merge (the cell's tokensIn+tokensOut
+  over its realized merges) rose >=50% from a positive baseline with
+  >=3 merges on both endpoints (engine-token-spend-rise — the
+  per-lane read of the subscription-seat token axis a no-USD lane's
+  flat cost-per-merge cannot show) — each cell
   emitting its own hash-suffixed item naming the engine and model so
   a second regressing lane still becomes work, at most 3 offenders
   per (window, signal); a frozen

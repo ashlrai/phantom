@@ -1412,6 +1412,93 @@ describe('scorecardTrendBacklogItems byEngine cells', () => {
     }
   });
 
+  it('emits a per-engine token-spend-rise item on a ≥50% tokens-per-merge rise — including a zero-costUsd lane engine-cost-rise cannot see', async () => {
+    // A subscription seat records no costUsd (cost-per reads flat at
+    // zero, so engine-cost-rise skips it) but its 'proposed' rows still
+    // carry token usage: 100k → 250k tokens per realized merge.
+    const prior: EngineRow = {
+      engine: 'seat-sub', model: 'model-x', dispatches: 10, realizedMerges: 4,
+      costUsd: 0, tokensIn: 200_000, tokensOut: 200_000,
+    };
+    const newest: EngineRow = {
+      engine: 'seat-sub', model: 'model-x', dispatches: 9, realizedMerges: 4,
+      costUsd: 0, tokensIn: 600_000, tokensOut: 400_000,
+    };
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory([newest], [prior]),
+      now: new Date(NOW),
+    });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^fleet-scorecard-7d-engine-token-spend-rise-[0-9a-f]{16}$/);
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(item.repo).toBe('ashlrai/phantom');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain("'seat-sub:model-x'");
+    expect(item.prompt).toContain('100k → 250k');
+    expect(item.prompt).toContain('400k in+out tokens over 4 realized merges');
+    expect(item.prompt).toContain('1M in+out tokens over 4 realized merges');
+    expect(item.prompt).toContain('attribution join succeeded');
+    expect(item.prompt).toContain('no-change');
+    const again = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory([newest], [prior]),
+      now: new Date(NOW),
+    });
+    expect(again.map((i) => i.id)).toEqual([item.id]);
+  });
+
+  it('stays quiet on sub-threshold token rises, thin merge counts, zero baselines and pre-field snapshots', async () => {
+    const basePrior: EngineRow = {
+      engine: 'seat-sub', model: 'm', dispatches: 10, realizedMerges: 4,
+      costUsd: 0, tokensIn: 200_000, tokensOut: 200_000,
+    };
+    const variants: Array<[EngineRow, EngineRow]> = [
+      // 100k → 140k per merge is a 40% rise, under the ≥50% bar.
+      [{ ...basePrior }, { ...basePrior, dispatches: 9, tokensIn: 280_000, tokensOut: 280_000 }],
+      // Newest merge count under the ≥3 volume bar.
+      [{ ...basePrior }, { ...basePrior, dispatches: 9, realizedMerges: 2, tokensIn: 600_000, tokensOut: 400_000 }],
+      // Prior merge count under the bar.
+      [{ ...basePrior, realizedMerges: 2 }, { ...basePrior, dispatches: 9, tokensIn: 600_000, tokensOut: 400_000 }],
+      // Zero recorded tokens at the prior is not a ratio baseline.
+      [{ ...basePrior, tokensIn: 0, tokensOut: 0 }, { ...basePrior, dispatches: 9, tokensIn: 600_000, tokensOut: 400_000 }],
+      // A flat token total cannot ratio up.
+      [{ ...basePrior }, { ...basePrior, dispatches: 9 }],
+      // Newest realizedMerges 0 → per-merge undefined; a sub-floor
+      // dispatch count keeps merge-stall quiet too so this cell emits nothing.
+      [{ ...basePrior }, { ...basePrior, dispatches: 2, realizedMerges: 0, tokensIn: 600_000, tokensOut: 400_000 }],
+    ];
+    for (const [priorRow, newestRow] of variants) {
+      expect(await scorecardTrendBacklogItems({
+        repo: 'ashlrai/phantom',
+        history: engineHistory([newestRow], [priorRow]),
+        now: new Date(NOW),
+      })).toEqual([]);
+    }
+    // Snapshots predating the token fields keep merge-stall/cost-rise
+    // readable but can never fire the token signal — strip the fields
+    // the way an old partition line would lack them.
+    const priorCard = scorecard({ byEngine: [basePrior] });
+    const newestCard = scorecard({
+      byEngine: [{ ...basePrior, dispatches: 9, tokensIn: 600_000, tokensOut: 400_000 }],
+    });
+    for (const card of [priorCard, newestCard]) {
+      for (const row of card.byEngine as unknown as Record<string, unknown>[]) {
+        delete row['tokensIn'];
+        delete row['tokensOut'];
+      }
+    }
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      records.push(rec(d * DAY, '7d', d === 1 ? newestCard : priorCard));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
   it('keeps scalar signals ahead of engine cells inside the shared limit', async () => {
     // merges-decline fires on the scalar path and one engine stalls; the
     // scalar item leads and the engine cell still fits under the cap.
