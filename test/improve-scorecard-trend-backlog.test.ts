@@ -69,6 +69,20 @@ interface MemoryInit {
   sq?: Sq;
 }
 
+/** One byEngine split row as computeFleetScorecard records it. */
+interface EngineRow {
+  engine: string;
+  model: string;
+  dispatches: number;
+  realizedMerges: number;
+  releasedMerges?: number | null;
+  costUsd: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  /** Derived by the writer; tests may pass it explicitly or let the fixture compute it. */
+  costPerRealizedMergeUsd?: number | null;
+}
+
 /**
  * A minimal FleetScorecard carrying only the sections the fold reads;
  * unspecified sections stay null-valued so they can never fire. Cast
@@ -85,6 +99,8 @@ function scorecard(init: {
   judge?: JudgeInit;
   latency?: LatencyInit;
   memory?: MemoryInit;
+  /** byEngine split rows; undefined leaves the section empty like a failed attribution join. */
+  byEngine?: EngineRow[];
 } = {}): FleetScorecard {
   const sec = (name: string, init_: SectionInit | undefined, fields: Record<string, unknown>) => ({
     sourceQuality: init_?.sq ?? SQ,
@@ -114,7 +130,19 @@ function scorecard(init: {
       dispatchToVerdictMsMean: init.latency?.mean ?? null,
     },
     learning: { ...sec('rejectionLessonsWritten', init.learning, {}), skillCardsWritten: null },
-    byEngine: [],
+    byEngine: (init.byEngine ?? []).map((row) => ({
+      engine: row.engine,
+      model: row.model,
+      dispatches: row.dispatches,
+      realizedMerges: row.realizedMerges,
+      releasedMerges: row.releasedMerges ?? null,
+      costUsd: row.costUsd,
+      tokensIn: row.tokensIn ?? 0,
+      tokensOut: row.tokensOut ?? 0,
+      costPerRealizedMergeUsd: row.costPerRealizedMergeUsd !== undefined
+        ? row.costPerRealizedMergeUsd
+        : row.realizedMerges > 0 ? row.costUsd / row.realizedMerges : null,
+    })),
     capability: { sourceQuality: SQ, state: 'unavailable' },
     memory: {
       sourceQuality: init.memory?.sq ?? SQ,
@@ -724,6 +752,203 @@ describe('scorecardTrendBacklogItems', () => {
       'fleet-scorecard-7d-merges-decline',
       'fleet-scorecard-30d-merges-decline',
     ]);
+  });
+});
+
+describe('scorecardTrendBacklogItems byEngine cells', () => {
+  /** Daily series for the given windows; d=1 is the newest endpoint, d=8 the ≥7d-old baseline. */
+  function engineHistory(
+    newestRows: EngineRow[] | undefined,
+    priorRows: EngineRow[] | undefined,
+    windows: readonly ('7d' | '30d')[] = ['7d'],
+  ): ScorecardHistoryReadResult {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      for (const window of windows) {
+        records.push(rec(d * DAY, window, scorecard({
+          byEngine: d === 1 ? newestRows : priorRows,
+        })));
+      }
+    }
+    return history(records);
+  }
+
+  const STALLED_PRIOR: EngineRow = {
+    engine: 'codex-cli', model: 'gpt-5.1-codex', dispatches: 20, realizedMerges: 4, costUsd: 40,
+  };
+  const STALLED_NEWEST: EngineRow = {
+    engine: 'codex-cli', model: 'gpt-5.1-codex', dispatches: 12, realizedMerges: 0, costUsd: 30,
+  };
+
+  it('emits a per-engine merge-stall item naming the lane that stopped landing', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory([STALLED_NEWEST], [STALLED_PRIOR]),
+      now: new Date(NOW),
+    });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^fleet-scorecard-7d-engine-merge-stall-[0-9a-f]{16}$/);
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(item.repo).toBe('ashlrai/phantom');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain("'codex-cli:gpt-5.1-codex'");
+    expect(item.prompt).toContain('realized merges 4 → 0');
+    expect(item.prompt).toContain('dispatches continued 20 → 12');
+    expect(item.prompt).toContain('attribution join succeeded');
+    expect(item.prompt).toContain('no-change');
+    // Deterministic id: a refresh re-derives the same cell identity.
+    const again = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory([STALLED_NEWEST], [STALLED_PRIOR]),
+      now: new Date(NOW),
+    });
+    expect(again.map((i) => i.id)).toEqual([item.id]);
+  });
+
+  it('emits merge-stall items for both windows and keeps each regressing lane its own item', async () => {
+    const secondPrior: EngineRow = {
+      engine: 'claude-cli', model: 'claude-opus-4.5', dispatches: 15, realizedMerges: 5, costUsd: 60,
+    };
+    const secondNewest: EngineRow = {
+      engine: 'claude-cli', model: 'claude-opus-4.5', dispatches: 9, realizedMerges: 0, costUsd: 45,
+    };
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory(
+        [STALLED_NEWEST, secondNewest],
+        [STALLED_PRIOR, secondPrior],
+        ['7d', '30d'],
+      ),
+      now: new Date(NOW),
+    });
+    expect(items).toHaveLength(4);
+    const ids = items.map((i) => i.id);
+    // Signal-major, window-minor: both 7d cells before the 30d pair, and
+    // the two lanes hash to distinct item ids inside each window.
+    expect(ids[0]).toMatch(/^fleet-scorecard-7d-engine-merge-stall-[0-9a-f]{16}$/);
+    expect(ids[1]).toMatch(/^fleet-scorecard-7d-engine-merge-stall-[0-9a-f]{16}$/);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[2]).toMatch(/^fleet-scorecard-30d-engine-merge-stall-[0-9a-f]{16}$/);
+    expect(ids[3]).toMatch(/^fleet-scorecard-30d-engine-merge-stall-[0-9a-f]{16}$/);
+    const prompts = items.map((i) => i.prompt).join('\n');
+    expect(prompts).toContain("'codex-cli:gpt-5.1-codex'");
+    expect(prompts).toContain("'claude-cli:claude-opus-4.5'");
+  });
+
+  it('caps merge-stall offenders at ENGINE_CELL_MAX ordered by continued dispatches', async () => {
+    const priors: EngineRow[] = [];
+    const newestRows: EngineRow[] = [];
+    // Four stalling lanes; the smallest spender must drop under the cap.
+    for (const [engine, dispatches] of [['lane-a', 20], ['lane-b', 15], ['lane-c', 10], ['lane-d', 5]] as const) {
+      priors.push({ engine, model: 'm1', dispatches: dispatches + 8, realizedMerges: 4, costUsd: 40 });
+      newestRows.push({ engine, model: 'm1', dispatches, realizedMerges: 0, costUsd: 30 });
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory(newestRows, priors),
+      now: new Date(NOW),
+    });
+    expect(items).toHaveLength(3);
+    const order = items.map((i) => /'(lane-[a-d]):/.exec(i.prompt)?.[1]);
+    expect(order).toEqual(['lane-a', 'lane-b', 'lane-c']);
+  });
+
+  it('stays quiet below the merge-stall bars or when the lane recovered', async () => {
+    const variants: Array<[EngineRow[] | undefined, EngineRow[] | undefined]> = [
+      // Prior below the ≥3 realized-merge baseline.
+      [[{ ...STALLED_PRIOR, realizedMerges: 2 }], [STALLED_NEWEST]],
+      // Newest still landing — no stall.
+      [[STALLED_PRIOR], [{ ...STALLED_NEWEST, realizedMerges: 1 }]],
+      // Newest dispatches below the continued-spend floor.
+      [[STALLED_PRIOR], [{ ...STALLED_NEWEST, dispatches: 2 }]],
+      // The lane vanished from the newest split — a dispatch stop is a
+      // different signal's evidence, not a paying-for-nothing stall.
+      [[STALLED_PRIOR], [{ engine: 'other', model: 'm', dispatches: 9, realizedMerges: 2, costUsd: 20 }]],
+      // Empty or absent newest split (failed attribution join) stays quiet.
+      [[STALLED_PRIOR], []],
+      [[STALLED_PRIOR], undefined],
+      // Absent prior split likewise.
+      [undefined, [STALLED_NEWEST]],
+    ];
+    for (const [priorRows, newestRows] of variants) {
+      expect(await scorecardTrendBacklogItems({
+        repo: 'ashlrai/phantom',
+        history: engineHistory(newestRows, priorRows),
+        now: new Date(NOW),
+      })).toEqual([]);
+    }
+  });
+
+  it('emits a per-engine cost-rise item on a ≥50% ratio rise at merge-volume bars', async () => {
+    const prior: EngineRow = {
+      engine: 'claude-cli', model: 'claude-opus-4.5', dispatches: 10, realizedMerges: 4, costUsd: 40,
+    };
+    const newest: EngineRow = {
+      engine: 'claude-cli', model: 'claude-opus-4.5', dispatches: 9, realizedMerges: 4, costUsd: 80,
+    };
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: engineHistory([newest], [prior]),
+      now: new Date(NOW),
+    });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^fleet-scorecard-7d-engine-cost-rise-[0-9a-f]{16}$/);
+    expect(item.prompt).toContain("'claude-cli:claude-opus-4.5'");
+    expect(item.prompt).toContain('cost per realized merge $10 → $20');
+    expect(item.prompt).toContain('attribution join succeeded');
+    expect(validBacklogItem(item)).not.toBeNull();
+  });
+
+  it('stays quiet on sub-threshold cost rises, thin merge counts and missing cost figures', async () => {
+    const basePrior: EngineRow = {
+      engine: 'claude-cli', model: 'm', dispatches: 10, realizedMerges: 4, costUsd: 40,
+    };
+    const variants: Array<[EngineRow, EngineRow]> = [
+      // $10 → $14 is a 40% rise, under the ≥50% bar.
+      [{ ...basePrior }, { ...basePrior, dispatches: 9, costUsd: 56 }],
+      // Newest merge count under the ≥3 volume bar.
+      [{ ...basePrior }, { ...basePrior, dispatches: 9, realizedMerges: 2, costUsd: 80 }],
+      // Prior merge count under the bar.
+      [{ ...basePrior, realizedMerges: 2, costUsd: 20 }, { ...basePrior, dispatches: 9, costUsd: 80 }],
+      // Prior cost-per-merge undefined (zero prior merges) cannot ratio.
+      [{ ...basePrior, realizedMerges: 0, costUsd: 0 }, { ...basePrior, dispatches: 9, costUsd: 80 }],
+      // Newest realizedMerges 0 → cost-per is null; a sub-floor dispatch
+      // count keeps merge-stall quiet too so this cell emits nothing.
+      [{ ...basePrior }, { ...basePrior, dispatches: 2, realizedMerges: 0, costUsd: 80 }],
+    ];
+    for (const [priorRow, newestRow] of variants) {
+      expect(await scorecardTrendBacklogItems({
+        repo: 'ashlrai/phantom',
+        history: engineHistory([newestRow], [priorRow]),
+        now: new Date(NOW),
+      })).toEqual([]);
+    }
+  });
+
+  it('keeps scalar signals ahead of engine cells inside the shared limit', async () => {
+    // merges-decline fires on the scalar path and one engine stalls; the
+    // scalar item leads and the engine cell still fits under the cap.
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      records.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: d === 1 ? 1 : 10 },
+        byEngine: d === 1 ? [STALLED_NEWEST] : [STALLED_PRIOR],
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-merges-decline',
+      expect.stringMatching(/^fleet-scorecard-7d-engine-merge-stall-[0-9a-f]{16}$/),
+    ]);
+    const tight = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW), limit: 1,
+    });
+    expect(tight.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-decline']);
   });
 });
 
