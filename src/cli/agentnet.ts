@@ -1,4 +1,4 @@
-import { readPeerInbox, sendPeerMessage, type PeerBusOptions } from '../core/agentnet/peer-bus.js';
+import { countPeerInboxMatches, readPeerInbox, sendPeerMessage, type PeerBusOptions } from '../core/agentnet/peer-bus.js';
 import { peerInboxMessageMatches, parsePeerInboxFilters, type PeerInboxFilterInput } from '../core/agentnet/peer-inbox.js';
 import { agentnetPaths, listPeers, proposeSlackAction, type PeerSession } from '../core/agentnet/slack-identities.js';
 import { consumePeerWork } from '../core/agentnet/work-dispatch.js';
@@ -12,7 +12,7 @@ import { PROVIDERS, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS } from '../c
 const usage = `phm agentnet peers mesh [--json]
 phm agentnet peers work-feed [--claims] [--open] [--claimable] [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <${PROVIDERS.join('|')}>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>] [--json]
 phm agentnet peers list [--json]
-phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
+phm agentnet peers read [--after <cursor>] [--matched] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
 phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]
 phm agentnet peers post <to> <work-json> [--json]
 phm agentnet peers dispatch [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]
@@ -40,7 +40,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
 }): Promise<number> {
   if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   const positional: string[] = []; let after: number | undefined; let apply = false, replyTo: string | undefined, threadId: string | undefined;
-  let feedClaims = false, feedOpen = false, feedClaimable = false, frame: string | undefined;
+  let feedClaims = false, feedOpen = false, feedClaimable = false, frame: string | undefined, readMatched = false;
   const readFilters: Record<string, string> = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -50,6 +50,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
     if (arg === '--claims' && !feedClaims) { feedClaims = true; continue; }
     if (arg === '--open' && !feedOpen) { feedOpen = true; continue; }
     if (arg === '--claimable' && !feedClaimable) { feedClaimable = true; continue; }
+    if (arg === '--matched' && !readMatched) { readMatched = true; continue; }
     if ((arg === '--reply-to' && replyTo === undefined) || (arg === '--thread' && threadId === undefined)) {
       const value = args[++i];
       if (!value || value.startsWith('-')) return 2;
@@ -102,19 +103,33 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
         ? { ...page, admitted: page.messages.length,
             messages: page.messages.filter(message => peerInboxMessageMatches(message, query.filters)) }
         : page;
+      // --matched reports the session's true filtered total — every live
+      // retained receipt after the page's cursor the admission proofs and
+      // the same query filters keep — the count comms bus read --matched and
+      // agents bus inbox --matched add, scoped to this session's admission.
+      // Like theirs it is a pure addition: null when the count could not be
+      // proven, never an invented 0, and it never alters the page.
+      const counted = readMatched && filtered.status === 'ok'
+        ? { ...filtered, matched: (() => {
+            try {
+              const count = countPeerInboxMatches(session, after ?? 0, query.filters, options);
+              return count.status === 'ok' ? count.matched : null;
+            } catch { return null; }
+          })() }
+        : filtered;
       // Peer mail is remote-authored untrusted data — the admitted page's
       // envelopes carry the same BEGIN/END untrusted block every bus read
       // frames; a non-ok page carries no messages and never invents one.
-      result = cli !== undefined && filtered.status === 'ok'
-        ? { ...filtered, framed: framePeerMail(cli, filtered.messages.map(message => message.envelope)) }
-        : filtered;
+      result = cli !== undefined && counted.status === 'ok'
+        ? { ...counted, framed: framePeerMail(cli, counted.messages.map(message => message.envelope)) }
+        : counted;
     }
     else if (group === 'peers' && verb === 'work-feed') {
       // The same query phm fleet work-feed, phm agents bus work feed, the
       // work-feed HTTP route and fleet_work_feed validate — a peer's
       // filtered feed can never disagree with them about what a value means.
       if (positional.length !== 2 || apply || replyTo !== undefined || threadId !== undefined ||
-          after !== undefined || FEED_READ_ONLY_FLAGS.some(flag => readFilters[flag] !== undefined)) {
+          after !== undefined || readMatched || FEED_READ_ONLY_FLAGS.some(flag => readFilters[flag] !== undefined)) {
         console.error(usage); return 2;
       }
       const cli = frame === undefined ? undefined : frameCli(frame);
@@ -142,7 +157,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       // dispatch accepts only the work.post-matchable read-filter subset; feed flags,
       // --frame, --reply-to/--thread and the kind/peer-kind/result read filters stay refused.
       if (positional.length !== 2 || replyTo !== undefined || threadId !== undefined ||
-          hasFeedFlags || hasFrame || !Object.keys(readFilters).every(flag => DISPATCH_FILTER_FLAGS.has(flag))) {
+          hasFeedFlags || hasFrame || readMatched || !Object.keys(readFilters).every(flag => DISPATCH_FILTER_FLAGS.has(flag))) {
         console.error(usage); return 2;
       }
       const filters: PeerInboxFilterInput = {};
@@ -155,7 +170,7 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
       result = await consumePeerWork(session,
         { apply, after, ...(Object.keys(filters).length ? { filters } : {}) }, options);
     }
-    else if (hasReadFilters || hasFeedFlags || hasFrame) return 2;
+    else if (hasReadFilters || hasFeedFlags || hasFrame || readMatched) return 2;
     else if (after !== undefined) return 2;
     else if (group === 'peers' && verb === 'mesh' && positional.length === 2 && !apply && !replyTo && !threadId) {
       result = readPeerFleet('mesh', session, options);

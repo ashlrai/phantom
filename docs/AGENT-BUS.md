@@ -3432,8 +3432,14 @@ journal refused, and `nextCursor` still advances over every scanned row, so a
 filtered read is a view of the page rather than a subscription. An ok page
 reports `admitted`, the admitted page's own size before the filters narrowed
 `messages`, so a filtered read answers "N admitted, M shown" instead of an
-empty-looking page; the count is page-scoped, never the whole-store total this
-paged read does not scan. Uncertain reservations remain visible
+empty-looking page; the count is page-scoped. `peers read --matched` adds the
+session's true filtered total — `countPeerInboxMatches` walks every live
+retained receipt after the page's cursor under the identical admission proofs
+and query filters, the same count `comms bus read --matched` reports scoped
+to this session's admission — a pure addition that reports `null` when the
+count cannot be proven (an unreadable dispatch journal leaves the work.result
+admission half unprovable) and never an invented 0; every other `agentnet`
+verb refuses the flag. Uncertain reservations remain visible
 and retryable. The unified comms inbox's `peer-dispatch` source lists the same
 journal's receipts whose `sent` trails `outcome` — results a peer still awaits
 that no other surface enumerates (the dispatch feed page reports only the

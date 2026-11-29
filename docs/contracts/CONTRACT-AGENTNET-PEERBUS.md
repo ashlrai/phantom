@@ -3,6 +3,9 @@
 `src/core/agentnet/peer-bus.ts` owns `PeerRequest`, `PeerBusOptions`, `PeerResult`,
 `peerRequestSchema`, `sendPeerMessage(input: unknown, session: PeerSession, options?: PeerBusOptions)`
 and `readPeerInbox(session: PeerSession, after?: number, options?: PeerBusOptions)`.
+`countPeerInboxMatches(session: PeerSession, after: number, filters: PeerInboxFilters, options?: PeerBusOptions)`
+owns the `peers read --matched` total and shares the page read's admission
+loader and per-receipt predicate, so the two can never disagree.
 `slack-identities.ts` owns `PeerBinding`, `PeerSession`, `readPeerBindings`,
 `authenticatePeer`, `listPeers`, and `proposeSlackAction`; `cos/peer-plan.ts` owns
 `cosPeerPlanSchema` and `emitCosPeerPlan`. None grants execution or spending authority.
@@ -63,8 +66,16 @@ row, so a filtered read is a view of the page, not a subscription. An ok page
 also reports `admitted` — the admitted page's own size, the peer-admitted
 messages the bounded scan carried before the filters narrowed `messages` — so
 a filtered read answers how much mail the page held ("N admitted, M shown")
-rather than an empty-looking `messages` alone; the count is page-scoped and
-never the whole-store total this paged read does not scan.
+rather than an empty-looking `messages` alone; the count is page-scoped.
+`peers read --matched` adds a `matched` field to an ok page: the true filtered
+total `countPeerInboxMatches` walks — every live retained receipt after the
+page's cursor the same admission proofs and the same query filters keep, the
+count `comms bus read --matched` and `agents bus inbox --matched` report
+scoped to this session's admission. Like theirs it is a pure addition: it
+never alters the page or `nextCursor`, reports `null` when the count could
+not be proven — an unreadable dispatch journal leaves the work.result
+admission half unprovable — and never an invented 0. Every other `agentnet`
+verb refuses `--matched`.
 `peers read --frame <cli>` adds `framed` to an ok page's JSON — the shared
 bounded untrusted block under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers,
 one `[priority id=… from … to …]` bracket and scrubbed summary per admitted

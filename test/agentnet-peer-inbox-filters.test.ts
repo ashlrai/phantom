@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -140,6 +140,7 @@ describe('phm agentnet peers read filters', () => {
     expect(code).toBe(0);
     return JSON.parse(log.mock.calls.at(-1)![0] as string) as {
       status: string; admitted: number; nextCursor: number; workResults: string; framed?: string;
+      matched?: number | null;
       messages: Array<{ cursor: number; receivedAt: number; envelope: { id: string; from: string; to: string; body: { kind?: string } } }>;
     };
   };
@@ -216,6 +217,25 @@ describe('phm agentnet peers read filters', () => {
     // Filters compose and never widen admission: agent2's DM stays invisible.
     expect((await read(1, ['--peer-kind', 'task', '--from', 'agent2'])).messages).toEqual([]);
     expect((await read(1, ['--after', String(all.nextCursor)]))).toMatchObject({ status: 'ok' });
+    // --matched adds the session's true filtered total across every retained
+    // receipt after the page's cursor — the same admission proofs and query
+    // filters the page applies — a pure addition beside admitted/messages,
+    // never an invented count and never a different paging contract.
+    expect((await read(1)).matched).toBeUndefined();
+    expect((await read(1, ['--matched'])).matched).toBe(4);
+    expect((await read(1, ['--matched', '--peer-kind', 'task'])).matched).toBe(1);
+    expect((await read(1, ['--matched', '--from', 'agent0'])).matched).toBe(3);
+    expect((await read(1, ['--matched', '--to', 'mesh'])).matched).toBe(1);
+    expect((await read(1, ['--matched', '--kind', 'work.post'])).matched).toBe(1);
+    expect((await read(1, ['--matched', '--contains', 'absent'])).matched).toBe(0);
+    // The count resumes at the page's cursor like every bus read --matched.
+    expect((await read(1, ['--matched', '--after', String(all.nextCursor)])).matched).toBe(0);
+    // agent0's session admits only the review reply — the channel broadcast
+    // wrote no row for its own sender — while agent2 admits its DM plus the
+    // channel post every eligible peer receives.
+    expect((await read(0, ['--matched'])).matched).toBe(1);
+    expect((await read(0, ['--matched', '--thread', 'sprint-7'])).matched).toBe(1);
+    expect((await read(2, ['--matched'])).matched).toBe(2);
   }, 120_000);
 
   it('frames the admitted page as untrusted peer mail for --frame reads', async () => {
@@ -239,6 +259,23 @@ describe('phm agentnet peers read filters', () => {
     expect(empty.messages).toEqual([]);
     expect(empty.framed).toContain('BEGIN UNTRUSTED AGENTNET PEER MAIL');
     expect(empty.framed).not.toContain(task.id);
+  }, 120_000);
+
+  it('reports matched:null when the work-result admission half cannot be proven', async () => {
+    const task = await sendPeerMessage({ toAgent: 'agent1', kind: 'task', text: 'Still admitted' }, session(0), options(0));
+    expect(task).toMatchObject({ status: 'posted' });
+    // An unreadable dispatch journal leaves the work.result admission proofs
+    // unprovable — the page reports that state honestly and --matched answers
+    // unknown rather than a count that silently dropped half the admissions.
+    mkdirSync(join(root, 'agentnet'), { recursive: true });
+    writeFileSync(join(root, 'agentnet', 'work-dispatch.json'), '{corrupt', { mode: 0o600 });
+    const page = await read(1, ['--matched']);
+    expect(page.status).toBe('ok');
+    expect(page.workResults).toBe('unavailable');
+    expect(page.messages.map(m => m.envelope.id)).toEqual([task.id]);
+    expect(page.matched).toBeNull();
+    // Without --matched the same page shape is untouched — matched is a pure addition.
+    expect((await read(1)).matched).toBeUndefined();
   }, 120_000);
 
   it('refuses read filters on every other verb and malformed filter values', async () => {
@@ -265,6 +302,14 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'work-feed', '--frame', 'bogus'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--frame', 'claude'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'list', '--frame', 'claude'], options(0), session(0))).toBe(2);
+    // --matched is a peers read flag: it refuses on every other verb and a
+    // repeated flag is a usage error like every other bare read option.
+    expect(await cmdAgentnet(['peers', 'read', '--matched', '--matched'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--matched'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'dispatch', '--matched'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--matched'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'list', '--matched'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--matched'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'dispatch', '--frame', 'claude'], options(0), session(0))).toBe(2);
     expect(log).not.toHaveBeenCalled();

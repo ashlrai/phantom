@@ -11,12 +11,13 @@ import { configuredSlackCall, readSlackDeliveryPolicy } from '../agents/slack-le
 import { evaluateSlackAudience } from '../agents/slack-audience.js';
 import { deliverSlackEnvelope, observeSlackAudience, type SlackCall } from '../agents/slack-transport.js';
 import { parseSlackThreadRef } from '../agents/slack-network.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { appendNeedsMasonLine } from '../fleet/needs-mason-append.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentnetPaths, authenticatePeer, callsignSchema, readPeerBindings, readPeerJson, type PeerSession } from './slack-identities.js';
+import { peerInboxMessageMatches, type PeerInboxFilters } from './peer-inbox.js';
 import { readWorkDispatchJournal, workDispatchResultBody, type WorkDispatchReceipt } from './work-dispatch-journal.js';
 
 export const PEER_MAX_HOPS = 8, PEER_PAIR_LIMIT = 6, PEER_WINDOW_MS = 60_000;
@@ -194,23 +195,82 @@ function admittedWorkResult(original: NonNullable<BusInboxReceipt['originalEnvel
   return JSON.stringify(original.body) === JSON.stringify(workDispatchResultBody(receipt));
 }
 
-/** Raw bus labels are never identities. Only matching private admission receipts are peers. */
-export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
+/**
+ * The admission inputs one peer-inbox read resolves once: the authenticated
+ * callsign, the coordination ledger's admission rows, the dispatch journal's
+ * published work.result receipts and the read's own clock. The page read and
+ * the matched count share this loader and the per-receipt predicate below,
+ * so a `--matched` total can never disagree with the page it summarizes.
+ */
+function peerInboxAdmission(session: PeerSession, options: PeerBusOptions) {
   const paths = { ...agentnetPaths(), ...options }, now = (options.now ?? Date.now)();
   const peer = authenticatePeer(readPeerBindings(paths.bindings), session, now);
   const file = join(paths.busRoot, 'agentnet', 'coordination.json');
   const rows = existsSync(file) ? z.array(rowSchema).max(1024).parse(readPeerJson(file, paths.busRoot)) : [];
   const journal = readWorkDispatchJournal(paths.busRoot);
   const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
+  return { paths, now, peer, rows, journal, dispatched };
+}
+
+/** One scanned receipt against the admission proofs — the single row rule the page read and the matched count share. */
+function peerInboxReceiptAdmitted(receipt: BusInboxReceipt, callsign: string, rows: Row[],
+  dispatched: ReadonlyMap<string, WorkDispatchReceipt>, now: number): boolean {
+  const original = receipt.originalEnvelope;
+  return original !== undefined && (rows.some(row => row.id === original.id &&
+    row.target === callsign && row.at <= now && now - row.at < 86_400_000 &&
+    receipt.receivedAt === row.at &&
+    row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
+    admittedWorkResult(original, callsign, dispatched));
+}
+
+/** Raw bus labels are never identities. Only matching private admission receipts are peers. */
+export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
+  const { paths, now, peer, rows, journal, dispatched } = peerInboxAdmission(session, options);
   const page = listBusInboxAfter(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
   if (page.status !== 'ok') return { ...page, workResults: journal.status };
-  const messages = page.messages.filter(receipt => {
-    const original = receipt.originalEnvelope;
-    return original !== undefined && (rows.some(row => row.id === original.id &&
-      row.target === peer.callsign && row.at <= now && now - row.at < 86_400_000 &&
-      receipt.receivedAt === row.at &&
-      row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
-      admittedWorkResult(original, peer.callsign, dispatched));
-  }).map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
+  const messages = page.messages.filter(receipt =>
+    peerInboxReceiptAdmitted(receipt, peer.callsign, rows, dispatched, now))
+    .map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
   return { ...page, messages, workResults: journal.status };
+}
+
+export type PeerInboxMatchCount =
+  | { status: 'ok'; matched: number }
+  | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
+
+/**
+ * The true filtered total `peers read --matched` reports: every live retained
+ * receipt after `after` the session's admission proofs AND the shared
+ * post-admission filters keep — the same bounded page walk
+ * `countBusPageMatches` runs for the local bus reads, under the identical
+ * admission predicate the page read applies, so the count can never disagree
+ * with the page it summarizes. A page that fails mid-scan answers its own
+ * status and the caller reports `matched` unknown, never an invented count.
+ * An unreadable dispatch journal leaves the work.result admission half
+ * unprovable — `readPeerInbox` reports that state on the page — so the count
+ * answers 'unavailable' rather than silently undercounting; a verified-missing
+ * journal proves no published result exists and counts exactly.
+ */
+export function countPeerInboxMatches(session: PeerSession, after: number,
+  filters: PeerInboxFilters, options: PeerBusOptions = {}): PeerInboxMatchCount {
+  if (!Number.isSafeInteger(after) || after < 0) return { status: 'invalid' };
+  const { paths, now, peer, rows, journal, dispatched } = peerInboxAdmission(session, options);
+  if (journal.status === 'unavailable') return { status: 'unavailable' };
+  let cursor = after, matched = 0;
+  // The same page-walk bound countBusPageMatches and the unified inbox's
+  // fleet-wide peer read apply: the store's own ceiling plus the extra page a
+  // full final page needs.
+  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page += 1) {
+    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ,
+      { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
+    if (result.status !== 'ok') return { status: result.status };
+    for (const receipt of result.messages) {
+      if (!peerInboxReceiptAdmitted(receipt, peer.callsign, rows, dispatched, now)) continue;
+      const { cursor: rowCursor, receivedAt, envelope } = receipt;
+      if (peerInboxMessageMatches({ cursor: rowCursor, receivedAt, envelope }, filters)) matched += 1;
+    }
+    if (result.messages.length < BUS_INBOX_MAX_READ || result.nextCursor <= cursor) break;
+    cursor = result.nextCursor;
+  }
+  return { status: 'ok', matched };
 }

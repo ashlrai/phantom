@@ -533,7 +533,9 @@ phm agentnet identity register reviewer --json
 `--to`, `--since`, `--before`, `--contains`, `--id`, `--kind`, `--body-kind`,
 `--priority`, `--peer-kind`, `--thread`, `--job`, `--result`) applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
-still advances over every scanned row. `--body-kind` is the shared bus reads'
+still advances over every scanned row — plus `--matched`, which adds the
+session's true filtered total across every retained receipt after the page's
+cursor (`null` when the count cannot be proven, never an invented 0). `--body-kind` is the shared bus reads'
 spelling of the body-kind discriminator `--kind` also selects; both may appear
 but must agree. `--priority` keeps one exact P0..P3 envelope band — the same
 match every other bus read's `--priority` applies. `peers work-feed` accepts
