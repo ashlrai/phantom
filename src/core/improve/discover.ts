@@ -2759,6 +2759,7 @@ import { unfedBacklogItems } from './unfed-backlog.js';
 import { laneIdleBacklogItems } from './lane-idle-backlog.js';
 import { remapBacklogItems } from './remap-backlog.js';
 import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
+import { readyLockBacklogItems } from './ready-lock-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -3502,6 +3503,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository inherits the items since the journal describes this
   // install's dispatcher and lanes.
   await feed('flashRefusedBacklogItems', () => flashRefusedBacklogItems({ repo }));
+
+  // Dispatch ready.lock contention: the same journal's READY_LOCK_TIMEOUT
+  // and READY_LOCK_WAIT lines — one per acquisition that exhausted or
+  // exceeded the one-second wait on queue/ready.lock, named by the waiter
+  // (dispatchd-read, market-claim, dispatchd-write, dispatchd-requeue,
+  // restock). Until now the stream had no reader at all, so a lock that
+  // kept skipping ticks, rewrites or restocks looked like ordinary quiet
+  // ticks. Same bounded tail read; a waiter emits only at the recurring
+  // bars of timeouts or long waits across distinct UTC days inside the
+  // window, truncated tails are stated as lower bounds, and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's dispatcher and queue.
+  await feed('readyLockBacklogItems', () => readyLockBacklogItems({ repo }));
 
   // Work-market posture journal: the same journal's per-tick `posture`
   // events — each lane's posture_reason/cost_class_reason verdicts —

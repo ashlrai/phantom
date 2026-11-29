@@ -29,6 +29,11 @@ export interface LeaderRepliesV1 {
   version: 1;
   /** The plan log: read, absent, or unreadable. */
   sourceState: 'healthy' | 'missing' | 'unknown';
+  /** Outcomes of the journal reads used to produce this report. */
+  sourceHealth: {
+    planLog: 'healthy' | 'missing' | 'unknown';
+    outbox: 'healthy' | 'missing' | 'unknown' | 'not-requested';
+  };
   reason?: string;
   /** Newest first, identical text once, each at most LEADER_REPLY_MAX_CHARS. */
   replies: LeaderReply[];
@@ -318,9 +323,15 @@ export async function readLeaderReplies(opts: { limit?: number; file?: string; p
   const path = planLogPath(opts.file, opts.planLog);
   const limit = opts.limit ?? 10;
   const ranked: RankedReply[] = [];
+  let outboxHealth: LeaderRepliesV1['sourceHealth']['outbox'] = 'not-requested';
   if (!opts.file) {
-    // The outbox is optional: when it is absent or unreadable the plan log still answers.
-    try { ranked.push(...rankReplies(parseOutbox(await readTail(join(dirname(path), 'MASON-OUTBOX.md'), LEADER_REPLIES_TAIL_BYTES), Number.MAX_SAFE_INTEGER), 'outbox')); } catch { /* optional */ }
+    try {
+      const markdown = await readTail(join(dirname(path), 'MASON-OUTBOX.md'), LEADER_REPLIES_TAIL_BYTES);
+      outboxHealth = 'healthy';
+      ranked.push(...rankReplies(parseOutbox(markdown, Number.MAX_SAFE_INTEGER), 'outbox'));
+    } catch (error) {
+      outboxHealth = (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'unknown';
+    }
   }
   let state: Pick<LeaderRepliesV1, 'sourceState' | 'reason'> = { sourceState: 'healthy' };
   let entries: OutboxEntry[] = [];
@@ -332,5 +343,5 @@ export async function readLeaderReplies(opts: { limit?: number; file?: string; p
   } catch (error) {
     state = planLogFailure(error, path);
   }
-  return { schema: 'leader.replies.v1', version: 1, ...state, replies: newestReplies(ranked, limit), entries };
+  return { schema: 'leader.replies.v1', version: 1, ...state, sourceHealth: { planLog: state.sourceState, outbox: outboxHealth }, replies: newestReplies(ranked, limit), entries };
 }
