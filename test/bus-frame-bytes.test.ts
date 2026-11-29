@@ -12,6 +12,7 @@ import {
   NEEDS_ANSWER_FRAME_BEGIN, NEEDS_ANSWER_FRAME_END, NEEDS_TRIAGE_FRAME_BEGIN, NEEDS_TRIAGE_FRAME_END,
   NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
+  SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
@@ -19,7 +20,7 @@ import {
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
-  frameTeammateTexts, frameWorklog,
+  frameSessionHandoff, frameTeammateTexts, frameWorklog,
 } from '../src/core/agents/bus-cli-adapters.js';
 import type { AgentWakeRow, ChannelReadMessage, InboxMessage } from '../src/core/agents/bus-unified.js';
 import type { BotSeatsRoster, SeatHandoff, SeatHandoffPlanEntry, SeatHandoffsApplySeat } from '../src/core/bots/seats.js';
@@ -148,6 +149,8 @@ describe('bus frame UTF-8 byte budget', () => {
       (text: string) => frameNeedsYouList('codex',
         [`needs-you ledger=available hardLimit=199 auto=0 probe=${text}`,
           ...Array.from({ length: 199 }, (_, i) => `  ${i + 1}. ${text} (reason) — yes / no: ${text}`)])],
+    ['session-handoff', SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
+      (text: string) => frameSessionHandoff('codex', Array(200).fill(`  "goal": "${text}"`))],
   ] as const;
 
   function envelope(text: string): BusEnvelope {

@@ -5438,6 +5438,16 @@ missing ledger's state inside the block rather than inventing counts, the
 scrubbed, flattened and clipped at the shared per-field bound, and the
 `ok/duplicate/failed` counts tail an apply adds; `--json` carries the
 block as `framed` beside the full report the same way.
+`frameSessionHandoff(cli, lines)` renders the session-handoff record reads
+(`phm checkpoint handoff show|plan|failover --frame <cli>`) — the
+already-serialized JSON lines of the verb's result, where every field of a
+`session-handoff.v1` record is agent-authored checkpoint text — through the
+same shared line renderer under BEGIN/END UNTRUSTED SESSION HANDOFF
+markers, so the goal, plan, decisions, evidence, next action and context
+digest a resuming agent inherits reach a CLI's next turn as
+marked-untrusted data in a single block; `--json` carries it as `framed`
+beside the full result the same way. `save` is a write and `list`
+projects no authored text, so neither takes a frame.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
