@@ -605,6 +605,31 @@ describe('live-session recovery hints', () => {
     const f = fixture();
     expect(executeNodeFleet('leave', args('ghost', 1), f.a)).toEqual({ nodeId: 'ghost', left: false });
   });
+  it('leave names the running claims it fences, and only the still-leased ones', () => {
+    const f = fixture();
+    const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    const session = sessionOf(worker);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], f.a);
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], f.a);
+    // The unbounded session pulls both jobs; each claim carries its own lease.
+    expect(executeNodeFleet('pull', args('laptop', session), f.a)['pulled']).toBe(true);
+    expect(executeNodeFleet('pull', args('laptop', session), f.a)['pulled']).toBe(true);
+    const out = executeNodeFleet('leave', args('laptop', session), f.a);
+    expect(out).toMatchObject({ nodeId: 'laptop', left: true });
+    const fenced = out['fenced'] as { jobId: string; expiresAt: number }[];
+    expect(fenced.map(c => c.jobId)).toEqual(['j1', 'j2']);
+    // The named expiry is each claim's own lease deadline.
+    const expiries = f.store.state.jobs.map(j => j.claim!.expiresAt).sort((a, b) => a - b);
+    expect(fenced.map(c => c.expiresAt)).toEqual(expiries);
+    // A claim already past its lease was re-routable before the leave, so a
+    // later departure names nothing — the node record is gone by then, so
+    // rejoin first and leave the fresh session instead.
+    const again = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    f.advance(50); // past the 40 ms claim TTL; the node session (100 ms) still lives
+    const bare = executeNodeFleet('leave', args('laptop', sessionOf(again)), f.a);
+    expect(bare).toMatchObject({ nodeId: 'laptop', left: true });
+    expect(bare['fenced']).toBeUndefined();
+  });
 });
 
 describe('claim verbs on a lapsed session', () => {
@@ -1485,6 +1510,23 @@ describe('text output names outcomes in plain words', () => {
       const beat = nodes().heartbeat(nodeSession)!;
       expect(beat.expiresAt).toBe(1_005_000 + 30_000);
       expect(nodes().snapshot().nodes.find(n => n.nodeId === 'other')!.expiresAt).toBe(beat.expiresAt);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('leave names the running jobs it fences in plain words', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
+      // The claim's lease is still live, so the departure strands j1 until it
+      // expires — the line names the job and when it routes again.
+      expect(last(lines)).toMatch(/^Node box left the registry\. 1 running job\(s\) it held \(j1\) stay fenced until their leases expire \(\d{4}-\d{2}-\d{2}T/);
+      expect(last(lines)).toContain('they route again after.');
+      // A leave holding no claims keeps the bare sentence.
+      const again = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', again], deps)).toBe(0);
+      expect(last(lines)).toBe('Node box left the registry.');
     } finally { vi.restoreAllMocks(); }
   });
   it('status names why a waiting job has no taker', async () => {

@@ -625,7 +625,28 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     default: {
       const s = session();
       const left = nodes.leave(s);
-      if (left) return { nodeId: s.nodeId, left };
+      if (left) {
+        // The departure fences every claim this session still holds: those
+        // jobs stay 'running' until each lease expires but no node can act on
+        // them, so the reply names them rather than silently stranding work —
+        // the same fencing a rejoin applies, reported instead of implied.
+        // Advisory like liveSession's read: a failed snapshot keeps the bare
+        // left:true answer. Claims already past expiry were re-routable before
+        // the leave and stay out of the list.
+        let fenced: { jobId: string; expiresAt: number }[] | undefined;
+        try {
+          const state = nodes.snapshot();
+          const held = state.jobs.flatMap(j => {
+            const claim = j.claim;
+            return j.state === 'running' && claim !== undefined &&
+              claim.nodeId === s.nodeId && claim.session === s.session &&
+              claim.expiresAt > state.observedAt
+              ? [{ jobId: j.id, expiresAt: claim.expiresAt }] : [];
+          }).sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
+          if (held.length > 0) fenced = held;
+        } catch { /* the leave already happened; the annotation is best-effort */ }
+        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }) };
+      }
       // A refused leave is silent today: name the live session so the operator
       // can retry with it or replace the node, instead of a bare `left:false`.
       const live = liveSession(nodes, s.nodeId);
