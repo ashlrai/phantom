@@ -131,7 +131,9 @@ a fix line. The doctor judges each computer against the lanes it advertised:
 a community node is not told to install lanes it never claimed, an installed
 CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
 reads ready on its advertised cap with the unverified sign-in kept as a
-caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised. A join does not start a worker or recurring heartbeat,
+caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
+A computer that never joined the pool gets the enrollment command as its one
+fix line instead of per-check unknowns. A join does not start a worker or recurring heartbeat,
 so keep one running in the foreground:
 
 ```sh

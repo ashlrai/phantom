@@ -32,7 +32,20 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('readNodesDoctor', () => {
   it('healthy node: every lane ok, repos and disk known, no gaps', async () => {
-    const report = await readNodesDoctor({ view: deps([['studio-mac', true]]), probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    // studio-mac holds a live pool record, so it is a member: the probe's
+    // healthy reply makes it ready. A peer with no records would instead get
+    // the not-joined line — membership, not lane health, is the verdict.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 },
+          { nodeId: 'studio-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000,
+            caps: ['claude', 'codex', 'devin', 'gemini', 'omlx'], slots: 2 },
+        ],
+        leader: null, jobs: [] } };
+    const report = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
     expect(report.schema).toBe(NODES_DOCTOR_SCHEMA);
     const studio = report.nodes.find(n => n.name === 'studio-mac')!;
     expect(studio).toMatchObject({ reachable: true, diskFreeGb: 120, repos: ['phantom', 'ashlr-md'], missingRepos: [], gaps: [], unknowns: [], ready: true });
@@ -91,12 +104,16 @@ describe('readNodesDoctor', () => {
   });
 
   it('a computer that cannot be probed stays unknown, never guessed', async () => {
+    // studio-mac has no node records and this computer has no pool to enroll
+    // it into: membership is the one reported fact — a single unknown line —
+    // while every probe fact stays unknown in the fields, never guessed.
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]), probe: fake({ 'home-mac': healthy() }) });
     const studio = report.nodes.find(n => n.name === 'studio-mac')!;
     expect(studio.gaps).toEqual([]);
     expect(studio.lanes.every(l => l.status === 'unknown')).toBe(true);
     expect(studio.diskFreeGb).toBe('unknown');
-    expect(studio.unknowns.some(u => u.includes('repo clones unknown'))).toBe(true);
+    expect(studio.repos).toBe('unknown');
+    expect(studio.unknowns).toEqual(['studio-mac: not joined; this computer has no node pool to join it']);
     expect(studio.ready).toBe(false);
   });
 
@@ -114,7 +131,7 @@ describe('readNodesDoctor', () => {
     const peer = report.nodes.find(n => n.name === 'laptop')!;
     expect(peer.diskFreeGb).toBe('unknown');
     expect(peer.gaps.some(g => g.includes('GB free'))).toBe(false);
-    expect(peer.unknowns.some(u => u.includes('free disk unknown'))).toBe(true);
+    expect(peer.unknowns).toEqual(['laptop: not joined; this computer has no node pool to join it']);
   });
 
   it('a remote node advertising omlx caps is local-model ready; a pack cap is not', async () => {
@@ -239,6 +256,51 @@ describe('readNodesDoctor', () => {
     expect(b.lanes.find(l => l.lane === 'claude')!.reason).toContain('is not advertised');
     expect(c.lanes.every(l => l.status === 'unknown' && l.reason?.includes('no node records in this registry'))).toBe(true);
     expect(c.lanes.every(l => !l.reason?.includes('is not advertised'))).toBe(true);
+  });
+
+  it('a computer that never joined gets the enrollment command as its one fix line', async () => {
+    // node-c is reachable on the tailnet with no node records: every probe
+    // fact is unknown because it is not a member, so the doctor names the
+    // join command the view computed instead of a per-lane battery — and the
+    // "Phantom not running" state line does not repeat the same command.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-c', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const c = report.nodes.find(n => n.name === 'node-c')!;
+    expect(c.gaps).toEqual(['node-c: not joined to this pool. On that computer run `phm node join --owner acme --primary primary-mac --backup backup-mac`.']);
+    expect(c.unknowns).toEqual([]);
+    expect(c.lanes.every(l => l.status === 'unknown' && l.reason?.includes('no node records in this registry'))).toBe(true);
+    expect(c.diskFreeGb).toBe('unknown');
+    expect(c.repos).toBe('unknown');
+    expect(c.ready).toBe(false);
+  });
+
+  it('an offline computer that never joined keeps its offline unknowns and still names the join', async () => {
+    // Offline, not membership, explains every probe unknown — they keep the
+    // shared 'computer is offline' wording — but enrollment is still the step
+    // that matters once it wakes, so the fix line prints too.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-c', false]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const c = report.nodes.find(n => n.name === 'node-c')!;
+    expect(c.gaps).toEqual([
+      'node-c: not reachable. Wake it and check it is on Tailscale.',
+      'node-c: not joined to this pool. On that computer run `phm node join --owner acme --primary primary-mac --backup backup-mac`.',
+    ]);
+    expect(c.unknowns).toEqual([
+      'node-c: computer is offline',
+      'node-c: free disk unknown (no measurement from that computer)',
+      'node-c: repo clones unknown (computer is offline)',
+    ]);
+    expect(c.ready).toBe(false);
   });
 
   it('an expired record never vouches for disk; only a live session does', async () => {
