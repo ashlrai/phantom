@@ -635,6 +635,51 @@ always master-observed shared-baseline evidence that queues a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+ci.yml's own native broker gate gets per-step-kind attribution. The
+`native-macos-broker-foundation` job runs the desktop broker's Rust
+checks on macos-latest only off `pull_request`, `push` and
+`merge_group` heads -- the six-hourly master cron, non-release-gate
+dispatch and the release verify's `workflow_call` -- with checkout
+pinned to `ref: ${{ github.sha }}` plus the ci-source-binding receipt,
+so its logs are verifiable master evidence. Its script steps print
+only their own tool's diagnostics -- rustc `error[EXXXX]:` blocks with
+`--> file:line:col` spans, clippy's `-D warnings` promotions,
+rustfmt's `Diff in <file>:<line>:` hunks, cargo test's
+`test result: FAILED` tallies, the fingerprint and cache-identity
+heredocs' thrown
+`Error:` lines, the fixture's `refusing unexpected` guards and the
+cleanup's `test ! -e` probes -- plus the runner's step-failure marker:
+no vitest FAIL, TAP `not ok`, typecheck or report shape names them, so
+a broken broker crate or a drifted rustfmt file on master used to mark
+`masterKnown` false and leave every open PR freshness-unknown. These
+steps are multi-line bash and node-heredoc scripts, so a
+`##[group]Run` block qualifies when its collected script lines hit
+exactly one step signature -- the `cargo test|clippy|check
+--manifest-path desktop/src-tauri/Cargo.toml` invocations, the rustfmt
+file list, the fingerprint's `nativeInput` predicate, the cache
+check's `EXPECTED_CARGO_CACHE_KEY` destructure, the fixture's
+resources `mkdir -p` and the cleanup's `rmdir`; mixed or unrecognized
+scripts, `uses:` actions (checkout, rust-toolchain, cache
+restore/save), other cargo invocations, cancelled and passing steps
+stay unattributed. Failures group per step kind under
+`desktop/src-tauri/Cargo.toml > (native-test)`, `> (native-clippy)`
+and `> (native-check)`, `desktop/src-tauri/src/lib.rs > (native-fmt)`,
+`desktop/src-tauri/Cargo.toml > (native-fingerprint)`,
+`.github/workflows/ci.yml > (native-cache-identity)`,
+`desktop/src-tauri/tauri.conf.json > (native-sidecar-fixture)` and
+`.github/workflows/ci.yml > (native-cleanup)`. Rust has no import
+closure the analyzer can walk, so the cargo and fingerprint
+identities share one closed input list -- the fingerprint step's own
+`nativeInput` predicate: its explicit manifest/toolchain candidates
+plus every tracked file under `src/`, `capabilities/` and `icons/` --
+while the rustfmt gate lists its four named files and the env-only
+cache check, fixture guard and cleanup list just the workflow step
+definition (the fixture also reads `tauri.conf.json`'s resources
+config). Because the job never runs on `pull_request` heads these are
+always master-observed shared-baseline groups that queue a master
+fix, and like the other non-test identities they can never resolve
+through a vitest pass line.
+
 The weekly release-flow-metrics workflow joins the ci.yml helper gates
 through the same `##[group]Run` step tracking.
 `.github/workflows/release-flow-metrics.yml` runs on the Monday cron
@@ -700,7 +745,8 @@ Groups also come from master evidence alone. The observation groups
 above require an open PR to reproduce a failure, but master runs at
 the tip also carry scheduled and master-push workflows that never run
 on PR heads -- the companion smoke, custody, the daily perf-budget
-drift run, the weekly release-flow-metrics record -- plus suite breaks
+drift run, the six-hourly native broker gate, the weekly
+release-flow-metrics record -- plus suite breaks
 no open PR happens to hit. Each parsed master failure no open PR
 reproduced still emits a group: empty
 `prs`/`runs`/`unaffectedPrs`, `shared-baseline`, `queue-master-fix`,
