@@ -2929,6 +2929,14 @@ result` serves: a `JobOutcome` (`pending | running | completed | absent`) with
 `claimedBy` for a live running claim and `producerWithdrawn` for a producer
 fence. The owner match is `withdraw`'s, so another scope's job answers
 `absent`; the read never mutates state or exposes fencing tokens.
+`QueueJobV1.enqueuedAt` stamps each job's enqueue time in witness-clock
+milliseconds at `enqueue`; jobs written before the field existed simply lack
+it. `DriveNodes.view(owners)` and `jobOutcome` both return `asOf`, the
+read's own clock in the same units, and the status `JobView` plus
+`JobOutcome` carry `enqueuedAt` when the job has one — pull's job payload
+deliberately omits it, since that feeds the runner's closed request
+protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
+`Date.now` against stored state.
 `src/core/drive/nodes/runner-packs.ts` exports
 `probeRunnerPacks(runner, run?)`, which returns `pack:<name>` caps from
 `<runner> packs`. `runner.ts` exports `NODE_RUNNER_PACKS` and

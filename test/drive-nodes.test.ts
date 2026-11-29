@@ -1193,25 +1193,26 @@ describe('result: read-only owner-scoped outcome', () => {
     f.a.heartbeat(worker);
     f.a.enqueue('waiting', { owner: 'o' });
     f.a.enqueue('foreign', { owner: 'other' });
-    expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a)).toEqual({ jobId: 'waiting', state: 'pending' });
-    expect(executeNodeFleet('result', resultArgs('ghost', 'o'), f.a)).toEqual({ jobId: 'ghost', state: 'absent' });
+    expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
+      .toEqual({ jobId: 'waiting', state: 'pending', asOf: 1000, enqueuedAt: 1000 });
+    expect(executeNodeFleet('result', resultArgs('ghost', 'o'), f.a)).toEqual({ jobId: 'ghost', state: 'absent', asOf: 1000 });
     // Another owner's job is absent inside this scope and pending inside its
     // own — where no live node serves 'other', the pending read names the fix.
-    expect(executeNodeFleet('result', resultArgs('foreign', 'o'), f.a)).toEqual({ jobId: 'foreign', state: 'absent' });
+    expect(executeNodeFleet('result', resultArgs('foreign', 'o'), f.a)).toEqual({ jobId: 'foreign', state: 'absent', asOf: 1000 });
     expect(executeNodeFleet('result', resultArgs('foreign', 'other'), f.a))
-      .toEqual({ jobId: 'foreign', state: 'pending',
+      .toEqual({ jobId: 'foreign', state: 'pending', asOf: 1000, enqueuedAt: 1000,
         fix: "No live node belongs to owner 'other'. Run: phm node join --owner other" });
     // Pull the one routable job: running names the node whose live claim can act.
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('waiting');
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
-      .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker' });
+      .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
     // A lapsed claim is fenced: still running, but no live claimant is named.
     // The claim's expiry also makes the job routable again — and with every
     // node expired too, the read names the join that restores a taker.
     f.advance(100);
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
-      .toEqual({ jobId: 'waiting', state: 'running',
+      .toEqual({ jobId: 'waiting', state: 'running', asOf: 1100, enqueuedAt: 1000,
         fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
   });
   it('names the routing fix only while the job has no taker', () => {
@@ -1222,17 +1223,17 @@ describe('result: read-only owner-scoped outcome', () => {
     // rejoin fix plan and status print.
     f.a.enqueue('stuck', { owner: 'o', requires: ['gh'] });
     expect(executeNodeFleet('result', resultArgs('stuck', 'o'), f.a))
-      .toEqual({ jobId: 'stuck', state: 'pending',
+      .toEqual({ jobId: 'stuck', state: 'pending', asOf: 1000, enqueuedAt: 1000,
         fix: "No node owned by 'o' advertises every required cap (gh). On worker, rejoin with: phm node join --node worker --owner o --caps build,gh" });
     // A job the node can take stays bare — its node will pull it.
     f.a.enqueue('ready', { owner: 'o' });
     expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
-      .toEqual({ jobId: 'ready', state: 'pending' });
+      .toEqual({ jobId: 'ready', state: 'pending', asOf: 1000, enqueuedAt: 1000 });
     // Once claimed the read is the claim, not a route.
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('ready');
     expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
-      .toEqual({ jobId: 'ready', state: 'running', claimedBy: 'worker' });
+      .toEqual({ jobId: 'ready', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
     // And a finished job never carries one.
     f.a.complete(claim, 'done');
     const done = executeNodeFleet('result', resultArgs('ready', 'o'), f.a);
@@ -1408,6 +1409,49 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status and result name how long a pending job has waited', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      // The JSON view carries the raw facts: the read's own clock and the
+      // job's enqueue time, both epoch ms like every other node timestamp.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { asOf: number; jobs: { enqueuedAt?: number }[] };
+      expect(view.asOf).toBe(1_000_000);
+      expect(view.jobs[0]?.enqueuedAt).toBe(1_000_000);
+      // A job enqueued moments ago carries no annotation — there is no wait
+      // to name yet, so the line stays bare.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1 pending');
+      expect(last(lines)).not.toContain('job j1 pending (enqueued');
+      // Text measures the wait against that same clock — never Date.now —
+      // so the annotation cannot disagree with the state it describes.
+      advance(5 * 60_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1 pending (enqueued 5 min ago)');
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1: pending (enqueued 5 min ago)');
+      // The read-back JSON carries the same pair.
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ state: 'pending', asOf: 1_300_000, enqueuedAt: 1_000_000 });
+      // Days scale past the hour boundary.
+      advance(3 * 24 * 60 * 60_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1 pending (enqueued 3 days ago)');
+      // A job written before the field existed has no timestamp: the line
+      // stays bare rather than inventing an age, and the read still parses.
+      deps.store.state.jobs.push({ id: 'old1', state: 'pending', owner: 'acme' });
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job old1 pending');
+      expect(last(lines)).not.toContain('job old1 pending (enqueued');
+      // parseState accepts the new field and still rejects a malformed one.
+      const withAge = { ...emptyState(), jobs: [{ id: 'j', state: 'pending', owner: 'o', enqueuedAt: 42 }] };
+      expect(parseState(withAge).jobs[0]?.enqueuedAt).toBe(42);
+      expect(() => parseState({ ...emptyState(), jobs: [{ id: 'j', state: 'pending', owner: 'o', enqueuedAt: 'soon' }] })).toThrow('Invalid');
+      expect(() => parseState({ ...emptyState(), jobs: [{ id: 'j', state: 'pending', owner: 'o', enqueuedAt: -1 }] })).toThrow('Invalid');
     } finally { vi.restoreAllMocks(); }
   });
   it('enqueue names the stored spec when a retry conflicts on the job id', async () => {

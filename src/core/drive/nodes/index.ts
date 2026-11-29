@@ -62,6 +62,11 @@ export interface JobView {
   completedBy?: string;
   /** Status views only: the node whose live session can still act on a running claim. Never sent to a runner. */
   claimedBy?: string;
+  /** Status views only: witness-clock enqueue time; absent on jobs enqueued
+   * before the field existed — their wait age stays unknown, never reported
+   * as zero. Kept off pull's job payload, which feeds the runner's closed
+   * request protocol. */
+  enqueuedAt?: number;
 }
 
 /** Withdrawal result text; producerWithdrawn distinguishes it from a node result. */
@@ -92,6 +97,8 @@ export interface JobOutcome {
   /** Node whose live session can still act on a running claim. */
   claimedBy?: string;
   producerWithdrawn?: true;
+  /** Witness-clock enqueue time; absent on jobs enqueued before the field existed. */
+  enqueuedAt?: number;
 }
 
 export interface NodeView {
@@ -292,9 +299,9 @@ export class DriveNodes implements QueueV1 {
       secrets: names(spec.secrets, validSecretName, 'secret name (use the NAME, never the value)'),
       ...(spec.task === undefined ? {} : { task: structuredClone(spec.task) }),
     };
-    return this.transaction(state => {
+    return this.transaction((state, now) => {
       if (state.jobs.some(j => j.id === jobId)) return false;
-      state.jobs.push({ id: jobId, state: 'pending', ...extra });
+      state.jobs.push({ id: jobId, state: 'pending', enqueuedAt: now, ...extra });
       return true;
     });
   }
@@ -358,10 +365,10 @@ export class DriveNodes implements QueueV1 {
    * owner scopes, so jobs, packs, secret names and peer nodes of another owner never appear.
    * Session and fencing tokens are not exposed.
    */
-  view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[] } {
+  view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[]; asOf: number } {
     const scope = new Set(names(owners, validId, 'owner scope'));
     return this.transaction((state, now) => ({
-      owners: [...scope],
+      owners: [...scope], asOf: now,
       nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
         .map(n => ({ nodeId: n.nodeId, live: n.expiresAt > now, owners: (n.owners ?? []).filter(o => scope.has(o)),
           caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => ['codex', 'claude'].includes(c) || isLocalModelCap(c)),
@@ -370,6 +377,10 @@ export class DriveNodes implements QueueV1 {
           ...(n.slots === undefined ? {} : { slots: n.slots }) }))
         .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
       jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
+        // enqueuedAt rides the status view only: pull's job payload feeds the
+        // runner's closed request protocol, which a claimed job has no wait
+        // age for anyway.
+        ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
         ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}) })),
       routes: planRoutes(state, now).filter(a => scope.has(a.owner)),
     }));
@@ -501,21 +512,23 @@ export class DriveNodes implements QueueV1 {
    * result text once completed, the live claim's node while running, or the
    * bare state otherwise. Same owner match as `withdraw`, so a job in another
    * scope answers `absent`. Never mutates state and never exposes tokens. */
-  jobOutcome(jobId: string, owner: string): JobOutcome {
+  jobOutcome(jobId: string, owner: string): JobOutcome & { asOf: number } {
     if (!validId(jobId) || !validId(owner)) throw new Error('Invalid drive job ID');
     return this.transaction((state, now) => {
       const job = state.jobs.find(j => j.id === jobId && j.owner === owner);
-      if (!job) return { state: 'absent' };
+      if (!job) return { state: 'absent' as const, asOf: now };
+      const enqueued = job.enqueuedAt === undefined ? {} : { enqueuedAt: job.enqueuedAt };
       if (job.state === 'completed') {
-        return { state: 'completed', result: job.result ?? '',
+        return { state: 'completed' as const, asOf: now, ...enqueued, result: job.result ?? '',
           ...(job.claim ? { completedBy: job.claim.nodeId } : {}),
           ...(job.completedAt === undefined ? {} : { completedAt: job.completedAt }),
           ...(job.producerWithdrawn ? { producerWithdrawn: true as const } : {}) };
       }
       if (job.state === 'running') {
-        return { state: 'running', ...(actionableClaim(state, job, now) ? { claimedBy: job.claim!.nodeId } : {}) };
+        return { state: 'running' as const, asOf: now, ...enqueued,
+          ...(actionableClaim(state, job, now) ? { claimedBy: job.claim!.nodeId } : {}) };
       }
-      return { state: 'pending' };
+      return { state: 'pending' as const, asOf: now, ...enqueued };
     });
   }
 }

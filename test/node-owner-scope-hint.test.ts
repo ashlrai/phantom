@@ -165,7 +165,7 @@ describe('an --owner the store does not know names the scopes it does', () => {
     try {
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store })).toBe(0);
       const parsed = JSON.parse(lines.at(-1)!);
-      expect(Object.keys(parsed).sort()).toEqual(['command', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
+      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
       expect(parsed.nodes).toEqual([]);
       expect(parsed.jobs).toEqual([]);
     } finally { vi.restoreAllMocks(); }
