@@ -152,8 +152,10 @@ const optSecretList = (flags: Map<string, string>, name: string): string[] => {
   return items;
 };
 
-function claimOf(flags: Map<string, string>, nodeFix?: () => string | undefined): JobClaim {
-  return { nodeId: needId(flags, '--node', nodeFix), session: num(flags, '--session'), jobId: needId(flags, '--job'),
+function claimOf(flags: Map<string, string>, nodeFix: (() => string | undefined) | undefined,
+  sessionNumber: (nodeId: string) => number): JobClaim {
+  const nodeId = needId(flags, '--node', nodeFix);
+  return { nodeId, session: sessionNumber(nodeId), jobId: needId(flags, '--job'),
     token: num(flags, '--token'), leaderToken: num(flags, '--leader-token'), expiresAt: 0 };
 }
 
@@ -309,6 +311,25 @@ function missingNodeFix(nodes: DriveNodes): string | undefined {
   return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
 }
 
+/** --session is the fencing number a node's join or pull printed; it stays
+ * required — the store never guesses which session a caller means — but on
+ * the standalone path its missing-flag fix names the session the node is
+ * live under when the store can prove one, the same recovery a
+ * session-expired refusal prints. That is the common first-run gap: an
+ * agent that restarted or a member who retyped the command loses the number
+ * join printed, and "add --session" alone cannot say which value to pass.
+ * A node with no live session — expired, never joined, or left — and the
+ * pool endpoint keep the generic pointer: naming a session the store cannot
+ * prove would invent fencing state, and leave still needs the expired
+ * record's own number rather than a rejoin. */
+function missingSessionFix(nodes: DriveNodes, nodeId: string, standalone: boolean): string {
+  if (standalone) {
+    const live = liveSession(nodes, nodeId);
+    if (live !== null) return `Node '${nodeId}' is live as session ${live} — pass --session ${live}. Run: phm node --help`;
+  }
+  return 'Add --session <value>. Run: phm node --help';
+}
+
 /** One spec field an enqueue retry conflicts on, both sides rendered for display. */
 interface EnqueueDiff { field: 'owner' | 'requires' | 'pack' | 'secrets' | 'task'; queued: string; requested: string }
 
@@ -358,7 +379,18 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
    * learn node ids from the pool join reply, and endpoint refusals are masked
    * on the wire anyway. */
   const nodeFix = opts.rejoinWatch === true ? () => missingNodeFix(nodes) : undefined;
-  const session = (): { nodeId: string; session: number } => ({ nodeId: needId(flags, '--node', nodeFix), session: num(flags, '--session') });
+  /** --session stays required on every session verb; only its missing-flag fix
+   * reads the store, and only on the standalone path — the same wiring rule
+   * nodeFix follows, so the pool endpoint's refusals keep their masked bare
+   * flag error and pay no store read. */
+  const sessionNumber = (nodeId: string): number => {
+    if (flags.has('--session')) return num(flags, '--session');
+    throw new UsageError('missing-flag', '--session is required.', missingSessionFix(nodes, nodeId, opts.rejoinWatch === true));
+  };
+  const session = (): { nodeId: string; session: number } => {
+    const nodeId = needId(flags, '--node', nodeFix);
+    return { nodeId, session: sessionNumber(nodeId) };
+  };
   const stale = (nodeId: string, attempted?: number) => {
     const live = liveSession(nodes, nodeId);
     return new UsageError('session-expired',
@@ -579,7 +611,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         token: claim.token, leaderToken: claim.leaderToken, expiresAt: claim.expiresAt } };
     }
     case 'renew': {
-      const request = claimOf(flags, nodeFix);
+      const request = claimOf(flags, nodeFix, sessionNumber);
       const claim = nodes.renewClaim(request);
       if (!claim) throw claimRefusal(request, new UsageError('lease-lost',
         'The lease is gone: it expired, was reassigned, or the leader changed. Stop work on this job.',
@@ -587,7 +619,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       return { jobId: claim.jobId, expiresAt: claim.expiresAt };
     }
     case 'complete': {
-      const request = claimOf(flags, nodeFix);
+      const request = claimOf(flags, nodeFix, sessionNumber);
       const result = flags.get('--result') ?? '';
       // --result is the one free-text flag with a store bound; over it the
       // store's plain 'Invalid drive job result' would surface with the
@@ -604,7 +636,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       return { jobId: need(flags, '--job'), completed: true };
     }
     case 'release': {
-      const request = claimOf(flags, nodeFix);
+      const request = claimOf(flags, nodeFix, sessionNumber);
       if (!nodes.release(request, flags.has('--decline'))) throw claimRefusal(request, new UsageError('lease-lost',
         'Release refused: the lease is gone or the job is already complete.',
         'Nothing to hand back. Another node holds a newer token or the job finished.', 1));
