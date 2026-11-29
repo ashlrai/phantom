@@ -4,13 +4,13 @@ import type { FleetAssignment, FleetBoard, FleetClaim, FleetMessage } from './co
 
 const IDENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
-interface CoordinationBoardFilters extends CoordinationClaimsFilters {
+export interface CoordinationBoardFilters extends CoordinationClaimsFilters {
   from?: string;
   excludeFrom?: string;
   to?: string;
 }
 
-type CoordinationBoardFilterInput = { [Key in keyof CoordinationBoardFilters]?: string };
+export type CoordinationBoardFilterInput = { [Key in keyof CoordinationBoardFilters]?: string };
 
 export function parseCoordinationBoardFilters(input: CoordinationBoardFilterInput, now: number):
   { ok: true; filters: CoordinationBoardFilters } | { ok: false } {

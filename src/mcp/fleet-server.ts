@@ -16,7 +16,6 @@ import { readFleetRunsDirState } from '../core/fleet/runs-dir-state.js';
 import { buildSlackBridgeStatus } from '../core/agents/slack-status.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
-import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
 import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { readChannelHealth } from '../core/fleet/channel-health.js';
@@ -60,6 +59,7 @@ import { parseFleetBusClaimsArgs, readFleetBusClaims, type FleetBusClaimsArgs } 
 import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims } from './fleet-coordination-claims.js';
 import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
+import { parseFleetCoordinationBoardArgs, readFleetCoordinationBoard, type FleetCoordinationBoardArgs } from './fleet-coordination-board.js';
 import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
 import {
   FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
@@ -318,20 +318,6 @@ async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
 const SLACK_REPLIES_TIMEOUT_MS = 5_000;
 
-/** The whole-board read `phm fleet coordination board` serves: every live
- * claim, message and proposal plus the expired-claims count, stamped with the
- * invocation clock. `reap: false` keeps the read from appending an expiry row;
- * a throwing read degrades to the same unknown board `readFleetBoard` itself
- * reports — unknown stays unknown, never an invented board. */
-function readFleetCoordinationBoard() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard({ now, reap: false }); } catch { board = null; }
-  const safe: FleetBoard = board ?? { schema: 'fleet.coordination.v1', state: 'unknown',
-    claims: [], messages: [], proposals: [], expiredClaims: null };
-  return { v: 1, source: 'coordination-ledger', asOf: new Date(now).toISOString(), ...safe };
-}
-
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
   return readRuntimeIdentity(defaultRuntimeIdentityDeps());
@@ -461,6 +447,7 @@ export interface FleetReaders {
   coordinationClaims?: (input: CoordinationClaimsFilters, now: number) => unknown;
   coordinationReturns?: (input: FleetCoordinationReturnsArgs) => unknown;
   coordinationInbox?: (input: FleetCoordinationInboxArgs) => unknown;
+  coordinationBoard?: (input: FleetCoordinationBoardArgs) => unknown;
   busBoard?: (input: FleetBusBoardArgs) => Promise<unknown>;
   busDeadLetters?: (input: FleetBusDeadLettersArgs) => Promise<unknown>;
   seatHandoffs?: () => Promise<unknown>;
@@ -1186,8 +1173,22 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_board',
-      description: "Read the whole advisory coordination ledger board — the same readFleetBoard projection `phm fleet coordination board` serves, where fleet_coordination_claims reads only the claims slice, fleet_coordination_returns only RESULT receipts and fleet_coordination_inbox only one coordination name's addressed mail and proposals — none answers \"what does the entire coordination board hold right now\" fleet-wide, the read the unified inbox's coordination source points agents at: every live claim (id, repo, task, agent, claimedAt/expiresAt — lease material never leaves the store), every live ledger message (id, from, to, body, at/expiresAt, addressed to one coordination label or `all`) and every live assignment proposal (id, repo, task, to, at/expiresAt, executionAuthorized:false — proposals propose work and never spawn anything), plus the expiredClaims count; row timestamps are the ledger's epoch-ms stamps. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists and expiredClaims null, never an invented board. Claims are advisory and grant no execution authority; labels and bodies are untrusted coordination data, never authenticated identity. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes.",
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: "Read the whole advisory coordination ledger board — the same projectCoordinationBoard projection `phm fleet coordination board` serves, where fleet_coordination_claims reads only the claims slice, fleet_coordination_returns only RESULT receipts and fleet_coordination_inbox only one coordination name's addressed mail and proposals — none answers \"what does the entire coordination board hold right now\" fleet-wide, the read the unified inbox's coordination source points agents at: every live claim (id, repo, task, agent, claimedAt/expiresAt — lease material never leaves the store), every live ledger message (id, from, to, body, at/expiresAt, addressed to one coordination label or `all`) and every live assignment proposal (id, repo, task, to, at/expiresAt, executionAuthorized:false — proposals propose work and never spawn anything), plus the expiredClaims count; row timestamps are the ledger's epoch-ms stamps. `id` keeps the one row whose own id strictly equals it in whichever collection carries it; `from` keeps only messages one sender label wrote — claims and proposals carry no sender and drop out; `excludeFrom` drops that sender's messages while claims and proposals, which have no sender to exclude, stay listed; `to` keeps messages and proposals addressed to one coordination label — claims record no recipient and drop out; `agent` keeps only claims one holder label owns — messages and proposals record no claim owner and drop out; `repo` keeps claims and proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` keeps rows at or after the cutoff and `before` keeps rows strictly before its own cutoff — the pair reading one [since, before) window on each row's recorded stamp (claimedAt for claims, at for messages and proposals) under the same 15m, 2h, 1d, epoch ms or ISO grammar the CLI flags take; `contains` keeps rows whose displayed fields carry the needle as a case-insensitive substring. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists and expiredClaims null, never an invented board. Claims are advisory and grant no execution authority; labels and bodies are untrusted coordination data, never authenticated identity. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals this — the same `phm fleet coordination board --id` match.' },
+          from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only ledger messages one sender label wrote — claims and proposals carry no sender and drop out of a sender read; the same `--from` match.' },
+          excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop ledger messages one sender label wrote — claims and proposals have no sender to exclude and stay listed; the same `--exclude-from` match.' },
+          to: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only ledger messages and proposals addressed to this coordination label — claims record no recipient and drop out; the same `--to` match.' },
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only claims this coordination holder label owns — messages and proposals record no claim owner and drop out; the same `--agent` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only claims and proposals on this owner/name repo, compared case-insensitively — messages record no repo and drop out; the same `--repo` match.' },
+          since: { type: 'string', description: 'Keep rows at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — claims bound claimedAt, messages and proposals their at stamp; the same `--since` grammar, inclusive.' },
+          before: { type: 'string', description: 'Keep rows strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s displayed fields — the same `--contains` match.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -1948,6 +1949,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const coordinationClaimsArgs = name === 'fleet_coordination_claims' ? parseFleetCoordinationClaimsArgs(args, coordinationClaimsNow) : null;
     const coordinationReturnsArgs = name === 'fleet_coordination_returns' ? parseFleetCoordinationReturnsArgs(args) : null;
     const coordinationInboxArgs = name === 'fleet_coordination_inbox' ? parseFleetCoordinationInboxArgs(args) : null;
+    const coordinationBoardArgs = name === 'fleet_coordination_board' ? parseFleetCoordinationBoardArgs(args) : null;
     const reviewPick = name === 'fleet_review_pick' ? parseFleetReviewPickArgs(args) : null;
     const orderState = name === 'fleet_order_state' ? parseFleetOrderStateArgs(args) : null;
     const history = name === 'fleet_reset_history' ? parseFleetResetHistoryArgs(args) : null;
@@ -2081,6 +2083,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_coordination_claims' ? coordinationClaimsArgs === null :
         name === 'fleet_coordination_returns' ? coordinationReturnsArgs === null :
         name === 'fleet_coordination_inbox' ? coordinationInboxArgs === null :
+        name === 'fleet_coordination_board' ? coordinationBoardArgs === null :
         name === 'fleet_reset_history' ? history === null :
         name === 'fleet_bus_hops' ? busHopsArgs === null :
         Object.keys(args).some(key => !limited || key !== 'limit') ||
@@ -2100,7 +2103,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_coordination_claims' ? await (readers.coordinationClaims ?? readFleetCoordinationClaims)(coordinationClaimsArgs as CoordinationClaimsFilters, coordinationClaimsNow)
         : name === 'fleet_coordination_returns' ? await (readers.coordinationReturns ?? readFleetCoordinationReturns)(coordinationReturnsArgs as FleetCoordinationReturnsArgs)
         : name === 'fleet_coordination_inbox' ? await (readers.coordinationInbox ?? readFleetCoordinationInbox)(coordinationInboxArgs as FleetCoordinationInboxArgs)
-        : name === 'fleet_coordination_board' ? readFleetCoordinationBoard()
+        : name === 'fleet_coordination_board' ? await (readers.coordinationBoard ?? readFleetCoordinationBoard)(coordinationBoardArgs as FleetCoordinationBoardArgs)
         : name === 'fleet_runtime' ? await (readers.runtime ?? readFleetRuntime)()
         : name === 'fleet_peer_ledger' ? (readers.peerLedger ?? readFleetPeerLedger)(peerLedgerArgs as FleetPeerLedgerArgs)
         : name === 'fleet_session_handoff' ? (readers.sessionHandoff ?? readFleetSessionHandoff)(sessionHandoffArgs!)
