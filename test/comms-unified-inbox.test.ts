@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -2920,6 +2920,29 @@ describe('readUnifiedInbox peer inbox', () => {
     expect((await seam('unavailable')).sources['peer-inbox']).toEqual({ state: 'unavailable', pending: null });
     expect((await seam('available', true)).sources['peer-inbox']).toEqual({ state: 'degraded', pending: 0 });
     expect((await seam('available')).sources['peer-inbox']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('skips a damaged retained row and still lists admitted peer mail as a floor', async () => {
+    const bindings = writeBindings([binding(1, now + 60_000)]);
+    const admitted = postPeerMail(peerId(1), 'agent1');
+    writeLedger([ledgerRow(admitted.original.id, 'agent1', admitted.receivedAt, admitted.digest)]);
+    // One damaged retained row: the tolerant scan skips and counts it, so
+    // the admitted item still lists and the source degrades to a stated
+    // floor — never the whole peer-inbox read going unavailable the way the
+    // strict paged store read did.
+    const file = join(busRoot, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows.push({ cursor: snapshot.highWater + 1, receivedAt: now, envelope: {} });
+    snapshot.highWater += 1;
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    const inbox = await read({ agentnetBindings: bindings });
+    expect(inbox.sources['peer-inbox']).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'peer-inbox').map(i => i.id))
+      .toEqual([`peer-inbox:${admitted.original.id}`]);
+    // A damaged file header still fails the whole source — never an invented list.
+    writeFileSync(file, 'not json', { mode: 0o600 });
+    const corrupt = await read({ agentnetBindings: bindings });
+    expect(corrupt.sources['peer-inbox']).toEqual({ state: 'unavailable', pending: null });
   });
 
   it('filters by source, kind, job citation and contains like every other source', async () => {
