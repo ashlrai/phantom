@@ -123,13 +123,18 @@ combined into a larger model. No measured benefit establishes distributed or
 sharded inference, so join does not enable it. iPad Pro and phone remain mobile
 control surfaces only; do not install workers or advertise them as compute nodes.
 
-Reserve the larger of 4 GiB or 30% of RAM. A job slot budgets 4 GiB; the ceiling is
-`floor((RAM - reserve) / 4 GiB)`, capped at 64 slots. This gives one slot on an
-8 GiB Mac and two on a 16 GiB Mac. These are conservative admission ceilings,
-not measured throughput or promises that a particular workload fits.
+Reserve the larger of 4 GiB or 30% of RAM. The advertised `codex-file` budget
+is 1 GiB per slot, capped at 64 — four slots on an 8 GiB Mac, eleven on a 16
+GiB Mac. A claimed job's pack re-checks admission with its own budget, and a
+pack without a measured estimate keeps the conservative 4 GiB floor. These are
+conservative admission ceilings, not measured throughput or promises that a
+particular workload fits.
 
-Admission holds when available memory is below 30%, swap is in use, free disk is
-below 20 GB, or required telemetry is unavailable. Workers recheck capacity before
+Admission holds when kernel memory pressure is not normal — macOS memorystatus
+warning or critical, or Linux PSI `some avg10` of 10 or more — when free disk
+is below 20 GB or unmeasured, or when required telemetry is unavailable; raw
+free-memory percentage and swap in use do not hold admission by themselves.
+Workers recheck capacity before
 pulling and immediately before starting the runner, then during execution; pressure
 stops the runner process groups. The disk sample covers the home filesystem;
 the runner's existing DISKGUARD must also cover checkout and artifact volumes.
