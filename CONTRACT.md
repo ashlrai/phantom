@@ -5379,7 +5379,8 @@ carries it as `framed` beside the full result the same way, and outcomes
 carrying no job frame nothing.
 `frameBusDeadLetters(cli, lines)` renders the transport dead-letter
 list (`agents bus dead-letters --frame <cli>`) — the already-formatted
-letter lines and the `matched=… shown=… source=… as-of=…` summary —
+letter lines and the `matched=… shown=… omitted=… source=… as-of=…`
+summary —
 through the same shared line renderer under BEGIN/END UNTRUSTED AGENT
 BUS DEAD LETTERS markers, so the whole delivery-failure backlog reaches
 a CLI's next turn as marked-untrusted data in a single block; `--json`
@@ -5744,8 +5745,10 @@ literal-label matching; a report proving no such label never matches, and
 same `groupAddressTopicOf` match every bus read's `--topic` applies,
 composing with `channel` into one room and one topic — `bodyKind` the
 original envelope kind, `limit` (1..100, default the max)
-caps `letters` while `matched` reports the filtered total and `truncated`
-marks the cut. Items sort in the same claim order `work mine`'s deadLetters
+caps `letters` while `matched` reports the filtered total, `omitted` the
+filtered rows beyond the shown page and `truncated` marks the cut — the
+same honest-truncation pair `work feed --limit` and the claims list
+report. Items sort in the same claim order `work mine`'s deadLetters
 section uses — priority band, then cursor. `source` is `missing` with real
 zeros on a verified-absent store, `available` otherwise; an unreadable store
 or failed page reports `unavailable`/`invalid`/`retryable` and a scan that

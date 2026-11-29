@@ -23,7 +23,8 @@
  * replies, posts, retries or sends. Routing labels are data, never
  * authenticated identity; a missing store is a verified-empty sink while an
  * unreadable or mid-scan store stays `unavailable`/`retryable` — never an
- * invented empty list — and `matched` is always the true filtered total.
+ * invented empty list — `matched` is always the true filtered total and
+ * `omitted` the filtered rows beyond the returned page.
  */
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
@@ -65,7 +66,7 @@ export interface FleetBusDeadLettersFilters {
 }
 
 export interface FleetBusDeadLettersArgs {
-  /** Cap on returned letters after filtering; `matched` still reports the true total. */
+  /** Cap on returned letters after filtering; `matched` still reports the true total and `omitted` the rows beyond the page. */
   limit: number;
   filters: FleetBusDeadLettersFilters;
 }
@@ -153,13 +154,14 @@ export type FleetBusDeadLettersResult =
  * One dead-letter page through the shared `readBusDeadLetters` read — the
  * identical projection `phm agents bus dead-letters` runs, so report
  * parsing, classified reasons, original-recipient matching, claim order and
- * the matched/truncated honesty fields can never diverge between the CLI and
- * this tool. Non-ok results pass through untouched with their own status
- * and reason: `invalid`, `unavailable` and `retryable` each stay themselves,
- * never an invented empty list, and `ok` keeps `source` (missing is a
- * verified-empty sink, available is real), `matched` the true filtered
- * total, `truncated` the capped-page flag and `asOf` the read's own clock
- * beside the envelope's `generatedAt`.
+ * the matched/omitted/truncated honesty fields can never diverge between the
+ * CLI and this tool. Non-ok results pass through untouched with their own
+ * status and reason: `invalid`, `unavailable` and `retryable` each stay
+ * themselves, never an invented empty list, and `ok` keeps `source` (missing
+ * is a verified-empty sink, available is real), `matched` the true filtered
+ * total, `omitted` the filtered rows beyond the page, `truncated` the
+ * capped-page flag and `asOf` the read's own clock beside the envelope's
+ * `generatedAt`.
  */
 export async function readFleetBusDeadLetters(
   args: FleetBusDeadLettersArgs,

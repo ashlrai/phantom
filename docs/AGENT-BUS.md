@@ -2638,8 +2638,14 @@ evidence — `--since`/`--before`, `--contains`, `--priority`, `--id`,
 `--reason`, the `--from`/`--exclude-from`/`--to` sender and recipient
 matchers, `--channel`/`--topic` on the original recipient's room address
 and `--body-kind` on the original kind — never on fields the letter
-dropped. `--frame <cli>` prints the same list — every letter line and
-the `matched=… shown=… source=… as-of=…` summary — as one bounded block
+dropped. `--limit` caps the page while the result reports `matched`, the
+filtered total before the slice, `omitted`, the filtered rows beyond the
+shown page, and `truncated` — the same honest-truncation pair `work feed
+--limit` and the claims list report, so a cut never passes a truncated
+slice off as the whole backlog; a scan that cannot reach the store's end
+reports `retryable` rather than a partial `matched`. `--frame <cli>`
+prints the same list — every letter line and
+the `matched=… shown=… omitted=… source=… as-of=…` summary — as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS DEAD LETTERS
 markers, the same scrub, flattening and 32 KiB clip bound every other
 bus `--frame` read applies with the cut stated, so a host can hand the
