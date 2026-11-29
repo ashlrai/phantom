@@ -521,7 +521,12 @@ itself resolves exactly, so a case-variant spelling names no identity. A
 `--to` naming no registered identity — and an unreadable registry — keeps
 exact-label matching, so unknown identity state never widens which handoffs
 run. The check still only proves the envelope's addressee; routing labels are
-never authenticated identities.
+never authenticated identities. Both verbs locate the retained envelope
+through the same tolerant `scanBusInbox` read every other bus view uses:
+a damaged retained row is skipped and counted rather than failing the
+receive or reply the way the strict paged read did, the reply keeps the
+request's remaining-TTL budget the page read reported, and a miss names
+the skipped count instead of claiming a clean absence.
 
 Channel posts are refused unless the sender is a member
 (`phm agents bus channel create|join|leave`). `phm agents bus channel list
