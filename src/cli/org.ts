@@ -207,7 +207,11 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       const laneText = m.contributions.length ? m.contributions.map((c) => `${c.lane} ${c.share}%`).join(', ') : 'none';
       const agentText = m.agents.length ? `, agents ${m.agents.map((a) => `${a.id} (${a.roles.join('/')} on ${a.lane})`).join(', ')}` : '';
       const joinHint = `${formatOrgJoinCommand(m.id, m.machines[0]!.id, m.contributions.map((c) => c.lane))} --json`;
-      return print({ schema: 'org.init.v1', file: r.file, leader: r.org.leader, member: m.id, machine: m.machines[0]!.id, lanes: m.contributions, agents: m.agents },
+      // `next` carries the same opt-in command text mode prints: init declares
+      // the lanes but opts this machine into none, so without the join the
+      // machine's lanes all read "not opted in" at plan time. JSON consumers
+      // get the runnable command instead of having to re-run in text mode.
+      return print({ schema: 'org.init.v1', file: r.file, leader: r.org.leader, member: m.id, machine: m.machines[0]!.id, lanes: m.contributions, agents: m.agents, next: joinHint },
         `Wrote ${r.file}: ${r.org.leader} leads ${m.name} on ${m.machines[0]!.id} with lanes ${laneText}${agentText}.\nEdit the file to add members, agents and lanes. Each machine opts in with:\n  ${joinHint}\nThe leader plans with: phm org plan --json`);
     }
     const queueFile = sub === 'plan' ? one(rest, '--queue') : undefined;
