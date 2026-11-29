@@ -74,7 +74,13 @@ after `after` before the `limit` slice — and `omitted`, the matched rows
 beyond the shown page, the same honest-truncation pair every bounded bus read
 reports, so a cut page never passes a slice off as the whole thread; `list`
 has no message page, so neither field appears there. Reads scan bounded
-retained rows, freeze expiration time, and return unavailable/retryable on errors.
+retained rows through the same tolerant snapshot every other bus read uses —
+a damaged retained row is skipped and counted in the result's `skipped`
+field (0 on a clean or verified-missing store) rather than failing the whole
+transcript, the same "Skipped N damaged bus records." line the other reads
+print, while a damaged file header, unsafe path or invalid clock still
+answers unavailable — freeze expiration time, and return
+unavailable/retryable on errors.
 This is **live retained history**, not an archive or proof of complete lifetime
 history. Participant engine is the latest registered runtime; state is `unknown`
 until an authoritative presence source exists. Avatar colors are deterministic.
