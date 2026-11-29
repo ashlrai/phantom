@@ -103,7 +103,7 @@ describe('currentUnfed', () => {
     // The effective target, not the stored one, bounds headroom.
     expect(byLane['codex-cmp']).toEqual({
       lane: 'codex-cmp', running: 1, target: 4, held: false, utilization: 0.25, headroom: 3,
-      readyHinted: 1, waitingElsewhere: 3, unfed: true, blocked: {}, feedable: null,
+      readyHinted: 1, waitingElsewhere: 3, unfed: true, blocked: {}, hintedBlocked: null, feedable: null,
     });
     expect(byLane['codex-personal']).toMatchObject({ utilization: 1, headroom: 0, unfed: false, waitingElsewhere: 0 });
     // Held and zero-target lanes are never unfed.
@@ -1743,7 +1743,85 @@ describe('derived market reasons', () => {
     expect(report.derivedReasons).toBe(false);
     expect(report.resources.find(r => r.lane === 'codex-personal')).toMatchObject({
       held: true, unfed: false, readyHinted: 1, waitingElsewhere: 1, blocked: { saturated: 1 },
+      hintedBlocked: null,
     });
+  });
+
+  it("reports each lane's own hinted-row verdicts as hintedBlocked", () => {
+    // Rows hinting a lane answer "why did my hinted work not run here"; the
+    // same rows keep feeding every other lane's waiting-elsewhere blocked map.
+    const ready = [
+      mrow('RQ-P1', 'codex-personal', 'work'),
+      mrow('RQ-P2', 'codex-personal', 'frontier'),
+      mrow('RQ-P3', 'codex-personal', 'mid', '{"needs":["browser"]}'),
+      mrow('RQ-C1', 'cursor', 'work'),
+      mrow('RQ-C2', 'cursor', 'frontier'),
+      mrow('RQ-X1', 'claude', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: SLOTS });
+    const byLane = Object.fromEntries(report.resources.map(r => [r.lane, r]));
+    // codex-personal serves every tier at included cost: its hinted rows are
+    // eligible on paper (deferred_after_selection) except the browser need.
+    expect(byLane['codex-personal']!.hintedBlocked).toEqual({
+      deferred_after_selection: 2, missing_capability: 1,
+    });
+    // The same three codex-personal rows are elsewhere work for cursor, which
+    // rejects them on cost class (and tier for the frontier/mid rows).
+    expect(byLane.cursor!.hintedBlocked).toEqual({ cost_class_unknown: 2, tier_unavailable: 1 });
+    expect(byLane.cursor!.blocked).toEqual({
+      cost_class_unknown: 4, tier_unavailable: 2, missing_capability: 1,
+    });
+    // codex-local's only hinted row (none here) stays an empty evaluated map;
+    // feedable still reads only the elsewhere blocked codes.
+    expect(byLane['codex-local']!.hintedBlocked).toEqual({});
+    expect(byLane['codex-personal']!.feedable).toBe(3);
+  });
+
+  it('stamps the fleet stop on hinted rows exactly as blocked stamps elsewhere rows', () => {
+    const ready = [
+      mrow('RQ-P1', 'codex-personal', 'work'),
+      mrow('RQ-P2', 'codex-personal', 'work'),
+      mrow('RQ-X1', 'claude', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES, paused: 'hold' }), ready, { slots: SLOTS });
+    expect(report.fleetStop).toBe('admission_stopped');
+    const lane = report.resources.find(r => r.lane === 'codex-personal')!;
+    expect(lane).toMatchObject({
+      readyHinted: 2, waitingElsewhere: 1, blocked: { admission_stopped: 1 },
+      hintedBlocked: { admission_stopped: 2 },
+    });
+    // A lane with no hinted rows records the evaluated empty map, not a stop count.
+    expect(report.resources.find(r => r.lane === 'cursor')!.hintedBlocked).toEqual({});
+  });
+
+  it('keeps hintedBlocked unknown when the lane evaluation never ran', () => {
+    const ready = mrow('RQ-P1', 'codex-personal', 'work');
+    // No market view: reasons stay unknown, so hinted rows are not evaluated.
+    const noView = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: 'not json' });
+    expect(noView.resources.find(r => r.lane === 'codex-personal')!.hintedBlocked).toBeNull();
+    // A published dispatcher verdict is authoritative; no derived hinted pass runs.
+    const published = currentUnfed(JSON.stringify({
+      lanes: MLANES,
+      unfed_capacity: { waiting: 1, lanes: { 'codex-personal': { waiting_elsewhere: 1, blocked: {} } } },
+    }), ready, { slots: SLOTS });
+    expect(published.resources.find(r => r.lane === 'codex-personal')!.hintedBlocked).toBeNull();
+    // A held lane cannot be unfed, so its hinted rows are never evaluated.
+    const held = currentUnfed(JSON.stringify({
+      lanes: { 'codex-personal': { running: 0, target: 2, held: true } },
+    }), ready, { slots: SLOTS });
+    expect(held.resources[0]!.hintedBlocked).toBeNull();
+  });
+
+  it('prints hinted-row reason codes beside the hinted count', () => {
+    const ready = [
+      mrow('RQ-P1', 'codex-personal', 'work'),
+      mrow('RQ-P2', 'codex-personal', 'work', '{"needs":["browser"]}'),
+      mrow('RQ-X1', 'claude', 'work'),
+    ].join('\n');
+    const report = currentUnfed(JSON.stringify({ lanes: MLANES }), ready, { slots: SLOTS });
+    const text = renderUnfed(fullReport(report)).join('\n');
+    expect(text).toContain('codex-personal  0/2 running (0%), 2 hinted here (deferred_after_selection 1, missing_capability 1)');
+    expect(text).toContain('cursor  0/2 running (0%), 0 hinted here  UNFED:');
   });
 
   it('serves every repo when the slots repos allowlist is absent or null', () => {
