@@ -14,9 +14,11 @@ import {
 import { readRouterOutcomes } from '../src/core/router/outcomes.js';
 import { buildRouterWeightProposalReport } from '../src/core/router/weight-proposals.js';
 import {
+  OUTSIDE_PR_CLOSED_SCHEMA,
   OUTSIDE_PR_OUTCOME_JOURNAL_NAME,
   OUTSIDE_PR_OUTCOME_SCHEMA,
   OUTSIDE_PR_SCAN_SCHEMA,
+  type OutsidePrClosedJournalRow,
   type OutsidePrOutcomeJournalRow,
 } from '../src/core/fleet/outside-pr-outcome-ledger.js';
 
@@ -82,6 +84,19 @@ const scanLine = (over: Record<string, unknown> = {}): object => ({
   ...over,
 });
 
+/** A fleet.outside-pr-closed.v1 row in the shape outside-outcome-sync.ts appends. */
+const closedLine = (
+  repo: string,
+  number: number,
+  agent: string | null,
+  closedDaysAgo: number,
+  over: Record<string, unknown> = {},
+): object => ({
+  v: 1, kind: OUTSIDE_PR_CLOSED_SCHEMA, at: AT,
+  repo, number, title: `outside close ${number}`, author: 'ext-dev', agent, model: null,
+  closedAt: daysAgo(closedDaysAgo), ...over,
+});
+
 const row = (
   repo: string,
   number: number,
@@ -95,8 +110,21 @@ const row = (
   mergedAt, createdAt: null, reviews: null, ci: null, diff: null, reverted: verdict, ...over,
 });
 
-/** The evidence tallies every seat reports when its journaled rows carry no createdAt/reviews/ci/diff. */
+const closedRow = (
+  repo: string,
+  number: number,
+  agent: string | null,
+  closedAt: string,
+  over: Partial<OutsidePrClosedJournalRow> = {},
+): OutsidePrClosedJournalRow => ({
+  v: 1, kind: OUTSIDE_PR_CLOSED_SCHEMA, at: AT,
+  repo, number, title: `close ${number}`, author: 'ext-dev', agent, model: null,
+  closedAt, createdAt: null, reviews: null, ci: null, diff: null, ...over,
+});
+
+/** The evidence tallies every seat reports when its journaled rows carry no createdAt/reviews/ci/diff and no closures. */
 const NO_EVIDENCE = {
+  closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
   ttm_known: 0, ttm_minutes_mean: null,
   reviews_known: 0, reviewed: 0, unreviewed: 0,
   approved: 0, changes_requested: 0, review_required: 0,
@@ -115,7 +143,7 @@ describe('foldCommunitySeats', () => {
       row('acme/widgets', 4, 'yes', 'cursor', daysAgo(5)),
       row('acme/widgets', 5, 'unknown', null, daysAgo(6)),
       row('acme/widgets', 6, 'no', null, daysAgo(7)),
-    ], opts);
+    ], [], opts);
     expect(seats).toEqual([
       { agent: 'devin', model: null, repos: 2, prs: 3, reverted: 2, kept: 1, unknown: 0, ...NO_EVIDENCE },
       { agent: null, model: null, repos: 1, prs: 2, reverted: 0, kept: 1, unknown: 1, ...NO_EVIDENCE },
@@ -142,7 +170,7 @@ describe('foldCommunitySeats', () => {
         createdAt: new Date(NOW - 8 * DAY + 60 * MIN).toISOString(),
         reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
       }),
-    ], opts);
+    ], [], opts);
     expect(seats).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 3, reverted: 2, kept: 1, unknown: 0,
@@ -151,6 +179,7 @@ describe('foldCommunitySeats', () => {
         approved: 1, changes_requested: 0, review_required: 0,
         ci_known: 0, ci_passed: 0, ci_failed: 0, ci_pending: 0, ci_none: 0,
         diff_known: 0, diff_lines_mean: null, diff_files_mean: null,
+        closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
       },
       {
         agent: 'cursor', model: null, repos: 1, prs: 1, reverted: 1, kept: 0, unknown: 0,
@@ -159,6 +188,7 @@ describe('foldCommunitySeats', () => {
         approved: 0, changes_requested: 1, review_required: 0,
         ci_known: 0, ci_passed: 0, ci_failed: 0, ci_pending: 0, ci_none: 0,
         diff_known: 0, diff_lines_mean: null, diff_files_mean: null,
+        closed: 0, closed_ttc_known: 0, closed_ttc_minutes_mean: null,
       },
     ]);
   });
@@ -174,7 +204,7 @@ describe('foldCommunitySeats', () => {
       // cursor: only null-ci rows — the denominator stays empty, never a guessed zero.
       row('acme/widgets', 6, 'no', 'cursor', daysAgo(7)),
       row('acme/widgets', 7, 'no', 'cursor', daysAgo(8), { ci: null }),
-    ], opts);
+    ], [], opts);
     expect(seats).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 5, reverted: 1, kept: 4, unknown: 0,
@@ -198,7 +228,7 @@ describe('foldCommunitySeats', () => {
       // cursor: only null-diff rows — the denominator stays empty, never a guessed zero.
       row('acme/widgets', 4, 'no', 'cursor', daysAgo(5)),
       row('acme/widgets', 5, 'no', 'cursor', daysAgo(6), { diff: null }),
-    ], opts);
+    ], [], opts);
     expect(seats).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 3, reverted: 1, kept: 2, unknown: 0,
@@ -219,7 +249,7 @@ describe('foldCommunitySeats', () => {
       row('acme/widgets', 3, 'yes', 'devin', new Date(NOW + 2 * 3_600_000).toISOString()),
       row('acme/widgets', 4, 'yes', 'devin', 'not a date'),
       row('acme/widgets', 5, 'yes', 'devin', new Date(NOW + 30_000).toISOString()),
-    ], opts);
+    ], [], opts);
     // Only #2 (in window) and #5 (inside the one-minute skew) count.
     expect(seats).toEqual([
       { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 2, kept: 0, unknown: 0, ...NO_EVIDENCE },
@@ -230,8 +260,114 @@ describe('foldCommunitySeats', () => {
     const seats = foldCommunitySeats([
       row('acme/widgets', 1, 'yes', 'devin', daysAgo(45)),
       row('acme/widgets', 2, 'yes', 'devin', daysAgo(2)),
-    ], { nowMs: NOW, windowDays: 60 });
+    ], [], { nowMs: NOW, windowDays: 60 });
     expect(seats[0]).toMatchObject({ agent: 'devin', prs: 2, reverted: 2 });
+  });
+
+  it('tallies in-window closures per agent, including seats with no merges', () => {
+    const seats = foldCommunitySeats([
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2)),
+    ], [
+      closedRow('acme/widgets', 7, 'devin', daysAgo(3)),
+      closedRow('acme/other', 8, 'devin', daysAgo(4)),
+      closedRow('acme/widgets', 9, 'cursor', daysAgo(5)),
+      closedRow('acme/widgets', 10, null, daysAgo(6)),
+    ], opts);
+    // devin: 1 merge + 2 closures = 3 submissions; cursor and the
+    // unattributed bucket exist on closures alone — the seats a
+    // merges-only fold could never show. The 1-submission tie sorts the
+    // null bucket before 'cursor' (empty agent key compares first).
+    expect(seats).toEqual([
+      {
+        agent: 'devin', model: null, repos: 2, prs: 1, reverted: 0, kept: 1, unknown: 0,
+        ...NO_EVIDENCE, closed: 2,
+      },
+      {
+        agent: null, model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
+        ...NO_EVIDENCE, closed: 1,
+      },
+      {
+        agent: 'cursor', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
+        ...NO_EVIDENCE, closed: 1,
+      },
+    ]);
+  });
+
+  it('never counts a closure superseded by a same-key in-window merge', () => {
+    const seats = foldCommunitySeats([
+      // acme/widgets#1 closed unmerged 10d ago then reopened and merged 2d
+      // ago — the merge is the later truth, the closure is stale evidence.
+      row('acme/widgets', 1, 'no', 'devin', daysAgo(2)),
+      // acme/widgets#2 merged 40d ago — outside the window, so it cannot
+      // supersede the in-window closure journaled for the same PR.
+      row('acme/widgets', 2, 'no', 'devin', daysAgo(40)),
+      // acme/widgets#3 merged 20d ago but its closure stamp is 4d ago —
+      // the merge does NOT postdate the close, so the ordering is not a
+      // provable supersede and the closure still counts.
+      row('acme/widgets', 3, 'no', 'devin', daysAgo(20)),
+    ], [
+      closedRow('acme/widgets', 1, 'devin', daysAgo(10)),
+      closedRow('acme/widgets', 2, 'devin', daysAgo(3)),
+      closedRow('acme/widgets', 3, 'devin', daysAgo(4)),
+    ], opts);
+    // #1's closure is superseded by its later merge; #2's merge is
+    // out-of-window and #3's merge predates its close, so both closures
+    // count. In-window merges: #1 and #3 → prs=2.
+    expect(seats).toEqual([
+      {
+        agent: 'devin', model: null, repos: 1, prs: 2, reverted: 0, kept: 2, unknown: 0,
+        ...NO_EVIDENCE, closed: 2,
+      },
+    ]);
+  });
+
+  it('keeps a closure when the same-key merge is out of window or unparseable', () => {
+    const seats = foldCommunitySeats([
+      row('acme/widgets', 2, 'no', 'devin', daysAgo(40)),
+      row('acme/widgets', 4, 'no', 'devin', 'not a date'),
+    ], [
+      closedRow('acme/widgets', 2, 'devin', daysAgo(3)),
+      closedRow('acme/widgets', 4, 'devin', daysAgo(5)),
+    ], opts);
+    // Neither merge is in-window provable evidence: #2 merged before the
+    // window opened, #4's stamp does not parse — both closures count.
+    expect(seats).toEqual([
+      {
+        agent: 'devin', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
+        ...NO_EVIDENCE, closed: 2,
+      },
+    ]);
+  });
+
+  it('windows closures on closedAt and tallies open→close latency honestly', () => {
+    const seats = foldCommunitySeats([], [
+      // In window, opened 2h before close → ttc counts.
+      closedRow('acme/widgets', 1, 'devin', daysAgo(2), {
+        createdAt: new Date(NOW - 2 * DAY - 120 * MIN).toISOString(),
+      }),
+      // In window, opened 1h before close → ttc counts; mean 90m.
+      closedRow('acme/widgets', 2, 'devin', daysAgo(4), {
+        createdAt: new Date(NOW - 4 * DAY - 60 * MIN).toISOString(),
+      }),
+      // createdAt parses after closedAt (corrupt) → closed counts, ttc does not.
+      closedRow('acme/widgets', 3, 'devin', daysAgo(6), {
+        createdAt: new Date(NOW - 6 * DAY + 60 * MIN).toISOString(),
+      }),
+      // No createdAt → closed counts, ttc does not.
+      closedRow('acme/widgets', 4, 'devin', daysAgo(8)),
+      // Outside the window / unparseable / future-skewed stamps never count.
+      closedRow('acme/widgets', 5, 'devin', daysAgo(COMMUNITY_SEATS_DEFAULT_WINDOW_DAYS + 1)),
+      closedRow('acme/widgets', 6, 'devin', 'not a date'),
+      closedRow('acme/widgets', 7, 'devin', new Date(NOW + 2 * 3_600_000).toISOString()),
+      // Inside the one-minute skew bound it still counts.
+      closedRow('acme/widgets', 8, 'devin', new Date(NOW + 30_000).toISOString()),
+    ], opts);
+    expect(seats).toEqual([
+      {
+        agent: 'devin', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
+        ...NO_EVIDENCE, closed: 5, closed_ttc_known: 2, closed_ttc_minutes_mean: 90,
+      },
+    ]);
   });
 });
 
@@ -280,6 +416,33 @@ describe('readOutsidePrCommunitySeats', () => {
     const read = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
     expect(read.state).toBe('read');
     expect(read.coverage).toBeNull();
+  });
+
+  it('folds journaled closure rows into the same seats, superseded closures excluded', async () => {
+    writeJournal([
+      outcomeLine('acme/widgets', 11, 'yes', 'devin', 2),
+      // #12 closed unmerged 3d ago, then reopened and merged 1d ago — the
+      // same-key in-window merge supersedes the closure.
+      outcomeLine('acme/widgets', 12, 'no', 'devin', 1),
+      closedLine('acme/widgets', 12, 'devin', 3),
+      closedLine('acme/widgets', 13, 'cursor', 5, {
+        createdAt: new Date(NOW - 5 * DAY - 90 * MIN).toISOString(),
+      }),
+      closedLine('acme/widgets', 14, 'devin', 40),
+      scanLine(),
+    ]);
+    const read = await readOutsidePrCommunitySeats({ runsDir: runs, now: new Date(NOW) });
+    expect(read.state).toBe('read');
+    expect(read.seats).toEqual([
+      // devin: merges #11 + #12 (prs=2), closures: #12 superseded, #14
+      // outside the window → closed=0.
+      { agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0, ...NO_EVIDENCE },
+      // cursor exists on its closure alone, with open→close latency.
+      {
+        agent: 'cursor', model: null, repos: 1, prs: 0, reverted: 0, kept: 0, unknown: 0,
+        ...NO_EVIDENCE, closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 90,
+      },
+    ]);
   });
 
   it('selects verdicts and coverage from receipts visible at report time', async () => {
@@ -390,6 +553,11 @@ describe('phm fleet router-weights', () => {
       }),
       outcomeLine('acme/widgets', 12, 'no', 'devin', 4),
       outcomeLine('acme/widgets', 13, 'unknown', null, 6),
+      // devin #15 closed unmerged 3d ago after 45 open minutes — the
+      // closure evidence a merges-only fold could never show.
+      closedLine('acme/widgets', 15, 'devin', 3, {
+        createdAt: new Date(NOW - 3 * DAY - 45 * MIN).toISOString(),
+      }),
       scanLine(),
     ]);
     logged = [];
@@ -400,6 +568,7 @@ describe('phm fleet router-weights', () => {
     expect(report.community_seats).toEqual([
       {
         agent: 'devin', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
+        closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
         ttm_known: 1, ttm_minutes_mean: 90,
         reviews_known: 1, reviewed: 1, unreviewed: 0,
         approved: 1, changes_requested: 0, review_required: 0,
@@ -415,8 +584,8 @@ describe('phm fleet router-weights', () => {
     const out = logged.join('\n');
     expect(out).toContain('community_seats=read');
     expect(out).toContain('community seats (outside-pr-outcomes.jsonl');
-    expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
-    expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
+    expect(out).toContain('devin: prs=2 reverted=1 kept=1 unknown=0 closed=1 cttc=45m mean over 1 closures repos=1 ttm=90m mean over 1 merges reviews=1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1 merges ci=1 green/0 red/0 pending/0 no-checks over 1 merges diff=50 lines/4 files mean over 1 merges');
+    expect(out).toContain('unattributed: prs=1 reverted=0 kept=0 unknown=1 closed=0 repos=1 ttm=unknown reviews=unknown ci=unknown diff=unknown');
     expect(out).toContain('model is never recorded');
   });
 
@@ -428,6 +597,6 @@ describe('phm fleet router-weights', () => {
     const out = logged.join('\n');
     expect(out).toContain('community_seats=missing');
     expect(out).toContain('community-seat coverage: outside-pr-outcomes.jsonl missing');
-    expect(out).not.toContain('no outside merges journaled inside the window');
+    expect(out).not.toContain('no outside merges or closures journaled inside the window');
   });
 });

@@ -220,11 +220,13 @@ export interface FleetEvalReport {
   pullRequests: EvalPullRequest[];
   /**
    * Community-seat outcome tallies from the outside-PR outcome journal —
-   * merged non-fleet PRs per attributed agent inside the report window,
-   * with kept/reverted/unknown verdicts and honest ttm/review/CI/diff
-   * denominators ('unknown' never counts as kept or reverted). Null unless
-   * the community-seats read state is 'read'; `seats: []` then means no
-   * outside merges were journaled inside the window, a real measurement.
+   * non-fleet PRs per attributed agent inside the report window, with
+   * merged kept/reverted/unknown verdicts, closed-without-merge counts
+   * (superseded close→reopen→merge closures excluded) and honest
+   * ttm/ttc/review/CI/diff denominators ('unknown' never counts as kept
+   * or reverted). Null unless the community-seats read state is 'read';
+   * `seats: []` then means no outside merges or closures were journaled
+   * inside the window, a real measurement.
    */
   communitySeats: {
     windowDays: number;
@@ -1075,9 +1077,9 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
   }
   const seats = report.communitySeats;
   if (seats !== null) {
-    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges per recorded agent convention; 'unknown' never counts as kept or reverted):`);
+    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges and unmerged closures per recorded agent convention; 'unknown' never counts as kept or reverted):`);
     if (seats.seats.length === 0) {
-      lines.push('  no outside merges journaled inside the window');
+      lines.push('  no outside merges or closures journaled inside the window');
     } else {
       for (const s of seats.seats) {
         const ttm = s.ttm_known === 0 ? 'unknown' : `${s.ttm_minutes_mean}m mean over ${s.ttm_known}`;
@@ -1087,8 +1089,10 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
           : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known}`;
         const diff = s.diff_known === 0 ? 'unknown'
           : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known}`;
+        const ttc = s.closed === 0 ? ''
+          : `, closed-ttc ${s.closed_ttc_known === 0 ? 'unknown' : `${s.closed_ttc_minutes_mean}m mean over ${s.closed_ttc_known}`}`;
         lines.push(`  ${s.agent ?? 'unattributed'}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
-          `${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+          `${s.closed} closed-unmerged${ttc}, ${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
       }
     }
     const seatSrc = report.sources.communitySeats;

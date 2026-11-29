@@ -28,7 +28,8 @@ const observations = (rows: EvalObservationRow[]): NonNullable<Parameters<typeof
   ({ sourceState: 'healthy', rows });
 
 const SEAT: CommunitySeatOutcome = {
-  agent: 'cursor', model: null, repos: 1, prs: 2, reverted: 1, kept: 1, unknown: 0,
+  agent: 'cursor', model: null, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
+  closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
   ttm_known: 2, ttm_minutes_mean: 30.5,
   reviews_known: 1, reviewed: 1, unreviewed: 0, approved: 1, changes_requested: 0, review_required: 0,
   ci_known: 2, ci_passed: 1, ci_failed: 1, ci_pending: 0, ci_none: 0,
@@ -387,7 +388,7 @@ describe('formatFleetEvalReport', () => {
       }),
     }));
     expect(text).toContain('Community seats (outside-PR outcome journal, 7d');
-    expect(text).toContain('cursor: 2 merged (1 kept/1 reverted/0 unknown), 1 repos');
+    expect(text).toContain('cursor: 2 merged (1 kept/1 reverted/0 unknown), 1 closed-unmerged, closed-ttc 45m mean over 1, 2 repos');
     expect(text).toContain('ttm 30.5m mean over 2');
     expect(text).toContain('1 reviewed/0 unreviewed/1 approved/0 changes-requested/0 review-required over 1');
     expect(text).toContain('1 green/1 red/0 pending/0 no-checks over 2');
@@ -403,7 +404,7 @@ describe('formatFleetEvalReport', () => {
   it('renders an honest empty community-seat section', async () => {
     const text = formatFleetEvalReport(await build({ communitySeats: seatsRead({ seats: [] }) }));
     expect(text).toContain('Community seats');
-    expect(text).toContain('no outside merges journaled inside the window');
+    expect(text).toContain('no outside merges or closures journaled inside the window');
   });
 });
 

@@ -1579,12 +1579,20 @@ With the bound, unparseable receipt stamps count as ignored
 rows, and future receipts are skipped. Without the argument the parser
 reads all recognized receipts in append order. Community-seat reads and
 outside-PR improvement discovery pass their report time as the bound.
-On `'read'` the fold
-keeps each PR's newest outcome row inside the `windowDays` window keyed
+On `'read'` `foldCommunitySeats(outcomeRows, closureRows, opts)` keeps
+each PR's newest outcome row inside the `windowDays` window keyed
 on `mergedAt` (unparseable stamps and stamps past `now` plus the
 future-skew bound are skipped, never counted), tallies them per recorded
 `agent` attribution (`null` = the unattributed bucket, `model` always
-`null`), sorts by PR count and caps at 32 seats. Each seat also carries
+`null`), and — from the same-key `fleet.outside-pr-closed.v1` closure
+rows windowed on `closedAt` under the same bounds — tallies each seat's
+`closed` count of outside PRs closed without merging, excluding any
+closure superseded by a same-key in-window merge whose `mergedAt` parses
+at or after its `closedAt` (the close→reopen→merge lifecycle's stale
+evidence; gh records no who-or-why on a close, so `closed` is honest
+closed-unmerged evidence, never a rejection verdict). Seats sort by
+recorded submissions (merges plus non-superseded closures) and cap at
+32. Each seat also carries
 the journaled merge evidence with honest denominators: `ttm_known`
 counts rows whose `createdAt` parses at or before `mergedAt` and
 `ttm_minutes_mean` is the mean open→merge minutes over them (`null`
@@ -1604,7 +1612,11 @@ gh's recorded `additions`/`deletions`/`changedFiles` merge size, frozen
 at merge — and `diff_lines_mean`/`diff_files_mean` are the mean lines
 changed (additions plus deletions) and files touched over that
 denominator (null when it is empty); a null or malformed `diff` never
-counts, matching the same rule.
+counts, matching the same rule. `closed_ttc_known` counts closures
+whose `createdAt` parses at or before `closedAt` and
+`closed_ttc_minutes_mean` is the mean open→close minutes over them
+(`null` when none qualify) — the same honest-denominator rule `ttm`
+follows, extended to the closure rows.
 `coverage` carries the
 newest scan row's `source_state`, `revert_ledger` and bounded
 `degraded_repos`; `truncated`/`ignored_rows` mark a cut tail and
