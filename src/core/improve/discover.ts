@@ -2953,6 +2953,23 @@
  *     status-stale cell emits on the same bars when the status
  *     artifact is unusable beside a live verdict stream or its
  *     checked_at stops keeping up with the verdict stamps;
+ *   - the release-live announcement pass journal: the one bounded
+ *     {v:1, at, outcome, stage, release, installed, announced,
+ *     installedAnnounced, posted} row per runReleaseAnnouncement
+ *     invocation the Leader tick appends to
+ *     ~/.ashlr/vision/leader/release-announce.jsonl — versions,
+ *     live flags, not-live reasons, post counts and pass outcomes,
+ *     never message text (releaseAnnounceBacklogItems below). Until
+ *     the journal existed the pass's only durable trace was
+ *     release-announce.json's announced/installedAnnounced successes,
+ *     so a pass that kept throwing, a state lock that kept refusing
+ *     it, or a published release whose updater feed or desktop assets
+ *     never verified live (live:false every pass, the announcement
+ *     simply never firing) looked like quiet ticks; pass-error cells
+ *     emit per dying stage, the lock-refusal and release-unobserved
+ *     cells at three rows across two distinct UTC days, and a
+ *     not-live cell per version whose not-live rows span a day and
+ *     are still arriving, all inside the 7-day window;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3193,6 +3210,7 @@ import { armGateBacklogItems } from './arm-gate-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
+import { releaseAnnounceBacklogItems } from './release-announce-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6870,6 +6888,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journals describe this install's pinned release
   // machinery and carry no repo column.
   await feed('releaseTamperBacklogItems', () => releaseTamperBacklogItems({ repo }));
+  // The release-live announcement pass journal: one bounded row per
+  // runReleaseAnnouncement invocation under
+  // ~/.ashlr/vision/leader/release-announce.jsonl — outcome, dying
+  // stage, the release observation (version/live/not-live detail),
+  // installed version, announced state and post count, never message
+  // text. Until the journal existed the pass kept no durable evidence:
+  // release-announce.json records only announced/installedAnnounced
+  // successes, so a pass that kept throwing at one stage, a state lock
+  // that kept refusing it, a release observation that kept returning
+  // nothing, or a published release whose feed/assets never verified
+  // live (live:false every pass — the announcement simply never
+  // firing) left only a console.error line. Error cells emit per
+  // dying stage and the lock-refusal/unobserved cells at three rows
+  // across two distinct UTC days inside the 7-day window; a not-live
+  // cell emits per version whose not-live rows span a day and are
+  // still arriving inside the last day — a release that verified live
+  // stops producing them, so resolved spans age out. Malformed rows
+  // are skipped by contract, truncated tails are stated as lower
+  // bounds, and items emit only for the fleet's own repository since
+  // the journal describes this install's release machinery and carries
+  // no repo column.
+  await feed('releaseAnnounceBacklogItems', () => releaseAnnounceBacklogItems({ repo }));
   return { items, errors };
 }
 

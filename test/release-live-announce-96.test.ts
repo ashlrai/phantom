@@ -97,11 +97,18 @@ describe('readLiveRelease', () => {
   it('is live with full assets and a serving feed', async () => {
     expect(await readLiveRelease(runner(names), feedOk)).toEqual({ version: v, live: true });
   });
-  it('is not live with 0 assets', async () => {
-    expect(await readLiveRelease(runner([]), feedOk)).toEqual({ version: v, live: false });
+  it('is not live with 0 assets and names the missing assets', async () => {
+    expect(await readLiveRelease(runner([]), feedOk)).toEqual({
+      version: v, live: false,
+      detail: 'desktop asset evidence incomplete; retry; missing or invalid: '
+        + 'ashlr-phantom-3.30.33.tgz, ashlr-phantom-3.30.33.tgz.sig, Phantom_3.30.33_aarch64.app.tar.gz, '
+        + 'Phantom_3.30.33_aarch64.app.tar.gz.sig, manifest.json, manifest.json.sig, latest.json',
+    });
   });
-  it('is not live when the feed is a 404', async () => {
-    expect(await readLiveRelease(runner(names), async () => null)).toEqual({ version: v, live: false });
+  it('is not live when the feed is a 404 and names the feed stage', async () => {
+    expect(await readLiveRelease(runner(names), async () => null)).toEqual({
+      version: v, live: false, detail: 'feed unavailable or unsupported',
+    });
   });
   it('ignores drafts', async () => {
     const run: ReleaseRunner = async () => ({ code: 0, stdout: body(names, true) });
