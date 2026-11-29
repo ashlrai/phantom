@@ -117,6 +117,18 @@
  *     per-tier, per-lane+tier and per-repo durability tallies
  *     (postMergeBacklogItems below), so merges that keep not holding
  *     become work instead of sitting in a report someone had to run;
+ *   - the post-merge watch store's own machinery health: the
+ *     authority/post-merge-watch.json watches the daemon tick's
+ *     advancePostMergeWatches pass steps every tick — a store the
+ *     writer's reader rejects (every pass fails before stepping a
+ *     watch), 'watching' watches past watchUntil +
+ *     CI_PENDING_GRACE_MS, 'reverting' watches open over a day,
+ *     repairError records fileRepair never retries, pendingLedger
+ *     rows surviving the per-pass flush, and open watches nearing the
+ *     store's 1000-watch cap (postMergeWatchBacklogItems below), so a
+ *     dead or stalled watch pass — merges that went red after landing
+ *     silently losing their verify, revert and repair evidence —
+ *     becomes work instead of rendering "unknown" on the Fleet API;
  *   - the resident ci-rerun journal's recurring fail verdicts and failed
  *     rerun calls: the probable-flake classifications whose reruns keep
  *     concluding failure and the `gh run rerun` calls that keep erroring,
@@ -3249,6 +3261,7 @@ import { emptyTagBacklogItems } from './empty-tag-backlog.js';
 import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
+import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
@@ -3728,6 +3741,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // for the fleet's own repository, and repo cells only when the fold's
   // recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
+
+  // Post-merge watch store health: the watch store's own machinery
+  // evidence — a store the writer's reader rejects (every pass fails
+  // before stepping a watch), watching watches past watchUntil +
+  // CI_PENDING_GRACE_MS, reverts open over a day, repairError records
+  // nothing retries, pendingLedger rows surviving the per-pass flush,
+  // and open watches nearing the store cap — becomes backlog items too.
+  // Until now the only readers were the Fleet API's display view (which
+  // throws on a corrupt store and renders "unknown") and the cloud
+  // timeline's per-task lookup: a dead or stalled watch pass meant
+  // merges that went red after landing silently lost their verify,
+  // revert and repair evidence. Same bounded no-follow read at the
+  // writer's own store bound; a missing store is a clean empty source,
+  // and every cell emits only for the fleet's own repository.
+  await feed('postMergeWatchBacklogItems', () => postMergeWatchBacklogItems({ repo }));
 
   // CI rerun journal: the resident ci-rerun pass's recorded fail verdicts
   // — probable-flake classifications whose reruns keep concluding failure —
