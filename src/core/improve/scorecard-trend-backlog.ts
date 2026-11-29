@@ -118,6 +118,12 @@
  *    mean reached ≥SCORECARD_TAIL_MEDIAN_RATIO× the newest median —
  *    the tail-divergence clause that keeps it a tail claim rather than
  *    a second read of the median signal's typical-wait move;
+ *    verdict-pairing-starved only when the prior endpoint carried
+ *    ≥SCORECARD_LATENCY_MIN_SAMPLES proposed→judged pairs, the newest
+ *    recorded zero while its 'judged' calls still cleared
+ *    SCORECARD_JUDGE_MIN_CALLS and its filed proposals still cleared
+ *    SCORECARD_PROPOSALS_BASELINE — the join itself broke, the one
+ *    state that takes every latency signal dark at once;
  *    partial-capture-rise only when both endpoints filed ≥
  *    SCORECARD_PARTIAL_MIN_FILED proposals, the newest held ≥
  *    SCORECARD_PARTIAL_MIN_COUNT partials, and the partial share jumped
@@ -877,6 +883,24 @@ const SIGNALS: readonly SignalSpec[] = [
     },
     body: `dispatchToVerdictMsMean is the MEAN of the same proposed→judged deltas dispatchToVerdictMsMedian medians (ScorecardLatency over the decisions ledger in src/core/fleet/scorecard.ts) — verdict-latency-rise watches the typical wait, this signal watches the tail. A newest mean at least ${SCORECARD_TAIL_MEDIAN_RATIO}× the newest median means a subset of proposals waits orders of magnitude longer than typical while the median stays healthy: judge scheduling that starves a class of proposals (large diffs, specific engines or kinds), verdicts that only land after repeated judge failures and retries, 'proposed' rows journaled long before the work actually reached the judge, or a few ancient stuck proposals finally judging inside the window. Find the outlier pairs in the decisions ledger — the longest proposed→judged deltas name the stuck proposals — then check judge throttle and queue ordering on the daemon tick, per-engine judge availability, and whether 'proposed' timestamps precede real dispatch. \`phm fleet scorecard\` shows the live window.`,
     title: (window) => `Fleet scorecard ${window}: dispatch-to-verdict mean latency at least doubled with a ≥3× median tail week over week`,
+  },
+  {
+    key: 'verdict-pairing-starved',
+    section: 'latency',
+    field: 'sampleSize',
+    sectionName: 'latency',
+    fires: ({ newest, priorValue, newestValue }) => {
+      const newestCalls = judgeCalls(newest.record);
+      const newestFiled = proposalFiled(newest.record);
+      return priorValue >= SCORECARD_LATENCY_MIN_SAMPLES &&
+        newestValue === 0 &&
+        newestCalls !== undefined && newestCalls >= SCORECARD_JUDGE_MIN_CALLS &&
+        newestFiled !== undefined && newestFiled >= SCORECARD_PROPOSALS_BASELINE;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} proposed→judged latency pairs: ${priorValue} recorded pair(s) (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — zero pairs while the newest endpoint still recorded ${shown(judgeCalls(newest.record))} 'judged' call(s) and ${shown(proposalFiled(newest.record))} filed proposal(s); the ≥${SCORECARD_LATENCY_MIN_SAMPLES}-pair prior baseline makes the collapse a starve rather than a quiet window.`,
+    body: `latency.sampleSize is buildLatencySection's proposed→judged pair count (src/core/fleet/scorecard.ts over the decisions ledger): each 'judged' row joins the earliest 'proposed' row recorded for the same proposalId and counts only when the judged timestamp parses and is not earlier than the proposed one — dispatchToVerdictMsMedian/Mean are computed over exactly those pairs, so sampleSize is the latency section's evidence denominator. 'proposed' rows are journaled by the producer dispatch path at run completion (src/core/run/sandboxed-engine.ts) and 'judged' rows by the manager's judge sweep, the inbox merge gate's Gate 7, the auto-merge pass and the racing recorder — the same writers the judge signals name. Zero recorded pairs while 'judged' calls and filed proposals continue means the JOIN broke, not the pipeline: 'proposed' journaling stopped or moved (an action rename, a capture gate, a ledger split across homes), the proposalId linkage drifted between the two action rows, or judged timestamps now precede proposed ones — reversed deltas are discarded rather than counted, so clock skew across the fleet's nodes drops pairs silently. The sibling signals cannot see the collapse: judge-stall needs calls at zero, judge-failure-rise and judge-verdicts-starved need failure movement on live calls, and verdict-latency-rise/verdict-latency-tail require ≥${SCORECARD_LATENCY_MIN_SAMPLES} pairs at BOTH endpoints — they go permanently dark the moment pairing starves, which is exactly when this signal fires. The cost is silent telemetry loss: dispatchToVerdictMsMedian/Mean read null and every verdict-wait regression after the break is unmeasurable until the join heals. Check the decisions ledger for the window — whether 'proposed' rows exist at all, whether their proposalIds match the 'judged' rows', whether timestamps order — then the sandboxed-engine capture path's action string and clock sync across fleet nodes. A legitimately pair-free window — every judged proposal dispatched before the window opened while every filed proposal still awaits dispatch — explains a zero too, which is why this stays a question, not a verdict. \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: proposed→judged latency pairs fell to zero while judge calls and filings continued`,
   },
   {
     key: 'partial-capture-rise',
