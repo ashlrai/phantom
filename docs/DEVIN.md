@@ -37,7 +37,9 @@ Each applied fleet review observation — `triggered` or `refused`, with the
 findings count on the verified head and the merge-state producer attribution —
 is appended to the private `review-signals.jsonl` in the Devin home (soft
 size bound; finding bodies are never journaled), accumulating the
-per-producer review-load evidence the self-improvement loop folds.
+per-producer review-load evidence the self-improvement loop folds into
+`phm improve discover` backlog items
+(`src/core/improve/devin-review-signal-backlog.ts`).
 
 ## Headless ACP seat client
 
