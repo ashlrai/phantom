@@ -48,10 +48,10 @@ describe('readQueueOrder', () => {
     expect(order).toMatchObject({ schema: 'queue.order.v1', version: 1, count: 4, parked: 1, generatedAt: NOW.toISOString() });
     expect(order.lanes).toEqual(['claude', 'codex-local', 'codex-personal', 'devin']);
     expect(order.jobs).toEqual([
-      { position: 1, id: 'RQ-PHX-AREAC541', repo: 'phantom', lane: 'codex-personal', tier: 'mid', ageSeconds: null, family: 'RQ-PHX-AREA', supersededBy: 'RQ-PHX-AREAC544' },
-      { position: 2, id: 'RQ-ONE', repo: 'phantom', lane: 'claude', tier: 'mid', ageSeconds: 600, family: null, supersededBy: null },
-      { position: 3, id: 'RQ-PHX-AREAC544', repo: 'phantom', lane: 'codex-personal', tier: 'mid', ageSeconds: null, family: 'RQ-PHX-AREA', supersededBy: null },
-      { position: 4, id: 'RQ-TWO', repo: 'locus', lane: 'devin', tier: 'mid', ageSeconds: null, family: null, supersededBy: null },
+      { position: 1, id: 'RQ-PHX-AREAC541', repo: 'phantom', lane: 'codex-personal', tier: 'mid', ageSeconds: null, family: 'RQ-PHX-AREA', supersededBy: 'RQ-PHX-AREAC544', market: null },
+      { position: 2, id: 'RQ-ONE', repo: 'phantom', lane: 'claude', tier: 'mid', ageSeconds: 600, family: null, supersededBy: null, market: null },
+      { position: 3, id: 'RQ-PHX-AREAC544', repo: 'phantom', lane: 'codex-personal', tier: 'mid', ageSeconds: null, family: 'RQ-PHX-AREA', supersededBy: null, market: null },
+      { position: 4, id: 'RQ-TWO', repo: 'locus', lane: 'devin', tier: 'mid', ageSeconds: null, family: null, supersededBy: null, market: null },
     ]);
     expect(queueOrderText(order)).toEqual(['4 queued jobs, next to launch first. 1 parked.',
       '  1  RQ-PHX-AREAC541  phantom  codex-personal  mid  age unknown  replaced by RQ-PHX-AREAC544', '  2  RQ-ONE  phantom  claude  mid  10m',
@@ -77,6 +77,41 @@ describe('readQueueOrder', () => {
       ['RQ-ENV', 'claude'],   // envelope pin beats the codex-personal column
       ['RQ-OPEN', 'devin'],   // lane-open envelope: the column stands
       ['RQ-BARE', 'claude'],  // no envelope: the column stands
+    ]);
+  });
+  it('lists each job\'s resolved market requirements and marks non-market rows', async () => {
+    // The spec cell's declared needs/data class/tier bounds/cost ceiling ride
+    // along resolved like the dispatcher; a row whose spec the market would
+    // reject is listed with market null — queued but never runnable.
+    const spec = (value: unknown) => JSON.stringify(value);
+    const withSpec = (id: string, lane: string, cell: string) => `${id}\tphantom\t${lane}\tmid\t${queue}/prompts/${id}.md\t${cell}`;
+    const specLess = (id: string, lane: string) => `${id}\tphantom\t${lane}\tmid\t${queue}/prompts/${id}.md`;
+    await writeFile(join(queue, 'router-queue.md'), [
+      '- READY RQ-ENV (P1, needs=gh|secrets:GH_TOKEN data_class=public): enveloped.',
+      '',
+    ].join('\n'));
+    await writeFile(ready, [
+      withSpec('RQ-NEEDS', 'codex-personal', spec({ needs: ['gh', 'secrets:GH_TOKEN'], data_class: 'internal', min_tier: 'work', max_tier: 'frontier', max_cost_class: 'included' })),
+      withSpec('RQ-OPEN', 'devin', spec({ preferred_lane: null })),
+      withSpec('RQ-BADSPEC', 'claude', '{not json'),
+      specLess('RQ-ENV', 'codex-personal'),
+      specLess('RQ-BARE', 'claude'),
+    ].join('\n') + '\n');
+    const order = await readQueueOrder(opts());
+    expect(order.jobs.map(job => [job.id, job.market])).toEqual([
+      ['RQ-NEEDS', { needs: ['gh', 'secrets:GH_TOKEN'], dataClass: 'internal', minTier: 'work', maxTier: 'frontier', maxCostClass: 'included' }],
+      ['RQ-OPEN', { needs: [], dataClass: null, minTier: null, maxTier: null, maxCostClass: null }],
+      ['RQ-BADSPEC', null],
+      ['RQ-ENV', { needs: ['gh', 'secrets:GH_TOKEN'], dataClass: 'public', minTier: null, maxTier: null, maxCostClass: null }],
+      ['RQ-BARE', { needs: [], dataClass: null, minTier: null, maxTier: null, maxCostClass: null }],
+    ]);
+    expect(queueOrderText(order)).toEqual([
+      '5 queued jobs, next to launch first.',
+      '  1  RQ-NEEDS  phantom  codex-personal  mid  age unknown  needs gh,secrets:GH_TOKEN  data internal  tier work..frontier  cost<=included',
+      '  2  RQ-OPEN  phantom  devin  mid  age unknown',
+      '  3  RQ-BADSPEC  phantom  claude  mid  age unknown',
+      '  4  RQ-ENV  phantom  codex-personal  mid  age unknown  needs gh,secrets:GH_TOKEN  data public',
+      '  5  RQ-BARE  phantom  claude  mid  age unknown',
     ]);
   });
 });

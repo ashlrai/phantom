@@ -40,7 +40,11 @@
  * `gh` reports
  * sourceState 'missing'; an unreadable revert ledger marks every revert
  * verdict 'unknown' rather than implying "not reverted"; a missing ledger
- * is a genuine empty evidence set. Never throws; malformed gh rows are
+ * is a genuine empty evidence set. The per-author and per-agent rollups
+ * keep the three verdicts distinct — `reverted`, `kept` ('no') and
+ * `unknown` — so merges whose verdict the ledger cannot support never
+ * read as held work (reverted + kept + unknown === prs). Never throws;
+ * malformed gh rows are
  * dropped, not defaulted.
  */
 import { credentialExecFile as execFile } from '../integrations/secrets.js';
@@ -245,7 +249,18 @@ export interface OutsidePrAuthorOutcomeV1 {
    * the convention attribution instead.
    */
   agent: null; model: null;
-  prs: number; reverted: number;
+  prs: number;
+  /** Merges carrying a standing revert verdict ('yes'). */
+  reverted: number;
+  /** Merges standing without a revert verdict ('no'). */
+  kept: number;
+  /**
+   * Merges whose revert verdict the ledger could not support ('unknown')
+   * — an unreadable or absent-evidence revert read, never a kept merge.
+   * reverted + kept + unknown === prs, so missing evidence can never
+   * read as a clean record.
+   */
+  unknown: number;
 }
 
 export interface OutsidePrAgentOutcomeV1 {
@@ -257,7 +272,18 @@ export interface OutsidePrAgentOutcomeV1 {
   agent: string | null;
   /** gh never records which model produced a change — always null. */
   model: null;
-  prs: number; reverted: number;
+  prs: number;
+  /** Merges carrying a standing revert verdict ('yes'). */
+  reverted: number;
+  /** Merges standing without a revert verdict ('no'). */
+  kept: number;
+  /**
+   * Merges whose revert verdict the ledger could not support ('unknown')
+   * — an unreadable or absent-evidence revert read, never a kept merge.
+   * reverted + kept + unknown === prs, so missing evidence can never
+   * read as a clean record.
+   */
+  unknown: number;
 }
 
 export interface OutsidePrOutcomesV1 {
@@ -460,8 +486,8 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   });
   if (discovery.degraded) degrade();
 
-  const authorCounts = new Map<string | null, { prs: number; reverted: number }>();
-  const agentCounts = new Map<string | null, { prs: number; reverted: number }>();
+  const authorCounts = new Map<string | null, { prs: number; reverted: number; kept: number; unknown: number }>();
+  const agentCounts = new Map<string | null, { prs: number; reverted: number; kept: number; unknown: number }>();
   result.repos = await mapConcurrent([...discovery.repoCwds.entries()].slice(0, MAX_REPOS), 4, async ([repo, cwd]) => {
     const listed = safeJson(await gh(cwd, ['pr', 'list', '--state', 'merged', '--limit', String(limit), '--json', MERGED_PR_FIELDS]));
     if (!Array.isArray(listed)) return { repo, state: 'degraded' as const, listed: 0, hitLimit: false, prs: [] };
@@ -474,13 +500,17 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
       .map((pr) => {
         const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
         const agent = outsidePrAgentAttribution(pr.head, pr.author);
-        const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0 };
+        const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
         cell.prs += 1;
         if (reverted === 'yes') cell.reverted += 1;
+        else if (reverted === 'unknown') cell.unknown += 1;
+        else cell.kept += 1;
         authorCounts.set(pr.author, cell);
-        const agentCell = agentCounts.get(agent) ?? { prs: 0, reverted: 0 };
+        const agentCell = agentCounts.get(agent) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
         agentCell.prs += 1;
         if (reverted === 'yes') agentCell.reverted += 1;
+        else if (reverted === 'unknown') agentCell.unknown += 1;
+        else agentCell.kept += 1;
         agentCounts.set(agent, agentCell);
         return {
           repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
@@ -507,10 +537,10 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   });
 
   result.authors = [...authorCounts.entries()]
-    .map(([author, c]) => ({ author, agent: null, model: null, prs: c.prs, reverted: c.reverted }))
+    .map(([author, c]) => ({ author, agent: null, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
     .sort((a, b) => b.prs - a.prs || (a.author ?? '').localeCompare(b.author ?? ''));
   result.agents = [...agentCounts.entries()]
-    .map(([agent, c]) => ({ agent, model: null, prs: c.prs, reverted: c.reverted }))
+    .map(([agent, c]) => ({ agent, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
     .sort((a, b) => b.prs - a.prs || (a.agent ?? '').localeCompare(b.agent ?? ''));
   return result;
 }
