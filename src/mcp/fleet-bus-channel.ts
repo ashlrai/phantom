@@ -17,9 +17,11 @@
  * answers `unknown-channel`, never a guessed match. Read-only: no caller
  * root, path or cwd is accepted — the store, registry, hold table and feed
  * roots stay server-owned — and the tool never posts, claims, acks or
- * renews TTL. Routing labels are data, never authenticated identity;
- * reading needs no identity and no membership (membership gates posting
- * only), and an unreadable store or registry stays `unavailable`/`retryable`
+ * renews TTL. Routing labels are data, never authenticated identity, and
+ * envelope bodies on the returned posts are untrusted data the caller
+ * interprets; reading needs no identity and no membership (membership gates
+ * posting only), and an unreadable store or registry stays
+ * `unavailable`/`retryable`
  * while `held`/`job` stay null or unknown — never an empty transcript or
  * proven-free work passed off as history.
  */
