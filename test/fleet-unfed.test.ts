@@ -642,6 +642,89 @@ describe('foldClaimOverrides', () => {
     });
   });
 
+  it('counts batch members only when the session launch receipt confirms them', () => {
+    const batchClaimLinked = (job: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
+    const batchReceipt = (event: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event, job: batch, repo: 'phantom', lane: 'claude', ts, ...extra });
+    const journal = [
+      // A launched session: both members count, batch_session overrides included.
+      batchClaimLinked('RQ-A', 'RQ-BATCH-1', iso(now - 100_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchClaimLinked('RQ-B', 'RQ-BATCH-1', iso(now - 90_000)),
+      batchReceipt('launch', 'RQ-BATCH-1', iso(now - 80_000)),
+      // A session that died before launch: launch_terminal releases its members.
+      batchClaimLinked('RQ-C', 'RQ-BATCH-2', iso(now - 70_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchReceipt('launch_terminal', 'RQ-BATCH-2', iso(now - 60_000), { reason: 'spawn-failed' }),
+      // A released session journals no receipt (route lock busy): members stay uncounted.
+      batchClaimLinked('RQ-D', 'RQ-BATCH-3', iso(now - 50_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      // An RQ-BATCH launch with no pending members stays excluded, and a
+      // launched:false receipt confirms nothing.
+      batchReceipt('launch', 'RQ-BATCH-9', iso(now - 40_000)),
+      batchClaimLinked('RQ-E', 'RQ-BATCH-4', iso(now - 30_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchReceipt('launch', 'RQ-BATCH-4', iso(now - 20_000), { launched: false }),
+      // A batch_claim without a session id cannot be confirmed and counts as before.
+      batchClaim('RQ-F', iso(now - 10_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toEqual({
+      available: true, truncated: false,
+      claimed: 3, // RQ-A, RQ-B and the unlinked RQ-F — RQ-C/D/E never launched
+      overridden: 2, // RQ-A and RQ-F
+      unclaimedLaunches: 0,
+      byReason: { batch_session: 2 },
+      lanes: [{ from: 'devin', to: 'claude', reason: 'batch_session', claims: 2 }],
+    });
+  });
+
+  it('counts a released batch member on its next claim, never twice', () => {
+    const batchClaimLinked = (job: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
+    const journal = [
+      // Receiptless release (route lock busy): the member goes back and is
+      // re-batched under a new session id, which does launch.
+      batchClaimLinked('RQ-A', 'RQ-BATCH-1', iso(now - 100_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchClaimLinked('RQ-A', 'RQ-BATCH-2', iso(now - 90_000), { lane_hint: 'codex-personal', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-2', repo: 'phantom', lane: 'claude', ts: iso(now - 80_000) }),
+      // Two claims under one session id before its launch: the member's
+      // newest row supersedes, so the single launch counts once.
+      batchClaimLinked('RQ-B', 'RQ-BATCH-3', iso(now - 70_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      batchClaimLinked('RQ-B', 'RQ-BATCH-3', iso(now - 65_000), { lane_hint: 'gemini', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-3', repo: 'phantom', lane: 'claude', ts: iso(now - 60_000) }),
+      // The member's batch claim dies with its session; a solo dedupe claim
+      // and launch then count the job exactly once.
+      batchClaimLinked('RQ-C', 'RQ-BATCH-4', iso(now - 30_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch_terminal', job: 'RQ-BATCH-4', repo: 'phantom', lane: 'claude', ts: iso(now - 25_000), reason: 'launcher-exited' }),
+      claim('RQ-C', iso(now - 20_000), { launch_dedupe: true, lane_hint: 'devin', lane_override: 'preferred_lane_fallback' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-C', repo: 'phantom', lane: 'claude', ts: iso(now - 10_000) }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({
+      claimed: 3, overridden: 3,
+      byReason: { batch_session: 2, preferred_lane_fallback: 1 },
+      lanes: [
+        { from: 'codex-personal', to: 'claude', reason: 'batch_session', claims: 1 },
+        { from: 'devin', to: 'claude', reason: 'preferred_lane_fallback', claims: 1 },
+        { from: 'gemini', to: 'claude', reason: 'batch_session', claims: 1 },
+      ],
+    });
+  });
+
+  it('applies the report window to the batch launch receipt, not the member claims', () => {
+    const batchClaimLinked = (job: string, batch: string, ts: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ event: 'batch_claim', job, batch, repo: 'phantom', lane: 'claude', tier: 'work', ts, ...extra });
+    const journal = [
+      // Member claims just before the window still count when the session
+      // launch lands inside it — the same rule dedupe reservations follow.
+      batchClaimLinked('RQ-A', 'RQ-BATCH-1', iso(now - 24 * 3_600_000 - 1), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-1', repo: 'phantom', lane: 'claude', ts: iso(now - 24 * 3_600_000) }),
+      // A launch outside the window confirms nothing inside it.
+      batchClaimLinked('RQ-B', 'RQ-BATCH-2', iso(now - 30 * 3_600_000), { lane_hint: 'devin', lane_override: 'batch_session' }),
+      JSON.stringify({ event: 'launch', job: 'RQ-BATCH-2', repo: 'phantom', lane: 'claude', ts: iso(now - 25 * 3_600_000) }),
+    ].join('\n');
+
+    expect(foldClaimOverrides(journal, now, 24)).toMatchObject({ claimed: 1, overridden: 1 });
+  });
+
   it('marks a tail-truncated ledger as a lower bound', () => {
     const journal = claim('RQ-A', iso(now - 1000));
     expect(foldClaimOverrides(journal, now, 24, true)).toMatchObject({ available: true, truncated: true, claimed: 1 });

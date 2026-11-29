@@ -1895,7 +1895,13 @@ with no matching evidence returns zero counts. `unclaimedLaunches` counts in-win
 `launch` receipts no claim record could pair with — launch activity every
 dispatcher version writes but only the dedupe protocol attributes, so
 `claimed: 0` beside a positive count means overrides are unknown, not that
-nothing launched. Counts from a truncated tail
+nothing launched. A `batch_claim` naming an `RQ-BATCH-*` session is held as
+the same kind of reservation: dispatchd journals it before the route lock
+and spawn, so it counts only when that session's own `launch` receipt
+confirms the attempt, and a `launch_terminal` receipt or a release that
+journals none leaves the member uncounted — the member's next claim is what
+counts. An `RQ-BATCH-*` `launch` with no pending member claims stays
+excluded like the session claim itself. Counts from a truncated tail
 are lower bounds. `foldDecisionOutcomes` joins the same collapsed
 latest-per-job decisions to the newest recorded outcome in the retained
 jobs.jsonl tail through the router outcome fold, partitioning decided jobs
