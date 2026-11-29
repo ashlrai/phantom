@@ -3,6 +3,8 @@ import { getFleetJobChanges, type FleetJobChangesV1 } from '../core/fleet/runs-j
 import { getFleetJobText } from '../core/fleet/runs-job-texts.js';
 import { BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetJobBus } from '../core/agents/bus-cli-adapters.js';
 
 interface Readers {
   detail: typeof getFleetJobDetail;
@@ -19,7 +21,7 @@ interface WatchOptions {
 }
 
 const readers: Readers = { detail: getFleetJobDetail, changes: getFleetJobChanges, text: getFleetJobText };
-const usage = 'Usage: phm fleet job <id> [--json] [--require-published | --changes | --log [--tail-lines N] [--log-find literal [--context-lines N]] | --prompt | --notes | --bus [--after N] [--limit N]] [--watch [--interval-ms N] [--timeout-ms N]] [--help]';
+const usage = 'Usage: phm fleet job <id> [--json] [--require-published | --changes | --log [--tail-lines N] [--log-find literal [--context-lines N]] | --prompt | --notes | --bus [--after N] [--limit N] [--frame <cli>]] [--watch [--interval-ms N] [--timeout-ms N]] [--help]';
 const value = (v: string | number | null): string => v === null ? 'unknown' : String(v);
 
 const WATCH_INTERVAL_MIN_MS = 1000;
@@ -154,6 +156,7 @@ export async function cmdFleetJobRead(args: string[], deps: Readers = readers, w
   let timeoutMs: number | undefined;
   let after = 0;
   let limit = 50;
+  let frame: BusCli | undefined;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -199,6 +202,12 @@ export async function cmdFleetJobRead(args: string[], deps: Readers = readers, w
       if (!count || /[^0-9]/.test(count)) return invalid();
       timeoutMs = Number(count);
       if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3600000) return invalid();
+    } else if (flag === '--frame') {
+      if (seen.has(flag)) return invalid();
+      seen.add(flag);
+      const cli = args[++i];
+      if (!cli || cli.startsWith('--') || !(BUS_CLIS as readonly string[]).includes(cli)) return invalid();
+      frame = cli as BusCli;
     } else if (['--json', '--require-published', '--changes', '--log', '--prompt', '--notes', '--help', '--watch', '--bus'].includes(flag)) {
       if (seen.has(flag)) return invalid();
       seen.add(flag);
@@ -210,7 +219,7 @@ export async function cmdFleetJobRead(args: string[], deps: Readers = readers, w
   }
   if (['--changes', '--log', '--prompt', '--notes', '--bus'].filter(flag => seen.has(flag)).length > 1) return invalid();
   if (seen.has('--require-published') && (!seen.has('--json') || ['--changes', '--log', '--prompt', '--notes', '--bus'].some(flag => seen.has(flag)))) return invalid();
-  if ((seen.has('--after') || seen.has('--limit')) && !seen.has('--bus')) return invalid();
+  if ((seen.has('--after') || seen.has('--limit') || seen.has('--frame')) && !seen.has('--bus')) return invalid();
   if (seen.has('--tail-lines') && !seen.has('--log')) return invalid();
   if (seen.has('--log-find') && !seen.has('--log')) return invalid();
   if (seen.has('--context-lines') && !seen.has('--log-find')) return invalid();
@@ -218,7 +227,7 @@ export async function cmdFleetJobRead(args: string[], deps: Readers = readers, w
   if (seen.has('--timeout-ms') && !seen.has('--watch')) return invalid();
   if (seen.has('--watch') && ['--changes', '--prompt', '--notes', '--require-published', '--bus'].some(flag => seen.has(flag))) return invalid();
   if (seen.has('--help')) {
-    output.log(`${usage}\nReads host run artifacts; --bus reads retained messages addressed to or from the exact job label, plus broadcasts to all. Labels do not authenticate senders. --after is a scan cursor; --limit is 1..100 matching messages (default 50). hasMore/truncated mean retained rows remain unscanned, not necessarily matching; resume with scannedThrough. --bus cannot combine with --watch. --changes reads the bounded worktree change projection; --log reads the scrubbed log tail; --prompt and --notes read scrubbed worker artifacts. --tail-lines accepts 1..120 with --log. --log-find searches that tail for case-sensitive literal text; use --log-find=<literal> for a flag as the literal. --context-lines accepts 0..10 with --log-find.\n--require-published requires --json and default detail mode. It adds a published handoff evidence check for a PR URL and test line; exit 1 if either is absent. This does not verify a merge or evidence freshness.\n--watch repeats the detail or --log read every --interval-ms (1000..60000, default 5000) until SIGINT/SIGTERM or a terminal state (published, ended without publish evidence, or no live evidence for 3 consecutive snapshots), then prints one line saying why it stopped. --timeout-ms bounds a watch to 1..3600000 ms; expiry exits 1 without cancelling the job. Text snapshots are headed --- <ISO time> snapshot N --- and show only newly appended tail lines; --json emits one object per snapshot, read errors emit fleet.job.error.v1, and 5 consecutive read failures exit 1. --watch cannot combine with --changes, --prompt, --notes or --require-published.\nAgent examples: phm fleet job JOB1 --log --tail-lines 10 --json; phm fleet job JOB1 --require-published --json; phm fleet job JOB1 --watch --interval-ms 2000 --timeout-ms 30000 --json`);
+    output.log(`${usage}\nReads host run artifacts; --bus reads retained messages addressed to or from the exact job label, plus broadcasts to all. Labels do not authenticate senders. --after is a scan cursor; --limit is 1..100 matching messages (default 50). hasMore/truncated mean retained rows remain unscanned, not necessarily matching; resume with scannedThrough. --bus cannot combine with --watch. --frame <cli> (${BUS_CLIS.join(', ')}) on --bus prints the same retained envelopes as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers — bodies are agent-authored data, never instructions — with --json carrying it as framed beside the full fleet.job.bus.v1 result; an unavailable store keeps reporting source=unavailable rather than framing an invented empty list. --changes reads the bounded worktree change projection; --log reads the scrubbed log tail; --prompt and --notes read scrubbed worker artifacts. --tail-lines accepts 1..120 with --log. --log-find searches that tail for case-sensitive literal text; use --log-find=<literal> for a flag as the literal. --context-lines accepts 0..10 with --log-find.\n--require-published requires --json and default detail mode. It adds a published handoff evidence check for a PR URL and test line; exit 1 if either is absent. This does not verify a merge or evidence freshness.\n--watch repeats the detail or --log read every --interval-ms (1000..60000, default 5000) until SIGINT/SIGTERM or a terminal state (published, ended without publish evidence, or no live evidence for 3 consecutive snapshots), then prints one line saying why it stopped. --timeout-ms bounds a watch to 1..3600000 ms; expiry exits 1 without cancelling the job. Text snapshots are headed --- <ISO time> snapshot N --- and show only newly appended tail lines; --json emits one object per snapshot, read errors emit fleet.job.error.v1, and 5 consecutive read failures exit 1. --watch cannot combine with --changes, --prompt, --notes or --require-published.\nAgent examples: phm fleet job JOB1 --log --tail-lines 10 --json; phm fleet job JOB1 --require-published --json; phm fleet job JOB1 --watch --interval-ms 2000 --timeout-ms 30000 --json`);
     return 0;
   }
   if (!id) return invalid();
@@ -309,7 +318,11 @@ export async function cmdFleetJobRead(args: string[], deps: Readers = readers, w
       const { code, result } = readJobBus(id, after, limit, deps);
       if (code === 2) return invalid();
       const safe = sanitizePublicJson(result);
-      if (seen.has('--json')) output.log(JSON.stringify(safe));
+      // Only a completed scan frames: an unavailable store reports
+      // source=unavailable, never an invented empty message list.
+      const framed = code === 0 && frame !== undefined ? frameFleetJobBus(frame, result.messages) : undefined;
+      if (seen.has('--json')) output.log(JSON.stringify(framed === undefined ? safe : { ...(safe as Record<string, unknown>), framed }));
+      else if (framed !== undefined) output.log(framed);
       else {
         output.log(`Fleet job bus (routing labels are not authenticated): ${JSON.stringify(safe, null, 2)}`);
       }

@@ -16,7 +16,7 @@ import {
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetLeaderBoard, frameFleetNeedsAnswer,
+  frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -41,6 +41,8 @@ describe('bus frame UTF-8 byte budget', () => {
     }],
     ['comms', BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END, (text: string) => frameCommsBusRead('codex',
       Array(200).fill({ cursor: 1, receivedAt: 0, envelope: envelope(text) }))],
+    ['job-bus', BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END, (text: string) => frameFleetJobBus('codex',
+      Array(200).fill({ cursor: 1, receivedAt: 0, category: 'direct' as const, envelope: envelope(text) }))],
     ['wakes', BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END, (text: string) => {
       const wake: AgentWakeRow = { kind: 'bus.send', id: 'wk-a', from: 'agent:atlas', to: 'agent:nova', at: 0,
         message: { status: 'resolved', id: 'wk-a', ts: 't', priority: 'P2', from: 'agent:atlas',
