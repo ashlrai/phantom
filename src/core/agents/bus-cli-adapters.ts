@@ -21,6 +21,7 @@ import { busBodyFallbackSummary, busBodySummary, busInboxJobMarker,
   type AgentWakeRow, type BusEnvelopeLookupJob, type ChannelReadMessage, type InboxMessage } from './bus-unified.js';
 import type { BusInboxReceipt } from '../fleet/bus-inbox.js';
 import type { BusEnvelope } from '../fleet/bus-envelope.js';
+import type { readInboxEntries } from '../fleet/mason-inbox.js';
 import type { CommsDraft } from '../comms-agent/store.js';
 import type { CommsDraftsResult } from '../comms-agent/run.js';
 import type { BusWorkJobClaimRef } from './bus-claims.js';
@@ -1062,6 +1063,17 @@ export function frameCommsBusPeers(cli: BusCli, messages: readonly unknown[]): s
 export function frameFleetInboxAcks(cli: BusCli, lines: readonly string[]): string {
   return frameFormattedLines(cli, MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END, lines,
     omitted => `(${omitted} more inbox-acks lines not shown; read inbox-acks again)`);
+}
+
+/** Frame the Leader's durable inbox with its observed source state. */
+export function frameLeaderInbox(cli: BusCli, inbox: Awaited<ReturnType<typeof readInboxEntries>>): string {
+  const lines = [`leader inbox sourceState=${inbox.sourceState}`];
+  for (const { at, source, priority, text } of inbox.entries) {
+    lines.push(`[${at} ${source}${priority === null ? '' : ` ${priority}`}] ${text}`);
+  }
+  if (inbox.entries.length === 0) lines.push('(no entries in this read)');
+  return frameFormattedLines(cli, MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END, lines,
+    omitted => `(${omitted} more leader-inbox lines not shown; read the leader inbox again)`);
 }
 
 /**

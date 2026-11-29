@@ -346,6 +346,14 @@ store names its `state:`/`missing=` line inside the block rather than an
 invented verified pair; `--json` carries the block as `framed` beside the
 full `fleet.claim-drift.v1` result.
 
+`phm leader inbox --frame <cli>` reads the same durable inbox as
+`phm comms inbox read` and `phm fleet inbox-acks`. The block uses the
+shared BEGIN/END UNTRUSTED MASON INBOX markers and reports `sourceState`,
+including missing or degraded stores. It renders each entry as a single
+line with its timestamp, source and optional priority. With `--json`,
+`framed` accompanies the full `leader.inbox.v1` result. The flag is
+available only on inbox reads.
+
 ## Write
 
 POST `/api/verse/agent-bus` sends one envelope; the caller needs

@@ -5556,6 +5556,13 @@ carries it as `framed` beside the full result the same way, the flag
 is refused without `--session-id` — the only mode that returns
 messages — and an unavailable read frames nothing.
 
+`frameLeaderInbox(cli, inbox)` renders `phm leader inbox --frame <cli>`
+under the shared BEGIN/END UNTRUSTED MASON INBOX markers. It includes the
+observed `sourceState` and one bounded, scrubbed `[at source priority] text`
+row per entry. With `--json`, `framed` accompanies the full
+`leader.inbox.v1` result, including its structured outbox and CEO plan
+log. The flag is available only on inbox reads.
+
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
 message store (`inspectBusInbox` pass-through), the identity registry (counts,
