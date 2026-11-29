@@ -3048,6 +3048,24 @@
  *     halt-requested reads, become work instead of sitting in a
  *     state file `phm fleet automerge-canary status` only ever
  *     shows the last read of (automergeCanaryBacklogItems below);
+ *   - the Leader thread's undelivered-delivery set: every proactive
+ *     Leader→Mason message postLeaderMessage and
+ *     syncLeaderMemosToThread append to
+ *     ~/.ashlr/vision/leader/thread.jsonl with telegram 'pending',
+ *     which drainLeaderThread in the comms cycle delivers through a
+ *     20-per-pass, under-72-hour, gate-held, attempt-counted queue —
+ *     'failed' at 3 attempts — so readLeaderThreadUndelivered's
+ *     dead-letter list ('failed', or 'pending' past the offer window)
+ *     is content Mason may never have seen (leaderThreadBacklogItems
+ *     below). Until now the only reader was the unified inbox's
+ *     leader-delivery warn items, a report an operator had to open, so
+ *     recurring dead letters never became work; pending cells fold per
+ *     (kind, channel) and 'failed' as one transport cell at the
+ *     three-message / two-UTC-day bars, an unreadable delivery index
+ *     emits a source-health item, degraded reads are stated lower
+ *     bounds, and items emit only for the fleet's own repository
+ *     since the thread describes this install's comms and carries no
+ *     repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3293,6 +3311,7 @@ import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
 import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
 import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
+import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7059,6 +7078,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // empty source, and items emit only for the fleet's own
   // repository since the canary describes this install's merge path.
   await feed('automergeCanaryBacklogItems', () => automergeCanaryBacklogItems({ repo }));
+
+  // Leader thread dead letters: postLeaderMessage and
+  // syncLeaderMemosToThread append every proactive Leader→Mason message
+  // to ~/.ashlr/vision/leader/thread.jsonl with telegram 'pending', and
+  // drainLeaderThread in the comms cycle offers at most 20 pending
+  // messages under 72 h old per pass — held by the quiet-hours and
+  // one-question gate, paced, attempt-counted, 'failed' at 3 — so a
+  // message the drain can no longer deliver ('failed', or 'pending'
+  // past the offer window) is content Mason may never have seen on his
+  // phone. readLeaderThreadUndelivered is the read-only scan listing
+  // exactly that set, but its only consumer was the unified inbox's
+  // leader-delivery warn items — a report an operator had to open — so
+  // recurring dead letters never became work (leaderThreadBacklogItems
+  // below). Pending cells fold per (kind, channel) at the
+  // three-message / two-UTC-day bars with the never-attempted split
+  // quoted; 'failed' folds as one transport cell; an 'unavailable'
+  // delivery-index read emits a source-health item because
+  // pendingOutbound throws on the same read and the drain then
+  // delivers nothing; 'degraded' tails are stated lower bounds; and
+  // items emit only for the fleet's own repository since the thread
+  // describes this install's comms and carries no repo column.
+  await feed('leaderThreadBacklogItems', () => leaderThreadBacklogItems({ repo }));
   return { items, errors };
 }
 
