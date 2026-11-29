@@ -2082,9 +2082,11 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   resolve rate down >=10 points to <=70% of the prior on >=20-task
   reports, cost per merged change up >=50%
   from a positive baseline, proposals filed or rejection lessons
-  written stalled at zero against theirs, judge failure rate up >=15
-  points to >=25% on >=10-call endpoints, dispatch-to-verdict median
-  latency doubled past 4h on >=8-pair endpoints, the
+  written stalled at zero against theirs, judge calls stalled at zero
+  while the newest endpoint still filed >=3 proposals, judge failure
+  rate up >=15 points to >=25% on >=10-call endpoints,
+  dispatch-to-verdict median latency doubled past 4h on >=8-pair
+  endpoints, the
   partial-capture proposal share up >=20 points to >=40%, or per-job
   recorded memory footprint (RSS·hours per memory-accounted job) up
   >=50% on >=5-job endpoints; the snapshot's byEngine split folds the

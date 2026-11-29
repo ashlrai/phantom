@@ -12,7 +12,8 @@
  * API, each answering what the trend looks like now, never what kept
  * getting worse. A fleet whose realized merges kept halving week over
  * week, whose cost per merged change kept climbing, whose judge calls
- * kept failing to verdict, whose proposals waited twice as long for
+ * kept failing to verdict or stopped recording judgments while
+ * proposals kept filing, whose proposals waited twice as long for
  * judgment, whose filed proposals increasingly carried no usable diff,
  * or whose proposal and lesson writers silently stalled, or whose
  * recorded jobs kept holding more memory·time each, or whose newest
@@ -60,7 +61,10 @@
  *    ≤SCORECARD_CAPABILITY_KEEP_RATIO of the prior's; cost-rise only
  *    on a ≥SCORECARD_COST_RISE_RATIO week-over-week rise from a positive
  *    baseline; the stall cells only when the newest count hit zero
- *    against their baselines; judge-failure-rise only when both
+ *    against their baselines — judge-stall additionally requires the
+ *    newest proposals.filed to still clear SCORECARD_PROPOSALS_BASELINE,
+ *    since intake continuing is what separates a dead verdict pipeline
+ *    from a quiet fleet; judge-failure-rise only when both
  *    endpoints recorded ≥SCORECARD_JUDGE_MIN_CALLS judge calls and the
  *    failure rate jumped ≥SCORECARD_JUDGE_FAILURE_JUMP to at least
  *    SCORECARD_JUDGE_FAILURE_BAR; verdict-latency-rise only when both
@@ -471,6 +475,22 @@ const SIGNALS: readonly SignalSpec[] = [
       `- ${window} rejection lessons written: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — stalled at zero against the ≥${SCORECARD_LESSONS_BASELINE} baseline bar.`,
     body: `rejectionLessonsWritten counts 'self-improve:written' decision rows — the anti-playbook lesson writer's own telemetry (ScorecardLearning over the decisions ledger). Zero after a real baseline means rejected-work lessons stopped being written — check sweepRejectionLearning and the self-improve decision path on the daemon tick. A legitimately quiet window (no rejections to learn from) explains a zero too, which is why this stays a question, not a verdict.`,
     title: (window) => `Fleet scorecard ${window}: rejection lessons written fell to zero week over week`,
+  },
+  {
+    key: 'judge-stall',
+    section: 'judge',
+    field: 'calls',
+    sectionName: 'judge',
+    fires: ({ newest, priorValue, newestValue }) => {
+      const newestFiled = proposalFiled(newest.record);
+      return priorValue >= SCORECARD_JUDGE_MIN_CALLS &&
+        newestValue === 0 &&
+        newestFiled !== undefined && newestFiled >= SCORECARD_PROPOSALS_BASELINE;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} judge calls: ${priorValue} 'judged' decision row(s) (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — zero judgments while ${shown(proposalFiled(newest.record))} proposal(s) filed at the newest endpoint, past the ≥${SCORECARD_PROPOSALS_BASELINE}-filed intake bar; the ≥${SCORECARD_JUDGE_MIN_CALLS}-call prior baseline makes the silence a stall rather than a quiet week.`,
+    body: `judge.calls counts 'judged' action rows in the decisions ledger — ScorecardJudge over readDecisionsDetailed in src/core/fleet/scorecard.ts, the same ledger judge-failure-rise and verdict-latency-rise read. Both judge call sites write 'judged' only when a judge client actually ran: the manager's judge sweep records 'escalated' with reason 'manager-judge-unavailable' when resolveIndependentReviewer finds none (src/core/fleet/manager.ts), and the inbox merge gate's inline judge records 'escalated' 'manager judge unavailable — gate 7 fail closed' and leaves the proposal PENDING (src/core/inbox/merge.ts). Zero 'judged' rows while proposals keep filing means every merge attempt fails closed at the verdict step — auto-merge stays armed but nothing can earn a 'ship', so realized merges starve downstream of a pipeline that looks alive. judge-failure-rise cannot see it (failureRate is null at zero calls), verdict-latency-rise has no proposed→judged pairs to time, and proposals-stall stays quiet because intake never stopped. Check judge client resolution and reviewer independence — provider auth, quota and engine availability behind resolveIndependentReviewer and getActiveClient — \`phm fleet judge-health --json\` for the live kappa/failure read, and the decisions ledger's 'escalated' rows for the accumulating 'manager-judge-unavailable' and 'gate 7 fail closed' reasons. A legitimately quiet pipeline — every filed proposal still in verification, none yet merge-eligible — explains a zero too, which is why this stays a question, not a verdict.`,
+    title: (window) => `Fleet scorecard ${window}: judge calls fell to zero while proposals kept filing week over week`,
   },
   {
     key: 'judge-failure-rise',

@@ -365,6 +365,83 @@ describe('scorecardTrendBacklogItems', () => {
     })).toEqual([]);
   });
 
+  it('emits a judge-stall item when judged rows hit zero while proposals keep filing', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const stalled = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        judge: stalled
+          ? { calls: 0, rate: null, failures: { parse: 0, network: 0, total: 0 } }
+          : { calls: 20, rate: 0.1, failures: { parse: 1, network: 1, total: 2 } },
+        proposals: { value: stalled ? 6 : 5 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-judge-stall']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain("judge calls: 20 'judged' decision row(s)");
+    expect(item.prompt).toContain('→ 0');
+    expect(item.prompt).toContain('6 proposal(s) filed');
+    expect(item.prompt).toContain('intake bar');
+    expect(item.prompt).toContain('manager-judge-unavailable');
+    expect(item.prompt).toContain('gate 7 fail closed');
+    expect(item.prompt).toContain('judge-health');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps judge-stall honest: thin priors, nonzero newest, dead intake, unknown filed and degraded endpoints stay quiet', async () => {
+    const mk = (
+      newest: JudgeInit,
+      prior: JudgeInit,
+      newestFiled: number | null = 6,
+      newestProposalsSq: Sq = SQ,
+    ): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({
+          judge: d === 1 ? newest : prior,
+          proposals: {
+            value: d === 1 ? newestFiled : 5,
+            ...(d === 1 ? { sq: newestProposalsSq } : {}),
+          },
+        })));
+      }
+      return history(records);
+    };
+    const judged = (calls: number | null, sq?: Sq): JudgeInit => ({
+      calls,
+      rate: calls === 0 || calls === null ? null : 0.1,
+      failures: calls === 0 || calls === null
+        ? { parse: 0, network: 0, total: 0 }
+        : { parse: 1, network: 1, total: 2 },
+      ...(sq !== undefined ? { sq } : {}),
+    });
+    const run = (h: ScorecardHistoryReadResult) => scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: h, now: new Date(NOW),
+    });
+    // Prior under the ≥10-call baseline — a quiet judge history cannot stall.
+    expect(await run(mk(judged(0), judged(6)))).toEqual([]);
+    // Newest still judging — a thin week is not a stall.
+    expect(await run(mk(judged(2), judged(20)))).toEqual([]);
+    // Intake also stopped — proposals-stall's evidence, not judge-stall's.
+    expect((await run(mk(judged(0), judged(20), 0))).map((i) => i.id))
+      .toEqual(['fleet-scorecard-7d-proposals-stall']);
+    // Newest filed under the ≥3 intake bar cannot prove intake continued.
+    expect(await run(mk(judged(0), judged(20), 2))).toEqual([]);
+    // Unknown filed at the newest endpoint stays unknown, never a zero-proof.
+    expect(await run(mk(judged(0), judged(20), null))).toEqual([]);
+    // A degraded judge section at either endpoint can never fire.
+    expect(await run(mk(judged(0, DEGRADED_SQ), judged(20)))).toEqual([]);
+    expect(await run(mk(judged(0), judged(20, DEGRADED_SQ)))).toEqual([]);
+    // A degraded proposals section leaves newest filed unknown.
+    expect(await run(mk(judged(0), judged(20), 6, DEGRADED_SQ))).toEqual([]);
+    // Improvement emits nothing.
+    expect(await run(mk(judged(25), judged(20)))).toEqual([]);
+  });
+
   it('emits a verdict-latency-rise item when the dispatch-to-verdict median doubles past 4h on ≥8-pair endpoints', async () => {
     const H = 60 * 60 * 1000;
     const records: ScorecardSnapshotRecord[] = [];
