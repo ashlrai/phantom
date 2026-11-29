@@ -228,7 +228,7 @@ describe('readNodesPlan', () => {
     expect(plan.assignable.map(a => a.job)).toEqual(['RQ-FIX-MAIN-1']);
     expect(plan.unassigned).toBe(1);
     expect(plan.unassigned_reasons).toEqual([{ lane: 'codex-personal', jobs: 1,
-      why: 'the codex-personal lane cannot run code-writing jobs on another computer yet; no free slots left in this plan' }]);
+      why: 'the codex-personal lane cannot run code-writing jobs on another computer — the codex-worktree pack is not shipped yet; no free slots left in this plan' }]);
   });
 
   it('assigns a host-bound row only here even when this computer lacks the lane', async () => {

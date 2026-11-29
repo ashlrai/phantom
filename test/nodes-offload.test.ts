@@ -204,7 +204,7 @@ describe('nodes offload', () => {
     expect(report.moves.map(m => m.job)).toEqual(['RQ-REVIEW-J3']);
     const why = (id: string) => report.stays.find(s => s.job === id)?.why;
     expect(why('RQ-FIX-MAIN-9')).toBe('this job is bound to this computer; waiting here');
-    expect(why('RQ-IMPROVE-7')).toBe('the claude lane cannot run code-writing jobs on another computer yet; waiting here');
+    expect(why('RQ-IMPROVE-7')).toBe('the claude lane cannot run code-writing jobs on another computer — the claude-worktree pack is not shipped yet; waiting here');
   });
 
   it('a lane-ready computer without the pack cap is named, not chosen', async () => {
