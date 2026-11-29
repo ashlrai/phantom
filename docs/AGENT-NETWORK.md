@@ -61,8 +61,8 @@ phm nodes --can-take claude --json
 ```
 
 `phm nodes` prints one row per known computer: reachable or not, whether Phantom
-is running there, free memory, CPU headroom, lanes, running jobs and a
-plain-words state such as `ready for work` or `offline since 10:42`.
+is running there, free memory, CPU headroom, lanes, free slots, running jobs and
+a plain-words state such as `ready for work` or `offline since 10:42`.
 `--can-take <lane>` lists only the computers that can take a job for that lane
 now and recommends one: ready remote computers first, most free slots first,
 then name to break ties. A queue lane name such as `codex-personal` resolves

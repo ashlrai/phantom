@@ -1,7 +1,7 @@
 /** `phm nodes [--json] [--can-take <lane>]`: one read-only row per known computer. Thin: core/fleet/nodes-view.ts does the work. */
 import { validCap } from '../core/drive/nodes/state.js';
 import { readQueueOrder } from '../core/queue/order.js';
-import { readNodesPlan, type NodesPlan } from '../core/fleet/nodes-plan.js';
+import { planNode, readNodesPlan, type NodesPlan } from '../core/fleet/nodes-plan.js';
 import { defaultNodeProbe, doctorText, readNodesDoctor, type NodeProbe } from '../core/fleet/nodes-doctor.js';
 import { offloadText, readNodesOffload, writeOffloadEnabled, readOffloadEnabled, type NodesOffloadDeps } from '../core/fleet/nodes-offload.js';
 import { defaultRunsDir, dispatchNodeJob, planOnlyAdapter, type NodeDispatchDeps, type NodeDispatchResult } from '../core/fleet/nodes-dispatch.js';
@@ -24,7 +24,7 @@ const USAGE = `Usage: phm nodes [--json] [--discover] [--can-take <lane>]
        phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]
 
 One row per known computer: reachable or not, whether Phantom is running there,
-free memory, CPU headroom, lanes, running jobs and a plain-words state.
+free memory, CPU headroom, lanes, free slots, running jobs and a plain-words state.
 --can-take <lane> lists only the computers that can take a job for that lane now.
 --discover also lists Tailscale computers that have not joined, each with the command that joins it to this
 computer's node pool (run it on that computer; no command when this computer has no node pool). JSON adds
@@ -76,6 +76,10 @@ function line(node: NodeRow): string {
     // Only a gh-advertising computer has a verdict to report; everyone else's
     // row stays as quiet as before.
     ...(Array.isArray(node.lanes) && node.lanes.includes('gh') ? [`gh auth ${node.auth}`] : []),
+    // The plan's slot rule, not the raw advertisement: an offline, not-running
+    // or held computer reads 0 and an unconfirmed one reads unknown, the same
+    // number `phm nodes plan` suggests and `phm nodes pool` totals.
+    `free slots ${unknownOr(planNode(node).suggested_slots, String)}`,
     `jobs ${unknownOr(node.jobsRunning, jobs => String(jobs.length))}`,
   ].join(' | ');
 }

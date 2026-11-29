@@ -471,15 +471,15 @@ describe('phm nodes', () => {
 
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
-      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | jobs 0',
-      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | jobs 0',
+      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0',
+      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0',
     ].join('\n'));
     vi.restoreAllMocks();
     // A gh-advertising computer also names the login verdict its live sessions
     // last reported — the same fence routing applies to gh jobs.
     const gh = await run([], deps(tailnet([peer('node-b', true)]),
       registry([node('node-a'), node('node-b', { caps: ['gh'], auth: 'missing' })])));
-    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | jobs 0');
+    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0');
     vi.restoreAllMocks();
     for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
       ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
