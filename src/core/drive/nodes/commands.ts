@@ -577,12 +577,38 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         if (rec === undefined || rec.expiresAt <= state.observedAt) throw stale(s.nodeId, s.session);
         // An empty pull has three honest readings: nothing open to this
         // session's scopes, open work this session cannot run (a cap, auth or
-        // decline fence — not counted), or open work that fit but routed to
+        // decline fence — never `open`), or open work that fit but routed to
         // other nodes or waits on a free slot. `open` counts the last group
         // from the same snapshot, so "no job" never masquerades as an empty
-        // queue while work this node could do sits elsewhere.
-        const open = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
-          routable(j, state.observedAt) && jobBlockers(rec, j).length === 0).length;
+        // queue while work this node could do sits elsewhere. The fenced
+        // group gets its own count: `fenced` names how many in-scope routable
+        // jobs this node's fences exclude, split by fence kind, with the
+        // union of required caps those jobs name that a --caps rejoin could
+        // advertise — so "no job" never reads as an empty queue while work
+        // waits on a lane this node does not have. A required phm-<version>
+        // build marker counts under caps but is never listed: no --caps
+        // choice serves it (self-update does), the same rule
+        // versionCapNote applies to route fixes.
+        const scoped = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
+          routable(j, state.observedAt)).map(j => jobBlockers(rec, j));
+        const open = scoped.filter(blockers => blockers.length === 0).length;
+        const fencedBy = { caps: 0, auth: 0, declined: 0 };
+        const capsNeeded = new Set<string>();
+        let fenced = 0;
+        for (const blockers of scoped) {
+          if (blockers.length === 0) continue;
+          fenced++;
+          for (const b of blockers) {
+            const kind = b.split(':')[0];
+            if (kind === 'caps') {
+              fencedBy.caps++;
+              if (b.startsWith('caps:')) {
+                for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+              }
+            } else if (kind === 'auth') fencedBy.auth++;
+            else if (kind === 'declined') fencedBy.declined++;
+          }
+        }
         // Claims this session still holds are none of the above: the jobs are
         // running under this node and session, so they are not routable and
         // never counted in `open` — yet "no job" would read as an idle node
@@ -604,6 +630,9 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
           ...(open > 0 ? { open } : {}),
+          ...(fenced > 0 ? { fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
+            declined: fencedBy.declined,
+            ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}) } } : {}),
           ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;

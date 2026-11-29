@@ -362,11 +362,17 @@ never masks a dead session. The same answer carries this node's own admission
 facts when it has them — `slots` (the advertised bound, absent when unbounded),
 `held` (the last measured capacity hold), `open` (routable jobs in this
 node's owner scopes that pass its capability fences but routed to other nodes
-or wait on a free slot) and `heldClaims` (the jobs this session already
+or wait on a free slot), `fenced` (routable jobs in those scopes this node's
+fences exclude: `jobs` counts them once, `caps`/`auth`/`declined` count the
+jobs each fence kind rejects — a job can sit under several — and `capsNeeded`
+names the sorted union of required caps those jobs carry that a `--caps`
+rejoin could advertise, never a `phm-<version>` build marker) and `heldClaims`
+(the jobs this session already
 holds: each entry names the job id and its lease expiry, never the fencing
 tokens, which were delivered once at pull) — so an idle node can tell an
-empty queue from held capacity, work that went elsewhere, or work it is
-still running; text mode says so in plain words and leads with "No new job"
+empty queue from held capacity, work that went elsewhere, work it is still
+running, or work waiting on a lane, login or decline it does not have; text
+mode says so in plain words and leads with "No new job"
 when claims are held. In a
 configured pool, `held` comes from the same shared host capacity view as
 placement. A fresh hold reported by a sibling worker on that host applies to
