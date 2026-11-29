@@ -215,16 +215,38 @@ async function discover(repoArg: string | undefined, dryRun: boolean, json: bool
 
 async function outcomes(json: boolean): Promise<number> {
   const { readLedger, scoreOutcomes, summarizeBySource } = await import('../core/improve/outcomes.js');
+  const { proposalDeliveryCosts, summarizeProposalCosts } = await import('../core/improve/proposal-cost.js');
   const read = readLedger();
   const scored = scoreOutcomes(read.records);
   const sources = summarizeBySource(scored);
-  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources }, null, 2)); return 0; }
+  // Delivery-cost evidence joins each scored proposal to its backlog task
+  // record; an unreadable store degrades to "no cost evidence", never a throw.
+  const [cloudTasks, devinTasks] = await Promise.all([
+    import('../core/cloud/store.js').then((m) => { try { return m.listCloudTasks(Number.MAX_SAFE_INTEGER); } catch { return []; } }),
+    import('../core/devin/store.js').then((m) => { try { return m.listDevinTasks(Number.MAX_SAFE_INTEGER); } catch { return []; } }),
+  ]);
+  const costs = summarizeProposalCosts(scored, proposalDeliveryCosts({ cloud: cloudTasks, devin: devinTasks }));
+  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources, costs }, null, 2)); return 0; }
   if (!read.intact) console.log(`warn ledger not intact: ${read.reasons.join(', ')}`);
   if (!scored.length) { console.log('No registered proposals yet.'); return 0; }
   for (const o of scored) console.log(`${o.proposalId}  ${o.status.padEnd(9)} ${o.metric.name}${o.effect !== null ? ` ${o.effect > 0 ? '+' : ''}${o.effect}` : ''}  ${o.title}`);
   console.log('');
   const pct = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100)}%`;
   for (const s of sources) console.log(`${s.key}: ${s.measured} measured, ${s.unknown} unknown, improvement rate ${pct(s.improvementRate)}${s.key === 'deterministic' ? ' (baseline)' : `, vs deterministic ${s.versusDeterministic === null ? 'unknown' : `${s.versusDeterministic > 0 ? '+' : ''}${Math.round(s.versusDeterministic * 100)} pts`}`}`);
+  console.log('');
+  console.log('delivery cost (recorded figures only — Devin ACUs are measured session spend, cloud figures are launch-time estimates, never measured spend):');
+  console.log(`  ${costs.priced} of ${scored.length} scored proposals joined to a backlog delivery task`);
+  const fmtAcu = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100) / 100} ACU`;
+  const fmtUsd = (v: number | null) => v === null ? 'unknown' : `$${v.toFixed(2)}`;
+  for (const k of costs.kinds) {
+    if (k.priced === 0) continue;
+    const bits: string[] = [];
+    if (k.acusKnown > 0) bits.push(`${fmtAcu(k.acusTotal)} across ${k.acusKnown} devin${k.acusPerNetImprovement !== null ? ` (${fmtAcu(k.acusPerNetImprovement)} per net improvement)` : ''}`);
+    if (k.estUsdKnown > 0) bits.push(`${fmtUsd(k.estUsdTotal)} launch-estimate across ${k.estUsdKnown} cloud${k.estUsdPerNetImprovement !== null ? ` (${fmtUsd(k.estUsdPerNetImprovement)} per net improvement)` : ''}`);
+    const unfigured = k.priced - k.acusKnown - k.estUsdKnown;
+    if (unfigured > 0) bits.push(`${unfigured} priced without a recorded figure`);
+    console.log(`  ${k.kind.padEnd(24)} ${k.priced}/${k.outcomes} priced — ${bits.join('; ') || 'no recorded cost figure'}`);
+  }
   return 0;
 }
 

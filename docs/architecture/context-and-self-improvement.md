@@ -100,6 +100,21 @@ A proposal earns credit only from a metric it declares up front:
   chosen by the deterministic rules are the baseline; each exact engine/model
   pair is a fixed-model group. A rate or comparison needs at least three
   measured outcomes on each side, otherwise it is reported as unknown.
+  The same report joins each scored proposal back to the backlog task that
+  delivered it (`src/core/improve/proposal-cost.ts`, the same
+  `backlogProposalId(task.id)` hash registration uses) and prints per-kind
+  delivery-cost coverage: Devin sessions contribute their last-read measured
+  `acusConsumed` (the `maxAcu` cap is a budget bound, never spend, and is
+  never substituted), cloud tasks contribute the flat `estimatedCostUsd`
+  launch estimate — labeled an estimate, never measured spend, and never
+  summed with ACUs. Per kind it reports recorded totals plus cost per unit
+  of *measured* net improvement (spend on unmeasured or unchanged
+  deliveries counts in the numerator), which stays unknown unless the
+  cost-known subset nets positive. Proposals with no task record — manual
+  `register` entries and `improve propose` PRs — stay unpriced, and an
+  unreadable task store degrades to "no cost evidence", never a throw.
+  This is evidence only: ranking and admission still key on measured
+  outcome leverage, not cost.
 * `phm improve promote <id> --repo <dir> [--queue-merge]` evaluates the promotion
   gate: the PR is on an improvement-owned branch (`improve/*`, `ashlr-cloud/*`),
   targets the default branch, is not from a fork, has every reported check
@@ -288,7 +303,12 @@ nothing; proposals remain advisory until a human or a gated flow acts on them.
   same ledger so all autonomous work shares one outcome record.
 * Post-merge re-measurement and revert/regression observations
   (`src/core/fleet/post-merge-observations.ts`) subtract credit.
-* Leverage per unit of cost once usage receipts can be joined to proposals.
+* ~~Leverage per unit of cost once usage receipts can be joined to
+  proposals.~~ Joined: `phm improve outcomes` reports per-kind delivery-cost
+  coverage and cost per measured net improvement (`proposal-cost.ts`).
+  Remaining: enough measured-cost coverage to weight ranking or admission —
+  today the figures are evidence for a human or a later gated change, not a
+  policy input.
 
 ## 6. Decisions for the operator
 
