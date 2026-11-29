@@ -37,6 +37,28 @@ leave probable-flake and update-branch readiness unreachable. The exclusion is d
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails
 toward unknown, never toward clean.
+
+The per-PR run set applies the same idea from the other side. Workflows
+whose pull_request/pull_request_target runs are not checks of the ref's
+merge-worthiness and whose checkout can never prove the analyzed head on
+those events (`perf-budget`, `install-smoke` and `pr-topology`, matched
+by workflow file basename) are not PR check evidence. An unpinned
+checkout on those events resolves to the event merge commit or base ref,
+and a checkout pinned to the default branch resolves to the base tip, so
+every job log they emit on a PR head is unverifiable by construction:
+counted as evidence each could only mark the PR's freshness unknown —
+and because one unverifiable run drops the whole PR's observations, a
+single advisory run per PR (perf-budget fires on every PR
+open/reopen/ready) would silence every verifiable check beside it. Their
+failures could never have been attributed to the head anyway — an
+unverifiable log produces no group — so excluding them loses no evidence
+while restoring freshness for the checks that do verify, and a PR left
+with no check runs at all reads `unknown` (`non-check-runs-only`), never
+`fresh`. Master and schedule evidence is unaffected: the exclusion
+applies only to the per-PR run set, where perf-budget's daily drift run
+and install-smoke's push runs still count. As on master the exclusion is
+deliberately narrow: an advisory-sounding workflow the list has never
+seen still counts and fails toward unknown.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`

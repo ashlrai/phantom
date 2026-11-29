@@ -56,6 +56,33 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
 ]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
+// The per-PR counterpart of NON_CHECK_MASTER_WORKFLOWS: workflows whose
+// pull_request/pull_request_target runs are not checks of the ref's
+// merge-worthiness and whose checkout can never prove the analyzed head
+// on those events. An unpinned checkout there resolves to the event
+// merge commit or base ref, and a checkout pinned to the default branch
+// resolves to the base tip, so every job log these workflows emit on a
+// PR head is unverifiable by construction. Counted as evidence such a
+// run could only mark the PR's freshness unknown -- and because one
+// unverifiable run drops the whole PR's observations, a single advisory
+// run per PR would silence every verifiable check beside it: perf-budget
+// runs on every PR open/reopen/ready and install-smoke on installer-path
+// PRs, both with unpinned checkouts and both declared non-required, and
+// pr-topology is shadow telemetry that checks out the default branch.
+// Their failures could never have been attributed to the head anyway --
+// an unverifiable log produces no group -- so excluding them loses no
+// evidence while restoring freshness for the checks that do verify.
+// Master and schedule evidence is unaffected: the exclusion applies
+// only to the per-PR run set. The exclusion is deliberately narrow, as
+// on master: a workflow the list has never seen still counts, so an
+// unrecognized advisory workflow fails toward unknown, never toward
+// clean.
+const NON_CHECK_PR_WORKFLOWS = new Set([
+  'perf-budget.yml',
+  'install-smoke.yml',
+  'pr-topology.yml',
+]);
+
 function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, total: number | undefined): rows is T[] {
   return Array.isArray(rows) && rows.length === total && rows.length <= 100 &&
     rows.every(row => Number.isSafeInteger(row?.id) && row.id > 0) &&
@@ -2721,7 +2748,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       continue;
     }
     const seen = new Set<number>();
-    const latest = data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    const latest = data.workflow_runs
+      .filter(r => !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(r.path)))
+      .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    // Every run on the branch was a non-check advisory workflow: the PR
+    // has no verifiable check evidence, which is unknown -- never fresh.
+    if (latest.length === 0) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'non-check-runs-only' }); continue; }
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;

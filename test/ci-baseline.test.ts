@@ -599,6 +599,102 @@ describe('CI baseline evidence', () => {
     expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
     expect(calls.some(c => (c[1] ?? '').includes('/runs/60/'))).toBe(false);
   });
+  it('excludes non-check advisory workflows from PR evidence', async () => {
+    // perf-budget runs on every PR open/reopen/ready and install-smoke on
+    // installer-path PRs with unpinned checkouts, and pr-topology is
+    // pull_request_target shadow telemetry pinned to the default branch:
+    // on pull_request events none can prove the head, so each unverifiable
+    // log would mark the whole PR unknown and drop the verifiable ci.yml
+    // evidence beside it. Their runs leave the per-PR set before any
+    // jobs or logs fetch.
+    const { gh, calls } = github({ count: 1, pass: true });
+    const poison = '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  persist-credentials: false\n##[endgroup]\n';
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      for (const [run, job] of [[70, 170], [71, 171], [72, 172]] as const) {
+        if (endpoint.includes(`/runs/${run}/jobs`)) {
+          return { ok: true, stdout: JSON.stringify({ total_count: 1, jobs: [{ id: job, conclusion: 'failure', head_sha: head }] }), stderr: '' };
+        }
+        if (endpoint.includes(`/jobs/${job}/logs`)) return { ok: true, stdout: poison, stderr: '' };
+      }
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('branch') !== 'feature') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 3;
+      base.workflow_runs.push(
+        { id: 70, workflow_id: 88, status: 'completed', conclusion: 'failure', head_sha: head, path: '.github/workflows/perf-budget.yml', event: 'pull_request' },
+        { id: 71, workflow_id: 89, status: 'completed', conclusion: 'failure', head_sha: head, path: '.github/workflows/install-smoke.yml', event: 'pull_request' },
+        { id: 72, workflow_id: 90, status: 'completed', conclusion: 'failure', head_sha: head, path: '.github/workflows/pr-topology.yml', event: 'pull_request_target' },
+      );
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.freshness).toEqual([{ pr: 1, head, state: 'fresh' }]);
+    expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    for (const run of [70, 71, 72]) expect(calls.some(c => (c[1] ?? '').includes(`/runs/${run}/`))).toBe(false);
+  });
+  it('reads a PR whose runs are all non-check workflows as unknown, never fresh', async () => {
+    const { gh } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('branch') !== 'feature') return gh(args);
+      return { ok: true, stdout: JSON.stringify({ total_count: 1, workflow_runs: [{ id: 70, workflow_id: 88, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/perf-budget.yml', event: 'pull_request' }] }), stderr: '' };
+    });
+    expect(report.freshness).toEqual([{ pr: 1, head, state: 'unknown', reason: 'non-check-runs-only' }]);
+    expect(report.groups).toEqual([]);
+  });
+  it('still counts master runs of workflows excluded from PR evidence', async () => {
+    // The exclusion is per-PR only: perf-budget's schedule/push runs on
+    // master are real baseline evidence (the daily drift run), so a
+    // master-tip perf-budget run still enters evidence collection and
+    // its parsed failures group as master-observed.
+    const { gh } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (endpoint.includes('/runs/80/jobs')) {
+        return { ok: true, stdout: JSON.stringify({ total_count: 1, jobs: [{ id: 180, conclusion: 'failure', head_sha: master }] }), stderr: '' };
+      }
+      if (endpoint.includes('/jobs/180/logs')) {
+        return { ok: true, stdout: `##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  persist-credentials: false\n##[endgroup]\n${fixture('perf-shared')}`, stderr: '' };
+      }
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 80, workflow_id: 91, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/perf-budget.yml', event: 'schedule' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.master).toEqual({ head: master, known: true });
+    const perf = report.groups.filter(g => g.testId.includes('(perf-budget)'));
+    expect(perf).toHaveLength(2);
+    for (const group of perf) expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail' });
+  });
+  it('still counts unrecognized pull_request workflows as evidence', async () => {
+    // Only the named non-check set is excluded: an advisory-sounding
+    // workflow the list has never seen keeps its unverifiable log in
+    // evidence and the PR stays unknown — fail toward unknown.
+    const { gh } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (endpoint.includes('/runs/70/jobs')) {
+        return { ok: true, stdout: JSON.stringify({ total_count: 1, jobs: [{ id: 170, conclusion: 'success', head_sha: head }] }), stderr: '' };
+      }
+      if (endpoint.includes('/jobs/170/logs')) {
+        return { ok: true, stdout: '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  persist-credentials: false\n##[endgroup]\n', stderr: '' };
+      }
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('branch') !== 'feature') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 70, workflow_id: 88, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/mystery-advisory.yml', event: 'pull_request' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.freshness).toEqual([{ pr: 1, head, state: 'unknown', reason: 'unreadable-log-or-unverified-checkout' }]);
+  });
   it('does not infer independence with unresolved imports', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ imports: "import helper from '#helper';" }).gh);
     expect(report.groups[0]?.classification).toBe('unknown');
