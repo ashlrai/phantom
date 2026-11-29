@@ -663,6 +663,21 @@
  *     models that kept failing verification while staying routable,
  *     a pattern rule rejected every week, and removal proposals that
  *     piled up unreviewed never became work;
+ *   - the router-catalog refresh run journal's recurring adverse
+ *     evidence: the stdout+stderr sink catalogSchedule gives the
+ *     weekly `phm router catalog refresh --json` unit,
+ *     ~/.ashlr/logs/router-catalog.jsonl — one single-line
+ *     router.catalog-refresh.v1 report document per completed run, a
+ *     `Catalog dry run:`/`Catalog applied:` summary line for non-json
+ *     runs, `Catalog refresh failed:` for caught throws, or
+ *     stack-shaped stderr for runs killed before a verdict
+ *     (catalogRefreshRunBacklogItems below). Until now the journal
+ *     had no reader at all — the sibling feed above folds the report
+ *     artifacts' content, never the runs that produce them — so a
+ *     schedule dying before it could write an artifact (the content
+ *     fold's window simply empties while the catalog goes stale), a
+ *     unit drifting off --json, and applies landing on schedule never
+ *     became work;
  *   - the automations firing journal's recurring adverse evidence: the
  *     per-transition {at, event, automationId, firingId, dedupeKey,
  *     repo, state, lane, sourceUrl, laneRef, laneUrl, reason, spendUsd}
@@ -2770,6 +2785,7 @@ import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
 import { repairHandoffBacklogItems } from './repair-handoff-backlog.js';
 import { dispatchProductionBacklogItems } from './dispatch-production-backlog.js';
 import { catalogRefreshBacklogItems } from './catalog-refresh-backlog.js';
+import { catalogRefreshRunBacklogItems } from './catalog-refresh-run-backlog.js';
 import { automationBacklogItems } from './automation-backlog.js';
 import { gatewayActivityBacklogItems } from './gateway-activity-backlog.js';
 import { frictionFlagBacklogItems } from './friction-flag-backlog.js';
@@ -3982,6 +3998,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the reports describe this
   // install's router catalog and carry no repository column.
   await feed('catalogRefreshBacklogItems', () => catalogRefreshBacklogItems({ repo }));
+
+  // Router-catalog refresh run journal (~/.ashlr/logs/router-catalog.jsonl
+  // under the user's home — the stdout+stderr sink catalogSchedule gives
+  // the weekly `phm router catalog refresh --json` unit): one single-line
+  // router.catalog-refresh.v1 report document per completed run — the
+  // same object the artifact writer persists — a `Catalog dry run:`/
+  // `Catalog applied:` summary line for non-json runs, the one
+  // `Catalog refresh failed:` verdict per caught throw, or stack-shaped
+  // stderr for runs killed before a verdict. Until now the journal had
+  // no reader at all: catalogRefreshBacklogItems folds the report
+  // artifacts' content evidence, so a schedule dying before it could
+  // write an artifact — the content window simply emptying while the
+  // catalog goes stale — a unit drifting off --json, and applies
+  // landing on schedule never became work
+  // (catalogRefreshRunBacklogItems below). Reports carry generatedAt,
+  // the only dated evidence; failure verdicts, summary lines, crash
+  // clusters and torn fragments are classified off the tail after the
+  // newest non-skewed report — each axis emits only at its recorded
+  // bars (MIN_FAILURES failed runs, APPLIED_MIN consecutive applied
+  // completions, a report past STALE_MS with unmeasured runs still
+  // landing) and pure silence stays silent since host-off and
+  // uninstalled schedule are indistinguishable. Lines count only
+  // under the writer's contract; malformed records and stray stderr
+  // are coverage, never guessed; truncated tails are stated as lower
+  // bounds; and only the fleet's own repository inherits the items
+  // since the journal describes this install's catalog machinery.
+  await feed('catalogRefreshRunBacklogItems', () => catalogRefreshRunBacklogItems({ repo }));
 
   // Automations firing journal: the engine's own audit of every firing
   // transition — intake queues, queue-overflow trims, 7-day expiry
