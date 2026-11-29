@@ -1683,6 +1683,105 @@ function parseInstallSmokeFailures(log: string): Failure[] {
   return out;
 }
 
+// custody.yml's verify job runs three single-command gate steps on
+// macos-15 -- `swift test --package-path tools/custody`, `swift build
+// -c release --package-path tools/custody` and `bash -n
+// scripts/install-custody.sh`. Each prints its own tool's diagnostics
+// (swiftc `error:` lines and `** BUILD FAILED **`/`** TEST FAILED **`,
+// bash `line N: syntax error`) plus the runner's `##[error]Process
+// completed with exit code` step marker: no vitest FAIL, TAP
+// `not ok`, tsc diagnostic or report shape names them, so without step
+// attribution a broken custody helper on master marks masterKnown
+// false and leaves every open PR unknown. The same `##[group]Run` step
+// tracking applies, and a step qualifies only when every script line
+// is the same custody command -- mixed steps, other scripts, `uses:`
+// actions, cancelled steps and passing runs stay unattributed. The
+// workflow triggers on master pushes to the custody paths, a weekly
+// cron and dispatch -- never pull_request -- so these groups are
+// always master-observed. Each step kind groups under its own
+// identity; like the other non-test identities these groups can never
+// resolve through a vitest pass line -- shared-baseline, pr-caused or
+// unknown, never probable-flake. The package's Sources/Tests graph is
+// Swift with no import closure this analyzer can walk, so each group's
+// closed inputs are the workflow step definition and the step's
+// subject file.
+const CUSTODY_STEPS: Record<string, { file: string; names: string }> = {
+  'swift test --package-path tools/custody': { file: 'tools/custody/Package.swift', names: '(custody-test)' },
+  'swift build -c release --package-path tools/custody': { file: 'tools/custody/Package.swift', names: '(custody-build)' },
+  'bash -n scripts/install-custody.sh': { file: 'scripts/install-custody.sh', names: '(custody-installer)' },
+};
+const CUSTODY_INPUTS: Record<string, readonly string[]> = {
+  '(custody-test)': ['.github/workflows/custody.yml', 'tools/custody/Package.swift'],
+  '(custody-build)': ['.github/workflows/custody.yml', 'tools/custody/Package.swift'],
+  '(custody-installer)': ['.github/workflows/custody.yml', 'scripts/install-custody.sh'],
+};
+const CUSTODY_MAX = 8;
+
+function parseCustodyFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the runner's step-failure marker.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let command: string | null = null;
+  let custody: { file: string; names: string } | null = null;
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; disqualified = false; command = null; custody = null;
+    recent.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '') return;
+    if (!Object.hasOwn(CUSTODY_STEPS, line) || (command !== null && line !== command)) { disqualified = true; return; }
+    command = line;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= CUSTODY_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') noteScriptLine(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        custody = !disqualified && command !== null ? CUSTODY_STEPS[command]! : null;
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        custody = !disqualified && command !== null ? CUSTODY_STEPS[command]! : null;
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (custody !== null) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: custody.file, names: custody.names, testId: `${custody.file} > ${custody.names}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
 // The `ci` job's "Memory benchmark regression gate" step on the ubuntu
 // authority 3/3 shard runs `npm run --silent bench:memory -- --check >
 // /dev/null`: the redirect discards the script's pretty-printed JSON
@@ -2269,6 +2368,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     if (result.length >= 100) break;
     result.push(failure);
   }
+  for (const failure of parseCustodyFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
   for (const failure of parseMemoryBenchmarkFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
@@ -2748,7 +2851,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

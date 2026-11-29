@@ -611,6 +611,30 @@ closure. Like the other non-test identities these groups can never
 resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
 `unknown` -- never `probable-flake`.
 
+The custody workflow's verify job gets the same step attribution.
+`.github/workflows/custody.yml` runs three single-command gates on
+macos-15 -- `swift test --package-path tools/custody`, `swift build -c
+release --package-path tools/custody` and `bash -n
+scripts/install-custody.sh` -- and each prints only its own tool's
+diagnostics (swiftc `error:` lines, `** BUILD FAILED **`/`** TEST
+FAILED **`, bash `line N: syntax error`) plus the runner's step-failure
+marker, so a broken custody helper on master used to mark the whole tip
+unknown. The analyzer attributes the marker when every script line in
+the `##[group]Run` block is the same custody command; mixed steps,
+other swift invocations, `uses:` actions, cancelled and passing steps
+stay unattributed. Failures group per step kind under
+`tools/custody/Package.swift > (custody-test)` and `> (custody-build)`
+-- the package's Sources/Tests graph is Swift with no import closure
+the analyzer can walk, so each group's closed inputs are the workflow
+step definition and the package manifest -- and under
+`scripts/install-custody.sh > (custody-installer)` for the installer
+syntax check, whose inputs are the workflow and the script itself.
+Because the workflow triggers on master pushes to the custody paths, a
+weekly cron and dispatch -- never `pull_request` -- these groups are
+always master-observed shared-baseline evidence that queues a master
+fix, and like the other non-test identities they can never resolve
+through a vitest pass line.
+
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in
 the group but contribute only one head toward that threshold. Test/import
