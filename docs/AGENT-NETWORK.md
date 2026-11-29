@@ -405,7 +405,9 @@ are refused. Spending stays with each member; nothing here changes billing.
   per contributed lane or `phm org plan` can assign nothing ("no implementer agent
   declared"). It refuses to overwrite an existing file — add the
   other members, their machines, agents and lanes by editing it, then share a copy with
-  each member (ids and shares only, never credentials).
+  each member (ids and shares only, never credentials). Init declares the lanes but
+  joins nothing: the reply's `next` (and the text output) carries the
+  `phm org join` command that opts this machine into them.
 - `phm org show --json` prints the org and which lanes each member has opted into.
 - `phm org join --member <id> --machine <id> --lane <lane>[=<share>] --json` is run by
   each co-founder on their own machine. They sign in to their own provider CLIs there;

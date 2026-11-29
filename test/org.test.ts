@@ -605,6 +605,10 @@ describe('cmdOrg', () => {
     const init = JSON.parse(logs.pop()!);
     expect(init).toMatchObject({ schema: 'org.init.v1', file, leader: 'ada', member: 'ada', machine: 'ada-mac' });
     expect(init.lanes).toEqual([{ lane: 'claude', share: 100 }, { lane: 'devin', share: 20 }]);
+    // JSON carries the same opt-in command text mode prints: init declares the
+    // lanes but joins nothing, so `next` is the runnable step that opts this
+    // machine in — an agent consumer need not re-run in text mode to find it.
+    expect(init.next).toBe('phm org join --member ada --machine ada-mac --lane claude --lane devin --json');
     // The written file is a valid org the other verbs accept.
     expect(await cmdOrg(['show', '--file', file, '--json'])).toBe(0);
     expect(JSON.parse(logs.pop()!).org.leader).toBe('ada');
