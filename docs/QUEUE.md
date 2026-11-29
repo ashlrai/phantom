@@ -344,6 +344,13 @@ phm pool admission --json
 identify starved lanes or propose restock. When that read is missing or
 degraded, per-lane `ready` stays null. The dispatcher’s `queued` count remains
 visible for fresh ticks and can include parked work.
+When the dispatcher's work-market inputs are readable, autopilot replays each
+lane's hinted ready rows through the shared market (`phm fleet unfed`'s
+eligibility port) and reports the survivors as the lane's `launchable` count.
+A starved-lane gap then counts launchable rows, so a lane whose every hinted
+row the market rejects — exhausted quota, missing capability, tier or cost
+class — is blocked rather than starved. Without that evidence starvation
+falls back to the queue's ready count.
 Autopilot uses dispatcher snapshots whose `last_tick` is at most 60 seconds
 old and no later than report time. A missing, invalid, future or older tick
 degrades the dispatcher source. Dispatcher counts and lane headroom stay

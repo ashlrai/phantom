@@ -6057,6 +6057,18 @@ combines positive matches with dispatcher and slots holds when computing
 lane eligibility for its recommendations. Missing or unreadable files supply
 no additional hold evidence. The `fleet.autopilot.v1` report shape is unchanged.
 
+`readFleetAutopilotState` also assembles an optional `FleetAutopilotState.market`
+— the same bounded market inputs `phm fleet unfed` replays (queue/slots.json,
+models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD,
+queue/router-queue.md) plus the deduped runnable ready rows — whenever
+queue/ready.tsv reads healthy. Each lane row then carries `launchable`: the
+count of its hinted ready rows the shared work market would not reject there
+(`derivedRowCodes` returns only `deferred_after_selection`), or null when the
+market was not measured or the lane lacks running/target evidence. The
+starved-lane gap counts `launchable` when measured and `ready` otherwise, so a
+lane whose every hinted row the market rejects is reported blocked, not
+starved.
+
 ## Fleet eval report
 
 `buildFleetEvalReport` returns `fleet.eval-report.v1`. Group `revertRate` and
