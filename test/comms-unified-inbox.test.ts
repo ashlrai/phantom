@@ -6519,6 +6519,21 @@ describe('readUnifiedInbox apps recovery', () => {
     expect(items[0]!.kind).toBe('apps-recovery-failed');
   });
 
+  it('marks damaged retained rows the tolerant scan skipped degraded and leaves live verdicts unproven', async () => {
+    const inbox = await readRecovery(recoveryRead([
+      // A live failing invocation would list as retrying on a clean scan;
+      // the skipped damaged rows could hide a newer event, so its verdict
+      // stays 'unknown' and it never lists — only the proven terminal one does.
+      recoveryRow(),
+      recoveryRow({ invocationId: INV_C, terminalOutcome: 'failed', latestTime: now - 10 * 60_000,
+        retainedHealthy: null }),
+    ], { skipped: 1 }));
+    expect(inbox.sources['apps-recovery']).toEqual({ state: 'degraded', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'apps-recovery');
+    expect(items.map(i => i.id)).toEqual([`apps-recovery:${INV_C}`]);
+    expect(items[0]!.kind).toBe('apps-recovery-failed');
+  });
+
   it('narrows under --source and --kind like every other source', async () => {
     const pending = recoveryRead([recoveryRow(), recoveryRow({ invocationId: INV_C, terminalOutcome: 'failed' })]);
     const bySource = await readRecovery(pending, { filter: { source: 'apps-recovery' } });
