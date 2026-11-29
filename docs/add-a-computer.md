@@ -63,7 +63,10 @@ measured harnesses — found by file presence at the usual install locations
 only. No CLI is executed, no sign-in is checked and no credential is read,
 so the list is `--caps` candidates, not advertised lanes: pass the names to
 keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
-advertise them. An explicit `--caps` that names an agent CLI — `codex`,
+advertise them. When the probe finds any, the reply also carries
+`suggestedCaps` — the sorted union of the detected sign-in lanes and the
+installed CLIs, the exact `--caps` value to pass on rejoin — so an agent
+reading `--json` need not merge the two lists itself. An explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — is checked for
 the CLI's binary at the usual install locations (file presence only; nothing
 is executed and no sign-in is checked). The reply names any cap it cannot

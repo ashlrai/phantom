@@ -98,7 +98,26 @@ describe('standalone join installed-CLI candidates', () => {
       expect(code).toBe(0);
       const out = JSON.parse(lines.at(-1)!);
       expect(out).toMatchObject({ command: 'join', autoCaps: [], installedClis: ['aider', 'gemini'], caps: ['phm-9.9.9'] });
+      // suggestedCaps is the --caps value the text answer prints: the
+      // installed set alone here, so an agent reading --json can rejoin
+      // with it directly instead of merging autoCaps and installedClis.
+      expect(out['suggestedCaps']).toEqual(['aider', 'gemini']);
       expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toEqual(['phm-9.9.9']);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('carries the sign-in lanes plus installed CLIs as suggestedCaps in --json', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // --caps replaces the whole advertisement, so the suggested value keeps
+      // the sign-in lane the bare join found alongside the installed CLIs —
+      // the same union the text answer prints as `--caps aider,codex`.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, providerLanes: () => ['codex'], installedClis: () => ['aider'] });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ autoCaps: ['codex'], installedClis: ['aider'], suggestedCaps: ['aider', 'codex'] });
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -145,6 +164,7 @@ describe('standalone join installed-CLI candidates', () => {
       expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
         { store, phmVersion: () => null, providerLanes: () => [], installedClis: () => [] })).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('installedClis');
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('suggestedCaps');
       // An explicit --caps is the complete manual advertisement: the installed
       // probe must not run at all.
       expect(await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme', '--caps', 'build', '--json'],
@@ -152,6 +172,7 @@ describe('standalone join installed-CLI candidates', () => {
           installedClis: () => { throw new Error('the installed-CLI probe must not run'); } })).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('installedClis');
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('autoCaps');
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('suggestedCaps');
     } finally { vi.restoreAllMocks(); }
   });
 });

@@ -277,7 +277,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // there is nothing to keep, and saying so would contradict the line above.
     const installed = out['installedClis'] as string[] | undefined;
     if (installed !== undefined && installed.length > 0) {
-      const all = [...new Set([...(auto ?? []), ...installed])].sort();
+      // The reply's suggestedCaps is this same union; prefer it so the text
+      // --caps value can never drift from what --json hands an agent.
+      const all = (out['suggestedCaps'] as string[] | undefined)
+        ?? [...new Set([...(auto ?? []), ...installed])].sort();
       const keep = auto !== undefined && auto.length > 0;
       lines.push(`Agent CLIs installed on this machine that --caps can advertise: ${installed.join(', ')}. Installed is not signed in — each CLI still needs its own login. --caps replaces the whole set, so ${keep ? 'to keep the sign-in lanes too' : 'to advertise them'}: --caps ${all.join(',')}`);
     }
@@ -808,8 +811,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // Installed CLIs ride only when the probe found some: an empty list
         // would claim "probed, found none" where the field's absence already
         // says the bare-join machine probe was stubbed or found nothing worth
-        // naming.
-        if (installedClis !== undefined && installedClis.length > 0) out['installedClis'] = installedClis;
+        // naming. suggestedCaps is the --caps value the text answer prints —
+        // the sign-in lanes kept plus every installed CLI — carried in the
+        // reply so an agent reading --json can rejoin with it directly rather
+        // than merging autoCaps and installedClis itself (and --caps replaces
+        // the whole advertisement, so the merge matters). Version and
+        // local-model caps still merge in on their own, so the value names
+        // work caps only.
+        if (installedClis !== undefined && installedClis.length > 0) {
+          out['installedClis'] = installedClis;
+          out['suggestedCaps'] = [...new Set([...autoCaps, ...installedClis])].sort();
+        }
         // A provider CLI that is installed but whose sign-in check did not
         // pass never reached autoCaps — the lane probe dropped it silently, so
         // "no sign-ins detected" would read as "nothing installed". Name each
