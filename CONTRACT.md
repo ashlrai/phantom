@@ -5208,6 +5208,9 @@ share (`comms bus read|watch --channel`, `fleet bus-follow --channel`,
 the work feed's `--channel`; the addressed `agents bus inbox --channel`
 resolves the same prefix only across the agent's member channels), strict
 channel-name grammar with no registry dependence — and
+`groupTopic` / `--group-topic`, the exact topic component of a well-formed
+`group:<room>:<topic>` address under the channel-name grammar, which
+composes with `channel` and the protocol-v1 body `topic` filter — and
 `with`, the pairwise exchange filter `agents bus inbox --with`, `agents bus
 follow --with`, `phm messages --with` and `agents conversations --with`
 share: `--with` requires `--to`, and an envelope emits only when its `to`

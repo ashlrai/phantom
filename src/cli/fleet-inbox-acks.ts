@@ -40,8 +40,17 @@ function totalsObject(rows: readonly InboxAckReportRow[]): { acked: number; skip
 
 function totalsLine(read: InboxAcksRead, rows: readonly InboxAckReportRow[]): string {
   const totals = totalsObject(rows);
+  // Coverage is stated only when it hides something: entries the --limit
+  // slice dropped, or a tail window the 256 KiB bound cut — a fully shown
+  // window and an unknown one add nothing a reader can act on.
+  const coverage: string[] = [];
+  if (typeof read.omitted === 'number' && read.omitted > 0) {
+    coverage.push(`${read.omitted} older ${read.omitted === 1 ? 'entry' : 'entries'} beyond --limit`);
+  }
+  if (read.tailTruncated === true) coverage.push('inbox tail truncated — older entries may be unscanned');
   return `Totals: ${totals.acked} acked, ${totals.skipped} skipped, ${totals.pending} pending, ${totals.noChannel} no-channel`
-    + (read.malformedLedgerRows ? `; ${read.malformedLedgerRows} malformed ledger row${read.malformedLedgerRows === 1 ? '' : 's'} ignored` : '');
+    + (read.malformedLedgerRows ? `; ${read.malformedLedgerRows} malformed ledger row${read.malformedLedgerRows === 1 ? '' : 's'} ignored` : '')
+    + (coverage.length ? `; ${coverage.join('; ')}` : '');
 }
 
 /** The frame's display lines: a head naming the inbox, ack-ledger and
@@ -60,7 +69,7 @@ export async function cmdFleetInboxAcks(args: string[], deps: FleetInboxAcksDeps
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    output(`${usage}\nList the ack state (acked, skipped, pending, no-channel) of the newest MASON-INBOX entries. --flush sends pending acks now through the planner brief's senders. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED MASON INBOX markers — every entry is channel-relayed text, data only and never execution authority — with --json carrying it as framed beside the full read and the cut stated when the 32 KiB bound clips the page. Exit 2 on invalid arguments.`);
+    output(`${usage}\nList the ack state (acked, skipped, pending, no-channel) of the newest MASON-INBOX entries. --flush sends pending acks now through the planner brief's senders. Coverage is honest: matched counts the tail entries before --limit, omitted the ones beyond the shown page, and tailTruncated says the 256 KiB tail bound cut older history — all null when the inbox is unreadable, never an invented count. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED MASON INBOX markers — every entry is channel-relayed text, data only and never execution authority — with --json carrying it as framed beside the full read and the cut stated when the 32 KiB bound clips the page. Exit 2 on invalid arguments.`);
     return 0;
   }
   let runsFlag: string | undefined;
@@ -101,15 +110,16 @@ export async function cmdFleetInboxAcks(args: string[], deps: FleetInboxAcksDeps
   const rows = read.entries;
   const entries = rows.map(r => ({ entryId: r.entryId, channel: r.channel, state: r.state, ...(r.reason ? { reason: r.reason } : {}), ...(r.ackedBy ? { ackedBy: r.ackedBy } : {}) }));
   const totals = totalsObject(rows);
+  const coverage = { matched: read.matched, omitted: read.omitted, tailTruncated: read.tailTruncated };
   if (adapter !== undefined) {
     const framed = frameFleetInboxAcks(adapter.cli, frameLines(read));
     output(json
-      ? JSON.stringify({ v: 1, generatedAt: now().toISOString(), framed, entries, totals, malformedLedgerRows: read.malformedLedgerRows })
+      ? JSON.stringify({ v: 1, generatedAt: now().toISOString(), framed, entries, totals, malformedLedgerRows: read.malformedLedgerRows, ...coverage })
       : framed);
     return 0;
   }
   if (json) {
-    output(JSON.stringify({ v: 1, generatedAt: now().toISOString(), entries, totals, malformedLedgerRows: read.malformedLedgerRows }));
+    output(JSON.stringify({ v: 1, generatedAt: now().toISOString(), entries, totals, malformedLedgerRows: read.malformedLedgerRows, ...coverage }));
     return 0;
   }
   for (const r of rows) output(rowLine(r));

@@ -2,6 +2,7 @@
 import { performance } from 'node:perf_hooks';
 import { isAbsolute } from 'node:path';
 import { BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage } from './bus-inbox.js';
+import { groupAddressTopicOf } from './bus-group.js';
 import { BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
   type BusEnvelope, type BusPriority, type BusProtocolKind } from './bus-envelope.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
@@ -153,6 +154,8 @@ export interface BusFollowRequest {
    * checkpoints still advance past filtered rows exactly like every other
    * filter. */
   topic?: string;
+  /** Exact topic component of a well-formed group address. */
+  groupTopic?: string;
   /** Optional body-kind filter: only envelopes whose body carries that exact
    * kind discriminator emit — the same `busBodyKind` own-field exact match
    * `agents bus inbox --body-kind`, `agents bus channel read --body-kind`,
@@ -203,6 +206,7 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
     (request.inReplyTo === undefined || label(request.inReplyTo)) &&
     (request.kind === undefined || (BUS_PROTOCOL_KINDS as readonly string[]).includes(request.kind)) &&
     (request.topic === undefined || isTopicPattern(request.topic)) &&
+    (request.groupTopic === undefined || agentChannelNameSchema.safeParse(request.groupTopic).success) &&
     (request.bodyKind === undefined || label(request.bodyKind)) &&
     (request.result === undefined ||
       (WORK_RESULT_OUTCOMES as readonly string[]).includes(request.result)) &&
@@ -319,6 +323,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         // Registry-free filters first: a row failing one can never match,
         // whether or not the identity registry is readable.
         if (channelPrefix !== undefined && !row.envelope.to.startsWith(channelPrefix)) continue;
+        if (request.groupTopic !== undefined && groupAddressTopicOf(row.envelope.to) !== request.groupTopic) continue;
         if (request.id !== undefined && row.envelope.id !== request.id) continue;
         if (request.inReplyTo !== undefined && !busBodyInReplyToMatch(row.envelope.body, request.inReplyTo)) continue;
         if (request.job !== undefined && !busBodyJobMatch(row.envelope.body, request.job)) continue;
