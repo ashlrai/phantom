@@ -257,7 +257,14 @@ MESSAGES markers with the raw `from`/`to` labels the wire recorded —
 mailbox labels are never authenticated identity — so the one read that
 drains legacy pending mail gives a CLI's next turn the same marked-untrusted
 block every other bus page does, and `--json` carries it as `framed` beside
-the page. `phm fleet needs-answer <nm-id> --frame <cli>` frames the retained
+the page. `phm fleet job <id> --bus --frame <cli>` frames the same v1 store's
+retained envelopes — the page `fleet.job.bus.v1` scans for one job label —
+the same way: each line leads with the read's own direct/broadcast category,
+then the raw `from`/`to` labels and the scrubbed one-line summary, under the
+same BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers with `--json` carrying
+the block as `framed` beside the full result, and a store that cannot be
+read keeps reporting `source: 'unavailable'` rather than framing an
+invented empty list. `phm fleet needs-answer <nm-id> --frame <cli>` frames the retained
 `needs_mason.resolved` answer the same way: a found read prints the
 `<id> answered via <source> at <resolvedAt>` head and the scrubbed `item:`
 and `reply:` lines as one bounded block under BEGIN/END UNTRUSTED NEEDS
