@@ -64,6 +64,12 @@ The command consumes route evidence because invoking the legacy router can publi
 | Full gate: complete backend and web suites | `npm run gate:full` |
 | Release-readiness subset | `npm run check:release` |
 
+`npm run dev` prints npm's own `> pkg dev` banner on stdout before the CLI
+runs, so a `--json` command piped to a parser fails on the banner. For
+machine-readable output from a source checkout use
+`npx tsx src/cli/index.ts <command>` or `npm run --silent dev -- <command>`;
+both emit the CLI's stdout alone.
+
 `npm run gate` writes to `.ashlr-gate/` and `dist/`. It selects tests through
 the import graph plus a grep for test files that read a changed path as text,
 so docs, configs and data files get their readers too; `gate:full` remains the
