@@ -71,6 +71,15 @@ describe('unverifiedCliCaps', () => {
     })).toEqual([]);
   });
 
+  it('verifies a cap whose CLI sits at a Windows per-user install location', () => {
+    // npm's global prefix on Windows is %APPDATA%\npm; a CLI installed there
+    // is installed, so advertising its cap must not read unverified.
+    expect(unverifiedCliCaps(['aider', 'codex'], {
+      home: '/home/dev', execPath: '/nonexistent/node',
+      executable: path => path === '/home/dev/AppData/Roaming/npm/aider',
+    })).toEqual(['codex']);
+  });
+
   it('returns an empty list when every named CLI is present or no cap names one', () => {
     expect(unverifiedCliCaps(['codex', 'aider'], {
       home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true,

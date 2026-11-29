@@ -82,6 +82,25 @@ describe('installedAgentClis', () => {
     expect(installedAgentClis({ home: '/home/dev', execPath: '/nonexistent/node',
       executable: path => path === '/home/dev/.cargo/bin/goose' })).toEqual(['goose']);
   });
+
+  it('finds community CLIs at the Windows per-user install locations', () => {
+    // A Windows profile spells the same installs under AppData and scoop:
+    // npm's global prefix is %APPDATA%\npm, and pnpm/mise/Volta/Scoop keep
+    // their own homes under the profile. Before these directories joined the
+    // allowlist a Windows contributor node reported every installed CLI as
+    // missing — installedClis came back empty and --caps read unverified.
+    const deps = { home: '/home/dev', execPath: '/nonexistent/node' };
+    expect(installedAgentClis({ ...deps, executable: path => path === '/home/dev/AppData/Roaming/npm/aider' }))
+      .toEqual(['aider']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/home/dev/AppData/Local/pnpm/gemini' }))
+      .toEqual(['gemini']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/home/dev/AppData/Local/mise/shims/opencode' }))
+      .toEqual(['opencode']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/home/dev/scoop/shims/droid' }))
+      .toEqual(['droid']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/home/dev/AppData/Local/Programs/copilot' }))
+      .toEqual(['copilot']);
+  });
 });
 
 describe('standalone join installed-CLI candidates', () => {

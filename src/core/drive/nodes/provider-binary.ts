@@ -38,8 +38,11 @@ export function providerBinaryCandidates(provider: NodeProvider, deps: ProviderB
  * resolution never changes. They exist so a contributor node on Linux can
  * find the same provider CLIs, and so a community agent CLI installed the
  * documented way — opencode's `~/.opencode/bin`, a `pnpm add -g` global bin,
- * a cargo/go/deno user bin — is found instead of reported missing. PATH is
- * never consulted. */
+ * a cargo/go/deno user bin — is found instead of reported missing. The
+ * `AppData`/`scoop` group is the Windows spelling of the same per-user
+ * installs — npm's global prefix is `%APPDATA%\npm` there and the version
+ * managers and Scoop keep their own homes under the profile — so a Windows
+ * contributor node finds its CLIs too. PATH is never consulted. */
 export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): string[] {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return [];
   const home = deps.home ?? homedir();
@@ -56,6 +59,11 @@ export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): s
         join(home, '.opencode', 'bin'), join(home, 'bin'),
         join(home, '.cargo', 'bin'), join(home, 'go', 'bin'),
         join(home, '.proto', 'shims'), join(home, '.deno', 'bin')]
+      : []),
+    ...(isAbsolute(home)
+      ? [join(home, 'AppData', 'Roaming', 'npm'), join(home, 'AppData', 'Local', 'Programs'),
+        join(home, 'AppData', 'Local', 'pnpm'), join(home, 'AppData', 'Local', 'Volta', 'bin'),
+        join(home, 'AppData', 'Local', 'mise', 'shims'), join(home, 'scoop', 'shims')]
       : []),
     '/usr/bin', '/bin', '/snap/bin'];
   return [...new Set(dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)))];
