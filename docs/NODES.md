@@ -91,6 +91,12 @@ consecutive `failures`. The slot pulls once more in the same session; a second
 consecutive failure of the same pack is released with `--decline`, so another node
 takes it, and a success resets the count.
 
+When the `packs` probe answered with a non-empty list, that list is
+authoritative: a pulled job whose `pack` it does not name is declined before
+spawn (`unsupported-job`, with `--decline`) instead of spending a runner
+attempt on a guaranteed `pack-error`. An empty or failed probe stays
+ambiguous, so the runner itself still decides those jobs.
+
 ### `codex-file` scratch directory
 
 `runCodexFilePack` (`src/core/drive/nodes/codex-pack.ts`) is the reference for the
