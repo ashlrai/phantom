@@ -195,7 +195,7 @@ export function countBusPageMatches(
 /** The query keys the raw bus page read accepts, in documentation order. */
 export const BUS_PAGE_QUERY_PARAMS = [
   'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo',
-  'priority', 'kind', 'topic', 'thread', 'job', 'channel', 'bodyKind',
+  'priority', 'kind', 'topic', 'thread', 'job', 'channel', 'groupTopic', 'bodyKind',
   'result', 'since', 'before', 'contains',
 ] as const;
 
@@ -216,6 +216,7 @@ export interface BusPageQueryInput {
   thread?: string;
   job?: string;
   channel?: string;
+  groupTopic?: string;
   bodyKind?: string;
   result?: string;
   since?: string;
@@ -306,6 +307,10 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
   if (input.channel !== undefined) {
     if (!agentChannelNameSchema.safeParse(input.channel).success) return invalid('Invalid channel.');
     filters.channel = input.channel;
+  }
+  if (input.groupTopic !== undefined) {
+    if (!agentChannelNameSchema.safeParse(input.groupTopic).success) return invalid('Invalid groupTopic.');
+    filters.groupTopic = input.groupTopic;
   }
   for (const key of ['since', 'before'] as const) {
     const value = input[key];
