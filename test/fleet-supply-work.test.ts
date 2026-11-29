@@ -114,4 +114,38 @@ describe('fleet supply work', () => {
       expect(report.emitted).toBe(0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  it('parses --flag=value spellings the same as the space form', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
+      const emitted: number[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { emitted.push((JSON.parse(s) as { emitted: number }).emitted); });
+      for (const args of [
+        ['--lane=codex-personal', '--n=5', '--json'],
+        ['--lane', 'codex-personal', '--n=5', '--json'],
+        ['--lane=codex-personal', '--n', '5', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args, supplyDeps(root))).toBe(0);
+      }
+      expect(emitted).toEqual([1, 1, 1]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('rejects malformed --flag=value spellings with the work usage', async () => {
+    // All of these fail validation before any source read, so no deps are needed.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [
+      ['--lane=codex-personal', '--n=0'],
+      ['--lane=codex-personal', '--n='],
+      ['--n=5x'],
+      ['--lane=', '--n=5'],
+      ['--lane=a', '--lane=b', '--n=5'],
+      ['--json=x', '--lane=codex-personal', '--n=5'],
+    ]) {
+      expect(await cmdFleetSupplyWork(args)).toBe(2);
+    }
+    for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
+  });
 });

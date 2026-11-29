@@ -81,7 +81,11 @@ export function formatSupply(report: SupplyReport): string {
 }
 
 export async function cmdFleetSupply(args: string[], read: SupplyReader = readTaskCheckJobs, now = Date.now()): Promise<number> {
-  if (args.some(arg => arg === '--lane' || arg === '--n')) {
+  // --lane=<v> and --n=<v> spell the same flags as --lane <v> and --n <v> —
+  // the form the node, org, nodes, pool and unfed parsers already take. The
+  // '=' suffix keeps lookalikes (--lanes, --node, --nonsense) out.
+  if (args.some(arg => arg === '--lane' || arg === '--n' ||
+      arg.startsWith('--lane=') || arg.startsWith('--n='))) {
     const { cmdFleetSupplyWork } = await import('../core/fleet/supply-command.js');
     return cmdFleetSupplyWork(args);
   }
