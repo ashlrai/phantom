@@ -1595,8 +1595,10 @@ the maintainer-applied marks CONTRIBUTING.md names for new contributors),
 unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. It reads
 `queue/router-queue.md` under the resolved runs dir (`ASHLR_RUNS_DIR`, else
 `~/.ashlr-runs`) to skip matching title hashes; it does
-not add lines to the queue. The JSON reports the requested count, emitted
-lines, gap and each source's status. An unavailable source is `unknown`;
+not add lines to the queue — the text report names that same
+`queue/router-queue.md` path as the paste target and writes nothing. The JSON
+reports the requested count, emitted lines, gap and each source's status. An
+unavailable source is `unknown`;
 if the queue is unavailable — missing, unreadable or over the 32 MiB read
 bound — no lines are emitted because deduplication cannot
 be verified. GitHub reads are public and may be unavailable or incomplete.

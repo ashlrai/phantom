@@ -80,7 +80,11 @@ describe('cmdFleetSupply', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetSupply(['--help'])).toBe(0);
     expect(log.mock.calls[0]![0]).toContain('Usage: ashlr fleet supply');
-    for (const bad of [['--bogus'], ['--json', '--json'], ['x']]) expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
+    // Both modes are named: the batch report and the --lane/--n work mode.
+    expect(log.mock.calls[0]![0]).toContain('--lane <lane> --n <N>');
+    expect(await cmdFleetSupply(['--bogus'], reader([]), now)).toBe(2);
+    expect(err.mock.calls.at(-1)![0]).toContain('--lane <lane> --n <N>');
+    for (const bad of [['--json', '--json'], ['x']]) expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
     expect(err).toHaveBeenCalled();
   });
 

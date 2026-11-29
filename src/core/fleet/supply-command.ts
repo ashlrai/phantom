@@ -52,7 +52,8 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     sources[name] = scan.status === 'fulfilled' ? { status: 'ok', count: scan.value.length } : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
-  const queueSource = await readSource(join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES, false);
+  const queuePath = join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md');
+  const queueSource = await readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false);
   const queue = queueSource.state === 'healthy' ? queueSource.text : null;
   sources.queue = { status: queue === null ? 'unknown' : 'ok', count: null };
   const lines = queue === null ? [] : planSupply(candidates, queue, lane, n);
@@ -62,6 +63,7 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     for (const line of lines) console.log(line);
     console.log(`Requested ${n}; found ${lines.length}; gap ${n - lines.length}.`);
     for (const [name, source] of Object.entries(sources)) console.log(`${name}: ${source.status === 'unknown' ? 'unknown' : source.count ?? 'available'}`);
+    console.log(`Suggestions only — nothing was written. Paste READY lines into ${queuePath} to queue them.`);
   }
   return 0;
 }
