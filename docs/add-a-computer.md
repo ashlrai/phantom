@@ -120,7 +120,11 @@ the router keeps work away from that node until one exists.
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
 that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
 (`gh auth ok|missing|unknown`) and `phm nodes doctor` names a missing login as
-a fix line. A join does not start a worker or recurring heartbeat,
+a fix line. The doctor judges each computer against the lanes it advertised:
+a community node is not told to install lanes it never claimed, an installed
+CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
+reads ready on its advertised cap with the unverified sign-in kept as a
+caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised. A join does not start a worker or recurring heartbeat,
 so keep one running in the foreground:
 
 ```sh

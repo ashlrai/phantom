@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
-import { NODES_DOCTOR_SCHEMA, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
+import { NODES_DOCTOR_SCHEMA, doctorText, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
 import { executableFile } from '../src/core/drive/nodes/provider-binary.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
@@ -302,6 +302,107 @@ describe('readNodesDoctor', () => {
     const claude = report.nodes.find(n => n.name === 'studio-mac')!.lanes.find(l => l.lane === 'claude')!;
     expect(claude).toMatchObject({ status: 'unknown', reason });
     expect(report.nodes.find(n => n.name === 'studio-mac')!.unknowns).toContain(`studio-mac: ${reason}`);
+  });
+});
+
+describe('advertised-scope verdicts', () => {
+  // A community node joined with --caps aider on this computer's pool: the
+  // live record gives it a running Phantom session and the aider advertisement.
+  const poolWithSelf = (caps: string[]): NodesRegistry => ({ source: 'pool-witness', selfNode: 'home-mac',
+    pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+      version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+      nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps, slots: 1 }],
+      leader: null, jobs: [] } });
+  const selfView = (registry: NodesRegistry): NodesViewDeps => ({ ...deps([]), readRegistry: () => registry });
+  // This computer has only aider: every standard lane CLI is absent, and aider
+  // has no Phantom-runnable sign-in check, so the probe reports it installed
+  // with sign-in 'unknown' and no reason.
+  const communityProbe = (overrides: NodeProbeReply['lanes'] = {}): NodeProbeReply => ({
+    lanes: { claude: { installed: false, signedIn: false }, codex: { installed: false, signedIn: false },
+      devin: { installed: false, signedIn: false }, gemini: { installed: false, signedIn: false },
+      'local-model': { installed: false, signedIn: false },
+      aider: { installed: true, signedIn: 'unknown' }, ...overrides },
+    repos: ['phantom'], diskFreeBytes: 120 * GB,
+  });
+
+  it('a community node advertising an installed CLI with no sign-in check reads ready, with the caveat kept', async () => {
+    // Before the advertised-scope verdict this node could never be ready: the
+    // five standard lanes it never claimed each demanded an install fix, and
+    // aider's uncheckable sign-in stayed an unknown forever.
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['aider'])), probe: fake({ 'home-mac': communityProbe() }) });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.lanes.find(l => l.lane === 'aider')).toMatchObject({ status: 'ready', advertised: true, unverifiedSignIn: true });
+    expect(self.lanes.find(l => l.lane === 'claude')).toMatchObject({ status: 'not-installed', advertised: false });
+    expect(self.gaps).toEqual([]);
+    expect(self.unknowns).toEqual([]);
+    expect(self.caveats).toEqual(['home-mac: aider is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified']);
+    expect(self.ready).toBe(true);
+  });
+
+  it('an advertised lane that is missing or signed out is still a gap', async () => {
+    const missing = await readNodesDoctor({ view: selfView(poolWithSelf(['aider'])),
+      probe: fake({ 'home-mac': communityProbe({ aider: { installed: false, signedIn: false } }) }) });
+    expect(missing.nodes[0]!.gaps).toEqual(['home-mac: aider is not installed. Install it on that computer.']);
+    expect(missing.nodes[0]!.ready).toBe(false);
+    const signedOut = await readNodesDoctor({ view: selfView(poolWithSelf(['codex'])),
+      probe: fake({ 'home-mac': communityProbe({ codex: { installed: true, signedIn: false } }) }) });
+    expect(signedOut.nodes[0]!.gaps).toEqual(['home-mac: codex is not signed in. Run `codex login` on that computer.']);
+    expect(signedOut.nodes[0]!.ready).toBe(false);
+  });
+
+  it('a checkable lane whose sign-in check could not run stays a blocking unknown', async () => {
+    // claude has a Phantom-runnable check, so a reason-less 'unknown' there is
+    // not the no-check case: it still gates readiness when advertised.
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['claude'])),
+      probe: fake({ 'home-mac': communityProbe({ claude: { installed: true, signedIn: 'unknown' } }) }) });
+    const self = report.nodes[0]!;
+    expect(self.lanes.find(l => l.lane === 'claude')).toMatchObject({ status: 'unknown', advertised: true });
+    expect(self.unknowns).toContain('home-mac: claude is installed but has no sign-in check Phantom can run');
+    expect(self.ready).toBe(false);
+  });
+
+  it('ready and signed-out lanes the node never advertised are caveats, not gaps or unknowns', async () => {
+    const probe = communityProbe({
+      codex: { installed: true, signedIn: true },
+      claude: { installed: true, signedIn: false },
+    });
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['aider'])), probe: fake({ 'home-mac': probe }) });
+    const self = report.nodes[0]!;
+    // Lane checks iterate the five standard lanes before the advertised
+    // community caps, so the caveats print in that order.
+    expect(self.caveats).toEqual([
+      'home-mac: claude is installed but signed out and not advertised — sign in, then advertise it at join to serve claude jobs',
+      'home-mac: codex is ready but not advertised — jobs cannot route to it for that lane',
+      'home-mac: aider is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified',
+    ]);
+    expect(self.gaps).toEqual([]);
+    expect(self.unknowns).toEqual([]);
+    expect(self.ready).toBe(true);
+  });
+
+  it('a remote node advertising a community cap gets the same ready verdict; unadvertised lanes stay silent', async () => {
+    // Remote probes do not exist, so advertised caps already read ready. The
+    // change is that lanes the node never advertised no longer pile "not
+    // advertised" lines into unknowns — the lane row still carries the reason.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-d', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['aider'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const report = await readNodesDoctor({ view: { ...deps([['node-d', true]]), readRegistry: () => pool }, probe: fake({ 'home-mac': healthy() }) });
+    const d = report.nodes.find(n => n.name === 'node-d')!;
+    expect(d.lanes.find(l => l.lane === 'aider')).toMatchObject({ status: 'ready', advertised: true });
+    expect(d.lanes.find(l => l.lane === 'claude')).toMatchObject({ status: 'unknown', advertised: false });
+    expect(d.lanes.find(l => l.lane === 'claude')!.reason).toContain('is not advertised');
+    expect(d.unknowns.filter(u => u.includes('is not advertised'))).toEqual([]);
+    expect(d.ready).toBe(false); // repos stay unknown without a remote probe
+  });
+
+  it('text output prints caveats and the ready verdict', async () => {
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['aider'])), probe: fake({ 'home-mac': communityProbe() }) });
+    const text = doctorText(report);
+    expect(text).toContain('caveat: home-mac: aider is installed and advertised');
+    expect(text).toContain('ready for jobs');
   });
 });
 

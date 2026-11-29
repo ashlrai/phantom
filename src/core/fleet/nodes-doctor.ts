@@ -14,7 +14,14 @@
  *
  * The checked lane set is per node: the fleet's five standard lanes plus every
  * community agent-CLI cap the node advertises (`--caps aider`, `goose`, ...),
- * so a community node's lanes are examined instead of ignored.
+ * so a community node's lanes are examined instead of ignored. The verdict is
+ * scoped to what the node advertised: a missing or unverifiable lane is a gap
+ * or unknown only when an advertised cap claims it — a computer is never told
+ * to install a lane it did not offer — and a lane whose CLI has no
+ * Phantom-runnable sign-in check (a community harness, devin, gemini) reads
+ * ready on the advertised cap plus confirmed binary presence, the same
+ * evidence a remote node's advertisement already gets, with the unverified
+ * sign-in kept as a caveat instead of an unknown that blocks `ready` forever.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
@@ -44,7 +51,18 @@ export interface NodeProbeReply {
 /** The node adapter. Resolve null when the computer cannot be probed; it must not throw secrets. */
 export type NodeProbe = (node: string, isSelf: boolean) => Promise<NodeProbeReply | null>;
 
-export interface LaneCheck { lane: string; status: LaneStatus; reason?: string }
+export interface LaneCheck {
+  lane: string;
+  status: LaneStatus;
+  reason?: string;
+  /** True when an advertised cap claims this lane — or when the advertisement
+   * itself is unknown, which is treated as claimed rather than asserted absent.
+   * Only advertised lanes can produce a gap or a readiness unknown. */
+  advertised: boolean;
+  /** True when `ready` rests on the advertised cap alone: the CLI is installed
+   * but Phantom has no sign-in check for it, so sign-in is unverified. */
+  unverifiedSignIn?: boolean;
+}
 export interface DoctorNode {
   name: string;
   isSelf: boolean;
@@ -53,10 +71,13 @@ export interface DoctorNode {
   repos: string[] | Unknown;
   missingRepos: string[] | Unknown;
   diskFreeGb: number | Unknown;
-  /** One plain fix line per known gap. */
+  /** One plain fix line per known gap on an advertised lane. */
   gaps: string[];
-  /** Why a fact is unknown. */
+  /** Why a fact bearing on advertised work is unknown. */
   unknowns: string[];
+  /** Non-blocking notes: unverified sign-ins, ready or signed-out lanes the
+   * node never advertised. Informational; `ready` does not wait on them. */
+  caveats: string[];
   ready: boolean;
 }
 export interface NodesDoctor { schema: typeof NODES_DOCTOR_SCHEMA; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[] }
@@ -70,6 +91,11 @@ const note = (list: string[], msg: string): void => { if (!list.includes(msg)) l
 const LOGIN: Partial<Record<string, string>> = { claude: 'claude auth login', codex: 'codex login' };
 const BINARY: Record<DoctorLane, string[]> = { claude: ['claude'], codex: ['codex'], devin: ['devin'], gemini: ['gemini'], 'local-model': ['ollama', 'omlx', 'llama-server'] };
 const STATUS_ARGS: Partial<Record<DoctorLane, string[]>> = { claude: ['auth', 'status', '--json'], codex: ['login', 'status'] };
+/** Lanes with a Phantom-runnable sign-in check. Everything else — devin,
+ * gemini, the community agent-CLI caps — can only ever report sign-in
+ * 'unknown', so an unknown there means "no check exists", never "check
+ * failed". */
+const SIGN_IN_CHECK_LANES: ReadonlySet<string> = new Set(Object.keys(STATUS_ARGS));
 const REPO_ROOT = ['Projects', 'ashlrai'];
 
 /** Real probe for this computer: exit codes only, absolute binaries, no shell, no output kept.
@@ -155,22 +181,35 @@ function doctorLanesFor(row: NodeRow): string[] {
 }
 
 function laneStatus(lane: string, probe: NodeProbeReply | null, caps: string[] | Unknown): LaneCheck {
+  // The advertised caps are the claim jobs route on, so they decide whether a
+  // lane check can gate readiness. caps UNKNOWN means the computer has no
+  // node records in this registry at all (never joined, left, or invisible to
+  // it), so "not advertised" would assert a negative we cannot see — every
+  // lane then counts as claimed, the same conservative reading the unknown
+  // advertisement reason already gives.
+  const advertised = caps === UNKNOWN || caps.some(cap => capServesLane(cap, lane));
   const seen = probe?.lanes[lane];
   if (seen) {
-    if (!seen.installed) return { lane, status: 'not-installed' };
-    if (seen.signedIn === true) return { lane, status: 'ready' };
-    if (seen.signedIn === false) return { lane, status: 'signed-out' };
-    return { lane, status: 'unknown', reason: seen.reason ?? `${lane} is installed but has no sign-in check Phantom can run` };
+    if (!seen.installed) return { lane, status: 'not-installed', advertised };
+    if (seen.signedIn === true) return { lane, status: 'ready', advertised };
+    if (seen.signedIn === false) return { lane, status: 'signed-out', advertised };
+    if (!SIGN_IN_CHECK_LANES.has(lane) && seen.reason === undefined) {
+      // No Phantom-runnable sign-in check exists for this CLI: an advertised,
+      // installed lane is then as ready as the evidence allows — the same
+      // verdict a remote node's advertisement already gets — flagged so the
+      // unverified sign-in still prints as a caveat. Unadvertised, the lane
+      // stays an honest unknown that gates nothing.
+      if (advertised) return { lane, status: 'ready', advertised, unverifiedSignIn: true };
+      return { lane, status: 'unknown', advertised, reason: `${lane} is installed but has no sign-in check Phantom can run` };
+    }
+    return { lane, status: 'unknown', advertised, reason: seen.reason ?? `${lane} is installed but has no sign-in check Phantom can run` };
   }
   // No probe: a lane the node advertised in its heartbeat is installed and signed in.
   // `local-model` is the report name; the advertisement is the oMLX cap family.
-  // caps UNKNOWN means the computer has no node records in this registry at all
-  // (never joined, left, or invisible to it), so "not advertised" would assert a
-  // negative we cannot see; the advertisement itself is unknown.
-  if (caps === UNKNOWN) return { lane, status: 'unknown',
+  if (caps === UNKNOWN) return { lane, status: 'unknown', advertised,
     reason: `${lane} advertisement is unknown (no node records in this registry); installed or signed out is unknown until remote checks exist` };
-  if (caps.some(cap => capServesLane(cap, lane))) return { lane, status: 'ready' };
-  return { lane, status: 'unknown', reason: `${lane} is not advertised; installed or signed out is unknown until remote checks exist` };
+  if (caps.some(cap => capServesLane(cap, lane))) return { lane, status: 'ready', advertised };
+  return { lane, status: 'unknown', advertised, reason: `${lane} is not advertised; installed or signed out is unknown until remote checks exist` };
 }
 
 export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Promise<NodesDoctor> {
@@ -184,7 +223,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
   const wanted = selfProbe?.repos ?? null;
   const nodes: DoctorNode[] = [];
   for (const row of rows) {
-    const gaps: string[] = [], unknowns: string[] = [];
+    const gaps: string[] = [], unknowns: string[] = [], caveats: string[] = [];
     const probe = row.reachable === false ? null : row.isSelf ? selfProbe : await safeProbe(row);
     if (row.reachable === false) note(gaps, `${row.name}: not reachable. Wake it and check it is on Tailscale.`);
     else if (row.reachable === UNKNOWN) note(unknowns, `${row.name}: reachability unknown (${view.reasons[0] ?? 'no network read'})`);
@@ -195,9 +234,21 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     for (const c of lanes) {
       const login = LOGIN[c.lane];
       if (row.reachable === false) c.reason = 'computer is offline';
-      if (c.status === 'not-installed') note(gaps, `${row.name}: ${c.lane} is not installed. Install it on that computer${login ? `, then run \`${login}\`` : ''}.`);
-      else if (c.status === 'signed-out') note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
-      else if (c.status === 'unknown' && c.reason) note(unknowns, `${row.name}: ${c.reason}`);
+      // A lane the node never advertised is information, not a defect: its
+      // status still shows in the lane list, but only an advertised lane can
+      // produce a fix line or a readiness unknown.
+      if (c.status === 'not-installed') {
+        if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not installed. Install it on that computer${login ? `, then run \`${login}\`` : ''}.`);
+      } else if (c.status === 'signed-out') {
+        if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
+        else note(caveats, `${row.name}: ${c.lane} is installed but signed out and not advertised — sign in, then advertise it at join to serve ${c.lane} jobs`);
+      } else if (c.status === 'unknown') {
+        if (c.advertised && c.reason) note(unknowns, `${row.name}: ${c.reason}`);
+      } else if (c.unverifiedSignIn === true) {
+        note(caveats, `${row.name}: ${c.lane} is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified`);
+      } else if (!c.advertised) {
+        note(caveats, `${row.name}: ${c.lane} is ready but not advertised — jobs cannot route to it for that lane`);
+      }
     }
     // gh is a capability, not a lane CLI: its verdict lives on the node record
     // (`auth`), stamped by the join that advertised gh and refreshed by
@@ -222,7 +273,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     if (repos === UNKNOWN) note(unknowns, `${row.name}: repo clones unknown (${row.reachable === false ? 'computer is offline' : 'remote checks do not exist yet'})`);
     else if (missing === UNKNOWN) note(unknowns, `${row.name}: repo list for comparison unavailable from this computer`);
     else if (missing.length) note(gaps, `${row.name}: missing repo ${missing.join(', ')}. Clone ${missing.length === 1 ? 'it' : 'them'} under ~/Projects/ashlrai on that computer.`);
-    nodes.push({ name: row.name, isSelf: row.isSelf, reachable: row.reachable, lanes, repos, missingRepos: missing, diskFreeGb, gaps, unknowns,
+    nodes.push({ name: row.name, isSelf: row.isSelf, reachable: row.reachable, lanes, repos, missingRepos: missing, diskFreeGb, gaps, unknowns, caveats,
       ready: gaps.length === 0 && unknowns.length === 0 });
   }
   return { schema: NODES_DOCTOR_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons };
@@ -240,7 +291,7 @@ export function doctorText(report: NodesDoctor): string {
       `${n.name}${n.isSelf ? ' (this computer)' : ''}: ${n.reachable === true ? 'reachable' : n.reachable === false ? 'not reachable' : 'reachability unknown'} | disk ${n.diskFreeGb === UNKNOWN ? 'unknown' : `${n.diskFreeGb} GB free`}`,
       `  ${n.lanes.map(l => `${l.lane} ${words[l.status]}`).join(' | ')}`,
       `  repos: ${n.repos === UNKNOWN ? 'unknown' : n.repos.join(', ') || 'none'}`,
-      ...n.gaps.map(g => `  fix: ${g}`), ...n.unknowns.map(u => `  unknown: ${u}`),
+      ...n.gaps.map(g => `  fix: ${g}`), ...n.unknowns.map(u => `  unknown: ${u}`), ...n.caveats.map(c => `  caveat: ${c}`),
       ...(n.ready ? ['  ready for jobs'] : []),
     ]);
   return [...body, ...report.reasons.map(r => `note: ${r}`)].join('\n');
