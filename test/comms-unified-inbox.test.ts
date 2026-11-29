@@ -3667,6 +3667,7 @@ describe('coordination work board in the unified inbox', () => {
       { truncated: true },
       { claims: 'unavailable' as const },
       { coordination: 'unavailable' as const },
+      { skipped: 2 },
     ]) {
       const degraded = await readBoard(boardResult([boardItem('env-1', 'RECEIVED', { missing: ['named owner'] })], over));
       expect(degraded.sources['work-board']).toEqual({ state: 'degraded', pending: 1 });

@@ -89,6 +89,10 @@ export interface FleetWorkTraceItem {
   owner: string | null;
   claimReceipt: string | null;
   inbox: BusWorkItemSources['inbox'];
+  /** Damaged retained rows the settled inbox scan skipped — present only
+   * when the scan settled, so partial coverage never passes as complete;
+   * absent when the store was unreadable (coverage unknown). */
+  inboxSkipped?: number;
   claims: BusWorkItemSources['claims'];
   coordination: BusWorkItemSources['coordination'];
   result?: FleetWorkTraceProof;
@@ -112,8 +116,9 @@ function traceItem(id: string, collected: BusWorkItemEvidenceResult, nowIso: str
         tests: field(evidence.verified.tests), artifact: field(evidence.verified.artifact) }
       : undefined;
   return { id, ...classified, ...(proof ? { result: proof } : {}), owner: evidence.owner ?? null,
-    claimReceipt: evidence.claimReceipt ?? null, inbox: sources.inbox, claims: sources.claims,
-    coordination: sources.coordination };
+    claimReceipt: evidence.claimReceipt ?? null, inbox: sources.inbox,
+    ...(sources.inboxSkipped === undefined ? {} : { inboxSkipped: sources.inboxSkipped }),
+    claims: sources.claims, coordination: sources.coordination };
 }
 
 /**

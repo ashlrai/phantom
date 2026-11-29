@@ -17,7 +17,9 @@ import { frameFleetWorkBoard, getBusCliAdapter } from '../core/agents/bus-cli-ad
 const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--with <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
   + 'Prints one line per request: ID STATE as-of=... source=... owner-missing=... owner=... claim=... channel=... ref=...,\n'
   + 'then a footer: items=N truncated=yes|no inbox=ok|unavailable as-of=<now>, plus claims=missing|unavailable\n'
-  + 'when the claims table is absent or unreadable (a validated table, even an empty one, prints no claims token).\n'
+  + 'when the claims table is absent or unreadable (a validated table, even an empty one, prints no claims token)\n'
+  + 'and skipped=N when the settled inbox scan skipped N damaged retained rows — partial coverage, never a\n'
+  + 'verified zero; an unreadable store reports inbox=unavailable with no skipped count.\n'
   + '--state keeps only items the shared classifier placed in that state; --since/--before keep only requests whose\n'
   + 'recorded receivedAt falls inside the [since, before) window — since inclusive, before exclusive, the same bound\n'
   + 'every bus read applies. --channel keeps only requests addressed to group:<name>:* — the room\'s whole traffic\n'
@@ -141,12 +143,16 @@ function boardLines(board: ReturnType<typeof listWorkBoard>, asOf: string,
   // readable state, so a missing or unreadable table can never pass as
   // verified absence of ownership; 'available' keeps the legacy footer.
   const claimsNote = board.claims !== undefined && board.claims !== 'available' ? ` claims=${board.claims}` : '';
+  // `skipped` rides the footer only when the settled scan actually dropped
+  // damaged rows, so a clean board keeps the legacy footer while partial
+  // coverage can never pass as complete; 'unavailable' carries no count.
+  const skippedNote = board.skipped !== undefined && board.skipped > 0 ? ` skipped=${board.skipped}` : '';
   const stateNote = board.state === undefined ? '' : ` state=${board.state}`;
   // `matched` rides any narrowing filter — state or a time window — so a
   // since/before read reports the true filtered total just like --state does.
   const matchedNote = board.matched === undefined ? '' : ` matched=${board.matched}`;
   const windowNote = `${since === undefined ? '' : ` since=${new Date(since).toISOString()}`}`
     + `${before === undefined ? '' : ` before=${new Date(before).toISOString()}`}`;
-  lines.push(`items=${board.items.length}${stateNote}${matchedNote}${windowNote} truncated=${board.truncated ? 'yes' : 'no'} inbox=${board.inbox} as-of=${asOf}${claimsNote}`);
+  lines.push(`items=${board.items.length}${stateNote}${matchedNote}${windowNote} truncated=${board.truncated ? 'yes' : 'no'} inbox=${board.inbox} as-of=${asOf}${claimsNote}${skippedNote}`);
   return lines;
 }

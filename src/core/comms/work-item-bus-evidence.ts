@@ -10,8 +10,7 @@
  * classify every listed item from one settled inbox read plus one claims
  * inspection instead of rescanning both stores per item. Nothing is cached
  * across calls. */
-import { listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ,
-  type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import { isGroupPresenceBody } from '../fleet/bus-group.js';
 import { listCoordination } from '../agents/claim-store.js';
@@ -19,8 +18,14 @@ import { RUNNING_FRESH_MS, type WorkItemEvidence } from './work-item-state.js';
 
 export interface BusWorkItemSources {
   /** 'found' when the message id was read; 'missing' when a settled scan did
-   * not contain it; 'unavailable' when a page could not be read. */
+   * not contain it; 'unavailable' when the store could not be read. */
   inbox: 'found' | 'missing' | 'unavailable';
+  /** Damaged retained rows the settled inbox scan skipped and counted —
+   * present only when the scan settled (`inbox` 'found'/'missing'), the
+   * verified count so partial coverage never passes as complete; absent
+   * when the store was unreadable (coverage unknown, never a verified
+   * zero). */
+  inboxSkipped?: number;
   /** Straight from inspectBusWorkClaims: table state, never evidence. */
   claims: 'available' | 'missing' | 'unavailable';
   /** The coordination lease table's read state behind the claim veto:
@@ -150,24 +155,25 @@ export interface BusInboxEvidenceRead {
    * receipts, so a partial scan is never mistaken for evidence. */
   status: 'ok' | 'unavailable';
   receipts: BusInboxReceipt[];
+  /** Damaged retained rows the tolerant scan skipped and counted — present
+   * only on 'ok' (0 on a clean or verified-missing store), absent on
+   * 'unavailable' where coverage is unknown, never a verified zero. */
+  skipped?: number;
 }
 
 /** One bounded inbox scan shared by the single-item collector and the work
- * board. Same paging as bus-work-claims.ts receipt(): a zero clock returns
- * the original TTL so retained-but-expired receipts still count as evidence.
- * Any failed or churning page fails the whole read — callers report
- * 'unavailable', never a verified partial read. */
+ * board. The tolerant `scanBusInbox` snapshot read replaces the strict page
+ * walk: it keeps every retained receipt in cursor order with the stored TTL
+ * unrewritten — a zero clock counts every retained row live, so
+ * retained-but-expired receipts still count as evidence exactly as the page
+ * read's zero clock did — skips and counts damaged rows instead of letting
+ * one bad row hide every reply the way the paged read did, and answers
+ * unavailable only when the store itself cannot be read. A verified-missing
+ * store scans to the same empty read the page walk settled on. */
 export function readBusInboxEvidence(root: string): BusInboxEvidenceRead {
-  const receipts: BusInboxReceipt[] = [];
-  let after = 0, settled = false;
-  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page++) {
-    const result = listBusInboxAfter(after, BUS_INBOX_MAX_READ, { root, now: () => 0 });
-    if (result.status !== 'ok') break;
-    receipts.push(...result.messages);
-    if (result.nextCursor === after) { settled = true; break; }
-    after = result.nextCursor;
-  }
-  return settled ? { status: 'ok', receipts } : { status: 'unavailable', receipts: [] };
+  const scan = scanBusInbox({ root, now: () => 0 });
+  if (scan.source === 'unavailable') return { status: 'unavailable', receipts: [] };
+  return { status: 'ok', receipts: scan.rows, skipped: scan.skipped };
 }
 
 export interface BusWorkItemDerived {
@@ -243,6 +249,7 @@ export function collectBusWorkItemEvidenceBatch(
     const derived = deriveBusWorkItemEvidence(id, read.receipts, claims, now, authority);
     return { evidence: derived.evidence, sources: {
       inbox: read.status === 'ok' ? derived.inbox : 'unavailable',
+      ...(read.status === 'ok' && read.skipped !== undefined ? { inboxSkipped: read.skipped } : {}),
       claims: claimsSource, coordination: authority.source,
     } };
   });

@@ -93,6 +93,12 @@ export interface WorkBoardResult {
   /** Echo of the applied state filter; present only when `state` was given
    * and the inbox scan settled — an unreadable inbox reports neither. */
   state?: WorkItemState;
+  /** Damaged retained rows the settled inbox scan skipped and counted —
+   * present only when `inbox` is 'ok' (0 on a clean or verified-missing
+   * store), the verified coverage so a partial board never passes as
+   * complete; absent on 'unavailable' where coverage is unknown, never a
+   * verified zero. */
+  skipped?: number;
   /** The true filtered total across the whole settled scan before the
    * display cap: requests passing every applied filter — the channel_ref
    * scope, the `since`/`before` receivedAt window, the `channel`/`topic`/`id`
@@ -354,6 +360,7 @@ export function listWorkBoard(opts: {
       const kept = requests.slice(0, limit(opts));
       return { items: kept.map(toItem), inbox: 'ok', truncated: requests.length > kept.length,
         claims: claimsSource, ...(authority === undefined ? {} : { coordination: authority.source }),
+        ...(read.skipped === undefined ? {} : { skipped: read.skipped }),
         ...(bounded ? { matched: requests.length } : {}) };
     }
     // A state filter must classify every request before the display cap so
@@ -365,6 +372,7 @@ export function listWorkBoard(opts: {
     const kept = matching.slice(0, limit(opts));
     return { items: kept, inbox: 'ok', truncated: matching.length > kept.length,
       claims: claimsSource, ...(authority === undefined ? {} : { coordination: authority.source }),
+      ...(read.skipped === undefined ? {} : { skipped: read.skipped }),
       state: opts.state, matched: matching.length };
   } catch { return empty; }
 }

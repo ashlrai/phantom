@@ -1764,8 +1764,10 @@ bounded newest-`WORK_BOARD_MAX_LIMIT` request scan and `truncated`
 marking either cap cutting more — never an invented total. The section
 echoes the board read's `claims`/`coordination` sub-read states —
 `unavailable` means owner evidence is unknown, never an empty verified
-set — and an unreadable inbox scan reports `unavailable`, never an
-empty board passed off as fact. Under `job`/`inReplyTo` the section is
+set — and the verified `skipped` count of damaged retained rows the
+settled inbox scan skipped past (absent on an unreadable store), while
+an unreadable inbox scan reports `unavailable`, never an empty board
+passed off as fact. Under `job`/`inReplyTo` the section is
 honestly empty (a request envelope carries no provable job citation and,
 by the board's own request rule, no in-reply-to citation); `contains`
 matches the item's scrubbed state/channel/missing-evidence/dependency
