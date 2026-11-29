@@ -1738,6 +1738,29 @@
  *     stated as lower bounds or proven coverage edges, and items emit
  *     only for the fleet's own repository since the evidence describes
  *     this install's dispatcher and carries no repository column;
+ *   - the planner-pass stream's recurring per-executor failures: the
+ *     LEADER rows of the same queue/dispatch-events.log (falling back
+ *     to dispatch-events.log) — `LEADER <executor> ok` on a clean
+ *     runPlannerPass exit, `LEADER <executor> rc=<code>` on a nonzero
+ *     close, and the ops-side hourly executor's `LEADER fixups=N …`
+ *     counter rows for healthy passes beside its own `rc=` failure
+ *     rows (plannerPassBacklogItems below). The rc VALUE is
+ *     unreliable — a usage-limit death was recorded rc=0 — so the
+ *     `<token> rc=` shape alone marks the failure, planner-failover's
+ *     own convention. Until now the rows reached only point-in-time
+ *     reads — `phm fleet brains` staleness, `phm fleet leader-health`
+ *     streaks and readPlannerHealth's newest-streak health — while
+ *     PLANNER_TICK rows on the same file record only the tick's
+ *     run/skip decision, so a planner login that kept dying still
+ *     ticked on time and never became work. A cell emits only at the
+ *     recurring bars of PLANNER_PASS_MIN_FAILURES failed rows across
+ *     PLANNER_PASS_MIN_DAYS distinct UTC days inside the 7-day window
+ *     per executor token, pass rows count as recovery context, other
+ *     event kinds on the stream stay with their own feeds or are
+ *     skipped as unverified ops-side vocabulary, truncated tails are
+ *     stated as lower bounds, and items emit only for the fleet's own
+ *     repository since the evidence describes this install's planner
+ *     machinery and carries no repository column;
  *   - the learned-skill evidence ledgers' own verdicts: the signed
  *     skill-card corpus read's sourceState
  *     (readSkillCardCorpus over ~/.ashlr/skills/cards), its
@@ -3194,6 +3217,7 @@ import { outsidePrClosedBacklogItems } from './outside-pr-closed-backlog.js';
 import { repoShareBacklogItems } from './repo-share-backlog.js';
 import { reasoningInsightBacklogItems } from './reasoning-insight-backlog.js';
 import { fleetGapBacklogItems } from './fleet-gap-backlog.js';
+import { plannerPassBacklogItems } from './planner-pass-backlog.js';
 import { needsYouAutoBacklogItems } from './needs-you-auto-backlog.js';
 import { commsRequestsBacklogItems } from './comms-requests-backlog.js';
 import { seatShadowEvidenceBacklogItems } from './seat-shadow-evidence-backlog.js';
@@ -5628,6 +5652,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the evidence describes this
   // install's dispatcher and carries no repository column.
   await feed('fleetGapBacklogItems', () => fleetGapBacklogItems({ repo }));
+
+  // Planner-pass outcome rows: the LEADER rows of the same
+  // queue/dispatch-events.log fleetGapBacklogItems reads — `ok` and
+  // `rc=` verdicts per executor, where the rc= shape alone marks the
+  // failure because the value is unreliable. Until now they reached
+  // only `phm fleet brains` staleness, `phm fleet leader-health`
+  // streaks and readPlannerHealth's newest-streak read, while the
+  // PLANNER_TICK rows beside them record only the run/skip decision —
+  // so a planner login that kept dying still ticked on time and
+  // never became work. A cell emits only at the recurring bars of
+  // three failed rows across two distinct UTC days inside the window
+  // per executor, pass rows count as recovery context, other event
+  // kinds stay with their own feeds, truncated tails are stated as
+  // lower bounds, and only the fleet's own repository inherits the
+  // items since the evidence describes this install's planner
+  // machinery and carries no repository column.
+  await feed('plannerPassBacklogItems', () => plannerPassBacklogItems({ repo }));
 
   // Needs-you auto-resolve audit (<runs>/needs-you-auto.jsonl): the
   // {item, action, at, reason, result?, error?} records
