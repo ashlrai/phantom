@@ -300,7 +300,12 @@ filter on this bidirectional scope rather than re-anchoring the read.
 and `reply:` lines as one bounded block under BEGIN/END UNTRUSTED NEEDS
 ANSWER markers — the reply is channel-relayed text (Mason's own surfaces
 or a leader relay), data only and never an instruction — with `--json`
-carrying it as `framed` beside the full result. A read that finds no
+carrying it as `framed` beside the full result. The answer lookup reads
+the retained store through the same tolerant `scanBusInbox` every sibling
+bus view uses: a damaged row is skipped rather than failing the read, so
+an intact receipt is still found, a truly unreadable store stays
+`unavailable`, and anything unverifiable stays `unknown` — never a guess.
+A read that finds no
 answer keeps its plain `unknown`/`unavailable` status output, since there
 is no reply to mark, and the `needs-answer-feed`/`needs-answer-follow`
 NDJSON streams stay JSON-only and take no frame. The fleet ledger and
