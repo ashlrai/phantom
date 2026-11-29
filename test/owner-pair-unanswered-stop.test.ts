@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ensureOwnerAdaptersFile } from '../src/core/comms/owner-adapters-file.js';
 import {
-  PAIR_AUTO_MAX_UNANSWERED, PAIR_TTL_MS, pairTick, readOwnerPairStatus, readPairState, startOwnerPair,
+  PAIR_TTL_MS, pairTick, readOwnerPairStatus, readPairState, startOwnerPair,
   type PairBridge, type PairDeps, type PairInbound,
 } from '../src/core/comms/owner-pair.js';
 
@@ -38,35 +38,26 @@ function setup() {
   return { dir, deps, send, at: (ms: number) => { t = T0 + ms; }, reply: (text: string) => { inbound = [{ rowid: 101, text, handle: HANDLE }]; } };
 }
 
-it('stops automatic invitations after two unanswered, until a manual start', async () => {
+it('stops automatic invitations after the first unanswered one, until a manual start', async () => {
   const s = setup();
   expect(await pairTick(s.deps)).toMatchObject({ action: 'started' });
   expect(s.send).toHaveBeenCalledTimes(1);
 
+  // RQ-PHX-PAIRAUTOONCEONLY1073: the expiry no longer re-sends; auto pairing sends once per install.
   s.at(PAIR_TTL_MS + MIN);
-  expect(await pairTick(s.deps)).toMatchObject({ action: 'started' });
-  expect(s.send).toHaveBeenCalledTimes(2);
+  expect(await pairTick(s.deps)).toMatchObject({ action: 'expired' });
+  expect(s.send).toHaveBeenCalledTimes(1);
   expect(readPairState(s.dir).autoUnanswered).toBe(1);
 
-  s.at(2 * PAIR_TTL_MS + 2 * MIN);
-  expect(await pairTick(s.deps)).toEqual({ action: 'expired', detail: 'auto-stopped' });
-  expect(readPairState(s.dir).autoUnanswered).toBe(PAIR_AUTO_MAX_UNANSWERED);
-  expect(s.send).toHaveBeenCalledTimes(2);
-
   s.at(4 * PAIR_TTL_MS);
-  expect(await pairTick(s.deps)).toEqual({ action: 'none', detail: 'auto-stopped' });
-  expect(s.send).toHaveBeenCalledTimes(2);
-  const status = readOwnerPairStatus(s.dir);
-  expect(status.state).toBe('not-paired');
-  expect(status.line).toContain('automatic invitations stopped');
+  expect(await pairTick(s.deps)).toEqual({ action: 'none', detail: 'too-soon' });
+  expect(s.send).toHaveBeenCalledTimes(1);
+  expect(readOwnerPairStatus(s.dir).state).toBe('not-paired');
 
-  // Manual start sends once and resets the counter, so one more automatic start is allowed.
+  // Manual start sends once and resets the counter.
   expect((await startOwnerPair(s.deps, {})).status).toBe('pending');
-  expect(s.send).toHaveBeenCalledTimes(3);
+  expect(s.send).toHaveBeenCalledTimes(2);
   expect(readPairState(s.dir).autoUnanswered).toBe(0);
-  s.at(5 * PAIR_TTL_MS + MIN);
-  expect(await pairTick(s.deps)).toMatchObject({ action: 'started' });
-  expect(s.send).toHaveBeenCalledTimes(4);
 });
 
 it('loads a state file written before autoUnanswered existed as 0', () => {
@@ -84,6 +75,7 @@ it('a YES binds and leaves the counter at 0', async () => {
   s.at(PAIR_TTL_MS + MIN);
   await pairTick(s.deps);
   expect(readPairState(s.dir).autoUnanswered).toBe(1);
+  expect((await startOwnerPair(s.deps, {})).status).toBe('pending');
   s.at(PAIR_TTL_MS + 2 * MIN);
   s.reply('YES');
   expect(await pairTick(s.deps)).toMatchObject({ action: 'bound' });

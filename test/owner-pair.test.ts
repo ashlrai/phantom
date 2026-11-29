@@ -155,18 +155,18 @@ describe('YES', () => {
 });
 
 describe('self-tick', () => {
-  it('starts once, waits, restarts at most once per 24 h after expiry', async () => {
+  it('starts once, waits, and never restarts by itself after expiry', async () => {
     const s = setup();
     expect((await pairTick(s.deps)).action).toBe('started');
     s.advance(60 * 60 * 1000);
     expect((await pairTick(s.deps)).action).toBe('waiting');
     expect(s.sent).toHaveLength(1);
     s.advance(PAIR_TTL_MS);                       // expired
-    expect((await pairTick(s.deps)).action).toBe('started');
-    expect(s.sent).toHaveLength(2);
+    expect((await pairTick(s.deps)).action).toBe('expired');
+    expect(s.sent).toHaveLength(1);
     s.advance(60 * 1000);
-    expect((await pairTick(s.deps)).action).toBe('waiting');
-    expect(s.sent).toHaveLength(2);
+    expect((await pairTick(s.deps)).action).toBe('none');
+    expect(s.sent).toHaveLength(1);
   });
 
   it('a failed send is not recorded as a start', async () => {

@@ -39,7 +39,7 @@ export const PAIR_TTL_MS = 24 * 60 * 60 * 1000;
 /** Automatic invitations that may expire unanswered before the self-tick stops until Mason pairs by hand. */
 export const PAIR_AUTO_MAX_UNANSWERED = 2;
 
-export interface PairState { pending: PairPending | null; lastStartAt: number | null; /** Set by unpair: the self-tick does not pair again until Mason runs pair. */ autoOff: boolean;
+export interface PairState { pending: PairPending | null; lastStartAt: number | null; /** Set by unpair or by an unanswered automatic invitation: auto pairing sends at most once per install; after that only an explicit pair sends. */ autoOff: boolean;
   /** Automatic invitations that expired with no reply; at PAIR_AUTO_MAX_UNANSWERED the self-tick stops. A manual start or a bind resets it. */
   autoUnanswered: number }
 
@@ -188,7 +188,7 @@ export function readOwnerPairStatus(configDir: string): OwnerPairStatusV1 {
     line: autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED ? `not paired (automatic invitations stopped after ${PAIR_AUTO_MAX_UNANSWERED} unanswered; run phm owner pair imessage)` : 'not paired' };
 }
 
-/** Send the one pairing text to each own handle (cap 4) and record one pending pair. `auto` is the self-tick: at most one start per 24 h. */
+/** Send the one pairing text to each own handle (cap 4) and record one pending pair. `auto` is the self-tick: at most one start per install (any earlier start is too-soon). */
 export async function startOwnerPair(deps: PairDeps, input: { handle?: string; auto?: boolean } = {}): Promise<PairStartResult> {
   const now = clock(deps);
   if (boundHandle(deps.configDir)) return { status: 'already-paired' };
@@ -198,7 +198,7 @@ export async function startOwnerPair(deps: PairDeps, input: { handle?: string; a
   const live = state.pending && state.pending.expiresAt > now ? state.pending : null;
   if (live && (explicit === undefined || live.handles.some(h => h.toLowerCase() === explicit.toLowerCase()))) return { status: 'already-pending' };
   if (input.auto && state.autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED) return { status: 'auto-stopped' };
-  if (input.auto && (state.autoOff || (state.lastStartAt !== null && now - state.lastStartAt < PAIR_TTL_MS))) return { status: 'too-soon' };
+  if (input.auto && (state.autoOff || state.lastStartAt !== null)) return { status: 'too-soon' };
 
   // --handle narrows to one; otherwise every own handle found is Mason's.
   const targets = explicit !== undefined ? [explicit] : [...new Map((await deps.bridge.ownHandles()).map(h => [h.toLowerCase(), h])).values()].slice(0, PAIR_MAX_HANDLES);
@@ -270,7 +270,9 @@ export interface PairTickReport { action: 'none' | 'started' | 'waiting' | 'boun
 
 /**
  * One self-tick step (apply mode, iMessage on): no binding and no pending pair
- * starts one, at most once per 24 h; while pending it looks for the YES.
+ * starts one, at most once per install; while pending it looks for the YES.
+ * An invitation that expires unanswered sets autoOff and is never re-sent
+ * automatically. After that, only an explicit `phm owner pair imessage` sends.
  */
 export async function pairTick(deps: PairDeps): Promise<PairTickReport> {
   if (boundHandle(deps.configDir)) return { action: 'none', detail: 'paired' };
@@ -282,7 +284,9 @@ export async function pairTick(deps: PairDeps): Promise<PairTickReport> {
     if (checked.status !== 'expired') return { action: 'waiting', detail: sentLine(readPairState(deps.configDir).pending?.handles.length ?? 0) };
     expired = true;
     const after = readPairState(deps.configDir);
-    writePairState(deps.configDir, { ...after, autoUnanswered: after.autoUnanswered + 1 });
+    // The one automatic invitation went unanswered: stop texting. Only an explicit pair sends again.
+    writePairState(deps.configDir, { ...after, pending: null, autoOff: true, autoUnanswered: after.autoUnanswered + 1 });
+    return { action: 'expired', detail: 'no YES within 24 h; automatic pairing stopped. Run phm owner pair imessage to try again' };
   }
   const started = await startOwnerPair(deps, { auto: true });
   if (started.status === 'pending') return { action: 'started', detail: sentLine(started.handles.length) };
