@@ -193,8 +193,9 @@ live (the same hint a session-expired error prints; the join-managed
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
-when any node drifted, mark producer withdrawals, carry the
-same fix `phm node plan` prints on a job that still has no taker, annotate a
+when any node drifted, mark producer withdrawals, name each routable job's
+assignment the way `phm node plan` prints it — `-> <node>` when a live node
+takes it, the fix when none can — annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
 or finished job needs none — and an

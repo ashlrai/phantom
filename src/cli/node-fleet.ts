@@ -324,14 +324,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       slots?: number; capacity?: { held?: string | null } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[] }[];
     const scope = (out['owners'] as string[]).join(',');
-    // A job still waiting on a taker carries the same fix `phm node plan`
-    // prints, so status answers "why is this pending" without a second
-    // command. view() already returns the routes; --json consumers had them,
-    // text mode simply never rendered them. Only unrouted jobs are annotated:
-    // a routed pending job keeps its bare state — its node will pull it.
-    const fixes = new Map((out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[] | undefined ?? [])
+    // A job still waiting on a taker carries the route `phm node plan` prints,
+    // so status answers "where does this go" without a second command.
+    // view() already returns the routes; --json consumers had them, but text
+    // mode rendered only the unrouted fixes. A routed job names its node — the
+    // same assignment the enqueue reply and plan report — while an unrouted one
+    // keeps the fix that says what would route it.
+    const routes = (out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[] | undefined) ?? [];
+    const fixes = new Map(routes
       .filter(r => r.nodeId === null && typeof r.fix === 'string')
       .map(r => [r.jobId, r.fix!]));
+    const dests = new Map(routes
+      .filter((r): r is { jobId: string; nodeId: string; fix?: string } => r.nodeId !== null)
+      .map(r => [r.jobId, r.nodeId]));
     // slots is the advertised admission bound: a reported number (0 holds
     // admission), or 'unbounded' when none was reported — an absent bound is
     // legacy unbounded routing, not a measured zero. held is the last measured
@@ -372,7 +377,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         // precedes the unrouted fix so the fix's command still ends the line.
         const awaiting = j.state === 'pending' || (j.state === 'running' && j.claimedBy === undefined);
         const note = awaiting ? manualSecretsNote(j.secrets) : null;
-        return `job ${j.id} ${jobStateWords(j)}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
+        const dest = dests.get(j.id);
+        return `job ${j.id} ${jobStateWords(j)}${dest === undefined ? '' : ` -> ${dest}`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
       })];
     // An empty scope is the first-run case: say so and print the join command,
     // the same next step `phm node plan` prints for a job with no live node.

@@ -63,8 +63,10 @@ describe('plan/status secrets-job manual-pull note', () => {
       expect(await cmdNodeFleet('status', ['--owner', 'acme'],
         { store, phmVersion: version, cliBinaryDeps: none })).toBe(0);
       const status = lines.at(-1)!;
-      expect(status).toContain(`job secy pending (${NOTE})`);
-      expect(status).toContain('job plain pending');
+      // Status mirrors plan's `job -> node (note)` shape: the routed node
+      // precedes the secrets note on the pending line.
+      expect(status).toContain(`job secy pending -> n (${NOTE})`);
+      expect(status).toContain('job plain pending -> n');
       expect(status).not.toContain('job plain pending (secrets');
     } finally { vi.restoreAllMocks(); }
   });
