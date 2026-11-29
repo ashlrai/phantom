@@ -97,8 +97,9 @@ one its unavailable state — never a bare marker pair or an unreadable
 store passed off as empty — and the shared 32 KiB clip bound states the
 cut. The archive
 read takes the same flag: `phm fleet owner-history --frame <cli>` frames
-the archived page under the same markers, its `archives:`/`skipped:` tail
-inside the block, and the live read's `matched=` footer rides inside the
+the archived page under the same markers, its `archives:`/`skipped:`/
+`matched:` tail inside the block, and the live read's `matched=` footer
+rides inside the
 block beside the rows it counts. The rest of the owner conversation reads take it too:
 `phm mason thread --frame <cli>` frames the merged owner thread,
 `phm leader thread --frame <cli>` (and its `--legacy` chat) frames the
@@ -191,7 +192,11 @@ applied through
 the shared predicate, so "what did the owner say about X on Telegram
 before the live window" is one filtered call, not manual paging. There
 `--before-at` is the recorded-time ceiling while `--before <seq>` stays
-the sequence cursor. Neither live-window mark — `awaiting` nor
+the sequence cursor. `matched` reports the filtered total inside the
+page's seq window before the `--limit` cap — the same honest-truncation
+count the live read reports — counted over the archives actually read,
+so `skipped > 0` makes it a floor rather than a fabricated total. Neither
+live-window mark — `awaiting` nor
 `undelivered` — covers archived messages, so a page asked for either is
 honestly empty rather than archived rows passed off as still waiting or
 still unconfirmed.
