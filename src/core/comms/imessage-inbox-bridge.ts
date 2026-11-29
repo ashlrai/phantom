@@ -72,6 +72,7 @@ import {
 import { createChannelReceiver, OPERATOR_SENDER_ID, type ChannelAck, type ChannelEnvelope, type ChannelMessage } from '../fleet/channel-envelope.js';
 import { formatChannelAck } from '../fleet/channel-ack-text.js';
 import { inboxWriteHealth } from '../fleet/mason-inbox.js';
+import { isOwnPairInvite } from '../fleet/inbox-channel-line.js';
 import { appendBusInbox } from '../fleet/bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import type { AshlrConfig } from '../types.js';
@@ -136,6 +137,8 @@ export interface IMessageIngestResult {
   teammate: number;
   duplicate: number;
   refused: number;
+  /** Phantom's own pairing invite echoed back from the owner handle; skipped without receipt. */
+  selfEcho?: number;
   /** Stopped early on a transient failure; the rest is retried next poll. */
   deferred: boolean;
   cursor: number | null;
@@ -240,7 +243,7 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
 }
 
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
-  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
+  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, selfEcho: 0, deferred: false, cursor: null, findings: null, patches: null };
   try {
     if (cfg.comms?.enabled !== true || imessageAllowlist(cfg).length === 0) return { ...result, state: 'disabled' };
     if ((deps.platform ?? process.platform) !== 'darwin') return { ...result, state: 'unsupported' };
@@ -327,6 +330,9 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
           result.deferred = true;
           break;
         }
+      } else if (message && isOwnPairInvite(message.body)) {
+        // Our own invite looped back through chat.db: not an order. The cursor still advances.
+        result.selfEcho = (result.selfEcho ?? 0) + 1;
       } else if (message) {
         current = msg.rowid;
         currentHandle = msg.handle;
