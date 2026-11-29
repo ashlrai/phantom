@@ -418,7 +418,9 @@ target exists (this machine's version is unreadable and no `--target` was
 given), so drift is unmeasured rather than assumed current. A scope with no
 reporting nodes reads drift as unmeasured too — never "no drift" — and the plan
 names the `phm node join` that creates the first node. Update primary and
-backup first, then workers.
+backup first, then workers; on a standalone registry (no node pool) the plan
+instead names this machine's install and the `phm node join` rejoin each
+drifted node needs — every node there joined from this host.
 
 ## One fleet across enrolled Macs
 

@@ -898,9 +898,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const rejoin = !json && (verb === 'status' || verb === 'list') ? expiredRejoinHints(drive, out) : undefined;
     // status/list read phm-build drift against this machine through the same
     // pure plan self-update prints, so the two commands can never disagree.
+    // This path only ever reads the local registry — pool verbs returned to
+    // cmdNodePool above — so the plan describes standalone topology even
+    // though only its per-node rows are rendered here.
     // Text only like rejoin: --json consumers already get caps per node.
     const drift = !json && (verb === 'status' || verb === 'list')
-      ? planNodeSelfUpdate(out['nodes'] as Parameters<typeof planNodeSelfUpdate>[0], (deps.phmVersion ?? localPhmVersion)())
+      ? planNodeSelfUpdate(out['nodes'] as Parameters<typeof planNodeSelfUpdate>[0], (deps.phmVersion ?? localPhmVersion)(), 'standalone')
       : undefined;
     // status/list on a scope the store does not know still print the join
     // command; naming the scopes the store does know (minus the requested

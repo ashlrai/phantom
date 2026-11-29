@@ -60,6 +60,26 @@ describe('node phm version reporting and drift plan', () => {
       expect(plan.steps.join(' ')).toContain('not a comparable release version');
     }
   });
+  it('keeps pool witness ordering in the default drift steps', () => {
+    const steps = planNodeSelfUpdate([node('w1', ['phm-3.30.20'])], '3.30.34').steps.join(' ');
+    expect(steps).toContain('primary and backup');
+    expect(steps).toContain('worker join');
+  });
+  it('names this host and node join, never pool hosts, in standalone drift steps', () => {
+    const plan = planNodeSelfUpdate([node('n1', ['phm-3.30.20'])], '3.30.34', 'standalone');
+    expect(plan.drifted).toEqual(['n1']);
+    const steps = plan.steps.join(' ');
+    expect(steps).toContain('this machine');
+    expect(steps).toContain('phm node join');
+    expect(steps).not.toContain('primary and backup');
+    expect(steps).not.toContain('worker join');
+    expect(steps).not.toContain('worker host');
+  });
+  it('says re-join, not worker join, for unreported nodes on a standalone registry', () => {
+    const steps = planNodeSelfUpdate([node('n1', ['codex'])], null, 'standalone').steps.join(' ');
+    expect(steps).toContain('re-join');
+    expect(steps).not.toContain('worker join');
+  });
 });
 
 describe('phm node self-update', () => {
@@ -125,6 +145,18 @@ describe('phm node self-update', () => {
     // status` prints — not '-' (which reads as an empty list / held node).
     expect(lines.some(l => l.includes('node open live') && l.includes('slots=unbounded'))).toBe(true);
     expect(lines.some(l => l.includes('slots=-'))).toBe(false);
+  });
+  it('prints standalone rejoin steps when the dep declares a local registry', async () => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+    const nodesFn = vi.fn(async () => [node('n1', ['phm-3.30.1'], 1)]);
+    const code = await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: nodesFn, localVersion: () => '3.30.34', topology: 'standalone' });
+    expect(code).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('phm node join');
+    expect(text).not.toContain('primary and backup');
+    expect(text).not.toContain('worker join');
   });
   it('returns a fixed error when the registry cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
