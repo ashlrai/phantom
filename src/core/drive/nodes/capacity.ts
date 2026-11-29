@@ -29,7 +29,7 @@ export interface CapacityOptions {
   lease?: HostSlotLease;
 }
 /** API/probe packs retain memory-only admission. Local inference also needs measured CPU headroom. */
-export const PACK_RESOURCE_HINTS: Readonly<Record<string, PackResourceHint>> = {
+const PACK_RESOURCE_HINTS: Readonly<Record<string, PackResourceHint>> = {
   'codex-file': 'memory-bound', 'shell-check': 'memory-bound', 'omlx-ping': 'memory-bound', 'omlx-chat': 'cpu-bound',
 };
 
@@ -41,14 +41,14 @@ const MIB = 1024 ** 2;
  * Unknown packs (including future local-model packs, whose footprint belongs to the
  * model planner in local-runtime/omlx) keep the conservative 4 GiB budget.
  */
-export const PACK_RAM_BYTES: Readonly<Record<string, number>> = {
+const PACK_RAM_BYTES: Readonly<Record<string, number>> = {
   'codex-file': GIB, // `codex exec`: thin CLI around API calls, ~0.5-1 GiB real
   'shell-check': 384 * MIB, // pure local probes
   'omlx-ping': 384 * MIB,
 };
-export const DEFAULT_PACK_RAM_BYTES = 4 * GIB;
+const DEFAULT_PACK_RAM_BYTES = 4 * GIB;
 /** Slots are advertised before a job is pulled, so they use the dominant workload: API-bound CLI jobs. */
-export const ADVERTISED_PACK = 'codex-file';
+const ADVERTISED_PACK = 'codex-file';
 
 export function packRamBytes(pack: string = ADVERTISED_PACK): number {
   return Object.hasOwn(PACK_RAM_BYTES, pack) ? PACK_RAM_BYTES[pack]! : DEFAULT_PACK_RAM_BYTES;
