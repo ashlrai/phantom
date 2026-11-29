@@ -75,6 +75,21 @@ it('says unknown when the stores cannot be read', async () => {
   expect(thread.gaps.join(' ')).toContain('Owner thread could not be read');
 });
 
+it('names the bounded tail read when the shared inbox exceeds it', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  // The older entry sits beyond the 256 KiB tail: the thread covers only the
+  // observed window and says so in gaps rather than reading as complete.
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `${iso} [src:telegram id:ancient1] ancient note beyond the tail\n` +
+    'x'.repeat(256 * 1024) + '\n' +
+    `${new Date(NOW - 200_000).toISOString()} [src:telegram id:recent1] recent note inside the tail\n`);
+  const thread = await f.read();
+  expect(thread.gaps.join(' ')).toContain('bounded tail read');
+  expect(thread.items.map(i => i.text)).toEqual(['recent note inside the tail']);
+});
+
 it('keeps only the [since, before) window across owner and inbox sightings', async () => {
   const f = fixture();
   const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });

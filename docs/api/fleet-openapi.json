@@ -600,6 +600,7 @@
       "get": {
         "operationId": "readFleetInbox", "tags": ["fleet"],
         "summary": "Recent operator inbox entries (FleetInboxReadV1, or null when the inbox is missing).",
+        "description": "Filters apply across the whole bounded 256 KiB inbox tail before `limit` slices the page, so a match older than the newest entries still answers. `tailTruncated` marks a file that exceeded that tail (older entries were never observed) and `matched`/`omitted` count the filter-passing entries the page left out — each present only when it hides something.",
         "parameters": [
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } },
           { "name": "source", "in": "query", "schema": { "type": "string", "pattern": "^[A-Za-z0-9 ._-]{1,40}$" }, "description": "Optional source label filter (case-insensitive); requires `limit`." },
