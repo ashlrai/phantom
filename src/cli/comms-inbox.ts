@@ -1,8 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readUnifiedInbox, isUnifiedInboxItemId, isUnifiedInboxKind, isUnifiedInboxSeverity, isUnifiedInboxSource, UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_MAX_ITEMS,
+import { readUnifiedInbox, isUnifiedInboxItemId, isUnifiedInboxKind, isUnifiedInboxPriority, isUnifiedInboxSeverity, isUnifiedInboxSource, UNIFIED_INBOX_CONTAINS_MAX, UNIFIED_INBOX_MAX_ITEMS,
   type UnifiedInbox, type UnifiedInboxFilter, type UnifiedInboxKind, type UnifiedInboxSeverity, type UnifiedInboxSource } from '../core/comms/unified-inbox.js';
+import type { NeedsYouPriority } from '../core/decide/needs-you.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameMasonInboxRead, frameUnifiedInbox } from '../core/agents/bus-cli-adapters.js';
 import { createChannelReceiver } from '../core/fleet/channel-envelope.js';
@@ -11,7 +12,7 @@ import { INBOX_MAX_CHARS, readInboxEntries } from '../core/fleet/mason-inbox.js'
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { entryInstant, parseInboxReadQuery, projectInboxRead } from '../core/verse/fleet-inbox-read.js';
 
-const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
+const HELP = `phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]
 phm comms inbox read [--source <label>] [--contains <text>] [--priority <P0|P1|P2|P3>] [--after <RFC3339-with-zone>] [--before <RFC3339-with-zone>] [--limit <1..200>] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]
 phm comms inbox post --file <text-file|-> [--receipt-only] [--json]
 With no verb, lists every pending comms item — unresolved needs-you lines
@@ -35,7 +36,10 @@ items carry the deep-link commands that act on them. The bare view's --source ke
 one source's items, --kind one item kind — the item's own classification,
 finer than --source where one source emits several kinds (the bus source's
 bus-work/bus-handoff/bus-dead-letter/forum-mention split, the board source's board-delivery/board-task
-split) — --severity one severity band, --blocking only items that
+split) — --severity one severity band, --priority only items whose computed
+attention priority (the [priority] tag each row shows: now, today,
+this-week or whenever — the same value the rank order uses, not a bus
+envelope's P0..P3 band) strictly equals the value, --blocking only items that
 block and --non-blocking only items that do not — the same
 blocking:true/false split ?blocking= on GET /api/verse/comms/inbox and
 fleet_comms_inbox's blocking argument already express, with the two
@@ -155,6 +159,7 @@ function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
     ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
     ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
     ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
+    ...(filter.priority === undefined ? [] : [`priority=${filter.priority}`]),
     ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
     ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
     ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
@@ -233,7 +238,8 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
     if (args.length === 0 || args[0] !== 'read' && args[0] !== 'post') {
       let json = false, blocking: boolean | undefined, watch = false, newOnly = false;
       let source: UnifiedInboxSource | undefined, kind: UnifiedInboxKind | undefined,
-        severity: UnifiedInboxSeverity | undefined, itemId: string | undefined,
+        severity: UnifiedInboxSeverity | undefined, priority: NeedsYouPriority | undefined,
+        itemId: string | undefined,
         job: string | undefined, contains: string | undefined, frame: string | undefined;
       let sinceMs: number | undefined, beforeMs: number | undefined, limit: number | undefined;
       let intervalMs: number | undefined, maxSamples: number | undefined;
@@ -281,6 +287,14 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
           const value = args[++i];
           if (value === undefined || !isUnifiedInboxSeverity(value)) return invalid();
           seen.add(arg); severity = value; continue;
+        }
+        if (arg === '--priority' && !seen.has(arg)) {
+          const value = args[++i];
+          // The attention-priority vocabulary the item's own `priority` field
+          // carries — now, today, this-week or whenever — never a bus
+          // envelope's P0..P3 band (that is `comms inbox read --priority`).
+          if (value === undefined || !isUnifiedInboxPriority(value)) return invalid();
+          seen.add(arg); priority = value; continue;
         }
         if (arg === '--id' && !seen.has(arg)) {
           const value = args[++i];
@@ -346,12 +360,13 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
       // --frame renders one bounded page; --watch stays a stream like `read --watch`.
       if (watch && frame !== undefined) return invalid();
       const filter: UnifiedInboxFilter | undefined =
-        source === undefined && kind === undefined && severity === undefined && blocking === undefined &&
+        source === undefined && kind === undefined && severity === undefined && priority === undefined && blocking === undefined &&
           itemId === undefined &&
           job === undefined && sinceMs === undefined && beforeMs === undefined && contains === undefined ? undefined
           : { ...(source === undefined ? {} : { source }),
               ...(kind === undefined ? {} : { kind }),
               ...(severity === undefined ? {} : { severity }),
+              ...(priority === undefined ? {} : { priority }),
               ...(blocking === undefined ? {} : { blocking }),
               ...(itemId === undefined ? {} : { id: itemId }),
               ...(job === undefined ? {} : { job }),

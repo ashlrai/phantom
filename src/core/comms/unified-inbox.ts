@@ -946,6 +946,7 @@ import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, typ
 import { listDrafts, type Draft } from '../cos/drafts.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
+import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
 import { BUS_INBOX_MAX_BYTES, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, type BusInboxInspection, type BusInboxOptions, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
@@ -1041,6 +1042,10 @@ export type UnifiedInboxSeverity = 'info' | 'warn' | 'high';
 const UNIFIED_INBOX_SEVERITIES: readonly UnifiedInboxSeverity[] = ['info', 'warn', 'high'];
 export const isUnifiedInboxSeverity = (value: string): value is UnifiedInboxSeverity =>
   (UNIFIED_INBOX_SEVERITIES as readonly string[]).includes(value);
+/** The attention-priority vocabulary every item's computed `priority` field draws from — the same `NEEDS_YOU_PRIORITIES` decide/needs-you ranks on, so a `priority` filter and the displayed order can never disagree. */
+export const UNIFIED_INBOX_PRIORITIES = NEEDS_YOU_PRIORITIES;
+export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority =>
+  (UNIFIED_INBOX_PRIORITIES as readonly string[]).includes(value);
 /** Every pending-item kind the unified view can report. Most kinds are 1:1
  * with their source; the `bus` source splits into
  * `bus-work`/`bus-handoff`/`bus-dead-letter`, the `board` source into
@@ -1133,6 +1138,14 @@ export interface UnifiedInboxFilter {
   kind?: UnifiedInboxKind;
   /** Keep only items at this severity band. */
   severity?: UnifiedInboxSeverity;
+  /** Keep only items whose computed attention `priority` — the deterministic
+   * `needsYouPriorityHeuristic` value every item's `priority` field carries
+   * and the display order ranks on — strictly equals this `now`, `today`,
+   * `this-week` or `whenever`. The same value the `[priority]` tag on each
+   * row shows, so "only what needs attention now" is one filtered read;
+   * distinct from a bus envelope's `P0..P3` band, which is source data the
+   * item may or may not cite. */
+  priority?: NeedsYouPriority;
   /** Keep only blocking items when true, only non-blocking when false. */
   blocking?: boolean;
   /** Keep only the item whose stable namespaced id (`<source>:<ref>`, the
@@ -5588,7 +5601,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const requested = options.filter;
   const filter = requested !== undefined &&
     (requested.source !== undefined || requested.kind !== undefined ||
-      requested.severity !== undefined ||
+      requested.severity !== undefined || requested.priority !== undefined ||
       requested.blocking !== undefined || requested.id !== undefined ||
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
@@ -5606,6 +5619,10 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     (filter.source === undefined || item.source === filter.source) &&
     (filter.kind === undefined || item.kind === filter.kind) &&
     (filter.severity === undefined || item.severity === filter.severity) &&
+    // A priority filter keeps only items whose computed attention priority
+    // strictly equals the value — the same field the [priority] tag and the
+    // rank order use, so the filter and the display can never disagree.
+    (filter.priority === undefined || item.priority === filter.priority) &&
     (filter.blocking === undefined || item.blocking === filter.blocking) &&
     // An id filter keeps only the item whose stable <source>:<ref> id strictly
     // equals the value — the same exact-id match every bus read's --id
