@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_BUS_V2_VERSION, BODY_KINDS, PROVIDERS, busBodySchema, busV2ContractSummary, claimKeysOverlap,
@@ -5,6 +7,8 @@ import {
   participantSchema, workJobSchema, type Claim,
 } from '../src/core/agents/bus-v2-schema.js';
 import { runAgentsCli } from '../src/cli/agents-bus-contract.js';
+import { ashlrHome } from '../src/core/cloud/store.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 
 const TOKEN = 'a'.repeat(64);
 const claim = (claimKey: string, leaseUntil = 2000, owner = 'dot-main'): Claim =>
@@ -217,6 +221,30 @@ describe('ashlr agents bus contract', () => {
     expect(listed.channels.filter((c: { adapterRegistered: boolean }) => c.adapterRegistered).map((c: { id: string }) => c.id)).toEqual(['bus', 'handoff']);
     expect(JSON.parse((await run(['bus', 'channels', 'test', 'email', '--json'])).out)).toMatchObject({ dryRun: true, status: 'refused' });
     expect((await run(['bus', 'channels', 'test', 'unknown', '--json'])).code).toBe(2);
+  });
+  it('prints each registered adapter\'s health verdict in plain text, down when the store is unreadable', async () => {
+    const plain = await run(['bus', 'channels', 'list']);
+    expect(plain.code).toBe(0);
+    // Registered adapters carry the same ok/down/unknown verdict `bus status`
+    // prints; adapter-less channels stay honestly adapter-less.
+    expect(plain.out).toMatch(/^bus: adapter registered \((ok|down|unknown)\)$/m);
+    expect(plain.out).toMatch(/^handoff: adapter registered \((ok|down|unknown)\)$/m);
+    expect(plain.out).toContain('slack: no adapter registered');
+    // A store the probe cannot read reports down — "adapter registered" alone
+    // must never read as usable. appendBusInbox creates the private store
+    // shape first so only the payload is damaged.
+    appendBusInbox({ id: 'ch-list-probe', from: 'agent:nova', to: 'agent:atlas',
+      priority: 'P2', ttl: 60_000, body: { kind: 'note', text: 'probe' } });
+    const inboxDir = join(ashlrHome(), 'fleet', 'bus-inbox');
+    try {
+      writeFileSync(join(inboxDir, 'messages.json'), '{not json', { mode: 0o600 });
+      const down = await run(['bus', 'channels', 'list']);
+      expect(down.code).toBe(0);
+      expect(down.out).toContain('bus: adapter registered (down)');
+      expect(down.out).toContain('handoff: adapter registered (down)');
+    } finally {
+      rmSync(inboxDir, { recursive: true, force: true });
+    }
   });
   it('prints plain text and help, and rejects bad usage', async () => {
     expect((await run(['bus', 'contract'])).out).toContain(AGENT_BUS_V2_VERSION);

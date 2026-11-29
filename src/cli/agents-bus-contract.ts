@@ -26,7 +26,9 @@ ${AGENTS_BUS_UNIFIED_HELP}
 Profile verbs read ~/.phantom/agents (docs/AGENT-PROFILES.md).
 Print the Agent Bus v2 contract version, providers, body kinds, work statuses and
 claim key forms. The contract command is read-only. channels list reports which
-adapters are registered. channels test bus and channels test handoff record one
+adapters are registered and each registered adapter's local health verdict
+(ok, down or unknown — the same read agents bus status prints). channels
+test bus and channels test handoff record one
 local probe in the private store. Other channels stay refused. No network.
 agents mesh status --frame <cli> prints the same read as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observation
@@ -119,7 +121,14 @@ export async function runAgentsCli(
     if (rest.length === 3 && rest[2] === 'list' && root === undefined) {
       const channels = listChannelRegistry();
       const result = { dryRun: false, channels };
-      out(json ? JSON.stringify(result) : channels.map(channel => `${channel.id}: ${channel.adapterRegistered ? 'adapter registered' : 'no adapter registered'}`).join('\n'));
+      // The same ok/down/unknown verdict `agents bus status` prints per
+      // adapter: a registered channel whose store cannot be read is down,
+      // never "adapter registered" alone — that phrase must not read as
+      // usable when the probe already knows it is not.
+      const line = (channel: (typeof channels)[number]): string => !channel.adapterRegistered
+        ? `${channel.id}: no adapter registered`
+        : `${channel.id}: adapter registered (${channel.healthy === 'unknown' ? 'unknown' : channel.healthy ? 'ok' : 'down'})`;
+      out(json ? JSON.stringify(result) : channels.map(line).join('\n'));
       return 0;
     }
     if (rest.length === 4 && rest[2] === 'test' && CHANNEL_IDS.some(id => id === rest[3])) {
