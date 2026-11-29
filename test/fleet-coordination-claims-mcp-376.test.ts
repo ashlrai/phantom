@@ -12,8 +12,8 @@ let path: string;
 let client: Client;
 let server: ReturnType<typeof createFleetServer>;
 const name = 'fleet_coordination_claims';
-async function read() {
-  const result = await client.callTool({ name, arguments: {} });
+async function read(args: Record<string, unknown> = {}) {
+  const result = await client.callTool({ name, arguments: args });
   const text = (result.content as Array<{ text: string }>)[0]!.text;
   return { text, value: JSON.parse(text) };
 }
@@ -38,7 +38,9 @@ describe('fleet coordination claims real MCP handler (376)', () => {
   it('advertises a read-only tool and freshly reads real claims without leases or writes', async () => {
     const tool = (await client.listTools()).tools.find(t => t.name === name);
     expect(tool?.annotations?.readOnlyHint).toBe(true);
-    expect(tool?.inputSchema).toEqual({ type: 'object', properties: {}, additionalProperties: false });
+    expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
+    expect(Object.keys((tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort())
+      .toEqual(['agent', 'before', 'contains', 'id', 'repo', 'since']);
     expect((await read()).value).toMatchObject({ state: 'unknown', expiredClaims: null });
     const result = claimFleetWork({ repo: 'ashlrai/phantom', task: 'example work', agent: 'dot-example' });
     expect(result.ok).toBe(true);
@@ -58,8 +60,52 @@ describe('fleet coordination claims real MCP handler (376)', () => {
     expect((await read()).value.claims).toHaveLength(1);
   });
 
+  it('applies the shared claims filters against the live ledger', async () => {
+    const first = claimFleetWork({ repo: 'ashlrai/phantom', task: 'wire the claims read', agent: 'agent-a' });
+    const second = claimFleetWork({ repo: 'ashlrai/other', task: 'tend the garden', agent: 'agent-b' });
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error('fixture claims failed');
+
+    const all = await read();
+    expect(all.value.claims).toHaveLength(2);
+    expect(all.value.coverage).toMatchObject({ matched: 2, omitted: 0 });
+
+    const byId = await read({ id: first.value.claim.id });
+    expect(byId.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
+    expect(byId.value.coverage.matched).toBe(1);
+
+    const repo = await read({ repo: 'ASHLRAI/Phantom' });
+    expect(repo.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
+
+    const agent = await read({ agent: 'agent-b' });
+    expect(agent.value.claims.map((c: { id: string }) => c.id)).toEqual([second.value.claim.id]);
+
+    const contains = await read({ contains: 'GARDEN' });
+    expect(contains.value.claims.map((c: { id: string }) => c.id)).toEqual([second.value.claim.id]);
+
+    const miss = await read({ id: first.value.claim.id, agent: 'agent-b' });
+    expect(miss.value.state).toBe('known');
+    expect(miss.value.claims).toEqual([]);
+    expect(miss.value.coverage.matched).toBe(0);
+  });
+
   it.each(['path', 'root', 'cwd', 'workingDirectory', 'limit'])('refuses caller %s', async key => {
     await expect(client.callTool({ name, arguments: { [key]: '/synthetic/private' } }))
+      .rejects.toMatchObject({ code: -32602 });
+  });
+
+  it.each([
+    { id: 'bad claim' },
+    { id: 42 },
+    { repo: 'not-a-repo' },
+    { agent: 'bad agent' },
+    { since: 'not-a-time' },
+    { before: 'whenever' },
+    { contains: '' },
+    { contains: 'x'.repeat(513) },
+    { unknown: 'filter' },
+  ])('rejects malformed filter %j before reading the ledger', async args => {
+    await expect(client.callTool({ name, arguments: args }))
       .rejects.toMatchObject({ code: -32602 });
   });
 });
