@@ -17,7 +17,6 @@ import { buildSlackBridgeStatus } from '../core/agents/slack-status.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
 import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
-import { projectCoordinationClaims } from '../core/fleet/coordination-claims-view.js';
 import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { readChannelHealth } from '../core/fleet/channel-health.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity, sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
@@ -59,6 +58,7 @@ import { parseFleetBusStatusArgs, readFleetBusStatus } from './fleet-bus-status.
 import { parseFleetBusClaimsArgs, readFleetBusClaims, type FleetBusClaimsArgs } from './fleet-bus-claims.js';
 import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
+import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims, type FleetCoordinationClaimsArgs } from './fleet-coordination-claims.js';
 import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
 import {
   FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
@@ -317,14 +317,6 @@ async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
 const SLACK_REPLIES_TIMEOUT_MS = 5_000;
 
-/** Read only the server-owned default ledger; callers cannot select its location. */
-function readFleetCoordinationClaims() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard({ now, reap: false }); } catch { board = null; }
-  return projectCoordinationClaims(board, now);
-}
-
 /** The whole-board read `phm fleet coordination board` serves: every live
  * claim, message and proposal plus the expired-claims count, stamped with the
  * invocation clock. `reap: false` keeps the read from appending an expiry row;
@@ -467,6 +459,7 @@ export interface FleetReaders {
   busClaims?: (input: FleetBusClaimsArgs) => Promise<unknown>;
   coordinationReturns?: (input: FleetCoordinationReturnsArgs) => unknown;
   coordinationInbox?: (input: FleetCoordinationInboxArgs) => unknown;
+  coordinationClaims?: (input: FleetCoordinationClaimsArgs) => unknown;
   busBoard?: (input: FleetBusBoardArgs) => Promise<unknown>;
   busDeadLetters?: (input: FleetBusDeadLettersArgs) => Promise<unknown>;
   seatHandoffs?: () => Promise<unknown>;
@@ -1134,8 +1127,19 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_claims',
-      description: 'Read-only fresh claims from the host coordination ledger, newest first (at most 50, task capped at 200 characters). coverage.matched counts every live claim the ledger reported and coverage.omitted the truncation the cap hid — matched = claims.length + omitted on every read, with nulls while the ledger state is unknown, the same coverage contract fleet_coordination_returns reports. Claims are advisory and grant no execution authority. Unknown means ownership is unknown, not absent. Returns no messages, proposals or lease material. Takes no arguments; no caller path, root or working directory is accepted.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: "Read-only fresh claims from the host coordination ledger, newest first (at most 50, task capped at 200 characters) — the same projectCoordinationClaims projection `phm fleet coordination claims` serves. `id` keeps one claim id; `repo` one repo (owner/name, case-insensitive); `agent` one holder label (a coordination name matched exactly, never resolved through the bus registry); `since` (15m, 2h, 1d, epoch ms or ISO) keeps claims at or after the cutoff on their claimedAt stamp and `before` keeps claims strictly before its own cutoff — the pair reading one [since, before) window; `contains` keeps claims whose repo or task carries the needle as a case-insensitive substring. The filters narrow the live set before the newest-50 page, so a filtered read reaches claims the unfiltered cap hides, and coverage.matched/coverage.omitted keep the filtered truncation honest — the same coverage contract fleet_coordination_returns reports, with coverage.parsedTotal counting every live claim before the filters. Claims are advisory and grant no execution authority. Unknown means ownership is unknown, not absent. Returns no messages, proposals or lease material. No caller path, root or cwd is accepted; never writes, and grants no claim, release, post, assign, merge or dispatch authority.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the claim carrying this id — the same `phm fleet coordination claims --id` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only claims for this owner/name repo, compared case-insensitively — the same `--repo` match.' },
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only claims one holder label owns — a coordination name matched exactly, never resolved through the bus registry; the same `--agent` match.' },
+          since: { type: 'string', description: 'Keep claims at or after the cutoff on their claimedAt stamp: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm fleet coordination claims --since` takes; inclusive.' },
+          before: { type: 'string', description: 'Keep claims strictly before the cutoff on their claimedAt stamp: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each claim\'s repo and task text — the same `--contains` match.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -1935,6 +1939,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const workTraceArgs = name === 'fleet_work_trace' ? parseFleetWorkTraceArgs(args) : null;
     const coordinationReturnsArgs = name === 'fleet_coordination_returns' ? parseFleetCoordinationReturnsArgs(args) : null;
     const coordinationInboxArgs = name === 'fleet_coordination_inbox' ? parseFleetCoordinationInboxArgs(args) : null;
+    const coordinationClaimsArgs = name === 'fleet_coordination_claims' ? parseFleetCoordinationClaimsArgs(args) : null;
     const reviewPick = name === 'fleet_review_pick' ? parseFleetReviewPickArgs(args) : null;
     const orderState = name === 'fleet_order_state' ? parseFleetOrderStateArgs(args) : null;
     const history = name === 'fleet_reset_history' ? parseFleetResetHistoryArgs(args) : null;
@@ -2067,6 +2072,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_work_feed' ? workFeedArgs === null :
         name === 'fleet_coordination_returns' ? coordinationReturnsArgs === null :
         name === 'fleet_coordination_inbox' ? coordinationInboxArgs === null :
+        name === 'fleet_coordination_claims' ? coordinationClaimsArgs === null :
         name === 'fleet_reset_history' ? history === null :
         name === 'fleet_bus_hops' ? busHopsArgs === null :
         Object.keys(args).some(key => !limited || key !== 'limit') ||
@@ -2083,7 +2089,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_loop' ? await readers.loop(limit as number)
         : name === 'fleet_bus_hops' ? await (readers.bus ?? readFleetBusHops)(busHopsArgs as FleetBusHopsArgs)
         : name === 'fleet_host_runs' ? await (readers.hostRuns ?? readFleetRunsDirState)()
-        : name === 'fleet_coordination_claims' ? readFleetCoordinationClaims()
+        : name === 'fleet_coordination_claims' ? await (readers.coordinationClaims ?? readFleetCoordinationClaims)(coordinationClaimsArgs as FleetCoordinationClaimsArgs)
         : name === 'fleet_coordination_returns' ? await (readers.coordinationReturns ?? readFleetCoordinationReturns)(coordinationReturnsArgs as FleetCoordinationReturnsArgs)
         : name === 'fleet_coordination_inbox' ? await (readers.coordinationInbox ?? readFleetCoordinationInbox)(coordinationInboxArgs as FleetCoordinationInboxArgs)
         : name === 'fleet_coordination_board' ? readFleetCoordinationBoard()

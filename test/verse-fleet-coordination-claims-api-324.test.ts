@@ -77,7 +77,7 @@ describe('fleet coordination-claims api', () => {
     const r = await call(createFleetCoordinationClaimsApi({ read: () => board(many), now: () => NOW }));
     expect(r.body.claims).toHaveLength(50);
     expect(r.body.claims[0].id).toBe('claim-59');
-    expect(r.body.coverage).toEqual({ matched: 60, omitted: 10 });
+    expect(r.body.coverage).toEqual({ parsedTotal: 60, matched: 60, omitted: 10 });
   });
 
   it('rejects non-GET with 405 and ignores other paths', async () => {

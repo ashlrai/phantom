@@ -29,7 +29,7 @@ describe('coordination claims projection (376)', () => {
   it('reports reader failure as unknown ownership', () => {
     expect(projectCoordinationClaims(null, now)).toEqual({ v: 1, source: 'coordination-ledger',
       state: 'unknown', claims: [], expiredClaims: null, asOf: new Date(now).toISOString(),
-      coverage: { matched: null, omitted: null },
+      coverage: { parsedTotal: null, matched: null, omitted: null },
       reason: 'coordination ledger: reader failed' });
   });
 
