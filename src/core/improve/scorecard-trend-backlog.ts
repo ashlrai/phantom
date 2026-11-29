@@ -11,7 +11,10 @@
  * `readScorecardTrend` feeding the Growth charts and the fleet-history
  * API, each answering what the trend looks like now, never what kept
  * getting worse. A fleet whose realized merges kept halving week over
- * week, whose cost per merged change kept climbing, whose judge calls
+ * week, whose cost per merged change kept climbing, whose recorded token
+ * spend per realized merge kept climbing on seats that record no USD
+ * cost, whose cost join outgrew its per-proposal read bound and left
+ * every cost figure degraded, whose judge calls
  * kept failing to verdict or stopped recording judgments while
  * proposals kept filing, whose proposals waited twice as long for
  * judgment or whose verdict waits doubled at the tail while the
@@ -62,7 +65,19 @@
  *    newest resolve rate fell ≥SCORECARD_CAPABILITY_DROP points to
  *    ≤SCORECARD_CAPABILITY_KEEP_RATIO of the prior's; cost-rise only
  *    on a ≥SCORECARD_COST_RISE_RATIO week-over-week rise from a positive
- *    baseline; the stall cells only when the newest count hit zero
+ *    baseline; token-spend-rise only when both endpoints recorded
+ *    ≥SCORECARD_TOKEN_MIN_MERGES realized merges, a positive prior
+ *    recorded-token-per-merge figure, and the newest reached
+ *    ≥SCORECARD_COST_RISE_RATIO times it — the subscription-lane cost
+ *    axis cost-rise cannot see, since lanes that record no costUsd
+ *    still record token usage; cost-join-capped is the one recorded
+ *    state flag: it emits when the newest endpoint's cost section
+ *    carries capped:true — buildCostSection hit its
+ *    MAX_COST_JOIN_PROPOSALS bound, so cost.* figures are partial or
+ *    degraded exactly when merge volume is highest and every cost
+ *    signal above goes dark — with the prior endpoint's flag quoted
+ *    as context, under the same endpoint-pair, freshness and
+ *    degraded-read rules; the stall cells only when the newest count hit zero
  *    against their baselines — judge-stall additionally requires the
  *    newest proposals.filed to still clear SCORECARD_PROPOSALS_BASELINE,
  *    since intake continuing is what separates a dead verdict pipeline
@@ -176,6 +191,8 @@ const SCORECARD_LESSONS_BASELINE = 2;
 const SCORECARD_SKILL_CARDS_BASELINE = 1;
 /** Cost-per-merge rise ratio that counts as a regression. */
 const SCORECARD_COST_RISE_RATIO = 1.5;
+/** Realized merges each endpoint must record before recorded tokens per merge can speak. */
+const SCORECARD_TOKEN_MIN_MERGES = 3;
 /** Judge calls each endpoint must record before its failure rate can speak. */
 const SCORECARD_JUDGE_MIN_CALLS = 10;
 /** Newest judge failureRate floor — below it the fleet's verdicts mostly land. */
@@ -348,6 +365,15 @@ function gbHours(value: number): string {
   return Number.isFinite(value) ? `${Number(value.toPrecision(3))}` : 'unknown';
 }
 
+/** Token counts quoted compactly the way an investigator reads them. */
+function tokens(value: number): string {
+  if (!Number.isFinite(value)) return 'unknown';
+  if (value >= 1e9) return `${Number((value / 1e9).toPrecision(3))}B`;
+  if (value >= 1e6) return `${Number((value / 1e6).toPrecision(3))}M`;
+  if (value >= 1e3) return `${Number((value / 1e3).toPrecision(3))}k`;
+  return `${Math.round(value)}`;
+}
+
 /**
  * Sibling fields a multi-field signal's bar and evidence line need, read
  * through the same healthy+complete endpoint gate as the compared field.
@@ -371,8 +397,70 @@ const capabilityTotal = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'capability', 'latest.total');
 const capabilityResolved = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'capability', 'latest.resolved');
+const costMergedChanges = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'cost', 'mergedChanges');
+const costTokensIn = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'cost', 'totalTokensIn');
+const costTokensOut = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'cost', 'totalTokensOut');
 /** Post-fires the guard proved the sibling count defined; 'unknown' can never print. */
 const shown = (value: EndpointValue): string => (value === undefined ? 'unknown' : String(value));
+
+/**
+ * Recorded token spend per realized merge at one endpoint — the
+ * subscription-lane cost axis cost.perMergedChangeUsd cannot see, since
+ * seats that record no costUsd still record token usage on their
+ * 'proposed' decision rows. Undefined when any input is absent (the
+ * same collapse endpointValue applies) or the merge denominator is
+ * zero — never a fabricated division.
+ */
+function recordedTokensPerMerge(record: ScorecardSnapshotRecord): EndpointValue {
+  const merged = costMergedChanges(record);
+  const tokensIn = costTokensIn(record);
+  const tokensOut = costTokensOut(record);
+  if (merged === undefined || tokensIn === undefined || tokensOut === undefined || merged <= 0) {
+    return undefined;
+  }
+  return (tokensIn + tokensOut) / merged;
+}
+
+/**
+ * The cost section's recorded join-cap flag — true only when
+ * buildCostSection hit MAX_COST_JOIN_PROPOSALS. Unlike every other cost
+ * read this flag must NOT pass through the healthy+complete gate: the
+ * writer degrades the section's sourceQuality precisely because it
+ * capped (or a per-proposal read failed), so endpointValue would hide
+ * the one recorded state that says why every cost figure went dark.
+ * Absent or non-boolean collapses to undefined — the same "cannot
+ * compare" collapse.
+ */
+function costJoinCapped(record: ScorecardSnapshotRecord): boolean | undefined {
+  const scorecard: unknown = record.scorecard;
+  if (!isRecord(scorecard)) return undefined;
+  const body = scorecard['cost'];
+  if (!isRecord(body)) return undefined;
+  const capped = body['capped'];
+  return typeof capped === 'boolean' ? capped : undefined;
+}
+
+/**
+ * The cost section's recorded sourceQuality reasons at one endpoint —
+ * 'cost-join-capped' vs 'cost-join-degraded' tell a bound hit apart
+ * from per-proposal read failures under the same capped flag. Strings
+ * only; absent collapses to '' so the evidence line can omit it.
+ */
+function costDegradedReasons(record: ScorecardSnapshotRecord): string {
+  const scorecard: unknown = record.scorecard;
+  if (!isRecord(scorecard)) return '';
+  const body = scorecard['cost'];
+  if (!isRecord(body)) return '';
+  const sq = body['sourceQuality'];
+  if (!isRecord(sq)) return '';
+  const reasons = sq['reasons'];
+  return Array.isArray(reasons)
+    ? reasons.filter((reason): reason is string => typeof reason === 'string').join(', ')
+    : '';
+}
 
 /**
  * One endpoint's latest-report label for the capability evidence line:
@@ -482,6 +570,37 @@ const SIGNALS: readonly SignalSpec[] = [
       `- ${window} cost per merged change: ${usd(priorValue)} (${utcDay(prior.tsMs)}) → ${usd(newestValue)} (${utcDay(newest.tsMs)}) — up at least ${Math.round((SCORECARD_COST_RISE_RATIO - 1) * 100)}%.`,
     body: `cost per merged change is producer spend joined to authenticated realized merges (ScorecardCost in src/core/fleet/scorecard.ts). A ≥50% week-over-week rise means each merge is costing more — check whether total spend grew or the merge denominator shrank: cost.mergedChanges and merges.realized on the same snapshots separate the two. The job-cost and launch-cost ledgers and \`phm fleet router-weights\` show which lanes and engines drove spend.`,
     title: (window) => `Fleet scorecard ${window}: cost per merged change up at least 50% week over week`,
+  },
+  {
+    key: 'token-spend-rise',
+    section: 'cost',
+    field: 'mergedChanges',
+    sectionName: 'cost',
+    fires: ({ prior, newest }) => {
+      const priorMerges = costMergedChanges(prior.record);
+      const newestMerges = costMergedChanges(newest.record);
+      const priorPer = recordedTokensPerMerge(prior.record);
+      const newestPer = recordedTokensPerMerge(newest.record);
+      return priorMerges !== undefined && newestMerges !== undefined &&
+        priorMerges >= SCORECARD_TOKEN_MIN_MERGES && newestMerges >= SCORECARD_TOKEN_MIN_MERGES &&
+        priorPer !== undefined && newestPer !== undefined &&
+        priorPer > 0 &&
+        newestPer >= priorPer * SCORECARD_COST_RISE_RATIO;
+    },
+    evidenceLine: ({ prior, newest }, window) => {
+      const priorPer = recordedTokensPerMerge(prior.record);
+      const newestPer = recordedTokensPerMerge(newest.record);
+      const priorIn = costTokensIn(prior.record);
+      const priorOut = costTokensOut(prior.record);
+      const newestIn = costTokensIn(newest.record);
+      const newestOut = costTokensOut(newest.record);
+      const priorTotal = priorIn !== undefined && priorOut !== undefined ? priorIn + priorOut : undefined;
+      const newestTotal = newestIn !== undefined && newestOut !== undefined ? newestIn + newestOut : undefined;
+      const total = (value: EndpointValue): string => (value === undefined ? 'unknown' : tokens(value));
+      return `- ${window} recorded tokens per realized merge: ${tokens(priorPer ?? Number.NaN)} (${utcDay(prior.tsMs)}) → ${tokens(newestPer ?? Number.NaN)} (${utcDay(newest.tsMs)}) — window totals ${total(priorTotal)} in+out tokens over ${shown(costMergedChanges(prior.record))} realized merge(s) → ${total(newestTotal)} in+out tokens over ${shown(costMergedChanges(newest.record))} realized merge(s); up at least ${Math.round((SCORECARD_COST_RISE_RATIO - 1) * 100)}% against the ≥${SCORECARD_TOKEN_MIN_MERGES}-merge volume bar.`;
+    },
+    body: `cost.totalTokensIn/totalTokensOut are the summed tokensIn/tokensOut on 'proposed' decision rows of this window's realized-merge proposals (buildCostSection in src/core/fleet/scorecard.ts over the decisions ledger — the same rows whose costUsd feeds cost.perMergedChangeUsd). The compared figure is recorded tokens per realized merge: cost-rise watches the USD axis, but seats on subscription lanes or engines that report no USD still record token usage, so perMergedChangeUsd can sit flat or null while token intensity climbs — this is the only scorecard read of that axis (the byEngine split carries costUsd per engine, never tokens). A ≥50% week-over-week rise at ≥${SCORECARD_TOKEN_MIN_MERGES} realized merges on both endpoints means each merge is burning more recorded tokens — separate spend growth from merge-count shrink on the same snapshots (mergedChanges and merges.realized are both quoted), then check what drove it: larger contexts or diffs, model or tier drift on the seats, retry and recut spend, or producers whose 'proposed' rows started carrying token fields they previously lacked (a coverage change reads identically). \`phm fleet scorecard --json\` exposes cost live.`,
+    title: (window) => `Fleet scorecard ${window}: recorded tokens per realized merge up at least 50% week over week`,
   },
   {
     key: 'proposals-stall',
@@ -684,6 +803,51 @@ function scorecardTrendItem(
     id: `fleet-scorecard-${window}-${spec.key}`,
     title: spec.title(window).slice(0, MAX_TITLE_CHARS),
     prompt: scorecardTrendPrompt(spec, window, points, evaln, degraded),
+    area: 'fleet-scorecard',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+const COST_JOIN_CAPPED_BODY = `cost.capped is buildCostSection's own flag (src/core/fleet/scorecard.ts): it walks the window's realized-merge proposal ids and reads each proposal's full decision history (readDecisions requireComplete) to sum producer costUsd and tokensIn/tokensOut, bounded at MAX_COST_JOIN_PROPOSALS = 500 lookups per snapshot. Past the bound it records capped:true — mergedChanges becomes the inspected subset and sourceQuality degrades ('cost-join-capped', or 'cost-join-degraded' when a per-proposal read also failed) — so cost.perMergedChangeUsd, cost.totalCostUsd and cost.totalTokensIn/Out read partial figures, every consumer of those numbers (the Growth charts and fleet-history API included) inherits the gap, and every cost trend signal in this fold goes quiet on the degraded gate at the same time. A capped flag alongside realized merges far past 500 means the join bound is undersized for the fleet's volume — raise MAX_COST_JOIN_PROPOSALS (each lookup is a per-proposal ledger read, so the bound exists to keep snapshot builds cheap) or shard/sample the join deterministically; a flag near the bound points at realizedIds growth — more merges, or id-set inflation — rather than a bound that simply aged out. \`phm fleet scorecard --json\` exposes cost.capped live.`;
+
+function costJoinCappedPrompt(
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  prior: SeriesPoint,
+  newest: SeriesPoint,
+  degraded: readonly string[],
+): string {
+  const spanDays = Math.max(1, Math.round((newest.tsMs - points[0]!.tsMs) / DAY_MS));
+  const priorFlag = costJoinCapped(prior.record);
+  const newestReasons = costDegradedReasons(newest.record);
+  const realized = endpointValue(newest.record, 'merges', 'realized');
+  return [
+    `Phantom's fleet scorecard history journal shows the ${window} window's cost join hit its per-proposal read bound — the fleet's own north-star telemetry this backlog exists to act on.`,
+    '',
+    'Recorded snapshot evidence (append-only journal values, never estimates):',
+    `- ${window} cost.capped: ${priorFlag === undefined ? 'unknown' : String(priorFlag)} (${utcDay(prior.tsMs)}) → true (${utcDay(newest.tsMs)}) — the newest snapshot's cost section records the MAX_COST_JOIN_PROPOSALS bound was hit${newestReasons !== '' ? ` (sourceQuality reasons: ${newestReasons})` : ''}; realized merges at that endpoint: ${shown(realized)}.`,
+    `- Series: ${points.length} snapshot(s) spanning ~${spanDays} day(s) ending ${utcDay(newest.tsMs)}; the baseline is the newest snapshot at least 7 days older (${utcDay(prior.tsMs)}). The flag is the writer's own recorded state — the cost section's sourceQuality is degraded precisely because it capped, so the healthy+complete gate that guards every numeric cost read cannot apply here.`,
+    ...degraded,
+    '',
+    COST_JOIN_CAPPED_BODY,
+    '',
+    `The journal is ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — appendScorecardSnapshot writes it and readScorecardHistory reads it (src/core/fleet/scorecard-history.ts); computeFleetScorecard builds each snapshot (src/core/fleet/scorecard.ts). Its only other readers are the Growth charts and the fleet-history API — trend surfaces, never a fold into work. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function costJoinCappedItem(
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  prior: SeriesPoint,
+  newest: SeriesPoint,
+  degraded: readonly string[],
+  repo: string,
+): CloudBacklogItem {
+  return {
+    id: `fleet-scorecard-${window}-cost-join-capped`,
+    title: `Fleet scorecard ${window}: cost join capped — realized merges exceeded the per-snapshot read bound`.slice(0, MAX_TITLE_CHARS),
+    prompt: costJoinCappedPrompt(window, points, prior, newest, degraded),
     area: 'fleet-scorecard',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
@@ -940,6 +1104,24 @@ export async function scorecardTrendBacklogItems(opts: ScorecardTrendItemsOption
         if (!spec.fires(evaln)) continue;
         items.push(scorecardTrendItem(spec, window, points!, evaln, degraded, repo));
       }
+    }
+    // Cost-join cap: buildCostSection bounds its per-proposal
+    // decision-ledger read at MAX_COST_JOIN_PROPOSALS; past it the
+    // section records capped:true and a degraded sourceQuality, so
+    // endpointValue — and therefore cost-rise, token-spend-rise and
+    // every other cost.* read — goes dark exactly when merge volume is
+    // highest. The flag is the writer's own recorded state, quoted at
+    // both endpoints under the same endpoint-pair, freshness and
+    // degraded-read rules; the newest endpoint's true is the claim,
+    // the prior's state is context.
+    for (const window of WINDOWS) {
+      if (items.length >= limit) return items;
+      const points = seriesByWindow.get(window);
+      const pair = endpointPair(points, nowMs);
+      if (pair === undefined) continue;
+      const { prior, newest } = pair;
+      if (costJoinCapped(newest.record) !== true) continue;
+      items.push(costJoinCappedItem(window, points!, prior, newest, degraded, repo));
     }
     // Per-engine outcome cells: the byEngine split's own regressions,
     // emitted per (engine, model) so a second lane stalling behind an

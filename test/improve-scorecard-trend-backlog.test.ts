@@ -34,8 +34,9 @@ const iso = (msAgo: number): string => new Date(NOW - msAgo).toISOString();
 
 const SQ = { sourceState: 'healthy', complete: true, reasons: [] } as const;
 const DEGRADED_SQ = { sourceState: 'degraded', complete: false, reasons: ['byte-limit'] } as const;
+const COST_CAPPED_SQ = { sourceState: 'degraded', complete: false, reasons: ['cost-join-capped'] } as const;
 
-type Sq = typeof SQ | typeof DEGRADED_SQ | { sourceState: 'missing'; complete: boolean; reasons: string[] };
+type Sq = typeof SQ | typeof DEGRADED_SQ | typeof COST_CAPPED_SQ | { sourceState: 'missing'; complete: boolean; reasons: string[] };
 
 interface SectionInit {
   /** The recorded field value; undefined leaves the field null (unknown). */
@@ -69,6 +70,19 @@ interface MemoryInit {
   sq?: Sq;
 }
 
+interface CostInit {
+  /** cost.perMergedChangeUsd — the cost-rise signal's compared field. */
+  value?: number | null;
+  /** cost.mergedChanges — the realized-merge denominator the token signals divide by. */
+  mergedChanges?: number | null;
+  totalCostUsd?: number | null;
+  totalTokensIn?: number | null;
+  totalTokensOut?: number | null;
+  /** cost.capped — buildCostSection's join-bound flag. */
+  capped?: boolean;
+  sq?: Sq;
+}
+
 /** One byEngine split row as computeFleetScorecard records it. */
 interface EngineRow {
   engine: string;
@@ -91,7 +105,7 @@ interface EngineRow {
  */
 function scorecard(init: {
   merges?: SectionInit;
-  cost?: SectionInit;
+  cost?: CostInit;
   proposals?: SectionInit;
   learning?: SectionInit;
   /** learning.skillCardsWritten — the skill-cards-stall signal's compared count. */
@@ -122,8 +136,13 @@ function scorecard(init: {
     },
     merges: { ...sec('realized', init.merges, {}), released: null, releasedState: 'uncommissioned' },
     cost: {
-      ...sec('perMergedChangeUsd', init.cost, {}),
-      mergedChanges: null, totalCostUsd: null, totalTokensIn: null, totalTokensOut: null, capped: false,
+      sourceQuality: init.cost?.sq ?? SQ,
+      perMergedChangeUsd: init.cost?.value ?? null,
+      mergedChanges: init.cost?.mergedChanges ?? null,
+      totalCostUsd: init.cost?.totalCostUsd ?? null,
+      totalTokensIn: init.cost?.totalTokensIn ?? null,
+      totalTokensOut: init.cost?.totalTokensOut ?? null,
+      capped: init.cost?.capped ?? false,
     },
     latency: {
       sourceQuality: init.latency?.sq ?? SQ,
@@ -1044,6 +1063,178 @@ describe('scorecardTrendBacklogItems', () => {
     expect(limited.map((i) => i.id)).toEqual([
       'fleet-scorecard-7d-merges-decline',
       'fleet-scorecard-30d-merges-decline',
+    ]);
+  });
+});
+
+describe('scorecardTrendBacklogItems cost signals', () => {
+  /** Daily series for the given windows; d=1 is the newest endpoint, d=8 the ≥7d-old baseline. */
+  function costHistory(
+    newest: CostInit | undefined,
+    prior: CostInit | undefined,
+    windows: readonly ('7d' | '30d')[] = ['7d'],
+  ): ScorecardHistoryReadResult {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      for (const window of windows) {
+        records.push(rec(d * DAY, window, scorecard({
+          cost: d === 1 ? newest : prior,
+        })));
+      }
+    }
+    return history(records);
+  }
+
+  it('emits a token-spend-rise item when recorded tokens per realized merge climb ≥50% on ≥3-merge endpoints', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: costHistory(
+        // 1M tokens / 5 merges = 200k per merge, up from 500k / 5 = 100k.
+        { mergedChanges: 5, totalTokensIn: 800_000, totalTokensOut: 200_000 },
+        { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-token-spend-rise']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('100k');
+    expect(item.prompt).toContain('200k');
+    expect(item.prompt).toContain('500k in+out tokens over 5 realized merge(s)');
+    expect(item.prompt).toContain('1M in+out tokens over 5 realized merge(s)');
+    expect(item.prompt).toContain('subscription');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps token-spend-rise honest: volume bars, flat per-merge totals, zero baselines, degraded and unknown endpoints stay quiet', async () => {
+    const run = (newest: CostInit | undefined, prior: CostInit | undefined) =>
+      scorecardTrendBacklogItems({
+        repo: 'ashlrai/phantom', history: costHistory(newest, prior), now: new Date(NOW),
+      });
+    // 500k → 700k tokens over 5 merges each: 100k → 140k per merge, +40% under the bar.
+    expect(await run(
+      { mergedChanges: 5, totalTokensIn: 560_000, totalTokensOut: 140_000 },
+      { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+    )).toEqual([]);
+    // Totals doubled because merges doubled — per-merge flat is not a regression.
+    expect(await run(
+      { mergedChanges: 10, totalTokensIn: 800_000, totalTokensOut: 200_000 },
+      { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+    )).toEqual([]);
+    // Prior under the ≥3 realized-merge volume bar.
+    expect(await run(
+      { mergedChanges: 5, totalTokensIn: 800_000, totalTokensOut: 200_000 },
+      { mergedChanges: 2, totalTokensIn: 200_000, totalTokensOut: 0 },
+    )).toEqual([]);
+    // Newest under the same bar.
+    expect(await run(
+      { mergedChanges: 2, totalTokensIn: 800_000, totalTokensOut: 200_000 },
+      { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+    )).toEqual([]);
+    // Zero recorded tokens at the prior is not a ratio baseline.
+    expect(await run(
+      { mergedChanges: 5, totalTokensIn: 800_000, totalTokensOut: 200_000 },
+      { mergedChanges: 5, totalTokensIn: 0, totalTokensOut: 0 },
+    )).toEqual([]);
+    // Improvement emits nothing.
+    expect(await run(
+      { mergedChanges: 5, totalTokensIn: 200_000, totalTokensOut: 50_000 },
+      { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+    )).toEqual([]);
+    // A degraded cost section at the newest endpoint can never fire.
+    expect(await run(
+      { mergedChanges: 5, totalTokensIn: 800_000, totalTokensOut: 200_000, sq: DEGRADED_SQ },
+      { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+    )).toEqual([]);
+    // Null token totals are unknown, never zero.
+    expect(await run(
+      { mergedChanges: 5 },
+      { mergedChanges: 5, totalTokensIn: 400_000, totalTokensOut: 100_000 },
+    )).toEqual([]);
+  });
+
+  it('emits a cost-join-capped item when the newest cost section records the join bound was hit', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: costHistory(
+        // The writer's capped shape: degraded sourceQuality, mergedChanges
+        // pinned to the inspected subset, partial totals.
+        { capped: true, sq: COST_CAPPED_SQ, mergedChanges: 500, totalCostUsd: 900, totalTokensIn: 50_000_000, totalTokensOut: 10_000_000 },
+        { capped: false, mergedChanges: 480, totalCostUsd: 850, totalTokensIn: 48_000_000, totalTokensOut: 9_600_000 },
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-cost-join-capped']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('cost.capped: false');
+    expect(item.prompt).toContain('→ true');
+    expect(item.prompt).toContain('cost-join-capped');
+    expect(item.prompt).toContain('realized merges at that endpoint: unknown');
+    expect(item.prompt).toContain('MAX_COST_JOIN_PROPOSALS');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('evaluates cost-join-capped per window and keeps flagging a still-capped fleet honestly', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: costHistory(
+        { capped: true, sq: COST_CAPPED_SQ, mergedChanges: 500 },
+        { capped: true, sq: COST_CAPPED_SQ, mergedChanges: 500 },
+        ['7d', '30d'],
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-cost-join-capped',
+      'fleet-scorecard-30d-cost-join-capped',
+    ]);
+    // A prior that was already capped is quoted as context, not hidden.
+    expect(items[0]!.prompt).toContain('cost.capped: true');
+  });
+
+  it('keeps cost-join-capped honest: uncapped, differently-degraded and absent cost sections stay quiet', async () => {
+    const run = (newest: CostInit | undefined) =>
+      scorecardTrendBacklogItems({
+        repo: 'ashlrai/phantom',
+        history: costHistory(newest, { capped: false, mergedChanges: 100 }),
+        now: new Date(NOW),
+      });
+    // The normal healthy section records capped:false.
+    expect(await run({ capped: false, mergedChanges: 100 })).toEqual([]);
+    // Degraded for another reason without the cap flag — degradation alone is not the claim.
+    expect(await run({ capped: false, sq: DEGRADED_SQ, mergedChanges: null })).toEqual([]);
+    // An absent cost section carries no flag to read.
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const card = scorecard({
+        cost: d === 1 ? { capped: true, sq: COST_CAPPED_SQ } : { capped: false, mergedChanges: 100 },
+      });
+      if (d === 1) (card as { cost?: unknown }).cost = undefined;
+      records.push(rec(d * DAY, '7d', card));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('keeps scalar signals ahead of the cost-join-capped cell inside the shared limit', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: adverse ? 2 : 10 },
+        cost: adverse
+          ? { capped: true, sq: COST_CAPPED_SQ, mergedChanges: 500 }
+          : { capped: false, mergedChanges: 480 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-merges-decline',
+      'fleet-scorecard-7d-cost-join-capped',
     ]);
   });
 });
