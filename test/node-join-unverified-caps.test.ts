@@ -9,6 +9,7 @@
  * them would route here and cannot run. Presence only: a miss warns, it
  * never refuses the join, and a hit still says nothing about sign-in.
  */
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
 import { unverifiedCliCaps } from '../src/core/drive/nodes/provider-binary.js';
@@ -39,7 +40,7 @@ describe('unverifiedCliCaps', () => {
     const missing = unverifiedCliCaps(
       ['gemini', 'build', 'codex', 'aider', 'cursor', 'gh', 'pack:codex-file', 'phm-9.9.9', 'gemini'],
       { home: '/nonexistent-home', execPath: '/nonexistent/node',
-        executable: path => path.endsWith('/aider') || path.endsWith('/cursor-agent') });
+        executable: path => ['aider', 'cursor-agent'].includes(basename(path)) });
     expect(missing).toEqual(['codex', 'gemini']);
   });
 
@@ -48,7 +49,7 @@ describe('unverifiedCliCaps', () => {
     // bin name verifies the cap.
     expect(unverifiedCliCaps(['cursor'], {
       home: '/nonexistent-home', execPath: '/nonexistent/node',
-      executable: path => path.endsWith('/cursor-agent'),
+      executable: path => basename(path) === 'cursor-agent',
     })).toEqual([]);
     expect(unverifiedCliCaps(['cursor'], {
       home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false,
@@ -58,7 +59,7 @@ describe('unverifiedCliCaps', () => {
   it('checks codex and claude through the provider allowlist', () => {
     expect(unverifiedCliCaps(['codex', 'claude'], {
       home: '/nonexistent-home', execPath: '/nonexistent/node',
-      executable: path => path.endsWith('/codex'),
+      executable: path => basename(path) === 'codex',
     })).toEqual(['claude']);
   });
 
@@ -67,8 +68,17 @@ describe('unverifiedCliCaps', () => {
     // allowlist — an installed CLI must not read as unverified.
     expect(unverifiedCliCaps(['opencode'], {
       home: '/Users/air', execPath: '/nonexistent/node',
-      executable: path => path === '/Users/air/.opencode/bin/opencode',
+      executable: path => path === join('/Users/air', '.opencode', 'bin', 'opencode'),
     })).toEqual([]);
+  });
+
+  it('uses Windows shims for community caps only', () => {
+    const shims = [String.raw`C:\Users\dev\AppData\Roaming\npm\aider.cmd`,
+      String.raw`C:\Users\dev\AppData\Roaming\npm\codex.cmd`];
+    expect(unverifiedCliCaps(['aider', 'codex'], {
+      home: String.raw`C:\Users\dev`, platform: 'win32', execPath: '/nonexistent/node',
+      executable: path => shims.includes(path),
+    })).toEqual(['codex']);
   });
 
   it('returns an empty list when every named CLI is present or no cap names one', () => {

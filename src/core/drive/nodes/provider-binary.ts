@@ -1,6 +1,6 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, win32 } from 'node:path';
 
 /** Provider lanes a node may advertise from a native CLI sign-in. */
 export const NODE_PROVIDERS = ['codex', 'claude'] as const;
@@ -9,6 +9,8 @@ export type ProviderBinaries = Partial<Record<NodeProvider, string>>;
 
 export interface ProviderBinaryDeps {
   home?: string;
+  /** Platform for the community CLI presence probe. */
+  platform?: NodeJS.Platform;
   /** The node binary's directory is the default npm-global prefix bin. */
   execPath?: string;
   executable?: (path: string) => boolean;
@@ -122,6 +124,33 @@ export const COMMUNITY_CLI_CANDIDATES: readonly { cap: string; bins: readonly st
   { cap: 'pi', bins: ['pi'] },
 ]);
 
+const WINDOWS_COMMUNITY_CLI_DIRS = [
+  'AppData/Roaming/npm',
+  'AppData/Local/Programs',
+  'AppData/Local/pnpm',
+  'AppData/Local/Volta/bin',
+  'AppData/Local/mise/shims',
+  'scoop/shims',
+];
+
+function communityCliPresent(
+  bins: readonly string[], deps: ProviderBinaryDeps, executable: (path: string) => boolean,
+): boolean {
+  if (bins.some(bin => binaryCandidates(bin, deps).some(executable))) return true;
+  if ((deps.platform ?? process.platform) !== 'win32') return false;
+
+  const home = deps.home ?? homedir();
+  // A Windows root without a drive or UNC share depends on the current drive.
+  if (!win32.isAbsolute(home) || win32.parse(home).root.length < 3) return false;
+
+  // Keep Windows shims in the community presence probe. The runner's
+  // execution allowlist and the sign-in probes use binaryCandidates alone.
+  return WINDOWS_COMMUNITY_CLI_DIRS.some(dir => bins.some(bin =>
+    executable(win32.join(home, dir, `${bin}.exe`)) ||
+    executable(win32.join(home, dir, `${bin}.cmd`)),
+  ));
+}
+
 /** Cap names of the community agent CLIs installed on this machine, sorted.
  * File presence at allowlisted paths only: no CLI is executed, no sign-in is
  * checked and no credential is read — a hit means "installed", never "ready". */
@@ -129,7 +158,7 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
   const executable = deps.executable ?? executableFile;
   const found: string[] = [];
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
-    if (bins.some(bin => binaryCandidates(bin, deps).some(path => executable(path)))) found.push(cap);
+    if (communityCliPresent(bins, deps, executable)) found.push(cap);
   }
   return found;
 }
@@ -140,8 +169,8 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
  * A bare join's lanes come from sign-in probes that already required the
  * binary, so only a manual advertisement can claim a CLI this machine does
  * not have; codex and claude resolve through providerBinaryCandidates, the
- * community harness caps through their candidate bin names. Caps naming no
- * agent CLI (build, gh, pack:*, omlx*, phm-*, custom names) are not checked —
+ * community harness caps through the same presence probe as installedAgentClis.
+ * Caps naming no agent CLI (build, gh, pack:*, omlx*, phm-*, custom names) are not checked —
  * file presence says nothing about them. A miss means "not at an allowlisted
  * path", never proof the operator cannot serve the lane another way, and a
  * hit still says nothing about sign-in. Sorted, deduped; file presence only.
@@ -156,8 +185,7 @@ export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryD
       continue;
     }
     const candidate = COMMUNITY_CLI_CANDIDATES.find(c => c.cap === cap);
-    if (candidate !== undefined &&
-        !candidate.bins.some(bin => binaryCandidates(bin, deps).some(path => executable(path)))) {
+    if (candidate !== undefined && !communityCliPresent(candidate.bins, deps, executable)) {
       missing.add(cap);
     }
   }

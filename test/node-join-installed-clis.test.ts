@@ -9,6 +9,7 @@
  * the caps list stays exactly what the sign-in probe (or an explicit --caps)
  * produced.
  */
+import { basename, join, win32 } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
 import { COMMUNITY_CLI_CANDIDATES, installedAgentClis } from '../src/core/drive/nodes/provider-binary.js';
@@ -39,7 +40,7 @@ describe('installedAgentClis', () => {
     // cursor-agent binary name.
     const found = installedAgentClis({
       home: '/nonexistent-home', execPath: '/nonexistent/node',
-      executable: path => path.endsWith('/aider') || path.endsWith('/cursor-agent'),
+      executable: path => ['aider', 'cursor-agent'].includes(basename(path)),
     });
     expect(found).toEqual(['aider', 'cursor']);
   });
@@ -48,7 +49,7 @@ describe('installedAgentClis', () => {
     for (const bin of ['ac', 'ashlrcode']) {
       expect(installedAgentClis({
         home: '/nonexistent-home', execPath: '/nonexistent/node',
-        executable: path => path.endsWith(`/${bin}`),
+        executable: path => basename(path) === bin,
       })).toEqual(['ashlrcode']);
     }
   });
@@ -73,14 +74,28 @@ describe('installedAgentClis', () => {
     // `pnpm add -g` CLI lands in pnpm's global bin — outside the original
     // allowlist, where an installed CLI read as missing.
     const deps = { home: '/Users/air', execPath: '/nonexistent/node' };
-    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/.opencode/bin/opencode' }))
+    expect(installedAgentClis({ ...deps, executable: path => path === join(deps.home, '.opencode', 'bin', 'opencode') }))
       .toEqual(['opencode']);
-    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/Library/pnpm/bin/gemini' }))
+    expect(installedAgentClis({ ...deps, executable: path => path === join(deps.home, 'Library', 'pnpm', 'bin', 'gemini') }))
       .toEqual(['gemini']);
-    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/.local/share/pnpm/copilot' }))
+    expect(installedAgentClis({ ...deps, executable: path => path === join(deps.home, '.local', 'share', 'pnpm', 'copilot') }))
       .toEqual(['copilot']);
     expect(installedAgentClis({ home: '/home/dev', execPath: '/nonexistent/node',
-      executable: path => path === '/home/dev/.cargo/bin/goose' })).toEqual(['goose']);
+      executable: path => path === join('/home/dev', '.cargo', 'bin', 'goose') })).toEqual(['goose']);
+  });
+
+  it.each([
+    ['aider', String.raw`AppData\Roaming\npm\aider.cmd`],
+    ['gemini', String.raw`AppData\Local\pnpm\gemini.cmd`],
+    ['opencode', String.raw`AppData\Local\mise\shims\opencode.exe`],
+    ['droid', String.raw`scoop\shims\droid.exe`],
+    ['copilot', String.raw`AppData\Local\Programs\copilot.exe`],
+    ['cline', String.raw`AppData\Local\Volta\bin\cline.exe`],
+  ])('finds the %s CLI at its Windows per-user install location', (cap, installPath) => {
+    const home = String.raw`C:\Users\dev`;
+    const expected = win32.join(home, installPath);
+    expect(installedAgentClis({ home, platform: 'win32', execPath: '/nonexistent/node',
+      executable: path => path === expected })).toEqual([cap]);
   });
 });
 
