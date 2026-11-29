@@ -56,8 +56,11 @@ joining an empty team. Pulse identity does not grant team or repository access.
 Roles in the view are protocol permissions: the first joining human becomes
 `owner`, subsequent humans are `member`, and agents have role `agent`.
 Human owners/admins decide consequential handoff approvals and agent access
-requests. `join --role admin` does not promote a member, and `--as` does not
-change join or approval identity.
+requests. `join --role admin` does not promote a member — the join reply names
+the role actually granted and, when a requested role was refused, the
+`phm team role` command an owner/admin runs to grant it — and `--as` does not
+change join or approval identity. A member removed from the log cannot rejoin
+with a bare `join`; an owner/admin must re-invite them first.
 Confirm your actual work responsibility with the owner; a role or online dot
 alone does not establish readiness or authorize a release, spend or secret change.
 Do not create a replacement team or disable a control to work around refusal.
