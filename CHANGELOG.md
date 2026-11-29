@@ -16,6 +16,17 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [3.30.102](https://github.com/ashlrai/phantom/compare/v3.30.101...v3.30.102) (2026-11-29)
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795987452-N17:** ([#11399](https://github.com/ashlrai/phantom/issues/11399)) ([fa1594e](https://github.com/ashlrai/phantom/commit/fa1594ebc37cadc5d83674eb00117f669706a6b1))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795989063-N17:** ([#11400](https://github.com/ashlrai/phantom/issues/11400)) ([2d4c9e0](https://github.com/ashlrai/phantom/commit/2d4c9e0274b75a4e2153487043acd5fac7dfaab6))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795989635-N17:** ([#11398](https://github.com/ashlrai/phantom/issues/11398)) ([0cab314](https://github.com/ashlrai/phantom/commit/0cab314d3400db46499b753f811763be6b4b278e))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795988593-N17:** ([#11401](https://github.com/ashlrai/phantom/issues/11401)) ([1d69e78](https://github.com/ashlrai/phantom/commit/1d69e787745380b8a2152aad087e1116da4caa07))
+* **RQ-PHX-HOURLYREPLYSTATEBOUND1089S:** Bridge notes ([#11397](https://github.com/ashlrai/phantom/issues/11397)) ([64446fb](https://github.com/ashlrai/phantom/commit/64446fb276e6bce3927ab228af65f073fec30213))
+
 ## [Unreleased]
 
 ### Since v3.30.40
