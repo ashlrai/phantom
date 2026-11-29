@@ -64,6 +64,8 @@ export interface OwnerThreadMessage {
   replyTo?: string;
   fanout?: OwnerChannel[];
   channelRef?: string;
+  /** Local notices may contain private excerpts, even on the desktop channel. */
+  localNotice?: true;
 }
 
 interface ThreadState {
@@ -171,7 +173,8 @@ function blank(): ThreadState {
 function validMessage(value: OwnerThreadMessage, seq: number): boolean {
   return value.seq === seq && KEY.test(value.idempotencyKey) && isOwnerChannel(value.channel) &&
     (value.direction === 'inbound' || value.direction === 'outbound') &&
-    typeof value.at === 'string' && typeof value.text === 'string' && typeof value.senderId === 'string';
+    typeof value.at === 'string' && typeof value.text === 'string' && typeof value.senderId === 'string' &&
+    (value.localNotice === undefined || (value.localNotice === true && value.channel === 'desktop' && value.direction === 'outbound'));
 }
 
 function readState(options: { runsDir: string }): ThreadState {
@@ -301,7 +304,7 @@ function envelope(id: string, channel: BusChannel, direction: 'inbound' | 'outbo
  */
 function mirror(options: OwnerThreadOptions, state: ThreadState, message: OwnerThreadMessage): void {
   const busChannel = ownerChannelToBus(message.channel);
-  const text = message.channel === 'imessage' ? null : message.text;
+  const text = message.channel === 'imessage' || message.localNotice === true ? null : message.text;
   const post = appendBusInbox(envelope(`ot-${message.idempotencyKey}`, busChannel, message.direction, text), {
     root: options.busRoot, now: options.now,
   });
@@ -995,7 +998,8 @@ export async function postOwnerThreadNotice(text: string, idempotencyKey: string
       if (state.archivedKeys?.includes(keyDigest(idempotencyKey)) || state.messages.some(m => m.idempotencyKey === idempotencyKey)) {
         return { status: 'duplicate' as const };
       }
-      const stored = appendMessage(state, { idempotencyKey, channel: 'desktop', senderId: 'leader', direction: 'outbound', at: new Date(clock(options)).toISOString(), text: clean, fanout: ['desktop'] });
+      const stored = appendMessage(state, { idempotencyKey, channel: 'desktop', senderId: 'leader', direction: 'outbound', at: new Date(clock(options)).toISOString(), text: clean, fanout: ['desktop'], localNotice: true });
+      mirror(options, state, stored);
       return { status: 'accepted' as const, seq: stored.seq };
     });
   } catch { return { status: 'unavailable' }; }
