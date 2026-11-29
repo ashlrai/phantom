@@ -635,6 +635,31 @@ always master-observed shared-baseline evidence that queues a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+The weekly release-flow-metrics workflow joins the ci.yml helper gates
+through the same `##[group]Run` step tracking.
+`.github/workflows/release-flow-metrics.yml` runs on the Monday cron
+and dispatch on master tips (never `pull_request`); its "Record the
+window" step is a single `node
+.github/scripts/ci-release-metrics.mjs --write
+.github/metrics/release-flow.json` invocation whose assert and `gh api`
+failures print only the script's `error.message` line plus the runner's
+step-failure marker -- no vitest FAIL, TAP `not ok`, typecheck or
+report shape names it, and the workflow is not excluded from master
+evidence, so a broken metrics pass used to mark `masterKnown` false and
+leave every open PR freshness-unknown until the next weekly run.
+Whitelisting `ci-release-metrics.mjs` as `(release-metrics)` lets the
+helper-gate parser attribute the marker: the "Test metrics math"
+companion step's TAP failures stay TAP-owned under the test file,
+`uses:` steps (checkout, setup-node, upload-artifact), mixed commands,
+cancelled and passing steps stay unattributed, and a bare
+`Process completed with exit code` marker with no script output still
+groups under the script. The group's dependency set is the workflow
+step definition plus the script's import closure (the repository
+binding helper it calls); because the workflow never runs on
+`pull_request` heads these are always master-observed shared-baseline
+groups that queue a master fix, and like the other non-test identities
+they can never resolve through a vitest pass line.
+
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in
 the group but contribute only one head toward that threshold. Test/import
@@ -675,8 +700,9 @@ Groups also come from master evidence alone. The observation groups
 above require an open PR to reproduce a failure, but master runs at
 the tip also carry scheduled and master-push workflows that never run
 on PR heads -- the companion smoke, custody, the daily perf-budget
-drift run -- plus suite breaks no open PR happens to hit. Each parsed
-master failure no open PR reproduced still emits a group: empty
+drift run, the weekly release-flow-metrics record -- plus suite breaks
+no open PR happens to hit. Each parsed master failure no open PR
+reproduced still emits a group: empty
 `prs`/`runs`/`unaffectedPrs`, `shared-baseline`, `queue-master-fix`,
 `master: 'fail'`, and a brief naming the master-run provenance. A test
 id an open PR did observe keeps its observation group -- the richer
