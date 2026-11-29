@@ -8,7 +8,9 @@
  *     against the standing revert ledger (`owner/name#N` keys).
  *   - gh absent → sourceState 'missing'; an unreadable revert ledger marks
  *     every verdict 'unknown', never "not reverted"; a missing ledger is an
- *     honest empty evidence set.
+ *     honest empty evidence set. The author/agent rollups split every merge
+ *     into reverted/kept/unknown so unsupported verdicts never read as held
+ *     work (reverted + kept + unknown === prs).
  *   - agent is convention attribution only (recorded branch/login
  *     convention, null when unmatched); model is always null — gh records
  *     no model.
@@ -133,14 +135,14 @@ describe('listOutsidePrOutcomes', () => {
     // Author rollup stays per-login: agent/model are always null there —
     // one login pushes work for many agents.
     expect(result.authors).toEqual([
-      { author: 'other-dev', agent: null, model: null, prs: 2, reverted: 1 },
-      { author: null, agent: null, model: null, prs: 1, reverted: 0 },
-      { author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0 },
+      { author: 'other-dev', agent: null, model: null, prs: 2, reverted: 1, kept: 1, unknown: 0 },
+      { author: null, agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+      { author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
     ]);
     // Agent rollup: none of these heads/logins match a known convention,
     // so every PR lands in the honest unattributed bucket.
     expect(result.agents).toEqual([
-      { agent: null, model: null, prs: 4, reverted: 1 },
+      { agent: null, model: null, prs: 4, reverted: 1, kept: 3, unknown: 0 },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/scratch|\/Users\/|github\.com|ghp_|token/i);
   });
@@ -158,13 +160,19 @@ describe('listOutsidePrOutcomes', () => {
     const result = await listOutsidePrOutcomes(await fixtureOpts({ revertLedgerPath: bad }));
     expect(result.revertLedger).toBe('unreadable');
     expect(result.repos[0]!.prs.every((pr) => pr.reverted === 'unknown')).toBe(true);
-    expect(result.authors.every((a) => a.reverted === 0)).toBe(true);
+    // Rollups keep the three verdicts distinct: an unreadable ledger marks
+    // every merge 'unknown', never a kept ('no') record.
+    expect(result.authors.every((a) => a.reverted === 0 && a.kept === 0 && a.unknown === a.prs)).toBe(true);
+    expect(result.agents.every((a) => a.reverted === 0 && a.kept === 0 && a.unknown === a.prs)).toBe(true);
   });
 
   it('treats a missing revert ledger as honest empty evidence', async () => {
     const result = await listOutsidePrOutcomes(await fixtureOpts({ revertLedgerPath: join(scratch, 'nope.jsonl') }));
     expect(result.revertLedger).toBe('missing');
     expect(result.repos[0]!.prs.every((pr) => pr.reverted === 'no')).toBe(true);
+    // 'no' verdicts tally as kept, never unknown — the ledger read cleanly, it is just empty.
+    expect(result.authors.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
+    expect(result.agents.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
   });
 
   it('degrades per-repo when gh returns an unparseable list', async () => {
@@ -340,9 +348,9 @@ describe('listOutsidePrOutcomes', () => {
     // Sort: prs desc, then agent name with the unattributed (null) bucket
     // first on ties — the same convention the authors rollup applies.
     expect(result.agents).toEqual([
-      { agent: 'devin', model: null, prs: 3, reverted: 0 },
-      { agent: null, model: null, prs: 1, reverted: 0 },
-      { agent: 'cursor', model: null, prs: 1, reverted: 1 },
+      { agent: 'devin', model: null, prs: 3, reverted: 0, kept: 3, unknown: 0 },
+      { agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+      { agent: 'cursor', model: null, prs: 1, reverted: 1, kept: 0, unknown: 0 },
     ]);
   });
 });

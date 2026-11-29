@@ -1229,8 +1229,11 @@ merged PRs that are not fleet work (community-scale RSI evidence): on the
 repos running fleet jobs touch plus the workspace checkout, it lists
 recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
 the fleet App, joins each `owner/name#N` against the standing revert ledger
-(`improve/revert-outcomes.jsonl`), and rolls up per-author merged/reverted
-counts plus a per-agent rollup. `agent` is convention attribution only — the
+(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+merged counts split by revert verdict — `reverted`, `kept` (a 'no'
+standing verdict) and `unknown` (the ledger could not support a verdict,
+never counted as kept; `reverted + kept + unknown === prs`). `agent` is
+convention attribution only — the
 head branch's first path segment against known agent branch namespaces
 (`devin/…`, `cursor/…`, `claude/…`, `copilot/…`, …) or a known agent-bot
 author login; unmatched stays null (an honest unknown, never a guess), and
