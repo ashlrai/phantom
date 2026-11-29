@@ -2734,6 +2734,27 @@
  *     reader anywhere in src/; items emit only for the fleet's own
  *     repository since the snapshot describes this install's
  *     dispatcher;
+ *   - the node-capacity sampler ledger's recurring host and dispatch
+ *     verdicts: the `ashlr.node-capacity/v1` rows the pinned
+ *     ai.ashlr.node-capacity-sampler launchd job appends to
+ *     <runs>/ledger/node-capacity.jsonl every 60 seconds — status.json
+ *     staleness and unreadability, the paused field and PAUSE/
+ *     PAUSE_LOCAL file presence, memguard's pause_events/
+ *     pause_causes/pause_local_events deltas, running_sessions against
+ *     the recorded slot targets and hard caps, and the OS critical
+ *     memory-pressure level (nodeCapacityBacklogItems below). Until
+ *     now the ledger had no reader at all — `phm node capacity`
+ *     measures one instant and the sibling memory-, load-, disk- and
+ *     controller-pressure folds own different journals — so a
+ *     dispatchd that kept missing its per-tick status write, a pause
+ *     hold or memguard verdict that kept gating launches for days, a
+ *     fleet pinned at its slot caps, or a host under sustained
+ *     OS-critical memory pressure never became work; cells key on the
+ *     recorded verdict plus pause file, cause and host, emit at three
+ *     adverse samples across two distinct UTC days inside the 7-day
+ *     window, truncated tails are stated as lower bounds, and items
+ *     emit only for the fleet's own repository since the ledger
+ *     describes this install's host and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2957,6 +2978,7 @@ import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
+import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6315,6 +6337,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the item since the snapshot
   // describes this install's dispatcher.
   await feed('processSnapshotBacklogItems', () => processSnapshotBacklogItems({ repo }));
+
+  // Node-capacity sampler ledger (<runs>/ledger/node-capacity.jsonl):
+  // the pinned ai.ashlr.node-capacity-sampler launchd job appends one
+  // ashlr.node-capacity/v1 row per 60-second sample — the dispatchd
+  // status.json read (status_age_s, status_stale, dispatchd_paused,
+  // lane running counts, slot targets and hard caps), the memguard
+  // pause deltas (pause_events, pause_causes, pause_local_events),
+  // the PAUSE/PAUSE_LOCAL file presence check, and the OS critical
+  // memory-pressure level. Until now the ledger had no reader at all:
+  // `phm node capacity` measures a single instant and the sibling
+  // memory-, load-, disk- and controller-pressure folds own different
+  // journals, so a dispatchd missing its per-tick status write, a
+  // pause hold or memguard verdict gating launches for days, a fleet
+  // pinned at its slot caps, or sustained OS-critical memory pressure
+  // never became work. Cells key on the recorded verdict plus pause
+  // file, cause and host and emit at three adverse samples across two
+  // distinct UTC days inside the 7-day window; truncated tails are
+  // stated as lower bounds, recorded pause reasons are scrubbed and
+  // capped, covered-elsewhere signals are never re-counted, and only
+  // the fleet's own repository inherits the items since the ledger
+  // describes this install's host and carries no repo column.
+  await feed('nodeCapacityBacklogItems', () => nodeCapacityBacklogItems({ repo }));
   return { items, errors };
 }
 
