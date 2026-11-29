@@ -893,4 +893,52 @@ describe('cmdOrg', () => {
     expect(text).toContain('phm org join --member ada --machine ada-mac-a --lane claude=50 --lane devin');
     vi.unstubAllEnvs();
   });
+
+  it('ignores malformed join records instead of breaking org reads and plans', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const dir = join(home, 'org', 'joins');
+    mkdirSync(dir, { recursive: true });
+    // Records are copied between machines by hand, so a truncated or edited
+    // file can sit in the joins directory. Each of these must opt nothing in:
+    // before the schema check a null lane crashed org show/plan on '.lane',
+    // a non-numeric share poisoned plan budgets with NaN (null in --json), and
+    // a corrupt prior crashed the re-join after it had already written.
+    const corrupt: [string, string][] = [
+      ['null-lane.json', '{"v":1,"member":"evan-deloria","machine":"evan-mac","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[null]}'],
+      ['string-share.json', '{"v":1,"member":"mason-wyatt","machine":"mason-mac","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[{"lane":"claude","share":"lots"}]}'],
+      ['missing-share.json', '{"v":1,"member":"mason-wyatt","machine":"mason-mac-2","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[{"lane":"claude"}]}'],
+      ['missing-machine.json', '{"v":1,"member":"evan-deloria","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[{"lane":"claude","share":10}]}'],
+      ['bad-joined-at.json', '{"v":1,"member":"evan-deloria","machine":"evan-mac-2","joinedAt":"soon","lanes":[{"lane":"claude","share":10}]}'],
+      ['truncated.json', '{"v":1,"member":"evan-deloria","machine":"evan'],
+    ];
+    for (const [name, text] of corrupt) writeFileSync(join(dir, name), text);
+    expect(readJoins()).toEqual([]);
+    // show and plan answer normally with only malformed records present.
+    expect(await cmdOrg(['show', '--file', file, '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).joins).toEqual([]);
+    expect(await cmdOrg(['plan', '--file', file, '--json'])).toBe(0);
+    const empty = JSON.parse(logs.pop()!);
+    expect(empty.budgets).toEqual([]);
+    expect(empty.held.length).toBeGreaterThan(0);
+    // A valid record beside the corrupt ones still counts, with real numbers.
+    writeFileSync(join(dir, 'mason-scofield.sco-mac.json'), JSON.stringify({
+      v: 1, member: 'mason-scofield', machine: 'sco-mac', joinedAt: '2026-11-09T00:00:00.000Z',
+      lanes: [{ lane: 'codex-personal', share: 20 }] }));
+    expect(readJoins().map(j => `${j.member}/${j.machine}`)).toEqual(['mason-scofield/sco-mac']);
+    expect(await cmdOrg(['plan', '--file', file, '--json'])).toBe(0);
+    const budget = JSON.parse(logs.pop()!).budgets.find((b: { member: string }) => b.member === 'mason-scofield');
+    expect(budget).toMatchObject({ lane: 'codex-personal', share: 20, budgetPct: 5 });
+    // A corrupt record at the re-join's own path is replaced cleanly: it opts
+    // nothing in, so there is nothing valid to report as dropped.
+    writeFileSync(join(dir, 'mason-scofield.sco-mac.json'), corrupt[0]![1].replace('evan-deloria', 'mason-scofield').replace('evan-mac', 'sco-mac'));
+    expect(await cmdOrg(['join', '--file', file, '--member', 'mason-scofield', '--machine', 'sco-mac',
+      '--lane', 'codex-personal=10', '--json'])).toBe(0);
+    const reply = JSON.parse(logs.pop()!);
+    expect(reply.record.lanes).toEqual([{ lane: 'codex-personal', share: 10 }]);
+    expect(reply.droppedLanes).toEqual([]);
+    vi.unstubAllEnvs();
+  });
 });
