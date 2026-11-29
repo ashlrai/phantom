@@ -106,6 +106,7 @@ import { probeDevinCli, type DevinCliProbe } from '../devin/cli-probe.js';
 import { devinCliLaneVerdict, devinCliPolicyVerdict, resolveDevinCliFleetModel } from '../devin/cli-engine.js';
 import { devinCliBindingCurrent, peekDevinCliExecutionBinding, refreshDevinCliExecutionBinding, type DevinCliExecutionBinding } from '../devin/cli-admission.js';
 import type { BudgetPolicy } from '../routing/types.js';
+import { learnedSeatRouteEvidence, type LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 import type { ReasoningInsight } from '../reasoning/types.js';
 import type { LeaderDirectivesV1 } from '../vision/leader-types.js';
 import type { HarnessConfigV1 } from '../learn/harness-types.js';
@@ -306,6 +307,15 @@ export interface LiveHooksDeps {
   legacyRoute(item: WorkItem, cfg: AshlrConfig): RouteDecision;
   laneAutoEvidence?: (cfg: AshlrConfig) => Promise<LaneAutoEvidence | null>;
   laneAutoNativeModels?: typeof readLaneAutoNativeModels;
+  /**
+   * The fleet's pooled outcome evidence for this tick's seat ranking
+   * (learned-seat-evidence.ts `learnedSeatRouteEvidence`): per-seat
+   * penalties plus the provenance note, handed to routeSeat verbatim — the
+   * same join the Leader seat path makes. Optional: absent = no learned
+   * penalties, and a throwing dep degrades to none rather than holding
+   * the tick.
+   */
+  learnedSeatEvidence?(nowMs: number): LearnedSeatRouteEvidence;
   localFleetEngine(cfg: AshlrConfig): EngineId | null;
   readTasks(): TaskQueueRead;
   /** Optional release-backed company content lane; absence never blocks fleet work. */
@@ -764,6 +774,7 @@ export function defaultLiveHooksDeps(): LiveHooksDeps {
     legacyRoute: (item, cfg) => routeBackend(item, cfg),
     laneAutoEvidence: (cfg) => loadLaneAutoEvidence(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), cfg),
     laneAutoNativeModels: readLaneAutoNativeModels,
+    learnedSeatEvidence: (nowMs) => learnedSeatRouteEvidence(nowMs),
     localFleetEngine: (cfg) => (localFleetEnabled(cfg) ? LOCAL_FLEET_ENGINE : null),
     readTasks: () => readTaskQueue(),
     syncReleaseArticles: async (signal) => (await import('../release-articles.js')).syncReleaseArticles(undefined, signal),
@@ -2018,6 +2029,18 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         return finish(heldResult(reason, enrolled), { ...state, holdProduction: reason });
       }
 
+      // The fleet's pooled outcome evidence for the seat ranking — the same
+      // join the Leader seat path makes (learned-seat-evidence.ts). Gathered
+      // once per tick like every other route input; a dep so tests inject
+      // it, and a throwing dep degrades to no evidence rather than holding
+      // the tick.
+      let learnedSeat: LearnedSeatRouteEvidence | undefined;
+      try {
+        learnedSeat = deps.learnedSeatEvidence?.(nowMs);
+      } catch {
+        learnedSeat = undefined;
+      }
+
       const routeLaneCaps = Object.fromEntries(FLEET_ENGINES.map((lane) => [
         lane, Math.max(0, lanes[lane].slots - fanoutReserve[lane]),
       ])) as Record<FleetEngine, number>;
@@ -2044,6 +2067,10 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
           // The λ weights used to reach only best-of-N (bonThreshold); the
           // seat ranking now reads them too (routing/router.ts seatScore).
           weights: routing,
+          // Recorded merge outcomes tilt the same ranking, pooled per seat
+          // and cached inside learnedSeatRouteEvidence; {} when the ledgers
+          // hold no usable evidence, leaving the ranking byte-identical.
+          ...(learnedSeat ? { learnedSeat } : {}),
           repoOf: (path) => repoOfPath.get(resolve(path)) ?? (() => {
             try {
               return deps.repoIdentity(path);

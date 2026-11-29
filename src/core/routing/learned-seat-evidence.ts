@@ -4,14 +4,16 @@
  *
  * routeSeat has always accepted `learnedPenalty`/`learningNote`
  * (src/core/routing/router.ts), and outcome-learning.ts computes per-cell
- * posterior seat penalties — but until now nothing in production ever
- * supplied them, so the loop from "what the fleet's jobs actually did" to
- * "which seat the router prefers" was dead code. This module is the missing
- * join: it reads the same bounded evidence `phm fleet outcomes` and
+ * posterior seat penalties. This module is the join that supplies them:
+ * it reads the same bounded evidence `phm fleet outcomes` and
  * `phm select` fold (the dispatch event log and the jobs-ledger tail, plus
  * the standing revert set and the router censor config), pools every cell
  * per resource through learnedFleetSeatPenalty, and hands routeSeat a
- * penalty map plus an honest one-line note.
+ * penalty map plus an honest one-line note. Two consumers share it: the
+ * Leader seat path calls `learnedSeatRouteEvidence` per request, and the
+ * standing fleet tick gathers it once per tick into the dispatch router's
+ * context (`DispatchRouterContext.learnedSeat`), so recorded merge
+ * outcomes tilt the seat ranking for actual fleet dispatch too.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. Both ledgers are read through bounded sync tails; nothing

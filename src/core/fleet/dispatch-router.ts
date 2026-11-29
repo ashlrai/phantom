@@ -52,6 +52,7 @@ import { DAEMON_SPEND_GUARD_ITEM_CAPACITY } from '../daemon/state.js';
 import type { AshlrConfig, EngineId, EngineTier, WorkItem, WorkSource } from '../types.js';
 import type { EffectivePolicy } from '../authority/types.js';
 import { describeExclusions, routeSeat, ROUTER_CONTEXT_FIT_FRACTION, type RouterWeights } from '../routing/router.js';
+import type { LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 import { DEVIN_SEAT_ID, engineOfSeatId, type BudgetEngine } from '../routing/policy.js';
 import { reasonSentences } from '../routing/seat-reasons.js';
 import type { SeatCapacity } from '../routing/headroom.js';
@@ -671,6 +672,14 @@ export interface DispatchRouterContext {
    */
   weights?: Partial<RouterWeights>;
   /**
+   * The fleet's pooled outcome evidence for this tick
+   * (`learnedSeatRouteEvidence`): per-seat penalties plus the provenance
+   * note, spread into routeSeat verbatim — the same join the Leader seat
+   * path makes. Absent or empty leaves the ranking byte-identical to no
+   * evidence.
+   */
+  learnedSeat?: LearnedSeatRouteEvidence;
+  /**
    * Land-first scheduling (RQ-V4-LAND-FIRST-1): counted open pull requests
    * per repo (nameWithOwner → count), gathered once per tick like every
    * other input here — the fleet's own ledgered PRs reconciled against
@@ -832,6 +841,7 @@ export function routeWorkItem(item: WorkItem, legacy: LegacyRoute, ctx: Dispatch
     ...(ctx.weights ? { weights: ctx.weights } : {}),
     ...(ctx.scheduling ? { scheduling: ctx.scheduling } : {}),
     ...(ctx.advisorySeatId ? { advisorySeatId: ctx.advisorySeatId } : {}),
+    ...(ctx.learnedSeat ?? {}),
   });
   const extra: SeatExclusion[] = [];
   const kind = item.source;

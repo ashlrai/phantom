@@ -181,15 +181,21 @@ the same bounded evidence `phm fleet outcomes` folds — the dispatch event
 log (first readable canonical candidate, whole file capped at 8 MiB) and the
 jobs-ledger tail (`ROUTER_OUTCOME_LEDGER_LIMIT`), plus the standing revert
 keys and the router censor config — through synchronous bounded readers, and
-hands `routeSeat` the pooled penalty and a one-line provenance note via
-`LeaderSeatDeps.route` (`loadDefaultLeaderSeatDeps`). The result is cached
-for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because planning calls
-`route` once per seat variant; a changed `ASHLR_RUNS_DIR` invalidates
-immediately. Every read failure degrades to `{ learnedPenalty: {} }` —
-missing, unreadable, oversized or non-regular files contribute nothing, so
-with no usable evidence the seat ranking is byte-identical to the weights
-alone and no note is appended. Penalty keys are fleet resource names; a seat
-whose id does not match a recorded resource simply takes no penalty.
+hands `routeSeat` the pooled penalty and a one-line provenance note. Two
+consumers share it: `LeaderSeatDeps.route` (`loadDefaultLeaderSeatDeps`)
+calls `learnedSeatRouteEvidence` per request, and the standing fleet tick
+(`fleet/tick-hooks-live.ts`, dep `learnedSeatEvidence`) gathers it once per
+tick into `DispatchRouterContext.learnedSeat`, which `routeWorkItem` spreads
+into `routeSeat` verbatim — so recorded merge outcomes now tilt the seat
+ranking for actual fleet dispatch, not only the Leader's seat choice. The
+result is cached for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because
+planning calls `route` once per seat variant; a changed `ASHLR_RUNS_DIR`
+invalidates immediately. Every read failure degrades to
+`{ learnedPenalty: {} }` — missing, unreadable, oversized or non-regular
+files contribute nothing, so with no usable evidence the seat ranking is
+byte-identical to the weights alone and no note is appended. Penalty keys
+are fleet resource names; a seat whose id does not match a recorded
+resource simply takes no penalty.
 
 ## Improvement jobs
 
