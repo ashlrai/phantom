@@ -258,6 +258,113 @@ describe('scorecardTrendBacklogItems', () => {
     })).toEqual([]);
   });
 
+  /** A 10-day daily '7d' series whose merges.realized steps to zero at the end while proposals keep filing. */
+  function mergesStallHistory(newestRealized: number, priorRealized = 4, newestFiled = 5, priorFiled = 5): ScorecardHistoryReadResult {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const stalled = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: stalled ? newestRealized : priorRealized },
+        proposals: { value: stalled ? newestFiled : priorFiled },
+      })));
+    }
+    return history(records);
+  }
+
+  it('emits a merges-stall item when realized merges hit zero below the decline baseline while proposals keep filing', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mergesStallHistory(0, 4),
+      now: new Date(NOW),
+    });
+    // prior 4 is under merges-decline's ≥5 baseline, so the halving signal
+    // cannot see this collapse — merges-stall is the only emitter.
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-stall']);
+    const item = items[0]!;
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(item.repo).toBe('ashlrai/phantom');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('realized merges: 4');
+    expect(item.prompt).toContain('→ 0');
+    expect(item.prompt).toContain('5 proposal(s) still filed');
+    expect(item.prompt).toContain('healthy and complete');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps merges-stall honest: band edges, non-zero newest, dead intake and degraded endpoints stay quiet', async () => {
+    // prior 2 is under the ≥3 stall baseline — one stray merge is not a pipeline.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesStallHistory(0, 2), now: new Date(NOW),
+    })).toEqual([]);
+    // prior 3 is the baseline edge and does fire.
+    const atBar = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesStallHistory(0, 3), now: new Date(NOW),
+    });
+    expect(atBar.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-stall']);
+    // newest 1 is not a stall — one merge still landed.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesStallHistory(1, 4), now: new Date(NOW),
+    })).toEqual([]);
+    // Dead intake is proposals-stall's claim, not this cell's: filed 5 → 0
+    // leaves merges-stall quiet (proposals-stall still fires on its own bar).
+    const deadIntake = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesStallHistory(0, 4, 0, 5), now: new Date(NOW),
+    });
+    expect(deadIntake.map((i) => i.id)).toEqual(['fleet-scorecard-7d-proposals-stall']);
+    // Thin continuing intake under the ≥3 filed bar cannot prove the pipeline should have merged.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mergesStallHistory(0, 4, 2, 5), now: new Date(NOW),
+    })).toEqual([]);
+    // Null filed at the newest endpoint is unknown, never a quiet fleet.
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      records.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: d === 1 ? 0 : 4 },
+        proposals: { value: d === 1 ? null : 5 },
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    })).toEqual([]);
+    // A degraded merges section at the newest endpoint withholds the cell.
+    const degraded: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      degraded.push(rec(d * DAY, '7d', scorecard({
+        merges: { value: d === 1 ? 0 : 4, sq: d === 1 ? DEGRADED_SQ : SQ },
+        proposals: { value: 5 },
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(degraded), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('leaves ≥5-prior collapses to merges-decline rather than double-reporting', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mergesStallHistory(0, 10),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-merges-decline']);
+  });
+
+  it('evaluates merges-stall on the 30d window independently', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 20; d >= 1; d--) {
+      const stalled = d === 1;
+      records.push(rec(d * DAY, '30d', scorecard({
+        merges: { value: stalled ? 0 : 4 },
+        proposals: { value: 6 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-30d-merges-stall']);
+    expect(items[0]!.prompt).toContain('30d realized merges: 4');
+  });
+
   it('emits a cost-rise item on a ≥50% week-over-week rise from a positive baseline', async () => {
     const records: ScorecardSnapshotRecord[] = [];
     for (let d = 10; d >= 1; d--) {
