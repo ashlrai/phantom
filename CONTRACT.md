@@ -3430,11 +3430,14 @@ read-only reader over the local inbox; `GET /api/verse/agent-bus/work-feed`
 200 with the projection's own status, `unavailable`/`retryable`/`invalid`
 answer 503. Its query is the feed CLIs' filter set: `claims=true` adds the
 claims hold join, `open=true`/`claimable=true` imply it like the CLI flags,
-and `status`, `job`, `repo`, `provider`, `tier`, `to`, `owner`, `since`,
+and `status`, `job`, `repo`, `provider`, `tier`, `to`, `with`, `owner`,
+`excludeOwner`, `since`,
 `before`, `contains`, `channel`, `topic`, `result` and `id` narrow the answer through the same
 `projectBusWorkFeedView` the
 CLIs use — jobs answer newest-first, `to`/`owner` resolve through the
-server-side identity registry with exact-label fallback, `channel` is the
+server-side identity registry with exact-label fallback, `with` keeps only
+the two-way exchange the `to` agent and one peer name and requires `to`,
+`channel` is the
 strict channel-name grammar prefix-matching `group:<channel>:` on the
 announcement address, `topic` is the same grammar matched as the topic
 component of a well-formed `group:<room>:<topic>` announcement address
@@ -3497,7 +3500,7 @@ hold coverage rule and reports incomplete coverage as degraded.
 exported read-only overlap predicate; acquisition and observation now share one
 structural overlap rule. `projectBusWorkFeedView(result, filters?)` applies the
 client-side feed filters (`{status?, jobId?, repo?, provider?, tier?, claimable?, open?,
-since?, before?, toMatch?, ownerMatch?, contains?, channel?, topic?, result?, id?}`),
+since?, before?, toMatch?, withMatch?, ownerMatch?, excludeOwnerMatch?, contains?, channel?, topic?, result?, id?}`),
 newest-first order and per-job hold regrouping; `repo` is the lowercase
 `owner/name` key `busWorkFeedRepoKey(repo)` normalizes a `--repo` argument to
 (undefined for a non-slug, so callers reject it as usage) and matches a job's
@@ -3521,6 +3524,14 @@ addressed-to-agent rule `bus next`, `bus-follow`, handoff receive and
 `agents bus inbox` share: the literal label, every label of one agent
 identity, and `group:<channel>:<topic>` addresses of registry channels the
 identity belongs to, minus channel posts the identity sent itself.
+`withMatch` is the predicate `busWorkFeedExchangeMatcher(agent, peer,
+{root?})` builds for the `--with` exchange read — called with a job's `to`
+address and its `owner` (announcement sender) label, it keeps only jobs
+whose two endpoints pair one agent-identity label with the peer's in
+either direction under the same `agentRefAddressMatcher` rule every bus
+`--with` read shares, replacing `toMatch` so both legs list; a room
+address or third-party announcement never pairs, and an unresolvable ref
+or unreadable registry keeps exact-label matching, never widening.
 `ownerMatch` is the predicate `busWorkFeedOwnerMatcher(owner, {root?})`
 builds over a job's `owner` (announcer) label — matching literally and
 under every label of one agent identity the owner ref resolves to exactly
@@ -3561,11 +3572,14 @@ helper `work mine`'s jobs and announced lines also append so every surface
 renders the newest `work.result` report identically — a refused read's
 footer adds `receipt=<id>` when the projection blamed a retained envelope,
 and a paged read's footer adds `matched=N omitted=M` —
-both feed CLIs use them, and both accept `--to <label>`, `--owner
+both feed CLIs use them, and both accept `--to <label>`, `--with <peer>`,
+`--owner
 <agent>`, `--job <id>`, `--repo <owner/name>`, `--provider <p>`,
 `--channel <name>`, `--topic <topic>`, `--result <reserved|admitted|complete|failed>`, `--id <envelope-id>`, `--claimable`, `--since <15m|2h|1d|ISO>`, `--before <15m|2h|1d|ISO>`, `--contains <text>` and
 `--limit <1-200>` beside
-`--status`; `--claimable`
+`--status`; `--with` requires `--to` — with no addressed agent there is
+no exchange for the peer to pair with, the same rule every bus `--with`
+read enforces — `--claimable`
 implies the claims join, `--since` and `--before` parse through the shared `parseSince`
 grammar — `since` inclusive, `before` exclusive on `updatedAt` — `--limit` runs `sliceBusWorkFeedView` after the filters (absent,
 the whole filtered view answers), `--id` keeps only jobs whose retained
@@ -3576,10 +3590,10 @@ newest `work.status` receipt or newest `work.result` receipt, the same
 `BUS_WORK_FEED_CONTAINS_MAX` (512) characters, refusing unparseable or
 overlong values as usage errors.
 `phm fleet work-feed [--claims]
-[--to <label>] [--owner <agent>] [--job <id>] [--repo <owner/name>]
+[--to <label>] [--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>]
 [--provider <p>] [--channel <name>] [--topic <topic>] [--claimable] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` and
 `phm agents bus work feed [--status] [--claims] [--claimable] [--to <label>]
-[--owner <agent>] [--job <id>] [--repo <owner/name>] [--provider <p>]
+[--with <peer>] [--owner <agent>] [--job <id>] [--repo <owner/name>] [--provider <p>]
 [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--limit <1-200>]` print the same
 projection — hold lines plus a `claims=` footer — and non-ok reads print
 `jobs=unknown` rather than a fabricated count.

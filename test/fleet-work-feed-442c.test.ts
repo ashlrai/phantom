@@ -730,6 +730,60 @@ describe('work-feed --to announcement-address filter', () => {
   });
 });
 
+describe('work-feed --with exchange filter', () => {
+  it('keeps only the --to agent and --with peer exchange on the announcement endpoints, either direction', async () => {
+    for (const identity of [{ handle: 'worker-bot' }, { handle: 'other-bot' },
+      { handle: 'peer-bot', aliases: ['pb-1'] }]) {
+      expect(registerAgentIdentity(identity, { root, now: () => now }).status).toBe('created');
+    }
+    // peer -> agent, agent -> peer, third party -> agent and peer -> room:
+    // only the two worker-bot<->peer-bot legs are the exchange.
+    append({ ...post, jobId: 'fake-in' }, 1, 'agent:peer-bot', 'agent:worker-bot');
+    now += 10;
+    append({ ...post, jobId: 'fake-out' }, 2, 'agent:worker-bot', 'agent:peer-bot');
+    now += 10;
+    append({ ...post, jobId: 'fake-third' }, 3, 'agent:other-bot', 'agent:worker-bot');
+    now += 10;
+    append({ ...post, jobId: 'fake-room' }, 4, 'agent:peer-bot', 'group:eng:alerts');
+    const log = output();
+    // Both legs list newest-first — the agent's own outbound announcement
+    // included, which --to alone (the addressed-to predicate the pairwise
+    // replaces) never shows.
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'worker-bot', '--with', 'peer-bot', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-out', 'fake-in']);
+    // Refs resolve through the registry like every bus address filter —
+    // agent: addresses and aliases name the same exchange.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'agent:worker-bot', '--with', 'pb-1', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-out', 'fake-in']);
+    // --to alone keeps the pending-address view: the two inbound legs.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'worker-bot', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-third', 'fake-in']);
+    // A peer nothing pairs with is an honest empty view, not an error.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'worker-bot', '--with', 'ghost'])).toBe(0);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=0');
+  });
+
+  it('rejects --with without --to and malformed peer labels with usage on stderr and exit 2', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const args of [
+      ['--root', root, '--with', 'peer-bot'],
+      ['--root', root, '--with', 'two words', '--to', 'worker-bot'],
+      ['--root', root, '--with', 'a\nb', '--to', 'worker-bot'],
+      ['--root', root, '--with', 'peer-bot', '--with', 'other-bot', '--to', 'worker-bot'],
+      ['--root', root, '--with'],
+    ]) {
+      expect(await cmdFleetWorkFeed(args)).toBe(2);
+    }
+    expect(error).toHaveBeenCalledTimes(5);
+  });
+});
+
 describe('work-feed --channel room filter', () => {
   it('keeps only jobs announced to group:<channel>:* under every topic', async () => {
     append(post, 1, 'fake-agent', 'group:release:general');

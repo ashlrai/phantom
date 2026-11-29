@@ -2662,6 +2662,36 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['work', 'feed', '--to', 'bad label'])).toMatchObject({ code: 2 });
   });
 
+  it('filters the work feed by the --with agent-peer exchange on the announcement endpoints', async () => {
+    expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'ghost'])).json).toMatchObject({ status: 'created' });
+    // peer -> agent, agent -> peer and third party -> agent: only the two
+    // atlas<->nova legs are the exchange.
+    for (const [from, job, to, id] of [
+      ['nova', 'RQ-W-IN', 'agent:atlas', 'feed-win'],
+      ['atlas', 'RQ-W-OUT', 'agent:nova', 'feed-wout'],
+      ['ghost', 'RQ-W-THIRD', 'agent:atlas', 'feed-wthird'],
+    ] as const) {
+      expect((await run(['work', 'post', '--from', from, '--job', job, '--title', 'Exchange job',
+        '--repo', 'ashlrai/phantom', '--provider', 'claude', '--to', to, '--id', id])).json)
+        .toMatchObject({ status: 'posted' });
+    }
+    const ids = async (args: string[]) =>
+      ((await run(['work', 'feed', ...args])).json.jobs as Array<{ id: string }>).map(job => job.id).sort();
+    // Both legs list — the agent's own outbound announcement included,
+    // which --to alone (the addressed-to predicate the pairwise replaces)
+    // never shows. agent: spellings name the same exchange.
+    expect(await ids(['--to', 'atlas', '--with', 'nova'])).toEqual(['RQ-W-IN', 'RQ-W-OUT']);
+    expect(await ids(['--to', 'agent:atlas', '--with', 'agent:nova'])).toEqual(['RQ-W-IN', 'RQ-W-OUT']);
+    expect(await ids(['--to', 'atlas'])).toEqual(['RQ-W-IN', 'RQ-W-THIRD']);
+    // A peer nothing pairs with is an honest empty match.
+    expect(await ids(['--to', 'atlas', '--with', 'phantom'])).toEqual([]);
+    // --with requires --to and a printable label like every bus --with read.
+    expect(await run(['work', 'feed', '--with', 'nova'])).toMatchObject({ code: 2 });
+    expect(await run(['work', 'feed', '--to', 'atlas', '--with', 'bad label'])).toMatchObject({ code: 2 });
+  });
+
   it('filters the work feed by job id and announcing agent', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

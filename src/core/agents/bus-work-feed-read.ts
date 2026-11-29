@@ -307,6 +307,28 @@ export function busWorkFeedPendingToMatcher(to: string, options: { root?: string
 }
 
 /**
+ * The pairwise exchange matcher the feed `--with` filter shares with every
+ * bus read's `--with`: the announcement's `to` address and `owner` label
+ * (the work.post sender) must pair one agent identity's labels with the
+ * peer's, in either direction — the same symmetric rule `work mine --with`
+ * applies to these same feed jobs and the reply-thread and dead-letters
+ * reads apply to envelopes. Both refs resolve through the one registry
+ * read under the same `agentRefAddressMatcher` identity-label contract the
+ * other matchers keep, so an unresolvable ref or unreadable registry keeps
+ * exact-label matching and never widens, and a job announced into a
+ * `group:` room (a `to` that is no agent label) or by a third party never
+ * pairs. The returned predicate takes a job's `to` address and its `owner`
+ * (the announcement sender) label.
+ */
+export function busWorkFeedExchangeMatcher(agent: string, peer: string, options: { root?: string } = {}): (to: string, owner: string) => boolean {
+  const read = readAgentRegistry({ root: options.root });
+  const registry = read.status === 'ok' ? read.registry : undefined;
+  const agentAddress = agentRefAddressMatcher(agent, registry);
+  const peerMatch = agentRefAddressMatcher(peer, registry);
+  return (to, owner) => (agentAddress(to) && peerMatch(owner)) || (peerMatch(to) && agentAddress(owner));
+}
+
+/**
  * Normalize a `--repo` feed filter to the lowercase `owner/name` key claim
  * keys compare under — the same repo-slug shape `work.post`/`workJob` enforce;
  * undefined when the value is not a repo slug, so a bad filter is a usage
@@ -351,6 +373,17 @@ export interface BusWorkFeedViewFilters {
   before?: number;
   /** Announcement-address predicate from `busWorkFeedPendingToMatcher`; called with the job's `to` address and `owner` (announcement sender) label. */
   toMatch?: (to: string, owner: string) => boolean;
+  /**
+   * The pairwise exchange predicate `busWorkFeedExchangeMatcher` builds for
+   * `--with` + `--to`: a job lists only when its announcement `to`/`owner`
+   * endpoints pair the `--to` agent's labels with the peer's, in either
+   * direction — the same symmetric rule `work mine --with` applies to these
+   * same jobs. When present it replaces `toMatch` the way the reply-thread
+   * and dead-letters reads swap their addressed-to predicate, so both legs
+   * of the exchange list; a room-addressed or third-party announcement
+   * never pairs.
+   */
+  withMatch?: (to: string, owner: string) => boolean;
   /** Announcer predicate over `job.owner` from `busWorkFeedOwnerMatcher`. */
   ownerMatch?: (owner: string) => boolean;
   /**
@@ -441,7 +474,7 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 
 /**
  * Client-side `--status`/`--job`/`--repo`/`--provider`/`--tier`/`--claimable`/`--since`/`--before`/
- * `--to`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--id` filters and newest-first ordering shared by
+ * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--id` filters and newest-first ordering shared by
  * the feed CLIs;
  * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
  * predicates. `since` keeps jobs whose `updatedAt` — the newest status
@@ -479,7 +512,8 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
         && (coverage !== 'complete' || job.claimKeys.some(key => !heldByJob.get(job.id)?.has(key)))))
       && (filters.since === undefined || job.updatedAt >= filters.since)
       && (filters.before === undefined || job.updatedAt < filters.before)
-      && (filters.toMatch === undefined || filters.toMatch(job.to, job.owner))
+      && (filters.withMatch !== undefined ? filters.withMatch(job.to, job.owner)
+        : filters.toMatch === undefined || filters.toMatch(job.to, job.owner))
       && (filters.ownerMatch === undefined || filters.ownerMatch(job.owner))
       && (filters.excludeOwnerMatch === undefined || !filters.excludeOwnerMatch(job.owner))
       && (filters.channel === undefined || job.to.startsWith(`group:${filters.channel}:`))

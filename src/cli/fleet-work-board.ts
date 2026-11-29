@@ -14,7 +14,7 @@ import { busReadContains } from '../core/agents/bus-unified.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { frameFleetWorkBoard, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
+const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <channel_ref>] [--state <RECEIVED|ASSIGNED|RUNNING|BLOCKED|VERIFIED>] [--since <15m|2h|1d|epoch-ms|ISO>] [--before <15m|2h|1d|epoch-ms|ISO>] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--to <ref>] [--with <ref>] [--from <ref>] [--exclude-from <ref>] [--priority P0..P3] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--limit <1..100>] [--frame <cli>] [--json]\n'
   + 'Prints one line per request: ID STATE as-of=... source=... owner-missing=... owner=... claim=... channel=... ref=...,\n'
   + 'then a footer: items=N truncated=yes|no inbox=ok|unavailable as-of=<now>, plus claims=missing|unavailable\n'
   + 'when the claims table is absent or unreadable (a validated table, even an empty one, prints no claims token).\n'
@@ -26,7 +26,9 @@ const usage = 'Usage: ashlr fleet work-board [--root <absolute>] [--thread <chan
   + 'to label with no registry dependence, the same raw rules every other bus read\'s --channel/--topic applies.\n'
   + '--id keeps only the request whose own wire id is strictly equal, the same exact-envelope match every bus\n'
   + 'read\'s --id applies. --to keeps only requests addressed to that agent under the shared pending-address rule\n'
-  + 'bus next claims by, --from/--exclude-from keep or drop one sender identity, --priority one P0..P3 band,\n'
+  + 'bus next claims by, --with keeps only the two-way exchange the --to agent and one peer name — either\n'
+  + 'direction on the request\'s to/from labels, the same pairwise rule every bus --with read applies, and it\n'
+  + 'requires --to — while --from/--exclude-from keep or drop one sender identity, --priority one P0..P3 band,\n'
   + '--job requests naming one job, --body-kind one exact body discriminator, --result one work.result outcome\n'
   + 'and --contains a case-insensitive substring of the scrubbed one-line summary — the same shared bus-read\n'
   + 'filters every other bus read applies, decided on each request envelope\'s own fields. The board lists\n'
@@ -51,7 +53,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let root: string | undefined, thread: string | undefined, limit: number | undefined, state: WorkItemState | undefined,
     since: number | undefined, before: number | undefined, channel: string | undefined, topic: string | undefined,
-    id: string | undefined, to: string | undefined, from: string | undefined, excludeFrom: string | undefined,
+    id: string | undefined, to: string | undefined, withPeer: string | undefined, from: string | undefined, excludeFrom: string | undefined,
     priority: BusPriority | undefined, job: string | undefined, bodyKind: string | undefined,
     result: WorkResultOutcome | undefined, contains: string | undefined, frame: string | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
@@ -59,7 +61,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     if (key === '--json' && !json) { json = true; continue; }
     if (key !== '--root' && key !== '--thread' && key !== '--limit' && key !== '--state'
       && key !== '--since' && key !== '--before' && key !== '--channel' && key !== '--topic' && key !== '--id'
-      && key !== '--to' && key !== '--from' && key !== '--exclude-from' && key !== '--priority'
+      && key !== '--to' && key !== '--with' && key !== '--from' && key !== '--exclude-from' && key !== '--priority'
       && key !== '--job' && key !== '--body-kind' && key !== '--result' && key !== '--contains' && key !== '--frame') {
       console.error(usage); return 2;
     }
@@ -71,6 +73,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     else if (key === '--topic' && topic === undefined && agentChannelNameSchema.safeParse(value).success) topic = value;
     else if (key === '--id' && id === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) id = value;
     else if (key === '--to' && to === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) to = value;
+    else if (key === '--with' && withPeer === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) withPeer = value;
     else if (key === '--from' && from === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) from = value;
     else if (key === '--exclude-from' && excludeFrom === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) excludeFrom = value;
     else if (key === '--job' && job === undefined && /^[\x21-\x7e]{1,128}$/.test(value)) job = value;
@@ -95,6 +98,10 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     else { console.error(usage); return 2; }
   }
   if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  // `with`+`to` is the exchange read: with no addressed agent there is no
+  // exchange for the peer to pair with — the same rule every bus `--with`
+  // surface enforces before any store read.
+  if (withPeer !== undefined && to === undefined) { console.error(usage); return 2; }
   const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
   if (frame !== undefined && adapter === undefined) { console.error(usage); return 2; }
   const now = Date.now();
@@ -102,6 +109,7 @@ export async function cmdFleetWorkBoard(args: string[]): Promise<number> {
     ...(since === undefined ? {} : { since }), ...(before === undefined ? {} : { before }),
     ...(channel === undefined ? {} : { channel }), ...(topic === undefined ? {} : { topic }),
     ...(id === undefined ? {} : { id }), ...(to === undefined ? {} : { to }),
+    ...(withPeer === undefined ? {} : { with: withPeer }),
     ...(from === undefined ? {} : { from }), ...(excludeFrom === undefined ? {} : { excludeFrom }),
     ...(priority === undefined ? {} : { priority }), ...(job === undefined ? {} : { job }),
     ...(bodyKind === undefined ? {} : { bodyKind }), ...(result === undefined ? {} : { result }),

@@ -95,7 +95,7 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'] });
     expect(tool?.inputSchema.properties?.['since']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
-    for (const key of ['to', 'from', 'excludeFrom', 'job', 'bodyKind'] as const) {
+    for (const key of ['to', 'with', 'from', 'excludeFrom', 'job', 'bodyKind'] as const) {
       expect(tool?.inputSchema.properties?.[key], key)
         .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     }
@@ -116,6 +116,9 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     [{ before: 5 }], [{ before: 'not-a-time' }], [{ before: null }],
     [{ since: '15m', before: 'bogus' }],
     [{ to: 5 }], [{ to: null }], [{ to: 'has space' }], [{ to: 'x'.repeat(129) }],
+    [{ with: 5 }], [{ with: null }], [{ with: 'has space' }], [{ with: 'x'.repeat(129) }],
+    // `with` pairs with `to`: with no addressed agent there is no exchange.
+    [{ with: 'fake-peer' }],
     [{ from: 'has space' }], [{ from: null }], [{ excludeFrom: 5 }], [{ excludeFrom: null }],
     [{ priority: 'P9' }], [{ priority: 'p1' }], [{ priority: 5 }], [{ priority: null }],
     [{ job: 'has space' }], [{ job: null }], [{ bodyKind: 'has space' }], [{ bodyKind: null }],
@@ -151,12 +154,12 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
       since: now - 1_000, before: undefined });
     // The shared bus-read filters reach the reader under their own names;
     // contains arrives normalized by the shared busReadContains rule.
-    await callBoard(client, { to: 'fake-lane', from: 'fake-sender', excludeFrom: 'fake-other',
+    await callBoard(client, { to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other',
       priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed',
       contains: '  Fake   Needle  ' });
     expect(workBoard).toHaveBeenLastCalledWith({ limit: 20, thread: undefined, state: undefined,
       since: undefined, before: undefined, channel: undefined, topic: undefined, id: undefined,
-      to: 'fake-lane', from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1',
+      to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1',
       job: 'fake-job-7', bodyKind: 'note', result: 'failed', contains: 'fake needle' });
   });
 
