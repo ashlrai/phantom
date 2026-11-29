@@ -437,3 +437,22 @@ request a maintainer or fleet agent arms it once the required check is green.
 Take each repository's exact commands, required checks and `CODEOWNERS` from
 its own files; they win if this table is older. The fleet publisher and
 `phm publish orphans`/`phm publish resume` cover all seven repositories.
+
+## 9. Offer this computer's compute
+
+You can also contribute compute by joining the node router. Run
+`phm node join --owner <scope>` on the computer you want to add. Use your own
+owner scope for a standalone node. For a shared fleet, get the scope and
+enrollment setup from the fleet owner. A node can pull jobs for its declared
+scopes.
+
+If you omit `--caps`, Phantom uses exit-code checks for supported local
+sign-ins and lists other installed agent CLIs as capability candidates. It
+also advertises enabled local model capabilities. Jobs that name secrets
+require a manual pull. The operator resolves those names using credentials
+held on the node.
+
+[Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
+walks through joining, keeping the node live and pulling a job. The
+[node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
+explains capabilities, leases and owner scopes.
