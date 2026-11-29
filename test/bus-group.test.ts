@@ -2,7 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { countGroupExchangeMatches, subscribeGroupExchange } from '../src/core/fleet/bus-group-exchange.js';
 import { countGroupMatches, groupAddress, groupAddressTopicOf, groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup, GROUP_PRESENCE_TTL_MS } from '../src/core/fleet/bus-group.js';
+import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -116,6 +119,77 @@ describe('group bus', () => {
     expect(countGroupMatches('bad room', 'work', 0, undefined, at)).toEqual({ status: 'invalid' });
     expect(countGroupMatches('team', 'work', 0, undefined, at, () => ({ status: 'unavailable' }))).toEqual({ status: 'unavailable' });
   });
+  it('narrows a group subscription to one peer\'s exchange side', () => {
+    const root = setup();
+    const at = { root, now: () => 100 };
+    const ids = (page: { status: string; messages?: { envelope: { id: string } }[] }) =>
+      page.status === 'ok' ? page.messages!.map(row => row.envelope.id) : page.status;
+    // The peer's own payload in the room always matches.
+    publishGroupMessage({ id: 'm1', room: 'team', topic: 'work', from: 'codex', ttl: 10000, body: { text: 'ship it' } }, at);
+    // Another sender's payload with no citation never does.
+    publishGroupMessage({ id: 'm2', room: 'team', topic: 'work', from: 'claude', ttl: 10000, body: { text: 'looks good' } }, at);
+    // The same group:<room>:<topic> address also holds channel-post and raw
+    // envelopes whose bodies carry the inReplyTo citation group.* bodies lack.
+    const post = (id: string, from: string, body: unknown, to = 'group:team:work') =>
+      appendBusInbox({ id, from, to, priority: 'P2', ttl: 60000, body }, at);
+    expect(post('r1', 'claude', { inReplyTo: 'm1', text: 'ack' }).status).toBe('posted');
+    // Citing another sender's post resolves nothing — m2 is not peer-authored.
+    expect(post('r2', 'claude', { inReplyTo: 'm2', text: 're m2' }).status).toBe('posted');
+    expect(post('r3', 'devin', { text: 'unrelated' }).status).toBe('posted');
+    // A peer-authored post addressed OFF the room still feeds the citation
+    // set: the peer's authored ids collect across every scanned receipt.
+    expect(post('d1', 'codex', { kind: 'note', text: 'side channel' }, 'agent:claude').status).toBe('posted');
+    expect(post('r4', 'claude', { inReplyTo: 'd1', text: 'got it' }).status).toBe('posted');
+    // A citation to a peer envelope that only arrives LATER never resolves —
+    // the scan collects authored ids ahead of each row, never behind it.
+    expect(post('r5', 'claude', { inReplyTo: 'm-later', text: 'anticipating' }).status).toBe('posted');
+    publishGroupMessage({ id: 'm-later', room: 'team', topic: 'work', from: 'codex', ttl: 10000, body: { text: 'late' } }, at);
+    // The exchange read keeps the peer's posts and the replies citing them,
+    // in cursor order, while nextCursor still covers every scanned record.
+    const page = subscribeGroupExchange('team', 'work', 'codex', 0, 100, at);
+    expect(page.status).toBe('ok');
+    expect(ids(page)).toEqual(['m1', 'r1', 'r4', 'm-later']);
+    if (page.status !== 'ok') throw new Error('read failed');
+    const plain = subscribeGroup('team', 'work', 0, 100, at);
+    if (plain.status !== 'ok') throw new Error('read failed');
+    expect(page.nextCursor).toBe(plain.nextCursor);
+    // --matched's counterpart counts the same exchange over the whole scan.
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at)).toEqual({ status: 'ok', matched: 4 });
+    // The caller's row predicate still narrows on top: --from claude keeps
+    // only claude's citing replies, never the peer's own posts.
+    const fromClaude = subscribeGroupExchange('team', 'work', 'codex', 0, 100, at,
+      row => row.envelope.from === 'claude');
+    expect(ids(fromClaude)).toEqual(['r1', 'r4']);
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0,
+      row => row.envelope.from === 'claude', at)).toEqual({ status: 'ok', matched: 2 });
+    // The count starts at the page's own cursor like countGroupMatches — and
+    // peer ids collect only forward from it, so r1's citation to m1 (at the
+    // cursor) no longer resolves while r4's citation to the later d1 does.
+    const first = page.messages[0];
+    if (first === undefined) throw new Error('expected a row');
+    expect(countGroupExchangeMatches('team', 'work', 'codex', first.cursor, undefined, at)).toEqual({ status: 'ok', matched: 2 });
+    // A peer ref resolving to no identity keeps exact-label matching: 'agent:codex'
+    // is a different label than 'codex' without a registry.
+    expect(ids(subscribeGroupExchange('team', 'work', 'agent:codex', 0, 100, at))).toEqual([]);
+    // With the identity registered, every label of that identity is the peer:
+    // 'dot' (alias), 'agent:codex' and the bare handle all name codex.
+    expect(registerAgentIdentity({ handle: 'codex', aliases: ['dot'] }, { root }).status).toBe('created');
+    expect(post('a1', 'dot', { text: 'alias post' }).status).toBe('posted');
+    expect(post('a2', 'agent:codex', { inReplyTo: 'm2', text: 'via agent label' }).status).toBe('posted');
+    const resolved = subscribeGroupExchange('team', 'work', 'codex', 0, 100, at);
+    expect(ids(resolved)).toEqual(['m1', 'r1', 'r4', 'm-later', 'a1', 'a2']);
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at)).toEqual({ status: 'ok', matched: 6 });
+    // An expired peer post contributes neither a row nor a resolvable citation.
+    let tick = 1000;
+    const live = { root, now: () => tick };
+    expect(appendBusInbox({ id: 'e1', from: 'codex', to: 'group:team:work', priority: 'P2', ttl: 50, body: { text: 'brief' } }, live).status).toBe('posted');
+    expect(appendBusInbox({ id: 'e2', from: 'claude', to: 'group:team:work', priority: 'P2', ttl: 60000, body: { inReplyTo: 'e1', text: 'too late' } }, live).status).toBe('posted');
+    tick = 2000;
+    expect(ids(subscribeGroupExchange('team', 'work', 'codex', 0, 100, live))).not.toContain('e2');
+    // Malformed room/topic is an argument error, never a widened page.
+    expect(subscribeGroupExchange('bad room', 'work', 'codex', 0, 100, at).status).toBe('invalid');
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at, () => ({ status: 'unavailable' }))).toEqual({ status: 'unavailable' });
+  });
 });
 
 it('exposes group publishing and cursor reads through the comms CLI', async () => {
@@ -152,6 +226,47 @@ it('applies the shared bus page filters to comms bus group read', async () => {
   // An invalid filter is an argument error, never a widened page.
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--priority', 'P9'], { root, now: () => 101 }, deps)).toBe(2);
   expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--to', 'x'], { root, now: () => 101 }, deps)).toBe(2);
+});
+
+it('applies the peer exchange filter to comms bus group read --with', async () => {
+  const { cmdCommsBus } = await import('../src/cli/comms-bus.js');
+  const root = setup();
+  const output: string[] = [];
+  const deps = { emit: (value: string) => { output.push(value); } };
+  const at = { root, now: () => 100 };
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'work', 'm1', 'codex', '1000', '{"text":"ship it"}'], at, deps)).toBe(0);
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'work', 'm2', 'claude', '1000', '{"text":"looks good"}'], at, deps)).toBe(0);
+  // A channel-post style reply on the same address cites the peer's m1.
+  expect(appendBusInbox({ id: 'r1', from: 'claude', to: 'group:team:work', priority: 'P2', ttl: 60000, body: { inReplyTo: 'm1', text: 'ack' } }, at).status).toBe('posted');
+  expect(appendBusInbox({ id: 'r2', from: 'claude', to: 'group:team:work', priority: 'P2', ttl: 60000, body: { inReplyTo: 'm2', text: 're m2' } }, at).status).toBe('posted');
+  const read = async (args: string[]) => {
+    expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', ...args], { root, now: () => 101 }, deps)).toBe(0);
+    return JSON.parse(output.at(-1)!) as Record<string, unknown>;
+  };
+  const ids = (page: Record<string, unknown>) =>
+    (page.messages as { envelope: { id: string } }[]).map(row => row.envelope.id);
+  // --with keeps the peer's own posts plus the replies citing them; m2 and
+  // the reply citing m2 stay out.
+  const page = await read(['--with', 'codex']);
+  expect(page.status).toBe('ok');
+  expect(ids(page)).toEqual(['m1', 'r1']);
+  // --matched counts the same exchange over the whole retained scan.
+  const counted = await read(['--with', 'codex', '--matched']);
+  expect(counted.matched).toBe(2);
+  expect(ids(counted)).toEqual(['m1', 'r1']);
+  // --with composes with the other filters: --from claude keeps only the
+  // citing reply, never the peer's own post.
+  const narrowed = await read(['--with', 'codex', '--from', 'claude']);
+  expect(ids(narrowed)).toEqual(['r1']);
+  // Once codex is registered, posts under its alias are the peer's side too.
+  expect(registerAgentIdentity({ handle: 'codex', aliases: ['dot'] }, { root }).status).toBe('created');
+  expect(await cmdCommsBus(['group', 'publish', 'team', 'work', 'a1', 'dot', '1000', '{"text":"alias"}'], at, deps)).toBe(0);
+  const resolved = await read(['--with', 'codex']);
+  expect(ids(resolved)).toEqual(['m1', 'r1', 'a1']);
+  // A malformed --with value is an argument error, never a widened page.
+  expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--with', 'bad label'], { root, now: () => 101 }, deps)).toBe(2);
+  expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--with='], { root, now: () => 101 }, deps)).toBe(2);
+  expect(await cmdCommsBus(['group', 'read', 'team', 'work', '0', '--with', 'codex', '--with', 'claude'], { root, now: () => 101 }, deps)).toBe(2);
 });
 
 it('reports the room+topic matched total under comms bus group read --matched', async () => {

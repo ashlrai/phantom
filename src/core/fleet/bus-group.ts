@@ -81,7 +81,7 @@ export function subscribeGroup(room: string, topic: string, after: number, limit
 }
 
 /** The same bounded page-walk `countBusPageMatches` applies — a filtered total is a floor the store's own record cap bounds. */
-const GROUP_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
+export const GROUP_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 
 export type GroupMatchCount =
   | { status: 'ok'; matched: number }
