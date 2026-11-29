@@ -224,9 +224,13 @@ export async function consumePeerWork(session: PeerSession, input: { apply?: boo
     // reports, so a filtered dispatch answers "N work.post admitted, M matched"
     // and never looks like a dry page it is not: admitted 0 is a genuinely dry
     // page, while admitted > matched means the filters (not the bus) held work
-    // back for a differently-filtered or unfiltered pass.
+    // back for a differently-filtered or unfiltered pass. `skipped` is the same
+    // verified damaged-row coverage `peers read`, `fleet_bus_inbox` and the
+    // status probe report — the tolerant scan's whole-store count, 0 on a
+    // clean scan — so a dispatch over a partially-readable store never passes
+    // its admitted/matched counts off as complete coverage it did not verify.
     return { status: 'ok', dryRun: !apply, results, admitted: proposals.length, matched: feed.length,
-      nextCursor: feed.length > 8 ? feed[7]!.cursor : page.nextCursor };
+      skipped: page.skipped, nextCursor: feed.length > 8 ? feed[7]!.cursor : page.nextCursor };
   } catch { return { status: 'refused', reason: 'dispatch-unavailable-or-gated', dryRun: !apply, results }; }
   finally { releaseLocalStoreLock(lock); }
 }

@@ -1802,7 +1802,10 @@ proposal the filters drop stays pending on the bus. A malformed filter refuses t
 whole call before any lock, journal or queue write.
 Results contain status, dryRun, bounded results, `admitted` (the `work.post`
 proposals the scanned page carried before the read filters narrow them),
-`matched` (the `work.post` proposals the filters kept in that page), and a
+`matched` (the `work.post` proposals the filters kept in that page), `skipped`
+(the verified damaged-row count the tolerant bus scan proved — 0 on a clean
+scan, so a dispatch over a partially-readable store never reports its
+admitted/matched counts as complete coverage it did not verify), and a
 cursor on success.
 Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
