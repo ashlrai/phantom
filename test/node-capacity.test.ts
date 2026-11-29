@@ -82,6 +82,21 @@ describe('pack resource admission', () => {
     }
     expect(assess('omlx-chat', () => { throw new Error('unavailable'); }).held).toBe('cpu-unmeasured');
   });
+  it('holds the conservative 4 GiB floor for packs without a measured budget', () => {
+    // A 6 GiB host keeps ~2 GiB usable after the reserve: a codex-file slot
+    // fits, but no 4 GiB unknown-pack slot does — the job must hold
+    // memory-pressure rather than admit on the permissive 1 GiB divisor.
+    const cpu = () => ({ parallelism: 8, load: [0, 0, 0] });
+    expect(assessNodeCapacity(6 * GIB, normal, 100e9, false, { pack: 'codex-file', readCpu: cpu }).held).toBeNull();
+    for (const pack of ['unmeasured-pack', 'omlx-chat']) {
+      expect(assessNodeCapacity(6 * GIB, normal, 100e9, false, { pack, readCpu: cpu }))
+        .toMatchObject({ slots: 0, held: 'memory-pressure' });
+    }
+    // Where the conservative floor does fit, slots stay in the advertised
+    // codex-file lease currency — a pack assessment never inflates them.
+    expect(assessNodeCapacity(16 * GIB, normal, 100e9, false, { pack: 'unmeasured-pack' }))
+      .toMatchObject({ slots: 11, held: null });
+  });
 });
 
 describe('physical host slot leases', () => {
