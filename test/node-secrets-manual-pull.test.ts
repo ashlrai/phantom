@@ -114,6 +114,38 @@ describe('plan/status secrets-job manual-pull note', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('states the names-only resolution contract on a text pull, and only for a secrets job', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const deps = { store, phmVersion: version, cliBinaryDeps: none };
+      expect(await cmdNodeFleet('join', ['--node', 'n', '--owner', 'acme', '--caps', 'build', '--json'], deps)).toBe(0);
+      const session = (JSON.parse(lines.at(-1)!) as { session: number }).session;
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'secy', '--owner', 'acme', '--secrets', 'DEPLOY_KEY', '--json'], deps)).toBe(0);
+      expect(await cmdNodeFleet('enqueue', ['--job', 'plain', '--owner', 'acme', '--json'], deps)).toBe(0);
+      lines.length = 0;
+      // Text pull (no --json): the operator resolving secret names on this
+      // machine reads the contract where the work happens.
+      expect(await cmdNodeFleet('pull', ['--node', 'n', '--session', String(session)], deps)).toBe(0);
+      const pull = lines.at(-1)!;
+      expect(pull).toContain('Claimed secy');
+      expect(pull).toContain('The secrets DEPLOY_KEY are names only — their values never travel through Phantom.');
+      expect(pull).toContain('never paste a value into the task, the result or a command');
+      expect(pull).toContain('release with --decline');
+      // Finish the secrets job, then pull the plain one: no note without names.
+      const claim = store.state.jobs.find(j => j.id === 'secy')!.claim!;
+      expect(await cmdNodeFleet('complete', ['--job', 'secy', '--node', 'n', '--session', String(session),
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken), '--result', 'done', '--json'], deps)).toBe(0);
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'n', '--session', String(session)], deps)).toBe(0);
+      const plain = lines.at(-1)!;
+      expect(plain).toContain('Claimed plain');
+      expect(plain).not.toContain('names only');
+      expect(plain).not.toContain('DEPLOY_KEY');
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('leaves the --json plan and status views as the pure scope-filtered projection', async () => {
     const lines = capture();
     try {

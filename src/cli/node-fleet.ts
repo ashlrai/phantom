@@ -536,6 +536,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // that were never sent. Completing it with any result text is the whole
     // exercise — the lease loop is what is being proven.
     else if (job?.pack === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
+    // A secrets job names credentials the operator resolves on this machine —
+    // the values never travel through Phantom — so the pull states that
+    // contract where the work happens, not only in the docs. Text only, like
+    // the plan/status note: --json stays the pure job projection (the names
+    // already ride job.secrets).
+    if (job?.secrets?.length) lines.push('',
+      `The secrets ${job.secrets.join(',')} are names only — their values never travel through Phantom. Resolve each name from credentials held on this machine; never paste a value into the task, the result or a command. A name this machine cannot resolve is a permanent inability — release with --decline.`);
     // The third lifecycle verb matters as much as renew/complete here: a manual
     // runner that cannot do the job (missing secret, wrong pack, out of its
     // depth) must hand the claim back at once instead of stranding it until the

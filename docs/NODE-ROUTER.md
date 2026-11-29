@@ -146,7 +146,12 @@ A text `pull` (no `--json`) prints the same claim for a person: the job's
 owner, requirements, pack and secret names, the embedded task text when the
 job carries one, the lease token pair and expiry, and paste-ready `renew`,
 `complete` and `release` commands — the last names `--decline` for a job this
-node can never run. A job with neither task text nor a pack is the bare
+node can never run. A job that declares secret names also gets the resolution
+contract spelled out where the work happens: the names are names only — their
+values never travel through Phantom — each resolves from credentials held on
+this machine, no value is pasted into the task, the result or a command, and a
+name the machine cannot resolve is a permanent inability the release carries
+as `--decline`. A job with neither task text nor a pack is the bare
 enqueue's connectivity ping: the pull says there is no work to run, and
 completing it with any result text is the whole exercise.
 
