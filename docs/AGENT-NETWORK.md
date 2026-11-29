@@ -415,6 +415,7 @@ are refused. Spending stays with each member; nothing here changes billing.
   refusal names the declared machine this host matches when exactly one does, or
   the leader fix when the host likely changed. The
   record lands in `~/.ashlr/org/joins/`; copy another machine's record there to count it.
+  A record that does not match the join schema is ignored — it opts nothing in.
   Re-running join replaces the machine's whole record, so a lane you stop naming drops
   to zero — the output lists each dropped lane (`droppedLanes` under `--json`) and how
   to restore it, so a share tweak never silently starves a lane. The reply also lists

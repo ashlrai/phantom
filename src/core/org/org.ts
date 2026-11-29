@@ -241,8 +241,13 @@ export function readJoins(dir = joinsDir()): JoinRecord[] {
   const out: JoinRecord[] = [];
   for (const n of names) {
     try {
-      const r = JSON.parse(readFileSync(join(dir, n), 'utf8')) as JoinRecord;
-      if (r.v === 1 && typeof r.member === 'string' && Array.isArray(r.lanes)) out.push(r);
+      // The join-record schema, not just the envelope: records are copied
+      // between machines by hand, so a truncated or edited one must opt
+      // nothing in — org show/plan/join read lane entries and shares
+      // directly, and a malformed record crashes the read or poisons plan
+      // budgets. company-view validates records against the same schema.
+      const parsed = orgJoinRecordSchema.safeParse(JSON.parse(readFileSync(join(dir, n), 'utf8')));
+      if (parsed.success) out.push(parsed.data);
     } catch { /* a malformed record opts nothing in */ }
   }
   return out;
