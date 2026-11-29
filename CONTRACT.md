@@ -5259,7 +5259,10 @@ queueId/receiptId never appear in a summary.
 shared validation `GET /api/verse/comms/inbox`
 (`src/core/verse/comms-inbox-api.ts`) applies to its query — `limit`
 (1–200, default 50) plus the `UnifiedInboxFilter` dimensions `source`,
-`kind`, `severity`, `blocking` (`true`/`false`), `id`, `job`, `since`,
+`kind`, `severity`, `priority` (`now`/`today`/`this-week`/`whenever` — the
+item's computed attention priority, the `[priority]` tag and rank-order
+value, never a bus envelope's `P0..P3` band), `blocking` (`true`/`false`),
+`id`, `job`, `since`,
 `before`
 and `contains`, each at most once — `id` (`UnifiedInboxFilter.id`,
 `comms inbox --id`, `isUnifiedInboxItemId` bounded by

@@ -3725,6 +3725,48 @@ describe('readUnifiedInbox view filters', () => {
     expect(warnBus.items[0]!.id).toBe('bus:flt-p1');
   });
 
+  it('ANDs the priority dimension over each item\'s computed attention priority', async () => {
+    postWork('pri-p0', { priority: 'P0' });   // bus: high severity → now
+    postWork('pri-p1', { priority: 'P1' });   // bus: warn severity → today
+    postWork('pri-p2');                        // bus: info, non-blocking → this-week
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- Rotate the deploy secret for the example app\n');  // needs-you: blocking → now
+    recordTeammateText({ rowid: 78, handle: '+1555fake', text: 'status?' }, runsDir, new Date(now - 60_000));  // imessage: info → this-week
+
+    const nowItems = await read({ filter: { priority: 'now' } });
+    expect(nowItems.total).toBe(2);
+    expect(nowItems.items.map(i => i.source).sort()).toEqual(['bus', 'needs-you']);
+    expect(nowItems.items.every(i => i.priority === 'now')).toBe(true);
+    expect(nowItems.filter).toEqual({ priority: 'now' });
+
+    const today = await read({ filter: { priority: 'today' } });
+    expect(today.total).toBe(1);
+    expect(today.items[0]!.id).toBe('bus:pri-p1');
+
+    const thisWeek = await read({ filter: { priority: 'this-week' } });
+    expect(thisWeek.total).toBe(2);
+    expect(thisWeek.items.map(i => i.source).sort()).toEqual(['bus', 'imessage']);
+
+    // The heuristic never emits 'whenever' today, but the filter accepts the
+    // full vocabulary and honestly matches nothing rather than erroring.
+    const whenever = await read({ filter: { priority: 'whenever' } });
+    expect(whenever.total).toBe(0);
+    expect(whenever.items).toEqual([]);
+
+    // Priority ANDs with the other dimensions like every view filter.
+    const busNow = await read({ filter: { source: 'bus', priority: 'now' } });
+    expect(busNow.total).toBe(1);
+    expect(busNow.items[0]!.id).toBe('bus:pri-p0');
+    const busToday = await read({ filter: { source: 'bus', priority: 'today' } });
+    expect(busToday.total).toBe(1);
+    expect(busToday.items[0]!.id).toBe('bus:pri-p1');
+    // A severity-high bus item is 'now' by the heuristic — severity and
+    // priority are different fields and can disagree, so the priority filter
+    // never silently reuses the severity band.
+    const warnNow = await read({ filter: { severity: 'warn', priority: 'now' } });
+    expect(warnNow.total).toBe(1);
+    expect(warnNow.items[0]!.source).toBe('needs-you');
+  });
+
   it('counts total and omitted over the matched set and treats an empty filter as unfiltered', async () => {
     postWorkSnapshot(Array.from({ length: UNIFIED_INBOX_MAX_ITEMS + 5 }, (_, i) => `flt-${i}`));
     writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
@@ -4242,7 +4284,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json'],
       ['--id'], ['--id', 'has space'], ['--id', 'x'.repeat(257)]]) {
       expect(await command(args)).toBe(2);
@@ -4298,6 +4340,28 @@ describe('phm comms inbox cli', () => {
     expect(report.filter).toEqual({ source: 'bus', severity: 'info' });
     expect(report.total).toBe(1);
     expect(report.items[0]!.id).toBe('bus:cli-bus2');
+
+    // --priority narrows on the item's computed attention priority — the
+    // [priority] tag each row shows — not a bus envelope's P0..P3 band (that
+    // vocabulary belongs to `comms inbox read --priority`). The fixture's
+    // needs-you line and P0 bus work are 'now'; the P2 bus work is 'this-week'.
+    expect(await command(['--priority', 'now', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ priority: 'now' });
+    expect(report.total).toBe(2);
+    expect(report.items.every(i => i.priority === 'now')).toBe(true);
+    expect(report.items.map(i => i.source).sort()).toEqual(['bus', 'needs-you']);
+
+    expect(await command(['--priority', 'this-week', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ priority: 'this-week' });
+    expect(report.total).toBe(1);
+    expect(report.items[0]!.id).toBe('bus:cli-bus2');
+
+    // The human view labels the applied priority the same way the JSON
+    // filter echo does.
+    expect(await command(['--priority', 'now'])).toBe(0);
+    expect(lines().join('\n')).toContain('2 pending matching priority=now');
   });
 
   it('filters the unified JSON view by job id', async () => {
@@ -4622,6 +4686,11 @@ describe('phm comms inbox cli', () => {
     for (const args of [
       ['--source'], ['--source', 'bogus'], ['--source', 'bus', '--source', 'bus'],
       ['--severity'], ['--severity', 'P0'], ['--severity', 'warn', '--severity', 'info'],
+      // --priority takes the attention-priority vocabulary only — a bus
+      // envelope's P0..P3 band, an unknown word or a repeat all refuse.
+      ['--priority'], ['--priority', 'P0'], ['--priority', 'bogus'],
+      ['--priority', 'NOW'], ['--priority', 'now', '--priority', 'today'],
+      ['--priority', '--json'], ['--json', '--priority'],
       ['--blocking', '--blocking'], ['--json', '--source'], ['--source', '--json'],
       ['--source', 'read'], ['--blocking', 'true'],
       ['--blocking', '--non-blocking'], ['--non-blocking', '--blocking'],
