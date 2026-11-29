@@ -30,7 +30,19 @@ is strictly equal, `--in-reply-to` keeps only bodies whose own `inReplyTo`
 citation strictly equals the cited envelope id, and `--priority` keeps only
 envelopes stamped with that exact P0, P1, P2 or P3 band — the same match every
 other bus read's `--priority` applies, so urgent room traffic is one filtered
-read (`GET /api/agents/chat` takes the same `priority=` parameter). `--topic`
+read (`GET /api/agents/chat` takes the same `priority=` parameter). `--with <agent>` keeps the rows that are one agent's side of an
+exchange in the room — the room analog of every other bus read's `--with`,
+since a transcript has no addressed agent for the pairwise `to`↔peer rule to
+bind: rows the peer authored under any registered label, plus rows whose body
+cites through its own `inReplyTo` field any retained envelope the peer
+authored, wherever that envelope was addressed. The peer's authored ids
+collect across the retained scan ahead of each row, independent of the other
+filters, so a reply resolves its citation even when the cited post sits
+outside the shown slice, another topic or another channel; a citation to an
+expired or never-retained envelope, a forward citation, a `replyTo` alias and
+a substring never match, and an unresolvable ref keeps exact-label matching so
+unknown identity state never widens (`GET /api/agents/chat` takes the same
+`with=` parameter). `--topic`
 keeps only rows addressed to the one `group:<channel>:<topic>` room — the same
 exact room-topic match `agents bus channel read --topic` applies — so a channel
 running several rooms reads one room's threads and messages instead of every

@@ -6,7 +6,7 @@ import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { busBodySchema } from './bus-v2-schema.js';
 import { readAgentRegistry, resolveAgent, agentChannelNameSchema, agentRefAddressMatcher } from './bus-identity.js';
-import { busBodyInReplyToMatch, busReadContains, busReadContainsMatch, labelIdentityOf } from './bus-unified.js';
+import { busBodyInReplyTo, busBodyInReplyToMatch, busReadContains, busReadContainsMatch, labelIdentityOf } from './bus-unified.js';
 import { groupAddress } from '../fleet/bus-group.js';
 
 export const CHAT_SCHEMA = 'agent-chat.v1';
@@ -50,6 +50,29 @@ export interface ChatQuery {
   from?: string; excludeFrom?: string; contains?: string;
   since?: number; before?: number; id?: string; inReplyTo?: string; priority?: BusPriority;
   /**
+   * Exchange-peer filter: a handle, `agent:<handle>`, stable id or alias,
+   * resolved through the same identity-label rule `from`/`excludeFrom`
+   * apply — the room analog of every other bus read's `--with`, since a
+   * chat transcript has no addressed agent for the pairwise `to`↔peer
+   * rule to bind (every admitted row's `to` is a `group:<channel>:<topic>`
+   * room address, never a peer). It keeps the rows that are the peer's
+   * side of an exchange in the room: rows the peer authored under any of
+   * its registered labels, plus rows whose body cites — through its own
+   * `inReplyTo` field, the same own-property exact read
+   * `busBodyInReplyToMatch` applies — any retained envelope the peer
+   * authored, wherever that envelope was addressed. The peer's
+   * authored-envelope ids are collected across the retained scan ahead of
+   * each row, independent of the other filters, so a reply resolves its
+   * citation even when the cited post sits outside the shown slice or
+   * another topic; a real reply always cites an envelope that precedes it
+   * in the retained order, while a citation to an expired or
+   * never-retained envelope, a forward citation, a `replyTo` alias and a
+   * substring never match, and an unresolvable ref keeps exact-label
+   * matching so unknown identity state never widens. It composes with
+   * every other filter.
+   */
+  with?: string;
+  /**
    * Room-topic filter: keep only rows addressed to the one
    * `group:<channel>:<topic>` room — the same exact room-topic match
    * `agents bus channel read --topic` applies, so a channel running several
@@ -73,6 +96,8 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
       (query.from !== undefined && (typeof query.from !== 'string' || query.from.length === 0 || query.from.length > 128)) ||
       (query.excludeFrom !== undefined &&
         (typeof query.excludeFrom !== 'string' || query.excludeFrom.length === 0 || query.excludeFrom.length > 128)) ||
+      (query.with !== undefined &&
+        (typeof query.with !== 'string' || query.with.length === 0 || query.with.length > 128)) ||
       (query.since !== undefined && (!Number.isSafeInteger(query.since) || query.since < 0)) ||
       (query.before !== undefined && (!Number.isSafeInteger(query.before) || query.before < 0)) ||
       (query.id !== undefined && (typeof query.id !== 'string' || !BUS_TOKEN.test(query.id))) ||
@@ -98,6 +123,14 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
     : agentRefAddressMatcher(query.from, registry.registry, labelIdentityOf(registry.registry));
   const excludeFromMatch = query.excludeFrom === undefined ? undefined
     : agentRefAddressMatcher(query.excludeFrom, registry.registry, labelIdentityOf(registry.registry));
+  const withMatch = query.with === undefined ? undefined
+    : agentRefAddressMatcher(query.with, registry.registry, labelIdentityOf(registry.registry));
+  // The ids of every envelope the exchange peer authored across the retained
+  // scan — collected ahead of each row so a reply's own `inReplyTo` citation
+  // resolves against the peer's earlier posts even when they sit outside the
+  // shown slice, another topic or another channel. Only populated when `with`
+  // is set.
+  const peerAuthoredIds = new Set<string>();
   const channel = registry.registry.channels.find(row => row.name === query.channel);
   if (!channel) return { status: 'unknown-channel' };
   const identities = registry.registry.identities.filter(row => channel.members.includes(row.handle));
@@ -120,6 +153,11 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
     try { ownerReceipts = readOwnerChatReceipts(ownerChatRoot(options.root)); } catch { return { status: 'unavailable' }; }
     for (const row of page.messages) {
       const e = row.originalEnvelope ?? row.envelope;
+      // Collect the peer's authored-envelope ids ahead of each row, over every
+      // scanned envelope regardless of address or the row filters, so a later
+      // reply's own `inReplyTo` citation resolves against the peer's earlier
+      // posts even outside the shown slice or another topic.
+      if (withMatch !== undefined && withMatch(e.from)) peerAuthoredIds.add(e.id);
       if (e.channel !== 'bus' || e.external !== false || !['agent-bus', 'agent-chat-owner'].includes(e.origin_bridge ?? '') ||
           e.channel_ref !== e.to || !e.to.startsWith(`group:${channel.name}:`) ||
           !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(e.to.slice(`group:${channel.name}:`.length))) continue;
@@ -134,10 +172,15 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
       // The shared read filters scope every admitted row — the thread index's
       // counts and the message page alike — so a filtered `list` names only
       // the threads the filter selects and a filtered `read` never shows a
-      // row the filter rejects.
+      // row the filter rejects. `with` keeps the peer's side of an exchange:
+      // rows the peer authored plus rows citing a retained peer-authored
+      // envelope through their own `inReplyTo`.
+      const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(e.body);
       if ((exact !== undefined && e.to !== exact) ||
           (fromMatch !== undefined && !fromMatch(e.from)) ||
           (excludeFromMatch !== undefined && excludeFromMatch(e.from)) ||
+          (withMatch !== undefined && !withMatch(e.from) &&
+            (replyCitation === undefined || !peerAuthoredIds.has(replyCitation))) ||
           (query.priority !== undefined && e.priority !== query.priority) ||
           (containsNeedle !== undefined && !busReadContainsMatch(e.body, containsNeedle)) ||
           (query.since !== undefined && row.receivedAt < query.since) ||
