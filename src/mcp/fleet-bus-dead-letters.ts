@@ -6,16 +6,19 @@
  * as `bus-dead-letter` items inside its capped mixed page; this tool answers
  * "which sends provably never landed, fleet-wide, and why" with the report's
  * own filter set — the classified `reason`, the ORIGINAL envelope's
- * sender/recipient labels, channel/topic, kind, priority and receipt window —
+ * sender/recipient labels, the `to`↔`with` exchange pairwise, channel/topic,
+ * kind, priority and receipt window —
  * none of which the raw `fleet_bus_inbox` page or the status probe computes,
  * and `fleet_agent_work`'s deadLetters section narrows to one agent's
  * addressed mail only.
  *
  * Every filter validates before any store read and maps onto the same
  * `BusDeadLettersOptions` fields the CLI flags fill, so an MCP client can
- * never disagree with the CLI about what a value means; `from`, `excludeFrom`
- * and `to` resolve through the server-owned identity registry under the same
- * fleet root the read derives, `channel`/`topic` take the channel-name
+ * never disagree with the CLI about what a value means; `from`, `excludeFrom`,
+ * `to` and `with` resolve through the server-owned identity registry under the
+ * same fleet root the read derives, `with` additionally requires `to` — the
+ * same pairing the CLI's invalid result and every sibling `--with` read
+ * enforce — `channel`/`topic` take the channel-name
  * grammar and match on the ORIGINAL recipient's `group:<room>:<topic>`
  * address — never the letter's own `bus.dead-letter` sink address.
  * Read-only: no caller root, path or cwd is accepted — the bus store and
@@ -40,14 +43,14 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 export const FLEET_BUS_DEAD_LETTERS_LIMIT_MAX = BUS_DEAD_LETTERS_LIMIT_MAX;
 export const FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT = 50;
 
-/** The printable-label rule `id`, `from`, `excludeFrom`, `to` and `bodyKind` share. */
+/** The printable-label rule `id`, `from`, `excludeFrom`, `to`, `with` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const DEAD_LETTER_KEYS = new Set([
   'limit', 'since', 'before', 'contains', 'priority', 'id', 'reason',
-  'from', 'excludeFrom', 'to', 'channel', 'topic', 'bodyKind',
+  'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'bodyKind',
 ]);
-const LABEL_KEYS = ['id', 'from', 'excludeFrom', 'to', 'bodyKind'] as const;
+const LABEL_KEYS = ['id', 'from', 'excludeFrom', 'to', 'with', 'bodyKind'] as const;
 
 /** The `readBusDeadLetters` option fields the MCP arguments fill. */
 export interface FleetBusDeadLettersFilters {
@@ -60,6 +63,7 @@ export interface FleetBusDeadLettersFilters {
   from?: string;
   excludeFrom?: string;
   to?: string;
+  with?: string;
   channel?: string;
   topic?: string;
   bodyKind?: string;
@@ -97,6 +101,11 @@ export function parseFleetBusDeadLettersArgs(args: Record<string, unknown>): Fle
     if (typeof value !== 'string' || !BUS_LABEL.test(value)) return null;
     filters[key] = value;
   }
+  // `with` binds the `to` ref into the pairwise exchange — with no
+  // addressed agent there is no exchange for the peer to pair with, the
+  // same refusal `readBusDeadLetters` returns `invalid` for on the CLI
+  // path and every sibling `--with` read applies.
+  if (filters.with !== undefined && filters.to === undefined) return null;
   const priority = args.priority;
   if (priority !== undefined) {
     if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;

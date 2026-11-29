@@ -156,6 +156,50 @@ describe('readBusDeadLetters', () => {
     expect(ok(readBusDeadLetters({ ...base, priority: 'P0' })).matched).toBe(0);
   });
 
+  it('keeps only the --to agent and --with peer exchange on the ORIGINAL endpoints, either direction', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova', 'ghost');
+    // The exchange's two legs: peer -> agent and agent -> peer.
+    postLetter(options, 'dl-in', deadLetterBody({ id: 'orig-in', from: 'agent:nova', to: 'agent:atlas' }));
+    postLetter(options, 'dl-out', deadLetterBody({ id: 'orig-out', from: 'agent:atlas', to: 'agent:nova' }));
+    // Same recipient, third-party sender: not the exchange.
+    postLetter(options, 'dl-third', deadLetterBody({ id: 'orig-third', from: 'agent:ghost', to: 'agent:atlas' }));
+    // A room-addressed report: a group: address is never an identity label.
+    postLetter(options, 'dl-room', deadLetterBody({ id: 'orig-room', from: 'agent:nova', to: 'group:eng:alerts' }));
+    // A report proving no original endpoints never lists under --with.
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    // Both legs of the atlas<->nova exchange list; claim order is cursor
+    // order inside one priority band.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'nova' })).letters.map(i => i.id))
+      .toEqual(['dl-in', 'dl-out']);
+    // Refs resolve through the registry like every bus sender filter —
+    // handle, agent: address and alias spellings name the same exchange.
+    expect(ok(readBusDeadLetters({ ...base, to: 'agent:atlas', with: 'agent:nova' })).matched).toBe(2);
+    // The pairwise replaces the --to recipient predicate, so the agent's
+    // own outbound leg lists even though its ORIGINAL recipient is the
+    // peer — `--to atlas` alone would never show it.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas' })).letters.map(i => i.id))
+      .toEqual(['dl-in', 'dl-third']);
+    // The pairwise names whichever peer the exchange is with: atlas<->ghost
+    // keeps the third-party leg that `--to atlas --with nova` excluded.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'ghost' })).letters.map(i => i.id))
+      .toEqual(['dl-third']);
+    // A peer nothing pairs with is an honest empty match — an unresolvable
+    // ref keeps exact-label matching and never widens.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'phantom' })).matched).toBe(0);
+    // --from still composes on the ORIGINAL sender inside the exchange.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'nova', from: 'atlas' })).letters.map(i => i.id))
+      .toEqual(['dl-out']);
+    // --with requires --to: with no addressed agent there is no exchange
+    // for the peer to pair with — invalid before any store read.
+    expect(readBusDeadLetters({ ...base, with: 'nova' }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readBusDeadLetters({ ...base, to: 'atlas', with: 'has space' }))
+      .toMatchObject({ status: 'invalid' });
+  });
+
   it('caps the page at --limit while matched reports the filtered total', () => {
     const options = setup();
     register(options.root, 'atlas');
@@ -248,6 +292,24 @@ describe('agents bus dead-letters (cli)', () => {
     expect(noTopic.json).toMatchObject({ matched: 0, letters: [] });
     const badTopic = await run(['dead-letters', '--topic', 'BAD TOPIC!'], options.root);
     expect(badTopic.code).toBe(2);
+  });
+
+  it('filters to the --to/--with exchange and refuses --with without --to', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova', 'ghost');
+    postLetter(options, 'dl-in', deadLetterBody({ id: 'orig-in', from: 'agent:nova', to: 'agent:atlas' }));
+    postLetter(options, 'dl-out', deadLetterBody({ id: 'orig-out', from: 'agent:atlas', to: 'agent:nova' }));
+    postLetter(options, 'dl-third', deadLetterBody({ id: 'orig-third', from: 'agent:ghost', to: 'agent:atlas' }));
+
+    const exchange = await run(['dead-letters', '--to', 'atlas', '--with', 'nova'], options.root);
+    expect(exchange.code).toBe(0);
+    expect(exchange.json).toMatchObject({ matched: 2 });
+    expect(exchange.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-in', 'dl-out']);
+
+    // --with without --to is a usage-level invalid, exit 2.
+    const anchorless = await run(['dead-letters', '--with', 'nova'], options.root);
+    expect(anchorless.code).toBe(2);
+    expect(anchorless.json).toMatchObject({ status: 'invalid' });
   });
 
   it('prints human lines, a missing-store note and usage errors', async () => {

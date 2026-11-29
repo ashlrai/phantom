@@ -51,6 +51,15 @@ export interface BusDeadLettersOptions {
   excludeFrom?: string;
   /** Keep only letters whose ORIGINAL recipient label the ref resolves to. */
   to?: string;
+  /** Keep only the two-way exchange the `--to` agent and this peer name —
+   * the same pairwise rule `work mine --with`'s deadLetters section and the
+   * reply-thread read's `--with` apply, decided on the report's ORIGINAL
+   * `to`/`from`: one endpoint a label of the `--to` identity, the other a
+   * label of the peer, in either direction. It requires `to` and replaces
+   * the `--to` recipient predicate rather than narrowing it, so both legs
+   * of the exchange list; a report naming no provable original endpoint
+   * pair never lists — unknown stays out, never a widened match. */
+  with?: string;
   /** Keep only letters whose ORIGINAL recipient carries `group:<name>:` —
    * the same raw room prefix every bus read's `--channel` matches. */
   channel?: string;
@@ -159,6 +168,15 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
   if (options.topic !== undefined && !agentChannelNameSchema.safeParse(options.topic).success) {
     return invalid('--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).');
   }
+  // `with` takes the same printable-label bound every bus `--with` read
+  // validates and binds the `--to` ref into the pairwise exchange — with
+  // no addressed agent there is no exchange for the peer to pair with,
+  // the same refusal the reply-thread read and `fleet bus-follow --with`
+  // apply.
+  if (options.with !== undefined && (typeof options.with !== 'string' ||
+      !/^[\x21-\x7e]{1,128}$/.test(options.with) || options.to === undefined)) {
+    return invalid('--with takes a printable routing label and requires --to.');
+  }
 
   const store = inspectBusInbox({ root: options.root, now: () => nowMs });
   if (store.source === 'missing') {
@@ -176,6 +194,23 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
   const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
   const excludeFromMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
   const toMatch = options.to === undefined ? undefined : agentRefAddressMatcher(options.to, registry);
+  // `with` keeps only the two-way exchange the `--to` agent and one peer
+  // name — the same pairwise rule `work mine --with`'s deadLetters section
+  // applies to these same ORIGINAL labels: one endpoint a label of the
+  // `--to` identity (`toMatch`), the other a label of the peer
+  // (`withPeer`), in either direction. Like the reply-thread read it
+  // replaces the `--to` recipient predicate rather than narrowing it, so
+  // both legs of the exchange list; a `group:` room address resolves to
+  // no identity label on either side, so room-addressed reports never
+  // match.
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const withExchange = (() => {
+    if (withPeer === undefined || toMatch === undefined) return undefined;
+    const agentAddress: (value: string) => boolean = toMatch;
+    const peerMatch: (value: string) => boolean = withPeer;
+    return (to: string, from: string) =>
+      (agentAddress(to) && peerMatch(from)) || (peerMatch(to) && agentAddress(from));
+  })();
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
   const sender = (from: string | null): string | null =>
     from === null || registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
@@ -227,7 +262,17 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
         groupAddressTopicOf(report.to) !== options.topic)) return false;
     if (fromMatch !== undefined && (report?.from === null || report?.from === undefined || !fromMatch(report.from))) return false;
     if (excludeFromMatch !== undefined && (report?.from === null || report?.from === undefined || excludeFromMatch(report.from))) return false;
-    if (toMatch !== undefined && (report?.to === null || report?.to === undefined || !toMatch(report.to))) return false;
+    // `with`+`to` is the exchange read, not a recipient narrowing: the
+    // pairwise verdict on the ORIGINAL routing labels replaces the `--to`
+    // predicate the way the reply-thread read swaps its addressed-to rule,
+    // so both legs of the agent↔peer exchange list — and a report naming
+    // no provable original endpoint pair never lists, the same "unknown
+    // stays out" rule the sender filters keep.
+    if (withExchange !== undefined) {
+      if (report?.to === null || report?.to === undefined || report?.from === null ||
+          report?.from === undefined || !withExchange(report.to, report.from)) return false;
+    } else if (toMatch !== undefined &&
+        (report?.to === null || report?.to === undefined || !toMatch(report.to))) return false;
     return true;
   });
   // The same claim order `work mine`'s deadLetters section lists: priority
