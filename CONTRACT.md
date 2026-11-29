@@ -5490,6 +5490,17 @@ writer chose, scrubbed at print but never authenticated; an unknown or
 unavailable source stays `unknown`/`unavailable` inside the block rather
 than an invented state, and `--json` carries the block as `framed` beside
 the full result the same way.
+`frameFleetClaimDrift(cli, lines)` renders the `ashlr fleet claim-drift
+--frame <cli>` verdict — the read-only comparison of live bus work claims
+against the coordination leases they are dual-written to — through the
+same shared line renderer under BEGIN/END UNTRUSTED FLEET CLAIM DRIFT
+markers: every drift row's `owner=`/`bus-owner=`/`coord-owner=` labels and
+`source-id=` join evidence are agent-chosen routing data, scrubbed at
+print but never authenticated, while the VERIFIED/DRIFT/UNKNOWN verdict
+stays on the exit code no frame can forge and an unreadable store frames
+its own `state:`/`missing=` line rather than an invented verified pair;
+`--json` carries the block as `framed` beside the full
+`fleet.claim-drift.v1` result the same way.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
