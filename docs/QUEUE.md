@@ -1341,6 +1341,15 @@ is below its launch target while the admission reason starts with `at_cap`, then
 with the admission running, cap and reason. It exits 1 when any lane has 10 or
 more jobs queued and none running.
 
+`--json` also carries `statusAsOf` (status.json's `last_tick` as ISO-8601, or
+null) and `statusFresh`: the snapshot is fresh only when `last_tick` parses,
+is not in the future, and is within the same two-minute window
+`ashlr fleet unfed` applies. A stale or untimestamped snapshot is still
+reported — flagged, never hidden — as the dispatcher's last published state,
+with the same caveat line after the admission count. Because a verdict drawn
+from a dead tick would read as live, the command exits 2 whenever the
+snapshot is not fresh, alongside missing, unreadable or invalid status.
+
 It also names a lane that has free slots and nothing ready to run on them, the
 reverse case: `claude: 8 free slots, 0 ready rows for 42 min; next step: add work
 for claude`. Those lines come first, followed by the count of READY rows waiting on
