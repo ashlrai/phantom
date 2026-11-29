@@ -31,7 +31,7 @@ function deps(exec: () => string, read: NodesRegistry): NodesViewDeps {
     localStats: () => stats(8, 1), hostName: () => 'node-a.fake.example', timeZone: 'UTC' };
 }
 const job = (id: string, lane: string, position: number): QueueOrderJob =>
-  ({ position, id, repo: 'phantom', lane, tier: 'work', ageSeconds: 5, family: null, supersededBy: null });
+  ({ position, id, repo: 'phantom', lane, tier: 'work', ageSeconds: 5, family: null, supersededBy: null, market: null });
 const queueOf = (jobs: QueueOrderJob[]): QueueOrderV1 =>
   ({ schema: 'queue.order.v1', version: 1, generatedAt: new Date(NOW).toISOString(), count: jobs.length, parked: 0, lanes: ['claude', 'codex'], jobs });
 
