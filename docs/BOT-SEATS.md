@@ -210,16 +210,23 @@ poll wake targets. Neither projection grants membership or authentication.
 Direct messaging still requires the existing bus identities/aliases and channel
 membership; the seat projection does not silently register them.
 
-`phm bots message --from <seat> --to <seat|owner> --text <text>` reaches
-`sendSeatMessage`: both ends accept a seat id or participantId, and `owner`
+`phm bots message --from <seat> --to <seat|owner> --text <text>
+[--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>]`
+reaches `sendSeatMessage`: both ends accept a seat id or participantId —
+resolved the same way, a participantId winning over a seat id — and `owner`
 posts an owner-thread notice. `sendSeatMessage` sends to another configured
 participant through the unified bus, or to the owner through the configured
-owner thread (injected options win in tests). A seat-to-seat message resolves
-the bus identity registry and appends under the same fleet root
-(`<home>/.ashlr/fleet`) and clock the seat's claims and handoff notices use;
-`runsRoot` places only the wake hint queue. Owner notices use the same
-settings/runs construction as handoff notices and mirror onto that fleet root.
-Unknown seats and secret-shaped text are refused. A send the bus or owner
+owner thread (injected options win in tests). A seat-to-seat message carries
+the same v2 note fields `agents bus dm` exposes, so a seat can join a
+`job:<id>` thread, cite refs and answer a specific envelope; the `--job`,
+`--thread`, `--in-reply-to` and `--with` bus reads and conversation
+threading find it in the same pass. The fields are seat-to-seat only — an
+owner notice has no bus body and the send refuses them. A seat-to-seat
+message resolves the bus identity registry and appends under the same fleet
+root (`<home>/.ashlr/fleet`) and clock the seat's claims and handoff notices
+use; `runsRoot` places only the wake hint queue. Owner notices use the same
+settings/runs construction as handoff notices and mirror onto that fleet
+root. Unknown seats and secret-shaped text are refused. A send the bus or owner
 thread refuses — unknown sender or recipient, halt, pause or an unwritable
 thread store — still prints its status JSON but exits nonzero, the same
 refusal contract `agents bus dm` keeps; only `posted`, `duplicate`,

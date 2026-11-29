@@ -4,7 +4,10 @@ import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan } from '../core/agents/bus-cli-adapters.js';
 
 const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
-const VALUE_FLAG_SET = new Set(VALUE_FLAGS);
+// `message` alone takes the shared v2 note fields; the wider set keeps -h
+// detection honest for them without letting the other verbs accept them.
+const MESSAGE_VALUE_FLAGS = [...VALUE_FLAGS, '--kind', '--thread', '--ref', '--reply-to'];
+const VALUE_FLAG_SET = new Set(MESSAGE_VALUE_FLAGS);
 
 // A -h token is help only when it is not the value of a preceding option
 // (e.g. `bots message --text -h` sends the text "-h"). --help can never be
@@ -38,10 +41,23 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--json] [--frame <cli>]'); return 0;
+      out('phm bots list|seats|handoffs [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
-    const opts = options(args, ['--json', '--dry-run', '--apply'], VALUE_FLAGS);
+    // --ref is the one repeatable message flag: collect every occurrence
+    // before options() sees the rest so repeats append instead of the last
+    // one silently overwriting like the single-value flags do.
+    const refs: string[] = [];
+    if (verb === 'message') {
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--ref' && i + 1 < args.length && !args[i + 1]!.startsWith('--')) {
+          refs.push(args[i + 1]!);
+          args.splice(i, 2);
+          i--;
+        }
+      }
+    }
+    const opts = options(args, ['--json', '--dry-run', '--apply'], verb === 'message' ? MESSAGE_VALUE_FLAGS : VALUE_FLAGS);
     const frameValue = opts['--frame'];
     if (frameValue !== undefined && !(BUS_CLIS as readonly string[]).includes(frameValue)) {
       throw new Error(`Invalid --frame cli: ${frameValue} (expected one of ${BUS_CLIS.join(', ')}).`);
@@ -89,7 +105,15 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       framed = cli === undefined ? undefined : framePhantomBots(cli, bots);
     } else if (verb === 'message') {
       if (!opts['--from'] || !opts['--to'] || !opts['--text']) throw new Error('Missing --from, --to or --text.');
-      result = await sendSeatMessage({ from: opts['--from'], to: opts['--to'], text: opts['--text'] }, { home });
+      const kindArg = opts['--kind'];
+      if (kindArg !== undefined && kindArg !== 'note' && kindArg !== 'context') {
+        throw new Error('--kind must be note or context.');
+      }
+      result = await sendSeatMessage({ from: opts['--from'], to: opts['--to'], text: opts['--text'],
+        ...(kindArg === undefined ? {} : { kind: kindArg as 'note' | 'context' }),
+        ...(opts['--thread'] === undefined ? {} : { thread: opts['--thread'] }),
+        ...(refs.length === 0 ? {} : { refs }),
+        ...(opts['--reply-to'] === undefined ? {} : { replyTo: opts['--reply-to'] }) }, { home });
       exitCode = seatMessageDelivered(result) ? 0 : 1;
     } else if (verb === 'show' || verb === 'explain') {
       const bot = await readPhantomBot(name, home);

@@ -424,6 +424,81 @@ it('exits nonzero when a seat message send is refused or unavailable', async () 
   expect(await runBotsCli(['message', '--from', 'helper', '--to', 'owner', '--text', 'seat check-in', '--json'], emit, o.home)).toBe(1);
   expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unavailable' });
 });
+it('carries the shared v2 note fields on seat-to-seat messages', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  for (const handle of ['helper', 'reviewer']) {
+    expect(registerAgentIdentity({ handle }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  }
+  const result = await sendSeatMessage({ from: 'helper', to: 'reviewer', text: 'handoff notes',
+    kind: 'context', thread: 'job:job-9', refs: ['pr:12', 'job:job-9'], replyTo: 'env-parent' }, o);
+  expect(result).toMatchObject({ status: 'posted', to: 'agent:reviewer' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  const rows = page.status === 'ok' ? page.messages : [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.envelope.body).toEqual({ kind: 'context', text: 'handoff notes',
+    thread: 'job:job-9', refs: ['pr:12', 'job:job-9'], inReplyTo: 'env-parent' });
+  // The same --job/--thread/--in-reply-to reads and conversation threading
+  // every other send feeds find the seat message in the same pass.
+  expect(busBodyJobIds(rows[0]!.envelope.body)).toEqual(['job-9']);
+});
+it('refuses note fields on owner notices', async () => {
+  const o = await fixture();
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  // An owner notice has no bus body to carry kind/thread/refs/replyTo; the
+  // send refuses them rather than silently dropping the citation.
+  await expect(sendSeatMessage({ from: 'helper', to: 'owner', text: 'hi', thread: 'job:x' }, o))
+    .rejects.toThrow('Note fields need a seat recipient.');
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'owner', '--text', 'hi',
+    '--thread', 'job:x', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false, error: 'Note fields need a seat recipient.' });
+});
+it('resolves one seat label the same way on both ends of a seat message', async () => {
+  // 'first' is seat one's id and seat two's participantId: the participantId
+  // wins on both ends, so the from side cannot silently swap seats by roster
+  // order the way an OR-match did.
+  const first = { id: 'first', kind: 'local', displayName: 'First', participantId: 'p-first', capabilities: ['code'], quota: { source: 'none' } };
+  const second = { id: 'second', kind: 'local', displayName: 'Second', participantId: 'first', capabilities: ['code'], quota: { source: 'none' } };
+  const o = await fixture([first, second]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  for (const handle of ['p-first', 'first']) {
+    expect(registerAgentIdentity({ handle }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  }
+  const result = await sendSeatMessage({ from: 'first', to: 'p-first', text: 'ping' }, o);
+  expect(result).toMatchObject({ status: 'posted' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  const rows = page.status === 'ok' ? page.messages : [];
+  expect(rows).toHaveLength(1);
+  // 'first' names seat two's participantId on the from side too — the same
+  // seat --to first resolves — never seat one's id by roster order.
+  expect(rows[0]!.envelope.from).toBe('agent:first');
+  expect(rows[0]!.envelope.to).toBe('agent:p-first');
+});
+it('CLI message forwards the note fields and keeps them message-only', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  for (const handle of ['helper', 'reviewer']) {
+    expect(registerAgentIdentity({ handle }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  }
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'sync',
+    '--kind', 'context', '--thread', 'job:cli-1', '--ref', 'pr:7', '--ref', 'job:cli-1',
+    '--reply-to', 'env-9', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'posted', to: 'agent:reviewer' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  const rows = page.status === 'ok' ? page.messages : [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.envelope.body).toEqual({ kind: 'context', text: 'sync', thread: 'job:cli-1',
+    refs: ['pr:7', 'job:cli-1'], inReplyTo: 'env-9' });
+  // The note fields belong to message alone: other verbs still refuse them,
+  // and a bad --kind is a usage error like `agents bus dm` keeps.
+  expect(await runBotsCli(['seats', '--thread', 'job:x', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false });
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'x', '--kind', 'bogus'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false, error: '--kind must be note or context.' });
+});
 it('counts claims held under any label of the seat identity as open work', async () => {
   const o = await fixture();
   const fleetRoot = join(o.home, '.ashlr', 'fleet');
