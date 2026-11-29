@@ -591,7 +591,12 @@ config), `bridge-config-invalid`, `pool-config-invalid`, `stopped` (`KILL`,
 `dispatcher-lease-unsupported` (the installed `~/.ashlr-runs/bin/dispatchd.py`
 lacks the lease protocol), `router-unavailable`, `not-pool-primary` or
 `owner-not-pool-scope`. The CLI prints a `fix:` line (and a `fix` field with
-`--json`) naming the remediation for each code. On a pool primary the bridge
+`--json`) naming the remediation for each code. An apply pass that claims
+nothing also reports `held` — `dispatcher-tick-busy`, `ready-lock-busy`,
+`lock-timeout`, `lock-helper-unavailable`, `aborted`, `deadline` or
+`router-unavailable` — and the same `fix:` line / `fix` field names what
+clears it (every held code is transient or environmental; re-running the
+pass is always safe). On a pool primary the bridge
 goes through the witness (`callPool`). A demoted primary never claims.
 
 Every completed pass — the daemon's off-tick job and each manual run —
