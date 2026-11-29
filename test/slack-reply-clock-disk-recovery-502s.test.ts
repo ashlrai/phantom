@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { readSlackJournal, slackJournalPath } from '../src/core/agents/slack-journal.js';
 import { bindSlackReplies } from '../src/core/agents/slack-reply-binding.js';
 import { leaderReplySendKey } from '../src/core/agents/slack-reply-identity.js';
-import { readSlackRequestTrace } from '../src/core/agents/slack-request-trace.js';
+import { readSlackRequestTrace, type SlackTraceOutcome } from '../src/core/agents/slack-request-trace.js';
 import { readSlackSendReceipts } from '../src/core/agents/slack-send-receipts.js';
 
 it('recovers exact-key Slack reply evidence on fresh disk reads after clock correction', () => {
@@ -35,9 +35,12 @@ it('recovers exact-key Slack reply evidence on fresh disk reads after clock corr
       [keys[0]!]: receipts[0], [keys[1]!]: receipts[1],
     } }), { mode: 0o600 });
     const bytes = [readFileSync(journalPath), readFileSync(storePath)];
-    const inspect = (iso: string, answered: number, futureDated: number) => {
+    const inspect = (iso: string, futureDated: number, outcomes: readonly [SlackTraceOutcome, SlackTraceOutcome]) => {
       // Each invocation rereads both files, as a restarted reader would; no sender is imported.
       const now = new Date(iso);
+      const [firstOutcome, secondOutcome] = outcomes;
+      const answered = firstOutcome === 'answered' ? 1 : 0;
+      const uncertain = outcomes.filter(outcome => outcome === 'uncertain').length;
       const journal = readSlackJournal({ runsDir });
       const sends = readSlackSendReceipts({ stateRoot });
       expect(journal.state).toBe('ok');
@@ -52,11 +55,12 @@ it('recovers exact-key Slack reply evidence on fresh disk reads after clock corr
       expect(binding.byRequestId.get(ids[1]!)?.replyTs).toBeUndefined();
       const trace = readSlackRequestTrace({ runsDir, stateRoot, now: () => now });
       expect(trace.sources).toEqual({ journal: 'ok', sends: 'ok' });
-      expect(trace.rows.map(row => [row.messageTs, row.outcome, row.replyTs])).toEqual([
-        [first.messageTs, answered ? 'answered' : 'unanswered', answered ? receipts[0]!.ts : undefined],
-        [second.messageTs, 'unanswered', undefined],
+      expect(trace.rows.map(row => [row.messageTs, row.outcome, row.replyTs, row.evidence])).toEqual([
+        [first.messageTs, firstOutcome, answered ? receipts[0]!.ts : undefined,
+          firstOutcome === 'uncertain' ? 'unverified' : undefined],
+        [second.messageTs, secondOutcome, undefined, secondOutcome === 'uncertain' ? 'unverified' : undefined],
       ]);
-      expect(trace.counts).toEqual({ total: 2, answered, uncertain: 0, busFailed: 0, unanswered: 2 - answered });
+      expect(trace.counts).toEqual({ total: 2, answered, uncertain, busFailed: 0, unanswered: 2 - answered - uncertain });
       for (const outcome of ['answered', 'uncertain', 'unanswered'] as const) {
         expect(trace.counts[outcome]).toBe(trace.rows.filter(row => row.outcome === outcome).length);
       }
@@ -66,15 +70,16 @@ it('recovers exact-key Slack reply evidence on fresh disk reads after clock corr
       expect([readFileSync(journalPath), readFileSync(storePath)]).toEqual(bytes);
       return binding;
     };
-    inspect('2026-11-06T01:46:44.999Z', 0, 3); // First receipt exceeds cutoff 1793929609.999 by 1 ms.
-    inspect('2026-11-06T01:46:45.000Z', 1, 2); // Inclusive cutoff 1793929610.000.
-    const advanced = inspect('2026-11-06T01:46:50.000Z', 1, 1);
+    // The second observation is still in the future as the first receipt crosses the cutoff.
+    inspect('2026-11-06T01:46:44.999Z', 3, ['unanswered', 'uncertain']); // First receipt exceeds cutoff by 1 ms.
+    inspect('2026-11-06T01:46:45.000Z', 2, ['answered', 'uncertain']); // Inclusive cutoff 1793929610.000.
+    const advanced = inspect('2026-11-06T01:46:50.000Z', 1, ['answered', 'unanswered']);
     expect(advanced.byRequestId.get(ids[1]!)).toEqual({ verdict: 'unanswered' }); // Own receipt is 1 microsecond too new.
-    const rolledBack = inspect('2026-11-06T01:46:49.999Z', 1, 2);
+    const rolledBack = inspect('2026-11-06T01:46:49.999Z', 2, ['answered', 'uncertain']);
     expect(rolledBack.byRequestId.has(ids[1]!)).toBe(false); // Observation itself is now future-dated.
-    const deepRollback = inspect('2026-11-06T01:46:40.999Z', 0, 4);
+    const deepRollback = inspect('2026-11-06T01:46:40.999Z', 4, ['uncertain', 'uncertain']);
     expect(deepRollback.byRequestId.has(ids[0]!)).toBe(false);
-    const restored = inspect('2026-11-06T01:46:50.000Z', 1, 1);
+    const restored = inspect('2026-11-06T01:46:50.000Z', 1, ['answered', 'unanswered']);
     expect(restored.byRequestId.get(ids[1]!)).toEqual({ verdict: 'unanswered' });
   } finally {
     rmSync(root, { recursive: true, force: true });
