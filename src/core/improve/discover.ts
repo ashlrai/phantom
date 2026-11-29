@@ -3074,6 +3074,23 @@
  *     bounds, and items emit only for the fleet's own repository
  *     since the thread describes this install's comms and carries no
  *     repo column;
+ *   - the session-guidance store's queued-forever messages:
+ *     appendSessionGuidance writes one operator instruction per line
+ *     to <runsDir>/queue/guidance/<job>.jsonl and a message leaves
+ *     'queued' only when a consumer appends a valid ack — the
+ *     consumer being dispatchd/launch.sh, a separate Security
+ *     proposal that has not landed, so every recorded message waits
+ *     forever while `phm fleet guidance list` stays a report an
+ *     operator had to open (sessionGuidanceBacklogItems below). The
+ *     fold deep-reads each session still holding queued messages and
+ *     cells per recorded delivery strategy at the
+ *     three-message / two-UTC-day bars, quotes the terminal-acked
+ *     comparison set per strategy, marks sessions the reads could
+ *     not fold and the 50-session list cap as lower bounds, emits a
+ *     source-health item when the directory itself is unreadable,
+ *     and emits only for the fleet's own repository since guidance
+ *     describes this install's operator-to-session channel and
+ *     carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3322,6 +3339,7 @@ import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
 import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
+import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7154,6 +7172,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items emit only for the fleet's own repository since the thread
   // describes this install's comms and carries no repo column.
   await feed('leaderThreadBacklogItems', () => leaderThreadBacklogItems({ repo }));
+
+  // Session-guidance queued-forever messages: appendSessionGuidance
+  // writes operator instructions to <runsDir>/queue/guidance/<job>.jsonl
+  // and a message leaves 'queued' only when a consumer ack lands — the
+  // consumer being dispatchd/launch.sh, a separate Security proposal
+  // that has not landed, so every recorded message waits forever and
+  // `phm fleet guidance list` stays a report an operator had to open.
+  // The fold deep-reads each session still holding queued messages,
+  // cells per recorded delivery strategy at the three-message /
+  // two-UTC-day bars, quotes the terminal-acked comparison set,
+  // marks unreadable session files and the 50-session list cap as
+  // lower bounds, emits a source-health item when the directory
+  // itself is unreadable, and emits only for the fleet's own
+  // repository since guidance describes this install's
+  // operator-to-session channel and carries no repo column.
+  await feed('sessionGuidanceBacklogItems', () => sessionGuidanceBacklogItems({ repo }));
   return { items, errors };
 }
 
