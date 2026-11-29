@@ -474,6 +474,21 @@
  *     and read — so a reap whose removals keep failing, whose unsafe
  *     paths keep recurring, or whose safety holds keep accumulating
  *     un-reapable worktrees never became work;
+ *   - the pinned ops-side reaper's own journals: the
+ *     metrics/reap-events.log ev() lines contrib/mac/reap-merged.sh
+ *     appends — LOCK_RECLAIMED, the durable trace of a scheduled run
+ *     that died holding the single-run lock, REAP_IDLE_H_REJECTED,
+ *     the host env refusal that drops every run to the 2h default —
+ *     plus the metrics/reap.jsonl per-removal success rows whose
+ *     reap_empty ` inferred=12.1` tag marks worktrees reclaimed on
+ *     the weaker finished-log-plus-clean-base fallback rather than a
+ *     recorded done verdict (reapEventsBacklogItems below). Until now
+ *     neither journal had any reader: the sibling worktree-reap feed
+ *     covers only the self-tick's removal attempts, so a reaper that
+ *     keeps dying mid-run, a host env that keeps rejecting the
+ *     configured idle threshold, unrecognized event vocabulary, or
+ *     empty-mode reaps that keep landing on inferred status never
+ *     became work;
  *   - the opt-in node offload's decision journal: the
  *     phantom.nodes-offload-event.v1 rows recordOffloadMoves appends
  *     to nodes-offload-events.jsonl under the Phantom home every time
@@ -2795,6 +2810,7 @@ import { generatorYieldBacklogItems } from './generator-yield-backlog.js';
 import { incidentGateBacklogItems } from './incident-gate-backlog.js';
 import { jevBacklogItems } from './jev-backlog.js';
 import { worktreeReapBacklogItems } from './worktree-reap-backlog.js';
+import { reapEventsBacklogItems } from './reap-events-backlog.js';
 import { gapProposalBacklogItems } from './gap-proposal-backlog.js';
 import { recutLoopBacklogItems } from './recut-loop-backlog.js';
 import { judgeBacklogItems } from './judge-backlog.js';
@@ -3761,6 +3777,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the reap is this install's
   // machinery.
   await feed('worktreeReapBacklogItems', () => worktreeReapBacklogItems({ repo }));
+
+  // Ops-side reaper journals: the pinned contrib/mac/reap-merged.sh
+  // scheduled worktree reaper keeps two records under metrics/ that
+  // until now had no reader at all — reap-events.log's ev() lines
+  // (LOCK_RECLAIMED, the durable trace of a run that died holding the
+  // single-run lock; REAP_IDLE_H_REJECTED, the host env refusal that
+  // silently drops every run to the 2h default) and reap.jsonl's
+  // per-removal success rows (self-trimmed to 24h; the reap_empty
+  // rows' ` inferred=12.1` tag marks worktrees reclaimed on the
+  // weaker finished-log-plus-clean-base fallback rather than a
+  // recorded done verdict). The sibling in-repo reap's audit
+  // (queue/worktree-reap.jsonl) covers only the self-tick's removal
+  // attempts, so a reaper that keeps dying mid-run, a host env that
+  // keeps rejecting the configured idle threshold, unrecognized event
+  // vocabulary, or empty-mode reaps that keep landing on inferred
+  // status never became work. Same bounded tail reads; the log cells
+  // emit at three rows across two distinct UTC days inside the 7-day
+  // window — the inferred cell at three validated rows inside the
+  // retained tail since the journal's own 24h self-trim can never
+  // honestly span two days — truncated tails are stated as lower
+  // bounds, recorded detail text is scrubbed and capped, and only the
+  // fleet's own repository inherits the items since the journals
+  // describe this install's pinned reaper and carry no repo column.
+  await feed('reapEventsBacklogItems', () => reapEventsBacklogItems({ repo }));
 
   // Gap-proposal journal: the self-supply proposer's own record of what
   // it queued — gap ids `phm jobs gaps --propose` keeps re-writing to
