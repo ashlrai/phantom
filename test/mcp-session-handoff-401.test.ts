@@ -76,6 +76,7 @@ describe('fleet_session_handoff (401)', () => {
     try {
       const tool = (await client.listTools()).tools.find(t => t.name === 'fleet_session_handoff');
       expect(tool?.annotations?.readOnlyHint).toBe(true);
+      expect(tool?.description).toContain('untrusted data the caller interprets');
       const ok = await client.callTool({ name: 'fleet_session_handoff', arguments: { job: 'missing' } });
       expect(JSON.parse((ok.content as Array<{ text: string }>)[0]!.text).status).toBe('none');
       expect(reads).toBe(1);
