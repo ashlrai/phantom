@@ -543,6 +543,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // this session; a temporary one releases plainly and stays retryable.
     lines.push('', `Run: phm node renew ${lease}`, `Done? Run: phm node complete ${lease} --result <text>`,
       `Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
+    // A one-shot renew only buys the 30-second lease: the claim and this node's
+    // session both lapse without another, so real work needs the keep-alive
+    // form — the same `renew --watch` docs/add-a-computer.md names for work
+    // over the lease window. The connectivity ping finishes inside it and
+    // skips the hint; a job with a pack or embedded task is real work.
+    const hasWork = job?.pack !== undefined || (typeof job?.task?.text === 'string' && job.task.text.length > 0);
+    if (hasWork) lines.push(`Work taking over 30 seconds? Keep the lease and this session alive in a spare terminal: phm node renew ${lease} --watch`);
     return lines.join('\n');
   }
   if (verb === 'result') {
