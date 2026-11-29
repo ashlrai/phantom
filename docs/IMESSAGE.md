@@ -233,7 +233,10 @@ the true filtered total the selectors admit (0 on an honest miss, null when
 the read is unfiltered or unavailable). The MCP `fleet_imessage_tasks` tool (`jobId`, `peer`,
 `state`, `kind`, `limit`) and the
 `/api/verse/fleet/control/teammate-tasks` read (`?job=`, `?peer=`, `?state=`,
-`?kind=`) apply the same ANDed selectors.
+`?kind=`) apply the same ANDed selectors; the MCP tool's `limit` page also
+reports `omitted`, the collected rows beyond the shown page (0 when the page
+shows them all, null when the collector is unavailable) — so a capped read
+names what it left behind even when `matched` stays null unfiltered.
 
 `imessage-tasks enqueue` requires `--peer dot|instinct`, `--job`,
 `--kind research|triage|report|rebase`, bounded `--scope`, `--repo owner/name`,
