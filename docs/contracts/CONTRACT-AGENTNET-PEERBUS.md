@@ -40,7 +40,8 @@ absent.
 `agentnet/peer-inbox.ts` owns `PeerInboxMessage`, `PEER_MESSAGE_KINDS`,
 `PeerInboxFilterInput`, `PeerInboxFilters`, `parsePeerInboxFilters(input, now?)`
 and `peerInboxMessageMatches(message, filters)`. `phm agentnet peers read`
-accepts the optional filters `--from`, `--exclude-from`, `--to`, `--since`,
+accepts the optional filters `--from`, `--exclude-from`, `--to`, `--with`,
+`--since`,
 `--before`, `--contains`, `--id`, `--kind`, `--body-kind`, `--priority`,
 `--peer-kind`, `--thread` (the
 same flag `send` uses to stamp a thread), `--job` and `--result`; they parse
@@ -48,9 +49,14 @@ through `parsePeerInboxFilters` — the same printable-label bound, `parseSince`
 time grammar, `busReadContains` needle, `BUS_PRIORITIES` band and
 `WORK_RESULT_OUTCOMES` enum every
 other bus read applies — and narrow only the admitted page
-`peerInboxMessageMatches` returns. `from`/`excludeFrom`/`to` compare the
+`peerInboxMessageMatches` returns. `from`/`excludeFrom`/`to`/`with` compare the
 envelope's own callsign/topic labels verbatim and never resolve through the
-agent registry; `kind` is the exact `busBodyKind` discriminator — `--body-kind`
+agent registry; `with` names the peer half of the `--to`↔peer exchange —
+both legs of the two-label pair list, the same symmetric pairwise rule
+`work mine --with`, `agents conversations --with` and the work-board read
+share, consuming `to` into the pair so either direction lists — and it
+requires `to`, the same `with` requires `to` pairing every other bus read
+enforces; `kind` is the exact `busBodyKind` discriminator — `--body-kind`
 is the shared bus reads' spelling of the same filter and the two flags must
 agree when both appear — `priority` the exact P0..P3 envelope band,
 `peerKind`
