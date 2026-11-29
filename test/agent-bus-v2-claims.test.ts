@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, waitClaimNextBusWorkJob, type BusClaimResult } from '../src/core/agents/bus-claims.js';
-import { acquireCoordination, listCoordination, releaseLiveClaimByOwner, settleCoordination, teamClaimKey, upsertBoardLease } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, listCoordination, releaseLiveClaimByOwner, renewCoordination, settleCoordination, teamClaimKey, upsertBoardLease } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
@@ -362,6 +362,40 @@ describe('claim origin scoping', () => {
       owner: 'lane-1', now: NOW }).status).toBe('lost');
     expect(releaseLiveClaimByOwner({ root, origin: 'resource', key: 'repo:a/b',
       owner: 'lane-1', now: NOW }).status).toBe('released');
+  });
+
+  it('addresses each same-key team lease by its fencing token', () => {
+    const root = tempDir('v2claim-teamdup-');
+    const key = teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' });
+    const teamTarget = { repo: 'ashlrai/phantom', path: 'src' };
+    // The same-owner team exemption admits several live leases on one key,
+    // each operation id its own row and fencing token.
+    const lease = (sourceId: string) => acquireCoordination({ root, origin: 'team', key,
+      owner: 'agent:seat', leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId,
+      teamTarget, now: NOW });
+    const first = lease('team-ev-1'), second = lease('team-ev-2');
+    expect(first.status).toBe('acquired');
+    expect(second.status).toBe('acquired');
+    const firstToken = first.status === 'acquired' ? first.token! : '';
+    const secondToken = second.status === 'acquired' ? second.token! : '';
+    // Store order cannot pick the lease: the second row's token renews and
+    // settles its own claim while the first stays live and addressable.
+    expect(renewCoordination({ root, origin: 'team', key, token: secondToken,
+      leaseUntil: NOW + 500_000, now: NOW }))
+      .toEqual({ status: 'renewed', leaseUntil: NOW + 500_000 });
+    expect(settleCoordination({ root, origin: 'team', key, token: firstToken,
+      outcome: 'released', now: NOW }).status).toBe('released');
+    const remaining = listCoordination(root, NOW).claims
+      .filter(claim => claim.origin === 'team' && claim.key === key);
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]).toMatchObject({ sourceId: 'team-ev-2', live: true, leaseUntil: NOW + 500_000 });
+    // A token no live row holds still answers mismatched-token, and the
+    // surviving lease's own token still settles it.
+    expect(settleCoordination({ root, origin: 'team', key, token: 'f'.repeat(64),
+      outcome: 'released', now: NOW }).status).toBe('mismatched-token');
+    expect(settleCoordination({ root, origin: 'team', key, token: secondToken,
+      outcome: 'completed', now: NOW }).status).toBe('completed');
+    expect(listCoordination(root, NOW).claims).toHaveLength(0);
   });
 });
 

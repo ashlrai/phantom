@@ -223,6 +223,34 @@ function tokensMatch(stored: string, presented: string): boolean {
   return timingSafeEqual(Buffer.from(stored), Buffer.from(presented));
 }
 
+type TokenAddressed =
+  | { status: 'ok'; row: StoredClaim; index: number }
+  | { status: 'lost' | 'expired' | 'mismatched-token' };
+
+/**
+ * Resolve the one live row a fencing token names among the claims sharing an
+ * origin and key. The same owner may hold several live rows on one key — the
+ * team-claim exemption in acquireCoordination admits them — so store order
+ * cannot pick the lease: only the token can. With a single candidate the
+ * original check order is kept (expiry before token); with several, the token
+ * selects the row first so a valid token on a later row still resolves, an
+ * expired row it names answers 'expired', and a token no row holds answers
+ * 'mismatched-token'.
+ */
+function claimForToken(data: StoreFile, origin: CoordinationOrigin, key: string, token: string, now: number): TokenAddressed {
+  const candidates = data.claims
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.origin === origin && item.key === key && item.state === 'live');
+  if (candidates.length === 0) return { status: 'lost' };
+  const held = candidates.length === 1 ? candidates[0]! :
+    candidates.find(({ item }) => tokensMatch(item.token, token));
+  if (!held) return { status: 'mismatched-token' };
+  const row = held.item;
+  if (!live(row, now)) return { status: 'expired' };
+  if (!tokensMatch(row.token, token)) return { status: 'mismatched-token' };
+  return { status: 'ok', row, index: held.index };
+}
+
 function privateDirectory(path: string, anchor: string): void {
   const stat = lstatSync(path);
   if (stat.isSymbolicLink() || !stat.isDirectory() ||
@@ -462,10 +490,9 @@ export function renewCoordination(input: {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || !integer(input.leaseUntil) || input.leaseUntil <= now) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const row = data.claims.find(item => item.origin === input.origin && item.key === input.key && item.state === 'live');
-    if (!row) return { status: 'lost' as const };
-    if (!live(row, now)) return { status: 'expired' as const };
-    if (!tokensMatch(row.token, input.token)) return { status: 'mismatched-token' as const };
+    const held = claimForToken(data, input.origin, input.key, input.token, now);
+    if (held.status !== 'ok') return { status: held.status };
+    const row = held.row;
     if (input.leaseUntil - now > row.leaseMs) return { status: 'invalid' as const };
     row.leaseUntil = input.leaseUntil;
     return { status: 'renewed' as const, leaseUntil: row.leaseUntil };
@@ -485,12 +512,9 @@ export function settleCoordination(input: {
   const now = input.now ?? Date.now();
   if (!LABEL.test(input.key) || (input.outcome !== 'released' && input.outcome !== 'completed')) return { status: 'invalid' };
   const outcome = withStore(input.root, now, data => {
-    const index = data.claims.findIndex(item => item.origin === input.origin && item.key === input.key && item.state === 'live');
-    const row = index >= 0 ? data.claims[index] : undefined;
-    if (!row) return { status: 'lost' as const };
-    if (!live(row, now)) return { status: 'expired' as const };
-    if (!tokensMatch(row.token, input.token)) return { status: 'mismatched-token' as const };
-    data.claims.splice(index, 1);
+    const held = claimForToken(data, input.origin, input.key, input.token, now);
+    if (held.status !== 'ok') return { status: held.status };
+    data.claims.splice(held.index, 1);
     return { status: input.outcome };
   });
   return outcome as CoordinationResult;
