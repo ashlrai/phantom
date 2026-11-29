@@ -244,6 +244,58 @@ describe('channel reads', () => {
     expect(readAgentChannel('release', { excludeFrom: 'x'.repeat(129) }, options)).toMatchObject({ status: 'invalid' });
   });
 
+  it('keeps the peer\'s side of an exchange: its posts plus replies citing them', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'relay');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova', 'relay'] }, options);
+    createAgentChannel({ name: 'other', createdBy: 'atlas', members: ['nova'] }, options);
+    await postChannelMessage({ from: 'atlas', channel: 'release', text: 'atlas one', id: 'p-atlas-1' }, options);
+    await postChannelMessage({ from: 'nova', channel: 'release', text: 'nova post', id: 'p-nova-1' }, options);
+    // A reply in the room citing the peer's post is the peer's exchange even
+    // though a third agent wrote it.
+    await postChannelMessage({ from: 'relay', channel: 'release', text: 'answer to nova', id: 'p-relay-reply', replyTo: 'p-nova-1' }, options);
+    // A reply citing a non-peer post is not the peer's exchange.
+    await postChannelMessage({ from: 'relay', channel: 'release', text: 'answer to atlas', id: 'p-relay-other', replyTo: 'p-atlas-1' }, options);
+    await postChannelMessage({ from: 'atlas', channel: 'release', text: 'atlas two', id: 'p-atlas-2' }, options);
+    // A peer post in another room still resolves a citation in this one —
+    // the authored-envelope set collects across the whole retained scan.
+    await postChannelMessage({ from: 'nova', channel: 'other', text: 'nova elsewhere', id: 'p-nova-other' }, options);
+    await postChannelMessage({ from: 'relay', channel: 'release', text: 'answer to nova elsewhere', id: 'p-relay-cross', replyTo: 'p-nova-other' }, options);
+
+    // --with keeps the peer's own posts plus every room post answering one.
+    const withNova = readAgentChannel('release', { with: 'nova' }, options);
+    expect(withNova.status === 'ok' && withNova.messages.map(m => m.envelope.id))
+      .toEqual(['p-nova-1', 'p-relay-reply', 'p-relay-cross']);
+    // Every registered spelling of the peer resolves the same exchange.
+    for (const ref of ['agent:nova', stableAgentId('nova')]) {
+      const mine = readAgentChannel('release', { with: ref }, options);
+      expect(mine.status === 'ok' && mine.messages.map(m => m.envelope.id))
+        .toEqual(['p-nova-1', 'p-relay-reply', 'p-relay-cross']);
+    }
+    // A different peer keeps its own side: relay authored two posts, and a
+    // post citing atlas's post is atlas's exchange, not relay's.
+    const withRelay = readAgentChannel('release', { with: 'relay' }, options);
+    expect(withRelay.status === 'ok' && withRelay.messages.map(m => m.envelope.id))
+      .toEqual(['p-relay-reply', 'p-relay-other', 'p-relay-cross']);
+    const withAtlas = readAgentChannel('release', { with: 'atlas' }, options);
+    expect(withAtlas.status === 'ok' && withAtlas.messages.map(m => m.envelope.id))
+      .toEqual(['p-atlas-1', 'p-relay-other', 'p-atlas-2']);
+    // An unresolvable ref keeps exact-label matching: nothing is authored or
+    // cited under 'ghost', so the page is an honest empty, never a widened match.
+    const ghost = readAgentChannel('release', { with: 'ghost' }, options);
+    expect(ghost.status === 'ok' && ghost.messages).toEqual([]);
+    // It composes with the other filters: --with plus --topic still narrows.
+    const scoped = readAgentChannel('release', { with: 'nova', topic: 'deploy' }, options);
+    expect(scoped.status === 'ok' && scoped.messages).toEqual([]);
+    const counted = readAgentChannel('release', { with: 'nova', matched: true }, options);
+    if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
+    expect(counted.matched).toBe(3);
+    expect(counted.omitted).toBe(0);
+    // The same validation the sender filters apply.
+    expect(readAgentChannel('release', { with: '' }, options)).toMatchObject({ status: 'invalid' });
+    expect(readAgentChannel('release', { with: 'x'.repeat(129) }, options)).toMatchObject({ status: 'invalid' });
+  });
+
   it('reports unknown channels and unreadable state instead of empty history', () => {
     const options = setup();
     // A missing registry means no channel exists — verified empty is not a page.

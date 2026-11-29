@@ -159,13 +159,24 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   const dir = stateDir ?? boardNotifyDir();
   const now = (deps.now ?? Date.now)();
   const ledgerPath = boardNotifyLedgerPath(dir);
-  const emit = (report: Record<string, unknown>, code = 0): number => {
+  const board = listWorkBoard({ root: busRoot, now, limit });
+  const coverage = board.inbox === 'unavailable' ? undefined : {
+    truncated: board.truncated, inspected: board.items.length, complete: !board.truncated,
+  };
+  const emit = (report: { status: string; lines: string[]; [field: string]: unknown }, code = 0): number => {
+    if (coverage) report.coverage = coverage;
+    if (coverage?.truncated) {
+      report.lines.push('board-notify: scan truncated; unseen work may remain (pending covers inspected work only)');
+      if (!dryRun && report.status !== 'halted' && code === 0) {
+        report.reason = 'scan-incomplete';
+        code = 1;
+      }
+    }
     if (json) console.log(JSON.stringify(report));
-    else for (const line of (report.lines as string[] | undefined) ?? []) console.log(line);
+    else for (const line of report.lines) console.log(line);
     return code;
   };
 
-  const board = listWorkBoard({ root: busRoot, now, limit });
   if (board.inbox === 'unavailable') return emit({
     status: 'inbox-unavailable', inbox: board.inbox,
     lines: ['board-notify: inbox unavailable; snapshot and sent ledger preserved'],

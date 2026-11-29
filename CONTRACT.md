@@ -5075,14 +5075,25 @@ handles in join order — all of them, or only those one resolved identity
 belongs to; `source` is `missing` for a verified-empty registry or
 `available`, `agent` the resolved handle or null, and an unknown ref or
 unreadable registry answers `unknown-agent`/`unavailable`, never an empty
-list), `readAgentChannel(name, {topic, from, excludeFrom, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, after, limit}, options?)`
+list), `readAgentChannel(name, {topic, from, excludeFrom, with, thread, priority, job, matched, since, before, contains, inReplyTo, id, bodyKind, after, limit}, options?)`
 (one oldest-first page of a registry channel's live posts addressed to
 `group:<name>:*` — or one topic — with `group.presence` heartbeats
 excluded; `from` filters by sender through identity-label matching,
 `excludeFrom` drops posts sent under every registered spelling of one
 identity through the same matcher — an unresolvable ref keeping
 exact-label matching — composing with `from` so a sender both included
-and excluded matches nothing, `thread` keeps only `note`/`context` bodies carrying that v2 thread label,
+and excluded matches nothing, `with` keeps the peer's side of an
+exchange in the room — the room analog of every other bus read's
+`--with`, since a transcript has no addressed agent for the pairwise
+`to`↔peer rule to bind: posts the peer authored under any registered
+label, plus posts whose body cites through its own `inReplyTo` field any
+retained envelope the peer authored, wherever that envelope was
+addressed, the peer's authored-envelope ids collecting across the
+retained scan ahead of each row so a reply resolves its citation even
+outside the shown slice or another topic while an expired,
+never-retained or forward citation, a `replyTo` alias and a substring
+never match and an unresolvable ref keeps exact-label matching, `thread`
+keeps only `note`/`context` bodies carrying that v2 thread label,
 `priority` keeps only posts stamped with that exact P0..P3 band, and `job`
 keeps only posts that name one job — the same `busBodyJobMatch` rule
 `readAgentInbox`'s `job` applies: a `work.post`/`work.status`/`work.result`/`wake`

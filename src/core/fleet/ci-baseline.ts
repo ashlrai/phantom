@@ -634,6 +634,10 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-fast-inputs.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
+  // release-flow-metrics.yml's weekly "Record the window" step runs the
+  // metrics script outside ci.yml; its step definition is likewise a
+  // direct input alongside the script's import closure.
+  '.github/scripts/ci-release-metrics.mjs': ['.github/workflows/release-flow-metrics.yml'],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1366,7 +1370,7 @@ const SECRET_GATE_INPUTS: Record<string, readonly string[]> = {
   [SECRET_SCAN_GATE_NAMES]: [SECRET_SCAN_FILE, '.github/scripts/ci-fetch-range.mjs'],
 };
 
-// The ci.yml helper gates under .github/scripts/ are single-purpose node
+// The .github/scripts/ helper gates are single-purpose node
 // invocations whose only failure output is the script's console.error
 // line plus the runner's `##[error]Process completed with exit code`
 // step marker: no vitest FAIL, TAP `not ok`, tsc diagnostic or report
@@ -1388,8 +1392,8 @@ const SECRET_GATE_INPUTS: Record<string, readonly string[]> = {
 // never resolve through a vitest pass line: shared-baseline, pr-caused
 // or unknown -- never probable-flake. Scripts whose pure steps only
 // appear in jobs the analyzer's evidence never sees (macOS/Windows
-// lanes, release pipelines, merge-group-only attribution) are
-// deliberately not listed.
+// lanes, release pipelines outside the master run queries,
+// merge-group-only attribution) are deliberately not listed.
 const CI_SCRIPT_GATE_MAX = 8;
 const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fetch-range.mjs': '(fetch-range)',
@@ -1406,6 +1410,13 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fast-inputs.mjs': '(fast-inputs)',
   'ci-green-reuse.mjs': '(green-reuse)',
   'ci-mcp-selection.mjs': '(mcp-selection)',
+  // release-flow-metrics.yml's weekly "Record the window" step is a
+  // single `node .github/scripts/ci-release-metrics.mjs --write ...`
+  // invocation on master schedule/dispatch runs: its assert and gh-api
+  // failures print only error.message, so without the group a broken
+  // metrics pass marks masterKnown false and leaves every open PR
+  // freshness-unknown until the next weekly run.
+  'ci-release-metrics.mjs': '(release-metrics)',
 };
 const CI_SCRIPT_GATE_FILES = new Set(Object.keys(CI_SCRIPT_GATES).map(base => `.github/scripts/${base}`));
 const CI_STEP_GROUP = /^##\[group\]Run(?:\s+(.*))?$/;
