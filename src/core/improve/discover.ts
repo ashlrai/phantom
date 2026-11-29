@@ -274,10 +274,22 @@
  *     (selfAwareBacklogItems below). Until now no reader folded the
  *     detector stream at all: autofix-backlog validates only the
  *     IncidentStatusLine contract, the INCIDENT-<key>.md bus files
- *     feed per-incident fixers, and the derived rq-outbox and
- *     incident-lane journals have no readers — so which lanes keep
+ *     feed per-incident fixers — so which lanes keep
  *     stalling, which launchd jobs keep exiting and how often host
  *     load fires outside dispatchd never became work;
+ *   - the same detector's minted-work outcome journals: the per-lane
+ *     lifecycle rows INCIDENT-LANE-1 appends to
+ *     <runs>/ledger/incident-lane.jsonl (queued/launched/done/ended/
+ *     closed/requeued/report per incident key) joined to the per-RQ
+ *     outbox rows in <runs>/ledger/rq-outbox.jsonl — folded into
+ *     recurring EMPTY-outcome, re-mint churn and never-launched cells
+ *     per incident class (selfAwareWorkBacklogItems below). Until now
+ *     both journals had no readers at all: the sibling fold above
+ *     reads only incidents.jsonl, autofix consumes the per-incident
+ *     bus files, and nothing aggregated what happened to the minted
+ *     work — which incident classes launch and finish, which finish
+ *     EMPTY, which minted items never launch and which incidents
+ *     re-mint work on every new detector episode;
  *   - the cloud lesson holdout trial's adverse verdicts: the randomized
  *     served-vs-holdout landing comparison lessonTrial folds from the
  *     cloud task files and revert ledgers — overall and per knowledge
@@ -2671,6 +2683,7 @@ import { seatShadowBacklogItems } from './seat-shadow-backlog.js';
 import { stuckJobBacklogItems } from './stuck-job-backlog.js';
 import { strayStopBacklogItems } from './stray-stop-backlog.js';
 import { selfAwareBacklogItems } from './self-aware-backlog.js';
+import { selfAwareWorkBacklogItems } from './self-aware-work-backlog.js';
 import { anomaliesBacklogItems } from './anomalies-backlog.js';
 import { lessonTrialBacklogItems } from './lesson-trial-backlog.js';
 import { unfedBacklogItems } from './unfed-backlog.js';
@@ -3298,12 +3311,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // by the detector+event schema — become backlog items too. Until now
   // no reader folded the detector stream: autofix-backlog validates
   // only the IncidentStatusLine contract, the INCIDENT-<key>.md bus
-  // files feed per-incident fixers, and the derived rq-outbox and
-  // incident-lane journals have no readers. A (class, group) cell emits
+  // files feed per-incident fixers. A (class, group) cell emits
   // only at the recurring bar of opens inside the window or when its
   // oldest open is older than the stuck bar, the fleet's own repository
   // only, and truncated tails are stated as lower bounds.
   await feed('selfAwareBacklogItems', () => selfAwareBacklogItems({ repo }));
+
+  // Self-aware incident WORK journals: the per-key lifecycle rows
+  // INCIDENT-LANE-1 appends to <runs>/ledger/incident-lane.jsonl
+  // (queued/launched/done/ended/closed/requeued/report, detail carrying
+  // the lane, RESULT word, close reason or verdict) joined to the
+  // per-RQ outbox rows in <runs>/ledger/rq-outbox.jsonl become backlog
+  // items too. Until now both journals had no readers: the sibling fold
+  // above reads only incidents.jsonl and autofix consumes the
+  // per-incident bus files, so what happened to the minted work —
+  // EMPTY finishes, re-mint churn, items that never launch — never
+  // became work. A (kind, class) cell emits only at its own recurring
+  // bar across distinct UTC days, the rq-outbox join is enrichment that
+  // degrades to no summary rather than suppressing the lane evidence,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the items.
+  await feed('selfAwareWorkBacklogItems', () => selfAwareWorkBacklogItems({ repo }));
 
   // Dispatchd guard anomaly ledger: the live dispatcher's own alert
   // trail — one {ts, job, kind, detail} row per guard alert appended
