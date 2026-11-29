@@ -323,9 +323,10 @@ handle, body or labels; a Comms draft — pending (already listed under
 pass's bookkeeping) — covers its `messageId`, so one pending reply stays
 one item. The schema keeps no timestamp, so `since`/`expiresAt` stay
 null; an unreadable or malformed inbox is `unavailable` — the pending set
-is unknown, never an empty inbox — and an unreadable drafts store
-degrades the read, coverage then unproven so every message lists rather
-than suppressing on a guess; deep links `phm comms-agent run` and
+is unknown, never an empty inbox — and an unreadable or partially readable
+drafts store (damaged rows skipped) degrades the read, coverage then
+unproven so every message lists rather than suppressing on a guess; deep
+links `phm comms-agent run` and
 `phm comms-agent drafts` — live bus envelopes whose body the claim
 contract accepts (`isClaimableWork`: a `kind:"work"` body or a protocol-v1
 transport `task` body) with no

@@ -323,6 +323,28 @@ describe('readUnifiedInbox sources', () => {
     expect(degraded.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-9']);
   });
 
+  it('degrades the drafts and comms-mail sources when the comms-agent draft store skipped damaged rows', async () => {
+    await writeCommsInbox(runsDir, [
+      { id: 'm-1', transport: 'email', from: 'person@example.com', subject: 'fake hello', body: 'fake body one' },
+      { id: 'm-2', transport: 'imessage', from: '+1555handle', subject: 'fake unclassed', body: 'fake body two' },
+    ]);
+    // One verified pending draft covering m-1 beside a torn row: both reads
+    // cover verified records only, so the skipped row degrades them rather
+    // than letting partial coverage pass as the complete store.
+    writeFileSync(join(runsDir, 'comms-agent', 'drafts.jsonl'), `${JSON.stringify({
+      id: 'c-1', status: 'pending', transport: 'email', recipient: 'person@example.com',
+      subject: 'Re: fake hello', body: 'fake reply', messageId: 'm-1',
+      createdAt: new Date(now - 60_000).toISOString(),
+    })}\n{ torn\n`, { mode: 0o600 });
+    const inbox = await read();
+    expect(inbox.sources.drafts).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.sources['comms-mail']).toEqual({ state: 'degraded', pending: 1 });
+    // The verified rows still list: the pending draft under drafts and the
+    // uncovered mail under comms-mail.
+    expect(inbox.items.filter(i => i.source === 'drafts').map(i => i.id)).toEqual(['drafts:c-1']);
+    expect(inbox.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-2']);
+  });
+
   it('lists live unclaimed work envelopes and hides claimed, completed, expired and non-work records', async () => {
     postWork('unclaimed', { priority: 'P1' });
     postWork('claimed'); claim('claimed');

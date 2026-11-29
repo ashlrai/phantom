@@ -571,6 +571,48 @@ describe('phm comms-agent', () => {
     expect(report).toMatchObject({ accepted: 1, pending: 1 });
   });
 
+  it('status, drafts and intake report the damaged rows each store read skipped', async () => {
+    const runsDir = temp();
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true, mode: 0o700 });
+    const draft: CommsDraft = {
+      id: 'd-1', status: 'pending', transport: 'email',
+      recipient: 'ada@example.com', subject: 'Question', body: 'Can you look?',
+      messageId: 'm-1', createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    writeFileSync(join(runsDir, 'comms-agent', 'drafts.jsonl'), `${JSON.stringify(draft)}\n{ torn\n`, { mode: 0o600 });
+    writeFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), `${JSON.stringify({ id: 'old-1' })}\n{ torn\n`, { mode: 0o600 });
+
+    // status carries the per-store skipped counts beside the totals they qualify.
+    const status = capture();
+    expect(await cmdCommsAgent(['status', '--dir', runsDir, '--json'])).toBe(0);
+    const snapshot = JSON.parse(status.lines.at(-1) ?? '{}') as {
+      drafts: number | null;
+      skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null };
+    };
+    status.restore();
+    expect(snapshot.drafts).toBe(1);
+    expect(snapshot.skipped).toEqual({ drafts: 1, sendLog: 0, runJournal: 0 });
+
+    // The drafts read and its --frame tail carry the same verified count.
+    const page = capture();
+    expect(await cmdCommsAgent(['drafts', '--frame', 'claude', '--dir', runsDir, '--json'])).toBe(0);
+    const parsed = JSON.parse(page.lines.at(-1) ?? '{}') as { skipped: number; framed: string };
+    page.restore();
+    expect(parsed.skipped).toBe(1);
+    expect(parsed.framed).toContain('skipped=1');
+
+    // Intake reports the archive rows its dedupe read could not verify.
+    const drop = join(runsDir, 'drop.json');
+    writeFileSync(drop, JSON.stringify({ messages: [
+      { id: 'new-1', transport: 'email', from: 'ada@example.com', subject: 'Hi', body: 'There' },
+    ] }), { mode: 0o600 });
+    const intake = capture();
+    expect(await cmdCommsAgent(['intake', '--file', drop, '--dir', runsDir, '--json'])).toBe(0);
+    const report = JSON.parse(intake.lines.at(-1) ?? '{}') as { accepted: number; archiveSkipped: number };
+    intake.restore();
+    expect(report).toMatchObject({ accepted: 1, archiveSkipped: 1 });
+  });
+
   it('exposes status, drafts and run as native MCP tools', async () => {
     const runsDir = temp();
     const previous = process.env.ASHLR_RUNS_DIR;
