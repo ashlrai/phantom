@@ -65,7 +65,8 @@ export interface BusDeadLettersOptions {
   topic?: string;
   /** Keep only letters whose ORIGINAL envelope kind equals the value. */
   bodyKind?: string;
-  /** Cap the returned `letters`; `matched` still reports the filtered total. */
+  /** Cap the returned `letters`; `matched` still reports the filtered total
+   * and `omitted` the filtered rows beyond the shown page. */
   limit?: number;
 }
 
@@ -104,7 +105,7 @@ export interface BusDeadLetterItem {
 
 export type BusDeadLettersResult =
   | { status: 'ok'; source: 'missing' | 'available'; letters: BusDeadLetterItem[];
-      matched: number; truncated: boolean; asOf: string }
+      matched: number; omitted: number; truncated: boolean; asOf: string }
   | { status: 'invalid' | 'unavailable' | 'retryable'; reason: string };
 
 interface DeadLetterCandidate {
@@ -125,7 +126,9 @@ const invalid = (reason: string): BusDeadLettersResult => ({ status: 'invalid', 
  * store reports `source:'missing'` with real zeros; an unreadable one reports
  * `unavailable` — never an empty page pretending health. A scan that cannot
  * reach the store's end reports `retryable`, so `matched` is always the true
- * filtered total, never a partial count.
+ * filtered total, never a partial count — and `omitted` the filtered rows
+ * beyond the `--limit` page, the same honest-truncation pair every other
+ * bounded bus list reports (`matched` before the slice, `omitted` the rest).
  */
 export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDeadLettersResult {
   const nowMs = (options.now ?? Date.now)();
@@ -159,7 +162,7 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
 
   const store = inspectBusInbox({ root: options.root, now: () => nowMs });
   if (store.source === 'missing') {
-    return { status: 'ok', source: 'missing', letters: [], matched: 0, truncated: false, asOf };
+    return { status: 'ok', source: 'missing', letters: [], matched: 0, omitted: 0, truncated: false, asOf };
   }
   if (store.source !== 'available') {
     return { status: 'unavailable', reason: 'Bus store is not readable.' };
@@ -243,5 +246,6 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     summary: candidate.summary,
   }));
   return { status: 'ok', source: 'available', letters, matched: filtered.length,
+    omitted: filtered.length - letters.length,
     truncated: filtered.length > letters.length, asOf };
 }

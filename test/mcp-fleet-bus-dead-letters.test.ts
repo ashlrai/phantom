@@ -17,6 +17,7 @@ import { FLEET_MCP_TOOL_NAMES } from './support/fleet-mcp-tools.js';
 import {
   FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
   parseFleetBusDeadLettersArgs, readFleetBusDeadLetters,
+  type FleetBusDeadLettersArgs,
 } from '../src/mcp/fleet-bus-dead-letters.js';
 import {
   readBusDeadLetters, type BusDeadLetterItem, type BusDeadLettersOptions, type BusDeadLettersResult,
@@ -35,7 +36,7 @@ const letter = (over: Partial<BusDeadLetterItem> = {}): BusDeadLetterItem => ({
 });
 
 const okResult = (over: Partial<Extract<BusDeadLettersResult, { status: 'ok' }>> = {}): BusDeadLettersResult => ({
-  status: 'ok', source: 'available', letters: [letter()], matched: 1, truncated: false,
+  status: 'ok', source: 'available', letters: [letter()], matched: 1, omitted: 0, truncated: false,
   asOf: '2026-01-01T00:00:00.000Z', ...over,
 });
 
@@ -114,9 +115,9 @@ describe('fleet_bus_dead_letters argument parsing', () => {
 describe('fleet_bus_dead_letters reader', () => {
   it('runs the shared read with the parsed options and reports the envelope', async () => {
     const seen: BusDeadLettersOptions[] = [];
-    const read: typeof readBusDeadLetters = options => {
+    const read: typeof readBusDeadLetters = (options = {}) => {
       seen.push(options);
-      return okResult({ matched: 3, truncated: true });
+      return okResult({ matched: 3, omitted: 2, truncated: true });
     };
     const result = await readFleetBusDeadLetters(
       parseFleetBusDeadLettersArgs({ reason: 'exhausted', to: 'agent:worker', limit: 10 })!,
@@ -124,7 +125,7 @@ describe('fleet_bus_dead_letters reader', () => {
     expect(seen).toEqual([{ reason: 'exhausted', to: 'agent:worker', limit: 10 }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-      status: 'ok', source: 'available', matched: 3, truncated: true,
+      status: 'ok', source: 'available', matched: 3, omitted: 2, truncated: true,
     });
     expect(result.status === 'ok' && result.letters).toHaveLength(1);
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -193,16 +194,16 @@ describe('fleet_bus_dead_letters MCP tool', () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
-      status: 'ok', source: 'available', letters: [letter()], matched: 3, truncated: true,
+      status: 'ok', source: 'available', letters: [letter()], matched: 3, omitted: 2, truncated: true,
       asOf: '2026-01-01T00:00:00.000Z',
     };
-    const busDeadLetters = vi.fn(async () => payload);
+    const busDeadLetters = vi.fn(async (_input: FleetBusDeadLettersArgs) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busDeadLetters });
     const { parsed } = await callDeadLetters(client, {
       reason: 'exhausted', to: 'agent:worker', channel: 'ops', topic: 'alerts', limit: 10,
     });
     expect(busDeadLetters).toHaveBeenCalledWith(expect.objectContaining({ limit: 10 }));
-    const filters = (busDeadLetters.mock.calls[0]![0] as { filters: Record<string, unknown> }).filters;
+    const filters = busDeadLetters.mock.calls[0]![0].filters;
     expect(filters).toMatchObject({ reason: 'exhausted', to: 'agent:worker', channel: 'ops', topic: 'alerts' });
     expect(parsed).toEqual(payload);
   });

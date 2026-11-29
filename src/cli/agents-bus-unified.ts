@@ -863,10 +863,11 @@ that exact topic component — the same groupAddressTopicOf match every bus
 read's --topic applies, composing with --channel into one room and one
 topic; --body-kind keeps the original
 envelope kind; --limit caps the page while matched reports the filtered
-total and truncated marks the cut. A verified-missing store reports real
+total, omitted the rows beyond the shown page and truncated marks the cut.
+A verified-missing store reports real
 zeros, an unreadable one unavailable and a scan that cannot finish
 retryable — never a partial matched. --frame <cli> prints the same list —
-every letter line and the matched/shown summary — as one bounded block
+every letter line and the matched/shown/omitted summary — as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS DEAD LETTERS markers,
 the same scrub, flattening and 32 KiB clip bound the inbox, channel-read,
 wakes, work-mine, work-feed, thread, claims and dead-letters frames
@@ -1534,7 +1535,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...result.letters.map(item =>
           `${item.ts} ${item.priority} ${item.id} ${item.summary}` +
           ` original=${item.originalId ?? 'unknown'} reason=${item.reasonKind}`),
-        `matched=${result.matched} shown=${result.letters.length}` +
+        `matched=${result.matched} shown=${result.letters.length} omitted=${result.omitted}` +
           `${result.truncated ? ' truncated' : ''} source=${result.source} as-of=${result.asOf}`,
       ];
       const framed = frame === undefined ? undefined : frameBusDeadLetters(frame as BusCli, lines);
