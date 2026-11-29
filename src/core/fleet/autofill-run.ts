@@ -168,8 +168,8 @@ export async function readAutofillOff(runsDir: string): Promise<boolean | null> 
   } catch { return null; }
 }
 
-export interface HourlyUse { total: number; lanes: Record<string, number> }
-export function hourlyUse(events: readonly AutofillEvent[], nowMs: number): HourlyUse {
+interface HourlyUse { total: number; lanes: Record<string, number> }
+function hourlyUse(events: readonly AutofillEvent[], nowMs: number): HourlyUse {
   const use: HourlyUse = { total: 0, lanes: {} };
   for (const e of events) {
     const age = nowMs - Date.parse(e.ts);

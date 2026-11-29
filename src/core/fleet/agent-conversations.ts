@@ -147,7 +147,7 @@ function waitingOnScope(ref: string, registry: AgentRegistry | undefined): (on: 
 /** Pure: a bus scan in, the typed JSON out. `identityOf` lets `--agent` match
  * every label of one registered identity while `refKeyFor` resolves the query
  * ref exactly; absent or unresolved, labels stay strict. */
-export function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
+function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
   query: ConversationQuery, now: number, identityOf?: AgentIdentityKeyFor,
   waitingOnMatch?: (on: string, from: string) => boolean, refKeyFor?: AgentIdentityKeyFor,
   toMatch?: (value: string) => boolean): AgentConversations {
