@@ -35,7 +35,8 @@
  *    fabricated total.
  *  - Rows count only under the writer's contract: a parseable ISO `at`, a
  *    'start' marker or 64-hex replyTextHash, and the closed status
- *    vocabulary. A malformed line is skipped, never guessed.
+ *    vocabulary. A malformed line is skipped, never guessed — and
+ *    degrades the source, since a skipped row may have been a delivery record.
  *  - Hashes are reply-content fingerprints — counted and carried as item
  *    identity, never emitted as text. Reply text resolves only through the
  *    outbox journals the leader already writes for Mason; when the bounded
@@ -132,19 +133,22 @@ export async function readLeaderRepliesLedger(
     // readClaimed applies — file order is append order, so the last row
     // seen for a hash is its current claim state.
     const folds = new Map<string, HashFold>();
+    // Nonblank lines that are not on-contract rows. They are never folded
+    // (no delivered/pending inference) but prove the evidence is incomplete.
+    let invalidRows = 0;
     for (const line of read.text.split('\n')) {
       const trimmed = line.trim();
       if (trimmed === '') continue;
       let value: unknown;
-      try { value = JSON.parse(trimmed); } catch { continue; }
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+      try { value = JSON.parse(trimmed); } catch { invalidRows += 1; continue; }
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) { invalidRows += 1; continue; }
       const row = value as Record<string, unknown>;
       const atMs = typeof row['at'] === 'string' ? Date.parse(row['at']) : NaN;
       const hash = row['hash'];
       const status = row['status'];
       if (!Number.isFinite(atMs) || typeof hash !== 'string' ||
         (hash !== 'start' && !HASH_RE.test(hash)) ||
-        typeof status !== 'string' || !STATUSES.has(status)) continue;
+        typeof status !== 'string' || !STATUSES.has(status)) { invalidRows += 1; continue; }
       if (hash === 'start') continue;
       const fold = folds.get(hash) ?? {
         lastStatus: status as LedgerStatus, lastAtMs: atMs,
@@ -161,6 +165,8 @@ export async function readLeaderRepliesLedger(
       folds.set(hash, fold);
     }
 
+    // Corrupt rows degrade the source exactly like a truncated window.
+    const sourceState = read.truncated || invalidRows > 0 ? 'degraded' as const : 'healthy' as const;
     const nowMs = (options.now ?? Date.now)();
     const pending = new Map<string, HashFold>();
     for (const [hash, fold] of folds) {
@@ -168,7 +174,7 @@ export async function readLeaderRepliesLedger(
       else if (fold.lastStatus === 'pending' && nowMs - fold.lastAtMs > LEADER_REPLIES_ORPHAN_STALE_MS) pending.set(hash, fold);
     }
     if (pending.size === 0) {
-      return { state: read.truncated ? 'degraded' : 'healthy', items: [] };
+      return { state: sourceState, items: [] };
     }
 
     // Resolve each owed hash to the newest outbox entry carrying the same
@@ -204,7 +210,7 @@ export async function readLeaderRepliesLedger(
       const bm = b.since === null ? 0 : Date.parse(b.since);
       return bm - am || a.hash.localeCompare(b.hash);
     });
-    return { state: read.truncated ? 'degraded' : 'healthy', items };
+    return { state: sourceState, items };
   } catch {
     return { state: 'unavailable', items: [] };
   }
