@@ -710,23 +710,44 @@ export async function applySeatHandoffs(o: SeatOptions = {}): Promise<SeatHandof
     seats: seats.map(({ handoffs, ...rest }) => ({ ...rest, handoffs: handoffs.map(({ handoffId: _id, ...h }) => h) })) }));
   return { schema: 'phantom-bot-handoffs-apply.v1', apply: true, seats };
 }
-export async function sendSeatMessage(input: { from: string; to: string; text: string }, o: SeatOptions = {}) {
+export async function sendSeatMessage(input: { from: string; to: string; text: string;
+    /** v2 conversational body kind; default `note`. Seat-to-seat only — an
+     * owner notice has no bus body to carry it. */
+    kind?: 'note' | 'context';
+    /** v2 thread label (for example `job:<id>`); seat-to-seat only. */
+    thread?: string;
+    /** v2 references (for example `pr:<n>`); seat-to-seat only. */
+    refs?: string[];
+    /** v2 envelope id this note replies to; seat-to-seat only. */
+    replyTo?: string }, o: SeatOptions = {}) {
   assertMetadata(input.text);
   const seats = await roster(o);
-  const sender = seats.find(s => s.id === input.from || s.participantId === input.from);
-  // `to` resolves like `from`: a participantId wins over a seat id, so both
-  // roster spellings reach the same seat and 'owner' stays the thread target.
+  // Both ends resolve the same way: a participantId wins over a seat id, so
+  // one label names one seat on either side of the message and 'owner'
+  // stays the thread target.
+  const sender = seats.find(s => s.participantId === input.from) ?? seats.find(s => s.id === input.from);
   const target = input.to === 'owner' ? undefined
     : seats.find(s => s.participantId === input.to) ?? seats.find(s => s.id === input.to);
   if (!sender || (input.to !== 'owner' && !target)) throw new Error('Unknown seat.');
+  const note = input.kind !== undefined || input.thread !== undefined
+    || input.refs !== undefined || input.replyTo !== undefined;
   if (input.to === 'owner') {
+    if (note) throw new Error('Note fields need a seat recipient.');
     const notice = { text: input.text, idempotencyKey: `seat-message:${randomUUID()}` };
     if (o.ownerNotice) return o.ownerNotice(notice);
     return postOwnerNotice(notice, ownerOptions(o));
   }
   // The DM resolves identities and appends through the same fleet root and
   // clock the seat's claims and handoff notices use; runsRoot only places the
-  // wake hint queue.
-  return sendDirectMessage({ from: sender.participantId, to: target!.participantId, text: input.text },
+  // wake hint queue. The note fields ride the same v2 body every other bus
+  // send verb exposes, so a seat message can join a job thread, cite refs
+  // and answer a specific envelope exactly like `agents bus dm` — the
+  // --job/--thread/--in-reply-to/--with reads and conversation threading find
+  // it in the same pass.
+  return sendDirectMessage({ from: sender.participantId, to: target!.participantId, text: input.text,
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.thread === undefined ? {} : { thread: input.thread }),
+    ...(input.refs === undefined ? {} : { refs: input.refs }),
+    ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }) },
     { root: fleet(o), runsRoot: runs(o), now: o.now });
 }

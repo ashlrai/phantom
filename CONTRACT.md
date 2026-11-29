@@ -262,10 +262,15 @@ Exports:
   projection otherwise, `handoffs` the journaled `AppliedSeatHandoff` records
   with notification receipts on applied seats only. A throwing plan read
   propagates; a partial apply is safely re-run.
-- `sendSeatMessage({from, to, text}, opts?)` delegates configured participants to
-  unified bus DMs under the seat's fleet root and clock, or owner notices;
-  `from`/`to` accept a seat id or participantId (`to: 'owner'` posts an
-  owner-thread notice). Unknown seats/secret-shaped text are refused.
+- `sendSeatMessage({from, to, text, kind?, thread?, refs?, replyTo?}, opts?)`
+  delegates configured participants to unified bus DMs under the seat's fleet
+  root and clock, or owner notices; `from`/`to` accept a seat id or
+  participantId resolved the same way on both ends (a participantId wins over
+  a seat id; `to: 'owner'` posts an owner-thread notice). The optional v2
+  note fields ride the DM body like `sendDirectMessage`'s — `kind`
+  `note`/`context`, `thread`, up to 32 `refs`, `replyTo` — and are refused on
+  owner notices, which have no bus body. Unknown seats/secret-shaped text
+  are refused.
 - `inspectSeatStore(home?: string): SeatStoreInspection` is the synchronous,
   never-throwing file probe behind `agents bus status`'s seats section — the
   file half of the same `snapshot()` `planSeatHandoffs` reads plus the
