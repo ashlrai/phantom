@@ -58,7 +58,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 /** Row schema tag; the reader validates this literal before folding. */
 export const NODE_BRIDGE_PASS_JOURNAL_SCHEMA = 'phantom.node-bridge-pass.v1' as const;
 /** Journal file name under <runsRoot>/metrics/, beside jobs.jsonl and work-market.jsonl. */
-export const NODE_BRIDGE_PASS_JOURNAL_FILE = 'node-bridge.jsonl';
+const NODE_BRIDGE_PASS_JOURNAL_FILE = 'node-bridge.jsonl';
 
 /** Journal path for a runs dir (the bridge host's own runsRoot() value). */
 export function nodeBridgePassJournalPath(runsRoot: string): string {
@@ -78,7 +78,7 @@ function defaultRunsRoot(): string {
  * any well-formed code (a newer build's code is still evidence); the
  * reader folds only this vocabulary.
  */
-export const NODE_BRIDGE_INERT_CODES = [
+const NODE_BRIDGE_INERT_CODES = [
   'bridge-owner-unset',
   'bridge-config-invalid',
   'bridge-disabled',
@@ -99,7 +99,7 @@ export const NODE_BRIDGE_INERT_CODES = [
  * runNodeBridge, and 'router-unavailable' when the mid-pass re-read
  * fails.
  */
-export const NODE_BRIDGE_HELD_CODES = [
+const NODE_BRIDGE_HELD_CODES = [
   'dispatcher-tick-busy',
   'ready-lock-busy',
   'lock-timeout',
@@ -115,7 +115,7 @@ export const NODE_BRIDGE_HELD_CODES = [
  * refusals (including the apply-time 'deadline' stamp), and
  * readBridgeTask's codex-file embed failure codes.
  */
-export const NODE_BRIDGE_ROW_REASONS = [
+const NODE_BRIDGE_ROW_REASONS = [
   'parked_row',
   'invalid_row',
   'invalid_requirements',
@@ -147,7 +147,7 @@ export const NODE_BRIDGE_ROW_REASONS = [
 ] as const;
 
 /** Every lease reconcile action leaseAction can return for a manifest. */
-export const NODE_BRIDGE_LEASE_ACTIONS = [
+const NODE_BRIDGE_LEASE_ACTIONS = [
   'keep-completed',
   'hold-owner-mismatch',
   'hold-router-mismatch',

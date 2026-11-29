@@ -23,8 +23,8 @@ import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { hasRevertEvidence } from './slot-yield.js';
 
 export const LANE_YIELD_SCHEMA = 'lanes.yield.v1';
-export const YIELD_WINDOW_JOBS = 50;
-export const YIELD_MIN_JOBS = 10;
+const YIELD_WINDOW_JOBS = 50;
+const YIELD_MIN_JOBS = 10;
 /** A known yield at or above this counts as high; below it is low. */
 export const YIELD_HIGH = 0.5;
 export const NEUTRAL_WEIGHT = 1;

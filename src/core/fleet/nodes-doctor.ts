@@ -40,8 +40,8 @@ import { capServesLane, readNodesRegistry, readNodesView, registryDiskFree, type
 
 export const NODES_DOCTOR_SCHEMA = 'phantom.nodes-doctor.v1';
 /** Below this the node pool already holds jobs (see drive/nodes/capacity.ts). */
-export const DOCTOR_MIN_DISK_GB = 20;
-export const DOCTOR_LANES = ['claude', 'codex', 'devin', 'gemini', 'local-model'] as const;
+const DOCTOR_MIN_DISK_GB = 20;
+const DOCTOR_LANES = ['claude', 'codex', 'devin', 'gemini', 'local-model'] as const;
 export type DoctorLane = typeof DOCTOR_LANES[number];
 type Unknown = typeof UNKNOWN;
 export type LaneStatus = 'ready' | 'not-installed' | 'signed-out' | 'unknown';
