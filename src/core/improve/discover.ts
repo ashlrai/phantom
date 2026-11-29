@@ -3001,6 +3001,7 @@ import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
+import { sessionFailoverBacklogItems } from './session-failover-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
@@ -5548,6 +5549,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lower bounds, and only the fleet's own repository inherits the
   // items since the journal carries no repo column.
   await feed('nodeBridgeBacklogItems', () => nodeBridgeBacklogItems({ repo }));
+
+  // Session-failover advisory journals (metrics/jobs.jsonl and
+  // metrics/work-market.jsonl under the runs dir): the
+  // session-failover.v1 session_handoff_advisory rows handoff_advice
+  // (contrib/mac/session_handoff.py) shapes — 'rate-limit' verdicts
+  // metric() appends once per job after the usage-limit scan proves a
+  // run produced no work, 'quota-exhausted' verdicts market_metric()
+  // appends every tick a waiting job's standing lane reads zero quota,
+  // target naming the market's chosen lane
+  // (sessionFailoverBacklogItems below). Until now the only consumers
+  // were router-side weight folds (outcomes.ts HANDOFF_EVENT →
+  // weight-proposals.ts), a tuning input that never queued work, while
+  // the sibling feeds own the surrounding evidence — unfed folds
+  // route_decision/unfed_capacity, backoff feeds fold the skip/hold
+  // receipts, session-handoff-backlog folds the checkpoint journals —
+  // so a lane whose sessions kept dying on usage-limit walls or a lane
+  // stuck at zero quota under standing hints never became work. Same
+  // bounded tail reads of both journals; a (trigger, lane) cell emits
+  // only at the recurring bars of three distinct recorded jobs across
+  // two distinct UTC days inside the 7-day window — the
+  // quota-exhausted trigger's per-tick re-records collapse to distinct
+  // jobs and days — truncated tails are stated as lower bounds, and
+  // only the fleet's own repository inherits the items since the
+  // journals carry no repo column.
+  await feed('sessionFailoverBacklogItems', () => sessionFailoverBacklogItems({ repo }));
   // The nightly retro's review-block journal
   // (~/.ashlr/learn/retro-input/review-blocks.jsonl): the {v:1, id,
   // jobId, repo, kind:'review-block', updatedAt, body} rows
