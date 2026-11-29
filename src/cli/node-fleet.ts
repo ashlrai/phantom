@@ -6,6 +6,7 @@ import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
 import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth } from '../core/drive/nodes/state.js';
+import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
@@ -25,6 +26,9 @@ export interface NodeFleetDeps {
   phmVersion?: () => string | null;
   /** This computer's hostname for the join `--node` default; defaults to os.hostname. */
   hostname?: () => string;
+  /** This machine's Node.js runtime, `process.version` spelling, for the join
+   * engines-floor check; defaults to the real runtime. */
+  nodeVersion?: () => string;
   /** Test seam for the standalone join's local-model lane probe
    * (`local-lanes.json` + live headroom → advertised caps); defaults to this
    * machine's real probe. */
@@ -633,6 +637,21 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // sets it — the SSH endpoint's join leaves auth to worker beats.
     let joinAuth: NodeAuth | undefined;
     if (verb === 'join') {
+      // Join is the first command every new node runs, so an unsupported
+      // runtime is refused here — before the hostname default, the sign-in
+      // probes or the store write — with the same floor `phm doctor`
+      // enforces, instead of being discovered later as opaque beat or pull
+      // failures. The check stays in the CLI layer like the --node default
+      // and the version cap: runNodeFleet is shared with the SSH endpoint,
+      // where the joining worker's runtime — not this host's — is what
+      // matters. Like the other state refusals (node-live, session-expired)
+      // this is a valid request the environment cannot serve: exit 1.
+      const runtime = deps.nodeVersion?.() ?? process.version;
+      if (!nodeRuntimeSupported(runtime)) {
+        throw new UsageError('unsupported-runtime',
+          `This computer runs Node.js ${runtime}; Phantom requires stable Node.js ${NODE_RUNTIME_MIN} or newer.`,
+          `Install Node.js ${NODE_RUNTIME_MIN}+ from https://nodejs.org, then rerun the join. Run: phm node --help`, 1);
+      }
       // A standalone join defaults --node to this computer's sanitized hostname,
       // the same default a pool join applies. Like the version cap below it stays
       // in the CLI layer: runNodeFleet is shared with the SSH endpoint, where the

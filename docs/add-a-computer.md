@@ -6,6 +6,11 @@ On the computer to add, install Node.js 22.15.0 or newer, then install Phantom:
 npm install -g @ashlr/phantom
 ```
 
+`phm node join` enforces that floor itself: on an older runtime — or a
+non-stable spelling of one — it refuses before joining and prints the
+install fix, the same verdict `phm doctor` reports, instead of letting the
+node fail later during beats.
+
 Join with the owner scope used by the jobs you want to run; the node ID
 defaults to this computer's hostname, so the shortest join is:
 
