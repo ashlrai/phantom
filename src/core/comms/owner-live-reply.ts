@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory } from '../verse/preferences.js';
 import type { LeaderReply } from '../fleet/mason-outbox.js';
-import type { OwnerChannel } from './leader-mailbox.js';
 import { PHONE_CHANNELS, readOwnerLiveStatus, type PhoneChannel } from './owner-live-status.js';
 import { readOwnerThread, type OwnerThreadOptions } from './owner-thread.js';
 
@@ -134,15 +133,14 @@ export async function sendLeaderReplyToPhone(
     if ('unavailable' in thread) return done('not-delivered');
     if (!input.apply) return done('planned', [], pending);
     // Slack needs the DM it last spoke in; every other channel needs only the owner id.
-    const refs = new Map<OwnerChannel, string>();
-    for (const m of thread.messages) if (m.direction === 'inbound' && m.channelRef) refs.set(m.channel, m.channelRef);
     const sent: PhoneChannel[] = [];
     const receipts: string[] = [];
     for (const channel of pending) {
       const transport = options.transports?.[channel];
       const ownerId = options.settings.owners[channel];
       if (!transport || !ownerId) continue;
-      const ref = refs.get(channel);
+      const ref = [...thread.messages].reverse().find(m =>
+        m.direction === 'inbound' && m.channel === channel && m.senderId === ownerId && m.channelRef)?.channelRef;
       try {
         const destination = destinationHash(channel, ownerId);
         const result = await transport.deliver({ idempotencyKey: `owner-live-${hash.slice(0, 24)}-${destination.slice(7, 31)}`, text: newest.text, ownerId, ...(ref ? { channelRef: ref } : {}) });
