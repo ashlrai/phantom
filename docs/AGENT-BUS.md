@@ -3046,7 +3046,19 @@ same citations `busReplyCitations`, `workerHandoffAnswered`, the conversation
 projection and the pending-work sections credit, so a peer answering under
 either spelling completes the roundtrip while correlation stays untrusted
 routing data; a label that resolves to no identity, and an unreadable
-registry, keep exact-label matching. `fleet bus-follow --to` resolves its stream filter the
+registry, keep exact-label matching. `fleet bus-request`,
+`fleet bus-scatter` and `fleet bus-scatter-retry` also take
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor`, `grok`): every
+peer-authored reply the result carries — the roundtrip's `reply`
+receipt, or each scatter and retry row's `result.reply` — renders as the
+same bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block
+`comms bus read --frame` produces, with the same scrub and 32 KiB clip
+bound, carried as the `framed` field beside the JSON result; the scatter
+text reports append the block after the outcome table so a run with
+unreplied rows never hides them, and a scatter `--output` file stays a
+plain `fleet.bus-scatter.v1` report. Only outcomes carrying a reply frame
+anything — `timeout`, `cancelled`, refused and preview runs frame
+nothing — and a value outside the CLI set is a usage error. `fleet bus-follow --to` resolves its stream filter the
 same way, once when the stream starts: mail addressed under any label of the
 named identity — or to a `group:<channel>:<topic>` address of a channel it
 belongs to, minus the identity's own channel posts — streams, and an
