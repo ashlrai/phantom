@@ -2708,11 +2708,16 @@ To move an agent onto the unified bus:
 4. Drain a `phm bus` mailbox with `phm bus inbox --to <label>` and
    `phm bus ack`, then send new traffic with `phm agents bus dm`. The inbox
    read takes the same filter grammar every other bus read shares —
-   `--from`/`--exclude-from` through the identity registry, `--priority`,
-   `--job`, `--channel`, `--since`/`--before`, `--contains`, `--in-reply-to`,
-   `--thread`, `--id`, `--body-kind` and `--result` — so a large leftover
-   mailbox filters to one job's, one sender's or one outcome's mail instead
-   of paging raw. `--result` keeps only `work.result` bodies reporting that
+   `--from`/`--exclude-from`/`--with` through the identity registry,
+   `--priority`, `--job`, `--channel`, `--since`/`--before`, `--contains`,
+   `--in-reply-to`, `--thread`, `--id`, `--body-kind` and `--result` — so a
+   large leftover mailbox filters to one job's, one sender's, one peer
+   exchange's or one outcome's mail instead of paging raw. `--with` keeps
+   only the peer→`--to` leg of the exchange the mailbox label and one peer
+   name — the same pairwise rule `fleet_bus_inbox`, `comms bus read` and
+   `fleet bus-follow --with` apply — so "our private pending thread with one
+   peer" is one filtered read while the reverse leg stays in the peer's own
+   mailbox. `--result` keeps only `work.result` bodies reporting that
    outcome, the same `WORK_RESULT_OUTCOMES` vocabulary and
    `busBodyResultOutcome` own-field match every other bus read's `--result`
    applies. `--matched` adds `matched`, the true pending total across the
