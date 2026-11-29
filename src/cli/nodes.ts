@@ -40,7 +40,9 @@ It only plans; it launches, moves and stops nothing.
 doctor: what each joined computer is missing before it can take jobs: reachable,
 which lane CLIs (claude, codex, devin, gemini, local model, plus any community
 agent CLI the computer advertises such as aider or goose) are installed and
-signed in, which ashlrai repo clones exist and free disk, with one fix line per gap.
+signed in, the gh login a computer advertising the gh cap last reported
+("ok" routes gh jobs; anything else is a fix or an unknown line), which
+ashlrai repo clones exist and free disk, with one fix line per gap.
 Other computers show unknown where they cannot be checked yet.
 offload: opt-in, off by default. When this computer would hold a launch (over load
 or memory held) and another computer is ready for the lane — a live heartbeat,
@@ -68,6 +70,9 @@ function line(node: NodeRow): string {
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
     `lanes ${unknownOr(node.lanes, lanes => lanes.join(',') || 'none')}`,
+    // Only a gh-advertising computer has a verdict to report; everyone else's
+    // row stays as quiet as before.
+    ...(Array.isArray(node.lanes) && node.lanes.includes('gh') ? [`gh auth ${node.auth}`] : []),
     `jobs ${unknownOr(node.jobsRunning, jobs => String(jobs.length))}`,
   ].join(' | ');
 }

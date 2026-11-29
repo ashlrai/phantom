@@ -118,7 +118,9 @@ Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
 the router keeps work away from that node until one exists.
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
-that its auth is `ok`. A join does not start a worker or recurring heartbeat,
+that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
+(`gh auth ok|missing|unknown`) and `phm nodes doctor` names a missing login as
+a fix line. A join does not start a worker or recurring heartbeat,
 so keep one running in the foreground:
 
 ```sh

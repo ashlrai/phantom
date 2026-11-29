@@ -48,7 +48,7 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
         stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
@@ -74,6 +74,25 @@ describe('readNodesView', () => {
     expect(view.nodes[2]).toMatchObject({ freeMemoryBytes: 'unknown', cpuHeadroomPercent: 'unknown', jobsRunning: [] });
     expect(nodesThatCanTake(view, 'claude').map(row => row.name)).toEqual(['node-a']);
     expect(nodesThatCanTake(view, 'gemini')).toEqual([]);
+  });
+
+  it('reports the gh verdict the live sessions stamped: ok wins, missing beats unknown, expired sessions never report', () => {
+    // The gh fence routing applies is per live session. One session that
+    // probed ok keeps the cap honest even when a sibling never probed;
+    // 'missing' means a check ran and refused on every live session; with
+    // nothing live reporting, the row stays unknown — never a guessed ok.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true), peer('node-d', true)]), registry(
+      [node('node-a'),
+       node('node-b', { caps: ['claude', 'gh'], auth: 'ok' }),
+       node('node-c', { session: 2, caps: ['gh'], auth: 'missing' }),
+       node('node-d', { session: 3, caps: ['gh'], auth: 'ok', expiresAt: NOW - 1 })],
+    )));
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ auth: 'ok' });
+    expect(view.nodes.find(row => row.name === 'node-c')).toMatchObject({ auth: 'missing' });
+    // node-d's only record is expired: its stale 'ok' is history, not a live
+    // report, so the row reports unknown.
+    expect(view.nodes.find(row => row.name === 'node-d')).toMatchObject({ auth: 'unknown' });
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ auth: 'unknown' });
   });
 
   it('frees slots for claims no live session can still act on', () => {
@@ -402,7 +421,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'load', 'cpuHeadroomPercent', 'lanes', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {
@@ -455,6 +474,12 @@ describe('phm nodes', () => {
       'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | jobs 0',
       'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | jobs 0',
     ].join('\n'));
+    vi.restoreAllMocks();
+    // A gh-advertising computer also names the login verdict its live sessions
+    // last reported — the same fence routing applies to gh jobs.
+    const gh = await run([], deps(tailnet([peer('node-b', true)]),
+      registry([node('node-a'), node('node-b', { caps: ['gh'], auth: 'missing' })])));
+    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | jobs 0');
     vi.restoreAllMocks();
     for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
       ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {

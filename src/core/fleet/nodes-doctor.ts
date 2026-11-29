@@ -192,6 +192,20 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
       else if (c.status === 'signed-out') note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
       else if (c.status === 'unknown' && c.reason) note(unknowns, `${row.name}: ${c.reason}`);
     }
+    // gh is a capability, not a lane CLI: its verdict lives on the node record
+    // (`auth`), stamped by the join that advertised gh and refreshed by
+    // --probe-auth beats. Routing refuses gh jobs without 'ok', so a
+    // gh-advertising computer whose live sessions never reported a working
+    // login is a named gap here instead of a cap that silently takes nothing.
+    // Only a live session's verdict counts; an offline or stopped computer is
+    // already covered by its own gap lines.
+    if (row.reachable !== false && row.phantom === 'running' && row.lanes !== UNKNOWN && row.lanes.includes('gh')) {
+      if (row.auth === 'missing') {
+        note(gaps, `${row.name}: gh is not signed in. Run \`gh auth login\` on that computer; the next \`--probe-auth\` beat (or rejoin) reports ok.`);
+      } else if (row.auth === 'unknown') {
+        note(unknowns, `${row.name}: gh login unverified — gh jobs cannot route until a \`--probe-auth\` beat reports ok`);
+      }
+    }
     const diskBytes = probe?.diskFreeBytes ?? registryDiskFree(registry, row, nowMs);
     const diskFreeGb = diskBytes === null ? UNKNOWN : gb(diskBytes);
     if (diskFreeGb === UNKNOWN) note(unknowns, `${row.name}: free disk unknown (no measurement from that computer)`);
