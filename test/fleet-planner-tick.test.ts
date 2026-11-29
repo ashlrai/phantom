@@ -11,11 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cmdFleet } from './fleet-entry.js';
-import { cmdFleetPlannerTick } from './fleet-planner-tick.js';
-import { resolveFleetSubcommand } from './fleet-subcommand-resolve.js';
-import type { PlannerAutorunInput } from '../core/fleet/planner-autorun.js';
-import type { SpawnedPlannerProcess, SpawnLike } from '../core/fleet/planner-run.js';
+import { cmdFleet } from '../src/cli/fleet-entry.js';
+import { cmdFleetPlannerTick } from '../src/cli/fleet-planner-tick.js';
+import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
+import type { PlannerAutorunInput } from '../src/core/fleet/planner-autorun.js';
+import type { SpawnedPlannerProcess, SpawnLike } from '../src/core/fleet/planner-run.js';
 
 // Fixed local clock: Nov 1 2026 12:00. Fixture stamps sit relative to it.
 const NOW = new Date(2026, 10, 1, 12, 0, 0).getTime();
@@ -174,13 +174,17 @@ describe('fleet planner-tick', () => {
     const promptPath = join(dir, 'prompt.md');
     await writeFile(promptPath, PROMPT);
     await writeFile(join(dir, 'queue', 'planner-candidates.json'), slate({ promptPath }));
+    // A successful --apply exits 0 only on productive evidence: an ingest row
+    // stamped inside the pass window (concurrent planners may contribute).
+    await mkdir(join(dir, 'leader', 'drop'), { recursive: true });
+    await writeFile(join(dir, 'leader', 'drop', 'ingested.tsv'), `${localStamp(NOW)}\tRQ-PHX-SEEDED\tclaude\tcmp\twork\tfixture\n`);
     const fake = spawnOk();
     const out: string[] = [];
     const code = await cmdFleetPlannerTick(['--runs-dir', dir, '--apply'], {
       now: NOW, spawn: fake.spawn, output: (text) => out.push(text),
     });
     expect(code).toBe(0);
-    expect(JSON.parse(out.join('\n'))).toMatchObject({ v: 1, provider: 'cmp', outcome: 'ran', exitCode: 0 });
+    expect(JSON.parse(out.join('\n'))).toMatchObject({ v: 1, provider: 'cmp', outcome: 'ran', exitCode: 0, verdict: 'productive' });
     expect(fake.calls).toEqual(['fake-planner --plan']);
     expect(fake.children[0]!.stdinText).toBe(PROMPT);
     // The pass wrote its run log and both observational rows.
