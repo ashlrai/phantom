@@ -1149,6 +1149,39 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['channel', 'read', 'release', '--exclude-from', ''])).toMatchObject({ code: 1, json: { status: 'invalid' } });
   });
 
+  it('filters channel reads by --with to the peer\'s side of an exchange', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'relay'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'create', 'release', '--from', 'atlas', '--member', 'nova', '--member', 'relay'])).json)
+      .toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'post', 'release', '--from', 'atlas', '--text', 'atlas one', '--id', 'w-ch-a1'])).json)
+      .toMatchObject({ status: 'posted' });
+    expect((await run(['channel', 'post', 'release', '--from', 'nova', '--text', 'nova post', '--id', 'w-ch-n'])).json)
+      .toMatchObject({ status: 'posted' });
+    // A third agent's post answering the peer's is the peer's exchange.
+    expect((await run(['channel', 'post', 'release', '--from', 'relay', '--text', 'answer nova', '--reply-to', 'w-ch-n', '--id', 'w-ch-r1'])).json)
+      .toMatchObject({ status: 'posted' });
+    // A post answering a different peer's post is not this peer's exchange.
+    expect((await run(['channel', 'post', 'release', '--from', 'relay', '--text', 'answer atlas', '--reply-to', 'w-ch-a1', '--id', 'w-ch-r2'])).json)
+      .toMatchObject({ status: 'posted' });
+    expect((await run(['channel', 'post', 'release', '--from', 'atlas', '--text', 'atlas two', '--id', 'w-ch-a2'])).json)
+      .toMatchObject({ status: 'posted' });
+
+    const ids = (page: { json: { messages: { envelope: { id: string } }[] } }) =>
+      page.json.messages.map(m => m.envelope.id);
+    // --with keeps the peer's own posts plus every room post citing one.
+    expect(ids(await run(['channel', 'read', 'release', '--with', 'nova']))).toEqual(['w-ch-n', 'w-ch-r1']);
+    expect(ids(await run(['channel', 'read', 'release', '--with', 'agent:nova']))).toEqual(['w-ch-n', 'w-ch-r1']);
+    expect(ids(await run(['channel', 'read', 'release', '--with', 'atlas']))).toEqual(['w-ch-a1', 'w-ch-r2', 'w-ch-a2']);
+    expect(ids(await run(['channel', 'read', 'release', '--with', 'relay']))).toEqual(['w-ch-r1', 'w-ch-r2']);
+    // An unresolvable peer is an honest empty, never a widened match.
+    expect(ids(await run(['channel', 'read', 'release', '--with', 'ghost']))).toEqual([]);
+    // --matched counts the same accepted rows; a blank value fails closed.
+    expect((await run(['channel', 'read', 'release', '--with', 'nova', '--matched'])).json.matched).toBe(2);
+    expect(await run(['channel', 'read', 'release', '--with='])).toMatchObject({ code: 1, json: { status: 'invalid' } });
+  });
+
   it('filters inbox reads by --kind', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

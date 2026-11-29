@@ -562,7 +562,8 @@ unregistered ref answers `unknown-agent` — under the identical
 rooms exist and who may post in them without shelling out to `phm`; it
 accepts no caller root or path and never posts, joins, leaves or renames
 a channel. `phm agents bus channel read <name> [--topic <t>]
-[--from <agent>] [--exclude-from <agent>] [--thread <t>] [--priority P0..P3]
+[--from <agent>] [--exclude-from <agent>] [--with <agent>] [--thread <t>]
+[--priority P0..P3]
 [--job <id>]
 [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
@@ -578,7 +579,17 @@ sender-exclusion rule `comms bus read|watch`'s `--exclude-from`,
 apply, with an unresolvable ref keeping exact-label matching, so a room's
 noisy member never reaches the transcript while every other sender still
 does — and it composes with `--from` so a sender both included and
-excluded matches nothing, `--thread` narrows to
+excluded matches nothing, `--with` keeps the peer's side of an exchange
+in the room — the room analog of every other bus read's `--with`, since
+a transcript has no addressed agent for the pairwise `to`↔peer rule to
+bind: posts the peer authored under any registered label, plus posts
+whose body cites through its own `inReplyTo` field any retained envelope
+the peer authored, wherever that envelope was addressed, the peer's
+authored-envelope ids collecting across the retained scan ahead of each
+row so a reply resolves its citation even outside the shown slice or
+another topic while an expired, never-retained or forward citation, a
+`replyTo` alias and a substring never match and an unresolvable ref
+keeps exact-label matching — `--thread` narrows to
 `note`/`context` bodies carrying that v2 thread label, `--priority`
 keeps only posts stamped with that exact band — the same match
 `comms bus read --priority` applies, and `--since` keeps only posts
