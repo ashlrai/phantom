@@ -75,7 +75,10 @@ Invalid arguments are MCP invalid-params errors.
   one topic. `matched` counts the filter hits inside the bounded tail
   observation, `omitted` the matched hops beyond the shown page —
   `matched` = `returnedHops` + `omitted` on every read — and `truncated`
-  stays honest about rows beyond it.
+  stays honest about rows beyond it. Run `phm fleet bus-hops --json` for the
+  same projection in the CLI. It accepts the same limit and filters via
+  `--limit`, `--from`, `--to`, `--exclude-from`, `--with`, `--id`,
+  `--channel`, and `--topic`.
 
 The standalone server exposes read-only observation tools only — `tools/list`
 returns the full current inventory — without gateway server discovery,

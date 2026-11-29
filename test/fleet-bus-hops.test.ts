@@ -15,6 +15,7 @@ import { appendBusHop } from '../src/core/fleet/bus-hoplog.js';
 import { readBusHops } from '../src/core/fleet/bus-hops.js';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { cmdFleetBusHops } from '../src/cli/fleet-bus-hops.js';
+import { readFleetBusHops } from '../src/mcp/fleet.js';
 
 let root: string;
 let hopFile: string;
@@ -179,6 +180,23 @@ describe('phm fleet bus-hops', () => {
     const pretty = await run(['--root', root, '--channel', 'eng']);
     expect(pretty.out[0]!.includes('\n')).toBe(true);
     expect(pretty.out[0]).toBe(JSON.stringify(JSON.parse(pretty.out[0]!), null, 2));
+  });
+
+  it('prints the same filtered projection as the MCP reader from the default log', async () => {
+    vi.stubEnv('ASHLR_HOME', root);
+    try {
+      expect(appendBusHop(hop('hop-a', 'agent-a', 'group:eng:deploy', { outputTokens: 0 }))).toBe(true);
+      expect(appendBusHop(hop('hop-b', 'agent-b', 'group:eng:general'))).toBe(true);
+
+      const cli = await run(['--channel', 'eng', '--topic', 'deploy', '--json']);
+      const mcp = await readFleetBusHops({ channel: 'eng', topic: 'deploy' });
+
+      expect(cli.code).toBe(0);
+      expect(hopIds(cli)).toEqual(['hop-a']);
+      expect(parsed(cli)).toEqual({ ...mcp, generatedAt: expect.any(String) });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('reports an unreadable log as unreadable with a nonzero exit', async () => {
