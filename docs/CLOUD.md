@@ -2089,7 +2089,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   endpoints, the
   partial-capture proposal share up >=20 points to >=40%, or per-job
   recorded memory footprint (RSS·hours per memory-accounted job) up
-  >=50% on >=5-job endpoints; the snapshot's byEngine split folds the
+  >=50% on >=5-job endpoints, or verified skill-card writes
+  ('skill-library:written' decision rows) stalled at zero against a
+  >=1 prior-window baseline; the snapshot's byEngine split folds the
   same endpoint comparison per (engine, model) cell — a lane that
   recorded >=3 realized merges at the baseline, kept >=3 dispatches
   coming and recorded zero realized merges at the newest endpoint
