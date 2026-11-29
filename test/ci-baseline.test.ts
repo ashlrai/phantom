@@ -1829,6 +1829,76 @@ describe('CI baseline evidence', () => {
     const singleton = await analyzeCiBaseline('owner/repo', github({ installSmoke: true, checkoutRef: 'self', count: 1, pass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
+  it('parses custody workflow step failures per step kind', () => {
+    const failures = parseBaselineFailures(fixture('custody-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['tools/custody/Package.swift > (custody-test)']);
+    expect(failures[0]).toMatchObject({ file: 'tools/custody/Package.swift', names: '(custody-test)' });
+    expect(failures[0]?.excerpt).toContain('Test run with 1 issue(s) failed');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('custody-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // The release build and installer syntax steps group under their own
+    // identities; env: metadata inside the block does not disturb
+    // attribution, and a step failure with no script output still groups.
+    expect(parseBaselineFailures(step(['swift build -c release --package-path tools/custody'], ['error: emit-module command failed with exit code 1', '** BUILD FAILED **'])).map(f => f.testId))
+      .toEqual(['tools/custody/Package.swift > (custody-build)']);
+    expect(parseBaselineFailures(step(['bash -n scripts/install-custody.sh'], ['scripts/install-custody.sh: line 42: syntax error near unexpected token `do\''])).map(f => f.testId))
+      .toEqual(['scripts/install-custody.sh > (custody-installer)']);
+    const env = [
+      '##[group]Run swift test --package-path tools/custody',
+      'swift test --package-path tools/custody',
+      'shell: /bin/bash -e {0}',
+      'env:',
+      '  SWIFT_VERSION: 6.0.3',
+      '##[endgroup]',
+      '** TEST FAILED **',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['tools/custody/Package.swift > (custody-test)']);
+    // A step qualifies only when every script line is the same custody
+    // command: other swift invocations, compound steps, mixed custody
+    // commands, other scripts, uses: actions, cancelled and passing
+    // steps stay unparsed.
+    for (const bad of [
+      step(['swift test'], ['** TEST FAILED **']),
+      step(['swift build --package-path tools/custody'], ['error: no such module']),
+      step(['swift test --package-path tools/custody && swift build -c release --package-path tools/custody'], ['** TEST FAILED **']),
+      step(['swift test --package-path tools/custody', 'swift build -c release --package-path tools/custody'], ['** TEST FAILED **']),
+      step(['bash -n scripts/install-custody.sh', 'bash -n scripts/other.sh'], ['syntax error']),
+      step(['make build'], ['make: *** [all] Error 2']),
+      step(['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'], ['with:', '  persist-credentials: false']),
+      step(['swift test --package-path tools/custody'], ['** TEST FAILED **'], '##[error]The operation was canceled.'),
+      step(['swift test --package-path tools/custody'], ['Test run with 0 issue(s) passed after 1.2 seconds'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups custody failures as master-observed shared-baseline evidence', async () => {
+    // custody.yml never runs on pull_request heads, so its failures are
+    // always master-observed groups: a red custody helper on master
+    // queues a master fix instead of leaving every open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const custody = report.groups.filter(g => g.testId.includes('custody'));
+    expect(custody.map(g => g.testId)).toEqual(['tools/custody/Package.swift > (custody-test)']);
+    expect(custody[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(custody[0]?.brief).toContain('tools/custody/Package.swift > (custody-test)');
+    expect(custody[0]?.brief).toContain('master run no open pull request reproduced');
+    // The group is master-only evidence: the closed input list is
+    // documentary, so a PR touching the workflow or package still leaves
+    // the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared', touched: '.github/workflows/custody.yml' }).gh);
+    expect(caused.groups.find(g => g.testId === 'tools/custody/Package.swift > (custody-test)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));
     expect(failures.map(f => f.testId)).toEqual(['scripts/benchmark-memory.ts > (memory-benchmark)']);
