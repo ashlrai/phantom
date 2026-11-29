@@ -180,7 +180,12 @@ const DOCS = [
   'docs/RESOURCE-EVIDENCE.md',
   'docs/VERSE.md',
   'docs/fleet-health.md',
+  'docs/fleet/conflict-risk.md',
+  'docs/fleet/lane-hold.md',
+  'docs/fleet/main-health.md',
   'docs/fleet/pr-hygiene.md',
+  'docs/fleet/superseded-route.md',
+  'docs/nodes/MUSE.md',
   // Guides held out until completion offered the job, leader, node, notify,
   // release, inbox, apps, mcp, daemon and authority verbs they document.
   'docs/APPS-CONTROL.md',

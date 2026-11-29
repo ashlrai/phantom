@@ -183,8 +183,12 @@ join's profile and adds them back, or a plain-words note and the same command
 in text — so a forgotten flag cannot silently shrink what the node advertises
 (the join-managed `phm-<version>` marker never counts); `beat` answers one line —
 `Heartbeat recorded for <node>` with `(leader)` while the node holds the
-leader lease and `; auth <state>` when the beat carried `--probe-auth` or
-`--auth` — so the `beat --watch` keep-alive stays readable; `status`/`list` name
+leader lease, `; auth <state>` when the beat carried `--probe-auth` or
+`--auth`, and, only when it says something, the admission state the heartbeat
+just applied — `this node is held (<reason>)` for a measured capacity hold or
+`this node advertises zero job slots` for a zero bound — so the `beat --watch`
+keep-alive stays readable yet still tells an alive-but-held node apart from a
+fed one; `status`/`list` name
 the node holding each running claim (`claimed by`, or `no live claim` once the
 claim lapsed or was fenced), show each node's advertised slot bound (`slots=N`,
 or `slots=unbounded` when no bound was ever reported — an absent bound is
@@ -267,6 +271,11 @@ beat parser, so older stores and pool primaries see only the usual beat
 arguments. Every beat's `--json` reply reports the session's new `expiresAt`
 (epoch ms) — the deadline its next beat must land before — so a beater that is
 not running the watch loop can pace itself instead of meeting `session-expired`.
+The reply also carries the node's just-applied admission state — `slots` (the
+advertised bound, absent when none was ever reported) and `held` (the last
+measured capacity hold, absent while none is reported) — so a `--watch` pass or
+an agent polling beats can tell a fed node from an alive-but-held one without a
+separate `status`.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same

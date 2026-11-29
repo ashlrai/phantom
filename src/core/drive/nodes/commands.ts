@@ -463,8 +463,14 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       if (!beat) throw stale(s.nodeId, s.session);
       // expiresAt is the session's new deadline (epoch ms, same convention as
       // renew/complete): a beater outside `beat --watch` learns when its next
-      // beat must land instead of discovering the lapse on the next pull.
+      // beat must land instead of discovering the lapse on the next pull. The
+      // reply also carries the node's admission state the heartbeat just
+      // applied — advertised slots and the measured capacity hold — so a
+      // keep-alive pass can say the node is held instead of only that it is
+      // alive. Both are absent when never reported: unknown stays unknown.
       return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+        ...(beat.slots === undefined ? {} : { slots: beat.slots }),
+        ...(beat.held === undefined ? {} : { held: beat.held }),
         ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
