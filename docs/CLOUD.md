@@ -2085,7 +2085,15 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   latency doubled past 4h on >=8-pair endpoints, the
   partial-capture proposal share up >=20 points to >=40%, or per-job
   recorded memory footprint (RSS·hours per memory-accounted job) up
-  >=50% on >=5-job endpoints; a frozen
+  >=50% on >=5-job endpoints; the snapshot's byEngine split folds the
+  same endpoint comparison per (engine, model) cell — a lane that
+  recorded >=3 realized merges at the baseline, kept >=3 dispatches
+  coming and recorded zero realized merges at the newest endpoint
+  (engine-merge-stall), or whose cost per realized merge rose >=50%
+  with >=3 merges on both endpoints (engine-cost-rise) — each cell
+  emitting its own hash-suffixed item naming the engine and model so
+  a second regressing lane still becomes work, at most 3 offenders
+  per (window, signal); a frozen
   journal, degraded endpoints, thin series and improving moves emit
   nothing, degraded reads are stated inside the prompts, and items
   emit only for the fleet's own repository since the journal describes

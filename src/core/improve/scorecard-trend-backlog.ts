@@ -72,6 +72,22 @@
  *    newest per-job RSS·hours reached ≥SCORECARD_MEMORY_RISE_RATIO
  *    times the prior's. Improvements, flat moves and
  *    recoveries emit nothing.
+ *  - The byEngine split folds per (engine, model) cell under the same
+ *    endpoint rules. computeFleetScorecard writes byEngine only when
+ *    the decisions+proposal+identity attribution join succeeded, so a
+ *    non-empty validated split is itself the health proof; each cell
+ *    item names its engine and model and ids hash the cell identity —
+ *    `fleet-scorecard-<window>-<engine-signal>-<hash>` — so a second
+ *    engine regressing behind an existing item still becomes work,
+ *    and a recovered cell simply stops re-adding. engine-merge-stall
+ *    fires when a cell that recorded ≥ENGINE_MERGE_PRIOR_MIN realized
+ *    merges at the prior endpoint still dispatched ≥
+ *    ENGINE_DISPATCH_MIN proposals at the newest yet recorded zero
+ *    realized merges; engine-cost-rise fires when a cell's realized
+ *    merges stayed ≥ENGINE_COST_MIN_MERGES at both endpoints and its
+ *    cost per realized merge rose ≥SCORECARD_COST_RISE_RATIO from a
+ *    positive baseline. At most ENGINE_CELL_MAX offenders emit per
+ *    (window, signal), strongest continued spend first.
  *  - Degradation is stated, never hidden. When the bounded read
  *    stopped early, skipped invalid rows or hit unreadable partition
  *    files, every prompt says so — endpoint values remain recorded
@@ -79,13 +95,16 @@
  *  - Fleet machinery only: the journal describes this install's fleet
  *    scorecard and carries no repository column, so items emit only
  *    for the fleet's own repository — the same last-segment rule the
- *    sibling fleet-evidence sources apply. Item ids name the
+ *    sibling fleet-evidence sources apply. Scalar item ids name the
  *    (window, signal) cell — `fleet-scorecard-<window>-<signal>` —
  *    never the counts, so a refresh re-derives the same id and
  *    appendUserBacklogItems adds only what is new; shifted values do
  *    not spawn twin items, and a signal that recovers simply stops
- *    re-adding.
+ *    re-adding. Engine cells name their (engine, model) identity in
+ *    the id hash instead, so each regressing lane keeps its own item.
  */
+import { createHash } from 'node:crypto';
+
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
@@ -95,7 +114,7 @@ import {
 } from '../fleet/scorecard-history.js';
 import type { ScorecardWindow } from '../fleet/scorecard.js';
 
-/** Most items one call may emit; eight signals across two windows cap at sixteen. */
+/** Most items one call may emit; the scalar signals and per-engine cells share the cap. */
 export const SCORECARD_TREND_MAX_ITEMS = 6;
 const SCORECARD_TREND_ITEM_HARD_MAX = 12;
 /**
@@ -147,6 +166,14 @@ const SCORECARD_PARTIAL_SHARE_JUMP = 0.2;
 const SCORECARD_MEMORY_MIN_JOBS = 5;
 /** Per-job RSS·hour rise ratio that counts as a regression. */
 const SCORECARD_MEMORY_RISE_RATIO = 1.5;
+/** Realized merges a byEngine cell must record at the prior endpoint before a stall can speak. */
+const ENGINE_MERGE_PRIOR_MIN = 3;
+/** Continued dispatches a stalled byEngine cell must still record at the newest endpoint. */
+const ENGINE_DISPATCH_MIN = 3;
+/** Realized merges a byEngine cell must record at BOTH endpoints before its cost ratio can speak. */
+const ENGINE_COST_MIN_MERGES = 3;
+/** Offending byEngine cells emitted per (window, signal); the rest wait for next passes. */
+const ENGINE_CELL_MAX = 3;
 /** Backlog title cap mirrored from validBacklogItem. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: scorecard evidence is this repo's machinery. */
@@ -501,6 +528,223 @@ function scorecardTrendItem(
   };
 }
 
+// ---------------------------------------------------------------------------
+// byEngine per-cell regressions
+// ---------------------------------------------------------------------------
+
+/** One validated byEngine split row — the fields the engine signals read. */
+interface EngineSplitEntry {
+  engine: string;
+  model: string;
+  dispatches: number;
+  realizedMerges: number;
+  costUsd: number;
+  costPerRealizedMergeUsd: number | null;
+}
+
+function nonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * The snapshot's byEngine split as validated entries, or undefined when
+ * the section cannot speak. computeFleetScorecard writes byEngine only
+ * when the decisions+proposal+identity attribution join succeeded
+ * (buildEngineSplits returns [] otherwise), so a non-empty well-formed
+ * split is itself the health proof — rows failing the writer's own
+ * contract are skipped like the reader's malformed-line handling, and
+ * an empty or absent split yields nothing rather than a fabricated
+ * zero-activity read.
+ */
+function engineSplitEntries(record: ScorecardSnapshotRecord): EngineSplitEntry[] | undefined {
+  const scorecard: unknown = record.scorecard;
+  if (!isRecord(scorecard)) return undefined;
+  const byEngine: unknown = scorecard['byEngine'];
+  if (!Array.isArray(byEngine)) return undefined;
+  const entries: EngineSplitEntry[] = [];
+  for (const raw of byEngine) {
+    if (!isRecord(raw)) continue;
+    const engine = raw['engine'];
+    const model = raw['model'];
+    if (typeof engine !== 'string' || engine.trim() === '' || engine.length > 128) continue;
+    if (typeof model !== 'string' || model.trim() === '' || model.length > 256) continue;
+    const dispatches = nonNegativeNumber(raw['dispatches']);
+    const realizedMerges = nonNegativeNumber(raw['realizedMerges']);
+    const costUsd = nonNegativeNumber(raw['costUsd']);
+    const rawCostPer = raw['costPerRealizedMergeUsd'];
+    let costPerRealizedMergeUsd: number | null;
+    if (rawCostPer === null) {
+      costPerRealizedMergeUsd = null;
+    } else {
+      const costPer = nonNegativeNumber(rawCostPer);
+      if (costPer === undefined) continue;
+      costPerRealizedMergeUsd = costPer;
+    }
+    if (dispatches === undefined || realizedMerges === undefined || costUsd === undefined) continue;
+    entries.push({ engine, model, dispatches, realizedMerges, costUsd, costPerRealizedMergeUsd });
+  }
+  return entries.length > 0 ? entries : undefined;
+}
+
+/** One regressing (engine, model) cell across the two endpoints. */
+interface EngineSplitCell {
+  engine: string;
+  model: string;
+  prior: EngineSplitEntry;
+  newest: EngineSplitEntry;
+}
+
+interface EngineSignalSpec {
+  /** Item-id signal key: `fleet-scorecard-<window>-<key>-<hash>`; keys carry the `engine-` prefix. */
+  key: string;
+  /** Regressing cells, deterministic order — strongest continued spend first. */
+  cells(prior: readonly EngineSplitEntry[], newest: readonly EngineSplitEntry[]): EngineSplitCell[];
+  evidenceLine(cell: EngineSplitCell, prior: SeriesPoint, newest: SeriesPoint, window: ScorecardWindow): string;
+  title(window: ScorecardWindow, cell: EngineSplitCell): string;
+  body: string;
+}
+
+function engineKey(entry: Pick<EngineSplitEntry, 'engine' | 'model'>): string {
+  return JSON.stringify([entry.engine, entry.model]);
+}
+
+function indexByEngine(entries: readonly EngineSplitEntry[]): Map<string, EngineSplitEntry> {
+  const map = new Map<string, EngineSplitEntry>();
+  for (const entry of entries) map.set(engineKey(entry), entry);
+  return map;
+}
+
+function sortCells(cells: EngineSplitCell[], rank: (cell: EngineSplitCell) => number): EngineSplitCell[] {
+  return cells.sort((a, b) =>
+    rank(b) - rank(a) ||
+    b.newest.dispatches - a.newest.dispatches ||
+    a.engine.localeCompare(b.engine) ||
+    a.model.localeCompare(b.model));
+}
+
+const ENGINE_SIGNALS: readonly EngineSignalSpec[] = [
+  {
+    key: 'engine-merge-stall',
+    cells(prior, newest) {
+      const newestByKey = indexByEngine(newest);
+      const cells: EngineSplitCell[] = [];
+      const seen = new Set<string>();
+      for (const p of prior) {
+        const key = engineKey(p);
+        if (seen.has(key) || p.realizedMerges < ENGINE_MERGE_PRIOR_MIN) continue;
+        const n = newestByKey.get(key);
+        if (n === undefined || n.realizedMerges !== 0 || n.dispatches < ENGINE_DISPATCH_MIN) continue;
+        seen.add(key);
+        cells.push({ engine: p.engine, model: p.model, prior: p, newest: n });
+      }
+      return sortCells(cells, (cell) => cell.newest.dispatches);
+    },
+    evidenceLine: ({ prior: p, newest: n }, priorPoint, newestPoint, window) =>
+      `- ${window} byEngine '${p.engine}:${p.model}': realized merges ${p.realizedMerges} → ${n.realizedMerges} (${utcDay(priorPoint.tsMs)} → ${utcDay(newestPoint.tsMs)}) while dispatches continued ${p.dispatches} → ${n.dispatches}; engine spend ${usd(p.costUsd)} → ${usd(n.costUsd)}.`,
+    title: (window, cell) =>
+      `Fleet scorecard ${window}: '${cell.engine}:${cell.model}' dispatched ${cell.newest.dispatches}× but recorded 0 realized merges week over week`,
+    body: `byEngine splits the window's decisions-ledger attribution per producer engine+model (ScorecardEngineSplit via buildEngineSplits in src/core/fleet/scorecard.ts): dispatches count 'proposed' rows, realizedMerges counts the authenticated realized-merge selection attributed through each proposal's producer identity, and costUsd sums the recorded producer spend on those rows. A cell that shipped ≥${ENGINE_MERGE_PRIOR_MIN} realized merges at the baseline endpoint, kept dispatching ≥${ENGINE_DISPATCH_MIN} proposals, and recorded zero realized merges at the newest endpoint means the fleet is still paying that lane for work that stopped landing — check the lane's seat capacity and health, model catalog drift, grant stage and engine availability, rate limits, and whether its dispatches are failing, being held or being routed to recuts. The fleet-level merges.realized signal only sees the total; this cell names which engine carried the stall. \`phm fleet scorecard --json\` exposes byEngine live.`,
+  },
+  {
+    key: 'engine-cost-rise',
+    cells(prior, newest) {
+      const newestByKey = indexByEngine(newest);
+      const cells: EngineSplitCell[] = [];
+      const seen = new Set<string>();
+      for (const p of prior) {
+        const key = engineKey(p);
+        if (seen.has(key)) continue;
+        const n = newestByKey.get(key);
+        if (n === undefined || p.realizedMerges < ENGINE_COST_MIN_MERGES ||
+          n.realizedMerges < ENGINE_COST_MIN_MERGES ||
+          p.costPerRealizedMergeUsd === null || p.costPerRealizedMergeUsd <= 0 ||
+          n.costPerRealizedMergeUsd === null) continue;
+        if (n.costPerRealizedMergeUsd < p.costPerRealizedMergeUsd * SCORECARD_COST_RISE_RATIO) continue;
+        seen.add(key);
+        cells.push({ engine: p.engine, model: p.model, prior: p, newest: n });
+      }
+      return sortCells(cells, (cell) =>
+        (cell.newest.costPerRealizedMergeUsd ?? 0) / (cell.prior.costPerRealizedMergeUsd ?? 1));
+    },
+    evidenceLine: ({ prior: p, newest: n }, priorPoint, newestPoint, window) =>
+      `- ${window} byEngine '${p.engine}:${p.model}': cost per realized merge ${usd(p.costPerRealizedMergeUsd ?? 0)} → ${usd(n.costPerRealizedMergeUsd ?? 0)} (${utcDay(priorPoint.tsMs)} → ${utcDay(newestPoint.tsMs)}) across ${p.realizedMerges} → ${n.realizedMerges} realized merges; engine spend ${usd(p.costUsd)} → ${usd(n.costUsd)} on ${p.dispatches} → ${n.dispatches} dispatches.`,
+    title: (window, cell) =>
+      `Fleet scorecard ${window}: '${cell.engine}:${cell.model}' cost per realized merge up ≥50% week over week`,
+    body: `byEngine.costPerRealizedMergeUsd is the cell's recorded producer spend divided by its realized merges (ScorecardEngineSplit via buildEngineSplits in src/core/fleet/scorecard.ts) — the per-engine counterpart of the fleet-level cost.perMergedChangeUsd signal. A ≥50% week-over-week rise at ≥${ENGINE_COST_MIN_MERGES} realized merges on both endpoints means this lane's merges got more expensive — separate spend growth from merge-count shrink on the same cells (costUsd and realizedMerges are both quoted), then check what drove it: larger contexts or diffs, retry and recut spend, model or tier drift on the seat, or a slower merge path inflating per-merge cost. The fleet-level cost-rise signal only sees the pooled figure; this cell names which engine carried the rise. \`phm fleet scorecard --json\` exposes byEngine live.`,
+  },
+];
+
+function engineScorecardPrompt(
+  spec: EngineSignalSpec,
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  cell: EngineSplitCell,
+  prior: SeriesPoint,
+  newest: SeriesPoint,
+  degraded: readonly string[],
+): string {
+  const spanDays = Math.max(1, Math.round((newest.tsMs - points[0]!.tsMs) / DAY_MS));
+  return [
+    `Phantom's fleet scorecard history journal shows a sustained regression on the ${window} trailing window — the fleet's own north-star telemetry this backlog exists to act on.`,
+    '',
+    'Recorded snapshot evidence (append-only journal values, never estimates):',
+    spec.evidenceLine(cell, prior, newest, window),
+    `- Series: ${points.length} snapshot(s) spanning ~${spanDays} day(s) ending ${utcDay(newest.tsMs)}; the baseline is the newest snapshot at least 7 days older (${utcDay(prior.tsMs)}); both endpoints' byEngine split was populated — computeFleetScorecard writes it only when the decisions+proposal+identity attribution join succeeded, so a non-empty split is the health proof.`,
+    ...degraded,
+    '',
+    spec.body,
+    '',
+    `The journal is ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — appendScorecardSnapshot writes it and readScorecardHistory reads it (src/core/fleet/scorecard-history.ts); computeFleetScorecard builds each snapshot (src/core/fleet/scorecard.ts). Its only other readers are the Growth charts and the fleet-history API — trend surfaces, never a fold into work. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function engineScorecardItem(
+  spec: EngineSignalSpec,
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  cell: EngineSplitCell,
+  prior: SeriesPoint,
+  newest: SeriesPoint,
+  degraded: readonly string[],
+  repo: string,
+): CloudBacklogItem {
+  const cellHash = createHash('sha256')
+    .update(JSON.stringify([spec.key, cell.engine, cell.model]))
+    .digest('hex')
+    .slice(0, 16);
+  return {
+    id: `fleet-scorecard-${window}-${spec.key}-${cellHash}`,
+    title: spec.title(window, cell).slice(0, MAX_TITLE_CHARS),
+    prompt: engineScorecardPrompt(spec, window, points, cell, prior, newest, degraded),
+    area: 'fleet-scorecard',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/**
+ * The comparable endpoint pair for one window series, or undefined when
+ * the series cannot speak: too few snapshots, a frozen or future-dated
+ * newest point (the writer appends at most daily while Verse is up, so
+ * silence is ambiguous, never proof), or no snapshot at least
+ * SCORECARD_COMPARE_LAG_MS older than the newest.
+ */
+function endpointPair(
+  points: readonly SeriesPoint[] | undefined,
+  nowMs: number,
+): { prior: SeriesPoint; newest: SeriesPoint } | undefined {
+  if (points === undefined || points.length < SCORECARD_MIN_SERIES_POINTS) return undefined;
+  const newest = points[points.length - 1]!;
+  if (nowMs - newest.tsMs > SCORECARD_FRESH_MS ||
+    newest.tsMs - nowMs > SCORECARD_FUTURE_TOLERANCE_MS) return undefined;
+  for (let i = points.length - 2; i >= 0; i--) {
+    if (newest.tsMs - points[i]!.tsMs >= SCORECARD_COMPARE_LAG_MS) {
+      return { prior: points[i]!, newest };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Backlog items for sustained week-over-week regressions in the fleet
  * scorecard history journal. Total: any read or fold failure yields no
@@ -524,24 +768,35 @@ export async function scorecardTrendBacklogItems(opts: ScorecardTrendItemsOption
       for (const window of WINDOWS) {
         if (items.length >= limit) return items;
         const points = seriesByWindow.get(window);
-        if (points === undefined || points.length < SCORECARD_MIN_SERIES_POINTS) continue;
-        const newest = points[points.length - 1]!;
-        // A frozen or future-dated journal cannot evidence a current
-        // regression — the writer appends at most daily while Verse is
-        // up, so silence is ambiguous, never proof.
-        if (nowMs - newest.tsMs > SCORECARD_FRESH_MS ||
-          newest.tsMs - nowMs > SCORECARD_FUTURE_TOLERANCE_MS) continue;
-        let prior: SeriesPoint | undefined;
-        for (let i = points.length - 2; i >= 0; i--) {
-          if (newest.tsMs - points[i]!.tsMs >= SCORECARD_COMPARE_LAG_MS) { prior = points[i]; break; }
-        }
-        if (prior === undefined) continue;
+        const pair = endpointPair(points, nowMs);
+        if (pair === undefined) continue;
+        const { prior, newest } = pair;
         const priorValue = endpointValue(prior.record, spec.section, spec.field);
         const newestValue = endpointValue(newest.record, spec.section, spec.field);
         if (priorValue === undefined || newestValue === undefined) continue;
         const evaln: SignalEvaluation = { prior, newest, priorValue, newestValue };
         if (!spec.fires(evaln)) continue;
-        items.push(scorecardTrendItem(spec, window, points, evaln, degraded, repo));
+        items.push(scorecardTrendItem(spec, window, points!, evaln, degraded, repo));
+      }
+    }
+    // Per-engine outcome cells: the byEngine split's own regressions,
+    // emitted per (engine, model) so a second lane stalling behind an
+    // existing item still becomes work. Same endpoint pair, freshness
+    // and limit rules as the scalar signals above.
+    for (const spec of ENGINE_SIGNALS) {
+      for (const window of WINDOWS) {
+        if (items.length >= limit) return items;
+        const points = seriesByWindow.get(window);
+        const pair = endpointPair(points, nowMs);
+        if (pair === undefined) continue;
+        const { prior, newest } = pair;
+        const priorEntries = engineSplitEntries(prior.record);
+        const newestEntries = engineSplitEntries(newest.record);
+        if (priorEntries === undefined || newestEntries === undefined) continue;
+        for (const cell of spec.cells(priorEntries, newestEntries).slice(0, ENGINE_CELL_MAX)) {
+          if (items.length >= limit) return items;
+          items.push(engineScorecardItem(spec, window, points!, cell, prior, newest, degraded, repo));
+        }
       }
     }
     return items;
