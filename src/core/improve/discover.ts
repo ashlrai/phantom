@@ -1413,6 +1413,18 @@
  *     proven pick counts, truncation is stated as a lower bound, and
  *     only the fleet's own repository inherits the items since the
  *     journals are this install's selector machinery;
+ *   - the pick grader's recurring adverse accuracy cells: the same
+ *     grades.jsonl verdict fields — per-window hit rate (did the merge
+ *     prediction's side-of-0.5 call match whether the pick actually
+ *     merged) and mean absolute error — folded into
+ *     pickAccuracyBacklogItems below. Until now the journal's only
+ *     readers were runPickGrader itself, the coverage fold's row counts
+ *     and `phm select`'s stderr accuracy line, so a weight model that
+ *     kept missing or merge priors that kept pointing funding at work
+ *     that did not hold never became work. A (window, kind) cell emits
+ *     only at enough valid in-window grades across enough distinct UTC
+ *     days, each window emits its own item, and only the fleet's own
+ *     repository inherits the items;
  *   - the efficiency baseline's recurring ranked bottleneck cells:
  *     the top-N `ranked` measured-cost items each hourly
  *     ashlr.efficiency-hourly/v1 row of
@@ -3050,6 +3062,7 @@ import { slackBridgeBacklogItems } from './slack-bridge-backlog.js';
 import { slackOutboundBacklogItems } from './slack-outbound-backlog.js';
 import { selectorPicksBacklogItems } from './selector-picks-backlog.js';
 import { pickGradeBacklogItems } from './pick-grade-backlog.js';
+import { pickAccuracyBacklogItems } from './pick-accuracy-backlog.js';
 import { efficiencyBacklogItems } from './efficiency-backlog.js';
 import { landingsBacklogItems } from './landings-backlog.js';
 import { gitContentionBacklogItems } from './git-contention-backlog.js';
@@ -5097,6 +5110,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // as stated lower bounds, and only the fleet's own repository
   // inherits the items since the journals are this install's machinery.
   await feed('pickGradeBacklogItems', () => pickGradeBacklogItems({ repo }));
+
+  // Pick-grader accuracy: whether the grades say the predictor itself is
+  // any good. pickGradeBacklogItems folds whether grades LAND and
+  // selectorPicksBacklogItems folds what the picks' jobs did; this folds
+  // the grades journal's own verdict fields — the per-(window) hit rate
+  // (did the merge prediction's side-of-0.5 call match whether the pick
+  // actually merged) and mean absolute error. Until now grades.jsonl's
+  // only readers were runPickGrader itself, the coverage fold's row
+  // counts and `phm select`'s stderr accuracy line — a report someone
+  // had to run — so a weight model that kept missing, or merge priors
+  // that kept pointing funding at work that did not hold, never became
+  // work. A (window, kind) cell emits only at PICK_ACCURACY_MIN_GRADES
+  // valid in-window grades across PICK_ACCURACY_MIN_DAYS distinct UTC
+  // days, each window emits its own item, truncated tails fold as stated
+  // lower bounds, and only the fleet's own repository inherits the items
+  // since the journal is this install's grader record.
+  await feed('pickAccuracyBacklogItems', () => pickAccuracyBacklogItems({ repo }));
 
   // Efficiency baseline ranked bottleneck cells: the top-N `ranked`
   // measured-cost items each hourly ashlr.efficiency-hourly/v1 row of
