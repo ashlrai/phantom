@@ -247,6 +247,72 @@ describe('CI baseline evidence', () => {
     expect(report.master.known).toBe(false);
     expect(calls.some(c => (c[1] ?? '').includes('/runs/50/jobs'))).toBe(true);
   });
+  it.each([
+    ['.github/workflows/pr-topology.yml', 'fresh'],
+    ['.github/workflows/mystery-pr-tool.yml', 'unknown'],
+  ] as const)(
+    'scopes PR freshness evidence by workflow checkout provability (%s)',
+    async (path, expected) => {
+      // A second workflow ran on the PR head branch. pr-topology's
+      // pull_request_target checkout resolves to the default branch, so
+      // its log can never prove the head and is excluded like the
+      // master-side automation set; an unrecognized workflow still counts
+      // and its unverifiable log keeps the PR unknown.
+      const { gh } = github();
+      const endpoints: string[] = [];
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const endpoint = args[1] ?? '';
+        endpoints.push(endpoint);
+        if (endpoint.includes('/actions/runs?')) {
+          const params = new URLSearchParams(endpoint.split('?')[1]);
+          if (params.get('branch') !== 'feature') return gh(args);
+          const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+          base.total_count += 1;
+          base.workflow_runs.push({ id: 50, workflow_id: 78, status: 'completed', conclusion: 'failure', head_sha: head, event: 'pull_request_target', path });
+          return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+        }
+        if (endpoint.includes('/runs/50/jobs')) {
+          return { ok: true, stdout: JSON.stringify({ total_count: 1, jobs: [{ id: 60, conclusion: 'failure', head_sha: head }] }), stderr: '' };
+        }
+        if (endpoint.includes('/jobs/60/logs')) {
+          return { ok: true, stdout: '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  ref: master\n##[endgroup]\n##[error]Process completed with exit code 1.\n', stderr: '' };
+        }
+        return gh(args);
+      });
+      expect(report.freshness[0]).toMatchObject({ state: expected });
+      if (expected === 'fresh') {
+        // The excluded observer never entered evidence collection: no
+        // jobs or logs call was made for its run.
+        expect(endpoints.some(e => e.includes('/runs/50/'))).toBe(false);
+      } else {
+        expect(report.freshness[0]).toMatchObject({ reason: 'unreadable-log-or-unverified-checkout' });
+        expect(endpoints.some(e => e.includes('/runs/50/jobs'))).toBe(true);
+      }
+    },
+  );
+  it('reads unknown when a PR branch has only non-check observer runs', async () => {
+    // With every branch run excluded, no check evidence exists for the
+    // head: freshness stays unknown rather than reading fresh on zero
+    // evidence.
+    const { gh } = github({ count: 1 });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('branch') !== 'feature') return gh(args);
+      return {
+        ok: true,
+        stdout: JSON.stringify({
+          total_count: 1,
+          workflow_runs: [{ id: 50, workflow_id: 78, status: 'completed', conclusion: 'success', head_sha: head, event: 'pull_request_target', path: '.github/workflows/pr-topology.yml' }],
+        }),
+        stderr: '',
+      };
+    });
+    expect(report.freshness).toMatchObject([
+      { state: 'unknown', reason: 'missing-or-capped-runs' },
+    ]);
+  });
   it('reads default-reporter file-pass lines as master pass evidence', async () => {
     // The default reporter prints `✓ file (N tests)` for a green module and
     // no per-test pass lines; a green module means every test in it passed.

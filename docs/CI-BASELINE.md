@@ -37,6 +37,23 @@ leave probable-flake and update-branch readiness unreachable. The exclusion is d
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails
 toward unknown, never toward clean.
+The same head-proof rule scopes the per-PR freshness query: the newest run
+of every workflow on a PR's head branch must verify its checkout against
+the PR head or the PR reads `unknown`. `pr-topology.yml` — the
+`pull_request_target` PR-topology observer — is excluded by the same
+criterion (`NON_CHECK_PR_WORKFLOWS`, matched by workflow file basename):
+it deliberately checks out the default branch so the trusted auditor
+script runs under the base token while the untrusted PR tree is only
+inspected through the API, so its checkout can never resolve to the PR
+head and its verdict is non-authoritative shadow telemetry that must
+never authorize a merge. Counted as evidence, its newest run would mark
+every PR it touched `unknown` permanently — per-workflow dedupe keeps it
+as that workflow's latest run and no check run can displace it — and a
+stale observer run could even pin the PR at `stale-head` after the
+workflow was disabled. The exclusion is again deliberately narrow: an
+unrecognized workflow on a PR branch still counts and fails toward
+unknown, and a branch left with only non-check observer runs reads
+`unknown` (`missing-or-capped-runs`), never `fresh` on zero evidence.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`

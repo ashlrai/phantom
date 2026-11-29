@@ -54,6 +54,27 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'publish-canonical-npm.yml',
   'preflight-fixer.yml',
 ]);
+// PR-head workflow runs that observe pull requests without checking the
+// ref's code, excluded from the per-PR freshness evidence by the same
+// criterion as NON_CHECK_MASTER_WORKFLOWS: the checkout can never prove
+// the analyzed head. The `?branch=<headRefName>` query returns the newest
+// run of every workflow that ever ran on the branch, and each surviving
+// run must verify its checkout against the PR head or the PR reads
+// unknown. `pr-topology.yml` is a pull_request_target auditor: it checks
+// out the default branch on purpose (the trusted auditor script runs
+// under the base token while the untrusted PR tree is only inspected
+// through the API), so its `ref:` echo resolves to a branch name, never
+// the head SHA, and its logs can never satisfy the head-proof rule. Its
+// verdict is non-authoritative shadow telemetry that must never
+// authorize a merge — not a check of the ref. Counted as evidence, its
+// newest run would mark every PR it touched unknown permanently, because
+// per-workflow dedupe keeps it as that workflow's latest run and no
+// ci.yml run can displace it. The exclusion is deliberately narrow: a
+// pull_request_target (or any other) workflow the list has never seen
+// still counts and fails toward unknown.
+const NON_CHECK_PR_WORKFLOWS = new Set([
+  'pr-topology.yml',
+]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
 function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, total: number | undefined): rows is T[] {
@@ -2721,7 +2742,15 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       continue;
     }
     const seen = new Set<number>();
-    const latest = data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    const latest = data.workflow_runs
+      .filter(r => !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(r.path)))
+      .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    // Every run on the branch was a non-check observer, so no check
+    // evidence exists for this head: unknown, never fresh.
+    if (latest.length === 0) {
+      freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
+      continue;
+    }
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;
