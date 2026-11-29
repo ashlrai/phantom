@@ -217,6 +217,23 @@ export interface BusBoardSenderFilter {
   excludeFrom?: (sender: string) => boolean;
 }
 
+/** Largest `--limit` one board list/read page accepts; the store itself caps each collection at MAX_RECORDS. */
+export const BUS_BOARD_READ_LIMIT_MAX = 1_000;
+
+/**
+ * The `--limit` page the board's list and thread reads share: the first
+ * `limit` rows of the filtered order, `matched` the filtered total before
+ * the slice and `omitted` the rows beyond the shown page — the same
+ * honest-truncation pair `agents bus claim list --limit` reports, so a
+ * capped read never passes a truncated slice off as the whole board.
+ * Without `limit` every row returns and no counts are invented.
+ */
+export function busBoardPageRows<T>(rows: readonly T[], limit?: number): { rows: T[]; matched?: number; omitted?: number } {
+  if (limit === undefined) return { rows: rows.slice() };
+  const items = rows.slice(0, limit);
+  return { rows: items, matched: rows.length, omitted: rows.length - items.length };
+}
+
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_RECORDS = 10_000;
 /** Item rows one pending digest section shows; `matched` keeps the true totals. */
