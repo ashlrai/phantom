@@ -835,6 +835,78 @@ describe('scorecardTrendBacklogItems', () => {
     })).toEqual([]);
   });
 
+  it('emits a verdict-pairing-starved item when proposed→judged pairs hit zero while judge calls and filings continue', async () => {
+    const H = 60 * 60 * 1000;
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const starved = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        latency: starved
+          ? { sampleSize: 0 }
+          : { median: 2 * H, mean: 2.5 * H, sampleSize: 12 },
+        judge: { calls: 20, rate: 0.1, failures: { parse: 1, network: 1, total: 2 } },
+        proposals: { value: starved ? 6 : 5 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-verdict-pairing-starved']);
+    const item = items[0]!;
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('proposed→judged latency pairs: 12 recorded pair(s)');
+    expect(item.prompt).toContain('→ 0');
+    expect(item.prompt).toContain("20 'judged' call(s)");
+    expect(item.prompt).toContain('6 filed proposal(s)');
+    expect(item.prompt).toContain('sandboxed-engine');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps verdict-pairing-starved honest: thin priors, thin liveness, nonzero newest, degraded endpoints and the 30d window behave', async () => {
+    const H = 60 * 60 * 1000;
+    const mk = (
+      newest: LatencyInit,
+      prior: LatencyInit,
+      newestJudge: JudgeInit = { calls: 20, rate: 0.1 },
+      newestFiled: number | null = 6,
+      newestProposalsSq: Sq = SQ,
+      newestJudgeSq: Sq = SQ,
+      window: '7d' | '30d' = '7d',
+    ): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, window, scorecard({
+          latency: d === 1 ? newest : prior,
+          judge: d === 1 ? { ...newestJudge, sq: newestJudgeSq } : { calls: 20, rate: 0.1 },
+          proposals: { value: d === 1 ? newestFiled : 5, sq: d === 1 ? newestProposalsSq : SQ },
+        })));
+      }
+      return history(records);
+    };
+    const run = (h: ScorecardHistoryReadResult) => scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: h, now: new Date(NOW),
+    });
+    const priorPairs = { median: 2 * H, mean: 2.5 * H, sampleSize: 12 };
+    const zeroPairs = { sampleSize: 0 };
+    // Prior under the ≥8-pair baseline — a fleet that never paired cannot starve.
+    expect(await run(mk(zeroPairs, { median: 2 * H, mean: 2.5 * H, sampleSize: 5 }))).toEqual([]);
+    // Newest 'judged' calls under the ≥10-call liveness bar — thin calls cannot prove the join broke.
+    expect(await run(mk(zeroPairs, priorPairs, { calls: 5, rate: null }))).toEqual([]);
+    // Newest filed proposals under the ≥3 intake bar — dead intake is proposals-stall's claim, not this one's.
+    expect(await run(mk(zeroPairs, priorPairs, { calls: 20, rate: 0.1 }, 2))).toEqual([]);
+    // A nonzero thin newest — pairs still record, so the join is not broken.
+    expect(await run(mk({ sampleSize: 3 }, priorPairs))).toEqual([]);
+    // Degraded latency, judge or proposals sections at the newest endpoint withhold the cell.
+    expect(await run(mk({ ...zeroPairs, sq: DEGRADED_SQ }, priorPairs))).toEqual([]);
+    expect(await run(mk(zeroPairs, priorPairs, { calls: 20, rate: 0.1 }, 6, SQ, DEGRADED_SQ))).toEqual([]);
+    expect(await run(mk(zeroPairs, priorPairs, { calls: 20, rate: 0.1 }, 6, DEGRADED_SQ, SQ))).toEqual([]);
+    // The same collapse on the 30d window names its own cell.
+    const wide = await run(mk(zeroPairs, priorPairs, { calls: 20, rate: 0.1 }, 6, SQ, SQ, '30d'));
+    expect(wide.map((i) => i.id)).toEqual(['fleet-scorecard-30d-verdict-pairing-starved']);
+  });
+
   it('emits a partial-capture-rise item when the no-complete-diff share jumps ≥20 points to ≥40%', async () => {
     const records: ScorecardSnapshotRecord[] = [];
     for (let d = 10; d >= 1; d--) {
