@@ -41,8 +41,6 @@ import { pausedFamily, readLaunchFamilies } from './family-yield.js';
 
 export const DROP_JOB_LANES = ['claude', 'codex-personal', 'devin', 'codex-local'] as const;
 export const DROP_JOB_TIERS = ['frontier', 'work', 'mid', 'fast'] as const;
-export type DropJobLane = (typeof DROP_JOB_LANES)[number];
-export type DropJobTier = (typeof DROP_JOB_TIERS)[number];
 
 const LANES = new Set<string>(DROP_JOB_LANES);
 const TIERS = new Set<string>(DROP_JOB_TIERS);
