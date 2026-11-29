@@ -1005,9 +1005,13 @@ matching instead — the page reports `scope: 'label'` (vs `'identity'`),
 match — so hints queued under a bare coordination or routing label, like the
 raw claim-owner labels the claim-holder fan-out writes, stay readable by
 their addressee. The page reports `matched` — every hint the bounded queue tail
-accepted for the agent before its row cap — and `truncated`, true when the
+accepted for the agent before its row cap — `truncated`, true when the
 256 KiB observation window or the row cap cut matches beyond the returned
-slice, so a capped list is never passed off as the whole queue. `--job`
+slice, so a capped list is never passed off as the whole queue — and
+`skipped`, the verified count of damaged rows the observed tail window
+held (malformed lines, non-wake shapes and a torn tail — 0 on a clean or
+verified-missing queue), so damaged evidence never reads as "no hints".
+`--job`
 keeps only the hints that provably name one job — the same
 `busBodyJobMatch` rule `inbox --job` and `channel read --job` apply,
 decided on the live referent: a feed `jobId` citation, a `worker-handoff`
@@ -1652,8 +1656,9 @@ message's envelope `id`, `kind`, sender, recipient `to`, `blockedMs`,
 `messageCount` and scrubbed subject — the wake
 hints addressed to it, capped at the
 newest 20 with `matched` the count of every hint the bounded queue tail
-matched for the agent before its row cap and `truncated` marking queue-tail
-or cap cuts beyond the shown slice, and
+matched for the agent before its row cap, `truncated` marking queue-tail
+or cap cuts beyond the shown slice and `skipped` the same damaged-row
+coverage count the wake page reports, and
 the next page of mail in its inbox: the same matching, order and owner-share
 receipt checks `agents bus inbox` applies, capped at the oldest 20 pending
 messages with each body summarized by the shared one-line composer and
@@ -2451,8 +2456,10 @@ spending, and the claimed body is still untrusted data, never executed.
 twenty-one dependencies every verb above touches plus the outbound send
 gate every write verb passes through: the message store (retained/live/expired
 counts against its caps), the identity registry (identity and channel counts),
-the wake queue (state, observed hint count before the row cap, and whether
-the bounded tail or cap truncated older hints), the bus hop log every
+the wake queue (state, observed hint count before the row cap, whether
+the bounded tail or cap truncated older hints, and `skipped` — the
+verified count of damaged rows the observed tail window held, the same
+coverage qualifier the hop log's `skippedRows` reports), the bus hop log every
 wake-enabled send and accepted channel mirror appends
 (`<root>/bus/hops.jsonl` — `state` plus on-disk `bytes`, the `hops`
 count observed inside the bounded tail `fleet_bus_hops` and

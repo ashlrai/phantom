@@ -28,9 +28,11 @@
  * `id` apply
  * the same rules the `phm agents bus wakes` flags share and are validated
  * before any store read; the page always reports `matched` (every hint
- * the bounded queue tail accepted before its row cap) and `truncated`
- * (the queue tail or cap cut matches beyond the shown slice), so a
- * capped list is never passed off as the whole queue. Read-only: no
+ * the bounded queue tail accepted before its row cap), `truncated`
+ * (the queue tail or cap cut matches beyond the shown slice) and
+ * `skipped` (the verified damaged-row count inside the observed window),
+ * so a capped or partially damaged list is never passed off as the
+ * whole queue. Read-only: no
  * caller root, path or cwd is accepted — the store, registry, hold
  * table, wake queue and feed roots stay server-owned — and the tool
  * never claims, acks, replies, posts or renews TTL. Routing labels are

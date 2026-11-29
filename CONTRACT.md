@@ -4082,7 +4082,8 @@ the scrubbed `subject`; the first 20 show longest-standing first with
 `readAgentWakes` capped at the newest 20 with `matched` the count of every
 hint the bounded queue tail matched for the agent before its row cap —
 a lower bound, never a proven total, when `truncated` marks queue-tail or
-cap cuts beyond the shown slice — carrying the same `scope`
+cap cuts beyond the shown slice — and `skipped`, the same damaged-row
+coverage count the wake page reports — carrying the same `scope`
 (`'identity'`/`'label'`) the page reports — claim-holder `wh-…` rows carrying the
 same `claimHolder` citation `readAgentWakes` resolves — and
 `unknown-agent`/`unavailable` with `reason`. Under `topic` the section
@@ -4945,9 +4946,12 @@ filters keep so bare coordination labels like claim-owner fan-out targets
 stay readable; `agent` reports the resolved handle or the queried label —
 plus `matched`,
 every hint the bounded queue tail accepted for the agent before its row
-cap, and `truncated`, true when the 256 KiB observation window or the cap
+cap, `truncated`, true when the 256 KiB observation window or the cap
 cut matches beyond the returned slice — `matched` is then a lower bound,
-never a proven total; claim-holder `wh-…` hints additionally carry
+never a proven total — and `skipped`, the verified count of damaged
+queue rows the observed tail window held (malformed lines, non-wake
+shapes and torn tails — 0 on a clean or verified-missing queue), so a
+partial hint page never passes as complete coverage; claim-holder `wh-…` hints additionally carry
 `claimHolder` — the live terminal `work.status` receipt re-derived as the
 hint's citation as `{statusId, jobId, status, detail?}`, `'unresolved'`
 when no live receipt reproduces it, `'unknown'` when the bus store cannot
@@ -5079,8 +5083,9 @@ every hint the bounded queue tail holds with no addressee scope, so
 hints queued under bare coordination or routing labels the
 claim-holder fan-out writes appear beside registered identities' hints,
 each row's own `to` naming its addressee; the ok page carries
-`scope:'fleet'`, `wakes`, `matched` and `truncated` under the same
-queue-tail semantics `readAgentWakes` documents, and the same
+`scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
+same queue-tail semantics `readAgentWakes` documents — `skipped` the
+verified damaged-row count inside the observed window — and the same
 `job`/`from`/`excludeFrom`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
 and resolves referents identically — sender matchers resolve through
 the registry with exact-label fallback, `with` names no addressee on
@@ -5695,7 +5700,8 @@ read-only probe over the twenty-one dependencies the unified verbs touch — the
 message store (`inspectBusInbox` pass-through), the identity registry (counts,
 null when unreadable), the wake queue (`state`, the observed hint count
 before the row cap — 0 on a verified-missing queue, null when unreadable —
-plus `truncated` for queue-tail or cap cuts, null when the state is
+plus `truncated` for queue-tail or cap cuts and `skipped` for the damaged
+rows the observed tail window held — both null when the state is
 unknown), the bus hop log (`readBusHoplogTail` over `<root>/bus/hops.jsonl`
 — the path the send path's `hoplogFile` resolves for writes, or
 `busHoplogPath()` with no root — the same bounded tail

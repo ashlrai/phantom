@@ -753,7 +753,9 @@ export type BusWorkMineWakes =
       /** Every wake hint the bounded queue tail matched for the agent before its row cap; `wakes` shows only the newest digest cap. */
       matched: number;
       /** The queue tail or a row cap cut matches beyond `wakes` — matched is then a lower bound, never proven total. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged wake-queue rows the tail read skipped — the same coverage qualifier `agents bus wakes` reports, so a partial hint page never passes as complete. */
+      skipped?: number }
   | { status: 'unknown-agent' | 'unavailable' | 'invalid'; reason: string };
 
 /** One mail row addressed to the agent, summarized the way the inbox frame reads it. */
@@ -3050,6 +3052,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ? { status: 'ok' as const, agent: page.agent, scope: page.scope,
         matched: page.matched,
         truncated: page.truncated || page.matched > WORK_MINE_WAKES_MAX,
+        ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
         wakes: page.wakes.slice(-WORK_MINE_WAKES_MAX) }
     : { status: page.status, reason: page.reason };
 

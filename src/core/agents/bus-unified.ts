@@ -1690,7 +1690,9 @@ export type WakePage = { status: 'ok'; agent: string;
   /** Every hint the bounded queue read matched for the agent, before its row cap; `wakes` shows only the newest slice. With a `job` filter this counts the proven job matches on the resolved page instead — the same accepted-hints count, never a total beyond `truncated`. */
   matched: number;
   /** The queue tail or row cap cut matches beyond `wakes`; false only when the bounded read provably saw them all. */
-  truncated: boolean } |
+  truncated: boolean;
+  /** Damaged wake-queue rows the bounded tail read skipped while scanning — 0 on a clean or verified-missing queue, the verified count otherwise, so a partial hint page never passes as complete coverage it did not verify. */
+  skipped?: number } |
   { status: 'unknown-agent' | 'unavailable' | 'invalid'; reason: string };
 
 /**
@@ -1707,7 +1709,9 @@ export type WakePage = { status: 'ok'; agent: string;
  * slice.
  */
 export type AllWakesPage =
-  | { status: 'ok'; scope: 'fleet'; wakes: AgentWakeRow[]; matched: number; truncated: boolean }
+  | { status: 'ok'; scope: 'fleet'; wakes: AgentWakeRow[]; matched: number; truncated: boolean;
+      /** The same damaged-row coverage `WakePage`'s ok variant carries — the queue-tail scan's verified skipped count. */
+      skipped?: number }
   | { status: 'unavailable' | 'invalid'; reason: string };
 
 /** The filter set every wake read shares: one job id, sender include/exclude, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound and one exact hint id. */
@@ -1790,7 +1794,9 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
 }
 
 /** The annotated rows plus queue-tail counts every wake page reports. */
-type WakeRowsPage = { status: 'ok'; wakes: AgentWakeRow[]; matched: number; truncated: boolean }
+type WakeRowsPage = { status: 'ok'; wakes: AgentWakeRow[]; matched: number; truncated: boolean;
+    /** Damaged wake-queue rows the tail scan skipped — always a verified count on an ok page (0 on a clean or verified-missing queue). */
+    skipped: number }
   | { status: 'unavailable'; reason: string };
 
 /**
@@ -1882,7 +1888,10 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
     matched: job === undefined && containsNeedle === undefined && priority === undefined &&
       thread === undefined && inReplyTo === undefined && bodyKind === undefined &&
       result === undefined ? wakes.matched ?? 0 : shown.length,
-    truncated: wakes.truncated ?? false };
+    truncated: wakes.truncated ?? false,
+    // The queue read already counted the damaged rows its bounded window
+    // held; 'unreadable' returned above, so this is always a verified count.
+    skipped: wakes.skipped ?? 0 };
 }
 
 /**
@@ -2084,7 +2093,8 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
   if (page.status !== 'ok') return page;
   return { status: 'ok', agent: target?.identity.handle ?? ref,
     scope: target === undefined ? 'label' : 'identity',
-    wakes: page.wakes, matched: page.matched, truncated: page.truncated };
+    wakes: page.wakes, matched: page.matched, truncated: page.truncated,
+    skipped: page.skipped };
 }
 
 /**
@@ -2149,7 +2159,8 @@ export function readAllWakes(sinceAt: number | undefined, options: UnifiedBusOpt
     // page.
     parsed.with === undefined, parsed);
   if (page.status !== 'ok') return page;
-  return { status: 'ok', scope: 'fleet', wakes: page.wakes, matched: page.matched, truncated: page.truncated };
+  return { status: 'ok', scope: 'fleet', wakes: page.wakes, matched: page.matched,
+    truncated: page.truncated, skipped: page.skipped };
 }
 
 /**

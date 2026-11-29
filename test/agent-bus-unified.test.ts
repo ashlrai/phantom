@@ -12,6 +12,7 @@ import {
   sendWakeRequest, shouldWake, updateWorkStatus, type AgentWakeRow, type UnifiedBusOptions,
 } from '../src/core/agents/bus-unified.js';
 import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
+import { readBusWorkMine } from '../src/core/agents/bus-work-mine.js';
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import {
@@ -3751,6 +3752,26 @@ describe('fleet-wide wakes read', () => {
       .toMatchObject({ status: 'invalid' });
     expect(readAllWakes(undefined, options, { contains: '   ' }))
       .toMatchObject({ status: 'invalid' });
+  });
+
+  it('reports damaged queue rows as skipped coverage on both wake reads', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    expect(await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'page',
+      id: 'w-dmg', priority: 'P0', wake: true }, options)).toMatchObject({ status: 'posted' });
+    // A malformed line inside the observed tail is degraded evidence, never
+    // a hint — and never silently dropped: both wake reads carry the count.
+    writeFileSync(join(options.runsRoot!, 'bus', 'wake-queue.jsonl'), 'not json\n', { flag: 'a' });
+    expect(readAllWakes(undefined, options)).toMatchObject({ status: 'ok', matched: 1, skipped: 1 });
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok', matched: 1, skipped: 1 });
+    // The same coverage qualifier reaches the work-mine wakes section.
+    const mine = readBusWorkMine('nova', options);
+    expect(mine.status).toBe('ok');
+    if (mine.status !== 'ok') throw new Error('unreachable');
+    expect(mine.wakes).toMatchObject({ status: 'ok', matched: 1, skipped: 1 });
+    // A clean queue reports a real zero, not an absent field.
+    rmSync(join(options.runsRoot!, 'bus', 'wake-queue.jsonl'));
+    expect(readAllWakes(undefined, options)).toMatchObject({ status: 'ok', matched: 0, skipped: 0 });
   });
 
   it('filters hints by the channel room their to label addresses', async () => {

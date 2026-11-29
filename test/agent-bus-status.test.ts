@@ -47,7 +47,7 @@ describe('readUnifiedBusStatus', () => {
     expect(status.registry).toEqual({ source: 'missing', identities: 0, channels: 0 });
     // A verifiably absent queue holds no hints: 0 is the real count, and
     // nothing can be truncated out of a queue that does not exist.
-    expect(status.wakes).toEqual({ state: 'missing', hints: 0, truncated: false });
+    expect(status.wakes).toEqual({ state: 'missing', hints: 0, truncated: false, skipped: 0 });
     // A verifiably absent hop log holds no hops: 0 is the real count.
     expect(status.hoplog).toEqual({ state: 'missing', bytes: 0, hops: 0,
       skippedRows: 0, truncated: false });
@@ -1465,7 +1465,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
     expect(lines.join('\n')).toContain('channels bus=ok slack=no-adapter imessage=no-adapter email=no-adapter telegram=no-adapter handoff=ok');
     expect(lines.join('\n')).toContain('sendGate open kill=inactive:missing pause=clear');
-    expect(lines.join('\n')).toContain('wakes missing hints=0 truncated=false');
+    expect(lines.join('\n')).toContain('wakes missing hints=0 skipped=0 truncated=false');
     expect(lines.join('\n')).toContain('hoplog missing bytes=0 hops=0 skipped=0 truncated=false');
   });
 
