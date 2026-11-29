@@ -635,9 +635,35 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeRoute(['--capacity', malformed, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
       expect(await cmdNodeRoute(['--bogus', '--json'])).toBe(2);
     } finally { console.log = log; }
-    expect(JSON.parse(lines[0]!)).toMatchObject({ schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+      schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
     expect(JSON.parse(lines[1]!).error.message).toMatch(/node-capacity\.v1/);
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
+  });
+
+  it('routes from a capacity document captured from capacity --json stdout', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-enveloped-'));
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const doc = computeNodeCapacity(snap({ measuredAtMs: Date.now() }));
+    // `phm node capacity --json` prints the document inside the shared command
+    // envelope; a caller piping stdout into a file hands route exactly this.
+    const enveloped = { schemaVersion: 1, command: 'capacity', ...doc };
+    expect(parseNodeCapacityDoc(enveloped)).not.toBeNull();
+    const cap = file('cap.json', enveloped);
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', jobs, '--json'])).toBe(0);
+    } finally { console.log = log; }
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+      plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
   });
 
   it('trims --exhausted items and refuses a real provider beside an empty entry', async () => {

@@ -675,6 +675,10 @@ phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
+`--out` writes that bare document; `--json` prints it inside the standard
+command envelope (`schemaVersion` and `command` ahead of the document's own
+fields), so stdout saved to a file still parses as a capacity document —
+`phm node route --capacity` accepts either spelling.
 A harness session is the vendor CLI plus every child it spawns (MCP servers,
 tool runners), measured with `ps`, or with `pgrep` and `footprint` where `ps` is
 denied. A harness-rooted process spawned beneath a web browser is a browser

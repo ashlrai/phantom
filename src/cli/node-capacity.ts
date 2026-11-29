@@ -134,7 +134,10 @@ export async function cmdNodeCapacity(args: string[]): Promise<number> {
   if (out) {
     try { await writeCapacityDoc(out, doc); } catch { return fail(json, 'capacity', `could not write ${out}; check the directory exists and is writable`, 1, 'error'); }
   }
-  if (json) { console.log(JSON.stringify(doc)); return 0; }
+  // --json keeps the command envelope every node verb shares; the document's
+  // own fields stay top-level, so stdout captured to a file still parses as a
+  // phantom.node-capacity.v1 document for `phm node route --capacity`.
+  if (json) { console.log(JSON.stringify({ schemaVersion: 1, command: 'capacity', ...doc })); return 0; }
   console.log(nodeCapacityText(doc));
   return 0;
 }
@@ -196,7 +199,7 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     // fresh node can answer for stays null, never a fabricated zero.
     const runnable = fleetRunnable(docs, nowMs);
     if (json) {
-      console.log(JSON.stringify({ schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
         ...(ledger ? { outcomes_ledger: { state: ledger.state, truncated: ledger.truncated, path: ledger.path,
           providers: Object.keys(ledger.outcomes).length } } : {}) }));
     } else {
