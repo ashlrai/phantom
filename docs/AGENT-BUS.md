@@ -2826,9 +2826,9 @@ projection with every store root server-owned and no arguments accepted.
 these shared projections to every enrolled, authenticated peer, independent of
 lane or role. `peers work-feed` accepts the same filter set every other
 work-feed surface serves — `--claims`, `--open`, `--claimable`, `--status`,
-`--job`, `--repo`, `--provider`, `--tier`, `--to`, `--owner`, `--exclude-owner`,
-`--channel`, `--topic`, `--result`, `--id`, `--since`, `--before`, `--contains` and
-`--limit` —
+`--job`, `--repo`, `--provider`, `--tier`, `--to`, `--with`, `--owner`,
+`--exclude-owner`, `--channel`, `--topic`, `--result`, `--id`, `--since`,
+`--before`, `--contains` and `--limit` —
 validated through the shared `parseBusWorkFeedQuery` contract, so a remote
 peer's filtered feed reads exactly what `phm fleet work-feed` would; `peers
 mesh` stays unfiltered and every other verb refuses the feed flags.
