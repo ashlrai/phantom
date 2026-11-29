@@ -316,7 +316,16 @@ report — item text included — under BEGIN/END UNTRUSTED NEEDS TRIAGE
 markers with `--json` carrying it as `framed` beside the full report,
 an `--apply` run framing the same report beside its resolution counts,
 and an unavailable or missing ledger naming `status=` inside the block
-rather than inventing a triage.
+rather than inventing a triage. The approval inbox reads carry the same
+marking under their own family: `phm inbox`/`phm inbox list --frame <cli>`
+and `phm inbox show <id> --frame <cli>` wrap the proposal rows and the
+full proposal card — agent-authored titles, summaries, diffs, results and
+decision reasons the unified comms inbox already deep-links agents to
+review — under BEGIN/END UNTRUSTED INBOX PROPOSALS markers with `--json`
+carrying the block as `framed` beside the full result, the list head
+keeping `shown`/`matched`/`total` distinct so a `--limit` cut never
+reads as the store's size, and `approve`, `submit`, `reject` and
+`automerge` staying write verbs that take no frame.
 
 ## Write
 
