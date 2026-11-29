@@ -951,7 +951,7 @@ import { listDrafts, type Draft } from '../cos/drafts.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
-import { BUS_INBOX_MAX_BYTES, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, type BusInboxInspection, type BusInboxOptions, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
@@ -1407,8 +1407,7 @@ export interface UnifiedInboxOptions {
   /** Comms-agent inbox seam; default reads `<runsDir>/comms-agent/inbox.json`
    * through `readInbox` — the same document `phm comms-agent run` triages. */
   readCommsInbox?: (runsDir: string) => Promise<InboxRead>;
-  listBus?: typeof listBusInboxAfter;
-  inspectBus?: typeof inspectBusInbox;
+  scanBus?: typeof scanBusInbox;
   /** Legacy `phm bus` mailbox seam; default reads `pendingAll` under the fleet root's parent. */
   readMailbox?: (options: { busRoot?: string; now?: () => number }) => MailboxPendingRead;
   /** Shared task board seam; default reads `BusBoard.pendingAll` through the shared `readBusBoardPending` under the same `busBoardStoragePaths` derivation `phm bus board`, `work mine` and `agents bus status` share. */
@@ -2323,13 +2322,22 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
 
 function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage } {
   const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set() };
-  const bus: BusInboxOptions = { root: options.busRoot, now: options.now };
-  let inspection: BusInboxInspection;
-  try { inspection = (options.inspectBus ?? inspectBusInbox)(bus); }
-  catch { inspection = { source: 'unavailable', retainedCount: null, retainedBytes: null, maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: BUS_INBOX_MAX_BYTES, liveCount: null, expiredCount: null }; }
-  if (inspection.source !== 'available') return { report: { state: inspection.source === 'missing' ? 'missing' : 'unavailable', pending: inspection.source === 'missing' ? 0 : null }, items: [], covered };
-
   const now = (options.now ?? Date.now)();
+  // One tolerant snapshot scan is the whole retained-store read: every live
+  // receipt in cursor order, a damaged row skipped and counted in `skipped`
+  // rather than failing the whole bus source the way the strict paged read —
+  // gated by `inspectBusInbox`, itself a strict load — did. One bad row must
+  // not hide every pending item that provably arrived. `missing` and
+  // `unavailable` keep the same verified-empty/unknown reports the inspect
+  // gate gave; the frozen instant drives both the scan's TTL liveness and
+  // the per-row remaining-ttl rewrite below, so the read describes one
+  // snapshot.
+  let scan: BusInboxScan;
+  try { scan = (options.scanBus ?? scanBusInbox)({ root: options.busRoot, now: () => now }); }
+  catch { scan = { source: 'unavailable', rows: [], skipped: 0, highWater: null }; }
+  if (scan.source === 'missing') return { report: { state: 'missing', pending: 0 }, items: [], covered };
+  if (scan.source === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [], covered };
+
   const claims = (options.readClaims ?? inspectBusWorkClaims)(options.busRoot);
   const coordination = (options.readCoordination ?? listCoordination)(options.busRoot, now);
   // A message-id claim lands in the same coordination table under
@@ -2343,7 +2351,6 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
       (row.completedAt !== null || row.leaseUntil > now)) ||
     coordinationHolds.some(row => coordinationRowBlocks(row, `queue:${receipt.envelope.id}`));
 
-  const list = options.listBus ?? listBusInboxAfter;
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   const feedPosts = new Map<string, BusFeedPost>();
   const feedStatuses = new Map<string, BusFeedStatus>();
@@ -2352,184 +2359,182 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   const replyCites: BusReplyCitation[] = [];
   const pendingHandoffs: { id: string; from: string; to: string; item: Omit<UnifiedInboxItem, 'priority'> }[] = [];
   let state: UnifiedInboxSourceState = claims.source === 'unavailable' || coordination.source === 'unavailable' ? 'degraded' : 'healthy';
-  let after = 0;
-  // Same paging bound the work loop accepts: the store retains at most
-  // BUS_INBOX_MAX_MESSAGES records over BUS_INBOX_MAX_READ-sized pages.
-  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page++) {
-    let result: ReturnType<typeof listBusInboxAfter>;
-    try { result = list(after, BUS_INBOX_MAX_READ, bus); } catch { result = { status: 'unavailable' }; }
-    if (result.status !== 'ok') { state = result.status === 'retryable' ? 'degraded' : 'unavailable'; break; }
-    for (const receipt of result.messages) {
-      const { envelope } = receipt;
-      const body = envelope.body;
-      // Every live envelope's reply citations feed the answered-handoff check
-      // below — a handoff's answer is routed back to its assigner, so it is
-      // collected here regardless of the item's own kind.
-      replyCites.push(...busReplyCitations(envelope));
-      if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
-        const record = body as Record<string, unknown>;
-        if (record.kind === 'work.post' && typeof record.jobId === 'string' && !feedPosts.has(record.jobId)) {
-          feedPosts.set(record.jobId, {
-            priority: envelope.priority,
-            receivedAt: receipt.receivedAt,
-            // The reader decrements ttl to what remains; expiry is a real deadline.
-            expiresAt: now + envelope.ttl,
-          });
-          // The feed represents this announcement as a job item, so the
-          // coordination board must not list the same envelope again.
-          covered.posts.add(envelope.id);
-        }
-        // Cursor order is append order, so the last status seen per job is the
-        // one the feed projection credits — the same rule it applies. The
-        // detail is untrusted body text: scrubbed and clipped here, never raw.
-        if (record.kind === 'work.status' && typeof record.jobId === 'string') {
-          const detail = record.detail;
-          feedStatuses.set(record.jobId, {
-            id: envelope.id,
-            detail: typeof detail === 'string' && detail.trim() !== '' ? oneLine(detail, STATUS_DETAIL_MAX) : null,
-          });
-        }
-      }
-      // A dead letter is the router's delivery-failure report, not claimable
-      // work, a handoff or feed traffic: the original envelope exhausted every
-      // live transport (or had no route, or its TTL lapsed) and the sink
-      // recorded it under the reserved address. The mail provably never
-      // arrived, so it is pending attention here even though the
-      // conversations/messages/edges projections exclude it as "not agent
-      // mail". A failed delivery always wants a look, so the severity floor
-      // is warn; an original P0 stays high like every other bus item.
-      if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
-        const facts = deadLetterFacts(body);
-        const parties = facts !== null && (facts.from !== null || facts.to !== null)
-          ? `${facts.from ?? 'unknown'} → ${facts.to ?? 'unknown'}` : 'delivery failure';
-        const detailParts = [
-          facts?.reason != null ? `reason ${facts.reason}` : null,
-          facts?.attempts != null ? `${facts.attempts} attempt${facts.attempts === 1 ? '' : 's'}` : null,
-          facts?.kind != null ? `kind ${facts.kind}` : null,
-          facts?.id != null ? `original ${facts.id}` : null,
-          facts?.correlationId != null ? `correlation ${facts.correlationId}` : null,
-          facts?.payloadDropped ? 'original payload dropped' : null,
-          `cursor ${receipt.cursor}`,
-        ].filter((part): part is string => part !== null);
-        items.push({
-          id: `bus-dead-letter:${envelope.id}`,
-          source: 'bus',
-          kind: 'bus-dead-letter',
-          severity: envelope.priority === 'P0' ? 'high' : 'warn',
-          blocking: false,
-          title: oneLine(`dead letter${facts?.reason != null ? ` ${facts.reason}` : ''}: ${parties}`, TITLE_MAX),
-          // oneLine, not cap: the facts are untrusted body text — scrubbed
-          // like every other stored-body string this view shows.
-          detail: oneLine(detailParts.join(' · '), DETAIL_MAX) || null,
-          since: iso(receipt.receivedAt),
-          expiresAt: iso(now + envelope.ttl),
-          act: [
-            `phm agents bus show ${envelope.id}`,
-            'phm agents bus dead-letters',
-            `phm comms bus read --to ${BUS_DEAD_LETTER_ADDRESS}`,
-          ],
+  for (const row of scan.rows) {
+    // The paged read rewrote ttl to what remains; the tolerant scan keeps the
+    // stored value, so the same remaining-ttl rule is applied per row.
+    const elapsed = Math.max(0, now - row.receivedAt);
+    const receipt: BusInboxReceipt = { cursor: row.cursor, receivedAt: row.receivedAt,
+      envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } };
+    const { envelope } = receipt;
+    const body = envelope.body;
+    // Every live envelope's reply citations feed the answered-handoff check
+    // below — a handoff's answer is routed back to its assigner, so it is
+    // collected here regardless of the item's own kind.
+    replyCites.push(...busReplyCitations(envelope));
+    if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
+      const record = body as Record<string, unknown>;
+      if (record.kind === 'work.post' && typeof record.jobId === 'string' && !feedPosts.has(record.jobId)) {
+        feedPosts.set(record.jobId, {
+          priority: envelope.priority,
+          receivedAt: receipt.receivedAt,
+          // The reader decrements ttl to what remains; expiry is a real deadline.
+          expiresAt: now + envelope.ttl,
         });
-        continue;
+        // The feed represents this announcement as a job item, so the
+        // coordination board must not list the same envelope again.
+        covered.posts.add(envelope.id);
       }
-      // A forum mention is the fleet forum's wake into the bus: the forum
-      // store keeps the post and its thread, this envelope is the only
-      // trace the bus carries that someone pulled the `to` addressee into
-      // a forum thread. It is neither claimable work nor feed traffic, so
-      // without this branch a live mention is visible only inside the
-      // addressee's own inbox mail — and only until the wake TTL lapses —
-      // while finding it otherwise takes a forum read this view cannot
-      // run. Listing it here keeps the one pending view honest about
-      // mentions that would otherwise need the forum store to discover.
-      // Agent coordination, never Mason-blocking.
-      if (busBodyKind(envelope.body) === 'forum.mention') {
-        // busBodyKind matched, so the body is a non-array object; every
-        // field below is read defensively because stored bodies are
-        // untrusted data.
-        const record = envelope.body as Record<string, unknown>;
-        const mentionField = (key: string): string | null => {
-          const value = record[key];
-          return typeof value === 'string' && value.trim() ? value : null;
-        };
-        const threadId = mentionField('threadId');
-        const postId = mentionField('postId');
-        const channelId = mentionField('channelId');
-        const detail = oneLine([
-          threadId === null ? null : `thread ${threadId}`,
-          postId === null ? null : `post ${postId}`,
-          channelId === null ? null : `channel ${channelId}`,
-          `from ${envelope.from}`,
-          `cursor ${receipt.cursor}`,
-        ].filter((part): part is string => part !== null).join(' · '), DETAIL_MAX);
-        covered.envelopes.add(envelope.id);
-        items.push({
-          id: `bus-mention:${envelope.id}`,
+      // Cursor order is append order, so the last status seen per job is the
+      // one the feed projection credits — the same rule it applies. The
+      // detail is untrusted body text: scrubbed and clipped here, never raw.
+      if (record.kind === 'work.status' && typeof record.jobId === 'string') {
+        const detail = record.detail;
+        feedStatuses.set(record.jobId, {
+          id: envelope.id,
+          detail: typeof detail === 'string' && detail.trim() !== '' ? oneLine(detail, STATUS_DETAIL_MAX) : null,
+        });
+      }
+    }
+    // A dead letter is the router's delivery-failure report, not claimable
+    // work, a handoff or feed traffic: the original envelope exhausted every
+    // live transport (or had no route, or its TTL lapsed) and the sink
+    // recorded it under the reserved address. The mail provably never
+    // arrived, so it is pending attention here even though the
+    // conversations/messages/edges projections exclude it as "not agent
+    // mail". A failed delivery always wants a look, so the severity floor
+    // is warn; an original P0 stays high like every other bus item.
+    if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
+      const facts = deadLetterFacts(body);
+      const parties = facts !== null && (facts.from !== null || facts.to !== null)
+        ? `${facts.from ?? 'unknown'} → ${facts.to ?? 'unknown'}` : 'delivery failure';
+      const detailParts = [
+        facts?.reason != null ? `reason ${facts.reason}` : null,
+        facts?.attempts != null ? `${facts.attempts} attempt${facts.attempts === 1 ? '' : 's'}` : null,
+        facts?.kind != null ? `kind ${facts.kind}` : null,
+        facts?.id != null ? `original ${facts.id}` : null,
+        facts?.correlationId != null ? `correlation ${facts.correlationId}` : null,
+        facts?.payloadDropped ? 'original payload dropped' : null,
+        `cursor ${receipt.cursor}`,
+      ].filter((part): part is string => part !== null);
+      items.push({
+        id: `bus-dead-letter:${envelope.id}`,
+        source: 'bus',
+        kind: 'bus-dead-letter',
+        severity: envelope.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(`dead letter${facts?.reason != null ? ` ${facts.reason}` : ''}: ${parties}`, TITLE_MAX),
+        // oneLine, not cap: the facts are untrusted body text — scrubbed
+        // like every other stored-body string this view shows.
+        detail: oneLine(detailParts.join(' · '), DETAIL_MAX) || null,
+        since: iso(receipt.receivedAt),
+        expiresAt: iso(now + envelope.ttl),
+        act: [
+          `phm agents bus show ${envelope.id}`,
+          'phm agents bus dead-letters',
+          `phm comms bus read --to ${BUS_DEAD_LETTER_ADDRESS}`,
+        ],
+      });
+      continue;
+    }
+    // A forum mention is the fleet forum's wake into the bus: the forum
+    // store keeps the post and its thread, this envelope is the only
+    // trace the bus carries that someone pulled the `to` addressee into
+    // a forum thread. It is neither claimable work nor feed traffic, so
+    // without this branch a live mention is visible only inside the
+    // addressee's own inbox mail — and only until the wake TTL lapses —
+    // while finding it otherwise takes a forum read this view cannot
+    // run. Listing it here keeps the one pending view honest about
+    // mentions that would otherwise need the forum store to discover.
+    // Agent coordination, never Mason-blocking.
+    if (busBodyKind(envelope.body) === 'forum.mention') {
+      // busBodyKind matched, so the body is a non-array object; every
+      // field below is read defensively because stored bodies are
+      // untrusted data.
+      const record = envelope.body as Record<string, unknown>;
+      const mentionField = (key: string): string | null => {
+        const value = record[key];
+        return typeof value === 'string' && value.trim() ? value : null;
+      };
+      const threadId = mentionField('threadId');
+      const postId = mentionField('postId');
+      const channelId = mentionField('channelId');
+      const detail = oneLine([
+        threadId === null ? null : `thread ${threadId}`,
+        postId === null ? null : `post ${postId}`,
+        channelId === null ? null : `channel ${channelId}`,
+        `from ${envelope.from}`,
+        `cursor ${receipt.cursor}`,
+      ].filter((part): part is string => part !== null).join(' · '), DETAIL_MAX);
+      covered.envelopes.add(envelope.id);
+      items.push({
+        id: `bus-mention:${envelope.id}`,
+        source: 'bus',
+        kind: 'forum-mention',
+        severity: envelope.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(`forum mention for ${envelope.to}: ${busBodySummary(envelope.body) ?? 'forum thread'}`, TITLE_MAX),
+        detail: detail || null,
+        since: iso(receipt.receivedAt),
+        expiresAt: iso(now + envelope.ttl),
+        ...jobIdsField(busBodyJobIds(envelope.body)),
+        act: [
+          `phm agents bus show ${envelope.id}`,
+          `phm comms bus read --to ${envelope.to}`,
+        ],
+      });
+      continue;
+    }
+    // A live worker-handoff is a pending assignment, not claimable work:
+    // receiving it runs `fleet handoff-receive`/`handoff-reply`, which check
+    // no claims. It is deferred until the walk ends so an assignment the
+    // addressee already answered drops out rather than listing as pending.
+    // The title matches the shared bus composer (`handoff task <id>: <prompt>`).
+    if (isWorkerHandoffBody(envelope.body)) {
+      pendingHandoffs.push({
+        id: envelope.id, from: envelope.from, to: envelope.to,
+        item: {
+          id: `bus-handoff:${envelope.id}`,
           source: 'bus',
-          kind: 'forum-mention',
-          severity: envelope.priority === 'P0' ? 'high' : 'warn',
+          kind: 'bus-handoff',
+          severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
           blocking: false,
-          title: oneLine(`forum mention for ${envelope.to}: ${busBodySummary(envelope.body) ?? 'forum thread'}`, TITLE_MAX),
-          detail: detail || null,
+          title: oneLine(`handoff task ${envelope.body.taskId}: ${envelope.body.prompt}`, TITLE_MAX),
+          detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
           since: iso(receipt.receivedAt),
           expiresAt: iso(now + envelope.ttl),
           ...jobIdsField(busBodyJobIds(envelope.body)),
           act: [
+            `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
             `phm agents bus show ${envelope.id}`,
-            `phm comms bus read --to ${envelope.to}`,
           ],
-        });
-        continue;
-      }
-      // A live worker-handoff is a pending assignment, not claimable work:
-      // receiving it runs `fleet handoff-receive`/`handoff-reply`, which check
-      // no claims. It is deferred until the walk ends so an assignment the
-      // addressee already answered drops out rather than listing as pending.
-      // The title matches the shared bus composer (`handoff task <id>: <prompt>`).
-      if (isWorkerHandoffBody(envelope.body)) {
-        pendingHandoffs.push({
-          id: envelope.id, from: envelope.from, to: envelope.to,
-          item: {
-            id: `bus-handoff:${envelope.id}`,
-            source: 'bus',
-            kind: 'bus-handoff',
-            severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
-            blocking: false,
-            title: oneLine(`handoff task ${envelope.body.taskId}: ${envelope.body.prompt}`, TITLE_MAX),
-            detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
-            since: iso(receipt.receivedAt),
-            expiresAt: iso(now + envelope.ttl),
-            ...jobIdsField(busBodyJobIds(envelope.body)),
-            act: [
-              `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
-              `phm agents bus show ${envelope.id}`,
-            ],
-          },
-        });
-        continue;
-      }
-      if (!isWorkReceipt(receipt) || taken(receipt)) continue;
-      const text = body !== null && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string'
-        ? body.text : '';
-      items.push({
-        id: `bus:${envelope.id}`,
-        source: 'bus',
-        kind: 'bus-work',
-        severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
-        blocking: false,
-        // `kind:'work'` bodies title from their text; bare protocol `task`
-        // bodies have no text, so their kind/topic/ref names the item.
-        title: oneLine(text || protocolBodyTitle(body) || `work ${envelope.from} → ${envelope.to}`, TITLE_MAX),
-        detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
-        since: iso(receipt.receivedAt),
-        // The reader decrements ttl to what remains; expiry is a real deadline.
-        expiresAt: iso(now + envelope.ttl),
-        ...jobIdsField(busBodyJobIds(body)),
-        act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
+        },
       });
+      continue;
     }
-    if (result.messages.length < BUS_INBOX_MAX_READ) break;
-    if (result.nextCursor <= after) { state = 'degraded'; break; }
-    after = result.nextCursor;
+    if (!isWorkReceipt(receipt) || taken(receipt)) continue;
+    const text = body !== null && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string'
+      ? body.text : '';
+    items.push({
+      id: `bus:${envelope.id}`,
+      source: 'bus',
+      kind: 'bus-work',
+      severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
+      blocking: false,
+      // `kind:'work'` bodies title from their text; bare protocol `task`
+      // bodies have no text, so their kind/topic/ref names the item.
+      title: oneLine(text || protocolBodyTitle(body) || `work ${envelope.from} → ${envelope.to}`, TITLE_MAX),
+      detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
+      since: iso(receipt.receivedAt),
+      // The reader decrements ttl to what remains; expiry is a real deadline.
+      expiresAt: iso(now + envelope.ttl),
+      ...jobIdsField(busBodyJobIds(body)),
+      act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
+    });
   }
+  // Damaged retained rows the tolerant scan skipped degrade the read: the
+  // items listed are real but coverage is partial — the same rule the
+  // conversations and wakes sources apply.
+  if (scan.skipped > 0 && state === 'healthy') state = 'degraded';
   // A handoff the addressee already answered is not pending work: a live reply
   // routed recipient -> sender and citing the handoff id is the same durable
   // evidence the conversation projection credits when it marks the thread

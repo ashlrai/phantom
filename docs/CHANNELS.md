@@ -385,7 +385,14 @@ work feed itself — one high item naming the retained receipt the projection
 blamed (`agents bus show <id>` / `work feed` links, `expiresAt` that
 receipt's TTL deadline; a refusal that names no receipt keeps unknown
 times), since the refusal hides every announced job and refuses the work
-verbs until the receipt expires — plus pending mail in the legacy `phm bus`
+verbs until the receipt expires. The retained bus store itself is read
+through the same tolerant `scanBusInbox` snapshot every sibling bus view
+uses: a damaged retained row is skipped and counted, degrading the source
+so pending stays a stated floor over the items found rather than failing
+every bus item `unavailable` the way the strict paged read did, while a
+damaged file header, unsafe path or invalid clock still reports
+`unavailable` and an absent store `missing` — plus pending mail in the
+legacy `phm bus`
 mailbox store (`$ASHLR_HOME/bus-mailbox`, the records `phm bus inbox --to
 <label>` reads and `phm bus ack` clears — a separate store the unified bus
 never carried, so leftover mail would otherwise be invisible to this one
