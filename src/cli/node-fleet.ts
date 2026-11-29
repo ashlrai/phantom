@@ -302,9 +302,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // Beat is the keep-alive `join --watch` and `beat --watch` print every pass,
     // so its text answer is one sentence like the other verbs', not the
     // key:value dump. auth appears only when the beat carried --probe-auth or
-    // --auth; 'ok' is the only report that lets gh work route to the node.
+    // --auth; 'ok' is the only report that lets gh work route to the node. The
+    // admission state rides along only when it says something an alive-but-held
+    // node needs: a measured capacity hold, or an advertised zero-slot bound
+    // (the holds the sample schema cannot name still arrive as slots 0). A
+    // healthy bound or an unreported one adds nothing to the line.
     const auth = typeof out['auth'] === 'string' ? `; auth ${out['auth']}` : '';
-    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}.`;
+    const held = typeof out['held'] === 'string' ? out['held'] : null;
+    const slots = typeof out['slots'] === 'number' ? out['slots'] : null;
+    const admission = held !== null ? `; this node is held (${PULL_HELD_WORDS[held] ?? held})`
+      : slots === 0 ? '; this node advertises zero job slots' : '';
+    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}.`;
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];

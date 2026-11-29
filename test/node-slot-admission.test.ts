@@ -134,4 +134,24 @@ describe('node slot admission', () => {
     expect(nodes.view(['mason']).nodes[0]?.slots).toBe(0);
     expect(() => executeNodeFleet('join', ['--node', 'bad', '--owner', 'mason', '--slots', '65'], nodes)).toThrow();
   });
+
+  it('beat replies with the advertised slots and measured hold the keep-alive just applied', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason', '--slots', '2'], nodes);
+    const session = String(joined['session']);
+    // A healthy beat reports the bound and no hold; an unreported node stays absent, never a guessed zero.
+    const ok = executeNodeFleet('beat', ['--node', 'air', '--session', session], nodes);
+    expect(ok['slots']).toBe(2);
+    expect(ok['held']).toBeUndefined();
+    // A --capacity sample reporting memory pressure holds admission at zero slots;
+    // the beat echoes both so `beat --watch` can say the node is held, not just alive.
+    const held = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 0, held: 'memory-pressure', sampledAtMs: 1000 })], nodes);
+    expect(held['slots']).toBe(0);
+    expect(held['held']).toBe('memory-pressure');
+    // The hold persists on later beats that carry no fresh sample — it is the last measured hold.
+    const again = executeNodeFleet('beat', ['--node', 'air', '--session', session], nodes);
+    expect(again['slots']).toBe(0);
+    expect(again['held']).toBe('memory-pressure');
+  });
 });
