@@ -48,6 +48,25 @@ describe('agent chat', () => {
     const next = readAgentChat({ channel: 'engineering', thread: 'run:one', after: first.nextCursor }, options);
     expect(next.status === 'ok' && next.messages.map(m => m.id)).toEqual(['b']);
   });
+  it('reports matched and omitted on read pages so a cut page never reads as the whole thread', () => {
+    const options = setup();
+    add(options, envelope('a'));
+    add(options, envelope('b'));
+    add(options, envelope('c', { body: { kind: 'note', thread: 'run:two', text: 'elsewhere' } }));
+    const page = readAgentChat({ channel: 'engineering', thread: 'run:one', limit: 1 }, options);
+    expect(page.status).toBe('ok'); if (page.status !== 'ok') return;
+    expect(page.matched).toBe(2); expect(page.omitted).toBe(1); expect(page.messages).toHaveLength(1);
+    const rest = readAgentChat({ channel: 'engineering', thread: 'run:one', after: page.nextCursor, limit: 1 }, options);
+    expect(rest.status).toBe('ok'); if (rest.status !== 'ok') return;
+    expect(rest.matched).toBe(1); expect(rest.omitted).toBe(0); expect(rest.messages.map(m => m.id)).toEqual(['b']);
+    const all = readAgentChat({ channel: 'engineering', thread: 'run:one' }, options);
+    expect(all.status === 'ok' && all.matched).toBe(2); expect(all.status === 'ok' && all.omitted).toBe(0);
+    const filtered = readAgentChat({ channel: 'engineering', thread: 'run:one', contains: 'nomatch' }, options);
+    expect(filtered.status === 'ok' && filtered.matched).toBe(0); expect(filtered.status === 'ok' && filtered.omitted).toBe(0);
+    const list = readAgentChat({ channel: 'engineering' }, options);
+    expect(list.status).toBe('ok'); if (list.status !== 'ok') return;
+    expect(list.matched).toBeUndefined(); expect(list.omitted).toBeUndefined();
+  });
   it('crosses store page boundaries and does not lose matches after 100 unrelated rows', () => {
     const options = setup();
     for (let i = 0; i < 101; i++) add(options, envelope(`noise-${i}`, { to: 'agent:bob' }));
@@ -237,7 +256,7 @@ describe('agent chat', () => {
     const frame = output[0]!;
     expect(frame.startsWith('BEGIN UNTRUSTED AGENT BUS CHAT')).toBe(true);
     expect(frame.endsWith('END UNTRUSTED AGENT BUS CHAT')).toBe(true);
-    expect(frame).toContain('Agent chat engineering: 1 thread, 1 message this page, live retained only');
+    expect(frame).toContain('Agent chat engineering: 1 thread, 1 message of 1 matched this page, live retained only');
     expect(frame).toContain('participant ');
     expect(frame).toContain('thread run:one · 1 message · last cursor');
     expect(frame).toContain('[message] run:one hello');

@@ -56,7 +56,12 @@ interjection only with a matching accepted owner receipt. A human flag alone pro
 or sends anything. It never upgrades a note to a command.
 
 Messages sort by durable receipt cursor, not priority or client clocks. Resume
-from `nextCursor`; `hasMore` means another page is available. Reads scan bounded
+from `nextCursor`; `hasMore` means another page is available. A `read` page
+also reports `matched` — the filtered total of the thread's retained messages
+after `after` before the `limit` slice — and `omitted`, the matched rows
+beyond the shown page, the same honest-truncation pair every bounded bus read
+reports, so a cut page never passes a slice off as the whole thread; `list`
+has no message page, so neither field appears there. Reads scan bounded
 retained rows, freeze expiration time, and return unavailable/retryable on errors.
 This is **live retained history**, not an archive or proof of complete lifetime
 history. Participant engine is the latest registered runtime; state is `unknown`
