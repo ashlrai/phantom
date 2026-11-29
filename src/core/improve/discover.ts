@@ -1121,6 +1121,29 @@
  *     emit only for the fleet's own repository since the journal
  *     describes this install's dispatch machinery and carries no repo
  *     column;
+ *   - the dispatchd degradation journal's recurring failure cells: the
+ *     `<local-ts> <msg>` lines contrib/mac/dispatchd.py's log() appends
+ *     to <runs>/dispatchd.log from its own per-tick failure paths —
+ *     `job_watchdog err`/`batch reap err`/`metric finish err` per-job
+ *     sweeps, `autobackoff err`/`authbackoff err` per-lane scans, the
+ *     autopilot disk-gate, fleet-controller plan/state and
+ *     backpressure writes, and the repo-freshness, restock-budget,
+ *     disk-maintenance and worktree-maintenance availability checks.
+ *     Every handler is a try/except so the tick survives and the line
+ *     is the only trace; until now nothing folded them — the postrun
+ *     feed reads only POSTRUN_PR on the same file, process-snapshot
+ *     reads the state file, ready-lock reads dispatch-events.log, and
+ *     SLOW/TICK telemetry feeds reports — so a sweep, emit, scan or
+ *     write that kept throwing every tick looked like quiet ticks
+ *     (dispatchdHealthBacklogItems below). Cells key on the failure
+ *     kind (plus lane for the backoff scans) and emit at three adverse
+ *     rows across two distinct UTC days inside the 7-day window;
+ *     job-subject err lines aggregate per kind since jobs are
+ *     ephemeral, covered-elsewhere lines are never re-counted,
+ *     truncated tails are stated as lower bounds, recorded
+ *     exception/helper text is scrubbed and capped, and items emit
+ *     only for the fleet's own repository since the journal describes
+ *     this install's dispatch machinery and carries no repo column;
  *   - the usage-live alert journal's recurring saturation, waste and
  *     session-loss cells: the {ts, level, subject, message, pct,
  *     resetAt} UsageAlert rows runLiveUsageTick
@@ -2814,6 +2837,7 @@ import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { postrunBacklogItems } from './postrun-backlog.js';
+import { dispatchdHealthBacklogItems } from './dispatchd-health-backlog.js';
 import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
@@ -4562,6 +4586,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journal describes this install's
   // dispatch machinery and carries no repo column.
   await feed('postrunBacklogItems', () => postrunBacklogItems({ repo }));
+
+  // dispatchd degradation journal (dispatchd.log's log() failure lines
+  // under the runs dir): every per-tick failure path in
+  // contrib/mac/dispatchd.py is wrapped in its own try/except so the
+  // tick survives, and each handler's only trace is one log() line —
+  // the per-job sweeps' `job_watchdog err`/`batch reap err`/
+  // `metric finish err`, the per-lane `autobackoff err`/`authbackoff
+  // err`, the fleet-controller/backpressure/autopilot-disk state
+  // writes, and the repo-freshness/restock/disk-maintenance/
+  // worktree-maintenance availability checks. Until now nothing folded
+  // them: the postrun feed reads only the POSTRUN_PR vocabulary on the
+  // same file, the process-snapshot feed reads the state file, the
+  // ready-lock feed reads dispatch-events.log, and the SLOW/TICK
+  // telemetry feeds reports — so a watchdog sweep, finish-metric emit,
+  // lane backoff scan or controller write that kept throwing every
+  // tick looked like ordinary quiet ticks. Cells key on the failure
+  // kind (plus lane for the backoff scans) and emit at three adverse
+  // rows across two distinct UTC days inside the 7-day window;
+  // job-subject err lines aggregate per kind since the jobs are
+  // ephemeral, truncated tails are stated as lower bounds, recorded
+  // exception/helper text is scrubbed and capped, covered-elsewhere
+  // lines are never re-counted, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // dispatch machinery and carries no repo column.
+  await feed('dispatchdHealthBacklogItems', () => dispatchdHealthBacklogItems({ repo }));
 
   // Usage-live alert journal (<runs>/bus/usage-live-alerts.jsonl):
   // runLiveUsageTick appends one UsageAlert row per fired alert on
