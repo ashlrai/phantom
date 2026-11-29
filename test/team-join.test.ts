@@ -105,6 +105,42 @@ describe('team invite / join / remove', () => {
     expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/Unknown human member human:octocat.*phm team view/);
   });
 
+  it('CLI: bare join names the granted role and explains a refused --role ask', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    asHuman('octocat');
+    expect(await cmdTeam(['join', '--team', T, '--role', 'admin'])).toBe(0);
+    const text = String(out.mock.calls.at(-1)?.[0]);
+    expect(text).toContain('human:octocat (member)');
+    expect(text).toContain('phm team role human:octocat admin --team join-test');
+    expect(teamState(T).members.find(m => m.id === octo.id)?.role).toBe('member');
+  });
+
+  it('CLI: the first human join reports owner, and --role owner on a later join names why', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    asHuman('octocat');
+    expect(await cmdTeam(['join', '--team', 'join-fresh'])).toBe(0);
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain('human:octocat (owner)');
+    expect(await cmdTeam(['join', '--team', T, '--role', 'owner'])).toBe(0);
+    expect(String(out.mock.calls.at(-1)?.[0])).toContain('cannot be granted later');
+  });
+
+  it('CLI: join refuses a --role the protocol cannot express and a removed member re-joining', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    asHuman('octocat');
+    expect(await cmdTeam(['join', '--team', T, '--role', 'superuser'])).toBe(1);
+    expect(String(err.mock.calls.at(-1)?.[0])).toContain("join --role must be admin, member or owner, not 'superuser'");
+    expect(teamState(T).members.find(m => m.id === octo.id)).toBeUndefined();
+
+    asHuman('owner');
+    inviteMember(T, owner, 'octocat');
+    appendEvent(T, octo, 'member.joined', {});
+    updateWorkspace(T, owner, { type: 'member.removed', memberId: octo.id });
+    asHuman('octocat');
+    expect(await cmdTeam(['join', '--team', T])).toBe(1);
+    expect(String(err.mock.calls.at(-1)?.[0])).toContain('stays removed until an owner/admin re-invites');
+    expect(teamState(T).members.some(m => m.id === octo.id)).toBe(false);
+  });
+
   it('view labels approval responsibility per role and explains presence and shared context', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdTeam(['view', '--team', T])).toBe(0);

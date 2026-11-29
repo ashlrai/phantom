@@ -22,7 +22,7 @@ const USAGE = `Usage: phm team <list|add|show|view|join|invite|remove|role|link|
                                --verified: you checked the sender ids yourself, so their messages route to this teammate
   remove <id>                  Owner only. Remove a teammate by the id shown in list; the last owner cannot be removed
   view                         Members, presence, claims, handoffs and pending approvals
-  join [--role admin]          Join as the local human (first human becomes owner; --as is ignored)
+  join [--role admin|member|owner]  Join as the local human; the reply names the role granted — the first human becomes owner and members cannot self-promote (--as is ignored)
   join <invite>                Accept an invite on your own node (team comes from the invite; uses only this node's local auth)
   invite <gh-user>             Invite a GitHub user (owner/admin); prints an invite that grants membership only, never credentials
   remove <gh-user>             Revoke membership (owner/admin); drains that member's claims and reopens their accepted handoffs
@@ -40,6 +40,10 @@ Returning: review handoff details with view --json, source links and claims befo
 With --json every failure prints {"schema":"phantom.team.v1","version":1,"error","refused"}
 on stderr (refused marks an identity or owner-only refusal) instead of "phm team: ..." text;
 exit codes are unchanged. Guide: docs/TEAM.md`;
+
+/** `join --role` spellings the protocol can express; anything else is refused
+ * before it reaches the log. */
+const JOIN_ROLE_REQUESTS: ReadonlySet<string> = new Set(['admin', 'member', 'owner']);
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -135,8 +139,32 @@ export async function cmdTeam(argv: string[]): Promise<number> {
       }
       case 'join': if (rest[0] && !rest[0].startsWith('-')) {
         const r = joinWithInvite(rest[0]);
-        return out(r, `${r.alreadyJoined ? 'Already joined' : 'Joined'} ${r.team} as ${r.member}. Your own local auth is used; nothing was shared.`);
-      } else { const actor = localHumanActor(); const role = flag(rest, '--role'); const ev = appendEvent(team, actor, 'member.joined', role ? { role } : {}); return out(ev, `Joined ${team} as ${actor.id}.`); }
+        const granted = teamState(r.team).members.find(m => m.id === r.member)?.role;
+        return out({ ...r, grantedRole: granted ?? null }, `${r.alreadyJoined ? 'Already joined' : 'Joined'} ${r.team} as ${r.member}${granted ? ` (${granted})` : ''}. Your own local auth is used; nothing was shared.`);
+      } else {
+        const actor = localHumanActor();
+        const role = flag(rest, '--role');
+        // The fold refuses self-promotion, so a --role ask is only ever a
+        // request: validate the spelling here instead of logging values the
+        // protocol cannot express, then let the reply name what was granted.
+        if (role !== undefined && !JOIN_ROLE_REQUESTS.has(role.toLowerCase())) {
+          throw new Error(`join --role must be admin, member or owner, not '${role}'.`);
+        }
+        const ev = appendEvent(team, actor, 'member.joined', role ? { role: role.toLowerCase() } : {});
+        const granted = teamState(team).members.find(m => m.id === actor.id)?.role;
+        if (granted === undefined) {
+          // foldTeam drops every event a removed member emits, so the join
+          // above is dead evidence: say so instead of printing Joined.
+          throw new Error(`${actor.id} was removed from ${team} and stays removed until an owner/admin re-invites them — on the owner node: phm team invite ${actor.id} --team ${team}, then join the printed invite on this machine.`);
+        }
+        const requested = role?.toLowerCase();
+        const denied = granted === 'member' && requested !== undefined && requested !== 'member'
+          ? requested === 'owner'
+            ? ' — owner is the first human who joined this log; it cannot be granted later'
+            : ` — ${requested} is granted by an owner/admin, not at join: phm team role ${actor.id} ${requested} --team ${team}`
+          : '';
+        return out({ ...ev, grantedRole: granted }, `Joined ${team} as ${actor.id} (${granted})${denied}.`);
+      }
       case 'approve': case 'deny': { const r = decideApproval(team, localHumanActor(), rest[0] ?? '', sub === 'approve' ? 'approve' : 'deny'); return out(r, `${r.approvalId}: ${r.state}${'applied' in r && r.applied ? ` — applied ${r.applied.type} [${r.applied.eventId}]` : ''}`); }
       case 'claim': {
         const branch = flag(rest, '--branch'); const path = flag(rest, '--path'); const reason = flag(rest, '--reason') ?? ''; const ttl = flag(rest, '--ttl-min');
