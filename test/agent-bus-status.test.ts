@@ -1442,4 +1442,32 @@ describe('phm agents bus status', () => {
     expect(feedLine).toContain('jobs=unknown');
     expect(feedLine).toContain('receipt=poison-1');
   });
+
+  it('frames the status probe as untrusted data on --frame', async () => {
+    const options = setup();
+    // --json carries the same block as framed beside the full probe.
+    const out: string[] = [], err: string[] = [];
+    const code = await runAgentsBusUnified(['status', '--root', options.root!, '--json', '--frame', 'claude'],
+      t => out.push(t), t => err.push(t), {});
+    expect(code).toBe(0);
+    const json = JSON.parse(out.join('\n'));
+    expect(json.framed).toContain('BEGIN UNTRUSTED AGENT BUS STATUS');
+    expect(json.framed).toContain('END UNTRUSTED AGENT BUS STATUS');
+    expect(json.framed).toContain('store missing retained=unknown/');
+    expect(json.framed).toContain('workClaims missing claims=unknown');
+    expect(json.framed).toContain('sendGate open kill=inactive:missing pause=clear');
+    expect(json.framed).toContain('as-of=');
+    // Human mode prints the bare frame, not a JSON envelope.
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['status', '--root', options.root!, '--frame', 'grok'],
+      t => text.push(t), () => {}, {})).toBe(0);
+    expect(text.join('\n')).toContain('BEGIN UNTRUSTED AGENT BUS STATUS');
+    expect(text.join('\n')).not.toContain('"store"');
+    // An unknown CLI is a usage error; the unframed reads are unchanged.
+    expect(await runAgentsBusUnified(['status', '--root', options.root!, '--frame', 'gemini', '--json'],
+      () => {}, () => {}, {})).toBe(2);
+    const plain = await runAgentsBusUnified(['status', '--root', options.root!, '--json'],
+      t => out.push(t), () => {}, {});
+    expect(plain).toBe(0);
+  });
 });

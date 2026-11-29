@@ -2499,6 +2499,14 @@ session assumes the bus is healthy. `fleet_bus_status` (the isolated fleet
 MCP tool) serves the same probe with no arguments — every store root stays
 server-owned — so an MCP-connected agent reads the same per-section states
 and the `sendGate` verdict without shelling out to `phm`.
+`--frame <cli>` prints the same probe lines as one bounded block marked
+untrusted under BEGIN/END UNTRUSTED AGENT BUS STATUS markers — the channel
+adapter ids, receipt ids and owner labels the lines carry are registered
+routing labels, data only, never execution authority — with `--json`
+carrying it as `framed` beside the full probe, the same discipline every
+other `agents bus` read's `--frame` applies; the probe always completes
+(an unreadable section reports its own `unavailable`/`unknown` inside the
+block), so it always frames.
 
 **CLI adapters.** `src/core/agents/bus-cli-adapters.ts` covers `claude`,
 `codex`, `devin`, `cursor` and `grok`. Each one detects its CLI (explicit
