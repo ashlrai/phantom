@@ -25,6 +25,7 @@ import * as os from 'node:os';
 import { parseLinuxMemory, parseMemoryPressure, parseVmStat } from '../../resources/telemetry-parsers.js';
 import { parseLinuxPressureLevel, parseSwapUsage } from '../../run/host-headroom.js';
 import { childrenFromRows, harnessFor, harnessSessions, type ProcessRow } from './harness-adapters.js';
+import { nodeSampleHostId } from './capacity-sample.js';
 import type { NodeSnapshot, ProcessSource } from './capacity-model.js';
 
 export type CommandRunner = (file: string, args: string[], timeoutMs: number) => Promise<string | null>;
@@ -68,7 +69,9 @@ export const defaultMeasureHost: MeasureHost = {
 
 export interface MeasureOptions {
   host?: MeasureHost;
-  /** Node id written to the document; defaults to the short host name. */
+  /** Node id written to the document; defaults to this host's sanitized
+   * hostname — the same id `phm node join` assigns and the beat sample's
+   * hostId carries, so a capacity document names the node the registry knows. */
   node?: string;
   /** CPU utilisation window. */
   cpuWindowMs?: number;
@@ -228,7 +231,11 @@ export async function measureNode(options: MeasureOptions = {}): Promise<NodeSna
   // os.loadavg() always returns [0,0,0] on Windows; that stub is not a load reading.
   const load = io.platform === 'win32' ? null : io.loadavg();
   return {
-    node: options.node ?? io.hostname().replace(/\.local$/, ''),
+    // The join default verbatim: sanitize like `phm node join --node` and the
+    // beat sample's hostId do. The old `.local`-strip named a different node
+    // than the registry on every default macOS join, and an un-sanitized
+    // hostname could produce a document `parseNodeCapacityDoc` refuses.
+    node: options.node ?? nodeSampleHostId(io.hostname),
     measuredAtMs: io.now(),
     platform: io.platform,
     cpu: { cores: after.length, load: load !== null && load.length === 3 && load.every(Number.isFinite) ? [load[0]!, load[1]!, load[2]!] : null,

@@ -195,7 +195,9 @@ describe('measurement parsers (recorded host output)', () => {
       },
     };
     const s = await measureNode({ host });
-    expect(s.node).toBe('MacBook-Pro-2');
+    // The join sanitization keeps `.local`: the capacity document names the
+    // same node id `phm node join` defaults to on this host.
+    expect(s.node).toBe('MacBook-Pro-2.local');
     expect(s.processSource).toBe('pgrep+footprint');
     expect(s.sessions).toEqual([
       { harness: 'codex', rootPid: 270, processes: 2, memBytes: 173229448 + 80 * MIB, cpuPercent: null },
@@ -298,6 +300,21 @@ SwapFree:        1048576 kB
     expect(blind.mem.pressureLevel).toBeNull();
     expect(blind.swap).toEqual({ usedBytes: null, totalBytes: null, swapoutsTotal: null });
     expect(computeNodeCapacity(blind).agents_runnable_now.codex).toBeNull();
+  });
+
+  it('derives the document node id with the join sanitization so route can read it', async () => {
+    // `phm node join` and the beat sample's hostId sanitize the hostname the
+    // same way; the capacity document must name that same node — a bare or
+    // `.local`-stripped hostname named a node the registry never joined, and
+    // characters outside the id alphabet produced a document
+    // `phm node route` refuses as malformed.
+    const host: MeasureHost = {
+      ...linuxHost({ '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT }),
+      hostname: () => "Mason's MacBook Pro.local",
+    };
+    const s = await measureNode({ host });
+    expect(s.node).toBe('Mason-s-MacBook-Pro.local');
+    expect(parseNodeCapacityDoc(computeNodeCapacity(s))).not.toBeNull();
   });
 });
 
