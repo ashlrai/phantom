@@ -255,6 +255,9 @@ async function cmdStatus(): Promise<number> {
   } else if (queue.status === 'unavailable') {
     console.log('  awaiting reply:     unknown');
   }
+  if (queue.windowed === true) {
+    console.log('  coverage:          newest store tail only — older request records unobserved');
+  }
 
   if (!isTelegram) {
     console.log(`watermark:            ${watermarkMs > 0 ? new Date(watermarkMs).toISOString() : '(none)'}`);

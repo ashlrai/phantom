@@ -379,6 +379,23 @@ describe('ashlr_comms', () => {
     expect(payload['outstandingKind']).toBeNull();
   });
 
+  it('reports requestsWindowed when the store read covered only its newest tail', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 1, sent: 0, outstanding: null, windowed: true });
+
+    const r = await callNativeTool('ashlr_comms', {});
+    const payload = resultJson(r) as Record<string, unknown>;
+    expect(payload['pendingRequests']).toBe(1);
+    expect(payload['requestsWindowed']).toBe(true);
+  });
+
+  it('reports requestsWindowed false on a complete read and null when the store is unreadable', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 0, sent: 0, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsWindowed']).toBe(false);
+
+    mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsWindowed']).toBeNull();
+  });
+
   it('reports null counts — never a fabricated zero — when the request store is unreadable', async () => {
     mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
 

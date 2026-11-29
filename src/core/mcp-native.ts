@@ -1386,8 +1386,10 @@ const TOOLS: NativeToolImpl[] = [
       'Comms channel status: whether the channel is enabled, which transport is ' +
       'configured (imessage/telegram/none), and pending/outstanding request counts. ' +
       'Counts stay null when the request store is unreadable — unknown stays ' +
-      'unknown, never an invented zero. Secret-safe — the bot token and handle ' +
-      'are NEVER included in the output. Read-only.',
+      'unknown, never an invented zero. requestsWindowed is true when the store ' +
+      'read covered only its newest tail, so the counts are a proven floor; it ' +
+      'is null when the store is unreadable. Secret-safe — the bot token and ' +
+      'handle are NEVER included in the output. Read-only.',
     inputSchema: { type: 'object', properties: {} },
     safety: 'read',
     handler: async (_args, cfg) => {
@@ -1409,6 +1411,7 @@ const TOOLS: NativeToolImpl[] = [
           hasOutstanding: queue.status === 'unavailable' ? null : queue.outstanding !== null,
           outstandingKind: queue.outstanding?.kind ?? null,
           outstandingType: queue.outstanding?.type ?? null,
+          requestsWindowed: queue.status === 'unavailable' ? null : queue.windowed === true,
           ownerThread,
         };
       } catch {
@@ -1419,6 +1422,7 @@ const TOOLS: NativeToolImpl[] = [
           hasOutstanding: null,
           outstandingKind: null,
           outstandingType: null,
+          requestsWindowed: null,
           _unavailable: true,
         };
       }
