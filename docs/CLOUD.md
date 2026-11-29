@@ -2118,7 +2118,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   while the newest endpoint still filed >=3 proposals, judge failure
   rate up >=15 points to >=25% on >=10-call endpoints, zero real
   judge verdicts on >=10-call endpoints against a verdict-landing
-  prior, dispatch-to-verdict median latency doubled past 4h on >=8-pair
+  prior, judge failure mixes whose >=70%-dominant class flipped
+  between parse and network on >=10-call, >=5-failure endpoints,
+  dispatch-to-verdict median latency doubled past 4h on >=8-pair
   endpoints, the
   partial-capture proposal share up >=20 points to >=40%, or per-job
   recorded memory footprint (RSS·hours per memory-accounted job) up

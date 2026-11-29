@@ -99,6 +99,14 @@
  *    verdicts and the newest recorded zero — every 'judged' row a
  *    parse/network fallback, the terminal state a failure climb that
  *    stayed under the jump bar week over week reaches silently;
+ *    judge-failure-class-flip only when both endpoints recorded
+ *    ≥SCORECARD_JUDGE_MIN_CALLS judge calls and ≥SCORECARD_JUDGE_MIN_FAILURES
+ *    recorded failures each and the ≥SCORECARD_FAILURE_CLASS_DOMINANT
+ *    dominant failure class flipped parse↔network — the aggregate-rate
+ *    and zero-verdict signals cannot see a class flip at a flat rate,
+ *    yet parse-dominant (the judge's output contract drifted) and
+ *    network-dominant (the verdict endpoint is unreachable) share no
+ *    remediation;
  *    verdict-latency-rise only when both
  *    endpoints carried ≥SCORECARD_LATENCY_MIN_SAMPLES proposed→judged
  *    pairs, the prior median cleared SCORECARD_LATENCY_BASELINE_MS and
@@ -229,6 +237,18 @@ const SCORECARD_JUDGE_FAILURE_JUMP = 0.15;
  * the verdict path worked end to end at baseline time.
  */
 const SCORECARD_VERDICTS_BASELINE = 1;
+/**
+ * Recorded judge failures each endpoint must carry before its
+ * parse/network mix can speak — at 5, a ≥70% dominant share means
+ * ≥4-vs-≤1 recorded rows rather than a coin flip on thin evidence.
+ */
+const SCORECARD_JUDGE_MIN_FAILURES = 5;
+/**
+ * Share of an endpoint's recorded judge failures one failure class
+ * (parse or network) must hold to count as the endpoint's dominant
+ * class — the class-flip signal's both-sides bar.
+ */
+const SCORECARD_FAILURE_CLASS_DOMINANT = 0.7;
 /** Proposed→judged pairs each endpoint must carry before its median can speak. */
 const SCORECARD_LATENCY_MIN_SAMPLES = 8;
 /** Prior-endpoint median floor — below it the absolute move is noise. */
@@ -417,6 +437,8 @@ const judgeCalls = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'judge', 'calls');
 const judgeFailures = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'judge', 'failures.total');
+const judgeFailuresNetwork = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'judge', 'failures.network');
 const latencySamples = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'latency', 'sampleSize');
 const latencyMedian = (record: ScorecardSnapshotRecord): EndpointValue =>
@@ -750,6 +772,42 @@ const SIGNALS: readonly SignalSpec[] = [
     },
     body: `judge.verdicts is the count of 'judged' decision rows that produced a real judgment — calls minus the judge-parse-failure and judge-network-failure synthetic fallbacks (buildJudgeSection in src/core/fleet/scorecard.ts over the decisions ledger; the same rows judge-stall, judge-failure-rise and verdict-latency-rise read). The 'judged' writers are the manager's judge sweep (src/core/fleet/manager.ts), the inbox merge gate's Gate 7 (src/core/inbox/merge.ts), the auto-merge pass (src/core/fleet/automerge-pass.ts) and the racing recorder (src/core/fleet/model-racing.ts); judgeDecisionReasonCode in src/core/fleet/judge-decision-metadata.ts derives the failure codes from the finite detail sentinel. Zero verdicts on ≥${SCORECARD_JUDGE_MIN_CALLS} recorded calls means failureRate is exactly 100% — every merge attempt fails closed at the verdict step while the pipeline still looks busy — yet the sibling signals cannot see it: judge-stall needs calls at zero, judge-failure-rise needs a ≥${Math.round(SCORECARD_JUDGE_FAILURE_JUMP * 100)}-point weekly jump so a failure climb that stayed under the bar week over week — or one already near-total at baseline — reaches 100% silently, and decisions-backlog's recurring cells need failure records across ≥2 distinct days and ≥2 proposals a concentrated burst can miss. Parse failures say the judge's output broke its verdict contract; network failures say the endpoint is unreachable — check resolveIndependentReviewer and getActiveClient resolution, provider auth, quota and engine availability, and whether the judge model or rubric drifted. \`phm fleet judge-health --json\` for the live kappa/failure read, and the decisions ledger's 'judged' rows for the recorded failure-kind split.`,
     title: (window) => `Fleet scorecard ${window}: zero real judge verdicts on ≥10 calls week over week`,
+  },
+  {
+    key: 'judge-failure-class-flip',
+    section: 'judge',
+    field: 'failures.parse',
+    sectionName: 'judge',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorCalls = judgeCalls(prior.record);
+      const newestCalls = judgeCalls(newest.record);
+      const priorNetwork = judgeFailuresNetwork(prior.record);
+      const newestNetwork = judgeFailuresNetwork(newest.record);
+      if (priorCalls === undefined || newestCalls === undefined ||
+        priorNetwork === undefined || newestNetwork === undefined ||
+        priorCalls < SCORECARD_JUDGE_MIN_CALLS || newestCalls < SCORECARD_JUDGE_MIN_CALLS) return false;
+      const priorTotal = priorValue + priorNetwork;
+      const newestTotal = newestValue + newestNetwork;
+      if (priorTotal < SCORECARD_JUDGE_MIN_FAILURES || newestTotal < SCORECARD_JUDGE_MIN_FAILURES) return false;
+      const priorParseShare = priorValue / priorTotal;
+      const newestParseShare = newestValue / newestTotal;
+      const dominant = SCORECARD_FAILURE_CLASS_DOMINANT;
+      return (priorParseShare >= dominant && newestParseShare <= 1 - dominant) ||
+        (priorParseShare <= 1 - dominant && newestParseShare >= dominant);
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) => {
+      const priorNetwork = judgeFailuresNetwork(prior.record);
+      const newestNetwork = judgeFailuresNetwork(newest.record);
+      const priorCalls = judgeCalls(prior.record);
+      const newestCalls = judgeCalls(newest.record);
+      const mix = (parse: number, network: EndpointValue, calls: EndpointValue, ts: string): string => {
+        const total = network === undefined ? 'unknown' : String(parse + network);
+        return `${parse}/${shown(network)} parse/network failure(s) (${total} total) on ${shown(calls)} 'judged' call(s) — ${ts}`;
+      };
+      return `- ${window} judge failure mix: ${mix(priorValue, priorNetwork, priorCalls, utcDay(prior.tsMs))} → ${mix(newestValue, newestNetwork, newestCalls, utcDay(newest.tsMs))} — the ≥${Math.round(SCORECARD_FAILURE_CLASS_DOMINANT * 100)}%-dominant failure class flipped while both endpoints cleared the ≥${SCORECARD_JUDGE_MIN_CALLS}-call and ≥${SCORECARD_JUDGE_MIN_FAILURES}-failure bars.`;
+    },
+    body: `judge.failures splits every 'judged' decision row's failure into its recorded class — judge-parse-failure (the judge answered but its output broke the verdict contract) versus judge-network-failure (the endpoint never answered) — counted by buildJudgeSection in src/core/fleet/scorecard.ts from judgeReasonCode, the finite detail sentinel judgeDecisionReasonCode (src/core/fleet/judge-decision-metadata.ts) derives at each 'judged' writer: the manager's judge sweep (src/core/fleet/manager.ts), the inbox merge gate's Gate 7 (src/core/inbox/merge.ts), the auto-merge pass (src/core/fleet/automerge-pass.ts) and the racing recorder (src/core/fleet/model-racing.ts). The sibling judge signals cannot see a class flip: judge-failure-rise watches only the aggregate failureRate — a fleet parked at a steady failure rate emits nothing whether those failures are all transport or all contract — judge-verdicts-starved needs verdicts at exactly zero, judge-stall needs calls at zero, and decisions-backlog watches recurring failure kinds rather than the week-over-week mix. A flip says the breakage MOVED: parse-dominant means the judge's output contract drifted — a judge model, rubric or prompt change, response truncation, a schema edit — while network-dominant means the verdict endpoint is unreachable — auth, quota, connectivity or timeouts; the two remediations share nothing, so the aggregate rate sitting flat is exactly when naming the class matters most. Check resolveFrontierJudgeClient/resolveIndependentReviewer and getActiveClient resolution, provider auth and quota, whether the judge model or rubric changed between the quoted snapshots, and the decisions ledger's 'judged' rows for the recorded failure-kind split. \`phm fleet judge-health --json\` for the live kappa/failure read.`,
+    title: (window) => `Fleet scorecard ${window}: judge failure mix flipped its dominant class week over week`,
   },
   {
     key: 'verdict-latency-rise',
