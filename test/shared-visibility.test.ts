@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools } from '../src/core/mcp-native.js';
 import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
-import { listCoordination } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, listCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import { projectWorldModel } from '../src/core/world/project.js';
 import { writeWorldExport, worldExportPath } from '../src/core/world/export.js';
 import { presentUsageSensors } from '../src/core/usage/sensor-reading.js';
@@ -124,6 +124,52 @@ describe('shared visibility', () => {
       workKey: 'path:ashlrai/phantom:./src/**', lane: 'claude', pulls: [pull], root, now: NOW,
     });
     expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 21, repo: 'ashlrai/phantom' } });
+  });
+
+  it('reports the stored holder scope on a conflict the claim-key pre-check cannot see', () => {
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-holder-'));
+    roots.push(root);
+    // A team lease overlaps path claims through claimsOverlap/teamHitsKey —
+    // rules claimKeysOverlap cannot evaluate on a `team:` key, so the
+    // acquireWorkClaim pre-check misses it and acquireCoordination reports
+    // the conflict. The holder must describe that stored lease, never the
+    // requester's own repo/branch/pr input.
+    const target = { repo: 'ashlrai/phantom', branch: 'team/br', path: 'src' };
+    const leased = acquireCoordination({
+      root, origin: 'team', key: teamClaimKey(target), owner: 'claude',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-src-1',
+      teamTarget: target, now: NOW, started: new Date(NOW).toISOString(),
+    });
+    expect(leased.status).toBe('acquired');
+    const conflict = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:src/**', lane: 'codex',
+      repo: 'other/repo', branch: 'feat/other', pr: 99, root, now: NOW,
+    });
+    expect(conflict.status).toBe('conflict');
+    expect(conflict).toMatchObject({
+      status: 'conflict', reason: 'live-claim',
+      holder: {
+        claimId: 'team-src-1', lane: 'claude', key: 'team:ashlrai/phantom:team/br:src',
+        repo: 'ashlrai/phantom', branch: 'team/br', pr: null,
+        started: new Date(NOW).toISOString(),
+      },
+    });
+    // A release conflict resolves the same stored row: devin holds a
+    // resource lease codex cannot release, and the holder reports devin's
+    // recorded scope rather than the caller's.
+    const held = acquireWorkClaim({
+      workKey: 'queue:shared-job', lane: 'devin', repo: 'ashlrai/phantom', branch: 'feat/rel', root, now: NOW,
+    });
+    expect(held.status).toBe('acquired');
+    const release = releaseWorkClaim({ workKey: 'queue:shared-job', lane: 'codex', reason: 'abandon', root, now: NOW });
+    expect(release.status).toBe('conflict');
+    expect(release).toMatchObject({
+      status: 'conflict',
+      holder: {
+        claimId: 'work:devin:queue:shared-job', lane: 'devin', key: 'queue:shared-job',
+        repo: 'ashlrai/phantom', branch: 'feat/rel', started: new Date(NOW).toISOString(),
+      },
+    });
   });
 
   it('exports the world snapshot and live claims without tokens', () => {
