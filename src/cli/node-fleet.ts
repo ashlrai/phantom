@@ -215,9 +215,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   planEmpty?: string;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
-  /** jobId -> declared secret NAMES for queued jobs that carry them; plan routes
-   * lack per-job secrets, so text mode looks them up here. Only jobIds already
-   * in the scope-filtered routes are ever read. */
+  /** jobId -> declared secret NAMES for queued jobs that carry them; plan
+   * routes and the enqueue reply's route carry no per-job secrets, so text
+   * mode looks them up here. Only jobIds the rendered reply already names are
+   * ever read. */
   secretsJobs?: ReadonlyMap<string, readonly string[]>;
 }): string {
   if (verb === 'join') {
@@ -444,10 +445,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // first enqueue answers "who takes this" — a node id, or the same fix
       // `phm node plan` prints when no live node can.
       const route = out['route'] as { nodeId?: string | null; fix?: string } | undefined;
-      if (route === undefined) return `Enqueued ${jobId}.`;
+      // A secrets job's "who" is a manual pull no shipped runner performs —
+      // the same note plan and status print while it awaits a taker — so the
+      // enqueue that accepted it never reads as work automation will pick up.
+      // The note precedes the unrouted fix so the fix's command still ends
+      // the line, the order status prints.
+      const note = manualSecretsNote(notes?.secretsJobs?.get(jobId));
+      const caveat = note === null ? '' : ` (${note})`;
+      if (route === undefined) return `Enqueued ${jobId}${caveat}.`;
       return route.nodeId
-        ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
-        : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+        ? `Enqueued ${jobId}${caveat}. Routes to ${route.nodeId}.`
+        : `Enqueued ${jobId}${caveat}. ${route.fix ?? 'No live node can take it yet.'}`;
     }
     const existing = out['existing'] as { state?: string; owner?: string | null; producerWithdrawn?: true;
       differs?: { field: string; queued: string; requested: string }[] } | undefined;
@@ -578,6 +586,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
       `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry; pass the token to every effect.`,
     ];
+    // The facts name the secret NAMES; this line says the one thing the queue
+    // never carries — the values. Each NAME resolves from this machine's own
+    // custody, the same rule plan/status's manual-pull note states, said here
+    // at the moment the names are in hand instead of leaving "secrets X,Y" a
+    // dead end for a first-time node operator.
+    if (job?.secrets?.length) {
+      lines.push('This job declares secret NAMES — resolve each from this machine\'s own custody; the queue carries names, never values.');
+    }
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
     // all: the bare enqueue is the documented connectivity ping, so the pull
@@ -931,11 +947,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const unverifiedCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? statusUnverifiedCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.cliBinaryDeps ?? {}, unverifiedCliCaps)
       : undefined;
-    // plan routes carry no per-job secrets, so a routed secrets job would read
-    // as ordinary automation work; the text note names the manual pull it
-    // actually needs. One snapshot read, text only — the --json routes stay
-    // the pure projection.
-    const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
+    // plan routes and a fresh enqueue's route carry no per-job secrets, so a
+    // routed secrets job would read as ordinary automation work; the text
+    // note names the manual pull it actually needs — on plan/status while it
+    // awaits a taker, on the enqueue that accepted it. One snapshot read,
+    // text only — the --json routes and jobs stay the pure projection.
+    const secretsJobs = !json && (
+      (verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0) ||
+      (verb === 'enqueue' && out['enqueued'] === true))
       ? secretsJobNames(drive)
       : undefined;
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs }));

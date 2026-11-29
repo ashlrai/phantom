@@ -153,7 +153,9 @@ A text `pull` (no `--json`) prints the same claim for a person: the job's
 owner, requirements, pack and secret names, the embedded task text when the
 job carries one, the lease token pair and expiry, and paste-ready `renew`,
 `complete` and `release` commands — the last names `--decline` for a job this
-node can never run. A job with neither task text nor a pack is the bare
+node can never run. A job declaring secret names also says how they resolve:
+each NAME comes from this machine's own custody — the queue carries names,
+never values. A job with neither task text nor a pack is the bare
 enqueue's connectivity ping: the pull says there is no work to run, and
 completing it with any result text is the whole exercise.
 
@@ -218,7 +220,10 @@ or finished job needs none — and an
 empty scope says so with the join command; each node's `lanes` lists its
 advertised capability lanes — every cap but the `phm-<version>` build stamp,
 the same set `phm nodes` reports — so a community harness reads as a lane,
-never `[]`; `enqueue` says when the job id already
+never `[]`; `enqueue` answers a fresh job with the route `plan` assigns it —
+a node id, or the same fix when no live node can take it — and a job
+declaring secret names carries the same manual-pull note `plan` prints,
+since no shipped runner picks secret jobs up; it says when the job id already
 exists — and when the stored job's spec differs from the request it names the
 job's state, owner and each differing field (`owner`, `requires`, `pack`,
 `secrets`, `task`, shown as names and digest prefixes, never task text), because
