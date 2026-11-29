@@ -36,7 +36,7 @@ const ownInReplyTo = (body: Record<string, unknown> | null): string | undefined 
   body !== null && Object.hasOwn(body, 'inReplyTo') && typeof body['inReplyTo'] === 'string' ? body['inReplyTo'] : undefined;
 
 /** Bus receipts → messages. Subjects come from the scrubbed `phm messages` projection; only ids and states are read from the body. */
-export function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMessage[] {
+function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMessage[] {
   const raw = new Map(rows.map(row => [row.envelope.id, record(row.envelope.body)]));
   // The `to` routing label verbatim — the `topic` member field parses it
   // through the shared `groupAddressTopicOf`, the same raw-label match
