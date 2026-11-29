@@ -4,6 +4,7 @@ import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/node
 import { PROVIDER_LOGIN_COMMANDS, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
+import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth } from '../core/drive/nodes/state.js';
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
@@ -131,6 +132,19 @@ function planEmptyNote(nodes: DriveNodes, owner: string | undefined): string {
   } catch { return 'No routable jobs.'; }
 }
 
+/** jobId -> declared secret NAMES for every queued job that carries them, from
+ * one snapshot (the same read planEmptyNote makes). plan routes carry no
+ * per-job secrets, so text mode looks a routed job's names up here; only
+ * jobIds already in the scope-filtered routes are ever read, so the map can
+ * never surface another owner's names. */
+function secretsJobNames(nodes: DriveNodes): Map<string, readonly string[]> {
+  const map = new Map<string, readonly string[]>();
+  for (const job of nodes.snapshot().jobs) {
+    if (job.secrets !== undefined && job.secrets.length > 0) map.set(job.id, job.secrets);
+  }
+  return map;
+}
+
 /** Lanes a bare standalone join advertises from this machine's own sign-ins:
  * the same exit-code-only provider probe a pool worker runs, plus `gh` when
  * the local gh login check passes. Sign-in state is read on this machine only —
@@ -180,6 +194,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   planEmpty?: string;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
+  /** jobId -> declared secret NAMES for queued jobs that carry them; plan routes
+   * lack per-job secrets, so text mode looks them up here. Only jobIds already
+   * in the scope-filtered routes are ever read. */
+  secretsJobs?: ReadonlyMap<string, readonly string[]>;
 }): string {
   if (verb === 'join') {
     // Join is the first command every new node runs; its text answer is a
@@ -290,12 +308,21 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
-    return routes.length ? routes.map(r => `${r.jobId} -> ${r.nodeId ?? `nobody. ${r.fix}`}`).join('\n') : notes?.planEmpty ?? 'No routable jobs.';
+    if (!routes.length) return notes?.planEmpty ?? 'No routable jobs.';
+    return routes.map(r => {
+      const target = r.nodeId ?? `nobody. ${r.fix}`;
+      // A routed secrets job still needs a manual pull — no shipped runner
+      // resolves secret names — so the route names that instead of reading as
+      // work the node's automation will pick up. Unrouted jobs keep their fix;
+      // the blocker, not the secrets, is what stops them today.
+      const note = r.nodeId === null ? null : manualSecretsNote(notes?.secretsJobs?.get(r.jobId));
+      return `${r.jobId} -> ${target}${note === null ? '' : ` (${note})`}`;
+    }).join('\n');
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[];
       slots?: number; capacity?: { held?: string | null } }[];
-    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true }[];
+    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[] }[];
     const scope = (out['owners'] as string[]).join(',');
     // A job still waiting on a taker carries the same fix `phm node plan`
     // prints, so status answers "why is this pending" without a second
@@ -337,7 +364,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     };
     const lines = [`Owner scope: ${scope}`,
       ...nodes.map(n => `node ${n.nodeId} ${n.live ? 'live' : 'expired'} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${n.live ? '' : rejoinFor(n.nodeId)}`),
-      ...jobs.map(j => `job ${j.id} ${jobStateWords(j)}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`)];
+      ...jobs.map(j => {
+        // A secrets job awaiting a taker — pending, or running on a claim no
+        // live session can act on — completes only through a manual pull, so
+        // the line names that instead of reading as queued automation. A job
+        // already claimed (claimedBy set) or finished needs no note. The note
+        // precedes the unrouted fix so the fix's command still ends the line.
+        const awaiting = j.state === 'pending' || (j.state === 'running' && j.claimedBy === undefined);
+        const note = awaiting ? manualSecretsNote(j.secrets) : null;
+        return `job ${j.id} ${jobStateWords(j)}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
+      })];
     // An empty scope is the first-run case: say so and print the join command,
     // the same next step `phm node plan` prints for a job with no live node.
     // view() filters to the requested scopes, so an empty view also means none
@@ -784,7 +820,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const unverifiedCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
       ? statusUnverifiedCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.cliBinaryDeps ?? {}, unverifiedCliCaps)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps }));
+    // plan routes carry no per-job secrets, so a routed secrets job would read
+    // as ordinary automation work; the text note names the manual pull it
+    // actually needs. One snapshot read, text only — the --json routes stay
+    // the pure projection.
+    const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
+      ? secretsJobNames(drive)
+      : undefined;
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
