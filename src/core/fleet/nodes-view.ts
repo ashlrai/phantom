@@ -78,12 +78,12 @@ export interface NodeRow {
   joinCommand: string | null;
 }
 /** The enrollment command a new computer runs to join this pool; null when no pool is configured here. */
-export function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
+function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
   return pool === null ? null : `phm node join --owner ${pool.owner} --primary ${pool.primary} --backup ${pool.backup}`;
 }
 export const NODES_SCHEMA = 'phantom.nodes-view.v1';
 /** A Phantom heartbeat older than this means the computer is offline. */
-export const HEARTBEAT_OFFLINE_MS = 5 * 60_000;
+const HEARTBEAT_OFFLINE_MS = 5 * 60_000;
 export interface NodesView {
   schema: typeof NODES_SCHEMA;
   schemaVersion: 1;
@@ -105,7 +105,7 @@ export interface NodesViewDeps {
 }
 
 /** A mirror older than this cannot prove a node stopped; its silence is unknown. */
-export const MIRROR_FRESH_MS = 120_000;
+const MIRROR_FRESH_MS = 120_000;
 
 /** Registry disk fallback shared by the pool and doctor reports. */
 export function registryDiskFree(registry: NodesRegistry | null, row: NodeRow, now: number): number | null {
@@ -173,7 +173,7 @@ function standaloneRejoin(records: NodeRecord[]): string {
 const laneCaps = (record: NodeRecord): string[] => (record.caps ?? []).filter(cap => !isVersionCap(cap));
 
 /** Pure join of the tailnet read, the registry snapshot and this computer's sample. */
-export function buildNodesView(
+function buildNodesView(
   peers: TailnetPeers, registry: NodesRegistry | null, local: { name: string; stats: HostStats | null },
   now: Date, options: { home?: string; timeZone?: string } = {},
 ): NodesView {
