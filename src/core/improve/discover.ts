@@ -2019,6 +2019,22 @@
  *     7-day window, truncated tails are stated as lower bounds,
  *     and items emit only for the fleet's own repository since
  *     the journal describes this install's comms machinery;
+ *   - the leader-inbox ack pipeline's recurring non-ack evidence:
+ *     the per-entry acked/skipped/pending/no-channel states
+ *     readInboxAcks folds over leader/MASON-INBOX.md, the
+ *     queue/inbox-acks.jsonl ack ledger and the leader reply
+ *     journals — until now read only by `phm fleet inbox-acks` and
+ *     the unified inbox's inbox-acks source, point-in-time answers
+ *     never a trend, so entries that kept landing with no ack route,
+ *     on a channel with no sender, or pending past many ack passes
+ *     never became work (inboxAckBacklogItems below). Entries count
+ *     only under their own heading stamps inside the window,
+ *     'acked' rows and young 'pending' rows never count, a cell
+ *     emits only at the recurring bars of three distinct adverse
+ *     entries across two UTC days, truncated reads are stated as
+ *     lower bounds, entry text and channel tags are never quoted,
+ *     and items emit only for the fleet's own repository since the
+ *     pipeline describes this install's ack machinery;
  *   - the amplify advisory engine's own recommendation journal:
  *     the amplify.tick.v1 records amplifyTick appends to
  *     metrics/amplify.jsonl under the runs root on every leader
@@ -3119,6 +3135,7 @@ import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
 import { sessionFailoverBacklogItems } from './session-failover-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
+import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
@@ -5872,6 +5889,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // carries no repo column.
   await feed('commsRunBacklogItems', () => commsRunBacklogItems({ repo }));
+
+  // Leader-inbox ack pipeline (leader/MASON-INBOX.md plus the
+  // queue/inbox-acks.jsonl ledger and reply journals under the runs
+  // root): the per-entry acked/skipped/pending/no-channel states
+  // readInboxAcks folds for `phm fleet inbox-acks` and the unified
+  // inbox (inboxAckBacklogItems below). Until now the read had no
+  // recurrence fold — a channel whose entries kept skipping for want
+  // of a sender, or entries pending past many ack passes because a
+  // sender kept throwing, looked identical to a quiet week. Same
+  // bounded reads; a (kind, channel) cell emits only at the
+  // recurring bars of three distinct adverse entries across two UTC
+  // days inside the 7-day window, 'acked' rows and young 'pending'
+  // rows never count, entry text and channel tags are never quoted,
+  // truncated reads are stated as lower bounds, and only the fleet's
+  // own repository inherits the items since the journal describes
+  // this install's ack machinery.
+  await feed('inboxAckBacklogItems', () => inboxAckBacklogItems({ repo }));
 
   // Amplify advisory journal (metrics/amplify.jsonl under the runs
   // root): the amplify.tick.v1 records amplifyTick appends per
