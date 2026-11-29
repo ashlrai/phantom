@@ -2002,6 +2002,30 @@ describe('beat --capacity sample honesty', () => {
     expect(node.capacity).toEqual(sample);
     expect(node.slots).toBe(4);
   });
+  it('accepts the `phm node measure --json` envelope and records its sample', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    // measure --json wraps the sample in its command envelope; the documented
+    // --capacity paste is the bare sample, but the --json spelling carries the
+    // same object under `capacity` and must feed the beat identically.
+    const envelope = JSON.stringify({ schemaVersion: 1, command: 'measure', capacity: sample });
+    expect(executeNodeFleet('beat', beatArgs(worker.session, envelope), f.a))
+      .toMatchObject({ nodeId: 'laptop', leader: true });
+    const node = f.a.snapshot().nodes.find(n => n.nodeId === 'laptop')!;
+    expect(node.capacity).toEqual(sample);
+    expect(node.slots).toBe(4);
+  });
+  it('still refuses a measure envelope with an invalid sample, and other commands\' envelopes', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    const badSample = JSON.stringify({ schemaVersion: 1, command: 'measure', capacity: { hostId: 'x' } });
+    const otherCommand = JSON.stringify({ schemaVersion: 1, command: 'status', capacity: sample });
+    for (const bad of [badSample, otherCommand]) {
+      const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, bad), f.a));
+      expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
+      expect(err.fix).toContain('phm node measure');
+    }
+  });
 });
 
 describe('fleet flag value validation', () => {
