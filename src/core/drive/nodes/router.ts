@@ -310,14 +310,20 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     // declined, auth or capacity still advertises its caps, and `reasons` records
     // only each node's first fence, so blocker reasons alone cannot prove it.
     const capsReady = inScope.filter(n => !jobBlockers(n, job).some(b => b.startsWith('caps:')));
+    // Auth outranks capacity: the auth fence runs before slot admission, so an
+    // auth-blocked node was never measured for room — it can sit idle with free
+    // slots while every fence-passing node is full. Its fix is also the runnable
+    // one ('gh auth login' plus the --probe-auth beat the fix prints); the
+    // capacity-blocked nodes passed every fence and stay the fallback once a
+    // slot frees, so naming auth first loses nothing and hides no real wait.
     const fix = inScope.length === 0
       ? firstJoinFix(job, requires)
-      : reasons.has('capacity')
-        ? capacityFix(job.owner, capacityBlocks, heldWhys)
-        : capsReady.length === 0
-          ? capsRejoinFix(job, inScope)
-          : reasons.has('auth')
-            ? authFix(job, nodes, state)
+      : reasons.has('auth')
+        ? authFix(job, nodes, state)
+        : reasons.has('capacity')
+          ? capacityFix(job.owner, capacityBlocks, heldWhys)
+          : capsReady.length === 0
+            ? capsRejoinFix(job, inScope)
             : reasons.has('declined')
               ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Enqueue a new job id with --requires naming a cap an eligible node advertises.`
               : authFix(job, nodes, state);
