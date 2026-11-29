@@ -1344,6 +1344,7 @@ describe('phm agents bus (unified)', () => {
     const first = await run(['inbox', 'nova', '--matched', '--limit', '2']);
     expect(first.code).toBe(0);
     expect(first.json.matched).toBe(3);
+    expect(first.json.omitted).toBe(1);
     expect(first.json.messages).toHaveLength(2);
     // nextCursor resumes at the newest shown row: the unshown match sits beyond it.
     const shownCursors = first.json.messages.map((m: { cursor: number }) => m.cursor);
@@ -1351,17 +1352,19 @@ describe('phm agents bus (unified)', () => {
 
     const second = await run(['inbox', 'nova', '--matched', '--limit', '2', '--after', String(first.json.nextCursor)]);
     expect(second.json.matched).toBe(1);
+    expect(second.json.omitted).toBe(0);
     expect(second.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id)).toEqual(['m-3']);
 
     const done = await run(['inbox', 'nova', '--matched', '--after', String(second.json.nextCursor)]);
     expect(done.json.matched).toBe(0);
+    expect(done.json.omitted).toBe(0);
     expect(done.json.messages).toEqual([]);
 
-    // Human output names the total as well.
+    // Human output names the total, the shown page and the omitted rest.
     const text: string[] = [];
     expect(await runAgentsBusUnified(['inbox', 'nova', '--matched', '--limit', '2', '--root', root],
       t => text.push(t), () => {}, {})).toBe(0);
-    expect(text.join('\n')).toContain('matched 3');
+    expect(text.join('\n')).toContain('matched 3 shown 2 omitted 1');
   });
 
   it('annotates work mail in the inbox with the live feed job state', async () => {
@@ -1395,6 +1398,7 @@ describe('phm agents bus (unified)', () => {
     const first = await run(['channel', 'read', 'release', '--matched', '--limit', '2']);
     expect(first.code).toBe(0);
     expect(first.json.matched).toBe(3);
+    expect(first.json.omitted).toBe(1);
     expect(first.json.messages).toHaveLength(2);
     // nextCursor resumes at the newest shown row: the unshown match sits beyond it.
     const shownCursors = first.json.messages.map((m: { cursor: number }) => m.cursor);
@@ -1402,17 +1406,19 @@ describe('phm agents bus (unified)', () => {
 
     const second = await run(['channel', 'read', 'release', '--matched', '--limit', '2', '--after', String(first.json.nextCursor)]);
     expect(second.json.matched).toBe(1);
+    expect(second.json.omitted).toBe(0);
     expect(second.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id)).toEqual(['c-3']);
 
     const done = await run(['channel', 'read', 'release', '--matched', '--after', String(second.json.nextCursor)]);
     expect(done.json.matched).toBe(0);
+    expect(done.json.omitted).toBe(0);
     expect(done.json.messages).toEqual([]);
 
-    // Human output names the total as well.
+    // Human output names the total, the shown page and the omitted rest.
     const text: string[] = [];
     expect(await runAgentsBusUnified(['channel', 'read', 'release', '--matched', '--limit', '2', '--root', root],
       t => text.push(t), () => {}, {})).toBe(0);
-    expect(text.join('\n')).toContain('matched 3');
+    expect(text.join('\n')).toContain('matched 3 shown 2 omitted 1');
   });
 
   it('records repeatable --ref values as v2 note refs on dm and channel post', async () => {

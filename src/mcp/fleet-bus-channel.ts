@@ -160,6 +160,8 @@ export interface FleetBusChannelResult {
   messages?: ChannelReadMessage[];
   nextCursor?: number;
   matched?: number;
+  /** The matched posts beyond the shown page — present only alongside `matched`. */
+  omitted?: number;
 }
 
 /**
@@ -194,6 +196,6 @@ export async function readFleetBusChannel(
   return {
     ...base, channel: page.channel, status: 'ok' as const,
     messages: page.messages, nextCursor: busPageResumeCursor(page),
-    ...(page.matched === undefined ? {} : { matched: page.matched }),
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
   };
 }

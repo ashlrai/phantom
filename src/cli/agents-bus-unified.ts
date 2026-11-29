@@ -1355,7 +1355,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             (m.held === undefined ? '' : ` held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
               (m.holder ? ` holder=${m.holder}` : '')) +
             (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
-          ...(result.matched === undefined ? [] : [`matched ${result.matched}`]),
+          ...(result.matched === undefined ? [] : [`matched ${result.matched} shown ${shown.messages.length} omitted ${result.omitted ?? 0}`]),
           `nextCursor ${nextCursor}`,
         ].join('\n'));
         return 0;
@@ -1403,7 +1403,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           (m.held === undefined ? '' : ` held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
             (m.holder ? ` holder=${m.holder}` : '')) +
           (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
-        ...(page.matched === undefined ? [] : [`matched ${page.matched}`]),
+        ...(page.matched === undefined ? [] : [`matched ${page.matched} shown ${shown.messages.length} omitted ${page.omitted ?? 0}`]),
         `nextCursor ${nextCursor}`,
       ].join('\n'));
       return 0;

@@ -274,29 +274,36 @@ describe('channel reads', () => {
     await postChannelMessage({ from: 'atlas', channel: 'other', text: 'elsewhere', id: 'ch-m4' }, options);
     await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'dm noise', id: 'dm-m5' }, options);
 
-    // Without the flag the page shape is unchanged: no matched field at all.
+    // Without the flag the page shape is unchanged: no matched or omitted field.
     const plain = readAgentChannel('release', { limit: 2 }, options);
     if (plain.status !== 'ok') throw new Error(`unexpected ${plain.status}`);
     expect(plain.messages).toHaveLength(2);
     expect(plain.matched).toBeUndefined();
+    expect(plain.omitted).toBeUndefined();
 
     // With it, messages still caps at limit while matched counts every post
-    // the same filters accept — and nextCursor already covers the whole scan.
+    // the same filters accept and omitted counts the posts beyond the shown
+    // page — and nextCursor already covers the whole scan.
     const counted = readAgentChannel('release', { limit: 2, matched: true }, options);
     if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
     expect(counted.messages).toHaveLength(2);
     expect(counted.matched).toBe(3);
+    expect(counted.omitted).toBe(1);
 
-    // The count honors the same topic, sender and after cursor as the page.
+    // The count honors the same topic, sender and after cursor as the page; a
+    // page showing every match reports omitted 0, never a guess.
     const topic = readAgentChannel('release', { topic: 'deploy', matched: true }, options);
     if (topic.status !== 'ok') throw new Error(`unexpected ${topic.status}`);
     expect(topic.matched).toBe(1);
+    expect(topic.omitted).toBe(0);
     const filtered = readAgentChannel('release', { matched: true, from: 'atlas' }, options);
     if (filtered.status !== 'ok') throw new Error(`unexpected ${filtered.status}`);
     expect(filtered.matched).toBe(2);
+    expect(filtered.omitted).toBe(0);
     const resumed = readAgentChannel('release', { after: counted.nextCursor, matched: true }, options);
     if (resumed.status !== 'ok') throw new Error(`unexpected ${resumed.status}`);
     expect(resumed.matched).toBe(0);
+    expect(resumed.omitted).toBe(0);
     expect(resumed.messages).toEqual([]);
   });
 });
@@ -759,26 +766,32 @@ describe('sender-filtered inbox reads', () => {
     // Mail addressed to someone else never enters the count.
     await sendDirectMessage({ from: 'atlas', to: 'orion', text: 'not nova', id: 'dm-m4' }, options);
 
-    // Without the flag the page shape is unchanged: no matched field at all.
+    // Without the flag the page shape is unchanged: no matched or omitted field.
     const plain = readAgentInbox('nova', { limit: 2 }, options);
     if (plain.status !== 'ok') throw new Error(`unexpected ${plain.status}`);
     expect(plain.messages).toHaveLength(2);
     expect(plain.matched).toBeUndefined();
+    expect(plain.omitted).toBeUndefined();
 
     // With it, messages still caps at limit while matched counts every row
-    // the same filters accept — and nextCursor already covers the whole scan.
+    // the same filters accept and omitted counts the rows beyond the shown
+    // page — and nextCursor already covers the whole scan.
     const counted = readAgentInbox('nova', { limit: 2, matched: true }, options);
     if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
     expect(counted.messages).toHaveLength(2);
     expect(counted.matched).toBe(3);
+    expect(counted.omitted).toBe(1);
 
-    // The count honors the same sender filter and the same after cursor.
+    // The count honors the same sender filter and the same after cursor; a
+    // page showing every match reports omitted 0, never a guess.
     const filtered = readAgentInbox('nova', { limit: 2, matched: true, from: 'atlas' }, options);
     if (filtered.status !== 'ok') throw new Error(`unexpected ${filtered.status}`);
     expect(filtered.matched).toBe(2);
+    expect(filtered.omitted).toBe(0);
     const resumed = readAgentInbox('nova', { after: counted.nextCursor, matched: true }, options);
     if (resumed.status !== 'ok') throw new Error(`unexpected ${resumed.status}`);
     expect(resumed.matched).toBe(0);
+    expect(resumed.omitted).toBe(0);
     expect(resumed.messages).toEqual([]);
   });
 });
