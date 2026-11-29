@@ -1327,6 +1327,22 @@ closed unmerged — at least three inside the window, with closures
 superseded by a same-key merge dropped first — into self-targeted
 backlog items quoting the landed merges as the denominator; see
 [core/improve/outside-pr-closed-backlog.ts](../src/core/improve/outside-pr-closed-backlog.ts).
+The scan receipts themselves — the sync's own per-pass coverage report
+(`sourceState`, the standing revert ledger's read state, and per-repo
+read health) — are folded one level up as well, since the sibling
+feeds only quote the newest receipt inside prompts for cells that
+already cleared their bars: `phm improve discover` emits fleet-repo
+items when coverage keeps degrading across the retained receipts
+(repo discovery or a per-repo `gh pr list` read degraded, or the
+revert ledger reads `unreadable` so every verdict is forced
+`unknown`), when a repo's merged-list reads keep hitting gh's result
+cap, and when the newest receipt ages past the staleness bound — a
+stalled or silent sync writes no receipt at all, so a dead evidence
+plane would otherwise look identical to a healthy one with no outside
+merges. The stale item honors the same deliberate-silence gates the
+scheduler applies (self-improvement disabled or an unattended hold
+means expected silence, not a stall). See
+[core/improve/outside-pr-scan-backlog.ts](../src/core/improve/outside-pr-scan-backlog.ts).
 
 `phm fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]`
 audits one repo's open PRs and emits the `fleet.pr-hygiene.v1` triage report

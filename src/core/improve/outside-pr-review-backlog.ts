@@ -437,7 +437,7 @@ export async function outsidePrReviewBacklogItems(opts: OutsidePrReviewBacklogOp
     if (tail.state !== 'read' && tail.state !== 'missing') return [];
     const parsed: OutsidePrJournalParse = tail.state === 'read'
       ? parseOutsidePrOutcomeJournal(tail.text, nowMs)
-      : { verdicts: new Map(), outcomes: [], closures: [], scan: null, ignored: 0 };
+      : { verdicts: new Map(), outcomes: [], closures: [], scan: null, scans: [], ignored: 0 };
     const cells = foldOutsidePrReviewCells(parsed.outcomes, { nowMs, windowHours });
     // A truncated tail or ignored journal lines can only hide merges —
     // the counts are recorded floors, so prompts say "at least".

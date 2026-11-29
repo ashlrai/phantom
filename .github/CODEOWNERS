@@ -743,6 +743,7 @@
 /test/improve-outside-pr-diff-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-held-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-review-backlog.test.ts @masonwyatt23
+/test/improve-outside-pr-scan-backlog.test.ts @masonwyatt23
 /test/improve-pick-accuracy-backlog.test.ts @masonwyatt23
 /test/improve-pick-grade-backlog.test.ts @masonwyatt23
 /test/improve-planner-pass-backlog.test.ts @masonwyatt23

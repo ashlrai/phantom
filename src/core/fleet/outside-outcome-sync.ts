@@ -244,7 +244,7 @@ export async function syncOutsidePrOutcomes(
     const truncated = read.state === 'read' ? read.truncated : false;
     const parsed: OutsidePrJournalParse = read.state === 'read'
       ? parseOutsidePrOutcomeJournal(read.text)
-      : { verdicts: new Map(), outcomes: [], closures: [], scan: null, ignored: 0 };
+      : { verdicts: new Map(), outcomes: [], closures: [], scan: null, scans: [], ignored: 0 };
 
     const outcomes = await (list ?? listOutsidePrOutcomes)(listOpts);
     const sourceState = outcomes.sourceState;
