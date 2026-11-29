@@ -509,9 +509,14 @@ export class DriveNodes implements QueueV1 {
           ? { state: 'withdrawn' as const } : { state: 'completed' as const, result: job.result ?? '' };
       }
       const stored = job.claim;
-      const leader = this.liveLeader(state, now);
+      // 'held' means the claim is still actionable — the same authority test
+      // currentClaim applies to renew/complete/release. A lapsed leader lease
+      // whose recorded session still lives is pending renewal, not a fence
+      // (claimAuthority), so withdraw must not fence a claim those verbs
+      // would still honor; fencing it would strand the holder's in-flight
+      // work and lose its completion.
       if (job.state === 'running' && stored && stored.expiresAt > now && this.liveNode(state, stored, now) &&
-          !!leader && stored.leaderToken === leader.token) return { state: 'held' as const };
+          this.claimAuthority(state, now, stored.leaderToken) !== null) return { state: 'held' as const };
       const token = nextToken(state);
       job.claim = { nodeId: WITHDRAWN_RESULT, session: token, jobId, token, leaderToken: token, expiresAt: now };
       job.state = 'completed';

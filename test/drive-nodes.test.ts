@@ -281,6 +281,33 @@ describe('drive node leases', () => {
     });
   });
 
+  it('withdraw holds a claim its lapsed leader lease still backs', () => {
+    const f = fixture();
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.enqueue('job', { owner: 'o' });
+    const claim = f.a.claim(leader, f.bob, 'job')!;
+    // Past the 20 ms leader TTL but inside the 40 ms claim and 100 ms session
+    // TTLs: the recorded lease is pending renewal, not a fence — renew and
+    // complete still honor it, so withdraw must report held, not fence it.
+    f.advance(25);
+    expect(f.b.renewClaim(claim)).not.toBeNull();
+    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'held' });
+    expect(f.b.complete(claim, 'done')).toBe(true);
+  });
+
+  it('withdraw fences a claim once a new election rotates the leader token', () => {
+    const f = fixture();
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.enqueue('job', { owner: 'o' });
+    f.a.claim(leader, f.bob, 'job');
+    f.advance(25); // alice's leader lease lapsed; the claim is still live
+    // Bob's heartbeat elects him: the new token fences alice's claims, so the
+    // same withdraw that read held a moment ago now fences.
+    const next = f.b.heartbeat(f.bob)!.leader!;
+    expect(next.token).not.toBe(leader.token);
+    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'withdrawn' });
+  });
+
   it('a rejoined session frees the slot its fenced claim held, while the job stays fenced', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
