@@ -90,7 +90,7 @@ describe('fleet_bus_channel argument parsing', () => {
   it('maps every shared channel filter onto the page fields', () => {
     const parsed = parseFleetBusChannelArgs({
       channel: 'ops', topic: 'alerts', after: 3, limit: 10, matched: true,
-      from: 'agent:sender', excludeFrom: 'agent:bot',
+      from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       thread: 't-1', priority: 'P1', job: 'RQ-9',
       since: '1800000000000', before: '1700000000000', contains: '  Parser   Fix ',
       inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.post', result: 'admitted',
@@ -98,7 +98,7 @@ describe('fleet_bus_channel argument parsing', () => {
     expect(parsed).toMatchObject({
       channel: 'ops', after: 3, limit: 10, matched: true,
       filters: {
-        topic: 'alerts', from: 'agent:sender', excludeFrom: 'agent:bot',
+        topic: 'alerts', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
         thread: 't-1', priority: 'P1', job: 'RQ-9',
         since: 1800000000000, before: 1700000000000, contains: 'parser fix',
         inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.post', result: 'admitted',
@@ -113,6 +113,7 @@ describe('fleet_bus_channel argument parsing', () => {
       { channel: 'ops', topic: 'Has Space' }, { channel: 'ops', topic: '' }, { channel: 'ops', topic: 5 },
       { channel: 'ops', topic: 'x'.repeat(33) },
       { channel: 'ops', from: 5 }, { channel: 'ops', excludeFrom: null }, { channel: 'ops', job: 'has space' },
+      { channel: 'ops', with: 'has space' }, { channel: 'ops', with: '' }, { channel: 'ops', with: 5 }, { channel: 'ops', with: 'x'.repeat(129) },
       { channel: 'ops', thread: 'has space' }, { channel: 'ops', thread: '' }, { channel: 'ops', thread: 5 },
       { channel: 'ops', inReplyTo: 'has space' }, { channel: 'ops', inReplyTo: '' }, { channel: 'ops', inReplyTo: 5 },
       { channel: 'ops', id: 'has space' }, { channel: 'ops', id: '' }, { channel: 'ops', id: 5 }, { channel: 'ops', id: 'x'.repeat(129) },
@@ -188,12 +189,12 @@ describe('fleet_bus_channel reader', () => {
     };
     await readFleetBusChannel(parseFleetBusChannelArgs({
       channel: 'ops', topic: 'alerts', since: '1800000000000', before: '1700000000000', contains: 'Parser Fix',
-      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot',
+      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'note', result: 'reserved',
     })!, { read });
     expect(seenPage).toMatchObject({
       topic: 'alerts', since: 1800000000000, before: 1700000000000, contains: 'parser fix',
-      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot',
+      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'note', result: 'reserved',
     });
   });

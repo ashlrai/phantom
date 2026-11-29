@@ -1139,6 +1139,21 @@ export function busBodyJobMatch(body: unknown, job: string): boolean {
 }
 
 /**
+ * The envelope id an object body's own `inReplyTo` field cites — the same
+ * own-property exact read `busBodyInReplyToMatch` applies, returned as the
+ * cited value so a caller can test membership in a set of ids rather than
+ * equality against one. A non-object or array body, a body without the own
+ * property and a non-string value all cite nothing and return undefined —
+ * never the `replyTo` alias, never a substring, never a guessed citation.
+ */
+export function busBodyInReplyTo(body: unknown): string | undefined {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  return Object.hasOwn(record, 'inReplyTo') && typeof record['inReplyTo'] === 'string'
+    ? record['inReplyTo'] as string : undefined;
+}
+
+/**
  * The reply-citation match every bus read's `inReplyTo` filter applies: an
  * object body whose own `inReplyTo` field is strictly equal to the cited
  * envelope id — exact and case-sensitive, never the `replyTo` alias or a
@@ -1151,9 +1166,7 @@ export function busBodyJobMatch(body: unknown, job: string): boolean {
  * convention on the body, not an envelope field or authenticated identity.
  */
 export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return false;
-  const record = body as Record<string, unknown>;
-  return Object.hasOwn(record, 'inReplyTo') && record['inReplyTo'] === inReplyTo;
+  return busBodyInReplyTo(body) === inReplyTo;
 }
 
 /**
@@ -2221,6 +2234,28 @@ export interface ChannelReadOptions {
    */
   excludeFrom?: string;
   /**
+   * Exchange-peer filter: a handle, `agent:<handle>`, stable id or alias,
+   * resolved through the same identity-label rule `from`/`excludeFrom`
+   * apply — the room analog of every other bus read's `--with`, since a
+   * channel transcript has no addressed agent for the pairwise `to`↔peer
+   * rule to bind. It keeps the posts that are the peer's side of an
+   * exchange in the room: posts the peer authored under any of its
+   * registered labels, plus posts whose body cites — through its own
+   * `inReplyTo` field, the same own-property exact read
+   * `busBodyInReplyToMatch` applies — any retained envelope the peer
+   * authored, wherever that envelope was addressed. The peer's
+   * authored-envelope ids are collected across the retained scan ahead of
+   * each row, independent of the other filters, so a reply resolves its
+   * citation even when the cited post sits outside the shown slice or
+   * another topic; a real reply always cites an envelope that precedes it
+   * in the retained order, while a citation to an expired or
+   * never-retained envelope, a forward citation, a `replyTo` alias and a
+   * substring never match, and an unresolvable ref keeps exact-label
+   * matching so unknown identity state never widens. It composes with
+   * every other filter.
+   */
+  with?: string;
+  /**
    * Thread filter: the v2 `thread` label a `note`/`context` body carries.
    * Every other body kind — and a note without the field — never matches.
    */
@@ -2334,7 +2369,17 @@ export type ChannelReadPage =
  * same sender-exclusion rule `comms bus read|watch --exclude-from`,
  * `fleet bus-follow --exclude-from` and `fleet_bus_inbox`'s `excludeFrom`
  * apply, with an unresolvable ref keeping exact-label matching — so a room's
- * noisy member never reaches the transcript; `thread` narrows to
+ * noisy member never reaches the transcript; `with` keeps the peer's side of
+ * an exchange in the room — the room analog of every other bus read's
+ * `--with`, since a transcript has no addressed agent for the pairwise
+ * `to`↔peer rule to bind: posts the peer authored under any registered
+ * label, plus posts whose body cites through its own `inReplyTo` field any
+ * retained envelope the peer authored, wherever that envelope was
+ * addressed, the peer's authored-envelope ids collecting across the
+ * retained scan ahead of each row so a reply resolves its citation even
+ * outside the shown slice or another topic while an expired,
+ * never-retained or forward citation, a `replyTo` alias and a substring
+ * never match; `thread` narrows to
  * `note`/`context` bodies carrying that v2 thread label, `priority`
  * narrows to posts stamped with that exact P0..P3 band, and `job` narrows
  * to posts that name one job — the same `busBodyJobMatch` rule `agents bus
@@ -2448,6 +2493,18 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
     }
     excludeFromMatch = agentRefAddressMatcher(page.excludeFrom, read.registry, labelIdentityOf(read.registry));
   }
+  let withMatch: ((value: string) => boolean) | undefined;
+  if (page.with !== undefined) {
+    if (typeof page.with !== 'string' || page.with.length === 0 || page.with.length > 128) {
+      return { status: 'invalid', reason: 'Invalid exchange-peer filter.' };
+    }
+    withMatch = agentRefAddressMatcher(page.with, read.registry, labelIdentityOf(read.registry));
+  }
+  // The ids of every envelope the exchange peer authored across the retained
+  // scan — collected ahead of each row so a reply's own `inReplyTo` citation
+  // resolves against the peer's earlier posts even when they sit outside the
+  // shown slice or another topic. Only populated when `with` is set.
+  const peerAuthoredIds = new Set<string>();
   const messages: ChannelReadMessage[] = [];
   let matched = 0;
   let cursor = after;
@@ -2459,11 +2516,19 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
     }
     for (const row of result.messages) {
       const envelope = row.envelope, body = envelope.body;
+      // Collect the peer's authored-envelope ids ahead of each row, over every
+      // scanned envelope regardless of address or the row filters, so a later
+      // reply's own `inReplyTo` citation resolves against the peer's earlier
+      // posts even outside the shown slice or another topic.
+      if (withMatch !== undefined && withMatch(envelope.from)) peerAuthoredIds.add(envelope.id);
+      const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(body);
       const accepted = !isGroupPresenceBody(body) && envelope.to.startsWith(prefix) &&
         (exact === undefined || envelope.to === exact) &&
         (idFilter === undefined || envelope.id === idFilter) &&
         (fromMatch === undefined || fromMatch(envelope.from)) &&
         (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
+        (withMatch === undefined || withMatch(envelope.from) ||
+          (replyCitation !== undefined && peerAuthoredIds.has(replyCitation))) &&
         (thread === undefined || busBodyThread(body) === thread) &&
         (priority === undefined || envelope.priority === priority) &&
         (job === undefined || busBodyJobMatch(body, job)) &&
