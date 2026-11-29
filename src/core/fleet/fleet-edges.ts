@@ -3,6 +3,7 @@ import { groupAddressTopicOf, isGroupPresenceBody } from './bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { AGENT_MESSAGE_KINDS, classify, parseSince, type AgentMessageKind } from './agent-messages.js';
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
+import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
 
 export interface FleetEdgeEndpoint { address: string; provider: string | null }
@@ -41,6 +42,13 @@ export interface FleetEdgeAddressFilter {
    * rule `fleet bus-follow --with` and `fleet bus-hops --with` apply.
    */
   withPeer?: (value: string) => boolean;
+  /**
+   * Keep only receipts whose `from` label the predicate rejects — the
+   * `--exclude-from` sender-exclusion rule every bus read applies under the
+   * same identity-label resolution `from` takes, inverted: a sender both
+   * included and excluded matches nothing.
+   */
+  excludeFrom?: (value: string) => boolean;
 }
 
 /**
@@ -105,6 +113,20 @@ export interface FleetEdgeSlice {
    * `matchAgentMessages` does, so callers pass the user's text, not a
    * pre-lowercased form. */
   contains?: string;
+  /** Keep only `note`/`context` bodies carrying this exact v2 thread label —
+   * the same `busBodyThread` match every bus read's `--thread` applies; every
+   * other body kind never matches. */
+  thread?: string;
+  /** Keep only bodies carrying this exact kind discriminator — the same
+   * `busBodyKind` own-field match every bus read's `--body-kind` applies,
+   * matched exactly and case-sensitively; a body carrying no discriminator
+   * never matches. */
+  bodyKind?: string;
+  /** Keep only `work.result` bodies whose own outcome strictly equals this
+   * code — the same `busBodyResultOutcome` own-field match and
+   * `WORK_RESULT_OUTCOMES` vocabulary every bus read's `--result` applies;
+   * every other body kind and a result carrying no outcome never matches. */
+  result?: WorkResultOutcome;
 }
 
 export interface FleetEdgesOptions extends BusInboxOptions {
@@ -138,6 +160,13 @@ export interface FleetEdgesOptions extends BusInboxOptions {
    */
   with?: string;
   /**
+   * Agent ref (`--exclude-from`) whose identity labels drop the sender side —
+   * the same identity-label rule `from` applies, inverted, so "every link
+   * except the ones X sent" is one filtered read and a sender both included
+   * and excluded matches nothing.
+   */
+  excludeFrom?: string;
+  /**
    * Bus channel name (`--channel`) keeping only receipts addressed to
    * `group:<channel>:*` — the same strict channel-name grammar and raw
    * `to`-prefix rule every other bus read's `--channel` applies.
@@ -151,7 +180,8 @@ export interface FleetEdgesOptions extends BusInboxOptions {
   topic?: string;
   /**
    * The shared row-slice fields (`--since`/`--before`/`--priority`/`--kind`/
-   * `--job`/`--contains`) flattened onto the options — each narrows the
+   * `--job`/`--thread`/`--body-kind`/`--result`/`--contains`) flattened onto
+   * the options — each narrows the
    * receipt set before aggregation under the same rule its bus-read sibling
    * applies, composing conjunctively with `windowMinutes`, `from`/`to` and
    * `channel`/`topic`. See `FleetEdgeSlice` for each field's bound.
@@ -162,6 +192,9 @@ export interface FleetEdgesOptions extends BusInboxOptions {
   kind?: AgentMessageKind;
   job?: string;
   contains?: string;
+  thread?: string;
+  bodyKind?: string;
+  result?: WorkResultOutcome;
 }
 
 /** The transport dead-letter sink (docs/AGENT-BUS.md "Dead letters"): the
@@ -206,7 +239,8 @@ export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.n
       (addressFilter.from === undefined || addressFilter.from(envelope.from)) &&
       (addressFilter.to === undefined || addressFilter.to(envelope.to)) &&
       (addressFilter.withPeer === undefined ||
-        (addressFilter.to !== undefined && addressFilter.to(envelope.to) && addressFilter.withPeer(envelope.from))));
+        (addressFilter.to !== undefined && addressFilter.to(envelope.to) && addressFilter.withPeer(envelope.from))) &&
+      (addressFilter.excludeFrom === undefined || !addressFilter.excludeFrom(envelope.from)));
   }
   // The room filter is the same row-level bound on the raw `to` label: a
   // channel keeps the room's traffic under every topic, a topic keeps one
@@ -235,6 +269,9 @@ export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.n
       (slice.priority === undefined || envelope.priority === slice.priority) &&
       (slice.kind === undefined || classify(envelope, edgeBodyRecord(envelope.body)) === slice.kind) &&
       (slice.job === undefined || busBodyJobMatch(envelope.body, slice.job)) &&
+      (slice.thread === undefined || busBodyThread(envelope.body) === slice.thread) &&
+      (slice.bodyKind === undefined || busBodyKind(envelope.body) === slice.bodyKind) &&
+      (slice.result === undefined || busBodyResultOutcome(envelope.body) === slice.result) &&
       (containsNeedle === undefined || containsNeedle === '' || busReadContainsMatch(envelope.body, containsNeedle)));
   }
   const edges = new Map<string, FleetEdge>();
@@ -276,23 +313,24 @@ export function projectFleetEdges(rows: BusInboxReceipt[], now = Date.now(), win
  * set, so an unfiltered read never touches the registry.
  */
 function fleetEdgeAddressFilter(options: FleetEdgesOptions): FleetEdgeAddressFilter | undefined {
-  if (options.from === undefined && options.to === undefined && options.with === undefined) return undefined;
+  if (options.from === undefined && options.to === undefined && options.with === undefined && options.excludeFrom === undefined) return undefined;
   const read = readAgentRegistry({ root: options.root });
   const registry = read.status === 'ok' ? read.registry : undefined;
   return {
     ...(options.from === undefined ? {} : { from: agentRefAddressMatcher(options.from, registry) }),
     ...(options.to === undefined ? {} : { to: agentRefAddressMatcher(options.to, registry) }),
     ...(options.with === undefined ? {} : { withPeer: agentRefAddressMatcher(options.with, registry) }),
+    ...(options.excludeFrom === undefined ? {} : { excludeFrom: agentRefAddressMatcher(options.excludeFrom, registry) }),
   };
 }
 
 /** The query keys the edges link read accepts — the same filters the
  * `phm fleet edges` flags and the `fleet_agent_edges` MCP arguments carry:
  * the window, the endpoint and room narrows, and the shared row-slice
- * vocabulary (`since`/`before`/`priority`/`kind`/`job`/`contains`) every
- * other bus read applies before its projection. */
-export const FLEET_EDGES_QUERY_PARAMS = ['windowMinutes', 'from', 'to', 'with', 'channel', 'topic',
-  'since', 'before', 'priority', 'kind', 'job', 'contains'] as const;
+ * vocabulary (`since`/`before`/`priority`/`kind`/`job`/`thread`/`bodyKind`/
+ * `result`/`contains`) every other bus read applies before its projection. */
+export const FLEET_EDGES_QUERY_PARAMS = ['windowMinutes', 'from', 'to', 'with', 'excludeFrom', 'channel', 'topic',
+  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result'] as const;
 
 /** String-valued query input — one entry per `FLEET_EDGES_QUERY_PARAMS` key. */
 export interface FleetEdgesQueryInput {
@@ -300,6 +338,7 @@ export interface FleetEdgesQueryInput {
   from?: string;
   to?: string;
   with?: string;
+  excludeFrom?: string;
   channel?: string;
   topic?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
@@ -309,6 +348,9 @@ export interface FleetEdgesQueryInput {
   kind?: string;
   job?: string;
   contains?: string;
+  thread?: string;
+  bodyKind?: string;
+  result?: string;
 }
 
 export type FleetEdgesQuery =
@@ -346,7 +388,7 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
     }
     options.windowMinutes = minutes;
   }
-  for (const key of ['from', 'to', 'with'] as const) {
+  for (const key of ['from', 'to', 'with', 'excludeFrom'] as const) {
     const value = input[key];
     if (value === undefined) continue;
     if (!EDGE_QUERY_LABEL.test(value)) {
@@ -392,11 +434,19 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
     }
     options.kind = kind as AgentMessageKind;
   }
-  if (input.job !== undefined) {
-    if (!EDGE_QUERY_LABEL.test(input.job)) {
-      return { ok: false, error: 'job takes a job id (printable label, 1-128 chars).' };
+  for (const key of ['job', 'thread', 'bodyKind'] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (!EDGE_QUERY_LABEL.test(value)) {
+      return { ok: false, error: `${key} takes a printable label of 1-128 characters.` };
     }
-    options.job = input.job;
+    options[key] = value;
+  }
+  if (input.result !== undefined) {
+    if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(input.result)) {
+      return { ok: false, error: `result takes one of ${WORK_RESULT_OUTCOMES.join(', ')}.` };
+    }
+    options.result = input.result as WorkResultOutcome;
   }
   if (input.contains !== undefined) {
     const needle = busReadContains(input.contains);
@@ -430,13 +480,17 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
           ...(options.topic === undefined ? {} : { topic: options.topic }) };
   const slice: FleetEdgeSlice | undefined =
     options.since === undefined && options.before === undefined && options.priority === undefined &&
-    options.kind === undefined && options.job === undefined && options.contains === undefined ? undefined
+    options.kind === undefined && options.job === undefined && options.contains === undefined &&
+    options.thread === undefined && options.bodyKind === undefined && options.result === undefined ? undefined
       : { ...(options.since === undefined ? {} : { since: options.since }),
           ...(options.before === undefined ? {} : { before: options.before }),
           ...(options.priority === undefined ? {} : { priority: options.priority }),
           ...(options.kind === undefined ? {} : { kind: options.kind }),
           ...(options.job === undefined ? {} : { job: options.job }),
-          ...(options.contains === undefined ? {} : { contains: options.contains }) };
+          ...(options.contains === undefined ? {} : { contains: options.contains }),
+          ...(options.thread === undefined ? {} : { thread: options.thread }),
+          ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
+          ...(options.result === undefined ? {} : { result: options.result }) };
   const { edges, messages } = projectFleetEdgesAggregate(scan.rows, now, options.windowMinutes, addressFilter, roomFilter, slice);
   return { schema: 'fleet.edges.v1', source: 'available', edges, messages, skipped: scan.skipped };
 }

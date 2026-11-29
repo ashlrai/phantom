@@ -12,12 +12,15 @@
  * `phm fleet edges` flags share, all validated before any store read:
  * `windowMinutes` an integer in 1–1440 — the same bound
  * `--window-minutes` and the org map's `minutes` parameter apply —
- * `from`/`to` printable routing labels resolved through the
- * server-owned registry under the same `agentRefAddressMatcher` rule
- * every bus read's sender filter applies: the literal ref plus every
- * label of the identity it resolves to, exact-label matching kept on an
- * unresolvable ref or unreadable registry so unknown identity state
- * never widens the filter — and `channel`/`topic` the strict
+ * `from`/`to`/`with`/`excludeFrom` printable routing labels resolved
+ * through the server-owned registry under the same
+ * `agentRefAddressMatcher` rule every bus read's sender filter
+ * applies: the literal ref plus every label of the identity it
+ * resolves to, exact-label matching kept on an unresolvable ref or
+ * unreadable registry so unknown identity state never widens the
+ * filter — `with` binds the `to` recipient's links to one peer's
+ * exchange and requires `to`, `excludeFrom` drops the named sender's
+ * links — and `channel`/`topic` the strict
  * channel-name grammar every other bus read's room filters enforce:
  * `channel` keeps only links whose receipts are addressed to
  * `group:<channel>:*` — the room's whole traffic under every topic —
@@ -30,8 +33,12 @@
  * window on receipt time, `priority` one exact P0–P3 band, `kind` one
  * classified agent-message kind (ask/reply/handoff/status/blocker,
  * matched case-insensitively), `job` the printable job label the
- * shared `busBodyJobMatch` rule resolves and `contains` the bounded
- * case-insensitive summary needle. The filters compose with each
+ * shared `busBodyJobMatch` rule resolves, `thread` the exact v2
+ * thread label `busBodyThread` matches, `bodyKind` the exact body
+ * kind discriminator `busBodyKind` reports, `result` one
+ * `WORK_RESULT_OUTCOMES` code `busBodyResultOutcome` reports and
+ * `contains` the bounded case-insensitive summary needle. The
+ * filters compose with each
  * other and with the window — every one narrows the receipt set
  * before it aggregates, so counts, `lastAt` and provider inference
  * describe only the matching traffic. Unknown keys, wrong types,
@@ -56,13 +63,14 @@ import { readFleetEdges, type FleetEdges, type FleetEdgesOptions } from '../core
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { AGENT_MESSAGE_KINDS, parseSince, type AgentMessageKind } from '../core/fleet/agent-messages.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
+import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 
 /** The printable routing-label rule every bus read's `--from`/`--to` filter validates. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const EDGE_KEYS = new Set(['windowMinutes', 'from', 'to', 'with', 'channel', 'topic',
-  'since', 'before', 'priority', 'kind', 'job', 'contains']);
+const EDGE_KEYS = new Set(['windowMinutes', 'from', 'to', 'with', 'excludeFrom', 'channel', 'topic',
+  'since', 'before', 'priority', 'kind', 'job', 'contains', 'thread', 'bodyKind', 'result']);
 
 /**
  * The parsed arguments are the projection's own option subset — the MCP
@@ -80,8 +88,10 @@ export type FleetAgentEdgesArgs = FleetEdgesOptions;
  * the same value rule `phm fleet edges` enforces on its flags:
  * `windowMinutes` stays an integer inside 1..1440 (the bound
  * `projectFleetEdges` would throw on is refused here instead), `from`,
- * `to` and `with` stay printable routing labels (`with` additionally
- * requires `to`, the pairwise exchange rule's addressed recipient),
+ * `to`, `with` and `excludeFrom` stay printable routing labels (`with`
+ * additionally requires `to`, the pairwise exchange rule's addressed
+ * recipient; `excludeFrom` drops the named sender's links under the
+ * same identity-label resolution `from` applies, inverted),
  * `channel`/`topic` take
  * the strict channel-name grammar every other bus read's room filters
  * enforce, and the row-slice fields take the shared bus-read rules —
@@ -89,8 +99,11 @@ export type FleetAgentEdgesArgs = FleetEdgesOptions;
  * epoch-ms integer (`before` the exclusive upper bound composing with
  * `since` into one `[since, before)` window), `priority` stays an exact
  * P0..P3 member, `kind` lowercases into the classified-kind enum,
- * `job` takes the printable job label and `contains` the bounded needle
- * `busReadContains` normalizes. Unknown keys, wrong types, caller roots
+ * `job`/`thread`/`bodyKind` take the printable labels the shared
+ * `busBodyJobMatch`/`busBodyThread`/`busBodyKind` matches apply,
+ * `result` stays a `WORK_RESULT_OUTCOMES` member `busBodyResultOutcome`
+ * reports and `contains` the bounded needle `busReadContains`
+ * normalizes. Unknown keys, wrong types, caller roots
  * and malformed values are all refused before the store is touched.
  */
 export function parseFleetAgentEdgesArgs(args: Record<string, unknown>): FleetAgentEdgesArgs | null {
@@ -103,12 +116,14 @@ export function parseFleetAgentEdgesArgs(args: Record<string, unknown>): FleetAg
     }
     options.windowMinutes = windowMinutes;
   }
-  const from = args.from, to = args.to, withPeer = args.with;
+  const from = args.from, to = args.to, withPeer = args.with, excludeFrom = args.excludeFrom;
   if ((from !== undefined && (typeof from !== 'string' || !BUS_LABEL.test(from))) ||
     (to !== undefined && (typeof to !== 'string' || !BUS_LABEL.test(to))) ||
-    (withPeer !== undefined && (typeof withPeer !== 'string' || !BUS_LABEL.test(withPeer)))) return null;
+    (withPeer !== undefined && (typeof withPeer !== 'string' || !BUS_LABEL.test(withPeer))) ||
+    (excludeFrom !== undefined && (typeof excludeFrom !== 'string' || !BUS_LABEL.test(excludeFrom)))) return null;
   if (from !== undefined) options.from = from as string;
   if (to !== undefined) options.to = to as string;
+  if (excludeFrom !== undefined) options.excludeFrom = excludeFrom as string;
   // `with` binds the `to` recipient's links to one peer's exchange — the same
   // pairwise rule `fleet bus-follow --with` and `fleet bus-hops --with`
   // apply; with no `to` there is no addressed recipient for the pairwise
@@ -143,10 +158,17 @@ export function parseFleetAgentEdgesArgs(args: Record<string, unknown>): FleetAg
     if (!(AGENT_MESSAGE_KINDS as readonly string[]).includes(normalized)) return null;
     options.kind = normalized as AgentMessageKind;
   }
-  const job = args.job;
-  if (job !== undefined) {
-    if (typeof job !== 'string' || !BUS_LABEL.test(job)) return null;
-    options.job = job;
+  const job = args.job, thread = args.thread, bodyKind = args.bodyKind;
+  if ((job !== undefined && (typeof job !== 'string' || !BUS_LABEL.test(job))) ||
+    (thread !== undefined && (typeof thread !== 'string' || !BUS_LABEL.test(thread))) ||
+    (bodyKind !== undefined && (typeof bodyKind !== 'string' || !BUS_LABEL.test(bodyKind)))) return null;
+  if (job !== undefined) options.job = job;
+  if (thread !== undefined) options.thread = thread;
+  if (bodyKind !== undefined) options.bodyKind = bodyKind;
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    options.result = result as WorkResultOutcome;
   }
   const contains = busReadContains(args.contains);
   if (contains === null) return null;

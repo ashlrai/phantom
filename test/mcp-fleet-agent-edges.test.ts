@@ -65,6 +65,10 @@ describe('fleet_agent_edges argument parsing', () => {
     // `with` binds the `to` recipient's exchange — the same pairwise rule the
     // CLI flag applies — so the bare form is refused, never a widened read.
     expect(parseFleetAgentEdgesArgs({ with: 'peer' })).toBeNull();
+    expect(parseFleetAgentEdgesArgs({ excludeFrom: 'agent:bot' })).toEqual({ excludeFrom: 'agent:bot' });
+    expect(parseFleetAgentEdgesArgs({ thread: 'rollout-7' })).toEqual({ thread: 'rollout-7' });
+    expect(parseFleetAgentEdgesArgs({ bodyKind: 'work.result' })).toEqual({ bodyKind: 'work.result' });
+    expect(parseFleetAgentEdgesArgs({ result: 'failed' })).toEqual({ result: 'failed' });
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 1, from: 'a', to: 'b' }))
       .toEqual({ windowMinutes: 1, from: 'a', to: 'b' });
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 1440 })).toEqual({ windowMinutes: 1440 });
@@ -100,11 +104,12 @@ describe('fleet_agent_edges argument parsing', () => {
     }
   });
 
-  it('rejects malformed from/to/with labels', () => {
+  it('rejects malformed from/to/with/excludeFrom labels', () => {
     for (const bad of ['', 'has space', 'x'.repeat(129), 'line\nbreak', 5, null, true, ['a']]) {
       expect(parseFleetAgentEdgesArgs({ from: bad })).toBeNull();
       expect(parseFleetAgentEdgesArgs({ to: bad })).toBeNull();
       expect(parseFleetAgentEdgesArgs({ to: 'ops', with: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ excludeFrom: bad })).toBeNull();
     }
   });
 
@@ -121,6 +126,11 @@ describe('fleet_agent_edges argument parsing', () => {
     }
     for (const bad of ['', 'has space', 'x'.repeat(129), 5, null, true]) {
       expect(parseFleetAgentEdgesArgs({ job: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ thread: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ bodyKind: bad })).toBeNull();
+    }
+    for (const bad of ['', 'done', 'COMPLETE', 'x'.repeat(129), 5, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ result: bad })).toBeNull();
     }
     for (const bad of ['', '   ', 'x'.repeat(513), 5, null, true]) {
       expect(parseFleetAgentEdgesArgs({ contains: bad })).toBeNull();
@@ -144,14 +154,17 @@ describe('fleet_agent_edges reader', () => {
       return availableEdges();
     };
     const result = await readFleetAgentEdges(
-      parseFleetAgentEdgesArgs({ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer', channel: 'ops', topic: 'alerts',
+      parseFleetAgentEdgesArgs({ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer',
+        excludeFrom: 'agent:bot', channel: 'ops', topic: 'alerts',
         since: '2026-01-01T00:00:00.000Z', before: '1700000000000', priority: 'P1', kind: 'handoff',
-        job: 'RQ-1', contains: 'Deploy' })!,
+        job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete', contains: 'Deploy' })!,
       { read },
     );
-    expect(seen).toEqual([{ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer', channel: 'ops', topic: 'alerts',
+    expect(seen).toEqual([{ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer',
+      excludeFrom: 'agent:bot', channel: 'ops', topic: 'alerts',
       since: Date.parse('2026-01-01T00:00:00.000Z'), before: 1_700_000_000_000,
-      priority: 'P1', kind: 'handoff', job: 'RQ-1', contains: 'deploy' }]);
+      priority: 'P1', kind: 'handoff', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note',
+      result: 'complete', contains: 'deploy' }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       schema: 'fleet.edges.v1', source: 'available',
@@ -193,6 +206,8 @@ describe('fleet_agent_edges MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['with'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['excludeFrom'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['channel'])
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['topic'])
@@ -205,6 +220,12 @@ describe('fleet_agent_edges MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['ask', 'reply', 'handoff', 'status', 'blocker'] });
     expect(tool?.inputSchema.properties?.['job'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['thread'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['bodyKind'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['result'])
+      .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
     expect(tool?.inputSchema.properties?.['contains'])
       .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
@@ -213,12 +234,16 @@ describe('fleet_agent_edges MCP tool', () => {
     [{ windowMinutes: 0 }], [{ windowMinutes: 1441 }], [{ windowMinutes: 1.5 }], [{ windowMinutes: '60' }],
     [{ from: '' }], [{ from: 'has space' }], [{ from: 'x'.repeat(129) }], [{ to: 5 }],
     [{ with: 'peer' }], [{ to: 'ops', with: '' }], [{ to: 'ops', with: 'has space' }], [{ to: 'ops', with: 5 }],
+    [{ excludeFrom: 'has space' }], [{ excludeFrom: '' }], [{ excludeFrom: 5 }],
     [{ channel: 'Bad Room' }], [{ channel: '' }], [{ channel: 'x'.repeat(33) }], [{ channel: 5 }],
     [{ topic: 'has space' }], [{ topic: 'group:ops' }], [{ topic: null }],
     [{ since: 'bogus' }], [{ since: '' }], [{ since: 5 }], [{ before: 'soon' }], [{ before: null }],
     [{ priority: 'P4' }], [{ priority: 'p1' }], [{ priority: 1 }],
     [{ kind: 'unknown' }], [{ kind: '' }], [{ kind: 5 }],
     [{ job: 'has space' }], [{ job: '' }], [{ job: 5 }],
+    [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 5 }],
+    [{ bodyKind: 'has space' }], [{ bodyKind: '' }], [{ bodyKind: 5 }],
+    [{ result: 'done' }], [{ result: 'COMPLETE' }], [{ result: '' }], [{ result: 5 }],
     [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }], [{ contains: 5 }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {

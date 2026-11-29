@@ -497,6 +497,36 @@ describe('GET /api/verse/agent-bus/edges filters', () => {
     expect(links((await get(handler, `${EDGES}?kind=status&since=150000`)).wire)).toEqual(['a->b']);
   });
 
+  it('serves the exclude-from, thread, body-kind and result filters before the link projection', async () => {
+    const { seed, handler } = setup();
+    const post = (id: string, over: Record<string, unknown> = {}, at = 200_000) => {
+      expect(seed(envelope(id, over), at).status, id).toBe('posted');
+    };
+    post('m1', { from: 'a', to: 'b', body: { kind: 'note', thread: 'rollout-7', text: 'deploying' } });
+    post('m2', { from: 'a', to: 'b', body: { kind: 'work.result', outcome: 'complete' } });
+    post('m3', { from: 'c', to: 'd', body: { kind: 'work.result', outcome: 'failed' } });
+    post('m4', { from: 'e', to: 'f', body: { text: 'kindless note' } });
+    // excludeFrom drops the named sender's links under the same identity-label
+    // rule `from` applies, inverted; a sender both included and excluded
+    // matches nothing.
+    expect(links((await get(handler, `${EDGES}?excludeFrom=a`)).wire)).toEqual(['c->d', 'e->f']);
+    expect(links((await get(handler, `${EDGES}?from=a&excludeFrom=a`)).wire)).toEqual([]);
+    // thread keeps only note/context bodies carrying that exact v2 label.
+    expect(links((await get(handler, `${EDGES}?thread=rollout-7`)).wire)).toEqual(['a->b']);
+    expect(links((await get(handler, `${EDGES}?thread=missing`)).wire)).toEqual([]);
+    // bodyKind keeps only bodies whose own discriminator strictly equals it —
+    // the kindless body never matches.
+    expect(links((await get(handler, `${EDGES}?bodyKind=note`)).wire)).toEqual(['a->b']);
+    expect(links((await get(handler, `${EDGES}?bodyKind=work.result`)).wire)).toEqual(['a->b', 'c->d']);
+    // result keeps only work.result bodies reporting that one outcome.
+    expect(links((await get(handler, `${EDGES}?result=failed`)).wire)).toEqual(['c->d']);
+    expect(links((await get(handler, `${EDGES}?result=complete`)).wire)).toEqual(['a->b']);
+    expect(links((await get(handler, `${EDGES}?result=reserved`)).wire)).toEqual([]);
+    // The filters compose conjunctively with each other and the rest of the read.
+    expect(links((await get(handler, `${EDGES}?bodyKind=work.result&result=failed`)).wire)).toEqual(['c->d']);
+    expect(links((await get(handler, `${EDGES}?excludeFrom=c&result=failed`)).wire)).toEqual([]);
+  });
+
   it('keeps a missing store honest — null edges, never an invented empty list', async () => {
     const { handler } = setup();
     const res = await get(handler, EDGES);
@@ -512,6 +542,8 @@ describe('GET /api/verse/agent-bus/edges filters', () => {
       '?channel=Bad%20Room', '?channel=', '?topic=has%20space', '?topic=UPPER',
       '?since=bogus', '?since=', '?before=soon', '?priority=P4', '?priority=p1',
       '?kind=unknown', '?job=has%20space', '?job=', '?contains=',
+      '?excludeFrom=has%20space', '?excludeFrom=', '?thread=has%20space', '?thread=',
+      '?bodyKind=has%20space', '?bodyKind=', '?result=done', '?result=COMPLETE', '?result=',
       '?with=a', '?to=a&with=', '?to=a&with=has%20space', '?to=a&with=x&with=y',
       '?after=0', '?limit=5', '?bogus=1', '?windowMinutes=1&windowMinutes=2',
       '?from=a&from=b',
