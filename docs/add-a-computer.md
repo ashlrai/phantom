@@ -259,7 +259,10 @@ phm node leave --node <nodeId> --session 1 --json
 Use the current session number and check for `"left":true`. An expired or
 replaced session cannot leave a newer one; a refused leave answers
 `"left":false` with `liveSession` naming the session that is live and a `next`
-command that leaves it.
+command that leaves it. When the node has no live session but its last record
+expired, the reply names that session as `expiredSession` with the `next` leave
+command that clears it — leave matches the record without a liveness check —
+while a node that never joined or already left keeps the bare `"left":false`.
 
 The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The

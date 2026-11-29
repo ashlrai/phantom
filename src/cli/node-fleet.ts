@@ -502,8 +502,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       }
       return `Node ${nodeId} left the registry.`;
     }
-    return typeof out['liveSession'] === 'number'
-      ? `Node ${nodeId} was not left; it is live as session ${out['liveSession']}. Run: ${String(out['next'])}`
+    if (typeof out['liveSession'] === 'number') {
+      return `Node ${nodeId} was not left; it is live as session ${out['liveSession']}. Run: ${String(out['next'])}`;
+    }
+    // A dead session record still names the session leave would match: say it
+    // expired and hand back the working leave command, the same recovery the
+    // live-session line gives — a bare "no live session" would hide that one.
+    return typeof out['expiredSession'] === 'number'
+      ? `Node ${nodeId} was not left; its session ${out['expiredSession']} expired. Run: ${String(out['next'])}`
       : `Node ${nodeId} was not left; no live session matches that node and session.`;
   }
   if (verb === 'pull') {
