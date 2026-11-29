@@ -285,8 +285,11 @@ follow streams that same addressed-inbox projection as JSONL — one
 {"type":"message",...} record per matching row carrying the inbox row's
 kind, priority, sender handle, channel, held/holder and job annotations
 plus its scrubbed one-line summary, and {"type":"checkpoint","cursor":N}
-records as the scan advances — so a consumer resumes at the last accepted
-cursor (at-least-once) instead of polling inbox in a loop. --after starts
+records as the scan advances, each carrying the page scan's skipped count
+of damaged retained rows it passed over (absent only until a page first
+verifies the store) — so a consumer resumes at the last accepted
+cursor (at-least-once) instead of polling inbox in a loop and never
+mistakes partial coverage for a clean store. --after starts
 the scan after a persisted cursor (default 0 replays retained mail),
 --duration-ms bounds the stream's lifetime and is required, --interval-ms
 sets the poll cadence, every inbox filter applies unchanged, and --json is

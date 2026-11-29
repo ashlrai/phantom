@@ -907,7 +907,13 @@ inbox row's fields and the same scrubbed `summary` the `--frame` read
 renders, and every advance of the scan position emits a
 `{type:'checkpoint', cursor}` record after the messages it covers, so the
 last checkpoint is always a safe at-least-once resume point for
-`--after`. `--duration-ms` is required and bounds the stream's lifetime;
+`--after`. Every checkpoint — including the final one an expired stream
+always emits — carries the page scan's `skipped` count of damaged retained
+rows the tolerant store scan passed over, the same verified count `inbox`
+reports (0 on a clean or verified-absent store, absent only until a page
+first verifies it), so a watch parked on a partially damaged store never
+passes as complete coverage; `fleet_agent_follow` reports the same count
+as its `skipped` field. `--duration-ms` is required and bounds the stream's lifetime;
 `--interval-ms` sets the poll cadence (defaults shared with
 `fleet bus-follow`). A page that fills its 100-row cap re-polls without
 sleeping so a retained backlog drains inside the same deadline, while a

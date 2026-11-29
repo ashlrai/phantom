@@ -76,7 +76,13 @@ export interface AgentBusFollowMessage extends InboxMessage {
 
 export type AgentBusFollowRecord =
   | AgentBusFollowMessage
-  | { type: 'checkpoint'; cursor: number };
+  | { type: 'checkpoint'; cursor: number;
+      /** Damaged retained rows the page scan behind this checkpoint skipped —
+       * the same verified count `readAgentInbox` reports as `skipped`, carried
+       * from the most recent successful page read (0 on a clean or
+       * verified-absent store). Absent only when no ok page ever ran, so a
+       * stream that never verified coverage never claims the clean 0. */
+      skipped?: number };
 
 export type AgentBusFollowStatus =
   | 'expired' | 'cancelled' | 'source-unavailable' | 'output-unavailable' | 'invalid' | 'unknown-agent';
@@ -88,6 +94,10 @@ export interface AgentBusFollowResult {
   /** Message records accepted by the output stream. */
   delivered: number;
   elapsedMs: number;
+  /** Damaged retained rows the most recent successful page scan skipped —
+   * the same verified count every inbox read reports as `skipped`; absent
+   * when no ok page ever ran. */
+  skipped?: number;
 }
 
 export interface AgentBusFollowDeps {
@@ -127,7 +137,11 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
  * row once in the page's own priority-then-cursor order and a checkpoint
  * whenever the scan position advances. A checkpoint is offered only after
  * every preceding message record was accepted, so the returned cursor is
- * always a safe at-least-once resume point. `retryable` pages pause one
+ * always a safe at-least-once resume point. Every checkpoint and the final
+ * result carry the page scan's `skipped` count — the damaged retained rows
+ * the tolerant store scan passed over — so a stream over a partially
+ * damaged store never passes as complete coverage the way every sibling
+ * inbox read already refuses to. `retryable` pages pause one
  * interval and re-read; `unavailable` fails the stream as
  * `source-unavailable`; `invalid` and `unknown-agent` are deterministic and
  * end it immediately. A page that fills its row cap re-polls without
@@ -161,6 +175,9 @@ export async function followAgentBus(
     inReplyTo: request.inReplyTo, id: request.id, bodyKind: request.bodyKind, result: request.result,
   };
   let cursor = request.after ?? 0, delivered = 0, status: AgentBusFollowStatus = 'expired';
+  // The damaged-row count the latest ok page verified; absent until one runs
+  // so an unverified stream never reports the clean 0 a verified scan does.
+  let skipped: number | undefined;
   try {
     for (;;) {
       if (aborted()) { status = 'cancelled'; break; }
@@ -171,6 +188,7 @@ export async function followAgentBus(
       if (page.status === 'unknown-agent') { status = 'unknown-agent'; break; }
       if (page.status === 'invalid') { status = 'invalid'; break; }
       if (page.status !== 'ok') { status = 'source-unavailable'; break; }
+      skipped = page.skipped;
       let accepted = true;
       for (const message of page.messages) {
         const record: AgentBusFollowMessage = { type: 'message', ...message,
@@ -186,7 +204,8 @@ export async function followAgentBus(
       const advanced = page.nextCursor > cursor;
       if (advanced) {
         const next = page.nextCursor;
-        if (!(await emit({ type: 'checkpoint', cursor: next }))) {
+        if (!(await emit({ type: 'checkpoint', cursor: next,
+            ...(skipped === undefined ? {} : { skipped }) }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           break;
         }
@@ -199,6 +218,8 @@ export async function followAgentBus(
       await pause();
     }
   } catch { status = 'source-unavailable'; }
-  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor }))) status = 'output-unavailable';
-  return { status, cursor, delivered, elapsedMs: elapsed() };
+  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor,
+      ...(skipped === undefined ? {} : { skipped }) }))) status = 'output-unavailable';
+  return { status, cursor, delivered, elapsedMs: elapsed(),
+    ...(skipped === undefined ? {} : { skipped }) };
 }

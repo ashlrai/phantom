@@ -216,6 +216,18 @@ describe('fleet_agent_follow reader', () => {
     expect(result.outcome).toBe(status);
     expect(result.records).toEqual([]);
   });
+
+  it('passes the follower\'s verified skipped count through and omits it when unverified', async () => {
+    const verified = await readFleetAgentFollow(
+      parseFleetAgentFollowArgs({ agent: 'planner', durationMs: 1_000 })!,
+      undefined, { follow: fakeFollow([checkpoint(3)],
+        { status: 'expired', cursor: 3, delivered: 0, elapsedMs: 1, skipped: 2 }) });
+    expect(verified.skipped).toBe(2);
+    const unverified = await readFleetAgentFollow(
+      parseFleetAgentFollowArgs({ agent: 'ghost', durationMs: 1_000 })!,
+      undefined, { follow: fakeFollow([], { status: 'unknown-agent', cursor: 0, delivered: 0, elapsedMs: 1 }) });
+    expect(unverified.skipped).toBeUndefined();
+  });
 });
 
 describe('fleet_agent_follow MCP tool', () => {

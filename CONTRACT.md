@@ -5447,7 +5447,12 @@ unchanged, minus the paging fields) and emits one
 and `{type:'checkpoint', cursor}` marks every advance of the scan
 position, offered only after every preceding message record was
 accepted — so the returned cursor is always a safe at-least-once resume
-point for `--after`. `AgentBusFollowRequest` requires `agent` and a
+point for `--after`. Every checkpoint and the result carry `skipped`, the
+damaged retained rows the latest successful page scan passed over — the
+same verified count `readAgentInbox` reports (0 on a clean or
+verified-absent store), absent only until an ok page first verifies the
+store, so a stream over a partially damaged store never passes as complete
+coverage. `AgentBusFollowRequest` requires `agent` and a
 mandatory bounded `durationMs` (1..`BUS_FOLLOW_MAX_DURATION_MS`), takes
 optional `after`/`intervalMs` (the shared `fleet bus-follow` bounds) and
 the full inbox filter set; `validAgentBusFollowRequest` is the shared

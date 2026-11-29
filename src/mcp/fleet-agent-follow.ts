@@ -182,12 +182,17 @@ export interface FleetAgentFollowResult {
   delivered: number;
   /** Wall-clock milliseconds the watch ran. */
   elapsedMs: number;
+  /** Damaged retained rows the follower's most recent successful page scan
+   * skipped — the same verified count `fleet_agent_inbox` reports as
+   * `skipped`; absent when no ok page ever ran, so an unverified watch never
+   * claims the clean coverage a verified 0 does. */
+  skipped?: number;
   /** The emitted message records in emission order — the `readAgentInbox` projection plus its scrubbed summary. */
   records: AgentBusFollowMessage[];
   note: string;
 }
 
-const NOTE = 'Bounded addressed-inbox watch only: the message records followAgentBus emitted inside this call, oldest scan order, never a live delivery guarantee or a proven-free/held verdict beyond each record\'s own held/job evidence. An empty records list means no matching mail was emitted inside the call, not that the inbox is empty; pass cursor back as `after` to resume without re-emitting.';
+const NOTE = 'Bounded addressed-inbox watch only: the message records followAgentBus emitted inside this call, oldest scan order, never a live delivery guarantee or a proven-free/held verdict beyond each record\'s own held/job evidence. An empty records list means no matching mail was emitted inside the call, not that the inbox is empty; pass cursor back as `after` to resume without re-emitting. skipped is the damaged retained rows the follower\'s page scans passed over — a partial watch never passes as complete coverage, and its absence means no page ever verified the store.';
 
 /**
  * One bounded follow at the configured default root. The wrapper owns an
@@ -240,6 +245,7 @@ export async function readFleetAgentFollow(
     generatedAt: new Date().toISOString(),
     agent: args.agent, outcome, cursor: result.cursor,
     delivered: result.delivered, elapsedMs: result.elapsedMs,
+    ...(result.skipped === undefined ? {} : { skipped: result.skipped }),
     records, note: NOTE,
   };
 }
