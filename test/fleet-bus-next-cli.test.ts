@@ -103,6 +103,37 @@ it('applies the topic filter to the claimable scan', async () => {
   expect(await run([...args(), '--topic', 'deploy:extra'])).toEqual({ code: 2, status: 'invalid' });
 });
 
+it('applies the with exchange flag to the claimable scan', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'coord', aliases: ['coordinator'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'noisy' }, { root }).status).toBe('created');
+  expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a', members: ['coord'] }, { root }).status).toBe('created');
+  for (const [id, to, from, priority] of [
+    ['wt-peer-dm', 'worker-a', 'coordinator', 'P0'],
+    ['wt-peer-room', 'group:eng:general', 'agent:coord', 'P1'],
+    ['wt-other-dm', 'worker-a', 'noisy', 'P2'],
+  ] as const) {
+    expect(appendBusInbox({ id, from, to, priority, ttl: 120_000, body: { kind: 'work' } }, { root }).status).toBe('posted');
+  }
+  // --with claims only the peer exchange: the alias-sent DM takes the claim
+  // while the peer's room post — pending for the member but group:-addressed,
+  // never the agent — and the other sender stay out, exactly the slice
+  // work mine --with's next section lists.
+  const first = await run([...args(), '--with', 'coord']);
+  expect(first).toMatchObject({ code: 0, status: 'acquired',
+    receipt: { envelope: { id: 'wt-peer-dm' } } });
+  // The held DM is the only filtered candidate; the room post and other DM
+  // never enter the exchange scan.
+  expect(await run([...args(), '--with', 'coord']))
+    .toEqual({ code: 0, status: 'empty', candidates: 1, held: 1 });
+  // --from coord alone would also take the room post — the narrower rule.
+  const wider = await run([...args(), '--from', 'coord']);
+  expect(wider).toMatchObject({ code: 0, status: 'acquired',
+    receipt: { envelope: { id: 'wt-peer-room' } } });
+  // A malformed peer ref is a usage error, never a widened claim.
+  expect(await run([...args(), '--with', 'has space'])).toEqual({ code: 2, status: 'invalid' });
+});
+
 it('claims the named envelope under --id and refuses ids outside the claim rules', async () => {
   for (const [id, to, priority, body] of [
     ['named-target', 'worker-a', 'P3', { kind: 'work' }],

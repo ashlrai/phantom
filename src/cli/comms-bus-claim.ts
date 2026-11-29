@@ -7,7 +7,7 @@ import { wireAwaitCancel } from '../core/util/await-support.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 
-export const COMMS_BUS_CLAIM_HELP = `phm comms bus next --to <address|topic> --owner <label> --lease-ms <1..3600000> [--wait-ms <1..300000>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--frame <cli>]
+export const COMMS_BUS_CLAIM_HELP = `phm comms bus next --to <address|topic> --owner <label> --lease-ms <1..3600000> [--wait-ms <1..300000>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--frame <cli>]
 phm comms bus claim acquire --id <message-id> --owner <label> --lease-ms <1..3600000>
 phm comms bus claim renew|release|complete --id <message-id> --token <claim-token>
 Leases make one claimant per message ID: a live lease answers 'conflict' to everyone else.
@@ -27,8 +27,11 @@ before its own cutoff so the two compose one [since, before) window, --priority 
 P0..P3 band, --channel only receipts addressed to group:<name>:* of one bus channel,
 --topic only receipts addressed to a well-formed group:<room>:<topic> address carrying
 that exact topic — composing with --channel into one room and one topic —
---from only receipts one sender wrote and --exclude-from drops receipts sent under
-every registered spelling of one identity —
+--from only receipts one sender wrote, --exclude-from drops receipts sent under
+every registered spelling of one identity and --with keeps only the two-way
+exchange the --to address and one peer name — one endpoint an agent-identity
+label, the other the peer's, so a channel-addressed assignment's group: to is
+a room, never the peer —
 the same rules every bus read applies, so the claimable set is exactly what the matching read
 would list; empty's {candidates, held} totals count only the filtered scan. --wait-ms
 <1..300000> turns the one-shot claim into the same bounded wait agents bus work
@@ -74,7 +77,7 @@ function wholeNumber(value: string | undefined): number | undefined {
 export async function cmdCommsBusClaim(verb: 'next' | 'claim', args: string[], root: string | undefined): Promise<number> {
   const invalid = (): number => { console.log(JSON.stringify({ status: 'invalid' })); return 2; };
   if (verb === 'next') {
-    const values = flagValues(args, ['--to', '--owner', LEASE_FLAG, '--wait-ms', '--id', '--in-reply-to', '--body-kind', '--contains', '--since', '--before', '--priority', '--channel', '--topic', '--from', '--exclude-from', '--frame']);
+    const values = flagValues(args, ['--to', '--owner', LEASE_FLAG, '--wait-ms', '--id', '--in-reply-to', '--body-kind', '--contains', '--since', '--before', '--priority', '--channel', '--topic', '--from', '--exclude-from', '--with', '--frame']);
     const to = values?.get('--to'), owner = values?.get('--owner'), lease = wholeNumber(values?.get(LEASE_FLAG));
     const sinceRaw = values?.get('--since');
     const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
@@ -92,7 +95,8 @@ export async function cmdCommsBusClaim(verb: 'next' | 'claim', args: string[], r
       inReplyTo: values.get('--in-reply-to'), bodyKind: values.get('--body-kind'),
       contains: values.get('--contains'), since: since ?? undefined, before: before ?? undefined,
       priority: priority as (typeof BUS_PRIORITIES)[number] | undefined,
-      channel: values.get('--channel'), topic: values.get('--topic'), from: values.get('--from'), excludeFrom: values.get('--exclude-from') };
+      channel: values.get('--channel'), topic: values.get('--topic'), from: values.get('--from'), excludeFrom: values.get('--exclude-from'),
+      with: values.get('--with') };
     let result: BusNextResult;
     if (waitMs === undefined) {
       result = claimNextBusWork(claim);

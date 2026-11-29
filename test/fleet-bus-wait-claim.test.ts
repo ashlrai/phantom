@@ -136,7 +136,8 @@ it('rejects malformed arguments before creating storage', async () => {
     [...args(), '--priority', 'P9'], [...args(), '--since', 'bogus'], [...args(), '--before', 'bogus'], [...args(), '--contains', '   '],
     [...args(), '--topic', 'Bad Name'], [...args(), '--topic', 'deploy:extra'],
     [...args(), '--id', 'has space'], [...args(), '--id', ''],
-    [...args(), '--in-reply-to', 'has space'], [...args(), '--body-kind', 'has space']]) {
+    [...args(), '--in-reply-to', 'has space'], [...args(), '--body-kind', 'has space'],
+    [...args(), '--with', 'has space'], [...args(), '--with', '']]) {
     expect(await cmdFleetBusWaitClaim(bad)).toBe(2);
     expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ status: 'invalid' });
   }

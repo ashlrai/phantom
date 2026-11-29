@@ -72,7 +72,7 @@ ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] 
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--frame <cli>]
-ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--wait-ms <1..300000>] [--frame <cli>]
+ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status [--frame <cli>]
 Common: [--root <abs>] [--json]. <agent> is a handle, agent:<handle>, agt_ id or alias;
 --from, --agent and a missing <agent> default to PHM_AGENT_ID. Identities are routing
@@ -774,14 +774,17 @@ body carries that exact kind discriminator ('work' the legacy convention,
 'task' the protocol-v1 task) — the two own-field matches every bus read
 applies, so claimable reply-work and one claimable convention narrow the
 same way a read would show them; --contains,
---since, --before, --priority, --channel, --topic, --from and --exclude-from narrow
+--since, --before, --priority, --channel, --topic, --from, --exclude-from and --with narrow
 the claimable set under the same rules the bus reads apply — the scrubbed
 one-line summary substring, the inclusive receivedAt cutoff, the exclusive
 receivedAt ceiling composing with --since into one [since, before) window,
 the exact P0..P3 band, the group:<name>:* room prefix, the exact topic
 component of a well-formed group:<room>:<topic> address — composing with
---channel into one room and one topic — and the sender
-identity-label match —
+--channel into one room and one topic — the sender
+identity-label match, and the pairwise exchange the agent and one peer
+name — one endpoint an agent-identity label, the other the peer's, so a
+channel-addressed assignment's group: to is a room, never the peer, and
+drops exactly like it does under inbox --with —
 so "claim the next work
 about X", "claim the next urgent one" or "claim this hinted envelope" is one atomic step, and empty's
 {candidates, held} totals count only the filtered scan. acquired
@@ -1797,7 +1800,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (topic !== undefined && !agentChannelNameSchema.safeParse(topic).success) {
         throw new UsageError('--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).');
       }
-      const senderArg = (flag: '--from' | '--exclude-from'): string | undefined => {
+      const senderArg = (flag: '--from' | '--exclude-from' | '--with'): string | undefined => {
         const value = one(flag);
         if (value !== undefined && !/^[\x21-\x7e]{1,128}(?![\s\S])/.test(value)) {
           throw new UsageError(`${flag} must be a printable routing label of 1-128 characters.`);
@@ -1814,7 +1817,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const claim = { to: agent, owner, leaseMs, root: options.root,
         contains: one('--contains'), since: sinceArg(), before: beforeArg(), priority: priorityArg(), id: envelopeId,
         inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'),
-        channel, topic, from: senderArg('--from'), excludeFrom: senderArg('--exclude-from') };
+        channel, topic, from: senderArg('--from'), excludeFrom: senderArg('--exclude-from'), with: senderArg('--with') };
       let result: BusNextResult;
       if (waitMs === undefined) {
         result = claimNextBusWork(claim);
