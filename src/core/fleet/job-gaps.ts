@@ -200,7 +200,7 @@ const PROSE_NONE = /\b(?:no|none|nothing|zero|without any)\b[^.]{0,30}\b(?:gaps?
 export const PROSE_TITLE_MAX = 120;
 
 /** Pure: one candidate per sentence that names a gap in free prose (a job final message only). Headings and code are skipped. */
-export function extractProseGaps(text: string): { title: string; why: string }[] {
+function extractProseGaps(text: string): { title: string; why: string }[] {
   const found: { title: string; why: string }[] = [];
   let fenced = false;
   for (const line of text.split(/\r?\n/)) {
@@ -233,14 +233,14 @@ export function extractAllGaps(notes: string, finalMessage = ''): { title: strin
 }
 
 /** The last paragraph of a log tail: what the worker said when it finished. */
-export function finalMessageOf(tail: string): string {
+function finalMessageOf(tail: string): string {
   const paragraphs = tail.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean);
   return paragraphs.length ? paragraphs[paragraphs.length - 1]! : '';
 }
 
 const STOP = new Set('a an the and or of to in on for is are be it its this that with without by from as at not yet still no'.split(' '));
 /** The stems of a title's words, stop words dropped; the basis for matching titles. */
-export function titleStems(title: string): string[] {
+function titleStems(title: string): string[] {
   const out = [...new Set(words(title).filter(w => !STOP.has(w)).map(w => stem(w).replace(/(?<=..)e$/, '')))].sort();
   return out;
 }
