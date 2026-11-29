@@ -2855,6 +2855,28 @@
  *     text is scrubbed and capped, and items emit only for the
  *     fleet's own repository since the journal describes this
  *     install's staged-push pipeline and carries no repo column;
+ *   - the arm-gate sweep journals' recurring adverse verdicts and
+ *     crashed sweeps: the untimestamped verdict lines
+ *     `arm_gate.py sweep --apply` prints per deferred record to the
+ *     com.ashlr.arm-gate-sweep launchd StandardOutPath
+ *     (logs/arm-gate-sweep.out.log) plus the traceback blocks its
+ *     StandardErrorPath sibling (logs/arm-gate-sweep.err.log)
+ *     records — DROP red/expired/malformed records, KEEP
+ *     arm-failed/unreadable/UNKNOWN records stuck on their newest
+ *     verdict, and sweep invocations dying on unhandled exceptions
+ *     (armGateBacklogItems below). Until now neither file had a
+ *     reader anywhere in src/, so published PRs bouncing red at the
+ *     arm gate, deferrals expiring unresolved, gh reads or merge
+ *     calls failing sweep after sweep, and a dead sweep emitting no
+ *     verdicts at all were invisible to every fleet surface; the
+ *     journals carry no timestamps, so the fold counts recorded
+ *     verdicts and distinct deferred records over the retained tail
+ *     — never invented days — drop cells emit at the distinct-record
+ *     bar, keep-failure cells at the stuck-subject or persistence
+ *     bars, crashed sweeps at the traceback bar, PENDING/capped
+ *     keeps and moved drops stay context, and items emit only for
+ *     the fleet's own repository since the journals describe this
+ *     install's arm gate and carry no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3087,6 +3109,7 @@ import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
 import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog.js';
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
+import { armGateBacklogItems } from './arm-gate-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6622,6 +6645,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // journal describes this install's staged-push pipeline and carries
   // no repo column.
   await feed('stagedDrainBacklogItems', () => stagedDrainBacklogItems({ repo }));
+
+  // Arm-gate sweep journals (logs/arm-gate-sweep.out.log + .err.log):
+  // the launchd unit's per-record auto-merge arm verdicts and its
+  // crashed invocations. Until now nothing read either file — the
+  // deferred records' fates (red drops, expiries, stuck gh reads and
+  // merge failures) and a sweep dying before it could print verdicts
+  // were invisible to every fleet surface. The journals carry no
+  // timestamps, so cells count recorded verdicts and distinct
+  // deferred records over the retained tail; only the fleet's own
+  // repository inherits the items since the journals describe this
+  // install's arm gate.
+  await feed('armGateBacklogItems', () => armGateBacklogItems({ repo }));
   return { items, errors };
 }
 
