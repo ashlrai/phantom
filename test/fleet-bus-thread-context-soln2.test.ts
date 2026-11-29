@@ -138,6 +138,25 @@ it('applies the shared bus-read filters to the projected chain members only', as
   expect(ids((await runArgs(['--exclude-from', 'fake-a'])).result))
     .toEqual(['mid', 'chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep']);
   expect(ids((await runArgs(['--to', 'fake-b'])).result)).toEqual(['root', 'deep', 'other']);
+  // --with + --to is the pairwise exchange read every bus --with surface
+  // shares: one endpoint a label of the --to agent, the other the peer's,
+  // in either direction — so both legs of the fake-a↔fake-b dialogue list
+  // (the a→b asks root/deep/other AND the b→a reply mid) while the
+  // channel-addressed members drop: a group: to is a room, never an
+  // identity label on either side. The pairwise replaces the --to
+  // addressed-to narrowing — --to fake-a alone would keep only 'mid'.
+  expect(ids((await runArgs(['--to', 'fake-a', '--with', 'fake-b'])).result))
+    .toEqual(['root', 'mid', 'deep', 'other']);
+  expect(ids((await runArgs(['--to', 'fake-b', '--with', 'fake-a'])).result))
+    .toEqual(['root', 'mid', 'deep', 'other']);
+  // A peer no member names keeps an honest empty page — rootFound stays
+  // true, the walk honesty fields still describe the whole chain.
+  const noExchange = await runArgs(['--to', 'fake-a', '--with', 'fake-c']);
+  expect(noExchange.code).toBe(0);
+  expect(noExchange.result).toMatchObject({ rootFound: true, messages: [], total: 9 });
+  // --with composes conjunctively with the other member filters.
+  expect(ids((await runArgs(['--to', 'fake-a', '--with', 'fake-b', '--from', 'fake-b'])).result))
+    .toEqual(['mid']);
   // Priority band, receivedAt window, contains needle and reply citation.
   expect(ids((await runArgs(['--priority', 'P0'])).result)).toEqual(['deep']);
   expect(ids((await runArgs(['--since', '2500', '--before', '4500'])).result))
@@ -191,7 +210,9 @@ it('applies the shared bus-read filters to the projected chain members only', as
     ['--since', 'whenever'], ['--contains', ''], ['--from', 'bad id'], ['--in-reply-to', 'has space'],
     ['--body-kind', 'has space'], ['--thread', 'has space'], ['--job', 'has space'],
     ['--to', 'has space'], ['--exclude-from', 'has space'], ['--contains', 'x'.repeat(600)],
-    ['--priority'], ['--from', 'a', '--from', 'b']]) {
+    // --with needs the --to anchor and a printable peer label.
+    ['--with', 'fake-b'], ['--to', 'fake-a', '--with', 'has space'],
+    ['--to', 'fake-a', '--with'], ['--priority'], ['--from', 'a', '--from', 'b']]) {
     const refused = await runArgs(bad);
     expect(refused.code, JSON.stringify(bad)).toBe(2);
     expect(refused.result).toBeNull();

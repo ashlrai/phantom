@@ -1134,13 +1134,25 @@ exchange's raw chain without dropping to the fleet command family; like
 id reports `not-found` here rather than resolving through `show`'s
 wake-hint path. All three surfaces take the shared bus-read filters —
 `--to`/`--from`/`--exclude-from` resolved through the identity registry
-with exact-label fallback, `--channel`, `--topic`, `--job`, `--priority`,
-`--thread`, `--in-reply-to`, `--body-kind`, `--result`, the
+with exact-label fallback, `--with`, `--channel`, `--topic`, `--job`,
+`--priority`, `--thread`, `--in-reply-to`, `--body-kind`, `--result`, the
 `[since, before)` receivedAt window and `--contains` (the MCP tool's
 camelCase twins) — which narrow the listed chain members only: the
 `inReplyTo` walk, `rootFound` and the scan honesty fields still describe
 the whole chain, so a root whose every member a filter excludes reports
-`rootFound` with an empty `messages`, never a proven miss. `total` reports
+`rootFound` with an empty `messages`, never a proven miss. `--with`
+keeps only the two-way exchange the `--to` agent and one peer name — one
+endpoint an agent-identity label, the other the peer's, in either
+direction, decided on each member's own `to`/`from` through
+`agentRefAddressMatcher` on both refs, the same pairwise rule `phm
+messages --agent --with`, `agents conversations --with`, `work mine
+--with` and the v1 claim scan's `--with` apply. It replaces the `--to`
+addressed-to narrowing the way `--agent`'s membership clause yields to
+the exchange on `phm messages`, so both legs of the dialogue list, and a
+channel-addressed member's `group:` to is a room, never the peer; it
+requires `--to` — with no addressed agent there is no exchange for the
+peer to pair with, and a `with` without `to` is refused as an invalid
+filter before the store is touched. `total` reports
 the unfiltered chain member count — every live receipt the walk selected —
 so a filtered read's shown-of-total count (`messages.length` of `total`)
 never reads as a chain that was genuinely small, and both CLI verdicts

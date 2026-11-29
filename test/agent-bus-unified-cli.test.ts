@@ -676,6 +676,28 @@ describe('phm agents bus (unified)', () => {
     expect(await runAgentsBusUnified(['thread', 'th-1', '--limit', '2', '--root', root],
       t => paged.push(t), () => {}, {})).toBe(0);
     expect(paged.join('\n')).toContain('thread th-1: 2 of 3 message(s) matched=3 omitted=1');
+
+    // --with + --to is the pairwise exchange filter: one endpoint a label
+    // of the --to identity, the other the peer's, in either direction —
+    // resolved through the registry, so agent:-prefixed spellings match.
+    // A third seat's reply joins the chain but sits outside the
+    // atlas↔nova exchange and drops under --with.
+    expect((await run(['id', 'register', 'crb'])).json).toMatchObject({ status: 'created' });
+    expect(appendBusInbox({ id: 'th-4', from: 'agent:crb', to: 'agent:atlas', priority: 'P3', ttl: 60_000,
+      body: { inReplyTo: 'th-2', text: 'third-seat note' } }, { root }).status).toBe('posted');
+    const exchange = await run(['thread', 'th-1', '--to', 'atlas', '--with', 'nova']);
+    expect(exchange.code).toBe(0);
+    expect(exchange.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id))
+      .toEqual(['th-1', 'th-2', 'th-3']);
+    const thirdSeat = await run(['thread', 'th-1', '--to', 'atlas', '--with', 'crb']);
+    expect(thirdSeat.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id))
+      .toEqual(['th-4']);
+    // --with needs the --to anchor; without it the filter set is invalid —
+    // the same refusal every malformed thread filter gets on this surface.
+    expect(await run(['thread', 'th-1', '--with', 'nova']))
+      .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    expect(await run(['thread', 'th-1', '--to', 'atlas', '--with', 'has space']))
+      .toMatchObject({ code: 1, json: { status: 'invalid' } });
   });
 
   it('frames the reply chain as untrusted data', async () => {
