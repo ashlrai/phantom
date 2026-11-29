@@ -118,6 +118,10 @@ describe('canonical npm publication admission', () => {
     expect(raw).not.toMatch(/\bnpm pack(?:\s|$)/);
     expect(raw).not.toContain('workflow_call');
     expect(workflow.jobs.publish.env.NODE_AUTH_TOKEN).toBe('');
+    // The provenance install must go through the bounded-ETARGET-retry helper, not a bare npm install.
+    const provenance = workflow.jobs.publish.steps.find((step: {name?: string}) => step.name === 'Verify publisher provenance without executing candidate code').run;
+    expect(provenance).toContain('canonical-npm-publisher.mjs" install "$RUNNER_TEMP/phantom-npm-admitted"');
+    expect(provenance).not.toMatch(/^\s*npm install\b/m);
     const promotion = workflow.jobs.promote.steps.find((step: {name?: string}) => step.name === 'Promote accepted package and read back latest').run;
     expect(promotion.match(/npm dist-tag add/g)).toHaveLength(1);
     expect(promotion.indexOf('npm dist-tag add')).toBeLessThan(promotion.indexOf('latest-readback'));
