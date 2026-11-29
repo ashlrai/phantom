@@ -2676,6 +2676,7 @@ import { lessonTrialBacklogItems } from './lesson-trial-backlog.js';
 import { unfedBacklogItems } from './unfed-backlog.js';
 import { laneIdleBacklogItems } from './lane-idle-backlog.js';
 import { remapBacklogItems } from './remap-backlog.js';
+import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -3384,6 +3385,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the items since the journal
   // describes this install's dispatcher and lanes.
   await feed('remapBacklogItems', () => remapBacklogItems({ repo }));
+
+  // Dispatch devin-flash refusals: the same journal's DEVIN_FLASH_REFUSED
+  // lines — one per tick per flash-routed row the pinned gate refuses,
+  // the row kept queued on its flash route with no reroute — folded per
+  // job against the same tail's LAUNCH lines. Until now the stream fed
+  // only the live stuck-job surfaces (fleet.stuck.v1, the inbox's
+  // dispatch-stuck source, self_aware's lane-gate read), so a row
+  // refused every tick for days never became work. Same bounded tail
+  // read; a job emits only at the recurring bars of refusal count,
+  // distinct UTC days and refusals-per-launch inside the window,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the items since the journal describes this
+  // install's dispatcher and lanes.
+  await feed('flashRefusedBacklogItems', () => flashRefusedBacklogItems({ repo }));
 
   // Work-market posture journal: the same journal's per-tick `posture`
   // events — each lane's posture_reason/cost_class_reason verdicts —
