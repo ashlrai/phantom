@@ -83,4 +83,20 @@ describe('cmdFleetSupply', () => {
     for (const bad of [['--bogus'], ['--json', '--json'], ['x']]) expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
     expect(err).toHaveBeenCalled();
   });
+
+  it('routes --flag=value spellings to the work mode', async () => {
+    // Each of these fails the work parser's own validation before any source
+    // read, so reaching the work usage — never the batch usage — proves the
+    // '=' forms delegated exactly like the space forms do.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [
+      ['--lane=codex-personal', '--n=0'],
+      ['--lane=codex-personal', '--n='],
+      ['--n=5'],
+      ['--lane', 'codex-personal', '--n=abc'],
+    ]) {
+      expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
+    }
+    for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
+  });
 });

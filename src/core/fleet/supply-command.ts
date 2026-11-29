@@ -21,9 +21,22 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let lane = '', n = 0, json = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--lane' && !lane) lane = args[++i] ?? '';
-    else if (args[i] === '--n' && !n && /^[1-9]\d{0,2}$/.test(args[i + 1] ?? '')) n = Number(args[++i]);
+    const arg = args[i]!;
+    // --flag=value spells the same flag as --flag value — the form the node,
+    // org, nodes, pool and unfed parsers already take (fleet-unfed.ts). A
+    // valued flag keeps its space form too, so mixed spellings in one
+    // invocation parse identically.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const inline = eq === -1 ? undefined : arg.slice(eq + 1);
+    if (name === '--json' && inline === undefined && !json) json = true;
+    else if (name === '--lane' && !lane) lane = inline ?? args[++i] ?? '';
+    else if (name === '--n' && !n) {
+      const raw = inline ?? args[i + 1];
+      if (raw === undefined || !/^[1-9]\d{0,2}$/.test(raw)) { console.error(usage); return 2; }
+      n = Number(raw);
+      if (inline === undefined) i++;
+    }
     else { console.error(usage); return 2; }
   }
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(lane) || n < 1 || n > 100) { console.error(usage); return 2; }
