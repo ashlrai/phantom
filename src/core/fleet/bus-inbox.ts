@@ -140,18 +140,27 @@ function keep(checks: (() => BusInboxReceipt)[], tolerant: boolean): { kept: Bus
   return { kept, skipped: checks.length - kept.length };
 }
 
-export interface BusInboxScan { source: 'missing' | 'available' | 'unavailable'; rows: BusInboxReceipt[]; skipped: number }
+export interface BusInboxScan {
+  source: 'missing' | 'available' | 'unavailable';
+  rows: BusInboxReceipt[];
+  skipped: number;
+  /** Greatest cursor ever assigned — the store's own page bound, so a scan
+   * consumer can validate a resume cursor against the same ceiling
+   * `listBusInboxAfter` enforces even after pruning leaves cursors sparse.
+   * 0 on a verified-missing store, null when the store could not be read. */
+  highWater: number | null;
+}
 /** Read-only scan of every retained live receipt for views such as `phm messages`.
  * A malformed row is skipped and counted, never fatal; a damaged file header,
  * unsafe path or invalid clock still reads as unavailable. TTL is not rewritten. */
 export function scanBusInbox(options: BusInboxOptions = {}): BusInboxScan {
   try {
     const now = (options.now ?? Date.now)();
-    if (!Number.isSafeInteger(now) || now < 0) return { source: 'unavailable', rows: [], skipped: 0 };
+    if (!Number.isSafeInteger(now) || now < 0) return { source: 'unavailable', rows: [], skipped: 0, highWater: null };
     const snapshot = loadSnapshot(rootPath(options), true);
     const rows = snapshot.rows.filter(row => Math.max(0, now - row.receivedAt) < row.envelope.ttl);
-    return { source: snapshot.source, rows, skipped: snapshot.skipped };
-  } catch { return { source: 'unavailable', rows: [], skipped: 0 }; }
+    return { source: snapshot.source, rows, skipped: snapshot.skipped, highWater: snapshot.highWater };
+  } catch { return { source: 'unavailable', rows: [], skipped: 0, highWater: null }; }
 }
 
 /** Observe retained capacity without creating or changing the store. Counts are

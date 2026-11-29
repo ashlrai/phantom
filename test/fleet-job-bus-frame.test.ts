@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cmdFleetJobRead } from '../src/cli/fleet-job-read.js';
-import { inspectBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { scanBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { getFleetJobDetail } from '../src/core/fleet/runs-job-detail.js';
 import { getFleetJobChanges } from '../src/core/fleet/runs-job-changes.js';
 import { BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END, BUS_INBOX_FRAME_MAX } from '../src/core/agents/bus-cli-adapters.js';
@@ -26,8 +26,7 @@ afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 function setup() {
   const options = { root: join(root, 'fleet'), now: () => now };
   const deps = { detail: (id: string) => getFleetJobDetail(id, { runsDir: runs }), changes: getFleetJobChanges,
-    inspectBus: () => inspectBusInbox(options),
-    listBus: (after?: number, limit?: number) => listBusInboxAfter(after, limit, options),
+    scanBus: () => scanBusInbox(options),
     output: { log: (s: string) => output.push(s), stdout: (s: string) => output.push(s), stderr: (s: string) => errors.push(s) } };
   const rows: Array<{ cursor: number; receivedAt: number; envelope: unknown }> = [];
   const post = (id: string, from: string, to: string, body: unknown, ttl = 10000) => {
