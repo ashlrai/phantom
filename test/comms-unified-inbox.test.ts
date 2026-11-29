@@ -404,6 +404,26 @@ describe('readUnifiedInbox sources', () => {
     expect(inbox.sources.bus.state).toBe('degraded');
     expect(inbox.items.filter(i => i.source === 'bus').map(i => i.id)).toEqual(['bus:coord-blind']);
   });
+
+  it('skips a damaged retained row and still lists the surviving bus items', async () => {
+    mkdirSync(join(busRoot, 'bus-inbox'), { recursive: true, mode: 0o700 });
+    const work = (id: string) => ({ id, from: 'leader', to: 'worker', priority: 'P2',
+      ttl: 48 * 3_600_000, body: { kind: 'work', text: `fake work ${id}` } });
+    const rows = [
+      { cursor: 1, receivedAt: now, envelope: work('survivor-a') },
+      // Fails validateBusEnvelope: the tolerant scan skips and counts it
+      // rather than failing the whole bus source the way the strict paged
+      // read did.
+      { cursor: 2, receivedAt: now, envelope: { id: 'damaged' } },
+      { cursor: 3, receivedAt: now, envelope: work('survivor-b') },
+    ];
+    writeFileSync(join(busRoot, 'bus-inbox', 'messages.json'),
+      JSON.stringify({ version: 2, highWater: 3, rows }), { mode: 0o600 });
+    const inbox = await read();
+    expect(inbox.items.filter(i => i.source === 'bus').map(i => i.id).sort())
+      .toEqual(['bus:survivor-a', 'bus:survivor-b']);
+    expect(inbox.sources.bus).toEqual({ state: 'degraded', pending: 2 });
+  });
 });
 
 describe('v2 work-feed jobs in the bus source', () => {
