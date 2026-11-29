@@ -3153,6 +3153,7 @@ import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 import { armGateBacklogItems } from './arm-gate-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
+import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6775,6 +6776,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the items since the journal
   // describes this install's outcome reconciliation.
   await feed('outcomesReconcileBacklogItems', () => outcomesReconcileBacklogItems({ repo }));
+
+  // Recut-sweep mint journal (<runs>/queue/recut-sweep.jsonl): the
+  // manual `fleet recut-sweep --apply` pass appends one {at, pr,
+  // headSha, id} row per minted RQ-PHX-RECUT drop job after the
+  // dirty-landed report filters to fleet bridge PRs and the recut
+  // yield/stop gate passes — and its only reader was the sweep's own
+  // already-recut dedupe, so a PR the sweep kept re-minting for and
+  // fleet-wide churn in re-cutting dirty-landed work never became
+  // work (the automatic sibling queue/recut-loop.jsonl is folded
+  // separately by recutLoopBacklogItems). recutSweepBacklogItems emits
+  // a per-PR cell at the recorded-recurrence bars, a fleet-wide churn
+  // cell at the volume bar, and a corrupt-lines cell at three contract
+  // failures inside the retained tail — minted-job outcomes stay in
+  // metrics/jobs.jsonl for the session to join, and only the fleet's
+  // own repository inherits the items since the journal describes this
+  // install's dirty-landed pipeline and carries no repo column.
+  await feed('recutSweepBacklogItems', () => recutSweepBacklogItems({ repo }));
   return { items, errors };
 }
 

@@ -761,6 +761,7 @@
 /test/improve-reasoning-insight-backlog.test.ts @masonwyatt23
 /test/improve-recheck-backlog.test.ts @masonwyatt23
 /test/improve-recut-loop-backlog.test.ts @masonwyatt23
+/test/improve-recut-sweep-backlog.test.ts @masonwyatt23
 /test/improve-remap-backlog.test.ts @masonwyatt23
 /test/improve-repair-handoff-backlog.test.ts @masonwyatt23
 /test/improve-repo-share-backlog.test.ts @masonwyatt23
