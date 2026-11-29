@@ -2701,21 +2701,26 @@
  *     is up — whose only readers were point-in-time trend surfaces
  *     (readScorecardTrend feeding the Growth charts and the
  *     fleet-history API), so realized merges that kept halving, cost
- *     per merged change that kept climbing, and proposal or lesson
- *     writers that silently stalled never became work
- *     (scorecardTrendBacklogItems below). A (window, signal) cell
- *     emits only when the window's newest snapshot sits inside the
+ *     per merged change that kept climbing, judge calls that kept
+ *     failing to verdict, proposals that waited twice as long for
+ *     judgment, filed proposals that increasingly carried no usable
+ *     diff, and proposal or lesson writers that silently stalled never
+ *     became work (scorecardTrendBacklogItems below). A (window, signal)
+ *     cell emits only when the window's newest snapshot sits inside the
  *     freshness bound, a same-window snapshot at least 7 days older
  *     supplies the baseline, both endpoints' section source reads were
  *     healthy and complete at snapshot time, and the recorded values
  *     cross the signal's own bar — merges at least halved against a
  *     >=5 baseline, cost per merged change up >=50% from a positive
  *     baseline, proposals filed or rejection lessons written stalled
- *     at zero against theirs; a frozen journal, degraded endpoints,
- *     thin series and improving moves all emit nothing, degraded reads
- *     are stated inside the prompts, and only the fleet's own
- *     repository inherits the items since the journal describes this
- *     install's fleet scorecard;
+ *     at zero against theirs, judge failure rate up >=15 points to
+ *     >=25% on >=10-call endpoints, dispatch-to-verdict median latency
+ *     doubled past 4h on >=8-pair endpoints, or the partial-capture
+ *     share up >=20 points to >=40%; a frozen journal, degraded
+ *     endpoints, thin series and improving moves all emit nothing,
+ *     degraded reads are stated inside the prompts, and only the
+ *     fleet's own repository inherits the items since the journal
+ *     describes this install's fleet scorecard;
  *   - the scheduled disk-maintenance journals' recurring adverse run
  *     verdicts: the pretty-printed disk-maint.v1 documents
  *     `phm disk-maint schedule --install`'s units append to

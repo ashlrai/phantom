@@ -11,11 +11,13 @@
  * `readScorecardTrend` feeding the Growth charts and the fleet-history
  * API, each answering what the trend looks like now, never what kept
  * getting worse. A fleet whose realized merges kept halving week over
- * week, whose cost per merged change kept climbing, or whose proposal
- * and lesson writers silently stalled only ever showed up inside a
- * chart someone had to open — the self-improvement loop's own north
- * star never became work. scorecardTrendBacklogItems folds each
- * sustained endpoint regression into discoverBacklog.
+ * week, whose cost per merged change kept climbing, whose judge calls
+ * kept failing to verdict, whose proposals waited twice as long for
+ * judgment, whose filed proposals increasingly carried no usable diff,
+ * or whose proposal and lesson writers silently stalled only ever showed
+ * up inside a chart someone had to open — the self-improvement loop's
+ * own north star never became work. scorecardTrendBacklogItems folds
+ * each sustained endpoint regression into discoverBacklog.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The journal is read once through readScorecardHistory's
@@ -52,8 +54,19 @@
  *    halved against a ≥SCORECARD_MERGES_BASELINE prior; cost-rise only
  *    on a ≥SCORECARD_COST_RISE_RATIO week-over-week rise from a positive
  *    baseline; the stall cells only when the newest count hit zero
- *    against their baselines. Improvements, flat moves and recoveries
- *    emit nothing.
+ *    against their baselines; judge-failure-rise only when both
+ *    endpoints recorded ≥SCORECARD_JUDGE_MIN_CALLS judge calls and the
+ *    failure rate jumped ≥SCORECARD_JUDGE_FAILURE_JUMP to at least
+ *    SCORECARD_JUDGE_FAILURE_BAR; verdict-latency-rise only when both
+ *    endpoints carried ≥SCORECARD_LATENCY_MIN_SAMPLES proposed→judged
+ *    pairs, the prior median cleared SCORECARD_LATENCY_BASELINE_MS and
+ *    the newest at least doubled it past SCORECARD_LATENCY_FLOOR_MS;
+ *    partial-capture-rise only when both endpoints filed ≥
+ *    SCORECARD_PARTIAL_MIN_FILED proposals, the newest held ≥
+ *    SCORECARD_PARTIAL_MIN_COUNT partials, and the partial share jumped
+ *    ≥SCORECARD_PARTIAL_SHARE_JUMP to at least
+ *    SCORECARD_PARTIAL_SHARE_BAR. Improvements, flat moves and
+ *    recoveries emit nothing.
  *  - Degradation is stated, never hidden. When the bounded read
  *    stopped early, skipped invalid rows or hit unreadable partition
  *    files, every prompt says so — endpoint values remain recorded
@@ -77,7 +90,7 @@ import {
 } from '../fleet/scorecard-history.js';
 import type { ScorecardWindow } from '../fleet/scorecard.js';
 
-/** Most items one call may emit; four signals across two windows cap at eight. */
+/** Most items one call may emit; seven signals across two windows cap at fourteen. */
 export const SCORECARD_TREND_MAX_ITEMS = 6;
 const SCORECARD_TREND_ITEM_HARD_MAX = 12;
 /**
@@ -103,6 +116,28 @@ const SCORECARD_PROPOSALS_BASELINE = 3;
 const SCORECARD_LESSONS_BASELINE = 2;
 /** Cost-per-merge rise ratio that counts as a regression. */
 const SCORECARD_COST_RISE_RATIO = 1.5;
+/** Judge calls each endpoint must record before its failure rate can speak. */
+const SCORECARD_JUDGE_MIN_CALLS = 10;
+/** Newest judge failureRate floor — below it the fleet's verdicts mostly land. */
+const SCORECARD_JUDGE_FAILURE_BAR = 0.25;
+/** Week-over-week failureRate jump (fraction) that counts as a regression. */
+const SCORECARD_JUDGE_FAILURE_JUMP = 0.15;
+/** Proposed→judged pairs each endpoint must carry before its median can speak. */
+const SCORECARD_LATENCY_MIN_SAMPLES = 8;
+/** Prior-endpoint median floor — below it the absolute move is noise. */
+const SCORECARD_LATENCY_BASELINE_MS = 30 * 60 * 1000;
+/** Newest-median doubling that counts as a regression. */
+const SCORECARD_LATENCY_RISE_RATIO = 2;
+/** Newest-median absolute floor — sub-4h verdict latency is fleet-healthy. */
+const SCORECARD_LATENCY_FLOOR_MS = 4 * 60 * 60 * 1000;
+/** Filed proposals each endpoint must record before the partial share can speak. */
+const SCORECARD_PARTIAL_MIN_FILED = 5;
+/** Newest-endpoint partial count floor — one stray capture gap is not a trend. */
+const SCORECARD_PARTIAL_MIN_COUNT = 3;
+/** Newest partial share (partial/filed) floor. */
+const SCORECARD_PARTIAL_SHARE_BAR = 0.4;
+/** Week-over-week partial-share jump (fraction) that counts as a regression. */
+const SCORECARD_PARTIAL_SHARE_JUMP = 0.2;
 /** Backlog title cap mirrored from validBacklogItem. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: scorecard evidence is this repo's machinery. */
@@ -154,7 +189,13 @@ function endpointValue(record: ScorecardSnapshotRecord, section: string, field: 
   if (!isRecord(body)) return undefined;
   const sq = body['sourceQuality'];
   if (!isRecord(sq) || sq['sourceState'] !== 'healthy' || sq['complete'] !== true) return undefined;
-  const value = body[field];
+  // `field` may descend ('failures.total') so a signal's evidence line can
+  // quote a nested count the same healthy+complete gate already cleared.
+  let value: unknown = body;
+  for (const key of field.split('.')) {
+    if (!isRecord(value)) return undefined;
+    value = value[key];
+  }
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
@@ -191,6 +232,36 @@ function utcDay(tsMs: number): string {
 function usd(value: number): string {
   return `$${Number(value.toPrecision(4))}`;
 }
+
+/** Millisecond durations quoted the way an investigator reads them. */
+function duration(ms: number): string {
+  if (ms >= DAY_MS) return `${Number((ms / DAY_MS).toPrecision(3))}d`;
+  if (ms >= 60 * 60 * 1000) return `${Number((ms / (60 * 60 * 1000)).toPrecision(3))}h`;
+  if (ms >= 60 * 1000) return `${Math.round(ms / (60 * 1000))}min`;
+  return `${Math.round(ms / 1000)}s`;
+}
+
+function pct(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+/**
+ * Sibling fields a multi-field signal's bar and evidence line need, read
+ * through the same healthy+complete endpoint gate as the compared field.
+ * Every reader returns undefined on absent or non-number evidence — the
+ * same collapse endpointValue applies — so a guard can never mistake a
+ * missing count for a zero.
+ */
+const judgeCalls = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'judge', 'calls');
+const judgeFailures = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'judge', 'failures.total');
+const latencySamples = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'latency', 'sampleSize');
+const proposalFiled = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'proposals', 'filed');
+/** Post-fires the guard proved the sibling count defined; 'unknown' can never print. */
+const shown = (value: EndpointValue): string => (value === undefined ? 'unknown' : String(value));
 
 function degradedNote(history: ScorecardHistoryReadResult): string[] {
   const bits: string[] = [];
@@ -283,6 +354,69 @@ const SIGNALS: readonly SignalSpec[] = [
       `- ${window} rejection lessons written: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — stalled at zero against the ≥${SCORECARD_LESSONS_BASELINE} baseline bar.`,
     body: `rejectionLessonsWritten counts 'self-improve:written' decision rows — the anti-playbook lesson writer's own telemetry (ScorecardLearning over the decisions ledger). Zero after a real baseline means rejected-work lessons stopped being written — check sweepRejectionLearning and the self-improve decision path on the daemon tick. A legitimately quiet window (no rejections to learn from) explains a zero too, which is why this stays a question, not a verdict.`,
     title: (window) => `Fleet scorecard ${window}: rejection lessons written fell to zero week over week`,
+  },
+  {
+    key: 'judge-failure-rise',
+    section: 'judge',
+    field: 'failureRate',
+    sectionName: 'judge',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorCalls = judgeCalls(prior.record);
+      const newestCalls = judgeCalls(newest.record);
+      return priorCalls !== undefined && newestCalls !== undefined &&
+        priorCalls >= SCORECARD_JUDGE_MIN_CALLS && newestCalls >= SCORECARD_JUDGE_MIN_CALLS &&
+        newestValue >= SCORECARD_JUDGE_FAILURE_BAR &&
+        newestValue - priorValue >= SCORECARD_JUDGE_FAILURE_JUMP;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} judge failure rate: ${pct(priorValue)} of ${shown(judgeCalls(prior.record))} judged call(s) (${utcDay(prior.tsMs)}) → ${pct(newestValue)} of ${shown(judgeCalls(newest.record))} judged call(s) (${utcDay(newest.tsMs)}) — a ≥${Math.round(SCORECARD_JUDGE_FAILURE_JUMP * 100)}-point jump to a ≥${Math.round(SCORECARD_JUDGE_FAILURE_BAR * 100)}% rate against the ≥${SCORECARD_JUDGE_MIN_CALLS}-call volume bar; ${shown(judgeFailures(prior.record))} → ${shown(judgeFailures(newest.record))} recorded parse/network failure(s).`,
+    body: `judge failureRate is the share of 'judged' decision rows whose judgeReasonCode is judge-parse-failure or judge-network-failure over all judge calls (ScorecardJudge over the decisions ledger in src/core/fleet/scorecard.ts; the verdict client is resolveFrontierJudgeClient in src/core/fleet/manager.ts). A sustained jump means the fleet's verdict pipeline is degrading — parse failures say the judge's output broke its verdict contract, network failures say the endpoint is unreachable — and every credit, cost and merge attribution downstream of 'judged' rows inherits the gap. Check \`phm fleet judge-health --json\` for the live kappa/failure read, whether the engine or rubric drifted, and whether judge calls are being throttled or erroring before they record.`,
+    title: (window) => `Fleet scorecard ${window}: judge failure rate jumped to ≥25% week over week`,
+  },
+  {
+    key: 'verdict-latency-rise',
+    section: 'latency',
+    field: 'dispatchToVerdictMsMedian',
+    sectionName: 'latency',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorSamples = latencySamples(prior.record);
+      const newestSamples = latencySamples(newest.record);
+      return priorSamples !== undefined && newestSamples !== undefined &&
+        priorSamples >= SCORECARD_LATENCY_MIN_SAMPLES && newestSamples >= SCORECARD_LATENCY_MIN_SAMPLES &&
+        priorValue >= SCORECARD_LATENCY_BASELINE_MS &&
+        newestValue >= priorValue * SCORECARD_LATENCY_RISE_RATIO &&
+        newestValue >= SCORECARD_LATENCY_FLOOR_MS;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} dispatch-to-verdict median latency: ${duration(priorValue)} (${utcDay(prior.tsMs)}) → ${duration(newestValue)} (${utcDay(newest.tsMs)}) across ${shown(latencySamples(newest.record))} paired decision(s) — at least doubled past the ${duration(SCORECARD_LATENCY_FLOOR_MS)} floor against the ≥${SCORECARD_LATENCY_MIN_SAMPLES}-pair sample bar.`,
+    body: `dispatchToVerdictMsMedian is the median proposed→judged delta over the decisions ledger (ScorecardLatency in src/core/fleet/scorecard.ts) — how long filed proposals wait for their verdict. A sustained doubling past the 4h floor means the decision loop slowed: check judge scheduling and throttle on the daemon tick, queue depth ahead of judging, engine availability and rate limits, and whether 'proposed' rows are journaled later than the work actually started (a timestamping artifact reads the same way). \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: dispatch-to-verdict median latency at least doubled week over week`,
+  },
+  {
+    key: 'partial-capture-rise',
+    section: 'proposals',
+    field: 'partial',
+    sectionName: 'proposals',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorFiled = proposalFiled(prior.record);
+      const newestFiled = proposalFiled(newest.record);
+      if (priorFiled === undefined || newestFiled === undefined ||
+        priorFiled < SCORECARD_PARTIAL_MIN_FILED || newestFiled < SCORECARD_PARTIAL_MIN_FILED) return false;
+      const priorShare = priorValue / priorFiled;
+      const newestShare = newestValue / newestFiled;
+      return newestValue >= SCORECARD_PARTIAL_MIN_COUNT &&
+        newestShare >= SCORECARD_PARTIAL_SHARE_BAR &&
+        newestShare - priorShare >= SCORECARD_PARTIAL_SHARE_JUMP;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) => {
+      const priorFiled = proposalFiled(prior.record);
+      const newestFiled = proposalFiled(newest.record);
+      const priorShare = priorFiled === undefined || priorFiled === 0 ? Number.NaN : priorValue / priorFiled;
+      const newestShare = newestFiled === undefined || newestFiled === 0 ? Number.NaN : newestValue / newestFiled;
+      return `- ${window} proposals filed without a complete captured diff: ${shown(priorValue)}/${shown(priorFiled)} (${Number.isFinite(priorShare) ? pct(priorShare) : 'unknown'}) (${utcDay(prior.tsMs)}) → ${shown(newestValue)}/${shown(newestFiled)} (${Number.isFinite(newestShare) ? pct(newestShare) : 'unknown'}) (${utcDay(newest.tsMs)}) — share up ≥${Math.round(SCORECARD_PARTIAL_SHARE_JUMP * 100)} points to ≥${Math.round(SCORECARD_PARTIAL_SHARE_BAR * 100)}% against the ≥${SCORECARD_PARTIAL_MIN_FILED}-filed, ≥${SCORECARD_PARTIAL_MIN_COUNT}-partial bars.`;
+    },
+    body: `proposals.partial counts filed proposals without a complete captured diff — filed minus complete, where complete requires a non-empty diff and isPartial !== true (ScorecardProposals over the inbox proposal store in src/core/fleet/scorecard.ts). A rising share means an increasing fraction of filed work carries no usable diff — either diff capture is degrading (patch/PR capture, isPartial marking in the proposal writers) or producers are minting proposals that never had a diff to capture. Check the proposal store's recent rows for the partial cohort's producers and kinds, and whether a capture path changed. \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: partial-capture proposal share up ≥20 points week over week`,
   },
 ];
 
