@@ -172,7 +172,12 @@ the 30-second claim lapses; for work that takes longer, `phm node renew`
 with the same lease flags under `--watch` keeps the claim — and this node's
 session — alive on its own (see
 [NODE-ROUTER.md](NODE-ROUTER.md)). If `plan` routed the job to a different
-node, pull on that node instead. Read the outcome back with:
+node, pull on that node instead. A `pull` that finds nothing new says why:
+`No job for this node` when the queue has nothing this node can take, or
+`No new job ... this node already holds job <id>` while earlier claims are
+still live — the node is busy, not idle, so keep working the held leases
+(`renew`, `complete` or `release` with the printed lease flags) rather than
+waiting for more work. Read the outcome back with:
 
 ```sh
 phm node result --job hello-1 --owner acme --json
