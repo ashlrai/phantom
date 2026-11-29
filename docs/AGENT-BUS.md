@@ -268,7 +268,21 @@ then the raw `from`/`to` labels and the scrubbed one-line summary, under the
 same BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers with `--json` carrying
 the block as `framed` beside the full result, and a store that cannot be
 read keeps reporting `source: 'unavailable'` rather than framing an
-invented empty list. `phm fleet needs-answer <nm-id> --frame <cli>` frames the retained
+invented empty list. The `fleet.job.bus.v1` page takes the shared
+bus-read filter set every retained-envelope read speaks:
+`--to`/`--from`/`--exclude-from`/`--with` address refs resolved through
+the agent identity registry (exact-label fallback, never a widened page),
+`--id`/`--in-reply-to` citations, `--priority`, `--kind`, `--topic`,
+`--group-topic`, `--thread`, `--job`, `--channel`, `--body-kind`,
+`--result`, the `[since, before)` `receivedAt` window and `--contains`
+over the scrubbed summary — each narrowing inside the job scope, so
+`--limit` counts filtered matches while `scannedThrough` still resumes
+the retained-row scan. `--with` keeps only the two-way exchange the job
+label and one peer name run, in either direction — broadcasts and
+third-party mail drop — the job-label analogue of the `to`↔peer
+exchange the addressed reads bind, and `--to` stays a plain endpoint
+filter on this bidirectional scope rather than re-anchoring the read.
+`phm fleet needs-answer <nm-id> --frame <cli>` frames the retained
 `needs_mason.resolved` answer the same way: a found read prints the
 `<id> answered via <source> at <resolvedAt>` head and the scrubbed `item:`
 and `reply:` lines as one bounded block under BEGIN/END UNTRUSTED NEEDS
