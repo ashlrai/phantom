@@ -2753,7 +2753,9 @@
  *     proposals, judge failure rate up >=15 points to >=25% on
  *     >=10-call endpoints,
  *     dispatch-to-verdict median latency doubled past 4h on >=8-pair
- *     endpoints, the partial-capture share up >=20 points to >=40%,
+ *     endpoints, dispatch-to-verdict mean latency doubled past 12h at
+ *     >=3x the newest median on the same endpoints, the partial-capture
+ *     share up >=20 points to >=40%,
  *     or per-job recorded memory footprint (RSS·hours per
  *     memory-accounted job) up >=50% on
  *     >=5-job endpoints; a frozen journal, degraded

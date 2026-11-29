@@ -14,7 +14,8 @@
  * week, whose cost per merged change kept climbing, whose judge calls
  * kept failing to verdict or stopped recording judgments while
  * proposals kept filing, whose proposals waited twice as long for
- * judgment, whose filed proposals increasingly carried no usable diff,
+ * judgment or whose verdict waits doubled at the tail while the
+ * median held, whose filed proposals increasingly carried no usable diff,
  * or whose proposal, lesson and verified-skill-card writers silently
  * stalled, or whose recorded jobs keep holding more memory·time each,
  * or whose newest persisted eval resolve rate kept sliding, only ever
@@ -72,6 +73,12 @@
  *    endpoints carried ≥SCORECARD_LATENCY_MIN_SAMPLES proposed→judged
  *    pairs, the prior median cleared SCORECARD_LATENCY_BASELINE_MS and
  *    the newest at least doubled it past SCORECARD_LATENCY_FLOOR_MS;
+ *    verdict-latency-tail only when the same sample bars hold, the
+ *    prior mean cleared SCORECARD_TAIL_BASELINE_MS, the newest mean
+ *    at least doubled it past SCORECARD_TAIL_FLOOR_MS, and the newest
+ *    mean reached ≥SCORECARD_TAIL_MEDIAN_RATIO× the newest median —
+ *    the tail-divergence clause that keeps it a tail claim rather than
+ *    a second read of the median signal's typical-wait move;
  *    partial-capture-rise only when both endpoints filed ≥
  *    SCORECARD_PARTIAL_MIN_FILED proposals, the newest held ≥
  *    SCORECARD_PARTIAL_MIN_COUNT partials, and the partial share jumped
@@ -183,6 +190,14 @@ const SCORECARD_LATENCY_BASELINE_MS = 30 * 60 * 1000;
 const SCORECARD_LATENCY_RISE_RATIO = 2;
 /** Newest-median absolute floor — sub-4h verdict latency is fleet-healthy. */
 const SCORECARD_LATENCY_FLOOR_MS = 4 * 60 * 60 * 1000;
+/** Prior-endpoint mean floor — below it the absolute tail move is noise. */
+const SCORECARD_TAIL_BASELINE_MS = 60 * 60 * 1000;
+/** Newest-mean doubling that counts as a regression. */
+const SCORECARD_TAIL_RISE_RATIO = 2;
+/** Newest-mean absolute floor — a 12h average verdict wait is pathological. */
+const SCORECARD_TAIL_FLOOR_MS = 12 * 60 * 60 * 1000;
+/** Newest mean must reach this multiple of the newest median — the tail-divergence clause. */
+const SCORECARD_TAIL_MEDIAN_RATIO = 3;
 /** Filed proposals each endpoint must record before the partial share can speak. */
 const SCORECARD_PARTIAL_MIN_FILED = 5;
 /** Newest-endpoint partial count floor — one stray capture gap is not a trend. */
@@ -346,6 +361,8 @@ const judgeFailures = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'judge', 'failures.total');
 const latencySamples = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'latency', 'sampleSize');
+const latencyMedian = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'latency', 'dispatchToVerdictMsMedian');
 const proposalFiled = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'proposals', 'filed');
 const memoryJobs = (record: ScorecardSnapshotRecord): EndpointValue =>
@@ -542,6 +559,31 @@ const SIGNALS: readonly SignalSpec[] = [
       `- ${window} dispatch-to-verdict median latency: ${duration(priorValue)} (${utcDay(prior.tsMs)}) → ${duration(newestValue)} (${utcDay(newest.tsMs)}) across ${shown(latencySamples(newest.record))} paired decision(s) — at least doubled past the ${duration(SCORECARD_LATENCY_FLOOR_MS)} floor against the ≥${SCORECARD_LATENCY_MIN_SAMPLES}-pair sample bar.`,
     body: `dispatchToVerdictMsMedian is the median proposed→judged delta over the decisions ledger (ScorecardLatency in src/core/fleet/scorecard.ts) — how long filed proposals wait for their verdict. A sustained doubling past the 4h floor means the decision loop slowed: check judge scheduling and throttle on the daemon tick, queue depth ahead of judging, engine availability and rate limits, and whether 'proposed' rows are journaled later than the work actually started (a timestamping artifact reads the same way). \`phm fleet scorecard\` shows the live window.`,
     title: (window) => `Fleet scorecard ${window}: dispatch-to-verdict median latency at least doubled week over week`,
+  },
+  {
+    key: 'verdict-latency-tail',
+    section: 'latency',
+    field: 'dispatchToVerdictMsMean',
+    sectionName: 'latency',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorSamples = latencySamples(prior.record);
+      const newestSamples = latencySamples(newest.record);
+      const newestMedian = latencyMedian(newest.record);
+      return priorSamples !== undefined && newestSamples !== undefined &&
+        priorSamples >= SCORECARD_LATENCY_MIN_SAMPLES && newestSamples >= SCORECARD_LATENCY_MIN_SAMPLES &&
+        newestMedian !== undefined &&
+        priorValue >= SCORECARD_TAIL_BASELINE_MS &&
+        newestValue >= priorValue * SCORECARD_TAIL_RISE_RATIO &&
+        newestValue >= SCORECARD_TAIL_FLOOR_MS &&
+        newestValue >= newestMedian * SCORECARD_TAIL_MEDIAN_RATIO;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) => {
+      const newestMedian = latencyMedian(newest.record);
+      const newestSamples = latencySamples(newest.record);
+      return `- ${window} dispatch-to-verdict MEAN latency: ${duration(priorValue)} (${utcDay(prior.tsMs)}) → ${duration(newestValue)} (${utcDay(newest.tsMs)}) across ${shown(newestSamples)} paired decision(s) — at least doubled past the ${duration(SCORECARD_TAIL_FLOOR_MS)} floor while the newest median held at ${newestMedian === undefined ? 'unknown' : duration(newestMedian)} (mean ≥${SCORECARD_TAIL_MEDIAN_RATIO}× median), against the ≥${SCORECARD_LATENCY_MIN_SAMPLES}-pair sample bar.`;
+    },
+    body: `dispatchToVerdictMsMean is the MEAN of the same proposed→judged deltas dispatchToVerdictMsMedian medians (ScorecardLatency over the decisions ledger in src/core/fleet/scorecard.ts) — verdict-latency-rise watches the typical wait, this signal watches the tail. A newest mean at least ${SCORECARD_TAIL_MEDIAN_RATIO}× the newest median means a subset of proposals waits orders of magnitude longer than typical while the median stays healthy: judge scheduling that starves a class of proposals (large diffs, specific engines or kinds), verdicts that only land after repeated judge failures and retries, 'proposed' rows journaled long before the work actually reached the judge, or a few ancient stuck proposals finally judging inside the window. Find the outlier pairs in the decisions ledger — the longest proposed→judged deltas name the stuck proposals — then check judge throttle and queue ordering on the daemon tick, per-engine judge availability, and whether 'proposed' timestamps precede real dispatch. \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: dispatch-to-verdict mean latency at least doubled with a ≥3× median tail week over week`,
   },
   {
     key: 'partial-capture-rise',

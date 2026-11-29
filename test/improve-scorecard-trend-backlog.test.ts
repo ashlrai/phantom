@@ -558,6 +558,94 @@ describe('scorecardTrendBacklogItems', () => {
     })).toEqual([]);
   });
 
+  it('emits a verdict-latency-tail item when the mean doubles past 12h at ≥3× the newest median', async () => {
+    const H = 60 * 60 * 1000;
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        latency: adverse
+          ? { median: 2 * H, mean: 20 * H, sampleSize: 12 }
+          : { median: 2 * H, mean: 5 * H, sampleSize: 12 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-verdict-latency-tail']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('dispatch-to-verdict MEAN latency: 5h');
+    expect(item.prompt).toContain('→ 20h');
+    expect(item.prompt).toContain('median held at 2h');
+    expect(item.prompt).toContain('12 paired decision(s)');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps verdict-latency-tail honest: median-paced means, thin samples, low priors and degraded endpoints stay quiet', async () => {
+    const H = 60 * 60 * 1000;
+    const M = 60 * 1000;
+    const mk = (newest: LatencyInit, prior: LatencyInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ latency: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    // The mean doubled past the floor but the median kept pace — the
+    // overall-latency move belongs to verdict-latency-rise, not the tail.
+    const paced = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 10 * H, mean: 20 * H, sampleSize: 12 }, { median: 2 * H, mean: 5 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    });
+    expect(paced.map((i) => i.id)).toEqual(['fleet-scorecard-7d-verdict-latency-rise']);
+    // Mean doubled past the floor but stayed under 3× the newest median.
+    const underRatio = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 8 * H, mean: 13 * H, sampleSize: 12 }, { median: 2 * H, mean: 5 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    });
+    expect(underRatio.map((i) => i.id)).toEqual(['fleet-scorecard-7d-verdict-latency-rise']);
+    // 8h mean is under the 12h floor even at 8× the flat 1h median.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: H, mean: 8 * H, sampleSize: 12 }, { median: H, mean: 2 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Prior mean under the 1h baseline — small-number noise.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 30 * M, mean: 20 * H, sampleSize: 12 }, { median: 30 * M, mean: 50 * M, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Newest under the ≥8-pair sample bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 2 * H, mean: 20 * H, sampleSize: 5 }, { median: 2 * H, mean: 5 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // A degraded latency section at the newest endpoint withholds the cell.
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      records.push(rec(d * DAY, '7d', scorecard({
+        latency: {
+          median: 2 * H, mean: d === 1 ? 20 * H : 5 * H, sampleSize: 12,
+          sq: d === 1 ? DEGRADED_SQ : SQ,
+        },
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 2 * H, mean: 3 * H, sampleSize: 12 }, { median: 2 * H, mean: 20 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+  });
+
   it('emits a partial-capture-rise item when the no-complete-diff share jumps ≥20 points to ≥40%', async () => {
     const records: ScorecardSnapshotRecord[] = [];
     for (let d = 10; d >= 1; d--) {
