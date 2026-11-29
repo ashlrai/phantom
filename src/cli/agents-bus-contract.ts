@@ -105,7 +105,8 @@ export async function runAgentsCli(
     const shown = result.agents.map(row =>
       [row.address, row.lane, row.status, row.lastSeen === null ? 'unknown' : new Date(row.lastSeen).toISOString(),
         row.currentTask ?? '-'].join('  '));
-    const lines = shown.length ? shown : ['No known agents.'];
+    const lines = [...(shown.length ? shown : ['No known agents.']),
+      ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [])];
     if (frame !== undefined) {
       const framed = frameAgentMesh(frame as BusCli, lines);
       out(json ? JSON.stringify({ ...result, framed }) : framed);

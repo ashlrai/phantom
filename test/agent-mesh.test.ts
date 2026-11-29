@@ -144,6 +144,25 @@ describe('flat agent mesh', () => {
     expect(readAgentMesh(options())).toMatchObject({ status: 'unavailable', agents: [] });
   });
 
+  it('skips a damaged retained row and counts it instead of failing the whole mesh', async () => {
+    publishMeshObservation(observation('claude'), options());
+    publishMeshObservation(observation('codex'), options());
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const mesh = readAgentMesh(options());
+    expect(mesh).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(mesh.agents.find(a => a.agent === 'codex')).toMatchObject({ status: 'active', source: 'cli' });
+    expect(mesh.agents.find(a => a.agent === 'claude')).toMatchObject({ status: 'unknown', source: 'registry' });
+    const out = vi.fn(), err = vi.fn();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--json'], out, err)).toBe(0);
+    expect(JSON.parse(out.mock.calls[0]![0])).toMatchObject({ status: 'ok', skipped: 1 });
+    out.mockClear();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root], out, err)).toBe(0);
+    expect(out.mock.calls[0]![0]).toContain('Skipped 1 damaged bus record.');
+  });
+
   it('publishes other sources when the desktop hook stalls', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const run = publishAgentMesh({ ...sources(), desktop: () => new Promise(() => {}) });

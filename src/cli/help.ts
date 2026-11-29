@@ -503,7 +503,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'ashlr agents mesh status [--root <absolute>] [--frame <cli>] [--json]',
     description: 'Read the flat fleet mesh: every known identity, direct address, lane, last-seen and current task. No probes or writes. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers.',
     safety: 'read',
-    jsonShape: 'agent-mesh.v1 {status, asOf, agents[{agent, address, lane, lastSeen, currentTask, status, source}]}',
+    jsonShape: 'agent-mesh.v1 {status, asOf, skipped, agents[{agent, address, lane, lastSeen, currentTask, status, source}]}',
   },
   {
     usage: 'ashlr runtime status --store <absolute> --json',
