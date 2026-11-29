@@ -2836,6 +2836,27 @@
  *     counted never guessed, and items emit only for the fleet's own
  *     repository since the snapshot describes this install's
  *     dispatcher and carries no repo column;
+ *   - the tunables census ledger's adverse verdicts: the
+ *     `ashlr.tunables-count/v1` rows the pinned
+ *     ai.ashlr.tunables-count launchd job appends to
+ *     <runs>/ledger/tunables-count.jsonl once a day — the fleet's
+ *     hard-coded-knob census (total hits, estimated_true_tunables,
+ *     with_external_override, per-repo/per-category breakdowns,
+ *     top_files, scanned counts) with the embedded
+ *     ashlr.tunables-precision/v1 hand-check snapshot
+ *     (tunablesCountBacklogItems below). Until now the ledger had no
+ *     reader at all — the self-aware folds own incidents.jsonl and
+ *     its derived journals and the ops tunables machinery owns
+ *     state/eng-ops-tunables.json — so a census accelerating past its
+ *     override coverage, a precision check describing a population the
+ *     census outgrew, and a knob surface that is almost entirely
+ *     literals fixed in code never became work; rows group by the
+ *     recorded host before any verdict, growth needs three census rows
+ *     across two distinct UTC days inside the 7-day window, the
+ *     precision verdict compares the freshest embedded check on record
+ *     against the latest census, truncated tails are stated as lower
+ *     bounds, and items emit only for the fleet's own repository since
+ *     the ledger describes this install's clones;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3067,6 +3088,7 @@ import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
 import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog.js';
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
+import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6579,6 +6601,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the snapshot describes this install's
   // dispatcher.
   await feed('admissionRankingBacklogItems', () => admissionRankingBacklogItems({ repo }));
+
+  // Tunables census ledger (<runs>/ledger/tunables-count.jsonl): the
+  // pinned ai.ashlr.tunables-count launchd job appends one
+  // ashlr.tunables-count/v1 row per daily run — the fleet's
+  // hard-coded-knob census (total hits, estimated_true_tunables,
+  // with_external_override, per-repo/per-category breakdowns,
+  // top_files, scanned counts) with the embedded
+  // ashlr.tunables-precision/v1 hand-check snapshot. Until now the
+  // ledger had no reader at all: the self-aware folds own
+  // incidents.jsonl and its derived journals and the ops tunables
+  // machinery owns state/eng-ops-tunables.json, so a census
+  // accelerating past its override coverage, a precision check
+  // describing a population the census outgrew, and a knob surface
+  // that is almost entirely literals fixed in code never became work.
+  // Rows group by the recorded host before any verdict; growth needs
+  // three census rows across two distinct UTC days inside the 7-day
+  // window; the precision verdict compares the freshest embedded
+  // check on record against the latest census; the override verdict
+  // reads the latest row's own R3 share; truncated tails are stated as
+  // lower bounds, and only the fleet's own repository inherits the
+  // items since the ledger describes this install's clones.
+  await feed('tunablesCountBacklogItems', () => tunablesCountBacklogItems({ repo }));
   return { items, errors };
 }
 
