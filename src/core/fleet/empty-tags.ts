@@ -24,8 +24,6 @@ export const EMPTY_TAG_LABELS: Record<EmptyTag, string> = {
   no_change_needed: 'no change needed', unknown: 'unknown',
 };
 
-export const tagForReason = (reason: FinalEmptyReason): EmptyTag => TAG[reason];
-
 /** Tag a finished job from the end of its log. A missing log is `unknown`. */
 export function tagEmpty(log: string | null): { tag: EmptyTag; sentence: string | null } {
   const verdict: FinalEmptyVerdict = classifyFinalEmpty(log);

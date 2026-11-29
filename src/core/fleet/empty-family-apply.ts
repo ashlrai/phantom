@@ -26,7 +26,6 @@ import { parseStopFile } from './stop-file.js';
 export const EMPTY_APPLY_SCHEMA = 'jobs.empty.apply.v1';
 export const EMPTY_STOP_OFF_KEY = 'empty_stop.off';
 export const EMPTY_STOP_TTL_HOURS = 48;
-export const EMPTY_STOP_TTL_MAX_HOURS = 168;
 const HOUR_MS = 3_600_000;
 
 export interface EmptyActionEntry { family: string; lane: string; action: 'stop' | 'reroute'; ids: string[]; until: number; reason: string }
