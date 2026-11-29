@@ -584,6 +584,18 @@
  *     intake hook that kept throwing or silently stopped being
  *     recorded, and an empty producer family that kept re-earning its
  *     12-hour auto-stop each expiry never became work;
+ *   - the selfrun tick journal's recurring fail verdicts: the
+ *     '<stamp> <step> <ok|skip|fail> <detail>' lines the pinned
+ *     ai.ashlr.selfrun LaunchAgent's selfrun.sh appends to
+ *     selfrun/selfrun.log under the fleet runs directory once per step
+ *     per 600-second tick — restock, landonly, hold and gitlink every
+ *     tick, metrics, closegen and close behind hourly interval stamps —
+ *     where fail carries sha_mismatch on a refused pin check or rc=N
+ *     on the step's own nonzero exit (selfrunBacklogItems below).
+ *     Until now the journal had no reader at all, so a pinned input
+ *     that drifted and kept every gated step refusing, or a step
+ *     exiting nonzero tick after tick, looked like quiet ticks between
+ *     the surviving ok lines;
  *   - the order-notice ledger's recurring skipped deliveries: the
  *     per-notice {key, status, channel, at, reason?} rows
  *     sendOrderMergeNotices appends to queue/order-notices.jsonl under
@@ -2803,6 +2815,7 @@ import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
+import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { orderNoticeBacklogItems } from './order-notice-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
@@ -3915,6 +3928,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's machinery and carries no repository column.
   await feed('selfTickBacklogItems', () => selfTickBacklogItems({ repo }));
+
+  // Selfrun tick journal: the selfrun/selfrun.log lines the pinned
+  // ai.ashlr.selfrun LaunchAgent's selfrun.sh appends once per step per
+  // 600-second tick — restock, landonly, hold and gitlink every tick,
+  // metrics, closegen and close behind hourly interval stamps — each
+  // carrying ok, skip interval, or fail (sha_mismatch on a refused
+  // pin check, rc=N on the step's own nonzero exit). Until now the
+  // journal had no reader at all: a pinned input under
+  // ~/.ashlr-runs/bin that drifted and kept every gated step refusing,
+  // or a step exiting nonzero tick after tick, looked like quiet ticks
+  // between the surviving ok lines. Same bounded tail read and the
+  // writer's own line contract; a (step, fail-kind) cell emits only at
+  // the recurring bars of fails across distinct UTC days inside the
+  // window, ok and skip verdicts never emit, an unreadable read yields
+  // nothing while a truncated tail folds lower-bound flagged, and only
+  // the fleet's own repository inherits the items since the journal
+  // describes this install's pinned host machinery.
+  await feed('selfrunBacklogItems', () => selfrunBacklogItems({ repo }));
 
   // Order-notice ledger: the {key, status, channel, at, reason?} rows
   // sendOrderMergeNotices appends to queue/order-notices.jsonl for the
