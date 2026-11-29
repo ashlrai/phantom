@@ -280,11 +280,17 @@ describe('foldSlackOutboundEntries + slackOutboundCells', () => {
     expect(degraded.skipped).toBe(0);
   });
 
-  it('marks degraded reads on emitted cells', () => {
+  it('marks degraded reads on emitted cells and carries the verified skipped count', () => {
     const entries = recurring('uncertain').map(entry);
-    const cells = slackOutboundCells(foldSlackOutboundEntries(entries, { nowMs: NOW_MS, degraded: true }));
+    const cells = slackOutboundCells(foldSlackOutboundEntries(entries, { nowMs: NOW_MS, degraded: true, skipped: 4 }));
     expect(cells).toHaveLength(1);
     expect(cells[0]!.degraded).toBe(true);
+    expect(cells[0]!.damagedRows).toBe(4);
+    // The pass tallies' own `skipped` field is untouched by the read count.
+    expect(cells[0]!.skipped).toBeNull();
+    // A fold run without the count leaves the cell's damagedRows absent.
+    const uncounted = slackOutboundCells(foldSlackOutboundEntries(entries, { nowMs: NOW_MS, degraded: true }));
+    expect(uncounted[0]!.damagedRows).toBeUndefined();
   });
 });
 
@@ -373,10 +379,14 @@ describe('slackOutboundBacklogItems', () => {
     ]);
     const read = readSlackOutboundJournal({ runsDir, limit: 4096 });
     expect(read.state).toBe('degraded');
+    // Two damaged lines: the torn notice-pass prefix and the non-JSON line.
+    expect(read.skipped).toBe(2);
     expect(read.entries.length).toBeGreaterThan(0);
     const items = await slackOutboundBacklogItems({ repo: REPO, runsDir, now: NOW });
     expect(items).toHaveLength(1);
     expect(items[0]!.prompt).toContain('recorded floor');
+    // The verified skipped count is quoted, not just the degraded flag.
+    expect(items[0]!.prompt).toContain('skipped 2 damaged rows');
   });
 
   it('honors ASHLR_RUNS_DIR and homeDir resolution', async () => {

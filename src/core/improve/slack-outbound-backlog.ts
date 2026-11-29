@@ -25,8 +25,11 @@
  * Honesty rules:
  *  - Bounded reads only: readSlackOutboundJournal validates every
  *    retained row against the writer contract and reports 'missing',
- *    'ok' or 'degraded'; a degraded read still folds its valid rows
- *    and marks every emitted item so counts read as a recorded floor.
+ *    'ok' or 'degraded' — a degraded read carries a verified `skipped`
+ *    count of the damaged rows the parse dropped (absent only when the
+ *    journal could not be read at all); a degraded read still folds its
+ *    valid rows and marks every emitted item so counts read as a
+ *    recorded floor.
  *  - Recurrence bars: a cell emits only at SLACK_OUTBOUND_MIN_ROWS
  *    adverse rows AND SLACK_OUTBOUND_MIN_DAYS distinct UTC days AND
  *    SLACK_OUTBOUND_MIN_EVENTS distinct event identities inside the
@@ -225,6 +228,14 @@ export interface SlackOutboundFold {
   outsideWindow: number;
   /** True when the journal read reported damaged lines — counts are a recorded floor. */
   degraded: boolean;
+  /**
+   * Damaged rows the read verified it skipped — the journal read's own
+   * `skipped` count carried under a distinct name because `skipped`
+   * already means the pass tallies' summed skipped-notice count inside
+   * this module's cell shapes; absent when the fold ran without it or
+   * the read could not count per-row damage (unreadable journal).
+   */
+  damagedRows?: number;
   /** Adverse cells keyed `${kind}${status}${reasonKey}${topic}`. */
   cells: Map<string, {
     kind: SlackOutboundCellKind;
@@ -252,12 +263,13 @@ export interface SlackOutboundFold {
  */
 export function foldSlackOutboundEntries(
   entries: readonly SlackOutboundRow[],
-  opts: { nowMs: number; windowMs?: number; degraded?: boolean },
+  opts: { nowMs: number; windowMs?: number; degraded?: boolean; skipped?: number },
 ): SlackOutboundFold {
   const fold: SlackOutboundFold = {
     entries: 0, contextRows: 0, outsideWindow: 0, degraded: opts.degraded === true,
     cells: new Map(),
   };
+  if (opts.skipped !== undefined) fold.damagedRows = opts.skipped;
   const windowMs = opts.windowMs ?? SLACK_OUTBOUND_WINDOW_MS;
   for (const entry of entries) {
     const atMs = Date.parse(entry.at);
@@ -335,6 +347,13 @@ export interface SlackOutboundCell {
   lastSeen: string | null;
   /** True when the journal read was degraded: damaged lines were dropped, counts are a recorded floor. */
   degraded: boolean;
+  /**
+   * Damaged rows the read verified it skipped — quoted in the item prompt
+   * when positive; absent when the read could not count per-row damage.
+   * Named `damagedRows` because `skipped` is already the pass tallies'
+   * summed skipped-notice count on this shape.
+   */
+  damagedRows?: number;
 }
 
 const isoOrNull = (ms: number): string | null => new Date(ms).toISOString();
@@ -368,6 +387,7 @@ export function slackOutboundCells(fold: SlackOutboundFold): SlackOutboundCell[]
       firstSeen: isoOrNull(cell.firstMs),
       lastSeen: isoOrNull(cell.lastMs),
       degraded: fold.degraded,
+      ...(fold.damagedRows === undefined ? {} : { damagedRows: fold.damagedRows }),
     });
   }
   return cells.sort((a, b) =>
@@ -397,8 +417,13 @@ const seenText = (cell: SlackOutboundCell): string => {
     : ` Recorded ${cell.firstSeen} through ${cell.lastSeen}.`;
 };
 
-const degradedText = (cell: SlackOutboundCell): string =>
-  cell.degraded ? ' The journal read reported damaged lines, so these counts cover only the retained valid rows — a recorded floor, not the full stream.' : '';
+const degradedText = (cell: SlackOutboundCell): string => {
+  if (!cell.degraded) return '';
+  if (typeof cell.damagedRows === 'number' && cell.damagedRows > 0) {
+    return ` The journal read skipped ${cell.damagedRows} damaged row${cell.damagedRows === 1 ? '' : 's'}, so these counts cover only the retained valid rows — a recorded floor, not the full stream.`;
+  }
+  return ' The journal read reported damaged lines, so these counts cover only the retained valid rows — a recorded floor, not the full stream.';
+};
 
 const WINDOW_DAYS = Math.round(SLACK_OUTBOUND_WINDOW_MS / 86_400_000);
 
@@ -508,7 +533,9 @@ export async function slackOutboundBacklogItems(opts: SlackOutboundItemsOptions)
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(opts.homeDir ?? homedir(), '.ashlr-runs');
     const read = readSlackOutboundJournal({ runsDir, limit: SLACK_OUTBOUND_READ_LIMIT });
     if (read.state === 'missing' || read.entries.length === 0) return [];
-    const fold = foldSlackOutboundEntries(read.entries, { nowMs, degraded: read.state === 'degraded' });
+    const fold = foldSlackOutboundEntries(read.entries, {
+      nowMs, degraded: read.state === 'degraded', skipped: read.skipped,
+    });
     const cells = slackOutboundCells(fold);
     const limit = Math.max(1, Math.min(opts.limit ?? SLACK_OUTBOUND_BACKLOG_MAX_ITEMS, SLACK_OUTBOUND_ITEM_HARD_MAX));
     return cells.slice(0, limit).map((cell) => slackOutboundItem(cell, repo));
