@@ -2452,6 +2452,24 @@
  *     scrubbed, diffs are never quoted, and items emit only for the
  *     fleet's own repository since racing is this install's
  *     machinery;
+ *   - the counterfactual judge-calibration report: M187's
+ *     runCounterfactualReplay (src/core/fleet/counterfactual.ts)
+ *     re-judges outcome-linked proposals with the current frontier
+ *     judge and persists per-engine kappa plus per-source accuracy to
+ *     ~/.ashlr/fleet/calibration.json on the daemon's low-cadence
+ *     ancillary schedule — a report no reader consumed, so a judge
+ *     whose fresh verdicts kept disagreeing with realized outcomes
+ *     never became work
+ *     (counterfactualCalibrationBacklogItems below). Report cells
+ *     fold only from a fresh in-window snapshot: per-engine cells
+ *     need COUNTERFACTUAL_MIN_SAMPLES replays and kappa under the
+ *     0.20 'poor agreement' bar judge-health itself raises,
+ *     per-source cells need the same floor with accuracy under one
+ *     half, the enabled-but-never-persisted, unreadable and stale
+ *     report states each emit their own item, replay-failure notes
+ *     classify to fixed kinds and are never quoted, and items emit
+ *     only for the fleet's own repository since the report describes
+ *     this install's judge pipeline;
  *   - the agent bus hoplog: one fleet/bus/hops.jsonl row per accepted
  *     bus send — {id, from, to, inputTokens, outputTokens} with null
  *     token fields when the transport did not measure usage — whose
@@ -3144,6 +3162,7 @@ import { jobNotesBacklogItems } from './job-notes-backlog.js';
 import { poolDetectBacklogItems } from './pool-detect-backlog.js';
 import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
+import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
 import { busHopBacklogItems } from './bus-hop-backlog.js';
 import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
@@ -6279,6 +6298,19 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // skipped and incomplete reads never claim 'never accumulated'; diffs
   // are never quoted; items emit only for the fleet's own repository.
   await feed('racingOutcomeBacklogItems', () => racingOutcomeBacklogItems({ repo }));
+  // Counterfactual judge-calibration report (~/.ashlr/fleet/
+  // calibration.json): runCounterfactualReplay re-judges outcome-linked
+  // proposals with the current frontier judge and persists per-engine
+  // kappa plus per-source accuracy on the daemon's low-cadence
+  // ancillary schedule when foundry.counterfactual === true — until now
+  // the report's only reader was the test suite, so judge drift the
+  // replay measured never became work
+  // (counterfactualCalibrationBacklogItems below). Report cells fold
+  // only from a fresh in-window snapshot at the sample and kappa /
+  // accuracy bars; the enabled-but-never-persisted, unreadable and
+  // stale states emit their own items; replay-failure notes classify
+  // to fixed kinds; items emit only for the fleet's own repository.
+  await feed('counterfactualCalibrationBacklogItems', () => counterfactualCalibrationBacklogItems({ repo }));
   // Agent bus hoplog (~/.ashlr/fleet/bus/hops.jsonl): per-sender token
   // coverage gaps and dominant sender→recipient spend over the retained
   // tail become items too — until now the log's only readers were
