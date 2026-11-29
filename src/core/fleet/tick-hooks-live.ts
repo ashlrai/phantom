@@ -106,6 +106,7 @@ import { probeDevinCli, type DevinCliProbe } from '../devin/cli-probe.js';
 import { devinCliLaneVerdict, devinCliPolicyVerdict, resolveDevinCliFleetModel } from '../devin/cli-engine.js';
 import { devinCliBindingCurrent, peekDevinCliExecutionBinding, refreshDevinCliExecutionBinding, type DevinCliExecutionBinding } from '../devin/cli-admission.js';
 import type { BudgetPolicy } from '../routing/types.js';
+import type { LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 import type { ReasoningInsight } from '../reasoning/types.js';
 import type { LeaderDirectivesV1 } from '../vision/leader-types.js';
 import type { HarnessConfigV1 } from '../learn/harness-types.js';
@@ -305,6 +306,14 @@ export interface LiveHooksDeps {
   isSubscriptionEngine(engine: EngineId): boolean;
   legacyRoute(item: WorkItem, cfg: AshlrConfig): RouteDecision;
   laneAutoEvidence?: (cfg: AshlrConfig) => Promise<LaneAutoEvidence | null>;
+  /**
+   * The fleet's own outcome record pooled per seat
+   * (routing/learned-seat-evidence.ts learnedSeatRouteEvidence): additive
+   * routeSeat penalties plus a provenance note, computed once per tick.
+   * Optional; absent or a failure leaves the seat ranking exactly as the
+   * weights alone — the same fail-closed contract the Leader path uses.
+   */
+  learnedSeatEvidence?: (nowMs: number) => Promise<LearnedSeatRouteEvidence>;
   laneAutoNativeModels?: typeof readLaneAutoNativeModels;
   localFleetEngine(cfg: AshlrConfig): EngineId | null;
   readTasks(): TaskQueueRead;
@@ -763,6 +772,7 @@ export function defaultLiveHooksDeps(): LiveHooksDeps {
     isSubscriptionEngine: (engine) => isSubscriptionEngine(engine),
     legacyRoute: (item, cfg) => routeBackend(item, cfg),
     laneAutoEvidence: (cfg) => loadLaneAutoEvidence(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), cfg),
+    learnedSeatEvidence: async (nowMs) => (await import('../routing/learned-seat-evidence.js')).learnedSeatRouteEvidence(nowMs),
     laneAutoNativeModels: readLaneAutoNativeModels,
     localFleetEngine: (cfg) => (localFleetEnabled(cfg) ? LOCAL_FLEET_ENGINE : null),
     readTasks: () => readTaskQueue(),
@@ -1052,6 +1062,8 @@ export function grantAllowedBackends(
 // ---------------------------------------------------------------------------
 
 export interface LiveTickHooks extends TickHooks {
+  /** The live hooks always implement the optional planning seam (TickHooks marks it optional for the default hooks). */
+  beginDispatchPlan(itemIds: readonly string[]): void;
   /** Dispatchable fleet tasks projected into WorkItems (this tick). */
   fleetWorkItems(): WorkItem[];
   /**
@@ -2010,6 +2022,11 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         return finish(heldResult(holdProduction ?? 'The budget is unavailable.', enrolled), state);
       }
       const laneAuto = await deps.laneAutoEvidence?.(cfg).catch(() => null);
+      // The fleet's own outcome record, pooled per seat and cached for
+      // LEARNED_SEAT_EVIDENCE_TTL_MS — the same evidence the Leader seat
+      // path hands routeSeat. A missing dep or a failed read yields no
+      // penalty, which leaves the ranking exactly as the weights alone.
+      const learnedSeats = await deps.learnedSeatEvidence?.(nowMs).catch(() => null);
       // The loop stopped waiting for this beforeTick (its deadline passed, or
       // the daemon is stopping) and already held production: a context
       // published now would be read by a tick that never asked for it.
@@ -2036,6 +2053,9 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
           lanes,
           laneEngines: laneEngines.engines,
           ...(laneAuto ? { laneAuto } : {}),
+          // {learnedPenalty, learningNote?} — {} when the ledgers have no
+          // usable evidence, which routeSeat reads as the unpenalized rank.
+          ...(learnedSeats ?? {}),
           demotions,
           // Land-first scheduling reads the same reconciled open-PR counts
           // backpressure computed for this tick (null when they could not be

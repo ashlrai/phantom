@@ -29,6 +29,7 @@ import { fleetPrKey, type ObservedPrState, type OpenFleetPrRef } from '../src/co
 import { emptyBackpressureState } from '../src/core/fleet/backpressure.js';
 import { defaultBudgetPolicy, defaultSeatPolicy } from '../src/core/routing/policy.js';
 import type { SeatCapacity } from '../src/core/routing/headroom.js';
+import type { BudgetPolicy } from '../src/core/routing/types.js';
 import type { EffectivePolicy, LedgerEntry } from '../src/core/authority/types.js';
 import type { DispatchOutcome, FleetTask, LandingRecord, RepoHold, SetRepoHoldRequest } from '../src/core/fleet/fleet-types.js';
 import type { FleetJournalRecord, FleetTickStateV1 } from '../src/core/fleet/fleet-runtime-journal.js';
@@ -679,6 +680,31 @@ describe('lanes, presence and the router seam', () => {
     expect(legacy).toHaveBeenCalledTimes(1);
     expect(h.shadowed).toBe(1);
   });
+
+  it('feeds learned seat evidence into the standing route once per tick', async () => {
+    const seen: number[] = [];
+    const hooks = createLiveTickHooks({ deps: { ...h.deps, learnedSeatEvidence: async (nowMs) => {
+      seen.push(nowMs);
+      return { learnedPenalty: { local: 10 }, learningNote: 'Fleet outcome learning ranked seats using their recorded merge outcomes.' };
+    } } });
+    hooks.effectiveConfig(CFG);
+    await hooks.beforeTick(hookCtx);
+    const route = hooks.route(item(), CFG);
+    expect(seen).toEqual([NOW]);
+    // The penalized local seat is reordered, never excluded: a paid seat takes the work.
+    expect(route.seatDecision?.seatId).not.toBe('local');
+    expect(['grok-cli', 'claude']).toContain(route.backend);
+    expect(route.seatDecision?.why).toContain('Fleet outcome learning ranked seats');
+  });
+
+  it('routes exactly as before when the learned-evidence read fails', async () => {
+    const hooks = createLiveTickHooks({ deps: { ...h.deps, learnedSeatEvidence: async () => { throw new Error('ledger unreadable'); } } });
+    hooks.effectiveConfig(CFG);
+    await hooks.beforeTick(hookCtx);
+    const route = hooks.route(item(), CFG);
+    expect(route.backend).toBe('llama-server');
+    expect(route.seatDecision?.seatId).toBe('local');
+  });
 });
 
 describe('seatAllows', () => {
@@ -693,7 +719,7 @@ describe('seatAllows', () => {
   it('checks only the explicitly bound Grok account while retaining legacy all-account refusal', async () => {
     const p = policyFixture();
     p.spend.seats.grok.enabled = false;
-    p.spend.seats['grok-b'] = { seatId: 'grok-b', enabled: true, reserveFloorPercent: 0, maxSessionWindowPercent: null, roles: ['producer'] };
+    p.spend.seats = { ...p.spend.seats, 'grok-b': { seatId: 'grok-b', enabled: true, reserveFloorPercent: 0, maxSessionWindowPercent: null, roles: ['producer'] } };
     const b = { ...grokSeat(), seatId: 'grok-b' };
     const hooks = createLiveTickHooks({ deps: { ...h.deps, standingPolicy: () => p,
       capacitySnapshot: () => ({ v: 1, publishedAt: NOW_ISO, seats: [grokSeat(), b] }) } });
@@ -711,13 +737,13 @@ describe('seatAllows', () => {
       const hooks = createLiveTickHooks({ deps: { ...h.deps,
         standingPolicy: () => {
           const p = policyFixture();
-          p.spend.seats['grok-b'] = { seatId:'grok-b', enabled:!(changed && kind==='grant'), reserveFloorPercent:0, maxSessionWindowPercent:null, roles:['producer'] };
+          p.spend.seats = { ...p.spend.seats, 'grok-b': { seatId:'grok-b', enabled:!(changed && kind==='grant'), reserveFloorPercent:0, maxSessionWindowPercent:null, roles:['producer'] } };
           return p;
         },
         capacitySnapshot: () => changed && kind==='missing-capacity' ? null : ({v:1,publishedAt:NOW_ISO,
           seats:[grokSeat(),{...b,...(changed && kind==='capacity' ? {windows:grokSeat(100).windows} : {})},
             ...(changed && kind==='duplicate-capacity' ? [b] : [])]}),
-        loadBudget: () => ({...defaultBudgetPolicy(),...(changed && kind==='budget' ? {mode:'dormant' as const} : {})}),
+        loadBudget: () => ({...defaultBudgetPolicy(),...(changed && kind==='budget' ? {mode:'dormant' as const} : {})}) as BudgetPolicy,
         liveLeaderConfig: cfg => {
           if (changed && kind==='config') throw new Error('fixture unavailable');
           return cfg;
@@ -737,7 +763,7 @@ describe('seatAllows', () => {
   function selectedClaudeHooks(other: 'disabled' | 'exhausted' = 'disabled') {
     const p = policyFixture({ engines: ['claude-cli'] });
     p.spend.seats.claude.enabled = other !== 'disabled';
-    p.spend.seats['claude-b'] = { seatId: 'claude-b', enabled: true, reserveFloorPercent: 0, maxSessionWindowPercent: null, roles: ['producer'] };
+    p.spend.seats = { ...p.spend.seats, 'claude-b': { seatId: 'claude-b', enabled: true, reserveFloorPercent: 0, maxSessionWindowPercent: null, roles: ['producer'] } };
     let clock = NOW;
     let stopped = false;
     let snapshot: ReturnType<LiveHooksDeps['capacitySnapshot']> = { v: 1, publishedAt: NOW_ISO,
@@ -874,7 +900,7 @@ describe('afterDispatch / afterLanding', () => {
     await hooks.beforeTick(hookCtx);
     const route = hooks.route(item(), CFG);
     expect(route).toMatchObject({ backend: 'llama-server', hold: null, seatDecision: { seatId: 'local' } });
-    await hooks.afterDispatch(outcome({ backend: route.backend, model: route.model ?? null, seatId: route.seatDecision!.seatId, lane: route.lane }));
+    await hooks.afterDispatch(outcome({ backend: route.backend, model: route.model ?? null, seatId: route.seatDecision!.seatId, lane: fleetLaneOf(route.backend, CFG) }));
     expect(h.journal.at(-1)).toMatchObject({ type: 'dispatch', backend: route.backend, repo: REPO, title: 'Fix the parser', source: 'todo', seatId: 'local', proposalId: 'p-1', seatDecision: { seatId: 'local' } });
   });
 
@@ -1702,7 +1728,7 @@ describe('reset-aware selected batch — real routing seam with injected advice'
     const advice=vi.fn(async()=>null);
     const {hooks,views}=batchHarness(advice,{
       workHistory:async()=>{changed=true;if(kind==='grant')policy=null;if(kind==='capacity')for(const s of views)for(const w of s.windows)w.usedPercent=100;return [];},
-      loadBudget:()=>({...defaultBudgetPolicy(),...(changed && kind==='budget' ? {mode:'dormant' as const}: {})}),
+      loadBudget:()=>({...defaultBudgetPolicy(),...(changed && kind==='budget' ? {mode:'dormant' as const}: {})}) as BudgetPolicy,
       liveLeaderConfig:cfg=>changed && kind==='config' ? {...cfg,foundry:{...cfg.foundry,allowedBackends:['builtin']}} : cfg,
       killActive:()=>changed && kind==='stop',
     });
@@ -1727,7 +1753,7 @@ describe('reset-aware selected batch — real routing seam with injected advice'
   it.each(['budget','config','directives','stop'] as const)('does not dispatch an old plan after %s changes during advice',async(kind)=>{
     let changed=false;
     const {hooks,recordScheduling}=batchHarness(async()=>{changed=true;return null;},{
-      loadBudget:()=>({...defaultBudgetPolicy(),...(changed && kind==='budget' ? {mode:'dormant' as const}: {})}),
+      loadBudget:()=>({...defaultBudgetPolicy(),...(changed && kind==='budget' ? {mode:'dormant' as const}: {})}) as BudgetPolicy,
       liveLeaderConfig:cfg=>changed && kind==='config' ? {...cfg,foundry:{...cfg.foundry,allowedBackends:['builtin']}} : cfg,
       directives:()=>changed && kind==='directives' ? ({grokLanes:1} as ReturnType<LiveHooksDeps['directives']>) : null,
       killActive:()=>changed && kind==='stop',
@@ -1742,7 +1768,7 @@ describe('reset-aware selected batch — real routing seam with injected advice'
       const choice=candidates.find(v=>v.seatId==='claude')!.id;
       if(kind==='engine')views[1]!.engine='grok';
       if(kind==='context')views[1]!.contextWindow=10;
-      if(kind==='tier')views[1]!.tier='frontier';
+      if(kind==='tier')views[1]!.tier='elite';
       return choice;
     });
     hooks.effectiveConfig(CFG);await hooks.beforeTick(hookCtx);await hooks.prepareDispatchPlan!([item()],CFG);

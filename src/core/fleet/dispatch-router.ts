@@ -671,6 +671,15 @@ export interface DispatchRouterContext {
    */
   weights?: Partial<RouterWeights>;
   /**
+   * Posterior penalty per seatId from the fleet's own outcome record
+   * (routing/learned-seat-evidence.ts), gathered once per tick like `weights`.
+   * Absent or {} leaves routeSeat's ranking exactly as the weights alone —
+   * it can reorder eligible seats, never exclude one.
+   */
+  learnedPenalty?: Readonly<Record<string, number>>;
+  /** One-line provenance note appended to the chosen seat's why/summary. */
+  learningNote?: string;
+  /**
    * Land-first scheduling (RQ-V4-LAND-FIRST-1): counted open pull requests
    * per repo (nameWithOwner → count), gathered once per tick like every
    * other input here — the fleet's own ledgered PRs reconciled against
@@ -832,6 +841,8 @@ export function routeWorkItem(item: WorkItem, legacy: LegacyRoute, ctx: Dispatch
     ...(ctx.weights ? { weights: ctx.weights } : {}),
     ...(ctx.scheduling ? { scheduling: ctx.scheduling } : {}),
     ...(ctx.advisorySeatId ? { advisorySeatId: ctx.advisorySeatId } : {}),
+    ...(ctx.learnedPenalty ? { learnedPenalty: ctx.learnedPenalty } : {}),
+    ...(ctx.learningNote ? { learningNote: ctx.learningNote } : {}),
   });
   const extra: SeatExclusion[] = [];
   const kind = item.source;
