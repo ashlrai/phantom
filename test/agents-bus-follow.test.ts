@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -62,8 +62,11 @@ it('streams addressed mail as projected inbox rows and ends with a resume checkp
   expect(dm.summary).toContain('hello there');
   const ch = rows.find(row => row.envelope.id === 'ch-1')!;
   expect(ch).toMatchObject({ kind: 'channel', channel: 'eng' });
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: result.cursor });
+  // The final checkpoint carries the page scan's verified skipped count —
+  // 0 on a clean store, the same coverage every sibling inbox read reports.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: result.cursor, skipped: 0 });
   expect(result.delivered).toBe(2);
+  expect(result.skipped).toBe(0);
 });
 
 it('applies the inbox filters to the stream', async () => {
@@ -138,7 +141,11 @@ it('reports unknown-agent for an unregistered ref and invalid for a bad request'
   const options = setup();
   const ghost = follow({ agent: 'ghost' }, {}, options);
   ghost.expire();
-  expect((await ghost.pending).status).toBe('unknown-agent');
+  const ghostResult = await ghost.pending;
+  expect(ghostResult.status).toBe('unknown-agent');
+  // No ok page ever ran, so no coverage count was ever verified — the field
+  // stays absent rather than claiming the clean 0 a verified scan reports.
+  expect(ghostResult.skipped).toBeUndefined();
   const bad = follow({ durationMs: 0 }, {}, options);
   bad.expire();
   expect((await bad.pending).status).toBe('invalid');
@@ -230,6 +237,35 @@ it('drains a backlog across full pages inside one deadline', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(result.delivered).toBe(105);
+});
+
+/** Corrupts the first retained row's envelope so the tolerant scan skips it. */
+function damageFirstRow(options: UnifiedBusOptions): void {
+  const file = join(options.root!, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+  snapshot.rows[0].envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+}
+
+it('reports damaged retained rows as skipped coverage on checkpoints and the result', async () => {
+  const options = setup();
+  register(options, 'atlas', 'nova');
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'first dm', id: 'dm-1' }, options);
+  await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'second dm', id: 'dm-2' }, options);
+  // The strict paged read failed the whole stream on this row; the tolerant
+  // page scan skips and counts it — and the stream must carry that coverage
+  // count the way every sibling inbox read already does.
+  damageFirstRow(options);
+  const { records, pending, expire } = follow({ agent: 'nova' }, {}, options);
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(result.skipped).toBe(1);
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['dm-2']);
+  const checkpoints = records.filter((row): row is Extract<AgentBusFollowRecord, { type: 'checkpoint' }> =>
+    row.type === 'checkpoint');
+  expect(checkpoints.length).toBeGreaterThan(0);
+  expect(checkpoints.every(row => row.skipped === 1)).toBe(true);
 });
 
 describe('agents bus follow CLI', () => {
