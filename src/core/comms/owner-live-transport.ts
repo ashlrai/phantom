@@ -3,7 +3,7 @@
  * credential values. Email and Slack re-check the fixed ~/.ashlr owner; env
  * directory overrides are ignored. Tests inject fakes and do not send.
  */
-import { parseSlackThreadRef, isSlackUserId, isSlackBotId, isSlackAuthorId } from '../agents/slack-network.js';
+import { parseSlackThreadRef, isSlackUserId, isSlackBotId, isSlackAuthorId, isSlackTeamId } from '../agents/slack-network.js';
 import { loadConfigAt } from '../config.js';
 import { OWNER_SECRET_HANDLES, fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings, type OwnerChannelTransport, type OwnerThreadSettings } from './owner-channel.js';
 import type { OwnerChannel } from './leader-mailbox.js';
@@ -69,6 +69,7 @@ export async function proveOwnerDirectMessage(call: SlackProbe, channelRef: stri
     const other = ids.find(id => id !== ownerId);
     const auth = await call('auth.test');
     if (auth.ok === false) return false;
+    if ('team_id' in auth && (!isSlackTeamId(auth.team_id) || auth.team_id !== ref.teamId)) return false;
     if ((auth.user_id !== undefined && !isSlackUserId(auth.user_id)) ||
         (auth.bot_id !== undefined && !isSlackBotId(auth.bot_id))) return false;
     return (isSlackUserId(auth.user_id) && other === auth.user_id) ||
