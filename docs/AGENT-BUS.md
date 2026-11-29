@@ -3598,7 +3598,9 @@ does not prove completion — it is the announcing peer's own feed report, sent
 through `peers post` under the same owner rule as `updateWorkStatus`, and it
 carries no claim token or queue evidence. The read also takes the shared bus
 filter flags — `--from`/`--exclude-from`/`--to` on the envelope's own
-callsign/topic labels (never registry-resolved), `--since`/`--before` on the
+callsign/topic labels (never registry-resolved), `--with` (the peer half of
+the `--to`↔peer exchange: both legs of the two-label pair list, verbatim
+like every label here, and it requires `--to`), `--since`/`--before` on the
 receipt stamp, `--contains` on the scrubbed body summary, `--id`, `--kind`
 (the `busBodyKind` discriminator), `--peer-kind` (the inner kind of a
 `peer.message` body), `--thread` (a `peer.message` payload's `threadId` or a

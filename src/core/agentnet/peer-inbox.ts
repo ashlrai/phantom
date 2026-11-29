@@ -35,6 +35,9 @@ export interface PeerInboxFilterInput {
   from?: string;
   excludeFrom?: string;
   to?: string;
+  /** Peer half of the `to`↔peer exchange; requires `to` — the same
+   * `with` requires `to` rule every other bus read's `--with` enforces. */
+  with?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
   since?: string;
   before?: string;
@@ -55,6 +58,9 @@ export interface PeerInboxFilters {
   from?: string;
   excludeFrom?: string;
   to?: string;
+  /** Peer half of the `to`↔peer exchange, verbatim like every label here;
+   * present only beside `to` — the parser refuses the pair otherwise. */
+  with?: string;
   /** Inclusive lower bound on `receivedAt`, epoch ms. */
   since?: number;
   /** Exclusive upper bound on `receivedAt`, epoch ms. */
@@ -87,11 +93,16 @@ function label(value: string | undefined): string | null | undefined {
 /** Shared validation for the CLI flags; `now` anchors the relative time grammar once per read. */
 export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.now()): PeerInboxQuery {
   const filters: PeerInboxFilters = {};
-  for (const key of ['from', 'excludeFrom', 'to', 'id', 'kind', 'thread', 'job'] as const) {
+  for (const key of ['from', 'excludeFrom', 'to', 'with', 'id', 'kind', 'thread', 'job'] as const) {
     const value = label(input[key]);
     if (value === null) return { ok: false };
     if (value !== undefined) filters[key] = value;
   }
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // there is no second endpoint for the pairwise rule to bind, so the
+  // combination is a usage error — the same `with` requires `to` rule
+  // `fleet bus-follow`, `phm bus inbox` and the work-board read enforce.
+  if (filters.with !== undefined && filters.to === undefined) return { ok: false };
   // `--body-kind` is the shared bus reads' spelling of the same
   // body-kind discriminator `--kind` selects here; both may appear but
   // must agree — a conflict is a usage error, never a widened read.
@@ -176,13 +187,25 @@ function peerMessageKind(body: unknown): string | null {
  * `receivedAt`;
  * `contains` matches the shared scrubbed body summary; `kind`, `job`,
  * `result` and the reply/thread citations read the same body fields every
- * other bus read's filters do.
+ * other bus read's filters do. `with`+`to` is the exchange read: both legs
+ * of the two-label exchange list — the same symmetric pairwise rule
+ * `work mine --with`, `agents conversations --with` and the work-board
+ * read share, decided on the envelope's own verbatim `to`/`from` labels
+ * and consuming `to` into the pair so either direction lists. The parser
+ * refuses `with` without `to`; a hand-built filter that still reaches here
+ * matches nothing, never a widened page.
  */
 export function peerInboxMessageMatches(message: PeerInboxMessage, filters: PeerInboxFilters): boolean {
   const { envelope } = message;
   if (filters.from !== undefined && envelope.from !== filters.from) return false;
   if (filters.excludeFrom !== undefined && envelope.from === filters.excludeFrom) return false;
-  if (filters.to !== undefined && envelope.to !== filters.to) return false;
+  if (filters.with !== undefined) {
+    const to = filters.to;
+    const exchange = to !== undefined &&
+      ((envelope.to === to && envelope.from === filters.with) ||
+        (envelope.to === filters.with && envelope.from === to));
+    if (!exchange) return false;
+  } else if (filters.to !== undefined && envelope.to !== filters.to) return false;
   if (filters.id !== undefined && envelope.id !== filters.id) return false;
   if (filters.priority !== undefined && envelope.priority !== filters.priority) return false;
   if (filters.since !== undefined && message.receivedAt < filters.since) return false;
