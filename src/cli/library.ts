@@ -20,6 +20,7 @@ async function show(args: string[], deps: LibraryCliDeps): Promise<number> {
     if (json) console.log(JSON.stringify(result));
     else if (result.item) console.log(`${row(result.item)}\n  id ${result.item.id}`);
     else console.log(result.unavailable.length ? `Not found. Unavailable sources: ${result.unavailable.join(', ')}.` : 'No Library item has that id.');
+    if (!json && (result.skippedRows ?? 0) > 0) console.log(`Skipped ${result.skippedRows} damaged bus record${result.skippedRows === 1 ? '' : 's'}.`);
     return result.item ? 0 : 1;
   } catch { console.error('Library unavailable. Try again.'); return 1; }
 }
@@ -63,6 +64,7 @@ export async function cmdLibrary(args: string[], deps: LibraryCliDeps = {}): Pro
       for (const item of snapshot.items) console.log(`${row(item)}\n  id ${item.id}`);
       if (snapshot.unavailable.length) console.log(`Unavailable sources: ${snapshot.unavailable.join(', ')}.`);
       else if (!snapshot.items.length) console.log('No matching Library items.');
+      if ((snapshot.skippedRows ?? 0) > 0) console.log(`Skipped ${snapshot.skippedRows} damaged bus record${snapshot.skippedRows === 1 ? '' : 's'}.`);
     }
     return 0;
   } catch { console.error('Library unavailable. Try again.'); return 1; }
