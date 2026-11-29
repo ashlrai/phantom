@@ -12,7 +12,7 @@
 import { parseSince } from '../fleet/agent-messages.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import {
-  busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+  busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, type BusWorkFeedViewFilters,
 } from './bus-work-feed-read.js';
 import {
@@ -29,6 +29,8 @@ export interface BusWorkFeedQueryInput {
   provider?: string;
   tier?: string;
   to?: string;
+  /** Peer ref the `with` exchange pairs with `to` — requires `to`. */
+  with?: string;
   owner?: string;
   /** Announcer ref to drop — the `owner` match inverted under the same identity-label rule. */
   excludeOwner?: string;
@@ -78,7 +80,10 @@ const invalid = (error: string): BusWorkFeedQuery => ({ ok: false, error });
  * envelope citations (the `work.post` announcement, newest `work.status`
  * receipt or newest `work.result` receipt) include that wire id — the same
  * `busWorkFeedJobCitesEnvelope` match the feed `--id` flag and the `work
- * mine` digest's job sections apply — and `limit` is the
+ * mine` digest's job sections apply — `with` keeps only the two-way
+ * exchange the `to` agent and one peer name, either direction on the
+ * announcement's `to`/`owner` labels and requiring `to` like every bus
+ * `--with` read — and `limit` is the
  * page bound `sliceBusWorkFeedView` applies after the filters — an integer
  * in 1..BUS_WORK_FEED_LIMIT_MAX, absent meaning the whole filtered view.
  */
@@ -108,6 +113,14 @@ export function parseBusWorkFeedQuery(
     else if (key === 'to') filters.toMatch = busWorkFeedPendingToMatcher(value, { root: options.root });
     else if (key === 'owner') filters.ownerMatch = busWorkFeedOwnerMatcher(value, { root: options.root });
     else filters.excludeOwnerMatch = busWorkFeedOwnerMatcher(value, { root: options.root });
+  }
+  if (input.with !== undefined) {
+    if (!LABEL.test(input.with)) return invalid('with takes a printable routing label of 1-128 characters.');
+    // `with`+`to` is the exchange read: with no addressed agent there is no
+    // exchange for the peer to pair with — the same rule every bus `--with`
+    // surface enforces before any store read.
+    if (input.to === undefined) return invalid('with takes a printable routing label and requires to.');
+    filters.withMatch = busWorkFeedExchangeMatcher(input.to, input.with, { root: options.root });
   }
   if (input.repo !== undefined) {
     const repo = busWorkFeedRepoKey(input.repo);

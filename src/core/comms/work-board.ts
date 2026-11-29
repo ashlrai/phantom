@@ -171,6 +171,19 @@ export function listWorkBoard(opts: {
    * grammar; a value that reaches here unmatched is an honest empty match,
    * never an error. */
   to?: string;
+  /** Keep only the two-way exchange the `to` agent and this `with` peer
+   * name — the same symmetric pairwise rule `work mine --with`, the
+   * reply-thread read and the dead-letters read share: one endpoint a
+   * label of the `to` identity, the other a label of the peer, in either
+   * direction, decided on the request envelope's own `to`/`from` fields
+   * under the strict `agentRefAddressMatcher` identity-label rule — a
+   * `group:` room address or a third party never pairs, and unknown
+   * identity state never widens. Like those reads it replaces the `to`
+   * addressed-to predicate rather than narrowing it, so both legs of the
+   * exchange list; a `with` reaching here without `to` has no agent
+   * endpoint to bind and matches nothing — every surface validates the
+   * pairing before the read. */
+  with?: string;
   /** Keep only requests whose `from` label the ref matches — the shared
    * `agentRefAddressMatcher` rule every bus read's `--from` applies: the
    * literal label or any other label of the identity it resolves to,
@@ -251,10 +264,23 @@ export function listWorkBoard(opts: {
     // widens the board. `to` takes the pending-address rule `bus next`
     // claims by; `from`/`excludeFrom` the sender-label rule every bus
     // read's sender filters share.
-    const registry = opts.to === undefined && opts.from === undefined && opts.excludeFrom === undefined
+    const registry = opts.to === undefined && opts.with === undefined && opts.from === undefined && opts.excludeFrom === undefined
       ? undefined
       : (() => { const r = readAgentRegistry({ root: opts.root }); return r.status === 'ok' ? r.registry : undefined; })();
-    const addressedTo = opts.to === undefined ? undefined : agentPendingAddressMatcher(opts.to, registry);
+    // `with`+`to` is the exchange read, not an addressed-to narrowing: the
+    // pairwise rule `work mine --with`, the reply-thread read and the
+    // dead-letters read share replaces the `to` pending-address predicate,
+    // so both legs of the agent↔peer exchange list — a request meeting the
+    // pair only through a third party or a `group:` room address (no
+    // identity label on either endpoint) never lists. `with` without `to`
+    // has no agent endpoint to bind and matches nothing — every surface
+    // validates the pairing before the read.
+    const agentAddress = opts.to === undefined ? undefined : agentRefAddressMatcher(opts.to, registry);
+    const peerMatch = opts.with === undefined ? undefined : agentRefAddressMatcher(opts.with, registry);
+    const withExchange = peerMatch === undefined ? undefined
+      : agentAddress === undefined ? () => false
+      : (to: string, from: string) => (agentAddress(to) && peerMatch(from)) || (peerMatch(to) && agentAddress(from));
+    const addressedTo = opts.to === undefined || withExchange !== undefined ? undefined : agentPendingAddressMatcher(opts.to, registry);
     const fromMatch = opts.from === undefined ? undefined : agentRefAddressMatcher(opts.from, registry);
     const excludeFromMatch = opts.excludeFrom === undefined ? undefined : agentRefAddressMatcher(opts.excludeFrom, registry);
     // The caller validated the needle grammar; the read still normalizes
@@ -282,6 +308,7 @@ export function listWorkBoard(opts: {
       // per-envelope rules `busThreadRowFilter` and `busPageRowMatch`
       // apply, decided on the request envelope's own fields.
       if (addressedTo !== undefined && !addressedTo(row.envelope.to, row.envelope.from)) continue;
+      if (withExchange !== undefined && !withExchange(row.envelope.to, row.envelope.from)) continue;
       if (fromMatch !== undefined && !fromMatch(row.envelope.from)) continue;
       if (excludeFromMatch !== undefined && excludeFromMatch(row.envelope.from)) continue;
       if (opts.priority !== undefined && row.envelope.priority !== opts.priority) continue;
@@ -320,7 +347,7 @@ export function listWorkBoard(opts: {
     // cap, never just the shown slice.
     const bounded = opts.since !== undefined || opts.before !== undefined
       || opts.channel !== undefined || opts.topic !== undefined || opts.id !== undefined
-      || opts.to !== undefined || opts.from !== undefined || opts.excludeFrom !== undefined
+      || opts.to !== undefined || opts.with !== undefined || opts.from !== undefined || opts.excludeFrom !== undefined
       || opts.priority !== undefined || opts.job !== undefined
       || opts.bodyKind !== undefined || opts.result !== undefined || opts.contains !== undefined;
     if (opts.state === undefined) {

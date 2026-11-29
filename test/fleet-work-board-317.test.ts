@@ -2,7 +2,7 @@
  * against real durable stores in a private tmp root. Fixtures are plainly
  * fake; labels and tokens grant no authority and no token may appear in
  * output. */
-import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -301,6 +301,76 @@ describe('listWorkBoard on real durable stores', { timeout: 60_000 }, () => {
     expect(scoped.matched).toBe(2);
     expect(scoped.state).toBe('RECEIVED');
   });
+
+  it('filters by the shared --with exchange: both legs of the to-agent and peer pair', () => {
+    const exchangeReq = (id: string, from: string, to: string): BusEnvelope =>
+      ({ ...busRequest(id), from, to });
+    // Third party -> agent, peer -> agent, agent -> room, agent -> peer and
+    // peer -> someone else: only the two agent<->peer legs are the exchange.
+    post(exchangeReq('req-third', 'agent:fake-gamma', 'agent:lane-bot'));
+    now += 1_000;
+    post(exchangeReq('req-in', 'agent:fake-beta', 'agent:lane-bot'));
+    now += 1_000;
+    post(exchangeReq('req-room', 'agent:lane-bot', 'group:ops:deploy'));
+    now += 1_000;
+    post(exchangeReq('req-out', 'agent:lane-bot', 'agent:fake-beta'));
+    now += 1_000;
+    post(exchangeReq('req-peer-other', 'agent:fake-beta', 'agent:fake-lane'));
+    now += 1_000;
+    expect(registerAgentIdentity({ handle: 'lane-bot', aliases: ['lb-alias'] }, { root }).status).toBe('created');
+    expect(registerAgentIdentity({ handle: 'fake-beta', aliases: ['fb-alias'] }, { root }).status).toBe('created');
+    const ids = (result: ReturnType<typeof listWorkBoard>) => result.items.map(item => item.id);
+
+    // The pairwise names the agent<->peer exchange either direction on the
+    // request's own to/from labels, replacing the addressed-to predicate —
+    // the agent's outbound leg lists even though nothing addressed it to her.
+    const exchange = listWorkBoard({ root, now, to: 'lane-bot', with: 'fake-beta' });
+    expect(ids(exchange)).toEqual(['req-out', 'req-in']);
+    expect(exchange.matched).toBe(2);
+    // Refs resolve through the registry like every bus address filter —
+    // handle and alias spellings name the same exchange.
+    expect(ids(listWorkBoard({ root, now, to: 'lb-alias', with: 'fb-alias' })))
+      .toEqual(['req-out', 'req-in']);
+    // --to alone keeps the pending-address view: both inbound legs, never
+    // the agent's own outbound request.
+    expect(ids(listWorkBoard({ root, now, to: 'lane-bot' }))).toEqual(['req-in', 'req-third']);
+    // The pairwise names whichever peer the exchange is with: lane-bot's
+    // room post pairs no peer, and fake-beta's request to fake-lane is not
+    // this exchange.
+    expect(listWorkBoard({ root, now, to: 'lane-bot', with: 'ghost' }))
+      .toMatchObject({ items: [], matched: 0 });
+    // `with` without `to` has no agent endpoint to bind — an honest empty
+    // match; every surface validates the pairing before the read.
+    expect(listWorkBoard({ root, now, with: 'fake-beta' }))
+      .toMatchObject({ items: [], matched: 0 });
+    // --from still composes inside the exchange: the peer's own leg only,
+    // or its inverse under --exclude-from.
+    expect(ids(listWorkBoard({ root, now, to: 'lane-bot', with: 'fake-beta', from: 'fake-beta' })))
+      .toEqual(['req-in']);
+    expect(ids(listWorkBoard({ root, now, to: 'lane-bot', with: 'fake-beta', excludeFrom: 'fake-beta' })))
+      .toEqual(['req-out']);
+    // An unreadable registry keeps exact-label matching and never widens:
+    // agent:-prefixed refs still pair the literally matching labels, bare
+    // handles match nothing. The registry sits beside the store under the
+    // same root, so a second root carries the same two envelopes and a
+    // corrupt registry.
+    const bad = mkdtempSync(join(tmpdir(), 'work-board-with-bad-'));
+    try {
+      chmodSync(bad, 0o700);
+      mkdirSync(join(bad, 'agent-identities'), { mode: 0o700 });
+      writeFileSync(join(bad, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
+      expect(appendBusInbox(exchangeReq('bad-in', 'agent:fake-beta', 'agent:lane-bot'),
+        { root: bad, now: () => now }).status).toBe('posted');
+      now += 1_000;
+      expect(appendBusInbox(exchangeReq('bad-out', 'agent:lane-bot', 'agent:fake-beta'),
+        { root: bad, now: () => now }).status).toBe('posted');
+      now += 1_000;
+      expect(ids(listWorkBoard({ root: bad, now, to: 'agent:lane-bot', with: 'agent:fake-beta' })))
+        .toEqual(['bad-out', 'bad-in']);
+      expect(listWorkBoard({ root: bad, now, to: 'lane-bot', with: 'fake-beta' }))
+        .toMatchObject({ items: [], matched: 0 });
+    } finally { rmSync(bad, { recursive: true, force: true }); }
+  });
 });
 
 describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
@@ -434,6 +504,13 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     lines = log.mock.calls.map(call => String(call[0]));
     expect(lines.at(-2)).toContain('req-delta');
     expect(lines.at(-1)).toContain('matched=1');
+    // --with keeps only the to-agent and peer exchange — here lane-bot's one
+    // request from fake-beta; her own outbound req-delta names fake-lane, a
+    // different peer, and never lists.
+    expect(await cmdFleetWorkBoard(['--root', root, '--to', 'lane-bot', '--with', 'fake-beta', '--json'])).toBe(0);
+    const exchange = JSON.parse(String(log.mock.calls.at(-1)![0]));
+    expect(exchange).toMatchObject({ matched: 1, inbox: 'ok' });
+    expect(exchange.items.map((i: { id: string }) => i.id)).toEqual(['req-beta']);
   });
 
   it('exits 2 on bad or duplicate flags and prints nothing on stdout', async () => {
@@ -460,6 +537,10 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     expect(await cmdFleetWorkBoard(['--before', '1h', '--before', '2h'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--json', '--json'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--to', 'has space'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--with', 'has space'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--with'])).toBe(2);
+    // --with pairs with --to: with no addressed agent there is no exchange.
+    expect(await cmdFleetWorkBoard(['--with', 'fake-peer'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--from'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--exclude-from', 'x'.repeat(129)])).toBe(2);
     expect(await cmdFleetWorkBoard(['--priority', 'P9'])).toBe(2);
@@ -471,6 +552,7 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     expect(await cmdFleetWorkBoard(['--contains', '   '])).toBe(2);
     expect(await cmdFleetWorkBoard(['--contains'])).toBe(2);
     expect(await cmdFleetWorkBoard(['--to', 'a', '--to', 'b'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--with', 'a', '--with', 'b'])).toBe(2);
     // --from and --exclude-from are independent flags, not mutually exclusive.
     expect(await cmdFleetWorkBoard(['--from', 'a', '--exclude-from', 'a'])).toBe(0);
     log.mockClear();

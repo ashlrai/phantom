@@ -88,6 +88,10 @@ describe('fleet_work_feed argument parsing', () => {
     expect(parseFleetWorkFeedArgs({ provider: 'claude' })?.filters).toMatchObject({ provider: 'claude' });
     expect(parseFleetWorkFeedArgs({ tier: 'frontier' })?.filters).toMatchObject({ tier: 'frontier' });
     expect(parseFleetWorkFeedArgs({ to: 'leaders' })?.filters.toMatch).toBeTypeOf('function');
+    // `with` is the pairwise exchange peer — it validates through the same
+    // shared parser, so it needs `to` and a printable label like the CLI.
+    expect(parseFleetWorkFeedArgs({ to: 'leaders', with: 'agent:planner' })?.filters.withMatch)
+      .toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ owner: 'agent:planner' })?.filters.ownerMatch).toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ excludeOwner: 'agent:planner' })?.filters.excludeOwnerMatch).toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ since: '1800000000000' })?.filters).toMatchObject({ since: 1800000000000 });
@@ -105,6 +109,7 @@ describe('fleet_work_feed argument parsing', () => {
       { status: 'bogus' }, { status: 5 }, { job: 'has space' }, { job: '' },
       { repo: 'no-slash' }, { repo: 'a/b/c' }, { provider: 'bogus' }, { tier: 'bogus' },
       { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' }, { excludeOwner: 5 }, { since: 'not-a-time' }, { since: '' },
+      { with: 'has space' }, { with: 5 }, { with: 'agent:planner' }, { to: 'leaders', with: 'has space' },
       { before: 'not-a-time' }, { before: '' }, { before: 5 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { channel: 'Has Space' }, { channel: '' }, { channel: 5 }, { channel: 'x'.repeat(33) },
@@ -209,7 +214,7 @@ describe('fleet_work_feed MCP tool', () => {
 
   it('passes validated arguments to the injected reader and returns its projection', async () => {
     const payload = { status: 'ok', jobs: [job('a'), job('b')], matched: 2, omitted: 0, receipts: 3, asOf: '2026-01-01T00:00:00.000Z' };
-    const workFeed = vi.fn(async () => payload);
+    const workFeed = vi.fn(async (_input?: unknown) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workFeed });
     const { parsed } = await callFeed(client, { status: 'queued', limit: 10, claims: true });
     expect(workFeed).toHaveBeenCalledWith(expect.objectContaining({ limit: 10, claims: true }));

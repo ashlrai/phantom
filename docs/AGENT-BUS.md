@@ -1236,7 +1236,7 @@ compose with the existing feed filters. The unified inbox uses the same complete
 hold coverage rule and reports incomplete coverage as degraded.
 
 `phm agents bus work feed [--status <s>] [--job <id>] [--repo <owner/name>]
-[--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--owner <agent>]
+[--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>]
 [--exclude-owner <agent>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--id <envelope-id>]
 [--claims] [--open] [--claimable]
@@ -1279,7 +1279,17 @@ matches literally and under every label of one agent identity the ref resolves
 to through the registry — a handle, `agent:` address, stable id or alias,
 matched exactly, so a case-variant spelling names no identity — while an
 unresolvable ref or an unreadable registry keeps exact-label matching.
-`--exclude-owner` drops jobs announced by that agent under the same
+`--with <peer>` keeps only the two-way exchange the `--to` agent and one
+peer name — the same pairwise rule `work mine --with`'s jobs section and
+every other bus `--with` read applies, decided on the announcement's `to`
+address and `owner` (the work.post sender) label in either direction
+through `agentRefAddressMatcher` on both refs, replacing the `--to`
+addressed-to predicate so both legs of the exchange list: the agent's own
+announcement addressed to the peer lists, a third-party announcement to
+the agent and a `group:` room address (no identity label on either
+endpoint) never pair, and `with` without `to` is a usage error like every
+bus `--with` surface — with no addressed agent there is no exchange for
+the peer to bind. `--exclude-owner` drops jobs announced by that agent under the same
 identity-label rule, inverted — the `--owner` counterpart `claim list
 --exclude-owner` and `work claim-next --exclude-announcer` already apply —
 and the pair composes include-then-exclude like every other sender filter:

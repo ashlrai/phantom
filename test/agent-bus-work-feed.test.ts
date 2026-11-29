@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectBusWorkFeed } from '../src/core/agents/bus-work-feed.js';
-import { busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
+import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
   sliceBusWorkFeedView, type BusWorkFeedClaims, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { workFeedSchema, type Participant, WORK_STATUSES } from '../src/core/agents/bus-v2-schema.js';
@@ -655,6 +655,64 @@ describe('work-feed view filters', () => {
         mkdirSync(join(bad, 'agent-identities'), { mode: 0o700 });
         writeFileSync(join(bad, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
         expect(shown('nova', bad)).toEqual(['bare']);
+      } finally { rmSync(bad, { recursive: true, force: true }); }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('keeps only the --to agent and --with peer exchange on the announcement endpoints, either direction', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bus-feed-with-'));
+    try {
+      for (const handle of ['atlas', 'nova', 'ghost']) {
+        expect(registerAgentIdentity({ handle }, { root }).status).toBe('created');
+      }
+      const result = okResult([
+        // The exchange's two legs: peer -> agent and agent -> peer.
+        viewJob({ id: 'in', owner: 'agent:nova', to: 'agent:atlas', updatedAt: 500 }),
+        viewJob({ id: 'out', owner: 'agent:atlas', to: 'agent:nova', updatedAt: 400 }),
+        // Same recipient, third-party announcer: not the exchange.
+        viewJob({ id: 'third', owner: 'agent:ghost', to: 'agent:atlas', updatedAt: 300 }),
+        // A room-addressed announcement: a group: address is never an identity label.
+        viewJob({ id: 'room', owner: 'agent:nova', to: 'group:eng:alerts', updatedAt: 200 }),
+        // The agent's own announcement to herself pairs no peer.
+        viewJob({ id: 'self', owner: 'agent:atlas', to: 'agent:atlas', updatedAt: 100 }),
+      ]);
+      const shown = (agent: string, peer: string, at: string = root,
+        extra: Parameters<typeof projectBusWorkFeedView>[1] = {}): string[] => {
+        const view = projectBusWorkFeedView(result, {
+          toMatch: busWorkFeedPendingToMatcher(agent, { root: at }),
+          withMatch: busWorkFeedExchangeMatcher(agent, peer, { root: at }), ...extra });
+        if (view.status !== 'ok') throw new Error('expected an ok view');
+        return view.jobs.map(job => job.id);
+      };
+      // Both legs of the atlas<->nova exchange list, newest first.
+      expect(shown('atlas', 'nova')).toEqual(['in', 'out']);
+      // Refs resolve through the registry like every bus address filter —
+      // handle, agent: address and alias spellings name the same exchange.
+      expect(shown('agent:atlas', 'agent:nova')).toEqual(['in', 'out']);
+      // The pairwise replaces the --to pending-address predicate, so the
+      // agent's own outbound leg lists even though its announcement was
+      // addressed to the peer — `--to atlas` alone would never show it.
+      expect(shown('atlas', 'nova', root, { withMatch: undefined })).toEqual(['in', 'third', 'self']);
+      const addressedOnly = projectBusWorkFeedView(result, {
+        toMatch: busWorkFeedPendingToMatcher('atlas', { root }) });
+      expect(ids(addressedOnly)).toEqual(['in', 'third', 'self']);
+      // The pairwise names whichever peer the exchange is with: atlas<->ghost
+      // keeps the third-party leg that atlas<->nova excluded.
+      expect(shown('atlas', 'ghost')).toEqual(['third']);
+      // A peer nothing pairs with is an honest empty match — an unresolvable
+      // ref keeps exact-label matching and never widens.
+      expect(shown('atlas', 'phantom')).toEqual([]);
+      // --owner still composes inside the exchange: nova's announcements only.
+      expect(shown('atlas', 'nova', root, { ownerMatch: busWorkFeedOwnerMatcher('nova', { root }) }))
+        .toEqual(['in']);
+      // An unreadable registry never widens: 'nova' falls back to the literal
+      // label, so only announcements literally naming 'nova'/'atlas' pair.
+      const bad = mkdtempSync(join(tmpdir(), 'bus-feed-with-bad-'));
+      try {
+        mkdirSync(join(bad, 'agent-identities'), { mode: 0o700 });
+        writeFileSync(join(bad, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
+        expect(shown('agent:atlas', 'agent:nova', bad)).toEqual(['in', 'out']);
+        expect(shown('atlas', 'nova', bad)).toEqual([]);
       } finally { rmSync(bad, { recursive: true, force: true }); }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

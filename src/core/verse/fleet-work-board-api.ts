@@ -33,12 +33,15 @@
  * label carrying that exact topic component through the shared
  * `groupAddressTopicOf` match, composing with `channel` into one room AND
  * one topic, and `id` keeps only the request whose own wire id is strictly
- * equal. `?to=`/`?from=`/`?excludeFrom=` are the shared sender/recipient
- * filters resolved through the bus registry beside the store — `to` under
- * the pending-address rule `bus next` claims by, `from`/`excludeFrom`
- * under the sender-label rule, exact-label matching kept on an unresolvable
- * ref or unreadable registry so unknown identity state never widens the
- * read. `?priority=` keeps one exact P0..P3 band, `?job=` requests whose
+ * equal. `?to=`/`?with=`/`?from=`/`?excludeFrom=` are the shared
+ * sender/recipient filters resolved through the bus registry beside the
+ * store — `to` under the pending-address rule `bus next` claims by,
+ * `with` keeping only the two-way exchange the `to` agent and one peer
+ * name (either direction on the request's to/from labels, the same
+ * pairwise rule every bus `--with` read applies, and requiring `to`),
+ * `from`/`excludeFrom` under the sender-label rule, exact-label matching
+ * kept on an unresolvable ref or unreadable registry so unknown identity
+ * state never widens the read. `?priority=` keeps one exact P0..P3 band, `?job=` requests whose
  * body names that job through the shared `busBodyJobMatch` rule,
  * `?bodyKind=` requests whose body carries that exact kind discriminator
  * through the shared `busBodyKind` own-field match (case-sensitive),
@@ -87,7 +90,7 @@ export interface FleetWorkBoardApiDeps {
   /** Reader seam for tests. Default: listWorkBoard() at the server fleet root. */
   read?: (opts: { root: string; now: number; limit?: number; channelRef?: string; state?: WorkItemState;
     since?: number; before?: number; channel?: string; topic?: string; id?: string;
-    to?: string; from?: string; excludeFrom?: string; priority?: BusPriority;
+    to?: string; with?: string; from?: string; excludeFrom?: string; priority?: BusPriority;
     job?: string; bodyKind?: string; result?: WorkResultOutcome; contains?: string }) => WorkBoardResult;
   /** Clock seam for tests; stamps asOf and feeds the classifier. */
   now?: () => Date;
@@ -256,14 +259,21 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
     // bound, `priority`/`result` their enums, `contains` the bounded
     // `busReadContains` needle. A malformed value is a 400, never a
     // silently widened match.
-    const to = params.get('to'), from = params.get('from'), excludeFrom = params.get('excludeFrom'),
+    const to = params.get('to'), withPeer = params.get('with'), from = params.get('from'), excludeFrom = params.get('excludeFrom'),
       job = params.get('job'), bodyKind = params.get('bodyKind');
-    for (const [param, value] of [['to', to], ['from', from], ['excludeFrom', excludeFrom],
+    for (const [param, value] of [['to', to], ['with', withPeer], ['from', from], ['excludeFrom', excludeFrom],
       ['job', job], ['bodyKind', bodyKind]] as const) {
       if (value !== null && (value.length > MAX_ADDRESS_CHARS || !ADDRESS_LABEL.test(value))) {
         sendJson(res, 400, { error: `${param} takes a printable routing label of 1-${MAX_ADDRESS_CHARS} characters.` });
         return true;
       }
+    }
+    // `with`+`to` is the exchange read: with no addressed agent there is no
+    // exchange for the peer to pair with — the same rule every bus `--with`
+    // surface enforces before any store read.
+    if (withPeer !== null && to === null) {
+      sendJson(res, 400, { error: 'with takes a printable routing label and requires to.' });
+      return true;
     }
     const priority = params.get('priority');
     if (priority !== null && !(BUS_PRIORITIES as readonly string[]).includes(priority)) {
@@ -295,6 +305,7 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
         ...(topic === null ? {} : { topic }),
         ...(id === null ? {} : { id }),
         ...(to === null ? {} : { to }),
+        ...(withPeer === null ? {} : { with: withPeer }),
         ...(from === null ? {} : { from }),
         ...(excludeFrom === null ? {} : { excludeFrom }),
         ...(priority === null ? {} : { priority: priority as BusPriority }),
