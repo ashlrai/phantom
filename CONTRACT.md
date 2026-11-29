@@ -1810,7 +1810,19 @@ so `feedable`/`feedableSlots` never count a row the disk gate holds. The
 report's `diskGuardedRows` totals the marked market-evaluated waiting rows
 and stays null when the listing or ready.tsv is unavailable; published
 `unfed_capacity` verdicts are the dispatcher's own and are not folded with
-the live mark set.
+the live mark set. `currentUnfed`'s optional fifth argument is the
+`UnfedDiskGate` reading (`freeGb`, `reuseOnlyBelowGb`, `reuseOnly`) of the
+runs volume behind those marks: dispatchd writes a mark only while its
+reuse-only gate is active but leaves it in place after the volume recovers
+until the job launches, so a carried mark is live evidence only while
+`reuseOnly` is not false — on a recovered volume the mark is a stale
+leftover that records ordinary market codes and can count as `feedable`,
+while `diskGuardedRows` still totals the carried marks. An unmeasured gate
+(`null`, or `reuseOnly: null`) keeps marks as evidence, matching dispatchd's
+fail-closed disk read. The report exposes the reading as `diskGate` (null
+when the caller supplies none); `readUnfedReport` measures the runs root
+with the same `statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` +
+`DISKGUARD_FREE_GB` seams dispatchd applies.
 `unfedExitCode(report)` returns 2 when freshness
 is unconfirmed. For fresh reports it returns 1 when any lane is confirmed
 unfed, 2 when no lane is confirmed unfed and the bound is unknown, or 0
@@ -5490,6 +5502,17 @@ writer chose, scrubbed at print but never authenticated; an unknown or
 unavailable source stays `unknown`/`unavailable` inside the block rather
 than an invented state, and `--json` carries the block as `framed` beside
 the full result the same way.
+`frameFleetClaimDrift(cli, lines)` renders the `ashlr fleet claim-drift
+--frame <cli>` verdict — the read-only comparison of live bus work claims
+against the coordination leases they are dual-written to — through the
+same shared line renderer under BEGIN/END UNTRUSTED FLEET CLAIM DRIFT
+markers: every drift row's `owner=`/`bus-owner=`/`coord-owner=` labels and
+`source-id=` join evidence are agent-chosen routing data, scrubbed at
+print but never authenticated, while the VERIFIED/DRIFT/UNKNOWN verdict
+stays on the exit code no frame can forge and an unreadable store frames
+its own `state:`/`missing=` line rather than an invented verified pair;
+`--json` carries the block as `framed` beside the full
+`fleet.claim-drift.v1` result the same way.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the

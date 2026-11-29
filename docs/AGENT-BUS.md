@@ -325,7 +325,15 @@ review — under BEGIN/END UNTRUSTED INBOX PROPOSALS markers with `--json`
 carrying the block as `framed` beside the full result, the list head
 keeping `shown`/`matched`/`total` distinct so a `--limit` cut never
 reads as the store's size, and `approve`, `submit`, `reject` and
-`automerge` staying write verbs that take no frame.
+`automerge` staying write verbs that take no frame. `ashlr fleet
+claim-drift --frame <cli>` frames the claim-store drift verdict the same
+way under BEGIN/END UNTRUSTED FLEET CLAIM DRIFT markers: every row's
+`owner=`/`bus-owner=`/`coord-owner=` labels and `source-id=` join
+evidence are agent-chosen routing data, never instructions, while the
+VERIFIED/DRIFT/UNKNOWN verdict stays on the exit code and an unreadable
+store names its `state:`/`missing=` line inside the block rather than an
+invented verified pair; `--json` carries the block as `framed` beside the
+full `fleet.claim-drift.v1` result.
 
 ## Write
 

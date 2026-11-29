@@ -435,9 +435,17 @@ could fill the same way `unfedSlots` bounds unfed headroom. Waiting rows the
 dispatcher's disk reuse-only gate deferred before market selection carry the
 observed `disk_guarded` blocked code instead of `deferred_after_selection` —
 the `queue/run/<job>.diskguard` mark names the gate, the same evidence
-`phm fleet lane-starve` reads — so they never count as feedable, and the
-report totals them as `diskGuardedRows` (null when `queue/run` cannot be
-listed). An unfed lane
+`phm fleet lane-starve` reads — so they never count as feedable while the
+gate is live, and the report totals the carried marks as `diskGuardedRows`
+(null when `queue/run` cannot be listed). The gate writes a mark only while
+it is active but leaves it in place after the volume recovers until the job
+launches, so a carried mark counts as live evidence only while the runs
+volume still reads below the reuse-only threshold: the report's `diskGate`
+carries the measured `freeGb`, `reuseOnlyBelowGb` and `reuseOnly` verdict
+(the same `statvfs`/`DISK_REUSE_ONLY_GB` read dispatchd applies), and on a
+recovered volume the marks are stale leftovers that record ordinary market
+codes and can count as feedable. An unmeasured volume keeps marks as
+evidence rather than guessing. An unfed lane
 whose every elsewhere row carries a rejection code — `cost_class_unknown`,
 `tier_unavailable`, `quota_exhausted` — adds headroom to `unfedSlots` but
 nothing to `feedableSlots`; when no unfed lane can take a waiting row the
@@ -641,8 +649,9 @@ the waiting-elsewhere rows the lane does not reject — its
 roll the same bound up fleet-wide; both stay null where per-row eligibility
 was never evaluated, matching the `unfed`/`unfedSlots` unknown-stays-unknown
 rule. Rows carrying the dispatcher's `.diskguard` mark record `disk_guarded`
-instead and never count as feedable; `diskGuardedRows` totals them across the
-waiting set.
+instead and never count as feedable while the runs volume still reads below
+the reuse-only threshold (`diskGate.reuseOnly`); `diskGuardedRows` totals the
+carried marks across the waiting set either way.
 `--json` also carries `statusAsOf` (status.json's `last_tick` as ISO-8601, or
 null) and `statusFresh`: the snapshot is fresh only when `last_tick` parses,
 is not in the future, and is within the same two-minute window the spend

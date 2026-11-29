@@ -37,7 +37,9 @@ export interface UnfedResource {
    * `deferred_after_selection` blocked count: rows eligible on paper that
    * still waited (deferral, batch limit, tick end, or a pre-choose gate the
    * view cannot see). Rows the dispatcher's disk reuse-only gate deferred
-   * carry the observed `disk_guarded` code instead and never count here.
+   * carry the observed `disk_guarded` code instead and never count here —
+   * but only while `diskGate.reuseOnly` holds; a mark on a recovered volume
+   * is stale and its row records ordinary market codes again.
    * Null when per-row eligibility was never evaluated: `waitingElsewhere`
    * is unknown, or the lane recorded no blocked codes at all, so "does not
    * reject" cannot be told from "never checked".
@@ -248,6 +250,28 @@ export interface UnfedReroutes {
   lanes: UnfedRerouteLane[];
 }
 
+/**
+ * The runs-volume disk reading behind the `.diskguard` evidence. dispatchd
+ * samples the volume once per process start (`os.statvfs(runsRoot)` in GB,
+ * decimal) and writes a job's `queue/run/<job>.diskguard` mark only while
+ * its reuse-only gate is active — but the mark persists after the volume
+ * recovers until the job launches, so a carried mark is live evidence only
+ * while the volume still reads below the reuse-only threshold.
+ * `reuseOnly` is that live verdict at read time; `freeGb` and
+ * `reuseOnlyBelowGb` carry the measurement it was computed from. All three
+ * stay null when the volume could not be measured — an unmeasured gate
+ * keeps marks as evidence, the same fail-closed read dispatchd applies to
+ * its own statvfs.
+ */
+export interface UnfedDiskGate {
+  /** Runs-volume free space at read time, GB (decimal, dispatchd's unit); null when unmeasured. */
+  freeGb: number | null;
+  /** The reuse-only threshold `freeGb` was compared against, GB; null when unmeasured. */
+  reuseOnlyBelowGb: number | null;
+  /** Whether the volume reads below the reuse-only threshold — dispatchd's `disk_reuse_only` verdict at read time; null when unmeasured. */
+  reuseOnly: boolean | null;
+}
+
 export interface UnfedReport {
   schema: typeof FLEET_UNFED_SCHEMA;
   readOnly: true;
@@ -307,11 +331,21 @@ export interface UnfedReport {
    * Market-evaluated waiting rows whose job id carries the dispatcher's
    * `.diskguard` mark in queue/run — dispatchd's disk reuse-only gate
    * deferred them before market selection and has not launched them since
-   * (the mark clears on launch). Derived reports record them under the
-   * `disk_guarded` blocked code and never as `feedable`. Null when the
-   * queue/run listing or ready.tsv is unavailable.
+   * (the mark clears on launch). The count is the carried marks themselves:
+   * a mark is live deferral evidence only while `diskGate.reuseOnly` is not
+   * false — on a recovered volume the mark is a stale leftover that records
+   * ordinary market codes instead of `disk_guarded` and can count as
+   * `feedable`. Null when the queue/run listing or ready.tsv is unavailable.
    */
   diskGuardedRows: number | null;
+  /**
+   * The runs-volume disk reading behind the `.diskguard` evidence (see
+   * `UnfedDiskGate`): whether the volume still reads below dispatchd's
+   * reuse-only threshold, with the free space and threshold it was computed
+   * from. Null when the caller supplies no reading; an unmeasured reading
+   * keeps marks as evidence rather than guessing the gate state.
+   */
+  diskGate: UnfedDiskGate | null;
   unfedLanes: string[];
   /** Upper bound from lane headroom and waiting rows, capped by total waiting work. */
   unfedSlots: number | null;
@@ -486,10 +520,17 @@ function stopWhy(data: Record<string, unknown>): string | null {
  * instead of the post-selection deferral they never reached, and the report
  * totals them in `diskGuardedRows`. Pass `null`/omit when the queue/run
  * listing is unavailable — the counts then stay null, never a guessed zero.
+ * `diskGate` is the runs-volume reading behind the marks (see `UnfedDiskGate`):
+ * a carried mark is live evidence only while `reuseOnly` is not false — the
+ * gate writes the mark when it defers a job but leaves it in place after the
+ * volume recovers until the job launches, so on a recovered volume the mark
+ * is a stale leftover that records ordinary market codes and can count as
+ * `feedable`. An unmeasured gate (`null`/`reuseOnly: null`) keeps marks as
+ * evidence, matching dispatchd's fail-closed disk read.
  * Published `unfed_capacity` blocks stay the dispatcher's own verdict: the
  * live mark set is not folded into them.
  */
-export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
+export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null, diskGate?: UnfedDiskGate | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
   const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
@@ -509,6 +550,13 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;
   const publishedLanes = published && isRecord(published.lanes) ? published.lanes : {};
+  // A `.diskguard` mark is live deferral evidence only while the runs volume
+  // still reads below dispatchd's reuse-only threshold: the gate writes the
+  // mark when it defers a job but leaves it in place after recovery until the
+  // job launches, so a mark on a recovered volume is a stale leftover, not a
+  // current block. An unmeasured gate keeps marks as evidence — the same
+  // fail-closed read dispatchd applies when its own statvfs fails.
+  const marksLive = diskGate?.reuseOnly !== false;
   const waiting = published === null ? hints?.waiting ?? null
     : count(published.waiting) ? published.waiting : null;
   const resources: UnfedResource[] = [];
@@ -551,7 +599,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
         for (const row of hints.rows) {
           if (row.hint === lane) continue;
           const rowCodes = derivedRowCodes(row, lane, view);
-          const guarded = diskGuarded != null && diskGuarded.has(row.id);
+          const guarded = marksLive && diskGuarded != null && diskGuarded.has(row.id);
           for (const code of rowCodes) {
             // A disk-guarded row the market would have passed did not wait on
             // a post-selection gate — dispatchd's disk reuse-only mark
@@ -600,6 +648,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     invalidRows: strict?.invalid ?? null,
     diskGuardedRows: diskGuarded == null || hints === null ? null
       : hints.rows.reduce((n, row) => n + (diskGuarded.has(row.id) ? 1 : 0), 0),
+    diskGate: diskGate ?? null,
     unfedLanes: unfed.map(r => r.lane),
     unfedSlots: resources.some(r => r.unfed === null) ? null
       : waiting === null ? (slotBound === 0 ? 0 : null) : Math.min(waiting, slotBound),
@@ -1123,6 +1172,11 @@ const MAX_OVERRIDE_LANES = 16;
 const topCodes = (blocked: Record<string, number>): string =>
   Object.entries(blocked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([code, n]) => `${code} ${n}`).join(', ');
 
+/** The measured disk reading for the stale-marks footer; empty when the gate kept no numbers. */
+const diskGateReading = (gate: UnfedDiskGate): string =>
+  gate.freeGb === null || gate.reuseOnlyBelowGb === null ? ''
+    : ` (reads ${gate.freeGb.toFixed(1)} GB free, reuse-only below ${gate.reuseOnlyBelowGb} GB)`;
+
 /** Plain-text rendering; one line per resource, then the window summary. */
 export function renderUnfed(report: UnfedReport): string[] {
   const lines: string[] = [];
@@ -1148,10 +1202,13 @@ export function renderUnfed(report: UnfedReport): string[] {
     // eligibility, kept the rows from running, in which case the stop line
     // below already says why nothing was feedable. Disk-guarded rows are
     // named separately: they are held by dispatchd's disk gate, not by a
-    // lane's market verdict.
+    // lane's market verdict — but only while the volume still reads below
+    // the reuse-only threshold; stale marks record ordinary market codes.
+    const liveMarks = report.diskGate?.reuseOnly !== false &&
+      report.diskGuardedRows !== null && report.diskGuardedRows > 0;
     let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
     if (report.feedableSlots === 0 && report.fleetStop === null) {
-      unfedLine += report.diskGuardedRows !== null && report.diskGuardedRows > 0
+      unfedLine += liveMarks
         ? ' Every row waiting elsewhere is lane-rejected or disk-guarded.'
         : ' Unfed lanes reject every row waiting elsewhere.';
     } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
@@ -1160,7 +1217,10 @@ export function renderUnfed(report: UnfedReport): string[] {
     lines.push(unfedLine);
   }
   if (report.diskGuardedRows !== null && report.diskGuardedRows > 0) {
-    lines.push(`Disk guard: ${report.diskGuardedRows} waiting row(s) carry queue/run/*.diskguard — dispatchd's disk reuse-only gate deferred them before market selection; the mark clears when the job launches.`);
+    const gate = report.diskGate;
+    lines.push(gate?.reuseOnly === false
+      ? `Disk guard: ${report.diskGuardedRows} waiting row(s) still carry queue/run/*.diskguard marks${diskGateReading(gate)}, but the runs volume is at/above the reuse-only threshold — the marks are stale leftovers, not a live block; each clears when its job launches.`
+      : `Disk guard: ${report.diskGuardedRows} waiting row(s) carry queue/run/*.diskguard — dispatchd's disk reuse-only gate deferred them before market selection; the mark clears when the job launches.`);
   }
   if (report.statusFresh === false) {
     lines.push(report.statusAsOf === null

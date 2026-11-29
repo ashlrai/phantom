@@ -26,7 +26,7 @@ describe('PR #9699 contributor setup preservation', () => {
     expect(read('llms.txt').startsWith('# Phantom')).toBe(true);
   });
 
-  it('resolves every named Phantom command to the master CLI and checks publish verbs', () => {
+  it('resolves every named Phantom command to the master CLI and checks documented verbs', () => {
     const entry = read('src/cli/index.ts');
     const registry = read('src/cli/help.ts');
     expect(read(paths[0])).toContain('phm --help');
@@ -45,8 +45,15 @@ describe('PR #9699 contributor setup preservation', () => {
           expect(registry, `${path}: publish ${verb}`).toContain(`phm publish ${verb}`);
           expect(read(sourcePath)).toContain(verb);
         }
+        if (command === 'caps') {
+          expect(read(sourcePath)).toContain(`verb === '${verb}'`);
+        }
+        if (command === 'node') {
+          expect(registry, `${path}: node ${verb}`).toContain(`phm node ${verb}`);
+          expect(read('src/cli/node-fleet-usage.ts')).toContain(`phm node ${verb} --owner <scope>`);
+        }
       }
     }
-    expect([...commands].sort()).toEqual(['publish', 'verify-safety']);
+    expect([...commands].sort()).toEqual(['caps', 'node', 'publish', 'verify-safety']);
   });
 });
