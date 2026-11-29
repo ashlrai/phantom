@@ -224,9 +224,13 @@ export class DriveNodes implements QueueV1 {
   /** Call each heartbeat interval. Renews this leader or automatically elects
    * this node after the old leader expires; a stale session must rejoin first.
    * The reply carries the session's new `expiresAt` so a beater that is not
-   * running the watch loop can see the exact deadline its next beat must beat.
+   * running the watch loop can see the exact deadline its next beat must beat,
+   * plus the node's just-applied admission state (`slots`, and the measured
+   * `held` its latest capacity sample reported) so a keep-alive can say whether
+   * the node is actually taking work instead of only that it is alive.
    */
-  heartbeat(session: NodeSession, report?: NodeReport): { leader: LeaderLease | null; expiresAt: number } | null {
+  heartbeat(session: NodeSession, report?: NodeReport): { leader: LeaderLease | null; expiresAt: number;
+    slots?: number; held?: NonNullable<NodeCapacitySample['held']> } | null {
     if (report?.capacity !== undefined && !isNodeCapacity(report.capacity)) throw new Error('Invalid node capacity sample');
     if (report?.hostStats !== undefined && !isHostStats(report.hostStats)) throw new Error('Invalid host stats');
     if (report?.usage !== undefined && !(Number.isSafeInteger(report.usage) && report.usage >= 0 && report.usage <= 1000)) {
@@ -256,7 +260,10 @@ export class DriveNodes implements QueueV1 {
       if (report?.auth !== undefined) node.auth = report.auth;
       if (report?.hostStats !== undefined) node.hostStats = structuredClone(report.hostStats);
       if (sameSession(leader, session)) leader.expiresAt = now + this.leaderTtl;
-      return { leader: state.leader, expiresAt: node.expiresAt };
+      const held = node.capacity?.held;
+      return { leader: state.leader, expiresAt: node.expiresAt,
+        ...(node.slots === undefined ? {} : { slots: node.slots }),
+        ...(held === null || held === undefined ? {} : { held }) };
     });
   }
 
