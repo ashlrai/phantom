@@ -625,9 +625,10 @@ attempt's terminal evidence leaves the latest decision unresolved until a
 merge or close is observed in that range. `byReason` recounts
 overridden jobs by override reason and `byClass` tallies outcomes per
 recorded `work_class` (`unclassified` when absent or outside the market's
-closed values). A missing jobs ledger leaves every decided job
-`unresolved` — unknown stays unknown — and `jobsTruncated` marks a
-tail-bound lower bound on outcomes.
+closed values). The text report prints those tallies after the route groups
+in market order (`bulk`, `standard`, `judgment`), followed by `unclassified`.
+A missing jobs ledger leaves every decided job `unresolved`, and
+`jobsTruncated` marks a tail-bound lower bound on outcomes.
 `marketTruncated` flags a read that omitted older work-market journal bytes.
 History, overrides, rejections and decision outcomes then cover only retained
 evidence and may be incomplete for the requested window. Text output flags

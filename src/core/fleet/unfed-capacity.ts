@@ -1224,6 +1224,10 @@ const MAX_OVERRIDE_LANES = 16;
 const topCodes = (blocked: Record<string, number>): string =>
   Object.entries(blocked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([code, n]) => `${code} ${n}`).join(', ');
 
+function formatOutcomeTally(tally: UnfedDecisionOutcomeTally): string {
+  return `${tally.decided} decided, ${tally.merged} merged, ${tally.unmerged} unmerged, ${tally.unresolved} unresolved${tally.reverted ? `, ${tally.reverted} reverted` : ''}`;
+}
+
 /** Plain-text rendering; one line per resource, then the window summary. */
 export function renderUnfed(report: UnfedReport): string[] {
   const lines: string[] = [];
@@ -1386,7 +1390,13 @@ export function renderUnfed(report: UnfedReport): string[] {
         const reverted = groups.reduce((sum, [, t]) => sum + t.reverted, 0);
         lines.push(`Last ${h.windowHours}h: outcomes for ${total} decided job(s): ${merged} merged${reverted ? ` (${reverted} reverted)` : ''}, ${unmerged} unmerged, ${unresolved} unresolved${d.jobsTruncated ? ' (jobs tail only)' : ''}.`);
         for (const [label, t] of used) {
-          lines.push(`  ${label}: ${t.decided} decided, ${t.merged} merged, ${t.unmerged} unmerged, ${t.unresolved} unresolved${t.reverted ? `, ${t.reverted} reverted` : ''}`);
+          lines.push(`  ${label}: ${formatOutcomeTally(t)}`);
+        }
+        for (const workClass of [...MARKET_WORK_CLASSES, 'unclassified']) {
+          const tally = d.byClass[workClass];
+          if (tally && tally.decided > 0) {
+            lines.push(`  class ${workClass}: ${formatOutcomeTally(tally)}`);
+          }
         }
       }
     }
