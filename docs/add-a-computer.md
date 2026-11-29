@@ -94,7 +94,15 @@ the same exit-code-only check `--probe-auth` runs, paid once at join): an
 jobs cannot route here until `gh auth login` runs and a `--probe-auth`
 beat reports ok — text mode says so at join instead of letting the first
 unrouted plan discover it, and the keep-alive beat's `--probe-auth`
-refreshes the verdict.
+refreshes the verdict. A bare join that probes `gh` but does not advertise
+it still reports a refused login under `ghSignIn` (`missing`) in `--json`:
+`gh` ran and refused its login check, so the machine has the CLI but no
+verified login — the same installed-but-not-signed-in gap `providerSignIn`
+names for codex and claude. Text mode names `gh auth login` and the re-join
+that advertises the lane. `unknown` stays unreported: it cannot tell `gh`
+absent from a check that could not complete, so the reply never claims an
+installed CLI the probe did not confirm, and an explicit `--caps` skips the
+lane probe so it reports no `ghSignIn` either.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or

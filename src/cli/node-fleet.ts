@@ -297,6 +297,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
           : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
       }
     }
+    // A bare join that probed gh but did not advertise it: ghSignIn 'missing'
+    // means the gh CLI ran and refused its login check, so the machine has gh
+    // but no verified login. Name the fix the same way providerSignIn names a
+    // signed-out provider — caps are advertised at join time only, so the lane
+    // needs a re-join after `gh auth login`. The field is absent for an
+    // explicit --caps (no lane probe ran) and for 'unknown' (cannot confirm gh
+    // is installed), so this line only ever describes a measured gap.
+    if (out['ghSignIn'] === 'missing') {
+      lines.push('gh is installed but not signed in — run `gh auth login` here, then join again so its lane is advertised.');
+    }
     // gh is advertised but this machine's login is not verified ok: name the
     // state and the fix at join — where `gh auth login` is still cheap —
     // because routing refuses gh jobs until a --probe-auth beat reports ok,
@@ -857,6 +867,19 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // already stamped on the record above; reporting it here costs no
       // second probe.
       if (joinAuth !== undefined) out['ghAuth'] = joinAuth;
+      // A bare join that probed gh but did not advertise it still owes the
+      // operator the login state: 'missing' means the gh CLI ran and refused
+      // its login check, so the machine has gh but no verified login — name
+      // the fix the same way providerSignIn names a signed-out codex or
+      // claude, since caps are advertised at join time only. 'unknown' stays
+      // silent: it cannot tell "gh absent" from "check failed", and claiming
+      // an installed CLI would fabricate what the probe did not see.
+      // joinGhAuth is undefined when the sign-in probe was stubbed, so an
+      // injected providerLanes seam never reports a verdict it did not measure.
+      if (autoCaps !== undefined && joinGhAuth === 'missing'
+          && !(Array.isArray(caps) && caps.includes('gh'))) {
+        out['ghSignIn'] = 'missing';
+      }
       // An explicit --caps is the operator's unverified claim: the sign-in
       // probe a bare join pays already required each lane's binary, so only
       // a manual advertisement can name an agent CLI this machine does not

@@ -93,7 +93,12 @@ in `--json` and records the same verdict on the node (the exit-code-only
 check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
 jobs from the start while `missing` or `unknown` keeps them off until `gh
 auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
-when it is not `ok`. The
+when it is not `ok`. A bare join that probes `gh` but does not advertise it
+reports a refused login under `ghSignIn` (`missing`) instead — `gh` ran and
+refused its login check, so the machine has the CLI but no verified login —
+with `gh auth login` and a re-join as the text-mode fix; `unknown` and
+explicit `--caps` joins report nothing, since neither confirms an installed
+CLI the way `missing` does. The
 same bare join reports `installedClis` in `--json` — the community agent CLI
 binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
