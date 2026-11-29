@@ -3731,7 +3731,7 @@ stay out of the block and outcomes carrying no job frame nothing.
 `claimNextBusWorkJob(BusWorkJobNextOptions)` (`owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and the `BusWorkJobNextFilters` dims
 `jobId?`/`repo?`/`provider?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
-`channel?`/`topic?`/`result?`/`id?`/`since?`/`before?`/`contains?`) is the job-level companion
+`channel?`/`topic?`/`with?`/`result?`/`id?`/`since?`/`before?`/`contains?`) is the job-level companion
 to `claimNextBusWork`: it reads the claims-joined work feed once, keeps the
 filtered open jobs with declared claim keys — the feed `--open` rule minus
 its complete-coverage exclusion, so a fully held job still counts as a held
@@ -3747,7 +3747,7 @@ while `invalid`/`refused`/`unavailable`/`retryable`/`full` stay honest
 failures and a feed that cannot be read never produces a guessed claim.
 `phm agents bus work claim-next [<agent>] --lease-ms <ms> [--owner]
 [--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
-[--channel] [--topic]
+[--channel] [--topic] [--with <peer>]
 [--result] [--id <envelope-id>] [--since] [--before] [--contains]
 [--wait-ms <1..300000>] [--frame <cli>]` prints
 it — the positional agent (default `PHM_AGENT_ID`) is the pending-work
@@ -3755,7 +3755,13 @@ address filter, `--owner` the lease label (default `PHM_AGENT_ID` then the
 agent), `--announcer` the feed `--owner` job-announcer filter under a name
 that cannot collide with the lease owner, `--exclude-announcer` its
 negative counterpart dropping every job the named ref announced under the
-same identity-label rule, and `--id` the retained-envelope
+same identity-label rule, `--with` the feed `--with` pairwise exchange
+filter — the same `busWorkFeedExchangeMatcher` the feed CLIs pass as
+`withMatch`, keeping only jobs whose announcement `to`/`owner` endpoints
+pair the positional agent's labels with the peer's in either direction,
+replacing the addressed-to narrowing and requiring the agent the way the
+feed reads require `--to` (with no `to` there is no exchange for the peer
+to bind, so `with` alone is `invalid-with`) — and `--id` the retained-envelope
 citation filter, never an operation id (each call mints its own) — exit 0
 on `acquired`/`empty`, 2 on invalid, 1 otherwise. `--frame` is the same
 untrusted-data marking `work claim --frame` applies over the echoed job
