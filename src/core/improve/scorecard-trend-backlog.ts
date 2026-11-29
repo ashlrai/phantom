@@ -77,7 +77,16 @@
  *    degraded exactly when merge volume is highest and every cost
  *    signal above goes dark — with the prior endpoint's flag quoted
  *    as context, under the same endpoint-pair, freshness and
- *    degraded-read rules; the stall cells only when the newest count hit zero
+ *    degraded-read rules; capability-unavailable is the sibling state
+ *    flag for the capability section: it emits when the prior endpoint
+ *    recorded state 'observed' and the newest recorded 'unavailable' —
+ *    the eval report store lost its persisted reports ('missing') or
+ *    its directory read threw ('degraded'), so capability-resolve-drop
+ *    and every numeric capability read go dark while the section stays
+ *    down and no sibling signal watches section availability — quoting
+ *    both endpoints' state, the newest sourceQuality.sourceState and
+ *    recorded reason and the prior's last persisted report, under the
+ *    same endpoint-pair, freshness and degraded-read rules; the stall cells only when the newest count hit zero
  *    against their baselines — judge-stall additionally requires the
  *    newest proposals.filed to still clear SCORECARD_PROPOSALS_BASELINE,
  *    since intake continuing is what separates a dead verdict pipeline
@@ -483,6 +492,43 @@ function costDegradedReasons(record: ScorecardSnapshotRecord): string {
   return Array.isArray(reasons)
     ? reasons.filter((reason): reason is string => typeof reason === 'string').join(', ')
     : '';
+}
+
+/** The capability section's recorded availability at one endpoint. */
+interface CapabilityAvailability {
+  state: 'observed' | 'unavailable';
+  /** The section's own sourceQuality.sourceState — 'missing' vs 'degraded' splits the two unavailable shapes. */
+  sourceState: string;
+  /** The writer's recorded reason, flattened and capped; 'no reason recorded' when absent. */
+  reason: string;
+}
+
+/**
+ * The capability section's recorded availability at one endpoint —
+ * buildCapabilitySection's own state flag plus the unavailable shape's
+ * sourceQuality.sourceState and reason. Unlike every numeric read this
+ * must NOT pass through the healthy+complete gate: an 'unavailable'
+ * section's degraded or missing sourceQuality IS the evidence (the same
+ * collapse costJoinCapped applies to cost.capped), so endpointValue
+ * would hide exactly the state this signal exists to quote. Absent or
+ * non-conforming sections collapse to undefined — never a guess.
+ */
+function capabilityAvailability(record: ScorecardSnapshotRecord): CapabilityAvailability | undefined {
+  const scorecard: unknown = record.scorecard;
+  if (!isRecord(scorecard)) return undefined;
+  const body = scorecard['capability'];
+  if (!isRecord(body)) return undefined;
+  const state = body['state'];
+  if (state !== 'observed' && state !== 'unavailable') return undefined;
+  const sq = body['sourceQuality'];
+  const sourceState = isRecord(sq) && typeof sq['sourceState'] === 'string'
+    ? sq['sourceState']
+    : 'unknown';
+  const rawReason = body['reason'];
+  const reason = typeof rawReason === 'string' && rawReason.trim() !== ''
+    ? rawReason.replace(/\s+/g, ' ').trim().slice(0, 200)
+    : 'no reason recorded';
+  return { state, sourceState, reason };
 }
 
 /**
@@ -899,6 +945,52 @@ function costJoinCappedItem(
   };
 }
 
+const CAPABILITY_UNAVAILABLE_BODY = `capability.state is buildCapabilitySection's own availability flag (src/core/fleet/scorecard.ts): 'observed' means loadLastReport (src/core/eval/swe-bench.ts) read the newest persisted bench report under ~/.ashlr/eval/, while 'unavailable' records the two ways that read fails — sourceQuality.sourceState 'missing' when no swe-bench report has ever been persisted or the store lost them, and 'degraded' with reason 'eval-report-read-error' when the eval directory read itself threw. The numeric signals cannot see the transition: endpointValue's healthy+complete gate returns undefined for both unavailable shapes, so capability-resolve-drop goes permanently dark while the section stays down and no sibling signal watches section availability — the same blind spot cost-join-capped covers for cost.capped. The claim is the recorded reports disappeared or became unreadable after being observed, not that evals stopped running — the swe-bench eval is operator-invoked (\`ashlr eval swe-bench\`), so report cadence is expected to be irregular; check the ~/.ashlr/eval/ store itself — deleted or corrupted reports, a permissions or disk error on the directory, an ASHLR_HOME move — and whether a fresh \`ashlr eval swe-bench\` run persists a new report. \`phm fleet scorecard --json\` exposes selfEvaluation.capability live.`;
+
+function capabilityUnavailablePrompt(
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  prior: SeriesPoint,
+  newest: SeriesPoint,
+  priorCap: CapabilityAvailability,
+  newestCap: CapabilityAvailability,
+  degraded: readonly string[],
+): string {
+  const spanDays = Math.max(1, Math.round((newest.tsMs - points[0]!.tsMs) / DAY_MS));
+  return [
+    `Phantom's fleet scorecard history journal shows the ${window} window's capability section lost its eval evidence — the fleet's own north-star telemetry this backlog exists to act on.`,
+    '',
+    'Recorded snapshot evidence (append-only journal values, never estimates):',
+    `- ${window} capability.state: 'observed' (${utcDay(prior.tsMs)}; last persisted report — ${capabilityReportLabel(prior.record)}) → 'unavailable' (${utcDay(newest.tsMs)}; sourceQuality.sourceState '${newestCap.sourceState}', reason: ${newestCap.reason}) — the newest snapshot could not read any persisted swe-bench report where the baseline endpoint could (prior endpoint state '${priorCap.state}').`,
+    `- Series: ${points.length} snapshot(s) spanning ~${spanDays} day(s) ending ${utcDay(newest.tsMs)}; the baseline is the newest snapshot at least 7 days older (${utcDay(prior.tsMs)}). The state flag is the writer's own recorded availability — the unavailable section's degraded or missing sourceQuality is the evidence, so the healthy+complete gate that guards every numeric capability read cannot apply here.`,
+    ...degraded,
+    '',
+    CAPABILITY_UNAVAILABLE_BODY,
+    '',
+    `The journal is ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — appendScorecardSnapshot writes it and readScorecardHistory reads it (src/core/fleet/scorecard-history.ts); computeFleetScorecard builds each snapshot (src/core/fleet/scorecard.ts). Its only other readers are the Growth charts and the fleet-history API — trend surfaces, never a fold into work. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function capabilityUnavailableItem(
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  prior: SeriesPoint,
+  newest: SeriesPoint,
+  priorCap: CapabilityAvailability,
+  newestCap: CapabilityAvailability,
+  degraded: readonly string[],
+  repo: string,
+): CloudBacklogItem {
+  return {
+    id: `fleet-scorecard-${window}-capability-unavailable`,
+    title: `Fleet scorecard ${window}: capability section went dark — newest snapshot records 'unavailable'`.slice(0, MAX_TITLE_CHARS),
+    prompt: capabilityUnavailablePrompt(window, points, prior, newest, priorCap, newestCap, degraded),
+    area: 'fleet-scorecard',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // byEngine per-cell regressions
 // ---------------------------------------------------------------------------
@@ -1230,6 +1322,30 @@ export async function scorecardTrendBacklogItems(opts: ScorecardTrendItemsOption
       const { prior, newest } = pair;
       if (costJoinCapped(newest.record) !== true) continue;
       items.push(costJoinCappedItem(window, points!, prior, newest, degraded, repo));
+    }
+    // Capability availability: buildCapabilitySection records state
+    // 'observed' only while loadLastReport reads a persisted swe-bench
+    // report; 'unavailable' covers both the 'missing' shape (no report
+    // has ever been persisted, or the store lost them) and the
+    // 'degraded' shape (the eval directory read threw). endpointValue's
+    // healthy+complete gate returns undefined for both, so
+    // capability-resolve-drop — and every numeric capability read —
+    // goes permanently dark while the section stays down, and no
+    // sibling signal watches section availability. The transition is
+    // the claim: a prior 'observed' endpoint that went 'unavailable'
+    // lost the fleet's capability measurement axis; an already-dark
+    // baseline is not a new regression. Same endpoint pair, freshness
+    // and limit rules as the scalar signals above.
+    for (const window of WINDOWS) {
+      if (items.length >= limit) return items;
+      const points = seriesByWindow.get(window);
+      const pair = endpointPair(points, nowMs);
+      if (pair === undefined) continue;
+      const { prior, newest } = pair;
+      const priorCap = capabilityAvailability(prior.record);
+      const newestCap = capabilityAvailability(newest.record);
+      if (priorCap?.state !== 'observed' || newestCap?.state !== 'unavailable') continue;
+      items.push(capabilityUnavailableItem(window, points!, prior, newest, priorCap, newestCap, degraded, repo));
     }
     // Per-engine outcome cells: the byEngine split's own regressions,
     // emitted per (engine, model) so a second lane stalling behind an
