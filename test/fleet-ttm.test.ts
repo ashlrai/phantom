@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetTtm, fleetTtm } from '../src/cli/fleet-ttm.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
@@ -47,4 +48,20 @@ it('uses the injected ledger reader, validates arguments, and registers the verb
   expect(await cmdFleetTtm([], { ...deps, read: async () => { throw new Error('private'); } })).toBe(1);
   expect(await cmdFleetTtm(['--help'], deps)).toBe(0);
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS.ttm!()).cmdFleetTtm).toBe('function');
+});
+
+it('reads the jobs ledger under ASHLR_RUNS_DIR like the other fleet readers', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const runsDir = mkdtempSync(join(tmpdir(), 'fleet-ttm-runs-'));
+  try {
+    vi.stubEnv('ASHLR_RUNS_DIR', runsDir);
+    const read = vi.fn(fixture);
+    expect(await cmdFleetTtm(['--json'], { read, now: () => now })).toBe(0);
+    expect(read).toHaveBeenCalledWith(join(runsDir, 'metrics', 'jobs.jsonl'));
+    expect(JSON.parse(log.mock.calls[0]![0] as string).schema).toBe('fleet.ttm.v1');
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(runsDir, { recursive: true, force: true });
+  }
 });
