@@ -130,6 +130,41 @@ function holderFromClaim(row: CoordinationView): WorkHolder {
   };
 }
 
+/**
+ * The holder report when the blocking lease's stored row cannot be proven:
+ * the conflict's own key and owner are real, but repo, branch and started
+ * are unknown — nulls, never the acquiring request's declared scope echoed
+ * back as if it described the holder.
+ */
+function unverifiedHolder(holder: { owner: string; key: string }): WorkHolder {
+  return {
+    claimId: holder.key,
+    lane: holder.owner,
+    key: holder.key,
+    repo: null,
+    pr: prNumber(holder.key),
+    branch: null,
+    started: null,
+  };
+}
+
+/**
+ * Resolve the live coordination row behind a conflict's holder report. The
+ * conflict names the blocking lease's key and owner; this re-reads the table
+ * and matches that pair so repo, branch and started describe the actual
+ * claim — including conflicts the caller's own overlap pre-check cannot see
+ * (a `team:` lease, or a row that landed between the pre-check and the
+ * mutation). Undefined when the row is no longer provably live or the table
+ * cannot be read; the caller then reports `unverifiedHolder`, never guessed
+ * fields.
+ */
+function conflictHolder(holder: { owner: string; key: string }, root: string | undefined, now: number): WorkHolder {
+  const listed = listCoordination(root, now);
+  if (listed.source !== 'available') return unverifiedHolder(holder);
+  const row = listed.claims.find(item => item.live && item.key === holder.key && item.owner === holder.owner);
+  return row === undefined ? unverifiedHolder(holder) : holderFromClaim(row);
+}
+
 function holderFromPull(pull: OpenWorkPull, key: string): WorkHolder {
   return {
     claimId: `pr:${pull.repo}#${pull.number}`,
@@ -193,7 +228,7 @@ export function acquireWorkClaim(input: {
   if (acquired.status === 'conflict') {
     return {
       schema: WORK_CLAIM_SCHEMA, status: 'conflict', key, lane: input.lane, reason: 'live-claim',
-      holder: { claimId: acquired.holder.key, lane: acquired.holder.owner, key: acquired.holder.key, repo: input.repo ?? null, pr: input.pr ?? prNumber(acquired.holder.key), branch: input.branch ?? null, started: null },
+      holder: conflictHolder(acquired.holder, input.root, now),
     };
   }
   if (acquired.status !== 'acquired') return { schema: WORK_CLAIM_SCHEMA, status: acquired.status === 'invalid' ? 'invalid' : 'unavailable' };
@@ -217,7 +252,7 @@ export function releaseWorkClaim(input: {
   if (released.status === 'conflict') {
     return {
       schema: WORK_CLAIM_SCHEMA, status: 'conflict', key, lane: input.lane, reason: 'live-claim',
-      holder: { claimId: released.holder.key, lane: released.holder.owner, key: released.holder.key, repo: null, pr: prNumber(released.holder.key), branch: null, started: null },
+      holder: conflictHolder(released.holder, input.root, input.now ?? Date.now()),
     };
   }
   return { schema: WORK_CLAIM_SCHEMA, status: 'unavailable', key, lane: input.lane, reason: input.reason };
