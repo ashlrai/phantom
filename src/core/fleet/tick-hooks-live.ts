@@ -209,6 +209,7 @@ import { noteTickPhase } from '../daemon/tick-progress.js';
 import { runTickPhase } from '../daemon/tick-phases.js';
 import { DEVIN_CLI_LANE, FLEET_ENGINES, grantEngineOfLane, type DispatchOutcome, type FleetEngine, type LandingRecord, type RepoHold, type RepoHoldChange, type SetRepoHoldRequest } from './fleet-types.js';
 import { laneAutoBillingAllows, loadLaneAutoEvidence, readLaneAutoNativeModels, type LaneAutoEvidence } from './lane-auto-model.js';
+import { learnedSeatRouteEvidence, type LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 
 // ---------------------------------------------------------------------------
 // Dependencies
@@ -306,6 +307,12 @@ export interface LiveHooksDeps {
   legacyRoute(item: WorkItem, cfg: AshlrConfig): RouteDecision;
   laneAutoEvidence?: (cfg: AshlrConfig) => Promise<LaneAutoEvidence | null>;
   laneAutoNativeModels?: typeof readLaneAutoNativeModels;
+  /**
+   * Outcome-learned seat penalties for this tick's seat ranking — the same
+   * bounded evidence the Leader seat routes on (routing/learned-seat-evidence.ts).
+   * Optional: absent or a throw contributes no evidence and ranking is unchanged.
+   */
+  learnedSeatEvidence?: (nowMs: number) => LearnedSeatRouteEvidence;
   localFleetEngine(cfg: AshlrConfig): EngineId | null;
   readTasks(): TaskQueueRead;
   /** Optional release-backed company content lane; absence never blocks fleet work. */
@@ -764,6 +771,7 @@ export function defaultLiveHooksDeps(): LiveHooksDeps {
     legacyRoute: (item, cfg) => routeBackend(item, cfg),
     laneAutoEvidence: (cfg) => loadLaneAutoEvidence(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), cfg),
     laneAutoNativeModels: readLaneAutoNativeModels,
+    learnedSeatEvidence: learnedSeatRouteEvidence,
     localFleetEngine: (cfg) => (localFleetEnabled(cfg) ? LOCAL_FLEET_ENGINE : null),
     readTasks: () => readTaskQueue(),
     syncReleaseArticles: async (signal) => (await import('../release-articles.js')).syncReleaseArticles(undefined, signal),
@@ -2021,6 +2029,16 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
       const routeLaneCaps = Object.fromEntries(FLEET_ENGINES.map((lane) => [
         lane, Math.max(0, lanes[lane].slots - fanoutReserve[lane]),
       ])) as Record<FleetEngine, number>;
+      // The fleet's own merge/CI outcome record reaches the standing seat
+      // ranking here exactly as it reaches the Leader seat's; the provider
+      // caches per TTL, and a failed read contributes nothing rather than
+      // holding the tick.
+      let learnedSeatEvidence: LearnedSeatRouteEvidence | null = null;
+      try {
+        learnedSeatEvidence = deps.learnedSeatEvidence?.(nowMs) ?? null;
+      } catch {
+        learnedSeatEvidence = null;
+      }
       ctx = {
         meteredUsdExhausted: hookCtx.meteredUsdExhausted === true,
         dispatchSources: dispatchBudgetSource && dispatchConfigSource ? createHash('sha256').update(JSON.stringify({budget:dispatchBudgetSource,directives,config:dispatchConfigSource})).digest('hex') : null,
@@ -2044,6 +2062,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
           // The λ weights used to reach only best-of-N (bonThreshold); the
           // seat ranking now reads them too (routing/router.ts seatScore).
           weights: routing,
+          ...(learnedSeatEvidence ? { learnedSeatEvidence } : {}),
           repoOf: (path) => repoOfPath.get(resolve(path)) ?? (() => {
             try {
               return deps.repoIdentity(path);
