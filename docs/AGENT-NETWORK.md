@@ -355,7 +355,12 @@ names (never values), journal counts and the next step. The journal read is a
 bounded newest-first projection: when valid stored rows fall past it the
 report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
 `replies` counts cover only the retained window, and the all-ignored `next`
-step is not claimed over a partial window. `map` prints the
+step is not claimed over a partial window. Damaged stored rows — lines that
+fail JSON parsing or the observation contract — are skipped and counted in
+`journal.skipped`, a verified count absent on clean, missing and unreadable
+reads; a nonzero count means the read is `degraded` and every journal-derived
+count covers verified rows only, so the all-ignored `next` step is not
+claimed over it either. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no

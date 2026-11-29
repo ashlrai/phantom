@@ -180,6 +180,10 @@ export async function cmdFleetSlackTrace(
     if (trace.journalProjectionOmitted === true) {
       console.log('journal projection omitted valid stored rows; rows and counts cover the retained window only.');
     }
+    const journalSkipped = trace.journalSkipped ?? 0;
+    if (journalSkipped > 0) {
+      console.log(`journal skipped ${journalSkipped} damaged stored row${journalSkipped === 1 ? '' : 's'}; rows and counts cover verified rows only.`);
+    }
     if (claimSources) console.log(`ownership sources: board=${claimSources.board} bindings=${claimSources.bindings}`);
     if (trace.rows.length === 0) console.log('No matching request evidence; verification unsuccessful.');
     for (const row of trace.rows) {
@@ -188,7 +192,8 @@ export async function cmdFleetSlackTrace(
         `${row.state !== undefined ? ` state=${row.state} missing=${row.stateMissing?.length ? row.stateMissing.join(',') : 'none'}` : ''}`);
     }
   }
-  const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok' && trace.journalProjectionOmitted !== true;
+  const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok' && trace.journalProjectionOmitted !== true &&
+    (trace.journalSkipped ?? 0) === 0;
   // An answered row whose ingress is unknown has reply evidence but no bus receipt for the request itself; refuse it.
   return clean && (!workState || (claimSources?.board === 'ok' && claimSources.bindings === 'ok')) && trace.rows.length > 0 &&
     trace.rows.every((row) => row.outcome === 'answered' && row.ingress !== 'unknown') ? 0 : 1;
