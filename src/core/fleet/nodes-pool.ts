@@ -64,7 +64,7 @@ const MARK: Record<PoolStatus, string> = { online: '●', offline: '○', unknow
 const unknownOr = <T>(value: T | Unknown, show: (known: T) => string): string => (value === UNKNOWN ? 'unknown' : show(value as T));
 const JOB_NAMES = 3;
 
-export function jobsWords(jobs: string[] | Unknown): string {
+function jobsWords(jobs: string[] | Unknown): string {
   if (jobs === UNKNOWN) return 'running unknown';
   if (!jobs.length) return 'running nothing';
   return `running ${jobs.slice(0, JOB_NAMES).join(', ')}${jobs.length > JOB_NAMES ? ` +${jobs.length - JOB_NAMES} more` : ''}`;

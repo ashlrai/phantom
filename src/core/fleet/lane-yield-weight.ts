@@ -146,7 +146,7 @@ const emptyEvidence = (row: Row, event: string | null, phase: string): boolean =
     (FINISH_EVENTS.has(event) && row['empty'] === true)
     || (OUTCOME_EVENTS.has(event) && (row['empty'] === true || EMPTY_PHASES.has(phase))));
 
-export function yieldWeight(yieldRate: number | null): number {
+function yieldWeight(yieldRate: number | null): number {
   if (yieldRate === null) return NEUTRAL_WEIGHT;
   return Math.round(Math.min(WEIGHT_MAX, Math.max(WEIGHT_MIN, yieldRate / YIELD_HIGH)) * 100) / 100;
 }
