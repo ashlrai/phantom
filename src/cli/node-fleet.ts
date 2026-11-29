@@ -198,6 +198,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * lack per-job secrets, so text mode looks them up here. Only jobIds already
    * in the scope-filtered routes are ever read. */
   secretsJobs?: ReadonlyMap<string, readonly string[]>;
+  /** Secret NAMES an accepted enqueue just stored — the flags' --secrets is the
+   * stored spec verbatim when enqueued:true (the id was free), so the route
+   * answer can name the manual pull a secrets job needs without a store read. */
+  enqueueSecrets?: readonly string[];
 }): string {
   if (verb === 'join') {
     // Join is the first command every new node runs; its text answer is a
@@ -411,9 +415,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       // `phm node plan` prints when no live node can.
       const route = out['route'] as { nodeId?: string | null; fix?: string } | undefined;
       if (route === undefined) return `Enqueued ${jobId}.`;
-      return route.nodeId
-        ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
-        : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+      if (route.nodeId === null || route.nodeId === undefined) {
+        return `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+      }
+      // A routed secrets job still needs a manual pull — no shipped runner
+      // resolves secret names — so the enqueue answer names that instead of
+      // reading as work the node's automation will pick up, the same note
+      // plan and status print. Unrouted jobs keep their fix: the blocker,
+      // not the secrets, is what stops them today.
+      const note = manualSecretsNote(notes?.enqueueSecrets);
+      return `Enqueued ${jobId}. Routes to ${route.nodeId}${note === null ? '.' : ` (${note}).`}`;
     }
     const existing = out['existing'] as { state?: string; owner?: string | null; producerWithdrawn?: true;
       differs?: { field: string; queued: string; requested: string }[] } | undefined;
@@ -495,6 +506,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
       `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry; pass the token to every effect.`,
     ];
+    // A secrets job completes only through this manual pull — every shipped
+    // automated runner refuses one — so the operator who claimed it needs the
+    // custody rule, not just the names the facts line already printed: values
+    // are resolved on this machine, never sent. A machine that cannot resolve
+    // a name hands the claim back with --decline, the same refusal the
+    // runners apply.
+    if (job?.secrets !== undefined && job.secrets.length > 0) {
+      lines.push('Secret names are references, not values: resolve each from this machine\'s own custody — Phantom never sends them. If one cannot be resolved here, release with --decline.');
+    }
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
     // all: the bare enqueue is the documented connectivity ping, so the pull
@@ -827,7 +847,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(drive)
       : undefined;
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs }));
+    // enqueue's route answer gets the same secrets note plan prints: a routed
+    // secrets job reads as automation work but only completes through a manual
+    // pull. enqueued:true means the id was free, so the flags' --secrets is
+    // the stored spec verbatim — no snapshot read needed, and the idempotent
+    // retry (enqueued:false) keeps its own "already exists" wording. Text
+    // only, like the plan note: --json stays the pure reply.
+    const enqueueSecrets = !json && verb === 'enqueue' && out['enqueued'] === true
+      ? nodeFleetListItems(flags.get('--secrets'), '--secrets')
+      : undefined;
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs, enqueueSecrets }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats

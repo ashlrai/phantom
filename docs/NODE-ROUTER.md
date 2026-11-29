@@ -142,7 +142,11 @@ A text `pull` (no `--json`) prints the same claim for a person: the job's
 owner, requirements, pack and secret names, the embedded task text when the
 job carries one, the lease token pair and expiry, and paste-ready `renew`,
 `complete` and `release` commands — the last names `--decline` for a job this
-node can never run. A job with neither task text nor a pack is the bare
+node can never run. A job that declares secret names also states the custody
+rule where the operator needs it: the names are references resolved from this
+machine's own custody — Phantom never sends values — and a machine that cannot
+resolve one releases with `--decline`. A job with neither task text nor a
+pack is the bare
 enqueue's connectivity ping: the pull says there is no work to run, and
 completing it with any result text is the whole exercise.
 
@@ -204,7 +208,10 @@ job's state, owner and each differing field (`owner`, `requires`, `pack`,
 `secrets`, `task`, shown as names and digest prefixes, never task text), because
 job ids are single-use: the record is never removed, so even a completed or
 withdrawn job keeps its id reserved and the only fix for different work is a new
-id;
+id — and a freshly enqueued job that routes to a live node answers with that
+node's id plus the same manual-pull note `plan` prints when the job declares
+secret names, so the first routing answer never reads as work the node's
+automation will pick up;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
 `complete` and `leave` name what happened, a refused `leave` names the

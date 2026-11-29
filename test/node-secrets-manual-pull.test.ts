@@ -1,15 +1,18 @@
 /**
- * `phm node plan`/`status` name the manual pull a secrets job needs.
+ * Secrets jobs name the manual pull they need on every lifecycle surface.
  *
  * Every shipped automated runner — the pool worker, the reference runner and
  * the light recipe — refuses a job that declares secret NAMES, so the job
  * completes only through a manual `phm node pull` whose operator resolves each
  * name from the pulling machine's own custody. Routing still assigns it, but
  * plan and status annotate it so a secrets job never reads as work the node's
- * automation will pick up. The note appears only while the job awaits a taker:
- * pending, or running on a claim no live session can act on — a claimed or
- * finished secrets job needs none. Text only: the --json routes and jobs stay
- * the pure scope-filtered projection.
+ * automation will pick up. The plan/status note appears only while the job
+ * awaits a taker: pending, or running on a claim no live session can act on —
+ * a claimed or finished secrets job needs none. The enqueue route answer names
+ * the same note the moment the job is queued (the flags' --secrets is the
+ * stored spec verbatim when enqueued:true), and the pull that claims it states
+ * the custody rule where the operator needs it. Text only: the --json routes,
+ * jobs and replies stay the pure scope-filtered projection.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
@@ -133,6 +136,79 @@ describe('plan/status secrets-job manual-pull note', () => {
       // Secret NAMES already ride JobView.secrets in --json; the note text does not.
       expect(status.jobs[0].secrets).toEqual(['DEPLOY_KEY']);
       expect(JSON.stringify(status)).not.toContain('manual pull');
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('enqueue/pull secrets-job manual-pull story', () => {
+  it('names the manual pull on a routed enqueue and the custody rule on its pull', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const deps = { store, phmVersion: version, cliBinaryDeps: none };
+      expect(await cmdNodeFleet('join', ['--node', 'n', '--owner', 'acme', '--caps', 'build', '--json'], deps)).toBe(0);
+      const session = (JSON.parse(lines.at(-1)!) as { session: number }).session;
+      lines.length = 0;
+      // The first routing answer for a secrets job names the manual pull it
+      // needs — the same note plan prints — instead of reading as work the
+      // node's automation will pick up.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'secy', '--owner', 'acme', '--secrets', 'DEPLOY_KEY'], deps)).toBe(0);
+      const enq = lines.at(-1)!;
+      expect(enq).toBe(`Enqueued secy. Routes to n (${NOTE}).`);
+      // A plain job's route answer stays clean.
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'plain', '--owner', 'acme'], deps)).toBe(0);
+      expect(lines.at(-1)!).toBe('Enqueued plain. Routes to n.');
+      // The idempotent retry keeps its own wording — no note, no route repeat.
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'secy', '--owner', 'acme', '--secrets', 'DEPLOY_KEY'], deps)).toBe(0);
+      expect(lines.at(-1)!).toContain('already exists');
+      expect(lines.at(-1)!).not.toContain(NOTE);
+      // The pull that claims the secrets job states the custody rule where the
+      // operator needs it: names are references resolved on this machine,
+      // never sent — and --decline hands back a name that cannot resolve.
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'n', '--session', String(session)], deps)).toBe(0);
+      const pull = lines.at(-1)!;
+      expect(pull).toContain('Claimed secy (owner acme; secrets DEPLOY_KEY).');
+      expect(pull).toContain('Secret names are references, not values');
+      expect(pull).toContain('own custody');
+      expect(pull).toContain('release with --decline');
+      expect(pull).toContain('Run: phm node renew');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('keeps the enqueue note off unrouted jobs, --json replies and plain pulls', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const deps = { store, phmVersion: version, cliBinaryDeps: none };
+      // No live node: the secrets job cannot route, so the fix — not the
+      // secrets note — is what the enqueue answer carries, matching plan.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'secy', '--owner', 'acme', '--secrets', 'DEPLOY_KEY'], deps)).toBe(0);
+      const unrouted = lines.at(-1)!;
+      expect(unrouted).toContain('Enqueued secy.');
+      expect(unrouted).not.toContain(NOTE);
+      // --json enqueue stays the pure reply: enqueued + route, no note text.
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'secy2', '--owner', 'acme', '--secrets', 'DEPLOY_KEY', '--json'], deps)).toBe(0);
+      const jsonOut = JSON.parse(lines.at(-1)!);
+      expect(jsonOut).toMatchObject({ command: 'enqueue', jobId: 'secy2', enqueued: true });
+      expect(JSON.stringify(jsonOut)).not.toContain('manual pull');
+      // A pull of a job with no secret names prints no custody line. The
+      // pending secrets jobs above would win the claim on this store, so the
+      // plain scenario runs on a fresh one.
+      const store2 = new MemoryStore();
+      const deps2 = { store: store2, phmVersion: version, cliBinaryDeps: none };
+      expect(await cmdNodeFleet('join', ['--node', 'n', '--owner', 'acme', '--caps', 'build', '--json'], deps2)).toBe(0);
+      const session = (JSON.parse(lines.at(-1)!) as { session: number }).session;
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'plain', '--owner', 'acme', '--json'], deps2)).toBe(0);
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'n', '--session', String(session)], deps2)).toBe(0);
+      const plainPull = lines.at(-1)!;
+      expect(plainPull).toContain('Claimed plain');
+      expect(plainPull).not.toContain('Secret names are references');
     } finally { vi.restoreAllMocks(); }
   });
 });
