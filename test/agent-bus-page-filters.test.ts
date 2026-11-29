@@ -444,6 +444,14 @@ describe('GET /api/verse/agent-bus/edges filters', () => {
     expect(links((await get(handler, `${EDGES}?from=a`)).wire)).toEqual(['a->b']);
     expect(links((await get(handler, `${EDGES}?to=a`)).wire)).toEqual(['b->a']);
     expect(links((await get(handler, `${EDGES}?from=a&to=b`)).wire)).toEqual(['a->b']);
+    // `with` binds the peer→to direction of the `to` exchange: to=a&with=b
+    // keeps only b->a — the same pairwise rule fleet bus-follow --with applies.
+    expect(links((await get(handler, `${EDGES}?to=a&with=b`)).wire)).toEqual(['b->a']);
+    expect(links((await get(handler, `${EDGES}?to=b&with=a`)).wire)).toEqual(['a->b']);
+    expect(links((await get(handler, `${EDGES}?to=a&with=a`)).wire)).toEqual([]);
+    // `with` composes with the other address filters conjunctively.
+    expect(links((await get(handler, `${EDGES}?to=a&with=b&from=b`)).wire)).toEqual(['b->a']);
+    expect(links((await get(handler, `${EDGES}?to=a&with=b&from=a`)).wire)).toEqual([]);
     expect(links((await get(handler, `${EDGES}?channel=ops`)).wire))
       .toEqual(['c->group:ops:general', 'd->group:ops:alerts']);
     expect(links((await get(handler, `${EDGES}?topic=general`)).wire))
@@ -504,6 +512,7 @@ describe('GET /api/verse/agent-bus/edges filters', () => {
       '?channel=Bad%20Room', '?channel=', '?topic=has%20space', '?topic=UPPER',
       '?since=bogus', '?since=', '?before=soon', '?priority=P4', '?priority=p1',
       '?kind=unknown', '?job=has%20space', '?job=', '?contains=',
+      '?with=a', '?to=a&with=', '?to=a&with=has%20space', '?to=a&with=x&with=y',
       '?after=0', '?limit=5', '?bogus=1', '?windowMinutes=1&windowMinutes=2',
       '?from=a&from=b',
     ]) {

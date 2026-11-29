@@ -3572,7 +3572,15 @@ agent's identity sent and `--to <agent>` keeps only links addressed to it, so
 take the same identity-label rule every bus read's sender filter applies —
 the literal ref plus every label of the identity it resolves to, exact-label
 matching kept on an unresolvable ref or unreadable registry — and they compose
-with each other and with the window. `--channel <name>` keeps only links whose
+with each other and with the window. `--with <peer>` narrows `--to` to the
+peer→`to` direction of the named exchange — the same pairwise rule
+`fleet bus-follow --with` and `fleet bus-hops --with` apply, keeping only
+links whose `to` satisfies the `--to` ref's labels and whose `from` the
+peer's registered labels — and requires `--to`, refused like the sibling
+reads since with no addressed recipient there is no exchange for the
+pairwise rule to bind; an unresolvable ref or unreadable registry keeps
+exact-label matching on both ends, so unknown identity state never widens.
+`--channel <name>` keeps only links whose
 receipts are addressed to `group:<channel>:*` — the room's whole traffic under
 every topic, the same raw `to`-prefix rule every other bus read's `--channel`
 applies — and `--topic <topic>` keeps only links whose `to` parses to that
@@ -3609,7 +3617,7 @@ read did, and `messages` reports the agent-to-agent receipts the filters kept �
 the traffic the edges aggregate, null when the store could not be read — so the
 links' coverage is stated, never implied. `fleet_agent_edges` (the isolated
 fleet MCP tool) serves the same `readFleetEdges` projection with the same
-`windowMinutes`/`from`/`to`/`channel`/`topic`/`since`/`before`/`priority`/
+`windowMinutes`/`from`/`to`/`with`/`channel`/`topic`/`since`/`before`/`priority`/
 `kind`/`job`/`contains` arguments — every other key
 refused and no caller root, path or working directory accepted, the bus store
 and registry roots staying server-owned — and `GET

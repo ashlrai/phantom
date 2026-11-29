@@ -46,12 +46,14 @@
  * `result` keeps only `work.result` bodies whose own `outcome` strictly
  * equals one `WORK_RESULT_OUTCOMES` code — the same outcome vocabulary the
  * work feed's `--result` filter validates.
- * GET /api/verse/agent-bus/edges[?windowMinutes=60&from=claude&to=devin&channel=eng&topic=deploy&since=2h&priority=P1&kind=handoff&job=RQ-1&contains=deploy]
+ * GET /api/verse/agent-bus/edges[?windowMinutes=60&from=claude&to=devin&with=peer&channel=eng&topic=deploy&since=2h&priority=P1&kind=handoff&job=RQ-1&contains=deploy]
  * is the same `fleet.edges.v1` link projection `phm fleet edges` and the
  * `fleet_agent_edges` MCP tool serve: `windowMinutes` keeps only links whose
  * receipts fall inside the trailing 1..1440-minute window, `from`/`to` keep
  * only links the named agent's identity sent or was addressed to under the
- * shared identity-label rule, `channel`/`topic` keep only links whose
+ * shared identity-label rule, `with` narrows `to` to the peer→`to` direction
+ * of the named exchange (the same pairwise rule `fleet bus-follow --with`
+ * applies, requiring `to`), `channel`/`topic` keep only links whose
  * receipts are addressed to `group:<channel>:*` or parse to that topic
  * component, and `since`/`before`/`priority`/`kind`/`job`/`contains` apply
  * the shared row-slice vocabulary every other bus read enforces before its
