@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { binaryCandidates, COMMUNITY_CLI_CANDIDATES } from '../drive/nodes/provider-binary.js';
+import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -72,8 +72,12 @@ const BINARY: Record<DoctorLane, string[]> = { claude: ['claude'], codex: ['code
 const STATUS_ARGS: Partial<Record<DoctorLane, string[]>> = { claude: ['auth', 'status', '--json'], codex: ['login', 'status'] };
 const REPO_ROOT = ['Projects', 'ashlrai'];
 
-/** Real probe for this computer: exit codes only, absolute binaries, no shell, no output kept. */
-export function localProbe(run: typeof spawnSync = spawnSync, home: string = homedir()): NodeProbeReply {
+/** Real probe for this computer: exit codes only, absolute binaries, no shell, no output kept.
+ * `executable` is the installed-CLI presence rule — the same executableFile check
+ * the join's installedClis/unverifiedCaps pay — injectable so tests never depend
+ * on which binaries a host happens to have. */
+export function localProbe(run: typeof spawnSync = spawnSync, home: string = homedir(),
+  executable: (path: string) => boolean = executableFile): NodeProbeReply {
   // 'ok' the CLI answered 0; 'failed' it ran to a nonzero exit — a real verdict;
   // 'unknown' it could not be spawned, was killed or timed out — never a verdict.
   const probe = (binary: string, args: string[]): 'ok' | 'failed' | 'unknown' => {
@@ -82,11 +86,13 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   };
   const lanes: NodeProbeReply['lanes'] = {};
   for (const lane of DOCTOR_LANES) {
-    // `installed` is file presence at an allowlisted path. A binary that exists
-    // but cannot answer `--version` is installed yet unverifiable — an honest
+    // `installed` is executable-file presence at an allowlisted path — the same
+    // rule the join's CLI probes pay, so a directory or non-executable file
+    // never reads as an installed CLI. A binary that exists but cannot answer
+    // `--version` is installed yet unverifiable — an honest
     // unknown, never "not installed" (that fix would reinstall working software)
     // and never "signed out" (the sign-in check never ran).
-    const present = BINARY[lane].flatMap(name => binaryCandidates(name, { home })).filter(path => existsSync(path));
+    const present = BINARY[lane].flatMap(name => binaryCandidates(name, { home })).filter(executable);
     const binary = present.find(path => probe(path, ['--version']) === 'ok');
     const status = STATUS_ARGS[lane];
     let signedIn: boolean | Unknown = false;
@@ -108,14 +114,15 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
     }
     lanes[lane] = { installed: present.length > 0, signedIn, ...(reason === undefined ? {} : { reason }) };
   }
-  // Community agent-CLI caps get the same file-presence check the join pays
-  // (unverifiedCliCaps): installed means a binary at an allowlisted path, and
-  // no community CLI has a sign-in command Phantom can run, so an installed
-  // one reports signedIn 'unknown' — never guessed. devin and gemini already
-  // have standard-lane rows above and keep their --version verdicts.
+  // Community agent-CLI caps get the same executable-file check the join pays
+  // (unverifiedCliCaps/installedAgentClis): installed means an executable
+  // regular file at an allowlisted path, and no community CLI has a sign-in
+  // command Phantom can run, so an installed one reports signedIn 'unknown' —
+  // never guessed. devin and gemini already have standard-lane rows above and
+  // keep their --version verdicts.
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
     if (lanes[cap] !== undefined) continue;
-    const present = bins.flatMap(name => binaryCandidates(name, { home })).filter(path => existsSync(path));
+    const present = bins.flatMap(name => binaryCandidates(name, { home })).filter(executable);
     lanes[cap] = { installed: present.length > 0, signedIn: present.length > 0 ? UNKNOWN : false };
   }
   const root = join(home, ...REPO_ROOT);
