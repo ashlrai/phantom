@@ -247,10 +247,10 @@ and continues to report observed jobs and dispatcher state. No profile means no
 prepopulated lane roster. A declaration cannot install an executor, change its
 capacity, or grant dispatch or billing authority.
 
-The optional `nodes` array declares the host profiles shown by the Fleet Nodes
-CLI and desktop. A declaration can describe a host that is still offline; only
-the live registry marks a host ready. Without configured profiles, only observed
-hosts are listed.
+The optional `nodes` array declares the host profiles shown by `phm fleet
+nodes` and the desktop. A declaration can describe a host that is still
+offline; only the live registry marks a host ready. Without configured
+profiles, only observed hosts are listed.
 
 Open **Company overview** from the Fleet hub, choose **Company** in the pane
 menu, or open `/verse/?pane=company`. The read-only view combines the recorded
