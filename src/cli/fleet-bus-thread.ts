@@ -1,13 +1,13 @@
 import { validateBusEnvelope, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { type BusInboxOptions, listBusInboxAfter } from '../core/fleet/bus-inbox.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-import { readBusThread, validBusThreadFilters, type BusThreadFilters } from '../core/fleet/bus-thread-context.js';
+import { BUS_THREAD_READ_LIMIT_MAX, readBusThread, validBusThreadFilters, type BusThreadFilters } from '../core/fleet/bus-thread-context.js';
 import type { WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBusThread } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet bus-thread --id <id> [--json] [--frame <cli>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]';
+const usage = `Usage: ashlr fleet bus-thread --id <id> [--json] [--frame <cli>] [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..${BUS_THREAD_READ_LIMIT_MAX}>]`;
 interface Dependencies {
   list?: typeof listBusInboxAfter;
   output?: (text: string) => void;
@@ -27,10 +27,10 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
   const error = deps.error ?? (text => console.error(text));
   const invalid = (): number => { error(`Invalid arguments. ${usage}`); return 2; };
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    output(`${usage}\nReads retained live local context only; --json rows carry the same held/holder/job/fromAgent live evidence the unified bus reads annotate. The filter flags are the shared bus-read set — they narrow the projected chain members, never the inReplyTo walk, so rootFound/total/complete still describe the whole chain — total is the unfiltered member count, printed as "M of N" when filters hid members. --frame <cli> prints the same chain — the verdict header and every retained envelope — as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub, flattening and 32 KiB clip bound the unified agents bus thread --frame applies, so a host can hand a whole exchange to a CLI's next turn as data in a single block; --json carries it as framed beside the full projection. Routing labels are not authenticated identities.`);
+    output(`${usage}\nReads retained live local context only; --json rows carry the same held/holder/job/fromAgent live evidence the unified bus reads annotate. The filter flags are the shared bus-read set — they narrow the projected chain members, never the inReplyTo walk, so rootFound/total/complete still describe the whole chain — total is the unfiltered member count, printed as "M of N" when filters hid members. --limit <1..${BUS_THREAD_READ_LIMIT_MAX}> keeps the first rows of the filtered cursor order and reports matched (the filtered total before the slice) and omitted (the members beyond the shown page) beside them, the same honest-truncation pair agents bus claim list --limit applies, so a capped read never passes a truncated slice off as the whole chain; without it every member returns and no counts are invented. --frame <cli> prints the same chain — the verdict header and every retained envelope — as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub, flattening and 32 KiB clip bound the unified agents bus thread --frame applies, so a host can hand a whole exchange to a CLI's next turn as data in a single block; --json carries it as framed beside the full projection. Routing labels are not authenticated identities.`);
     return 0;
   }
-  let id: string | undefined, json = false, frame: BusCli | undefined;
+  let id: string | undefined, json = false, frame: BusCli | undefined, limit: number | undefined;
   const raw = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -38,6 +38,12 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
     else if ((arg === '--id' || arg.startsWith('--id=')) && id === undefined) {
       id = arg === '--id' ? args[++i] : arg.slice(5);
       if (!id || (arg === '--id' && id.startsWith('--'))) return invalid();
+    } else if ((arg === '--limit' || arg.startsWith('--limit=')) && limit === undefined) {
+      const value = arg === '--limit' ? args[++i] : arg.slice(8);
+      if (value === undefined || (arg === '--limit' && value.startsWith('--')) ||
+        !/^[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value)) ||
+        Number(value) < 1 || Number(value) > BUS_THREAD_READ_LIMIT_MAX) return invalid();
+      limit = Number(value);
     } else if ((arg === '--frame' || arg.startsWith('--frame=')) && frame === undefined) {
       const value = arg === '--frame' ? args[++i] : arg.slice(8);
       // The same --frame rule every agents bus read applies: one of the five
@@ -72,15 +78,20 @@ export async function cmdFleetBusThread(args: string[], options: BusInboxOptions
     filters[key] = ms;
   }
   if (!validBusThreadFilters(filters)) return invalid();
-  const result = readBusThread(id, { ...options, liveEvidence: true, filters }, deps.list);
+  const result = readBusThread(id, { ...options, liveEvidence: true, filters,
+    ...(limit === undefined ? {} : { limit }) }, deps.list);
   const safe = (value: unknown): string => JSON.stringify(sanitizePublicJson(value)).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   // `total` is the unfiltered chain size: "M of N" when filters hid members,
-  // the plain count otherwise, so a filtered read never reads as a small chain.
+  // the plain count otherwise, so a filtered read never reads as a small
+  // chain. Under --limit the matched/omitted page note names the filtered
+  // total before the slice and the members beyond the shown page — the
+  // same honest-truncation pair agents bus claim list --limit reports.
   const count = result.total > result.messages.length
     ? `${result.messages.length} of ${result.total} messages`
     : `${result.messages.length} messages`;
+  const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
   const lines = [
-    `Bus thread ${safe(id)}: ${result.complete ? result.rootFound ? count : 'not found' : 'incomplete (source failure)'}; scanned through ${result.scannedThrough}.`,
+    `Bus thread ${safe(id)}: ${result.complete ? result.rootFound ? `${count}${pageNote}` : 'not found' : 'incomplete (source failure)'}; scanned through ${result.scannedThrough}.`,
     ...result.messages.map(row => `${row.cursor} ${safe(row.envelope)}`),
   ];
   const framed = frame === undefined ? undefined : frameBusThread(frame, lines);

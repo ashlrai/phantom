@@ -244,6 +244,70 @@ it('frames the reply chain as one bounded untrusted block', async () => {
   }
 }, 60000);
 
+it('pages the filtered chain members under --limit with matched/omitted', async () => {
+  const h = setup();
+  const postAt = (env: Record<string, unknown>, at: number) =>
+    expect(appendBusInbox(env, { root: h.root, now: () => at }).status).toBe('posted');
+  postAt({ id: 'root', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { kind: 'note', text: 'root ask' } }, 1000);
+  for (let i = 0; i < 5; i++) {
+    postAt({ id: `r-${i}`, from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: i === 0 ? 'root' : `r-${i - 1}`, kind: 'note', text: `reply ${i}` } }, 2000 + i);
+  }
+  // A member a filter would hide stays out of the page and the counts.
+  postAt({ id: 'other', from: 'fake-a', to: 'fake-b', priority: 'P0', ttl: 60_000,
+    body: { inReplyTo: 'r-4', kind: 'note', text: 'filtered out' } }, 9000);
+  const runArgs = async (args: string[]) => {
+    const output = vi.fn(), error = vi.fn();
+    const code = await cmdFleetBusThread(['--id', 'root', '--json', ...args],
+      { root: h.root, now: () => 10_000 }, { output, error });
+    return { code, result: output.mock.lastCall === undefined ? null : JSON.parse(output.mock.lastCall[0]),
+      error: error.mock.calls.flat().join(' ') };
+  };
+  const ids = (result: { messages: BusInboxReceipt[] }) => result.messages.map(row => row.envelope.id);
+  // Without --limit every member returns and no counts are invented.
+  const all = await runArgs([]);
+  expect(all.code).toBe(0);
+  expect(ids(all.result)).toEqual(['root', 'r-0', 'r-1', 'r-2', 'r-3', 'r-4', 'other']);
+  expect(all.result).not.toHaveProperty('matched');
+  expect(all.result).not.toHaveProperty('omitted');
+  // --limit keeps the first rows of cursor order; matched is the filtered
+  // total before the slice and omitted the members beyond the shown page.
+  const page = await runArgs(['--limit', '3']);
+  expect(page.code).toBe(0);
+  expect(ids(page.result)).toEqual(['root', 'r-0', 'r-1']);
+  expect(page.result).toMatchObject({ matched: 7, omitted: 4, total: 7, complete: true });
+  // The bound composes with the shared filters: matched counts the filtered
+  // total, not the chain size.
+  const filtered = await runArgs(['--priority', 'P2', '--limit', '2']);
+  expect(filtered.code).toBe(0);
+  expect(ids(filtered.result)).toEqual(['root', 'r-0']);
+  expect(filtered.result).toMatchObject({ matched: 6, omitted: 4 });
+  // A limit past the filtered total shows every member with omitted 0 —
+  // still an honest page, never invented counts.
+  const wide = await runArgs(['--limit', '50']);
+  expect(wide.code).toBe(0);
+  expect(ids(wide.result)).toHaveLength(7);
+  expect(wide.result).toMatchObject({ matched: 7, omitted: 0 });
+  // --limit= spelling parses the same.
+  const eq = await runArgs(['--limit=2']);
+  expect(eq.code).toBe(0);
+  expect(ids(eq.result)).toEqual(['root', 'r-0']);
+  // Human output names the page beside the count.
+  const humanOut = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'root', '--limit', '2'],
+    { root: h.root, now: () => 10_000 }, { output: humanOut })).toBe(0);
+  expect(humanOut.mock.calls.flat().join('\n')).toContain('2 of 7 messages matched=7 omitted=5');
+  // Invalid limits are usage errors before any store read.
+  for (const bad of [['--limit'], ['--limit', '0'], ['--limit', '-1'], ['--limit', '1001'],
+    ['--limit', '1.5'], ['--limit', 'abc'], ['--limit='], ['--limit', '--json'],
+    ['--limit', '2', '--limit', '3']]) {
+    const refused = await runArgs(bad);
+    expect(refused.code, JSON.stringify(bad)).toBe(2);
+    expect(refused.result).toBeNull();
+  }
+}, 60000);
+
 it('rejects invalid options before reading and exposes the convention-resolved export', async () => {
   const list = vi.fn(listBusInboxAfter), output = vi.fn(), error = vi.fn();
   for (const args of [[], ['--id'], ['--id', '--json'], ['--id='], ['--id', 'bad id'], ['--id', 'x', '--id', 'y'], ['--id', 'x', '--unknown'], ['--id', 'x', '--json', '--json']]) {

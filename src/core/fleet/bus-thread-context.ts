@@ -64,6 +64,9 @@ export interface BusThreadMessage extends BusInboxReceipt {
 const label = (value: unknown): value is string =>
   typeof value === 'string' && /^[\x21-\x7e]{1,128}(?![\s\S])/.test(value);
 
+/** Largest `--limit` page the reply-chain reads accept — the same bound `phm bus` list reads keep. */
+export const BUS_THREAD_READ_LIMIT_MAX = 1_000;
+
 /**
  * The read filters the reply-chain read shares with every other bus read —
  * the `fleet bus-follow`/`fleet_bus_inbox`/`agents bus inbox` family minus
@@ -175,6 +178,22 @@ export interface BusThreadOptions extends BusInboxOptions {
    * first; the read applies the fields as given.
    */
   filters?: BusThreadFilters;
+  /**
+   * Cap the listed chain members: the first `limit` rows of the filtered
+   * cursor order, `matched` reporting the filtered total before the slice
+   * and `omitted` the members beyond the shown page — the same
+   * honest-truncation pair `busBoardPageRows` and `agents bus claim list
+   * --limit` report, so a capped read never passes a truncated slice off
+   * as the whole chain. Without `limit` every member returns and no counts
+   * are invented. Callers validate `limit` is an integer in
+   * 1..BUS_THREAD_READ_LIMIT_MAX before the store is touched — an invalid
+   * value is a usage error on the CLI surfaces and a refused argument on
+   * the MCP tool, the same split the filters keep; the read itself only
+   * ever sees a validated bound. Live evidence annotates the shown page
+   * only, so a hidden member never costs the hold-store, feed or registry
+   * reads the annotation makes.
+   */
+  limit?: number;
 }
 
 export interface BusThreadResult {
@@ -192,6 +211,14 @@ export interface BusThreadResult {
    * live set `messages` is drawn from.
    */
   total: number;
+  /**
+   * Every filter-matched chain member before the `--limit` slice — the
+   * true filtered total, present only when the read asked for a page.
+   * Equals `total` when no filter hid members.
+   */
+  matched?: number;
+  /** Filter-matched members beyond the shown `messages` page; present only with `matched`. */
+  omitted?: number;
   scannedThrough: number;
   complete: boolean;
   sourceFailure: string | null;
@@ -254,7 +281,7 @@ function busThreadRowFilter(filters: BusThreadFilters, options: BusInboxOptions)
 
 /** Read bounded live pages and recheck TTL before projection. Pages are not an atomic snapshot. */
 export function readBusThread(id: string, options: BusThreadOptions = {}, list = listBusInboxAfter): BusThreadResult {
-  const { liveEvidence = false, filters, ...busOptions } = options;
+  const { liveEvidence = false, filters, limit, ...busOptions } = options;
   const rows: BusInboxReceipt[] = [];
   let cursor = 0, complete = false, failure: string | null = null;
   let now = 0, clockValid = false;
@@ -294,13 +321,23 @@ export function readBusThread(id: string, options: BusThreadOptions = {}, list =
   // filters is an honest no-match, never a proven miss.
   const rootFound = projected.length > 0;
   const match = filters === undefined ? undefined : busThreadRowFilter(filters, busOptions);
-  const messages: BusThreadMessage[] = match === undefined ? projected : projected.filter(match);
+  const matchedRows: BusThreadMessage[] = match === undefined ? projected : projected.filter(match);
+  // --limit keeps the first rows of the filtered cursor order and reports
+  // the honest-truncation pair beside them — matched the filtered total
+  // before the slice, omitted the members beyond the shown page — so a
+  // capped read never passes a truncated slice off as the whole chain.
+  // Math.max guards the negative-slice case; callers already reject it.
+  const messages: BusThreadMessage[] = limit === undefined ? matchedRows
+    : matchedRows.slice(0, Math.max(0, limit));
   // The evidence reads run against the same frozen instant the TTL recheck
   // used, so lease liveness and feed state describe the read's own snapshot.
+  // They annotate the shown page only: a member the limit hid never costs
+  // the hold-store, feed or registry reads the evidence makes.
   if (liveEvidence && messages.length > 0) {
     annotateLiveEvidence(messages, { ...busOptions, now: () => now });
     annotateThreadSenders(messages, busOptions);
   }
   return { schema: 'fleet.bus-thread.v1', requestedId: id, rootFound,
-    messages, total: projected.length, scannedThrough: cursor, complete, sourceFailure: failure };
+    messages, total: projected.length, scannedThrough: cursor, complete, sourceFailure: failure,
+    ...(limit === undefined ? {} : { matched: matchedRows.length, omitted: matchedRows.length - messages.length }) };
 }
