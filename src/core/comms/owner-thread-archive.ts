@@ -60,8 +60,9 @@ function canonicalKey(message: OwnerThreadMessage): string {
  * describe discovery — every retained archive file found and every file the
  * read attempted but could not use — while `matched` reports how many
  * unique archived messages the slice kept inside the page's seq window
- * before the `limit` cap, the same honest-truncation count the live read's
- * `matched` reports.
+ * before the `limit` cap and `omitted` how many of those the cap left
+ * out, the same honest-truncation pair the live read's `matched`/`omitted`
+ * reports.
  */
 export interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
   /** Keep only archived messages with seq below this sequence number. */
@@ -77,7 +78,7 @@ export function readOwnerThreadHistory(options: { runsDir: string }, page: Owner
   // sent-marks leave with it), so either slice of history is honestly empty
   // — never archived rows passed off as still waiting or still unconfirmed.
   if (page.awaiting === true || page.undelivered === true) {
-    return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0, matched: 0 };
+    return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0, matched: 0, omitted: 0 };
   }
   const inView = ownerThreadViewPredicate(page);
   const archives = listOwnerThreadArchives(options);
@@ -118,8 +119,9 @@ export function readOwnerThreadHistory(options: { runsDir: string }, page: Owner
   // `seen` keeps the canonical key of every unique in-window message the
   // slice accepted — including ones the `limit` splice later dropped — so
   // its size is the filtered total before the cap, counted over the
-  // archives actually read. A skipped archive contributes nothing
-  // countable, so `skipped > 0` makes `matched` a floor over readable
-  // archives, never a fabricated total.
-  return { schema: 'comms.owner-thread-history.v1' as const, messages, archives: archives.length, skipped, matched: seen.size };
+  // archives actually read, and `omitted` the matched messages the splice
+  // left out. A skipped archive contributes nothing countable, so
+  // `skipped > 0` makes `matched` (and `omitted` with it) a floor over
+  // readable archives, never a fabricated total.
+  return { schema: 'comms.owner-thread-history.v1' as const, messages, archives: archives.length, skipped, matched: seen.size, omitted: seen.size - messages.length };
 }

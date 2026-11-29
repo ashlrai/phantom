@@ -132,7 +132,9 @@ export interface CommsOwnerThreadDeps {
  * only messages whose `m<seq>` id was absent from the previous sample's
  * page — additions to the visible page, never a delivery cursor; under it
  * `messages` is the newly-appeared subset while `matched` still reports
- * the whole filtered view and the receipt join and the awaiting/undelivered
+ * the whole filtered view and `omitted` every matched message the sample
+ * did not show (`matched` minus the fresh rows, so `matched` always equals
+ * shown plus omitted), the receipt join and the awaiting/undelivered
  * marks cover only the shown rows, and each sample adds `observation`
  * {bounded, selectionReduced, recovered}: bounded is always true — the
  * live window rotates to archives and `--limit` caps the page —
@@ -183,6 +185,11 @@ async function watchOwnerThread(
           receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
           awaitingReply: view.awaitingReply === null ? null : view.awaitingReply.filter(id => freshIds.has(id)),
           undeliveredReplies: view.undeliveredReplies === null ? null : view.undeliveredReplies.filter(id => freshIds.has(id)),
+          // The fresh subset is what this sample shows, so omitted recounts
+          // against it — matched minus the emitted rows — the same rule
+          // `phm comms inbox --watch --new-only` applies; an unreadable
+          // sample keeps the view's own null pair.
+          omitted: view.matched === null ? null : Math.max(0, view.matched - fresh.length),
           observation,
         }));
       } else {
@@ -311,12 +318,13 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
         .map(([channel, receipt]) => `${channel}:${receipt.state}`);
       return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}`;
     });
-    // `matched` is the filtered total before the --limit cap — the same
-    // honest-truncation footer every other paged bus and comms read
-    // prints, so a capped page never passes a truncated slice off as the
-    // whole view. An unreadable thread reports matched: null in --json
-    // and names its own unavailable state, never an invented count.
-    const footer = 'unavailable' in view ? null : `matched=${view.matched}`;
+    // `matched`/`omitted` are the filtered total before the --limit cap and
+    // the matched messages that cap left out — the same honest-truncation
+    // footer every other paged bus and comms read prints, so a capped page
+    // never passes a truncated slice off as the whole view. An unreadable
+    // thread reports matched: null/omitted: null in --json and names its
+    // own unavailable state, never an invented count.
+    const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
     const shown = 'unavailable' in view ? ['(owner thread unavailable)']
       : lines.length > 0 ? lines : ['(empty)'];
     // --frame prints the same rows as one bounded block marked untrusted —

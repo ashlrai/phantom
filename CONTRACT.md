@@ -5449,8 +5449,9 @@ beside the full projection the same way.
 (`phm comms thread --frame <cli>` and `phm fleet owner-history
 --frame <cli>`) — the already-formatted `seq at channel direction
 text` rows with their awaiting/undelivered/receipt annotations and
-the live read's `matched=` filtered-total footer, or
-the `#seq` archive row plus the `archives: …, skipped: …` tail —
+the live read's `matched=`/`omitted=` filtered-total footer, or
+the `#seq` archive row plus the `archives: …, skipped: …, matched: …,
+omitted: …` tail —
 through the same shared line renderer under BEGIN/END UNTRUSTED
 OWNER THREAD markers, so channel-relayed message text reaches a
 CLI's next turn as marked-untrusted data in a single block; `--json`

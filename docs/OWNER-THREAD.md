@@ -78,11 +78,14 @@ one place they can be found. The receipt join and the `awaitingReply` /
 reports marks for rows it hid; an unreadable thread still answers
 `unavailable` with `awaitingReply: null` and `undeliveredReplies: null`
 whatever the filter. `matched` reports the filtered total before the
-`--limit` cap — the same honest-truncation count `--matched` on the bus
-reads and `matched`/`omitted` on the work feed apply — so a capped page
+`--limit` cap and `omitted` the matched messages the cap left out —
+`matched` minus the shown page, the same honest-truncation pair
+`--matched` on the bus reads and `matched`/`omitted` on the work feed
+apply — so a capped page
 never passes a truncated slice off as the whole view; the human output and
-the framed block print it as a `matched=<n>` footer, and an unreadable
-thread reports `matched: null` — unknown stays unknown. The desktop
+the framed block print it as a `matched=<n> omitted=<n>` footer, and an
+unreadable
+thread reports `matched: null` and `omitted: null` — unknown stays unknown. The desktop
 owner-thread API accepts the same
 `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
 `awaiting` and `undelivered` (`true`/`false`) query parameters.
@@ -98,7 +101,8 @@ store passed off as empty — and the shared 32 KiB clip bound states the
 cut. The archive
 read takes the same flag: `phm fleet owner-history --frame <cli>` frames
 the archived page under the same markers, its `archives:`/`skipped:`/
-`matched:` tail inside the block, and the live read's `matched=` footer
+`matched:`/`omitted:` tail inside the block, and the live read's
+`matched=`/`omitted=` footer
 rides inside the
 block beside the rows it counts. The rest of the owner conversation reads take it too:
 `phm mason thread --frame <cli>` frames the merged owner thread,
@@ -116,7 +120,9 @@ waiting on the owner's next message never polls; every view filter and
 messages whose `m<seq>` id was absent from the previous sample's page —
 additions to the visible page, never a delivery cursor; under it
 `messages` is the newly-appeared subset while `matched` still reports
-the whole filtered view, the receipt join and the awaiting/undelivered
+the whole filtered view and `omitted` every matched message the sample
+did not show (`matched` minus the fresh rows, so `matched` always equals
+shown plus omitted), the receipt join and the awaiting/undelivered
 marks cover only the shown rows, and each sample adds `observation`
 {bounded, selectionReduced, recovered}: bounded is always true — the
 live window rotates to archives and `--limit` caps the page —
@@ -206,8 +212,9 @@ the shared predicate, so "what did the owner say about X on Telegram
 before the live window" is one filtered call, not manual paging. There
 `--before-at` is the recorded-time ceiling while `--before <seq>` stays
 the sequence cursor. `matched` reports the filtered total inside the
-page's seq window before the `--limit` cap — the same honest-truncation
-count the live read reports — counted over the archives actually read,
+page's seq window before the `--limit` cap and `omitted` the matched
+messages the cap left out — the same honest-truncation
+pair the live read reports — counted over the archives actually read,
 so `skipped > 0` makes it a floor rather than a fabricated total. Neither
 live-window mark — `awaiting` nor
 `undelivered` — covers archived messages, so a page asked for either is
