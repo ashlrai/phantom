@@ -33,10 +33,11 @@ const message = (over: Partial<AgentMessage> = {}): AgentMessage => ({
   ...over,
 });
 
-const page = (over: Partial<AgentMessages> = {}): AgentMessages => ({
-  schema: 'agent-messages.v1', source: 'available',
-  messages: [message()], matched: 1, skipped: 0, ...over,
-});
+const page = (over: Partial<AgentMessages> = {}): AgentMessages => {
+  const merged = { schema: 'agent-messages.v1' as const, source: 'available' as const,
+    messages: [message()], matched: 1, skipped: 0, ...over };
+  return { ...merged, omitted: merged.matched - merged.messages.length };
+};
 
 afterEach(async () => {
   await Promise.all(connections.splice(0).map(client => client.close()));

@@ -24,19 +24,21 @@ export interface BusRecent {
   messages: BusRecentMessage[] | null;
   /** Messages the filters kept before the page bound; null when the bus could not be read (unknown, not zero). */
   matched: number | null;
+  /** Matched messages beyond the shown page; null when `matched` is null. */
+  omitted: number | null;
   /** Damaged bus rows skipped while reading. */
   skipped: number;
 }
 
 const short = (text: string): string => text.length <= BUS_RECENT_SUMMARY_MAX ? text : `${text.slice(0, BUS_RECENT_SUMMARY_MAX - 1).trimEnd()}…`;
 
-/** Pure: the agents-messages read in, the typed list out — matched and skipped
- * pass through so the digest never hides the true filtered total or damaged
- * rows the shared pipeline already counted. */
+/** Pure: the agents-messages read in, the typed list out — matched, omitted
+ * and skipped pass through so the digest never hides the true filtered total,
+ * the rows beyond the page or damaged rows the shared pipeline already counted. */
 export function buildBusRecent(asOf: string, agents: AgentsMessages): BusRecent {
   return { schema: BUS_RECENT_SCHEMA, as_of: asOf,
     messages: agents.messages && agents.messages.map(m => ({ at: m.at, from: m.fromName, to: m.toName, kind: m.kind, summary: short(m.summary) })),
-    matched: agents.matched, skipped: agents.skipped };
+    matched: agents.matched, omitted: agents.omitted, skipped: agents.skipped };
 }
 
 /** `since`/`before` take 10m, 2h, 1d, epoch ms or ISO (`before` exclusive); every other filter is the `phm messages` vocabulary `phm agents messages` forwards. exit-code hint: ok false is a bad flag. */

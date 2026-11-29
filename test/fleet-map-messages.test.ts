@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { cmdFleetMessages } from '../src/cli/fleet-messages.js';
 import { cmdFleetMap } from '../src/cli/fleet-map.js';
 import { cmdFleetMapMessages } from '../src/cli/fleet-map-messages.js';
-import type { AshlrConfig } from '../src/core/config.js';
+import type { AshlrConfig } from '../src/core/types.js';
 import type { AgentMessage } from '../src/core/fleet/agent-messages.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { buildMapMessages, formatMapMessagesText, MAP_MESSAGES_PATH, mapMessagesResponse,
@@ -30,7 +30,7 @@ const read = (root: string, input: MapMessagesFlags = {}, options: MapMessagesOp
   if (!result.ok) throw new Error(result.error);
   return result.result;
 };
-const KEYS = ['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'matched', 'skipped'];
+const KEYS = ['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'matched', 'omitted', 'skipped'];
 const msg = (id: string, at: number, summary = id): AgentMessage => ({
   id, ts: new Date(at).toISOString(), priority: 'P2',
   from: { name: 'claude', lane: 'claude' }, to: { name: 'codex', lane: 'codex' },
@@ -40,7 +40,7 @@ describe('fleet map messages', () => {
   it('empty bus: no messages, stable schema and key order', () => {
     const none = read(store());
     expect(none).toEqual({ schema: 'fleet.map-messages.v1', version: 1, generatedAt: '2026-11-18T12:01:00.000Z', since: '2026-11-18T11:46:00.000Z',
-      source: 'missing', messages: [], matched: 0, skipped: 0 });
+      source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 });
     expect(Object.keys(none)).toEqual(KEYS);
     expect(formatMapMessagesText(none)).toBe('0 agent messages since 2026-11-18 11:46 UTC.');
     expect(readMapMessages({ since: 'soon' }, { root: store() }))
@@ -135,7 +135,7 @@ describe('fleet map messages', () => {
     expect(summaries({ agent: 'claude', with: 'codex' })).toEqual(['RQ-ONE-1 shipped the patch']);
     // matched counts the filtered set before --limit pages it.
     const filtered = read(root, { from: 'claude', limit: '1' });
-    expect(filtered).toMatchObject({ matched: 3 });
+    expect(filtered).toMatchObject({ matched: 3, omitted: 2 });
     expect(filtered.messages).toHaveLength(1);
     // The same parser refuses what phm messages refuses.
     expect(readMapMessages({ with: 'codex' }, { root, now: () => NOW }))
@@ -179,7 +179,7 @@ describe('fleet map messages', () => {
     expect(buildMapMessages({ source: 'available', skipped: 0, matched: [msg('b', T0 + 1_000), msg('a', T0)] },
       { since: T0 - 1, limit: 1 }, NOW).messages).toHaveLength(1);
     expect(buildMapMessages({ source: 'unavailable', skipped: 3, matched: [] }, { since: T0 - 1 }, NOW))
-      .toMatchObject({ messages: null, matched: null, skipped: 3 });
+      .toMatchObject({ messages: null, matched: null, omitted: null, skipped: 3 });
   });
 
   it('exposes scrubbed display text and never the raw envelope', () => {
@@ -195,7 +195,7 @@ describe('fleet map messages', () => {
     const root = store([[T0, 'claude', 'codex', 'hello']]);
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{broken');
     const result = read(root);
-    expect(result).toMatchObject({ source: 'unavailable', messages: null, matched: null });
+    expect(result).toMatchObject({ source: 'unavailable', messages: null, matched: null, omitted: null });
     expect(formatMapMessagesText(result)).toBe('Agent messages: unknown (the agent bus could not be read).');
     expect(mapMessagesResponse(MAP_MESSAGES_PATH, { root, now: () => NOW })).toEqual({ status: 503, body: result });
   });

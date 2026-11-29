@@ -1216,10 +1216,13 @@ describe('agent conversation threads in the unified inbox', () => {
   });
 
   it('reports unavailable and degraded reads honestly and uses the seam', async () => {
-    const convStub = (over: Partial<AgentConversations>): AgentConversations => ({
-      schema: 'agents.conversations.v1', version: 1, generatedAt: new Date(now).toISOString(),
-      source: 'available', conversations: [], matched: 0, waiting: 0, skipped: 0, ...over,
-    });
+    const convStub = (over: Partial<AgentConversations>): AgentConversations => {
+      const merged = { schema: 'agents.conversations.v1' as const, version: 1 as const,
+        generatedAt: new Date(now).toISOString(), source: 'available' as const,
+        conversations: [] as AgentConversations['conversations'], matched: 0 as AgentConversations['matched'],
+        waiting: 0 as AgentConversations['waiting'], skipped: 0, ...over };
+      return { ...merged, omitted: merged.matched === null || merged.conversations === null ? null : merged.matched - merged.conversations.length };
+    };
     const seen: unknown[] = [];
     const degraded = await readUnifiedInbox({ runsDir, busRoot, now: () => now,
       readConversations: (query) => { seen.push(query); return convStub({ skipped: 2 }); } });

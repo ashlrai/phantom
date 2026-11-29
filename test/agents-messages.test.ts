@@ -30,8 +30,8 @@ describe('phm agents messages', () => {
   it('an empty bus: no messages, no lines, schema and version in stable key order', () => {
     const none = read(store());
     expect(none).toEqual({ schema: 'agents.messages.v1', version: 1, generatedAt: '2026-11-18T12:01:00.000Z', since: '2026-11-18T11:01:00.000Z',
-      source: 'missing', messages: [], pairs: [], matched: 0, skipped: 0 });
-    expect(Object.keys(none)).toEqual(['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'pairs', 'matched', 'skipped']);
+      source: 'missing', messages: [], pairs: [], matched: 0, omitted: 0, skipped: 0 });
+    expect(Object.keys(none)).toEqual(['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'pairs', 'matched', 'omitted', 'skipped']);
     expect(formatAgentsMessagesText(none)).toBe('No agent-to-agent messages since 2026-11-18 11:01 UTC.');
   });
 
@@ -63,7 +63,7 @@ describe('phm agents messages', () => {
     expect(read(root).matched).toBe(3);
     expect(read(root, { since: '3h' }).matched).toBe(4);
     expect(read(root, { since: '30s' }).matched).toBe(0);
-    expect(read(root, { limit: '1' })).toMatchObject({ matched: 3, messages: [{ summary: 'thanks, next the docs' }] });
+    expect(read(root, { limit: '1' })).toMatchObject({ matched: 3, omitted: 2, messages: [{ summary: 'thanks, next the docs' }] });
     expect(readAgentsMessages({ since: 'soon' }, { root })).toEqual({ ok: false, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' });
     expect(readAgentsMessages({ before: 'soon' }, { root })).toEqual({ ok: false, error: '--before takes 10m, 2h, 1d, epoch ms or an ISO time.' });
     expect(readAgentsMessages({ limit: '0' }, { root })).toEqual({ ok: false, error: '--limit takes 1..1024.' });
@@ -193,7 +193,7 @@ describe('phm agents messages', () => {
 
   it('an unreadable bus is unknown, not zero', () => {
     const result = buildAgentsMessages({ source: 'unavailable', matched: [], skipped: 2 }, { since: T0 }, NOW);
-    expect(result).toMatchObject({ messages: null, pairs: null, matched: null, skipped: 2 });
+    expect(result).toMatchObject({ messages: null, pairs: null, matched: null, omitted: null, skipped: 2 });
     expect(formatAgentsMessagesText(result)).toBe('Agent messages: unknown (the agent bus could not be read).');
   });
 

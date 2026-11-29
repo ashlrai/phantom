@@ -26,7 +26,7 @@ const read = (root: string, since?: string, before?: string): BusRecent => {
 describe('phm bus recent', () => {
   it('an empty bus reads "No messages yet." with a schema id and an as_of time', () => {
     const none = read(store());
-    expect(none).toEqual({ schema: BUS_RECENT_SCHEMA, as_of: '2026-11-18T12:01:00.000Z', messages: [], matched: 0, skipped: 0 });
+    expect(none).toEqual({ schema: BUS_RECENT_SCHEMA, as_of: '2026-11-18T12:01:00.000Z', messages: [], matched: 0, omitted: 0, skipped: 0 });
     expect(formatBusRecentText(none)).toBe('No messages yet.');
   });
 
@@ -34,8 +34,9 @@ describe('phm bus recent', () => {
     const busy = read(store([[T0, 'leader', 'claude', 'please look at the build'], [T0 + 1_000, 'claude', 'leader', 'on it?'], [T0 + 2_000, 'claude', 'RQ-ONE', 'start the docs']]));
     expect(busy.messages!.map(m => `${m.from}>${m.to}`)).toEqual(['claude>RQ-ONE', 'claude>leader', 'leader>claude']);
     expect(Object.keys(busy.messages![0]!)).toEqual(['at', 'from', 'to', 'kind', 'summary']);
-    expect(Object.keys(busy)).toEqual(['schema', 'as_of', 'messages', 'matched', 'skipped']);
+    expect(Object.keys(busy)).toEqual(['schema', 'as_of', 'messages', 'matched', 'omitted', 'skipped']);
     expect(busy.matched).toBe(3);
+    expect(busy.omitted).toBe(0);
     expect(busy.skipped).toBe(0);
   });
 
@@ -159,10 +160,11 @@ describe('phm bus recent', () => {
   it('an unreadable bus reports matched null beside messages null — unknown, never an invented count', () => {
     const unavailable: AgentsMessages = { schema: 'agents.messages.v1', version: 1,
       generatedAt: new Date(NOW).toISOString(), since: new Date(T0).toISOString(),
-      source: 'unavailable', messages: null, pairs: null, matched: null, skipped: 2 };
+      source: 'unavailable', messages: null, pairs: null, matched: null, omitted: null, skipped: 2 };
     const recent = buildBusRecent(new Date(NOW).toISOString(), unavailable);
     expect(recent.messages).toBeNull();
     expect(recent.matched).toBeNull();
+    expect(recent.omitted).toBeNull();
     expect(recent.skipped).toBe(2);
     expect(formatBusRecentText(recent)).toBe('Agent messages: unknown (the agent bus could not be read).');
   });

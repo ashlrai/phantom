@@ -45,9 +45,10 @@
  *
  * The result is the projection untouched plus the MCP envelope metadata:
  * `source` keeps missing/unavailable honest — an unreadable store or
- * registry leaves `conversations`, `matched` and `waiting` null, never an
+ * registry leaves `conversations`, `matched`, `omitted` and `waiting` null, never an
  * invented empty thread list — `matched` reports every thread the filters
- * kept before `limit` cut the page, `waiting` counts the unfiltered
+ * kept before `limit` cut the page, `omitted` the matched threads beyond
+ * the shown page, `waiting` counts the unfiltered
  * waiting threads, `skipped` counts damaged bus rows, and each thread
  * reports its participants, scrubbed subject, message count, last
  * activity, state, waiting detail, job links, cross-links and member
@@ -230,12 +231,12 @@ export type FleetAgentConversationsResult = AgentConversations & {
  * One conversation page through the shared `readAgentConversations`
  * projection — the identical read `phm agents conversations` and the API
  * endpoint run, so reply-chain grouping, identity-label matching,
- * waiting-on scope, per-filter semantics, `matched`/`waiting`/`skipped`
+ * waiting-on scope, per-filter semantics, `matched`/`omitted`/`waiting`/`skipped`
  * honesty and unavailable-source nulls can never diverge between the
  * CLI, the API and this tool. `waiting`/`blocked` map to the query's
  * `waitingOnly`/`blockedOnly` exactly as `--waiting`/`?waiting=1` do.
- * The projection's `source`, `conversations`, `matched`, `waiting` and
- * `skipped` pass through untouched — a missing or unreadable store or
+ * The projection's `source`, `conversations`, `matched`, `omitted`,
+ * `waiting` and `skipped` pass through untouched — a missing or unreadable store or
  * registry stays `missing`/`unavailable` with null counts, never an
  * invented empty thread list — under the standard MCP envelope metadata.
  */
