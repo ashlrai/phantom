@@ -64,7 +64,14 @@ the CLI's binary at the usual install locations (file presence only; nothing
 is executed and no sign-in is checked). The reply names any cap it cannot
 find under `unverifiedCaps` in `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
-is installed, so install it or rejoin without the cap. `phm node status` and
+is installed, so install it or rejoin without the cap. For the `codex` and
+`claude` caps the join goes one step further and runs the same sign-in
+check a bare join pays, limited to the advertised providers: a failed or
+incomplete check is named under `providerSignIn` in `--json` (`signed-out`
+or `unknown`) with a plain-words line naming the provider's login command.
+The caps stay advertised since you asserted them, but jobs requiring them
+will route here and cannot run until that login succeeds on this machine.
+`phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and

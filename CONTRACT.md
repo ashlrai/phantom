@@ -2762,7 +2762,7 @@ own CLI documents. `worker.ts` adds
 `probeProviderBinaries(run?, deps?) => ProviderBinaries`,
 `probeProviderStates(run?, deps?) => ProviderProbe[]` — the same exit-code-only
 sign-in probe kept per provider (`signIn` `ok`/`failed`/`unknown`/`absent`,
-`binary` the resolved path or null) so the bare `phm node join` reply can name
+`binary` the resolved path or null) so the `phm node join` reply can name
 an installed CLI whose sign-in check did not pass —
 `classifyRunnerReply(code, fenced, stdout)`, `PACK_FAILURE_LIMIT` (2), and an
 optional third `binaryDeps` argument to `probeNodeLanes`. `NodeRunnerRequest` gains

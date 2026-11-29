@@ -104,7 +104,16 @@ that names a known agent CLI (`codex`, `claude` or a community harness) is
 looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never
-refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
+refuses the join. The same probe that detects the sign-in lanes also reports
+`providerSignIn` in `--json`: an installed `codex` or `claude` CLI whose
+login check fails or cannot complete is named with its verdict
+(`signed-out` or `unknown`), and text mode prints the provider's login
+command. A bare join names them so the operator knows which lane to sign in
+to; an explicit `--caps` that advertises `codex` or `claude` runs the same
+check filtered to the advertised providers — the caps stay advertised (the
+operator asserted them) but the warning says jobs requiring them will route
+here and cannot run until the provider's login command succeeds on this
+machine. A job with no live node prints a `phm node join --owner` fix that names the
 caps it needs.
 
 To send real work instead of an empty claim, embed the task text in the job:

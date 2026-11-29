@@ -37,11 +37,12 @@ export interface NodeFleetDeps {
    * An explicit --caps skips the lane probe — though a --caps that advertises
    * gh still pays the one gh login check the reply reports as ghAuth. */
   providerLanes?: () => string[];
-  /** Test seam for the bare join's per-provider sign-in detail — the verdicts
+  /** Test seam for the join's per-provider sign-in detail — the verdicts
    * behind the lane probe that name an installed CLI whose sign-in check did
-   * not pass; defaults to this machine's real probe. Consulted only on a bare
-   * join; an injected providerLanes without this seam reports no detail, the
-   * same "machine probe stubbed" boundary installedClis follows. */
+   * not pass; defaults to this machine's real probe. Consulted on a bare
+   * join, and on an explicit --caps that advertises a sign-in provider
+   * (codex/claude); an injected providerLanes without this seam reports no
+   * detail, the same "machine probe stubbed" boundary installedClis follows. */
   providerStates?: () => ProviderProbe[];
   /** Test seam for the bare join's installed-agent-CLI probe (file presence at
    * allowlisted paths only — no execution, no sign-in check, no credential
@@ -269,11 +270,22 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // caps are advertised at join time only.
     const providerSignIn = out['providerSignIn'] as Record<string, string> | undefined;
     if (providerSignIn !== undefined) {
+      // autoCaps absent means an explicit --caps join: the named providers are
+      // already advertised, so the verdict warns that jobs will route to a
+      // lane whose sign-in check failed — and the fix is the provider's own
+      // login, not a re-join (the advertised cap does not depend on sign-in).
+      const advertised = out['autoCaps'] === undefined;
       for (const [provider, verdict] of Object.entries(providerSignIn)) {
         const login = PROVIDER_LOGIN_COMMANDS[provider as keyof typeof PROVIDER_LOGIN_COMMANDS] ?? `${provider} login`;
-        lines.push(verdict === 'signed-out'
-          ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
-          : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
+        if (advertised) {
+          lines.push(verdict === 'signed-out'
+            ? `${provider} is advertised but this machine's ${provider} sign-in check reports signed-out — jobs requiring ${provider} will route here and cannot run until \`${login}\` runs on this machine.`
+            : `${provider} is advertised but this machine could not check its ${provider} sign-in — jobs requiring ${provider} route here; if it is signed out run \`${login}\`.`);
+        } else {
+          lines.push(verdict === 'signed-out'
+            ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
+            : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
+        }
       }
     }
     // gh is advertised but this machine's login is not verified ok: name the
@@ -560,7 +572,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     }
     // Parsing happens first and the store modules load after it, so a usage error never touches (or creates) state.
     const [{ DriveNodes, LocalNodesStore }, { probeLocalAuth }, { ashlrHome, ashlrHomePath }, { canonicalPath, privateDirectory }, { join },
-      { localPhmVersion, versionCap, versionFromCaps, planNodeSelfUpdate }, { probeLocalLanePlan }, { installedAgentClis, unverifiedCliCaps }] = await Promise.all([
+      { localPhmVersion, versionCap, versionFromCaps, planNodeSelfUpdate }, { probeLocalLanePlan }, { installedAgentClis, isNodeProvider, unverifiedCliCaps }] = await Promise.all([
       import('../core/drive/nodes/index.js'), import('../core/drive/nodes/auth-probe.js'),
       import('../core/cloud/store.js'), import('../core/universe/artifacts.js'), import('node:path'),
       import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js'),
@@ -593,6 +605,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // gh auth" until the first --probe-auth beat. Only the standalone path
     // sets it — the SSH endpoint's join leaves auth to worker beats.
     let joinAuth: NodeAuth | undefined;
+    // The sign-in verdicts an explicit --caps join pays for the advertised
+    // providers (codex/claude — the lanes probeProviderStates can check):
+    // the operator's caps stand — a signed-out lane is still advertised —
+    // but the reply names the failed check so jobs requiring it do not read
+    // as verified work this machine cannot run. 'ok' stays quiet and 'absent'
+    // is the binary check's verdict (unverifiedCaps names it), so only a
+    // present binary whose sign-in check failed or could not complete rides
+    // providerSignIn — the same field and verdict vocabulary a bare join
+    // reports, under the same warn-never-refuse contract.
+    let explicitProviderSignIn: Record<string, string> | undefined;
     if (verb === 'join') {
       // A standalone join defaults --node to this computer's sanitized hostname,
       // the same default a pool join applies. Like the version cap below it stays
@@ -696,6 +718,26 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
           try { joinAuth = (deps.probeAuth ?? probeLocalAuth)(); } catch { joinAuth = 'unknown'; }
         }
       }
+      // An explicit --caps that advertises a sign-in provider pays the same
+      // exit-code-only probe a bare join runs, filtered to the advertised
+      // providers: the caps are the operator's manual advertisement and stay
+      // advertised — a signed-out lane is not stripped — but the reply names
+      // the verdict so the first unrouted job does not discover the mismatch.
+      // Only codex and claude have a sign-in probe; community CLI caps keep
+      // the binary-presence check (unverifiedCaps) as their only verdict.
+      // A probe that cannot run reports no verdict — the caps stand.
+      if (autoCaps === undefined) {
+        const wanted = new Set(nodeFleetListItems(flags.get('--caps'), '--caps').filter(isNodeProvider));
+        if (wanted.size > 0) {
+          try {
+            const { probeProviderStates } = await import('../core/drive/nodes/worker.js');
+            const signIn = (deps.providerStates ?? probeProviderStates)()
+              .filter(p => wanted.has(p.provider) && (p.signIn === 'failed' || p.signIn === 'unknown'))
+              .map(p => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown'] as const);
+            if (signIn.length > 0) explicitProviderSignIn = Object.fromEntries(signIn);
+          } catch { /* no verdict: the advertised caps stand */ }
+        }
+      }
     }
     // rejoinWatch: this path only runs with no pool config (or an injected
     // store), so a session-expired fix may name `join --watch` — the command
@@ -760,6 +802,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
         if (unverified.length > 0) out['unverifiedCaps'] = unverified;
       }
+      // An explicit --caps that advertises a sign-in provider gets the same
+      // providerSignIn verdicts a bare join reports — here the named caps are
+      // already advertised, so the field reads "these lanes' sign-in checks
+      // did not pass" rather than "these were not auto-detected".
+      if (explicitProviderSignIn !== undefined) out['providerSignIn'] = explicitProviderSignIn;
     }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
     // `phm node plan` routes, so name that assignment — a node id, or the plan's
