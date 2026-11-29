@@ -204,8 +204,8 @@ body}` — the id after `RQ-PHX-`, an allow-listed lane and tier, and the
 prompt body — and publishes the validated job file into the drop lane. It
 answers 201 `{v:1, status:'written', file, bytes, at}` on success, 400
 `{status:'invalid', reasons}` on a contract violation, 409 `{status:'exists'}`
-when the id is already spent, 507 `{status:'full'}` when the prompt queue
-holds forty or more jobs, or 503 when the write fails.
+when the id is already spent, 507 `{status:'full'}` when forty or more lines in
+`queue/ready.tsv` start with `RQ-PHX-`, or 503 when the write fails.
 
 A `400` with `VERSE_INVALID` indicates invalid input on routes using that code;
 some handlers return a plain error instead. `401` means read or mutation

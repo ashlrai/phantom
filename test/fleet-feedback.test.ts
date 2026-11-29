@@ -117,8 +117,9 @@ describe('feedback scan and digest', () => {
     s.coverageComplete = false;
     expect((await runFeedback({ ...options(), apply: true }, deps(s))).queued).toEqual([]);
     await utimes(join(root, 'feedback/cycle'), new Date(0), new Date(0));
-    await mkdir(join(root, 'queue/prompts'), { recursive: true });
-    await Promise.all(Array.from({ length: 40 }, (_, i) => writeFile(join(root, `queue/prompts/RQ-PHX-JOB${i}.md`), '')));
+    await mkdir(join(root, 'queue'), { recursive: true });
+    const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-JOB${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-JOB${i}.md`);
+    await writeFile(join(root, 'queue', 'ready.tsv'), rows.join('\n'));
     expect((await runFeedback({ ...options(), apply: true }, deps())).queued).toEqual([]);
     const unavailable = { ...deps(), read: async () => { throw new Error('private failure'); } };
     expect((await runFeedback({ ...options(), apply: true }, unavailable)).errors).toContain('coverage-incomplete');
