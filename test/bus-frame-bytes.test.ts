@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   AGENT_CHANNELS_FRAME_BEGIN, AGENT_CHANNELS_FRAME_END, AGENT_CHAT_FRAME_BEGIN, AGENT_CHAT_FRAME_END,
-  AGENT_IDENTITIES_FRAME_BEGIN, AGENT_IDENTITIES_FRAME_END, AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
+  AGENT_IDENTITIES_FRAME_BEGIN, AGENT_IDENTITIES_FRAME_END, AGENT_MESH_FRAME_BEGIN, AGENT_MESH_FRAME_END,
+  AGENT_ROSTER_FRAME_BEGIN, AGENT_ROSTER_FRAME_END,
   BOT_RECORDS_FRAME_BEGIN, BOT_RECORDS_FRAME_END, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END,
   BUS_FEED_FRAME_BEGIN, BUS_FEED_FRAME_END,
   BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END,
@@ -15,7 +16,7 @@ import {
   SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
-  frameAgentChat, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
+  frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
@@ -139,6 +140,9 @@ describe('bus frame UTF-8 byte budget', () => {
     ['bus-channels', AGENT_CHANNELS_FRAME_BEGIN, AGENT_CHANNELS_FRAME_END,
       (text: string) => frameBusChannelList('codex',
         Array(200).fill(`#${text}  members=atlas,nova  createdBy=atlas  createdAt=2026-01-01T00:00:00.000Z`))],
+    ['bus-mesh', AGENT_MESH_FRAME_BEGIN, AGENT_MESH_FRAME_END,
+      (text: string) => frameAgentMesh('codex',
+        Array(200).fill(`agent:nova  claude  active  2026-01-01T00:00:00.000Z  ${text}`))],
     // 199 text rows plus the waiting/sourceState tail make the 200 rows the
     // omission-count assertion below is written against.
     ['teammate-texts', TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
