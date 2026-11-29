@@ -9,7 +9,7 @@ import { defaultChannelSources } from '../src/core/fleet/channel-health.js';
 const at = '2026-11-13T17:55:00.000Z';
 const nextAt = '2026-11-13T17:59:00.000Z';
 const generation = (timestamp = at): AckEvidence => ({
-  sourceState: 'ok', malformedRows: 0, deliveryProof: false,
+  sourceState: 'ok', malformedRows: 0, deliveryProof: false, matched: 2, omitted: 0, tailTruncated: false,
   rows: [
     { timestamp, rowid: 1, status: 'accepted', delivery: 'unknown' },
     { timestamp: nextAt, rowid: 2, status: 'duplicate', delivery: 'unknown' },

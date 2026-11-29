@@ -95,6 +95,10 @@ is a coordination receipt, not proof a job executed.
 
 `fleet_imessage_path` takes no arguments. `fleet_imessage_acks` accepts
 `limit` 1–100 (default 20); the CLI also supports an exact `--rowid` selector.
+The page reports `matched` (valid rows in the scanned window before `limit`),
+`omitted` (rows beyond the shown page) and `tailTruncated` (the 256 KiB tail
+bound cut older history) — null when the journal is unreadable, never an
+invented count.
 `fleet_imessage_tasks` accepts `limit` 1–100 (default 20) and optional exact
 `jobId`, `peer`, `state` and `kind` selectors, all ANDed; selection happens
 before truncation, and the page reports `matched` (the filtered total) and
