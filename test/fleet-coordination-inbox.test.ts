@@ -164,10 +164,37 @@ describe('fleet coordination inbox read filters', () => {
     expect(json.proposals).toEqual([]);
   });
 
+  it('reports per-class coverage and caps messages in ledger order', async () => {
+    await seed();
+    const all = await inbox('bob');
+    expect(all.json.coverage).toEqual({
+      messages: { matched: 3, omitted: 0 },
+      proposals: { matched: 2, omitted: 0 },
+    });
+
+    for (let i = 0; i < 55; i++) {
+      await post('alice', 'zoe', `bulk ${i}`, 10_000 + i, `m-bulk-${i}`);
+    }
+    at(70_000);
+    const zoe = await inbox('zoe');
+    expect(zoe.code).toBe(0);
+    expect(zoe.json.messages).toHaveLength(50);
+    expect(zoe.json.messages[0].id).toBe('m-all');
+    expect(zoe.json.messages[1].id).toBe('m-bulk-0');
+    expect(zoe.json.messages.at(-1).id).toBe('m-bulk-48');
+    expect(zoe.json.coverage.messages).toEqual({ matched: 56, omitted: 6 });
+    expect(zoe.json.coverage.proposals).toEqual({ matched: 0, omitted: 0 });
+
+    const filtered = await inbox('zoe', ['--contains', 'bulk 54']);
+    expect(filtered.json.messages).toEqual([expect.objectContaining({ id: 'm-bulk-54' })]);
+    expect(filtered.json.coverage.messages).toEqual({ matched: 1, omitted: 0 });
+  });
+
   it('keeps an unreadable ledger unknown instead of fabricating rows', async () => {
     vi.stubEnv('PHANTOM_FLEET_LEDGER_PATH', join(dir, 'missing', 'coordination.jsonl'));
     const { code, json } = await inbox('bob', ['--from', 'alice', '--contains', 'deploy']);
     expect(code).toBe(1);
-    expect(json).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [] });
+    expect(json).toMatchObject({ schema: 'fleet.coordination.v1', state: 'unknown', messages: [], proposals: [],
+      coverage: { messages: { matched: null, omitted: null }, proposals: { matched: null, omitted: null } } });
   });
 });

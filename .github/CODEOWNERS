@@ -798,6 +798,7 @@
 /test/improve-self-tick-backlog.test.ts @masonwyatt23
 /test/improve-selfrun-backlog.test.ts @masonwyatt23
 /test/improve-session-failover-backlog.test.ts @masonwyatt23
+/test/improve-session-guidance-backlog.test.ts @masonwyatt23
 /test/improve-session-handoff-backlog.test.ts @masonwyatt23
 /test/improve-shadow-route-backlog.test.ts @masonwyatt23
 /test/improve-skill-evidence-backlog.test.ts @masonwyatt23

@@ -9,6 +9,7 @@ import type { FleetAssignment, FleetBoard, FleetMessage } from './coordination.j
 
 const IDENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CONTAINS_MAX = 512;
+const INBOX_VIEW_CAP = 50;
 
 export interface CoordinationInboxFilters {
   /** Exact sender label; proposals carry no sender and never match it. */
@@ -60,14 +61,25 @@ export function parseCoordinationInboxFilters(input: CoordinationInboxFilterInpu
   return { ok: true, filters };
 }
 
+interface CoordinationInboxCoverage {
+  matched: number | null;
+  omitted: number | null;
+}
+
 export interface CoordinationInboxView {
   schema: 'fleet.coordination.v1';
   state: 'known' | 'unknown';
   messages: FleetMessage[];
   proposals: FleetAssignment[];
+  coverage: { messages: CoordinationInboxCoverage; proposals: CoordinationInboxCoverage };
 }
 
 const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
+
+function inboxPage<T>(rows: T[]): { shown: T[]; coverage: CoordinationInboxCoverage } {
+  const shown = rows.slice(0, INBOX_VIEW_CAP);
+  return { shown, coverage: { matched: rows.length, omitted: rows.length - shown.length } };
+}
 
 /**
  * The agent's inbox: live messages addressed to it or `all`, plus proposals
@@ -77,10 +89,23 @@ const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
  * the bus reads apply. `--contains` keeps messages whose scrubbed body and
  * proposals whose repo and task carry the needle; `--from` keeps only posts
  * the named sender label wrote, so every proposal drops out of a sender
- * read. An unknown board stays unknown with empty lists — filters never
- * fabricate rows.
+ * read. Each class keeps the first 50 matches in ledger order and reports
+ * counts before and beyond the cap. An unknown board has empty lists and
+ * null counts.
  */
 export function projectCoordinationInbox(board: FleetBoard, agent: string, filters: CoordinationInboxFilters = {}): CoordinationInboxView {
+  if (board.state === 'unknown') {
+    return {
+      schema: board.schema,
+      state: board.state,
+      messages: [],
+      proposals: [],
+      coverage: {
+        messages: { matched: null, omitted: null },
+        proposals: { matched: null, omitted: null },
+      },
+    };
+  }
   const windowed = (at: number): boolean =>
     (filters.since === undefined || at >= filters.since) &&
     (filters.before === undefined || at < filters.before);
@@ -94,5 +119,13 @@ export function projectCoordinationInbox(board: FleetBoard, agent: string, filte
     proposal.to === agent &&
     windowed(proposal.at) &&
     (needle === undefined || fold(`${proposal.repo} ${proposal.task}`).includes(needle)));
-  return { schema: board.schema, state: board.state, messages, proposals };
+  const messagePage = inboxPage(messages);
+  const proposalPage = inboxPage(proposals);
+  return {
+    schema: board.schema,
+    state: board.state,
+    messages: messagePage.shown,
+    proposals: proposalPage.shown,
+    coverage: { messages: messagePage.coverage, proposals: proposalPage.coverage },
+  };
 }

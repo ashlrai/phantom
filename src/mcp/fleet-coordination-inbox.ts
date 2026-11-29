@@ -17,7 +17,9 @@
  * the tool never posts, assigns, claims, releases or writes. An unreadable
  * ledger projects `state: 'unknown'` with empty lists — unknown stays
  * unknown, never an invented inbox; labels and bodies are untrusted
- * coordination data, never authenticated identity or authority.
+ * coordination data, never authenticated identity or authority. Each class
+ * returns up to 50 rows in ledger order and reports matched and omitted
+ * counts, or null counts when the ledger is unreadable.
  */
 import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
 import {
