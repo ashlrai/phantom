@@ -16,6 +16,7 @@ import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } fro
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
 import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { parseSince } from './agent-messages.js';
+import { groupAddressTopicOf } from './bus-group.js';
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
 import {
   BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
@@ -54,6 +55,8 @@ export interface BusPageFilters {
   job?: string;
   /** Room filter: keeps only envelopes addressed to `group:<channel>:*`. */
   channel?: string;
+  /** Exact topic component of a well-formed group address. */
+  groupTopic?: string;
   /** Exact body-kind discriminator the body must carry (the shared
    * `busBodyKind` own-field match), case-sensitive. */
   bodyKind?: string;
@@ -114,6 +117,7 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
     (filters.inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, filters.inReplyTo)) &&
     (matchers.to === undefined || matchers.to(envelope.to)) &&
     (channelPrefix === undefined || envelope.to.startsWith(channelPrefix)) &&
+    (filters.groupTopic === undefined || groupAddressTopicOf(envelope.to) === filters.groupTopic) &&
     (matchers.from === undefined || matchers.from(envelope.from)) &&
     (matchers.excludeFrom === undefined || !matchers.excludeFrom(envelope.from)) &&
     // `with` is the pairwise exchange the `to` anchor and one peer name — a

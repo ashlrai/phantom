@@ -56,7 +56,7 @@ export interface FleetBusInboxDeps {
 }
 
 const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from', 'with', 'matched',
-  'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'bodyKind', 'result', 'channel', 'since', 'before', 'contains']);
+  'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'bodyKind', 'result', 'channel', 'groupTopic', 'since', 'before', 'contains']);
 /** The printable-label rule `--thread`, `--job` and the address fields share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
@@ -125,10 +125,11 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     filters.result = result as WorkResultOutcome;
   }
-  const channel = args['channel'];
-  if (channel !== undefined) {
-    if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
-    filters.channel = channel;
+  for (const key of ['channel', 'groupTopic'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !agentChannelNameSchema.safeParse(value).success) return null;
+    filters[key] = value;
   }
   const since = args['since'];
   if (since !== undefined) {

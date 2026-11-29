@@ -3139,7 +3139,15 @@ the filter composes conjunctively with every other read filter, filtered
 rows still advance `bus-follow` checkpoints and `comms bus` page cursors
 exactly like every other filter, and a `comms bus --checkpoint` consumer
 binds the `--channel` value into its filter identity, so a room change
-fails closed. `--contains <text>`
+fails closed. `--group-topic <topic>` on `comms bus read|watch` and
+`fleet bus-follow`, and `groupTopic` on `fleet_bus_inbox`, match the exact
+topic component of a well-formed `group:<room>:<topic>` address. The value
+uses the channel-name grammar and matches across rooms. Combine it with
+`--channel` / `channel` to select one room and one topic. The
+`--topic` / `topic` filter continues to match the protocol-v1 body topic.
+Pages and streams advance past filtered rows, and a saved `comms bus`
+checkpoint requires the same group-topic filter on resume.
+`--contains <text>`
 narrows `comms bus read|watch` and `fleet bus-follow` to envelopes whose
 scrubbed one-line summary carries the needle — the same
 `busReadContainsMatch` rule `agents bus inbox --contains`,
