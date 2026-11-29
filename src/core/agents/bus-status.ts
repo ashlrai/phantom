@@ -122,6 +122,8 @@ export interface UnifiedBusStatus {
     hints: number | null;
     /** Older bytes or hints sit beyond the bounded tail or row cap; null when the queue state is unknown. */
     truncated: boolean | null;
+    /** Malformed or unvalidated rows inside the observed tail window — degraded evidence, never wake hints; 0 on a verified-missing queue, null when the queue state is unknown. */
+    skipped: number | null;
   };
   /** Bus hop log (`<root>/bus/hops.jsonl`, or `busHoplogPath()` when no
    * root override is set) behind `fleet_bus_hops`, the fleet live-bus
@@ -715,9 +717,9 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   let wakes: UnifiedBusStatus['wakes'];
   try {
     const read = readBusWakes({ root: options.runsRoot });
-    wakes = { state: read.state, hints: read.matched, truncated: read.truncated };
+    wakes = { state: read.state, hints: read.matched, truncated: read.truncated, skipped: read.skipped };
   } catch {
-    wakes = { state: 'unreadable', hints: null, truncated: null };
+    wakes = { state: 'unreadable', hints: null, truncated: null, skipped: null };
   }
 
   // The hop log is the send path's own observability tail: every wake a

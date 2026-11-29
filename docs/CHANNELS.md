@@ -461,8 +461,9 @@ provably name, deep-linking `phm agents bus wakes <label>` and `--all`; a
 wake is only a pointer to read the inbox, never pending work itself, so
 items stay warn and non-blocking and `expiresAt` stays null — a hint ages
 out of the bounded tail with no deadline; a queue-tail read that cut older
-hints or capped matched rows beyond the shown slice reports `degraded`,
-the same `matched`/`truncated` honesty the wakes reads surface, while an
+hints, capped matched rows beyond the shown slice or skipped damaged queue
+rows reports `degraded`,
+the same `matched`/`truncated`/`skipped` honesty the wakes reads surface, while an
 unreadable queue, registry or bus store is `unavailable`, never an empty
 page passed off as "no wakes") — plus bot seats whose projected handoff plan still has work to
 move (the same `planSeatHandoffs` read `phm bots handoffs` serves; only

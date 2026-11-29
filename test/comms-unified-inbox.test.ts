@@ -1347,6 +1347,19 @@ describe('wake hints in the unified inbox', () => {
     expect(inbox.items.filter(i => i.source === 'wakes')).toHaveLength(1);
   });
 
+  it('degrades the wakes source when the queue read skipped damaged rows', async () => {
+    // A clean page stays healthy; damaged queue rows the tail dropped are
+    // degraded evidence, never a healthy "no hints".
+    const clean = await read({ readWakes: () => wakesPage([]) });
+    expect(clean.sources.wakes).toEqual({ state: 'healthy', pending: 0 });
+    const page: AllWakesPage = { status: 'ok', scope: 'fleet',
+      wakes: [wakeRow('m-1', 'agent:helper', now - 900_000)],
+      matched: 1, truncated: false, skipped: 2 };
+    const inbox = await read({ readWakes: () => page });
+    expect(inbox.sources.wakes).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'wakes')).toHaveLength(1);
+  });
+
   it('honors source, kind, since and contains filters on wake items', async () => {
     const page = wakesPage([
       wakeRow('m-1', 'agent:helper', now - 7_200_000, { message: resolvedMsg('old ping') }),

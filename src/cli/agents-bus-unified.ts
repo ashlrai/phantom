@@ -1215,7 +1215,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           `bytes=${result.store.retainedBytes ?? unknown}/${result.store.maxBytes} ` +
           `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown}`,
         `registry ${result.registry.source} identities=${result.registry.identities ?? unknown} channels=${result.registry.channels ?? unknown}`,
-        `wakes ${result.wakes.state} hints=${result.wakes.hints ?? unknown} truncated=${result.wakes.truncated ?? unknown}`,
+        `wakes ${result.wakes.state} hints=${result.wakes.hints ?? unknown} skipped=${result.wakes.skipped ?? unknown} truncated=${result.wakes.truncated ?? unknown}`,
         `hoplog ${result.hoplog.state} bytes=${result.hoplog.bytes ?? unknown} ` +
           `hops=${result.hoplog.hops ?? unknown} skipped=${result.hoplog.skippedRows ?? unknown} ` +
           `truncated=${result.hoplog.truncated ?? unknown}`,
@@ -1566,6 +1566,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       out(json ? JSON.stringify(page) : [
         ...(page.truncated ? [`${page.matched} wake hint(s) matched; the bounded queue tail is truncated — showing the newest ${page.wakes.length}`] : []),
         ...page.wakes.map(w => `${w.at} ${w.id} ${w.from} -> ${w.to}` + agentWakeClaimHolderSuffix(w) + agentWakeMessageSuffix(w)),
+        ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged wake-queue row${page.skipped === 1 ? '' : 's'}.`] : []),
       ].join('\n') || 'No wakes.');
       return 0;
     }
