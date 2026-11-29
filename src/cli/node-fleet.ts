@@ -529,11 +529,28 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         : heldClaims.length === 1
           ? `this node already holds job ${heldClaims[0]!.jobId} (lease expires ${new Date(heldClaims[0]!.expiresAt).toISOString()})`
           : `this node already holds ${heldClaims.length} jobs (${heldClaims.map(c => `${c.jobId} until ${new Date(c.expiresAt).toISOString()}`).join(', ')})`;
+      // Scoped routable work this node's fences exclude gets the same honesty
+      // `open` gives fit work: the count, the fence kinds hitting it, and the
+      // caps a --caps rejoin could advertise — "no job" must never read as an
+      // empty queue while work waits on a lane this node does not have.
+      const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+      const fJobs = typeof fenced?.jobs === 'number' ? fenced.jobs : 0;
+      const fCaps = typeof fenced?.caps === 'number' ? fenced.caps : 0;
+      const fAuth = typeof fenced?.auth === 'number' ? fenced.auth : 0;
+      const fDeclined = typeof fenced?.declined === 'number' ? fenced.declined : 0;
+      const fNeeded = Array.isArray(fenced?.capsNeeded) ? fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+      const fencedWhy = fJobs > 0 ? [
+        `${fJobs} scoped job${fJobs === 1 ? '' : 's'} cannot run here`,
+        fCaps > 0 ? `${fCaps} need${fCaps === 1 ? 's' : ''} caps this node does not advertise${fNeeded.length ? ` (${fNeeded.join(', ')})` : ''}` : null,
+        fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
+        fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
+      ].filter((c): c is string => c !== null).join('; ') : null;
       const why = [holds,
         held !== null ? `this node is held (${PULL_HELD_WORDS[held] ?? held})`
           : slots === 0 ? 'this node advertises zero job slots'
           : open !== null ? `${open} open job${open === 1 ? '' : 's'} fit this node but routed to other nodes or wait on a free slot`
-          : null]
+          : null,
+        fencedWhy]
         .filter((c): c is string => c !== null).join('; ') || null;
       return why === null ? 'No job for this node. Run: phm node plan'
         : `${holds === null ? 'No job' : 'No new job'} for this node; ${why}. Run: phm node plan`;

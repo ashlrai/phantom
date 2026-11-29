@@ -499,18 +499,24 @@ describe('pull open-work count', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
     f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
-    // Open to the scope but 'gh' is not advertised here: not work this node can run.
+    // Open to the scope but 'gh' is not advertised here: not work this node can
+    // run — yet the empty pull names the fence instead of reading as an empty
+    // queue. The job hits both fences jobBlockers reports: the missing cap and,
+    // because it names gh, the unproven auth.
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
-      .toEqual({ pulled: false, slots: 1 });
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 1, auth: 1, declined: 0, capsNeeded: ['gh'] } });
   });
   it('does not count gh work behind an auth fence the node advertised past', () => {
     const f = fixture();
     // The cap is advertised but this machine's gh login is not ok: routing
-    // refuses the job, so an empty pull must not read it as open work here.
+    // refuses the job, so an empty pull must not read it as open work here —
+    // the fenced count names the auth fence that still excludes it.
     const worker = f.a.join('worker', { owners: ['o'], caps: ['gh'], auth: 'missing', slots: 1 })!;
     f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
-      .toEqual({ pulled: false, slots: 1 });
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 0, auth: 1, declined: 0 } });
   });
   it('does not count a job this session declined', () => {
     const f = fixture();
@@ -520,9 +526,40 @@ describe('pull open-work count', () => {
     const claim = f.a.pull(worker)!.claim;
     executeNodeFleet('release', ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
       '--token', String(claim.token), '--leader-token', String(claim.leaderToken), '--decline'], f.a);
-    // Pending again but fenced for this session: not work it can run.
+    // Pending again but fenced for this session: not work it can run — the
+    // fenced count names the decline so "no job" is not an empty queue.
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
-      .toEqual({ pulled: false, slots: 1 });
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 0, auth: 0, declined: 1 } });
+  });
+  it('breaks fenced work down per fence kind and unions the caps a rejoin could add', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    f.a.enqueue('needs-aider', { owner: 'o', requires: ['aider', 'build'] });
+    f.a.enqueue('fits', { owner: 'o', requires: ['build'] });
+    // 'fits' is open work that routes to this only node — the pull takes it,
+    // so pull once to drain it before the fenced counts are observable.
+    const taken = executeNodeFleet('pull', pullArgs('worker', worker.session), f.a) as { pulled: boolean; job?: { id: string } };
+    expect(taken.pulled).toBe(true);
+    // Both remaining jobs are fenced: needs-gh misses the gh cap (and its
+    // auth fence), needs-aider misses aider but already holds build. The
+    // capsNeeded union names exactly what a --caps rejoin could advertise.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 2, caps: 2, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] },
+        heldClaims: [{ jobId: 'fits', expiresAt: expect.any(Number) }] });
+  });
+  it('never lists a required phm-<version> build marker as an addable cap', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('needs-build', { owner: 'o', requires: ['phm-99.0.0'] });
+    // The job is fenced on the missing build marker, but capsNeeded stays
+    // empty: no --caps choice serves a version cap — self-update does — so
+    // the field is omitted rather than teach an unadvertisable cap.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
   });
 });
 
