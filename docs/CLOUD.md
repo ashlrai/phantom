@@ -2078,7 +2078,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   least 7 days older supplies the baseline, both endpoints' section
   source reads were healthy and complete at snapshot time, and the
   recorded values cross the signal's own bar — realized merges at
-  least halved against a >=5 baseline, cost per merged change up >=50%
+  least halved against a >=5 baseline, the newest persisted eval
+  resolve rate down >=10 points to <=70% of the prior on >=20-task
+  reports, cost per merged change up >=50%
   from a positive baseline, proposals filed or rejection lessons
   written stalled at zero against theirs, judge failure rate up >=15
   points to >=25% on >=10-call endpoints, dispatch-to-verdict median

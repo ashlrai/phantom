@@ -564,6 +564,83 @@ describe('scorecardTrendBacklogItems', () => {
     })).toEqual([]);
   });
 
+  const benchLatest = (resolved: number, total: number, engine: string, ts: string) => ({
+    id: `bench-${engine}-${resolved}-${total}-${ts.slice(0, 10)}`,
+    ts, engine, total, resolved,
+    resolveRate: total === 0 ? 0 : resolved / total,
+  });
+  const observedCapability = (
+    resolved: number, total: number, engine = 'engine-a', ts = iso(3 * DAY),
+  ): FleetScorecard['capability'] => ({
+    sourceQuality: { sourceState: 'healthy', complete: true, reasons: [] },
+    state: 'observed',
+    latest: benchLatest(resolved, total, engine, ts),
+  });
+  const capabilityHistory = (
+    newestCap: FleetScorecard['capability'], priorCap: FleetScorecard['capability'],
+  ): ScorecardHistoryReadResult => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const card = scorecard({});
+      card.capability = d === 1 ? newestCap : priorCap;
+      records.push(rec(d * DAY, '7d', card));
+    }
+    return history(records);
+  };
+
+  it('emits a capability-resolve-drop item when the newest eval report\'s resolve rate falls ≥10 points to ≤70% on ≥20-task reports', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: capabilityHistory(
+        observedCapability(12, 40, 'engine-b', iso(2 * DAY)),
+        observedCapability(24, 40, 'engine-a', iso(9 * DAY)),
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-capability-resolve-drop']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.title).toContain('eval resolve rate');
+    expect(item.prompt).toContain('60%');
+    expect(item.prompt).toContain('30%');
+    expect(item.prompt).toContain('24/40 tasks via engine-a');
+    expect(item.prompt).toContain('12/40 tasks via engine-b');
+    expect(item.prompt).toContain('≥20-task reports');
+    expect(item.prompt).toContain('.ashlr/eval/');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps capability-resolve-drop honest: identical reports, sub-bar drops, thin task counts, unavailable sections and improvements stay quiet', async () => {
+    const mk = (newestCap: FleetScorecard['capability'], priorCap = observedCapability(24, 40)) =>
+      capabilityHistory(newestCap, priorCap);
+    const run = (h: ScorecardHistoryReadResult) => scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: h, now: new Date(NOW),
+    });
+    // The same persisted report at both endpoints reads flat — no new bench landed.
+    expect(await run(mk(observedCapability(24, 40)))).toEqual([]);
+    // 50% → 45% is a 5-point drop, under the ≥10-point bar.
+    expect(await run(mk(observedCapability(18, 40), observedCapability(20, 40)))).toEqual([]);
+    // 40% → 30% clears the point bar but stays at 75% of the prior, over the ≤70% bar.
+    expect(await run(mk(observedCapability(12, 40), observedCapability(16, 40)))).toEqual([]);
+    // A prior report under the ≥20-task volume bar cannot speak.
+    expect(await run(mk(observedCapability(12, 40), observedCapability(8, 15)))).toEqual([]);
+    // A newest report under the same bar cannot speak either.
+    expect(await run(mk(observedCapability(5, 15)))).toEqual([]);
+    // An unavailable section has no observed report to compare.
+    expect(await run(mk({
+      sourceQuality: { sourceState: 'missing', complete: true, reasons: [] },
+      state: 'unavailable',
+      reason: 'no swe-bench report has been persisted',
+    }))).toEqual([]);
+    // An observed state without a latest report records no resolve rate.
+    expect(await run(mk({
+      sourceQuality: { sourceState: 'healthy', complete: true, reasons: [] },
+      state: 'observed',
+    }))).toEqual([]);
+    // Improvement emits nothing.
+    expect(await run(mk(observedCapability(24, 40), observedCapability(12, 40)))).toEqual([]);
+  });
+
   it('evaluates the 30d window independently and ids cells by window', async () => {
     const records: ScorecardSnapshotRecord[] = [];
     for (let d = 20; d >= 1; d--) {
