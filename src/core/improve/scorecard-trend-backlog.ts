@@ -15,10 +15,11 @@
  * kept failing to verdict, whose proposals waited twice as long for
  * judgment, whose filed proposals increasingly carried no usable diff,
  * or whose proposal and lesson writers silently stalled, or whose
- * recorded jobs kept holding more memory·time each only ever showed
- * up inside a chart someone had to open — the self-improvement loop's
- * own north star never became work. scorecardTrendBacklogItems folds
- * each sustained endpoint regression into discoverBacklog.
+ * recorded jobs kept holding more memory·time each, or whose newest
+ * persisted eval resolve rate kept sliding, only ever showed up inside
+ * a chart someone had to open — the self-improvement loop's own north
+ * star never became work. scorecardTrendBacklogItems folds each
+ * sustained endpoint regression into discoverBacklog.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The journal is read once through readScorecardHistory's
@@ -52,7 +53,11 @@
  *    never fabricate a comparison.
  *  - The bars are the fleet's own recurring-evidence convention. A
  *    merges-decline cell fires only when realized merges at least
- *    halved against a ≥SCORECARD_MERGES_BASELINE prior; cost-rise only
+ *    halved against a ≥SCORECARD_MERGES_BASELINE prior;
+ *    capability-resolve-drop only when both endpoints' latest eval
+ *    report carried ≥SCORECARD_CAPABILITY_MIN_TASKS tasks and the
+ *    newest resolve rate fell ≥SCORECARD_CAPABILITY_DROP points to
+ *    ≤SCORECARD_CAPABILITY_KEEP_RATIO of the prior's; cost-rise only
  *    on a ≥SCORECARD_COST_RISE_RATIO week-over-week rise from a positive
  *    baseline; the stall cells only when the newest count hit zero
  *    against their baselines; judge-failure-rise only when both
@@ -134,6 +139,12 @@ const SCORECARD_COMPARE_LAG_MS = 7 * 24 * 60 * 60 * 1000;
 const SCORECARD_MIN_SERIES_POINTS = 3;
 /** Realized-merge baseline the halving bar is measured against. */
 const SCORECARD_MERGES_BASELINE = 5;
+/** Tasks each endpoint's latest eval report must record before its resolve rate can speak. */
+const SCORECARD_CAPABILITY_MIN_TASKS = 20;
+/** Absolute resolveRate drop (fraction) that counts as a regression. */
+const SCORECARD_CAPABILITY_DROP = 0.1;
+/** Newest resolveRate must also fall to at most this share of the prior's. */
+const SCORECARD_CAPABILITY_KEEP_RATIO = 0.7;
 /** Filed-proposal baseline the stall bar is measured against. */
 const SCORECARD_PROPOSALS_BASELINE = 3;
 /** Rejection-lesson baseline the stall bar is measured against. */
@@ -236,6 +247,24 @@ function endpointValue(record: ScorecardSnapshotRecord, section: string, field: 
 }
 
 /**
+ * The capability section's newest persisted eval report when the
+ * section was observed with a healthy, complete source read at
+ * snapshot time; undefined otherwise — the same collapse endpointValue
+ * applies, plus the 'observed' state gate, since an unavailable
+ * section has no report whose engine or date could be quoted.
+ */
+function capabilityLatest(record: ScorecardSnapshotRecord): Record<string, unknown> | undefined {
+  const scorecard: unknown = record.scorecard;
+  if (!isRecord(scorecard)) return undefined;
+  const body = scorecard['capability'];
+  if (!isRecord(body) || body['state'] !== 'observed') return undefined;
+  const sq = body['sourceQuality'];
+  if (!isRecord(sq) || sq['sourceState'] !== 'healthy' || sq['complete'] !== true) return undefined;
+  const latest = body['latest'];
+  return isRecord(latest) ? latest : undefined;
+}
+
+/**
  * Pure: dedupe the newest-first record stream into per-window ascending
  * series. The writer stamps both windows with one ts per pass, so the
  * dedupe key is (ts, window); records failing the writer's own contract
@@ -303,8 +332,34 @@ const proposalFiled = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'proposals', 'filed');
 const memoryJobs = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'memory', 'jobs');
+const capabilityTotal = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'capability', 'latest.total');
+const capabilityResolved = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'capability', 'latest.resolved');
 /** Post-fires the guard proved the sibling count defined; 'unknown' can never print. */
 const shown = (value: EndpointValue): string => (value === undefined ? 'unknown' : String(value));
+
+/**
+ * One endpoint's latest-report label for the capability evidence line:
+ * resolved/total tasks, engine and the report's own run date — the
+ * figures that tell two different persisted bench reports apart. Every
+ * absent or non-string part degrades to 'unknown', never a guess.
+ */
+function capabilityReportLabel(record: ScorecardSnapshotRecord): string {
+  const latest = capabilityLatest(record);
+  if (latest === undefined) return 'latest report unknown';
+  const engine = typeof latest['engine'] === 'string' && latest['engine'] !== ''
+    ? latest['engine']
+    : 'engine unknown';
+  const total = capabilityTotal(record);
+  const resolved = capabilityResolved(record);
+  const tasks = total !== undefined && resolved !== undefined
+    ? `${resolved}/${total} tasks`
+    : 'task counts unknown';
+  const ts = typeof latest['ts'] === 'string' ? Date.parse(latest['ts']) : Number.NaN;
+  const day = Number.isFinite(ts) ? `report ${utcDay(ts)}` : 'report date unknown';
+  return `${tasks} via ${engine}, ${day}`;
+}
 
 function degradedNote(history: ScorecardHistoryReadResult): string[] {
   const bits: string[] = [];
@@ -361,6 +416,25 @@ const SIGNALS: readonly SignalSpec[] = [
       `- ${window} realized merges: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — at least halved against the ≥${SCORECARD_MERGES_BASELINE} baseline bar.`,
     body: `realized merges are decision rows correlated to authenticated realized-merge proposals — computeFleetScorecard in src/core/fleet/scorecard.ts over the proposals and decisions ledgers. A halving week over week means the fleet's merge throughput, the north star this scorecard exists to track, is falling. Find what slowed realized merges: dispatch outcomes in the jobs ledger, review blocks, CI baseline failures, merge-queue stalls, or an intentional throttle. The same journal feeds the Growth charts and the fleet-history API; \`phm fleet scorecard\` shows the live window.`,
     title: (window) => `Fleet scorecard ${window}: realized merges at least halved week over week`,
+  },
+  {
+    key: 'capability-resolve-drop',
+    section: 'capability',
+    field: 'latest.resolveRate',
+    sectionName: 'capability',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorTotal = capabilityTotal(prior.record);
+      const newestTotal = capabilityTotal(newest.record);
+      return priorTotal !== undefined && newestTotal !== undefined &&
+        priorTotal >= SCORECARD_CAPABILITY_MIN_TASKS &&
+        newestTotal >= SCORECARD_CAPABILITY_MIN_TASKS &&
+        newestValue <= priorValue - SCORECARD_CAPABILITY_DROP &&
+        newestValue <= priorValue * SCORECARD_CAPABILITY_KEEP_RATIO;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} capability latest eval resolve rate: ${pct(priorValue)} — ${capabilityReportLabel(prior.record)} (snapshot ${utcDay(prior.tsMs)}) → ${pct(newestValue)} — ${capabilityReportLabel(newest.record)} (snapshot ${utcDay(newest.tsMs)}) — down ≥${Math.round(SCORECARD_CAPABILITY_DROP * 100)} points to ≤${Math.round(SCORECARD_CAPABILITY_KEEP_RATIO * 100)}% of the prior on ≥${SCORECARD_CAPABILITY_MIN_TASKS}-task reports.`,
+    body: `capability.latest.resolveRate is resolved/total of the newest persisted swe-bench report — buildCapabilitySection (src/core/fleet/scorecard.ts) reads it through loadLastReport (src/core/eval/swe-bench.ts), the latest ~/.ashlr/eval/<id>.json by report ts, so each endpoint's figure is simply whichever benchmark report was newest when that snapshot was written. Identical report ids at both endpoints read flat and cannot fire; a firing pair means a newer report landed between them and resolved a smaller share of its tasks. That is either the fleet's measured task-solving capability regressing or an explained move — an engine or dataset swap between the quoted reports reads identically, and eval infrastructure that resolves nothing reports an honest 0%. Check the quoted reports under ~/.ashlr/eval/ for engine, dataset and run provenance, corroborate against \`phm eval passk alerts --json\` lane scorecards, and check \`phm fleet scorecard --json\` selfEvaluation.capability for the live read.`,
+    title: (window) => `Fleet scorecard ${window}: latest eval resolve rate down ≥10 points and ≥30% week over week`,
   },
   {
     key: 'cost-rise',
