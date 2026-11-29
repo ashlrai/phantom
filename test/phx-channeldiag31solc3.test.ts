@@ -91,6 +91,14 @@ it('reports pending and outstanding counts without printing request content', as
   expect(result.requests).toMatchObject({ pending: 1, outstanding: 1 });
   expect(result.checks).toContainEqual(expect.objectContaining({ reason: 'pending-requests-observed' }));
 });
+it('reports unknown, not zero, when the request store is unreadable', async () => {
+  rmSync(join(home, '.ashlr/comms/requests.jsonl'), { force: true });
+  mkdirSync(join(home, '.ashlr/comms/requests.jsonl'));
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: null, outstanding: null });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'unavailable', reason: 'requests-store-unavailable' }));
+});
 it('reports unavailable bus separately from healthy poller', async () => {
   writeFileSync(join(home, '.ashlr/fleet/bus-inbox/messages.json'), token);
   const result = await diagnose();
