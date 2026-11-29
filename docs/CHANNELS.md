@@ -948,8 +948,9 @@ runs, healthy and unknown verdicts never list — a finished run is
 history its summary already announced, and an unproven verdict is
 unknown, never a fabricated incident; a history read that is not
 `available` — an unreadable or invalid-cursor store — is
-`unavailable` (pending null), a truncated scan `degraded` with the
-proven verdicts still listed as a floor; no item names a job and
+`unavailable` (pending null), a truncated scan or damaged retained
+rows the tolerant read skipped `degraded` with the proven verdicts
+still listed as a floor; no item names a job and
 none is Mason-blocking; deep links `phm fleet
 apps-recovery-check --invocation <id> --max-age-ms 1800000 --json`,
 `phm fleet apps-recovery-state --json`) — and each

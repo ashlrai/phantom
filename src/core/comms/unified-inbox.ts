@@ -922,8 +922,9 @@
  *               and an unproven verdict is unknown, never a fabricated
  *               incident. A history read that is not 'available' — an
  *               unreadable or invalid-cursor store — is 'unavailable'
- *               (pending null), a truncated scan 'degraded' with the
- *               proven verdicts still listed as a floor. No item names a
+ *               (pending null), a truncated scan or damaged retained rows
+ *               the tolerant read skipped 'degraded' with the proven
+ *               verdicts still listed as a floor. No item names a
  *               job and none is Mason-blocking. Act: `phm fleet
  *               apps-recovery-check --invocation <id> --max-age-ms
  *               1800000 --json`, `phm fleet apps-recovery-state --json`.
@@ -1324,8 +1325,9 @@ export interface DispatchStuckSourceRead {
 /** The resolved apps-recovery read: `readAppsRecoveryInvocations`'s retained
  * apps-watch projection verbatim — `availability` 'unavailable' or
  * 'invalid-cursor' leaves the invocation set unknown ('unavailable',
- * pending null), 'available' with `truncated` a partial scan ('degraded',
- * the proven verdicts a floor), 'available' untruncated the full read. */
+ * pending null), 'available' with `truncated` or a nonzero `skipped`
+ * damaged-row count a partial scan ('degraded', the proven verdicts a
+ * floor), 'available' with neither the full read. */
 export type AppsRecoverySourceRead = ReturnType<typeof readAppsRecoveryInvocations>;
 
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
@@ -5177,10 +5179,11 @@ function appsRecoveryIncidentApps(row: AppsRecoverySourceRead['invocations'][num
  * `expiresAt` is null for live rows — an unhealthy or silent run waits for
  * repair, never a guessed deadline — or the announcement window's end for
  * a failed one. The verdict is computed with the same `maxAgeMs` the
- * check CLI and glance use; a truncated projection already answers
- * 'unknown' for every live row, so only proven verdicts list. The
- * invocation id is embedded in each act so one copy-paste probes exactly
- * this run. No item names a job and none is Mason-blocking.
+ * check CLI and glance use; a truncated projection or one whose scan
+ * skipped damaged retained rows already answers 'unknown' for every live
+ * row, so only proven verdicts list. The invocation id is embedded in
+ * each act so one copy-paste probes exactly this run. No item names a
+ * job and none is Mason-blocking.
  */
 function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecovery']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -5190,7 +5193,7 @@ function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecove
   try { projection = read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   const state: UnifiedInboxSourceState = projection.availability !== 'available' ? 'unavailable'
-    : projection.truncated ? 'degraded' : 'healthy';
+    : projection.truncated || (projection.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
   if (state === 'unavailable') return { report: { state, pending: null }, items: [] };
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   for (const row of projection.invocations) {
