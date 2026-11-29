@@ -1784,8 +1784,10 @@ proposals are consume candidates — admission stays ledger/journal-proven, jour
 reconciliation and the unpublished-result flush still cover every receipt, and a
 proposal the filters drop stays pending on the bus. A malformed filter refuses the
 whole call before any lock, journal or queue write.
-Results contain status, dryRun, bounded results, `matched` (the `work.post`
-proposals the filters kept in the scanned page), and a cursor on success.
+Results contain status, dryRun, bounded results, `admitted` (the `work.post`
+proposals the scanned page carried before the read filters narrow them),
+`matched` (the `work.post` proposals the filters kept in that page), and a
+cursor on success.
 Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
 `work.result` envelope only when the private journal proves this host published

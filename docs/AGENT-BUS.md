@@ -3384,10 +3384,13 @@ read applies, so a filtered dispatch never disagrees with it about what a filter
 means. They narrow which admitted proposals are candidates on both the preview
 and `--apply` pass: a proposal the filters drop is never claimed this call and
 stays pending on the bus for a later read, while journal reconciliation and the
-unpublished-result flush still cover every receipt. The result's `matched` count
-reports how many `work.post` proposals the filters kept in the scanned page — the
-same honest filtered-total convention `peers read`'s admitted/messages pair
-reports — so a filtered pass never looks like a dry page it is not. The
+unpublished-result flush still cover every receipt. The result's `admitted`
+count reports how many `work.post` proposals the scanned page carried before the
+filters narrow them and `matched` how many the filters kept — the same honest
+admitted/filtered pair `peers read`'s admitted/messages reports, so a filtered
+pass answers "N work.post admitted, M matched" and never looks like a dry page
+it is not: `admitted` 0 is a genuinely dry page, while `admitted` greater than
+`matched` means the filters (not the bus) held work back for a later pass. The
 kind/peer-kind/thread/result dimensions a `work.post` never carries, `--frame`
 and `--reply-to`/`--thread` stay refused; a malformed filter refuses the whole
 call before any lock, journal or queue write.

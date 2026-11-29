@@ -218,10 +218,14 @@ export async function consumePeerWork(session: PeerSession, input: { apply?: boo
       }
       results.push({ status: receipt.outcome, reason: receipt.reason, queueId, receiptId });
     }
-    // `matched` counts the work.post proposals the filters kept in this page —
-    // the same honest filtered-total convention `peers read`'s admitted/messages
-    // pair reports, so a filtered dispatch never looks like a dry page it is not.
-    return { status: 'ok', dryRun: !apply, results, matched: feed.length,
+    // `admitted` counts the work.post proposals the scanned page carried before
+    // the read filters narrow them and `matched` the proposals the filters kept —
+    // the same honest admitted/filtered pair `peers read`'s admitted/messages
+    // reports, so a filtered dispatch answers "N work.post admitted, M matched"
+    // and never looks like a dry page it is not: admitted 0 is a genuinely dry
+    // page, while admitted > matched means the filters (not the bus) held work
+    // back for a differently-filtered or unfiltered pass.
+    return { status: 'ok', dryRun: !apply, results, admitted: proposals.length, matched: feed.length,
       nextCursor: feed.length > 8 ? feed[7]!.cursor : page.nextCursor };
   } catch { return { status: 'refused', reason: 'dispatch-unavailable-or-gated', dryRun: !apply, results }; }
   finally { releaseLocalStoreLock(lock); }
