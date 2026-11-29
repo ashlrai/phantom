@@ -2044,11 +2044,14 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recorded values cross the signal's own bar — realized merges at
   least halved against a >=5 baseline, cost per merged change up >=50%
   from a positive baseline, proposals filed or rejection lessons
-  written stalled at zero against theirs; a frozen journal, degraded
-  endpoints, thin series and improving moves emit nothing, degraded
-  reads are stated inside the prompts, and items emit only for the
-  fleet's own repository since the journal describes this install's
-  fleet scorecard. Disk-maintenance items name the two scheduled
+  written stalled at zero against theirs, judge failure rate up >=15
+  points to >=25% on >=10-call endpoints, dispatch-to-verdict median
+  latency doubled past 4h on >=8-pair endpoints, or the
+  partial-capture proposal share up >=20 points to >=40%; a frozen
+  journal, degraded endpoints, thin series and improving moves emit
+  nothing, degraded reads are stated inside the prompts, and items
+  emit only for the fleet's own repository since the journal describes
+  this install's fleet scorecard. Disk-maintenance items name the two scheduled
   journals and the `phm disk-maint [--apply] --json` reports they
   record, keep the
   find-why-the-mitigation-keeps-failing framing per cell — the

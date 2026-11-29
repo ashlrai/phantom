@@ -43,6 +43,22 @@ interface SectionInit {
   sq?: Sq;
 }
 
+interface JudgeInit {
+  /** judge.failureRate — the compared field. */
+  rate?: number | null;
+  calls?: number | null;
+  failures?: { parse: number; network: number; total: number } | null;
+  sq?: Sq;
+}
+
+interface LatencyInit {
+  /** latency.dispatchToVerdictMsMedian — the compared field. */
+  median?: number | null;
+  mean?: number | null;
+  sampleSize?: number | null;
+  sq?: Sq;
+}
+
 /**
  * A minimal FleetScorecard carrying only the sections the fold reads;
  * unspecified sections stay null-valued so they can never fire. Cast
@@ -54,6 +70,10 @@ function scorecard(init: {
   cost?: SectionInit;
   proposals?: SectionInit;
   learning?: SectionInit;
+  /** proposals.partial — the partial-capture signal's compared count. */
+  partial?: number | null;
+  judge?: JudgeInit;
+  latency?: LatencyInit;
 } = {}): FleetScorecard {
   const sec = (name: string, init_: SectionInit | undefined, fields: Record<string, unknown>) => ({
     sourceQuality: init_?.sq ?? SQ,
@@ -63,14 +83,25 @@ function scorecard(init: {
   return {
     window: '7d',
     generatedAt: iso(0),
-    proposals: { ...sec('filed', init.proposals, {}), complete: null, partial: null },
-    judge: { sourceQuality: SQ, calls: null, verdicts: null, failures: { parse: null, network: null, total: null }, failureRate: null },
+    proposals: { ...sec('filed', init.proposals, {}), complete: null, partial: init.partial ?? null },
+    judge: {
+      sourceQuality: init.judge?.sq ?? SQ,
+      calls: init.judge?.calls ?? null,
+      verdicts: null,
+      failures: init.judge?.failures ?? { parse: null, network: null, total: null },
+      failureRate: init.judge?.rate ?? null,
+    },
     merges: { ...sec('realized', init.merges, {}), released: null, releasedState: 'uncommissioned' },
     cost: {
       ...sec('perMergedChangeUsd', init.cost, {}),
       mergedChanges: null, totalCostUsd: null, totalTokensIn: null, totalTokensOut: null, capped: false,
     },
-    latency: { sourceQuality: SQ, sampleSize: null, dispatchToVerdictMsMedian: null, dispatchToVerdictMsMean: null },
+    latency: {
+      sourceQuality: init.latency?.sq ?? SQ,
+      sampleSize: init.latency?.sampleSize ?? null,
+      dispatchToVerdictMsMedian: init.latency?.median ?? null,
+      dispatchToVerdictMsMean: init.latency?.mean ?? null,
+    },
     learning: { ...sec('rejectionLessonsWritten', init.learning, {}), skillCardsWritten: null },
     byEngine: [],
     capability: { sourceQuality: SQ, state: 'unavailable' },
@@ -219,6 +250,192 @@ describe('scorecardTrendBacklogItems', () => {
     expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: mk(0, 2), now: new Date(NOW) })).toEqual([]);
     // newest 1 is not a stall.
     expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: mk(1, 6), now: new Date(NOW) })).toEqual([]);
+  });
+
+  it('emits a judge-failure-rise item when the failure rate jumps ≥15 points to ≥25% on ≥10-call endpoints', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        judge: adverse
+          ? { rate: 0.3, calls: 20, failures: { parse: 4, network: 2, total: 6 } }
+          : { rate: 0.1, calls: 20, failures: { parse: 1, network: 1, total: 2 } },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-judge-failure-rise']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('judge failure rate: 10% of 20');
+    expect(item.prompt).toContain('→ 30% of 20');
+    expect(item.prompt).toContain('2 → 6 recorded parse/network failure(s)');
+    expect(item.prompt).toContain('judge-health');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps judge-failure-rise honest: thin calls, sub-bar jumps, sub-floor rates and improvements stay quiet', async () => {
+    const mk = (newest: JudgeInit, prior: JudgeInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ judge: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    const failing = (rate: number, calls = 20, total = Math.round(rate * 20)) =>
+      ({ rate, calls, failures: { parse: total, network: 0, total } });
+    // Newest endpoint under the ≥10-call volume bar — a 40% rate on 5 calls is noise.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(failing(0.4, 5), failing(0.1)),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // +10-point jump (0.20 → 0.30) is under the ≥15-point bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(failing(0.3), failing(0.2)),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // 0.05 → 0.20 clears the jump but stays under the ≥25% floor.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(failing(0.2), failing(0.05)),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(failing(0.05), failing(0.3)),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // A degraded judge section at either endpoint can never fire.
+    const degraded = mk(
+      { ...failing(0.3), sq: DEGRADED_SQ },
+      failing(0.1),
+    );
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: degraded, now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('emits a verdict-latency-rise item when the dispatch-to-verdict median doubles past 4h on ≥8-pair endpoints', async () => {
+    const H = 60 * 60 * 1000;
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        latency: adverse
+          ? { median: 5 * H, mean: 6 * H, sampleSize: 12 }
+          : { median: 2 * H, mean: 2.5 * H, sampleSize: 12 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-verdict-latency-rise']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('dispatch-to-verdict median latency: 2h');
+    expect(item.prompt).toContain('→ 5h');
+    expect(item.prompt).toContain('12 paired decision(s)');
+    expect(item.prompt).toContain('fleet scorecard');
+  });
+
+  it('keeps verdict-latency-rise honest: thin samples, sub-4h newest medians, low priors and improvements stay quiet', async () => {
+    const H = 60 * 60 * 1000;
+    const M = 60 * 1000;
+    const mk = (newest: LatencyInit, prior: LatencyInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ latency: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    // Newest under the ≥8-pair sample bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 9 * H, sampleSize: 5 }, { median: 2 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // 1.5h → 3h doubles but stays under the 4h floor — fleet-healthy speed.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 3 * H, sampleSize: 12 }, { median: 1.5 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Prior under the 30-minute baseline — small-number noise.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 10 * H, sampleSize: 12 }, { median: 20 * M, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Sub-double move: 3h → 5h is +67%, under the ×2 bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 5 * H, sampleSize: 12 }, { median: 3 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ median: 2 * H, sampleSize: 12 }, { median: 6 * H, sampleSize: 12 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('emits a partial-capture-rise item when the no-complete-diff share jumps ≥20 points to ≥40%', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        proposals: { value: 10 },
+        partial: adverse ? 4 : 1,
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-partial-capture-rise']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('1/10 (10%)');
+    expect(item.prompt).toContain('→ 4/10 (40%)');
+    expect(item.prompt).toContain('no usable diff');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps partial-capture-rise honest: thin filed, few partials, sub-bar shares and sub-bar jumps stay quiet', async () => {
+    const mk = (newestFiled: number, newestPartial: number, priorFiled = 10, priorPartial = 1): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({
+          proposals: { value: d === 1 ? newestFiled : priorFiled },
+          partial: d === 1 ? newestPartial : priorPartial,
+        })));
+      }
+      return history(records);
+    };
+    // Newest filed under the ≥5 bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mk(4, 4), now: new Date(NOW),
+    })).toEqual([]);
+    // 2 partials is under the ≥3 count floor even at a 40% share (5 filed).
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mk(5, 2), now: new Date(NOW),
+    })).toEqual([]);
+    // 7/20 = 35% share is under the ≥40% floor despite a +25-point jump from 2/20.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mk(20, 7, 20, 2), now: new Date(NOW),
+    })).toEqual([]);
+    // 3/10 → 4/10: share 30% → 40%, a +10-point jump under the ≥20 bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mk(10, 4, 10, 3), now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: mk(10, 0, 10, 4), now: new Date(NOW),
+    })).toEqual([]);
   });
 
   it('evaluates the 30d window independently and ids cells by window', async () => {
@@ -370,7 +587,8 @@ describe('scorecardTrendBacklogItems', () => {
   });
 
   it('orders signal-major, honours the limit, and derives stable ids', async () => {
-    // Every signal adverse on both windows → 8 candidates, capped at 6.
+    // The four count signals adverse on both windows → 8 candidates,
+    // capped at 6; the judge/latency/partial cells stay null and cannot fire.
     const records: ScorecardSnapshotRecord[] = [];
     for (let d = 20; d >= 1; d--) {
       const stalled = d === 1;
