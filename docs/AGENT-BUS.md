@@ -1554,8 +1554,10 @@ announced jobs each claim's keys block — the reverse of `work feed --claims`,
 each carrying the feed's `postId`/`statusId` receipt citations like `claim
 list --jobs`). An `origin:'message'` claim — the `queue:<envelope-id>` lease
 `bus next`/`bus-claim` take on one retained receipt — additionally resolves
-to that live envelope in the same bounded store walk the next/handoffs
-sections use, so the digest names the message a claim covers without a
+to that live envelope over the digest's one shared tolerant bus scan — the
+same `scanBusInbox` snapshot the next/handoffs/deadLetters sections read,
+a damaged retained row skipped and counted in `skipped`, never fatal — so
+the digest names the message a claim covers without a
 `bus show` per row: id, cursor, receipt and expiry times, priority, raw
 `to`/`from` labels with the resolved `fromAgent`, body kind, a scrubbed
 one-line summary and, on job-citing bodies, the same live feed
@@ -1567,9 +1569,10 @@ receipt that replaced the pinned generation is a different message the
 claim does not cover, never a stand-in; a clean journal with no row for
 the claim falls back to the newest same-id receipt with `pinned:false`,
 and an unreadable journal resolves by bare id with `pinned:null`. An
-unreadable inbox degrades only the annotation (`unavailable`/`retryable`/
-`invalid`) while the claim row itself still lists — the same rule `held`
-follows, and no token or lease internal ever leaves the read,
+unreadable bus store degrades only the annotation (`unavailable` — the
+shared scan's only failure verdict) while the claim row itself still
+lists — the same rule `held` follows, and no token or lease internal ever
+leaves the read,
 the open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
 key; newest 50 shown, `open` keeps the true total) annotated per declared key —
 `freeKeys`/`heldKeys` plus a tri-state
@@ -1582,11 +1585,15 @@ shown lower bound under `truncated`; fencing tokens and lease source ids never
 leave the store) — the claimable work envelopes addressed to it, the same live
 `kind:'work'`/protocol-`task` receipts `fleet bus-next` would walk in claim
 order (priority band, then cursor; the first 10 shown, `matched` the true
-total), each carrying its hold state against the message-claim journal and
+total, `skipped` the verified count of damaged retained rows the shared
+scan dropped — 0 on a clean or verified-missing store, never fatal the way
+the strict paged walk it replaced failed the whole section on one bad
+row), each carrying its hold state against the message-claim journal and
 the coordination table — `held` is tri-state, `null` whenever either store is
 unreadable, never a guess — the worker-handoff envelopes addressed to it that
 `fleet handoff-receive`/`handoff-reply` would accept, found in the same
-bounded walk and claim order (the first 20 shown, `matched` the true total;
+shared scan and claim order (the first 20 shown, `matched` the true total,
+the same `skipped` count;
 an assignment the addressee already answered drops out once a live reply
 routed recipient -> sender cites the handoff id through `inReplyTo`/`replyTo` —
 the citation `agents bus dm|post|channel post --reply-to` stamps on a v2
@@ -1603,8 +1610,8 @@ its literal `group:<channel>:<topic>` label), the body's
 dead-letter reports whose ORIGINAL recipient is the agent: mail the bus
 router proved undeliverable (`exhausted`, `expired` or `no-route`), kept
 under the reserved `bus.dead-letter` address the "Dead letters" section
-describes, found in the same bounded walk and claim order (the first 20
-shown, `matched` the true total). A letter lists only when the `to` its
+describes, found in the same shared scan and claim order (the first 20
+shown, `matched` the true total, the same `skipped` count). A letter lists only when the `to` its
 `payload.deadLetter` summary kept — the routing label the lost mail
 carried, never the letter's own `bus.dead-letter` address — satisfies the
 same addressed-to rule `next` applies; a report that does not parse, names
