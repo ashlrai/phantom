@@ -26,6 +26,16 @@ export const MARKET_REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 export const MARKET_RECORDED_LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 export const MAX_MARKET_CODES = 32;
 
+/** Statuses that make the first bare cell of a positional ready.tsv row a
+ * status column rather than a dispatcher job id. lane-console re-exports
+ * this set for its other readers. */
+export const KNOWN_STATUSES = new Set([
+  'READY', 'CLAIMED', 'PR-OPEN', 'BLOCKED', 'HOLD', 'DONE', 'PROPOSED', 'LAND',
+  'LANDED', 'MERGED', 'RUNNING', 'STARTING', 'QUEUED', 'WAITING', 'FAILED',
+  'CANCELLED', 'SPLIT-PARENT', 'HELD', 'PUBLISHING', 'PUBLISHED', 'FINISHED',
+  'PUBLISH_UNKNOWN', 'DISPATCHED', 'IN-PROGRESS', 'WORKING',
+]);
+
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -308,8 +318,9 @@ export function readySpecCell(cell: string | undefined): Record<string, unknown>
  * would reject it before the market sees it (bad job id, repo or tier, or a
  * malformed spec/envelope — dead work, never supply); otherwise the resolved
  * market row, whose `hint` is null for lane-open supply. Status-first rows
- * (`READY job lane ...`) are not dispatcher jobs — callers filter them on
- * KNOWN_STATUSES before calling, exactly like countReady.
+ * (`READY job lane ...`) share the file but are not dispatcher jobs — the
+ * KNOWN_STATUSES check below returns null for them, exactly like countReady's
+ * pre-filter.
  */
 export function readyMarketLine(
   line: string, routerQueue?: string | null,
@@ -317,6 +328,7 @@ export function readyMarketLine(
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
   if (cols.length < 5 || !cols[0] || cols[0].startsWith('PARKED-') || (cols[2] ?? '').startsWith('PARKED-')) return null;
+  if (KNOWN_STATUSES.has(cols[0]!.trim().toUpperCase())) return null;
   const job = cols[0]!;
   if (!JOB_ID.test(job) || cols[1]!.includes('/')) return 'invalid';
   const tier = cols[3]!;
@@ -368,7 +380,9 @@ export function parseReadyMarketRows(readyTsv: string, routerQueue?: string | nu
  * branch): when the launch gate kept the market from running, every non-parked
  * row with a valid job id and tier can count. Use the first such row per job
  * and its raw lane column. Requirements are never parsed, so spec-invalid
- * rows still wait.
+ * rows still wait. Status-first rows count here exactly like dispatchd's own
+ * `_waiting` — deliberately unlike readyMarketLine, which models the market
+ * pass those rows never reach.
  */
 export function stoppedReadyHints(readyTsv: string): { waiting: number; byLane: Map<string, number> } {
   const byLane = new Map<string, number>();
