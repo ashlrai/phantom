@@ -111,9 +111,10 @@
  *               the transport plus the scrubbed subject only — never
  *               `from`, body or labels. An unreadable or malformed inbox
  *               reports 'unavailable' — the pending set is unknown,
- *               never an empty inbox; an unreadable drafts store degrades
- *               the read, coverage then unproven so every message lists
- *               rather than suppressing on a guess. Act:
+ *               never an empty inbox; an unreadable or partially readable
+ *               drafts store (damaged rows skipped) degrades the read,
+ *               coverage then unproven so every message lists rather than
+ *               suppressing on a guess. Act:
  *               `phm comms-agent run`, `phm comms-agent drafts`.
  *   bus         live envelopes whose body the claim contract accepts
  *               (`isClaimableWork`: a `kind:'work'` body, or a protocol-v1
@@ -949,7 +950,7 @@ import { busBodyFallbackSummary, busBodyJobIds, busBodySummary, readAllWakes,
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
-import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type InboxRead } from '../comms-agent/store.js';
+import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
@@ -1404,7 +1405,7 @@ export interface UnifiedInboxOptions {
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
   listPendingDrafts?: typeof listDrafts;
   /** Comms-agent draft store seam; default reads `<runsDir>/comms-agent/drafts.jsonl`. */
-  listCommsDrafts?: (runsDir: string) => Promise<CommsDraft[]>;
+  listCommsDrafts?: (runsDir: string) => Promise<CommsDraftsRead>;
   /** Comms-agent inbox seam; default reads `<runsDir>/comms-agent/inbox.json`
    * through `readInbox` — the same document `phm comms-agent run` triages. */
   readCommsInbox?: (runsDir: string) => Promise<InboxRead>;
@@ -1910,7 +1911,7 @@ async function inboxAckItems(
 
 async function draftItems(
   list: typeof listDrafts,
-  listComms: (runsDir: string) => Promise<CommsDraft[]>,
+  listComms: (runsDir: string) => Promise<CommsDraftsRead>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   // An absent store reads as an empty list; only a read failure is 'unavailable'.
@@ -1929,7 +1930,12 @@ async function draftItems(
   const commsDir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let commsDrafts: CommsDraft[] = [];
   let commsFailed = false;
-  try { commsDrafts = await listComms(commsDir); } catch { commsFailed = true; }
+  let commsSkipped = 0;
+  try {
+    const read = await listComms(commsDir);
+    commsDrafts = read.drafts;
+    commsSkipped = read.skipped;
+  } catch { commsFailed = true; }
   const items = [
     ...pendingCos.map((draft): Omit<UnifiedInboxItem, 'priority'> => ({
       id: `drafts:${draft.id}`,
@@ -1963,7 +1969,10 @@ async function draftItems(
         act: ['phm comms-agent drafts'],
       })),
   ];
-  const merged: UnifiedInboxSourceState = state === 'unavailable' ? 'unavailable' : commsFailed ? 'degraded' : 'healthy';
+  // A skipped damaged row degrades the read the same way a thrown one does:
+  // the pending set and the cos-mirror suppression both cover verified
+  // records only, so partial coverage never passes as complete.
+  const merged: UnifiedInboxSourceState = state === 'unavailable' ? 'unavailable' : (commsFailed || commsSkipped > 0) ? 'degraded' : 'healthy';
   return { report: { state: merged, pending: pendingCount(merged, items.length) }, items };
 }
 
@@ -1978,12 +1987,13 @@ async function draftItems(
  * timestamp and `from` is a handle, so `since`/`expiresAt` stay null and
  * items carry the transport plus the scrubbed subject only. An unreadable
  * or malformed inbox is 'unavailable' — the pending set is unknown, never
- * an empty inbox; an unreadable drafts store degrades the read, coverage
- * then unproven so every message lists rather than suppressing on a guess.
+ * an empty inbox; an unreadable or partially readable drafts store
+ * (damaged rows skipped) degrades the read, coverage then unproven so
+ * every message lists rather than suppressing on a guess.
  */
 async function commsMailItems(
   readInboxFn: (runsDir: string) => Promise<InboxRead>,
-  listComms: (runsDir: string) => Promise<CommsDraft[]>,
+  listComms: (runsDir: string) => Promise<CommsDraftsRead>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   const runs = commsRunsRoot(runsDir);
@@ -1993,7 +2003,12 @@ async function commsMailItems(
   }
   let drafts: CommsDraft[] = [];
   let draftsFailed = false;
-  try { drafts = await listComms(runs); } catch { draftsFailed = true; }
+  let draftsSkipped = 0;
+  try {
+    const read = await listComms(runs);
+    drafts = read.drafts;
+    draftsSkipped = read.skipped;
+  } catch { draftsFailed = true; }
   const covered = new Set(drafts.map(draft => draft.messageId));
   const items = inbox.messages
     .filter(message => !covered.has(message.id))
@@ -2009,7 +2024,10 @@ async function commsMailItems(
       expiresAt: null,
       act: ['phm comms-agent run', 'phm comms-agent drafts'],
     }));
-  const state: UnifiedInboxSourceState = draftsFailed ? 'degraded' : 'healthy';
+  // A skipped damaged draft row degrades the read like a thrown one: the
+  // message-to-draft coverage map is built from verified records only, so
+  // partial coverage never suppresses or lists on a guess.
+  const state: UnifiedInboxSourceState = draftsFailed || draftsSkipped > 0 ? 'degraded' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 

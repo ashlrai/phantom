@@ -140,7 +140,7 @@ async function rememberDraft(runsDir: string, attempt: SendAttempt, at: string, 
   // One pending record per unique reply: a repeated pass over the same kept
   // message must not append a second draft or owner notice. A 'sent' record
   // does not block a fresh pending draft for the same reply.
-  const recorded = await listDrafts(runsDir);
+  const recorded = (await listDrafts(runsDir)).drafts;
   if (!recorded.some(row => row.id === draft.id && row.status === 'pending')) {
     await appendDraft(runsDir, draft);
     await appendOwnerNotice(runsDir, {
@@ -169,7 +169,7 @@ async function rememberDraft(runsDir: string, attempt: SendAttempt, at: string, 
 async function resolveSentDraft(runsDir: string, attempt: SendAttempt, at: string, messageId: string): Promise<void> {
   try {
     const id = draftId(attempt);
-    const recorded = (await listDrafts(runsDir)).find(row => row.id === id);
+    const recorded = (await listDrafts(runsDir)).drafts.find(row => row.id === id);
     if (recorded?.status === 'sent') return;
     const draft: CommsDraft = recorded ?? {
       id,
@@ -279,7 +279,7 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
   // A draft already marked sent — by an approved pass or an earlier run —
   // resolves its message without another delivery attempt; the sent record
   // is the only per-reply delivery evidence this store keeps.
-  const sentDraftIds = new Set((await listDrafts(options.runsDir))
+  const sentDraftIds = new Set((await listDrafts(options.runsDir)).drafts
     .filter(draft => draft.status === 'sent').map(draft => draft.id));
   const resolved = new Set<string>();
   const sends: CommsRunReport['sends'] = [];
@@ -408,11 +408,21 @@ export async function commsStatus(runsDir: string, deps: {
       summaries: TriageSummary[] | null;
     } | null;
   };
+  /** Damaged records each tolerant append-only store skipped while the
+   * counts above were read — `drafts` (drafts.jsonl), `sendLog`
+   * (send-log.jsonl) and `runJournal` (runs.jsonl). A nonzero count means
+   * the matching count covers verified rows only — a floor, never the
+   * complete store; null when that store could not be read at all (its
+   * count is already null — unknown stays unknown). */
+  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null };
 }> {
-  const [inbox, drafts, sends, approvals, journal] = await Promise.all([
+  const [inbox, draftsRead, sendLogRead, approvals, journal] = await Promise.all([
     readInbox(runsDir).then(read => read.messages.length).catch(() => null),
-    listDrafts(runsDir).then(rows => rows.filter(draft => draft.status === 'pending').length).catch(() => null),
-    readSendLog(runsDir).then(rows => rows.length).catch(() => null),
+    listDrafts(runsDir).then(read => ({
+      count: read.drafts.filter(draft => draft.status === 'pending').length,
+      skipped: read.skipped,
+    })).catch(() => null),
+    readSendLog(runsDir).then(read => ({ count: read.entries.length, skipped: read.skipped })).catch(() => null),
     (deps.readApprovals ?? readOwnerApprovals)().then(found => ({
       accepted: found.accepted,
       reason: found.reason,
@@ -420,8 +430,9 @@ export async function commsStatus(runsDir: string, deps: {
       ownerCount: found.owners.length,
     })).catch(() => null),
     readRunJournal(runsDir).then(read => {
-      if (read.status === 'missing') return { source: 'missing' as const, run: null };
-      if (read.record === null) return { source: 'unavailable' as const, run: null };
+      const skipped = read.skipped;
+      if (read.status === 'missing') return { source: 'missing' as const, run: null, skipped };
+      if (read.record === null) return { source: 'unavailable' as const, run: null, skipped };
       const record = read.record;
       const sendOutcomes = { sent: 0, drafted: 0, refused: 0 };
       for (const send of record.sends) sendOutcomes[send.status] += 1;
@@ -434,8 +445,8 @@ export async function commsStatus(runsDir: string, deps: {
         drafted: record.triage.drafted,
         sendOutcomes,
         summaries: record.summaries ?? null,
-      } };
-    }).catch(() => ({ source: 'unavailable' as const, run: null })),
+      }, skipped };
+    }).catch(() => ({ source: 'unavailable' as const, run: null, skipped: null as number | null })),
   ]);
   let adapters: string[] | null = null;
   try { adapters = listChannelRegistry().filter(row => row.adapterRegistered).map(row => row.id); }
@@ -447,11 +458,16 @@ export async function commsStatus(runsDir: string, deps: {
     kill: readKillState(),
     paused: readPauseState(),
     inbox,
-    drafts,
-    sendsLogged: sends,
+    drafts: draftsRead?.count ?? null,
+    sendsLogged: sendLogRead?.count ?? null,
     adapters,
     standingApprovals: approvals,
-    lastRun: journal,
+    lastRun: { source: journal.source, run: journal.run },
+    skipped: {
+      drafts: draftsRead?.skipped ?? null,
+      sendLog: sendLogRead?.skipped ?? null,
+      runJournal: journal.skipped,
+    },
   };
 }
 
@@ -501,9 +517,14 @@ export interface CommsDraftsFilter {
 export interface CommsDraftsResult {
   ok: true;
   drafts: CommsDraft[];
-  /** The true filtered total before `limit` clipped the page. */
+  /** The true filtered total before `limit` clipped the page — verified
+   * records only; `skipped` qualifies the coverage behind it. */
   matched: number;
   truncated: boolean;
+  /** Damaged drafts.jsonl rows the tolerant fold skipped while reading —
+   * the verified count, 0 on a clean or absent log, so a partial read never
+   * passes as the complete store. */
+  skipped: number;
 }
 
 /**
@@ -533,7 +554,8 @@ export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {
   const to = filter.to?.trim();
   const needle = commsDraftsNeedle(filter.contains);
   const hasWindow = filter.since !== undefined || filter.before !== undefined;
-  const matched = (await listDrafts(runsDir)).filter(draft => {
+  const store = await listDrafts(runsDir);
+  const matched = store.drafts.filter(draft => {
     if (status !== 'all' && draft.status !== status) return false;
     if (filter.transport !== undefined && draft.transport !== filter.transport) return false;
     if (to !== undefined && to !== '' && draft.recipient !== to) return false;
@@ -549,7 +571,7 @@ export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {
   });
   const limit = filter.limit;
   const page = limit === undefined ? matched : matched.slice(0, Math.max(0, limit));
-  return { ok: true, drafts: page, matched: matched.length, truncated: page.length < matched.length };
+  return { ok: true, drafts: page, matched: matched.length, truncated: page.length < matched.length, skipped: store.skipped };
 }
 
 export function preservedIds(before: readonly InboxMessage[], kept: readonly InboxMessage[], archived: readonly InboxMessage[]): boolean {

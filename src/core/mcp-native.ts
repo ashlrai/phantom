@@ -1669,7 +1669,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_status',
-    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). Read-only. No send.',
+    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). skipped counts the damaged records each tolerant store dropped while reading (drafts, sendLog, runJournal; null when that store could not be read, so a partial store never passes as complete). Read-only. No send.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     safety: 'read',
     handler: async () => {
@@ -1680,7 +1680,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_drafts',
-    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; limit caps the page oldest-first while matched still reports the true filtered total. Read-only. Approval is not a send.',
+    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; limit caps the page oldest-first while matched still reports the true filtered total; skipped counts the damaged drafts.jsonl rows the read could not use, so matched and the page cover verified rows only. Read-only. Approval is not a send.',
     inputSchema: { type: 'object', properties: {
       status: { type: 'string', enum: ['pending', 'sent', 'all'] },
       transport: { type: 'string' },

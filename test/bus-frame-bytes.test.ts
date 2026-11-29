@@ -67,7 +67,7 @@ describe('bus frame UTF-8 byte budget', () => {
     // 199 drafts plus the matched/shown/truncated summary tail make the
     // 200 rows the omission-count assertion below is written against.
     ['comms-drafts', COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END, (text: string) => frameCommsDrafts('codex', {
-      ok: true, matched: 199, truncated: false,
+      ok: true, matched: 199, truncated: false, skipped: 0,
       drafts: Array.from({ length: 199 }, (_, index) => ({
         id: `d-${index}`, status: 'pending' as const, transport: 'email' as const,
         recipient: 'reader@example.com', subject: `Draft ${index}`, body: text,

@@ -28,6 +28,11 @@ export interface CommsIntakeResult {
   duplicates: number;
   /** Pending depth after the merge — a real count, never a guess. */
   pending: number;
+  /** Damaged archive.jsonl rows the dedupe read skipped — verified count,
+   * 0 on a clean or absent archive. Nonzero means `duplicates` covers
+   * verified archive ids only: a skipped row could hide an archived id, so
+   * the dedupe verdict is a floor, never proven complete. */
+  archiveSkipped: number;
 }
 
 export async function intakeCommsInbox(runsDir: string, document: unknown): Promise<CommsIntakeResult> {
@@ -36,8 +41,8 @@ export async function intakeCommsInbox(runsDir: string, document: unknown): Prom
   if (parsed.messages.length > COMMS_INTAKE_MAX_MESSAGES) {
     throw new Error(`Inbox intake is limited to ${COMMS_INTAKE_MAX_MESSAGES} messages.`);
   }
-  const [inbox, archived] = await Promise.all([readInbox(runsDir), readArchiveIds(runsDir)]);
-  const seen = new Set<string>([...archived, ...inbox.messages.map(message => message.id)]);
+  const [inbox, archive] = await Promise.all([readInbox(runsDir), readArchiveIds(runsDir)]);
+  const seen = new Set<string>([...archive.ids, ...inbox.messages.map(message => message.id)]);
   const acceptedMessages: InboxMessage[] = [];
   const acceptedRows: Record<string, unknown>[] = [];
   let duplicates = 0;
@@ -56,5 +61,5 @@ export async function intakeCommsInbox(runsDir: string, document: unknown): Prom
   if (acceptedMessages.length > 0) {
     await writeInbox(runsDir, [...inbox.messages, ...acceptedMessages], [...inbox.rows, ...acceptedRows]);
   }
-  return { accepted: acceptedMessages.length, duplicates, pending: inbox.messages.length + acceptedMessages.length };
+  return { accepted: acceptedMessages.length, duplicates, pending: inbox.messages.length + acceptedMessages.length, archiveSkipped: archive.skipped };
 }
