@@ -326,7 +326,11 @@ Replies go only to `comms.imessageHandle`, never to anyone else. Each reply is
 recorded by hash in `~/.ashlr-runs/imessage/leader-sent.jsonl` (mode 0600), so it
 is never sent twice. The first live pass marks existing replies as already seen,
 so old history is not texted out. At most three go out per pass, and only one
-pass runs at a time. `phm imessage poll --apply` runs the same pass after intake;
+pass runs at a time. A ledger row the pass cannot use — torn JSON or a row
+outside the `{at, hash, status}` contract — fails the pass closed (`error`,
+nothing sent or recorded) rather than deduping on partial coverage: a skipped
+row could be the recorded claim that keeps a reply from being texted twice.
+`phm imessage poll --apply` runs the same pass after intake;
 the sidecar worker does not send replies yet. Texts from any other handle never
 reach `MASON-INBOX.md`. Replies still owed a proven delivery are listed in
 `phm comms inbox` as the `leader-replies` source: a reply whose ledger hash
