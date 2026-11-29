@@ -2675,6 +2675,24 @@
  *     read is stated as a lower bound, and only the fleet's own
  *     repository inherits the items since the journal describes this
  *     install's learning machinery;
+ *   - the nightly retro run journal's recurring adverse outcomes: the
+ *     journaled rows recordNightlyRetroRun appends to
+ *     ~/.ashlr/learn/nightly-retro.jsonl per terminal runNightlyRetro
+ *     attempt — 'completed' with the mined counts, 'unavailable' or
+ *     'busy' — whose only reader was the sweep timer's onNightly
+ *     observability callback, which production never wires, so a due
+ *     night that threw inside the state transaction returned
+ *     'unavailable' with the same empty counts a quiet night carries
+ *     and retried silently forever, stalling the priors/lessons/
+ *     proposals mining with no surface (nightlyRetroBacklogItems
+ *     below). An adverse-status cell emits only at the recurring bars
+ *     of in-window journaled rows carrying it across distinct UTC days
+ *     inside the 7-day window; 'completed' is the healthy baseline the
+ *     prompts quote, never evidence; routine gate outcomes write no
+ *     row; missing or degraded journals and off-contract rows emit
+ *     nothing, a truncated tail read is stated as a lower bound, and
+ *     only the fleet's own repository inherits the items since the
+ *     journal describes this install's learning machinery;
  *   - the owner spend-budget audit journal's recurring churn cells:
  *     the {at, provider, period, fromUsd, toUsd, by:'owner'} rows
  *     setSpendBudget appends to spend-budget-audit.jsonl under the
@@ -2988,6 +3006,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
+import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
@@ -6263,6 +6282,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // describes this install's learning machinery
   // (retroSweepBacklogItems below).
   await feed('retroSweepBacklogItems', () => retroSweepBacklogItems({ repo }));
+
+  // Nightly retro run journal (~/.ashlr/learn/nightly-retro.jsonl — the
+  // journaled rows recordNightlyRetroRun appends per terminal
+  // runNightlyRetro attempt): until now the {status, jobs, reviews,
+  // proposals} result reached only the sweep timer's onNightly
+  // observability callback — which production never wires — so a due
+  // night that threw inside the state transaction returned
+  // 'unavailable' with the same empty counts a quiet night carries and
+  // retried silently forever, stalling the priors/lessons/proposals
+  // mining with no surface. An adverse-status cell emits only at the
+  // recurring bars of in-window journaled rows carrying it across
+  // distinct UTC days inside the 7-day window; 'completed' is the
+  // healthy baseline the prompts quote, never evidence; routine gate
+  // outcomes ('disabled', 'not-due') write no row; missing or degraded
+  // journals and off-contract rows emit nothing; a truncated tail read
+  // is stated as a lower bound; and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // learning machinery (nightlyRetroBacklogItems below).
+  await feed('nightlyRetroBacklogItems', () => nightlyRetroBacklogItems({ repo }));
 
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to

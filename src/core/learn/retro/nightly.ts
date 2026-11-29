@@ -2,7 +2,7 @@
 import { deriveNightlyImprovements } from '../../fleet/self-improve.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import { ensureNightlyInputs } from './feed.js';
-import { isRecord, NIGHTLY_MAX_RECORDS, readNightlyInputs, updateNightlyState } from './store.js';
+import { isRecord, NIGHTLY_MAX_RECORDS, readNightlyInputs, recordNightlyRetroRun, updateNightlyState } from './store.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
 
 export interface NightlyRetroResult {
@@ -41,9 +41,17 @@ export async function runNightlyRetro(cfg: unknown, nowMs = Date.now()): Promise
   if (!isRecord(cfg) || !isRecord(cfg['foundry']) || cfg['foundry']['selfImprove'] !== true) {
     return { status: 'disabled', ...empty };
   }
-  if (!Number.isFinite(nowMs)) return { status: 'unavailable', ...empty };
+  // A run whose clock cannot produce a timestamp still ends 'unavailable';
+  // journal it on the wall clock so the outcome is never silent either.
+  const unavailable = async (): Promise<NightlyRetroResult> => {
+    try {
+      await recordNightlyRetroRun({ at: new Date().toISOString(), status: 'unavailable' });
+    } catch { /* a lost journal row is lost evidence, never a lost run */ }
+    return { status: 'unavailable', ...empty };
+  };
+  if (!Number.isFinite(nowMs)) return unavailable();
   const now = new Date(nowMs);
-  if (!Number.isFinite(now.getTime())) return { status: 'unavailable', ...empty };
+  if (!Number.isFinite(now.getTime())) return unavailable();
   if (now.getUTCHours() < 2) return { status: 'not-due', ...empty };
   const night = now.toISOString().slice(0, 10);
   let counts = empty;
@@ -71,9 +79,25 @@ export async function runNightlyRetro(cfg: unknown, nowMs = Date.now()): Promise
       counts = { jobs: jobs.length, reviews: reviews.length, proposals: improvements.proposals.length };
       return { v: 1, advisoryOnly: true, completedNight: night, jobs, reviews, ...improvements };
     });
-    return { status, ...(status === 'completed' ? counts : empty) };
+    const result: NightlyRetroResult = { status, ...(status === 'completed' ? counts : empty) };
+    // Journal the terminal run evidence the timer used to discard: a
+    // 'completed' night carries its mined counts, 'busy' records a due
+    // night skipped on lock contention, and 'unavailable' (the catch
+    // below) records a night that threw inside the transaction — without
+    // rows a silently failing pipeline looked identical to a quiet one.
+    // 'not-due' means tonight already completed: schedule position, no
+    // row. The append is fire-and-forget and can never change the result.
+    if (status === 'completed' || status === 'busy') {
+      await recordNightlyRetroRun({
+        at: now.toISOString(),
+        status,
+        ...(status === 'completed' ? counts : {}),
+      }).catch(() => undefined);
+    }
+    return result;
   } catch {
     // Do not log input text or error messages that could contain private data.
+    await recordNightlyRetroRun({ at: now.toISOString(), status: 'unavailable' }).catch(() => undefined);
     return { status: 'unavailable', ...empty };
   }
 }
