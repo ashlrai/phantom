@@ -1,4 +1,5 @@
 /** `phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]`: per-node phm version drift. Plan only. */
+import { existsSync } from 'node:fs';
 import type { NodeView } from '../core/drive/nodes/index.js';
 import { localPhmVersion, planNodeSelfUpdate } from '../core/drive/nodes/phm-version.js';
 import { validId } from '../core/drive/nodes/state.js';
@@ -17,11 +18,28 @@ async function defaultNodes(owner: string | null): Promise<NodeView[]> {
   const { readPoolConfig, callPool } = await import('../core/drive/nodes/pool-host.js');
   const pool = (await import('./node-pool.js')).hasNodePool() ? readPoolConfig() : null;
   const scope = owner ?? pool?.owner;
-  if (!scope) throw new Error('--owner is required without a configured node pool');
-  if (pool) return (callPool(pool, 'status', ['--owner', scope]).result['nodes'] as NodeView[] | undefined) ?? [];
   const [{ DriveNodes, LocalNodesStore }, { ashlrHome }, { canonicalPath, privateDirectory }, { join }] = await Promise.all([
     import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'), import('../core/universe/artifacts.js'), import('node:path')]);
-  return new DriveNodes({ transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) }).view([scope]).nodes;
+  const local = () => new DriveNodes({ transaction: fn =>
+    new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) });
+  if (!scope) {
+    // A standalone registry's scopes are knowable without --owner: name them
+    // the way the scoped node verbs' "this store knows" hint does, so a node
+    // that joined under a scope need not remember it for a drift plan. The
+    // read is gated on an existing nodes.json — opening the store would
+    // create the directory and state file just to report that there are none.
+    let scopes: string[] = [];
+    try {
+      if (existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) {
+        scopes = [...new Set(local().snapshot().nodes.flatMap(n => n.owners ?? []))].sort();
+      }
+    } catch { /* the bare flag error stands */ }
+    throw new Error(scopes.length
+      ? `--owner is required without a configured node pool; this store knows: ${scopes.join(', ')}`
+      : '--owner is required without a configured node pool');
+  }
+  if (pool) return (callPool(pool, 'status', ['--owner', scope]).result['nodes'] as NodeView[] | undefined) ?? [];
+  return local().view([scope]).nodes;
 }
 
 export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {}): Promise<number> {

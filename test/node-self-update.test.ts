@@ -1,4 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { compareVersions, planNodeSelfUpdate, versionCap, versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNodeSelfUpdate } from '../src/cli/node-self-update.js';
 import type { NodeView } from '../src/core/drive/nodes/index.js';
@@ -129,5 +132,54 @@ describe('phm node self-update', () => {
   it('returns a fixed error when the registry cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: async () => { throw new Error('ssh secret detail'); }, localVersion: () => '1.0.0' })).toBe(1);
+  });
+
+  // The real defaultNodes path (no injected nodes dep): a standalone registry
+  // that already knows owner scopes names them in the missing-flag error, the
+  // same "this store knows" hint the scoped node verbs print.
+  const withHome = async (fn: (home: string) => Promise<void>) => {
+    const home = mkdtempSync(join(tmpdir(), 'phm-self-update-'));
+    const prev = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = home;
+    try { await fn(home); } finally {
+      if (prev === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prev;
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+  const realNodesStore = async () => {
+    const [{ DriveNodes, LocalNodesStore }, { ashlrHome }, { canonicalPath, privateDirectory }] = await Promise.all([
+      import('../src/core/drive/nodes/index.js'), import('../src/core/cloud/store.js'), import('../src/core/universe/artifacts.js')]);
+    return new DriveNodes({ transaction: fn =>
+      new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) });
+  };
+  const capture = async (args: string[]) => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+    const code = await cmdNodeSelfUpdate(args, { localVersion: () => '3.30.34' });
+    return { code, body: JSON.parse(out.join('\n')) as { error?: { code?: string; message?: string } } };
+  };
+
+  it('names the scopes a standalone registry knows when --owner is missing', async () => {
+    await withHome(async () => {
+      const drive = await realNodesStore();
+      drive.join('node-a', { owners: ['acme', 'personal'], caps: ['codex'] });
+      drive.join('node-b', { owners: ['acme'], caps: ['claude'] });
+      const { code, body } = await capture(['--json']);
+      expect(code).toBe(2);
+      expect(body.error?.code).toBe('usage');
+      expect(body.error?.message).toContain('this store knows: acme, personal');
+    });
+  });
+
+  it('keeps the bare flag error and creates no store on a machine that never joined', async () => {
+    await withHome(async home => {
+      const { code, body } = await capture(['--json']);
+      expect(code).toBe(2);
+      expect(body.error?.message).toBe('--owner is required without a configured node pool');
+      expect(body.error?.message).not.toContain('this store knows');
+      // Scope discovery must not materialize the registry just to read it.
+      expect(existsSync(join(home, 'nodes'))).toBe(false);
+    });
   });
 });
