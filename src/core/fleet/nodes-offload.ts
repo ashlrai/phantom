@@ -47,7 +47,7 @@ import { capServesLane, readNodesView, type NodeRow, type NodesView } from './no
 
 export const NODES_OFFLOAD_SCHEMA = 'phantom.nodes-offload.v1';
 export const NODES_OFFLOAD_EVENT_SCHEMA = 'phantom.nodes-offload-event.v1';
-export const NODES_OFFLOAD_SETTING_SCHEMA = 'phantom.nodes-offload-setting.v1';
+const NODES_OFFLOAD_SETTING_SCHEMA = 'phantom.nodes-offload-setting.v1';
 
 export type HoldReason = 'load' | 'memory';
 export interface HostGuard {

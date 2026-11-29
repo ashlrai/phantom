@@ -20,7 +20,7 @@ import {
   foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
 } from './unfed-capacity.js';
 
-export const UNFED_DEFAULT_WINDOW_HOURS = 24;
+const UNFED_DEFAULT_WINDOW_HOURS = 24;
 export const UNFED_MAX_WINDOW_HOURS = 24 * 7;
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
