@@ -81,7 +81,7 @@ new state:
 - `next --to <address|topic> --owner <label> --lease-ms <1..3600000>
   [--wait-ms <1..300000>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
   [--priority <P0|P1|P2|P3>] [--channel <name>] [--topic <topic>] [--from <agent>]
-  [--exclude-from <agent>]`
+  [--exclude-from <agent>] [--frame <cli>]`
   claims
   the oldest highest-priority live task addressed to `--to`. When `--to`
   resolves to a registered agent identity, work addressed under any routing
@@ -129,7 +129,13 @@ new state:
   (`src/core/fleet/bus-wait-claim.ts`): the claim scan repeats under every
   filter above until a receipt becomes acquirable, the deadline answers
   `{status:'timeout'}`, SIGINT/SIGTERM answer `{status:'cancelled'}`, and a
-  malformed wait is `invalid` before any poll.
+  malformed wait is `invalid` before any poll. `--frame <cli>` adds a
+  `framed` field beside an `acquired` JSON result: the claimed receipt
+  rendered as the same bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES
+  block `comms bus read --frame` produces, so the one peer-authored body
+  the claim hands back is marked untrusted data like every bus read;
+  `empty` and refused outcomes carry no receipt and frame nothing, and a
+  value outside the bus CLI set is `invalid`.
 - `claim acquire --id <message-id> --owner <label> --lease-ms <n>` claims one
   message by ID. A live lease answers `conflict` to every other claimant.
 - `claim renew|release|complete --id <message-id> --token <token>` act only

@@ -182,3 +182,20 @@ it('documents the marker and follows the fleet convention export naming', async 
   expect(await cmdFleetBusNext(['--help'])).toBe(0);
   expect(output).toHaveBeenCalledWith(expect.stringContaining('{"kind":"work"}'));
 });
+
+it('frames the acquired receipt as bounded untrusted data and refuses bad cli names', async () => {
+  expect(appendBusInbox({ id: 'frame-work', from: 'fake', to: 'worker-a', priority: 'P1', ttl: 120_000,
+    body: { kind: 'work', text: 'frame me' } }, { root }).status).toBe('posted');
+  const framed = await run([...args(), '--frame', 'claude']);
+  expect(framed.code).toBe(0);
+  expect(framed.status).toBe('acquired');
+  expect(framed.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(framed.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(framed.framed).toContain('id=frame-work');
+  expect(framed.framed).toContain('frame me');
+  // The framed claim still leases: the held receipt's next claim frames nothing.
+  expect(await run([...args(), '--frame', 'claude']))
+    .toEqual({ code: 0, status: 'empty', candidates: 1, held: 1 });
+  // A cli outside the bus set is a usage error, never a widened claim.
+  expect(await run([...args(), '--frame', 'not-a-cli'])).toEqual({ code: 2, status: 'invalid' });
+});

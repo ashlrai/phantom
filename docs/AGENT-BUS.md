@@ -2199,7 +2199,7 @@ beside the full projection.
 [--body-kind <kind>] [--contains <text>] [--since
 <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel
 <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>]
-[--wait-ms <1..300000>]` is the claim half of the loop `work
+[--wait-ms <1..300000>] [--frame <cli>]` is the claim half of the loop `work
 mine`
 opens: it takes the next claimable work envelope addressed to the agent —
 the same live `kind:'work'`/protocol-`task` receipts the digest's `next`
@@ -2256,7 +2256,15 @@ an agent never leaves `agents bus` to block for work: the claim scan
 repeats every interval until a receipt becomes claimable, the deadline
 answers `timeout`, SIGINT/SIGTERM answer `cancelled`, and work posted
 mid-wait claims the moment it lands under every filter above applied to
-each poll. `work claim-next --wait-ms` is the job-level counterpart over
+each poll. `--frame <cli>` marks the one peer-authored body an acquired
+claim hands back — the surface where a next turn acts on exactly one
+message — as the same bounded block `comms bus read --frame` produces:
+BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers, the same scrub and 32 KiB
+clip bound, carried as the `framed` field beside the JSON result or
+printed under the acquired line in text mode; only `acquired` carries a
+receipt, so `empty` and refused outcomes frame nothing, and a `--frame`
+value outside the bus CLI set is a usage error. `work claim-next
+--wait-ms` is the job-level counterpart over
 the claimable work-feed jobs. Exit 0 on
 `acquired`/`empty`, 2 on invalid arguments, 1 otherwise. The claim
 coordinates scope only — holding one never permits a merge, a push, or
@@ -2900,10 +2908,21 @@ of that identity while an unresolvable ref or unreadable registry keeps
 exact-label matching, so unknown identity state never widens a claim),
 so the claimable set is exactly what the matching read
 would list and a filtered claim can never pick work the read would hide —
-including work newer than the window it reviewed. The multi-job
+including work newer than the window it reviewed. All four also take
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor`, `grok`): on an
+`acquired` result the claimed receipt renders as the same bounded
+BEGIN/END UNTRUSTED AGENT BUS MESSAGES block `comms bus read --frame`
+produces — the same scrub and 32 KiB clip bound — carried as the `framed`
+field beside the JSON result (`agents bus work next` also prints it under
+the acquired line in text mode), so the one peer-authored body a next
+turn acts on is marked untrusted data exactly like every bus read; only
+`acquired` carries a receipt, so `empty`, `timeout`, `cancelled` and
+refused outcomes frame nothing and a value outside the CLI set is a
+usage error. The multi-job
 executors `fleet bus-work-loop` and `fleet bus-work-pool` — which run the
 same `waitClaimBusWork` scan once per claimed job — take the identical
-flag set, so every claim poll inside the loop or each pool consumer
+read-filter flag set, so every claim poll inside the loop or each pool
+consumer
 applies the same filters and a malformed value is `invalid` before the
 first launch rather than a mid-run `failed`.
 When nothing is acquirable the
