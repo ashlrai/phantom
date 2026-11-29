@@ -12,8 +12,17 @@
  * own assignment rule would refuse. Queued jobs no computer can take are
  * counted in `unassigned` and grouped by lane in `unassigned_reasons` with
  * the plain reason, so a starving lane is visible instead of a bare count.
+ *
+ * Assignments mirror the claim bridge's refusals the queue-order view can
+ * see, exactly like `phm nodes offload`: a host-bound row never leaves this
+ * computer, a code-writing row needs the `<cap>-worktree` pack that is not
+ * shipped, and a read-only row needs the node to advertise its
+ * `pack:<cap>-file` cap. Spec-level constraints (`needs`, `data_class`,
+ * `exclusive`) are not in the queue-order view; the bridge enforces them at
+ * claim time.
  */
 import { remoteLaneCap } from './unfed-market.js';
+import { NODE_BRIDGE_HOST_BOUND, NODE_BRIDGE_WORKTREE_PACK_ENABLED, remotePackFor } from '../drive/nodes/ready-bridge.js';
 import { capServesLane, chooseNodeForLane, readNodesView, type NodeRow, type NodesView, type NodesViewDeps } from './nodes-view.js';
 import { UNKNOWN } from './runtime-identity.js';
 import type { QueueOrderJob, QueueOrderV1 } from '../queue/order-types.js';
@@ -51,6 +60,15 @@ export interface NodesPlan {
   reasons: string[];
 }
 
+/** The clause nodes-view appends when a live node's slot count is unmeasured
+ * ("Phantom running; free slots unknown"). `why` must not repeat it: the plan
+ * row read "…; free slots unknown; free slots unknown" on every joined computer
+ * that had not reported slots yet. */
+const FREE_SLOTS_UNKNOWN = 'free slots unknown';
+function unknownSlotsWhy(state: string): string {
+  return state.endsWith(FREE_SLOTS_UNKNOWN) ? state : `${state}; ${FREE_SLOTS_UNKNOWN}`;
+}
+
 export function planNode(node: NodeRow): PlanNode {
   const down = node.reachable === false || node.stateCode === 'offline';
   // An unconfirmed state (stateCode 'unknown': e.g. a live registry heartbeat
@@ -60,7 +78,7 @@ export function planNode(node: NodeRow): PlanNode {
   const slots: number | Unknown = down || node.phantom === 'not-running' || node.stateCode === 'held' ? 0
     : node.stateCode === 'unknown' ? UNKNOWN : node.freeSlots;
   const why = down ? `${node.state}; no jobs suggested`
-    : slots === UNKNOWN ? `${node.state}; free slots unknown`
+    : slots === UNKNOWN ? unknownSlotsWhy(node.state)
       : slots === 0 ? node.state
         : `${node.state}; room for ${slots} more ${slots === 1 ? 'job' : 'jobs'}`;
   return { name: node.name, online: node.reachable, free_mem_pct: node.freeMemoryPercent, load: node.load, lanes: node.lanes, suggested_slots: slots, why };
@@ -69,11 +87,34 @@ export function planNode(node: NodeRow): PlanNode {
 /** Plain words for why no computer could take a job for `lane` at this point in the plan.
  * `match` is the name the placement matched on — a node cap for a lane the
  * bridge can send remote, the lane itself for a host-bound one — and `selfOnly`
- * marks lanes no remote computer can ever take. */
-function noReadyNodeWhy(pool: NodesView, lane: string, match: string, selfOnly: boolean): string {
-  const advertisers = pool.nodes.filter(node => (!selfOnly || node.isSelf) && node.lanes !== UNKNOWN
-    && node.lanes.some(cap => capServesLane(cap, match)));
-  if (advertisers.length === 0) return selfOnly ? `the ${lane} lane cannot run on another computer` : `no computer can run ${lane} jobs`;
+ * marks lanes no remote computer can ever take. `packCap`, when set, is the
+ * `pack:<name>` cap a row needs on every remote computer (this computer runs
+ * the row without one): a computer serving the lane without it cannot take
+ * this job, so the honest gap is the pack, not the lane. */
+function noReadyNodeWhy(pool: NodesView, lane: string, match: string, selfOnly: boolean, packCap: string | null = null): string {
+  const servesLane = (node: NodeRow) => node.lanes !== UNKNOWN && node.lanes.some(cap => capServesLane(cap, match));
+  const laneAdvertisers = pool.nodes.filter(node => (!selfOnly || node.isSelf) && servesLane(node));
+  const advertisers = packCap === null ? laneAdvertisers
+    : laneAdvertisers.filter(node => node.isSelf || node.lanes!.includes(packCap));
+  // Computers on the tailnet that never joined this pool cannot take work
+  // today, but joining is the step that could add capacity for a remote lane:
+  // joinCommand is set only for an unjoined computer while this computer has
+  // a pool to enroll it in, so its presence already proves the enrollment
+  // path exists. Only confirmed-online computers count — an unreachable or
+  // unconfirmed one cannot take work either — and selfOnly lanes never leave
+  // this host, so they skip the note. Every unjoined row carries the same
+  // enrollment command, so the first one's is the one to print.
+  const joinable = selfOnly ? [] : pool.nodes.filter(node => node.joinCommand !== null && node.reachable === true);
+  const joinCommand = joinable[0]?.joinCommand ?? null;
+  const joinNote = joinCommand === null ? '' :
+    `; ${joinable.length} online ${joinable.length === 1 ? 'computer is' : 'computers are'} not joined — on ${joinable.length === 1 ? 'it' : 'each'}, run: ${joinCommand}`;
+  if (advertisers.length === 0) {
+    // Lane computers exist but none can run this row's pack, and this computer
+    // does not serve the lane either: name the pack gap, not "no computer".
+    if (packCap !== null && laneAdvertisers.length > 0)
+      return `computers that can run ${lane} do not advertise ${packCap}${joinNote}`;
+    return `${selfOnly ? `the ${lane} lane cannot run on another computer` : `no computer can run ${lane} jobs`}${joinNote}`;
+  }
   const states = new Map<string, number>();
   for (const node of advertisers) {
     // A node the live view calls ready can still be full in this plan: earlier
@@ -81,7 +122,22 @@ function noReadyNodeWhy(pool: NodesView, lane: string, match: string, selfOnly: 
     const state = node.stateCode === 'ready' && node.freeSlots === 0 ? 'no free slots left in this plan' : node.state;
     states.set(state, (states.get(state) ?? 0) + 1);
   }
-  return `${selfOnly ? `only this computer can run ${lane}` : `computers that can run ${lane}`}: ${[...states].map(([state, count]) => (count === 1 ? state : `${count} × ${state}`)).join('; ')}`;
+  return `${selfOnly ? `only this computer can run ${lane}` : `computers that can run ${lane}`}: ${[...states].map(([state, count]) => (count === 1 ? state : `${count} × ${state}`)).join('; ')}${joinNote}`;
+}
+
+/** Plain words for a queued job only this computer can ever run — a
+ * host-bound row or a code-writing row while the worktree pack is inert.
+ * The lane may have remote capacity; this row cannot use it, so the blocker
+ * is this computer's own readiness for the lane. */
+function boundJobWhy(pool: NodesView, lane: string, match: string, kind: 'host-bound' | 'code-writing', packName: string | null = null): string {
+  const lead = kind === 'host-bound' ? 'this job is bound to this computer'
+    : `the ${lane} lane cannot run code-writing jobs on another computer — the ${packName ?? 'worktree'} pack is not shipped yet`;
+  const self = pool.nodes.find(n => n.isSelf);
+  if (self === undefined) return `${lead}; this computer is not in the node view`;
+  if (self.lanes === UNKNOWN) return `${lead}; this computer's lanes are unknown`;
+  if (!self.lanes.some(cap => capServesLane(cap, match))) return `${lead}; this computer does not advertise ${match}`;
+  if (self.stateCode === 'ready' && self.freeSlots === 0) return `${lead}; no free slots left in this plan`;
+  return `${lead}; ${self.state}`;
 }
 
 /** Pure: greedy launch-order assignment over the slots the plan suggests. */
@@ -106,14 +162,35 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
       const remoteCap = remoteLaneCap(job.lane);
       const selfOnly = remoteCap === null;
       const match = remoteCap ?? job.lane;
+      // The claim bridge's refusals the queue-order view can see, mirrored
+      // from planOffload: a host-bound row never leaves this computer, a
+      // code-writing row needs the <cap>-worktree pack that is not shipped,
+      // and a read-only row needs the node to advertise its pack:<cap>-file
+      // cap. Spec-level constraints are not in the queue-order view; the
+      // bridge enforces them at claim time.
+      const hostBound = !selfOnly && NODE_BRIDGE_HOST_BOUND.some(p => job.id.startsWith(p));
+      const pack = selfOnly || hostBound ? null : remotePackFor(job.id, remoteCap);
+      const packInert = pack?.writes === true && !NODE_BRIDGE_WORKTREE_PACK_ENABLED;
+      const remoteOk = !selfOnly && !hostBound && !packInert;
+      // A remote-ok row is read-only while the worktree pack is inert, so the
+      // bridge requires its pack:<cap>-file cap on the node; this computer
+      // runs the row without one. When the worktree pack ships, the same
+      // expression asks for pack:<cap>-worktree instead.
+      const packCap = remoteOk && pack !== null ? `pack:${pack.pack}` : null;
+      const localOnly = !remoteOk;
+      const all: NodesView = { ...view, nodes: view.nodes.map(n => ({ ...n, freeSlots: remaining.get(n.name) ?? UNKNOWN })) };
+      // Remote candidates for a row that needs a pack must advertise it.
+      const pool: NodesView = packCap === null ? all
+        : { ...all, nodes: all.nodes.filter(n => n.isSelf || (n.lanes !== UNKNOWN && n.lanes.includes(packCap))) };
       // Same rule as `phm nodes --can-take`, but over the slots this plan still has left.
-      const pool: NodesView = { ...view, nodes: view.nodes.map(n => ({ ...n, freeSlots: remaining.get(n.name) ?? UNKNOWN })) };
-      const placement = chooseNodeForLane(pool, match, { localOnly: selfOnly });
+      const placement = chooseNodeForLane(pool, match, { localOnly });
       if (!placement.node) {
         unassigned += 1;
         const entry = starved.get(job.lane) ?? { lane: job.lane, jobs: 0, why: '' };
         entry.jobs += 1;
-        entry.why = noReadyNodeWhy(pool, job.lane, match, selfOnly);
+        entry.why = selfOnly ? noReadyNodeWhy(all, job.lane, match, true)
+          : hostBound || packInert ? boundJobWhy(all, job.lane, match, hostBound ? 'host-bound' : 'code-writing', pack?.pack ?? null)
+            : noReadyNodeWhy(all, job.lane, match, false, packCap);
         starved.set(job.lane, entry);
         continue;
       }

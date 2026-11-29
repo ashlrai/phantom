@@ -33,7 +33,8 @@ conflicting PR references supplies no verdict. Reverts without a PR
 reference retain job-wide attribution.
 Reverted also covers the
 standing revert set the daemon supplies (`revertedPrKeys` — outcome-ledger,
-cloud-task and `phm fleet reverts --record` detections): a merged job whose
+cloud-task, `phm fleet reverts --record` detections and the daemon's
+post-merge observation ledger): a merged job whose
 standing verdict row identifies a PR claimed by exactly that job and whose
 lowercase `owner/repo#n` key stands in the set counts as reverted, the same
 unambiguous-claim rule the outcome learners apply. The fold checks every
@@ -249,6 +250,15 @@ superseded revision does not affect a newer revision.
 The items keep the association-not-causation framing since
 shadow selections never steered those runs. Withdrawing or rewriting a card
 itself remains an owner-only act on the host-signed ledger.
+
+Discovery also surfaces the learned-skills pipeline's deliberate dormancy
+as work rather than silence: on a healthy card corpus that records rows
+while the retrieval fold's eligible count stays zero — the post-merge
+credit release hold means no verified-proposal card is ever minted and the
+`creditReleased` parse gate keeps every attested card unselectable — a
+priority-3 item names the release flag, the parse gate and the empty
+use-event stream, so skills distilled from merged outcomes stop being
+invisible to routing and dispatch.
 
 Skill-evidence ledger and trajectory evidence-gap repair briefs from
 `phm improve discover` also target `ashlrai/phantom` or the bare `phantom`

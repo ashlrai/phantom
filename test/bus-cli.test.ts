@@ -34,8 +34,8 @@ afterEach(() => { vi.restoreAllMocks(); rmSync(home, { recursive: true, force: t
 async function invoke(args: string[], load = () => bus) {
   stdout.mockClear(); stderr.mockClear();
   const code = await cmdBus(args, load);
-  const lines = stdout.mock.calls.map(call => String(call[0]));
-  return { code, lines, error: stderr.mock.calls.map(call => String(call[0])).join('\n') };
+  const lines = stdout.mock.calls.map((call: unknown[]) => String(call[0]));
+  return { code, lines, error: stderr.mock.calls.map((call: unknown[]) => String(call[0])).join('\n') };
 }
 async function json(args: string[], load = () => bus) {
   const result = await invoke([...args, '--json'], load);
@@ -345,6 +345,56 @@ describe('phm bus inbox read filters', () => {
     expect(result.value.hasMore).toBe(false);
   });
 
+  it('frames the pending page as bounded untrusted data and reports it in JSON', async () => {
+    await json(sendArgs);
+    const framed = await invoke(['inbox', '--to', 'fleet', '--frame', 'claude']);
+    expect(framed.code).toBe(0);
+    expect(framed.lines).toHaveLength(1);
+    const text = framed.lines[0]!;
+    expect(text).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    expect(text).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+    expect(text).toContain('[P2 id=');
+    expect(text).toContain('from codex-cmp to fleet');
+    const asJson = await json(['inbox', '--to', 'fleet', '--frame=devin']);
+    expect(asJson.code).toBe(0);
+    expect(asJson.value.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    expect(asJson.value.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+    expect(asJson.value.messages).toHaveLength(1);
+    expect(asJson.value.hasMore).toBe(false);
+    await json(['ack', (await json(['inbox', '--to', 'fleet'])).value.messages[0].id, '--to', 'fleet']);
+    const empty = await invoke(['inbox', '--to', 'fleet', '--frame', 'grok']);
+    expect(empty.lines[0]!.split('\n')).toHaveLength(2);
+  });
+
+  it('reports matched, the true filtered pending total, only when asked', async () => {
+    bus.send(envelope({ id: 'urgent', priority: 'P0' }));
+    time++;
+    bus.send(envelope({ id: 'urgent-later', priority: 'P0' }));
+    bus.send(envelope({ id: 'normal', priority: 'P2' }));
+    // Without the flag the page is byte-identical to before: no matched field.
+    const plain = await json(['inbox', '--to', 'fleet', '--priority', 'P0']);
+    expect(Object.keys(plain.value).sort()).toEqual(['hasMore', 'messages', 'ok']);
+    // --matched counts the whole filtered pending set even when the page truncates.
+    const limited = await json(['inbox', '--to', 'fleet', '--priority', 'P0', '--limit', '1', '--matched']);
+    expect(limited.value.matched).toBe(2);
+    expect(limited.value.hasMore).toBe(true);
+    expect(limited.value.messages.map((m: BusEnvelope) => m.id)).toEqual(['urgent']);
+    const all = await json(['inbox', '--to', 'fleet', '--matched']);
+    expect(all.value.matched).toBe(3);
+    const none = await json(['inbox', '--to', 'fleet', '--priority', 'P1', '--matched']);
+    expect(none.value).toEqual({ ok: true, hasMore: false, messages: [], matched: 0 });
+    const human = await invoke(['inbox', '--to', 'fleet', '--priority', 'P0', '--limit', '1', '--matched']);
+    expect(human.lines[0]).toContain('matched 2');
+    expect(human.lines[0]).toContain('More pending messages');
+    const framed = await json(['inbox', '--to', 'fleet', '--matched', '--frame', 'claude']);
+    expect(framed.value.matched).toBe(3);
+    expect(framed.value.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    // The store reports the same count through its own report flag.
+    expect(bus.inbox('fleet', 1, undefined, { matched: true }).matched).toBe(3);
+    expect(bus.inbox('fleet', 1, undefined, { matched: false }).matched).toBeUndefined();
+    expect(bus.inbox('fleet').matched).toBeUndefined();
+  });
+
   it('rejects malformed filter values before loading the store', async () => {
     const load = vi.fn(() => bus);
     for (const args of [
@@ -364,6 +414,14 @@ describe('phm bus inbox read filters', () => {
       ['inbox', '--to', 'fleet', '--body-kind', 'two words'],
       ['inbox', '--to', 'fleet', '--result', 'bogus'],
       ['inbox', '--to', 'fleet', '--result', 'Failed'],
+      ['inbox', '--to', 'fleet', '--frame', 'bogus'],
+      ['inbox', '--to', 'fleet', '--frame='],
+      ['inbox', '--to', 'fleet', '--matched', '--matched'],
+      ['inbox', '--to', 'fleet', '--matched=true'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--frame', 'claude'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--matched'],
+      ['ack', 'a', '--to', 'fleet', '--frame', 'claude'],
+      ['ack', 'a', '--to', 'fleet', '--matched'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--priority', 'P0', '--contains', 'x'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--body-kind', 'note'],
       ['ack', 'a', '--to', 'fleet', '--since', '1h'],

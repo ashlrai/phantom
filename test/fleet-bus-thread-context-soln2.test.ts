@@ -129,6 +129,10 @@ it('applies the shared bus-read filters to the projected chain members only', as
   const all = await runArgs([]);
   expect(all.code).toBe(0);
   expect(ids(all.result)).toEqual(['root', 'mid', 'deep', 'chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep', 'other']);
+  // `total` is the unfiltered chain size: the 9 live members the inReplyTo
+  // walk selected, equal to messages.length only when nothing was filtered.
+  expect(all.result.total).toBe(9);
+  expect(all.result.total).toBe(all.result.messages.length);
   // Sender include/exclude through exact labels (no registry in this root).
   expect(ids((await runArgs(['--from', 'fake-a'])).result)).toEqual(['root', 'deep', 'other']);
   expect(ids((await runArgs(['--exclude-from', 'fake-a'])).result))
@@ -170,6 +174,13 @@ it('applies the shared bus-read filters to the projected chain members only', as
   const none = await runArgs(['--priority', 'P3']);
   expect(none.code).toBe(0);
   expect(none.result).toMatchObject({ rootFound: true, messages: [], complete: true, scannedThrough: 10 });
+  // `total` still reports the 9-member chain the filter hid every member of —
+  // the no-match is honest about a real chain, not an empty one.
+  expect(none.result.total).toBe(9);
+  // A partial filter narrows messages but leaves total at the chain size.
+  const partial = await runArgs(['--from', 'fake-a']);
+  expect(partial.result.messages).toHaveLength(3);
+  expect(partial.result.total).toBe(9);
   // --since/--before take the shared grammar; epoch-ms bounds work the same.
   expect(ids((await runArgs(['--since', '4000'])).result))
     .toEqual(['chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep', 'other']);
@@ -181,6 +192,116 @@ it('applies the shared bus-read filters to the projected chain members only', as
     ['--body-kind', 'has space'], ['--thread', 'has space'], ['--job', 'has space'],
     ['--to', 'has space'], ['--exclude-from', 'has space'], ['--contains', 'x'.repeat(600)],
     ['--priority'], ['--from', 'a', '--from', 'b']]) {
+    const refused = await runArgs(bad);
+    expect(refused.code, JSON.stringify(bad)).toBe(2);
+    expect(refused.result).toBeNull();
+  }
+}, 60000);
+
+it('frames the reply chain as one bounded untrusted block', async () => {
+  const h = setup();
+  h.post('tf-root', { text: 'root question' });
+  h.post('tf-reply', { inReplyTo: 'tf-root', text: 'classified answer' });
+  h.post('tf-kid', { inReplyTo: 'tf-reply', text: 'kindless follow-up' });
+  // --json --frame carries the bounded block on `framed` beside the full projection.
+  const framedOut = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'tf-root', '--json', '--frame', 'claude'],
+    { root: h.root, now: () => 150 }, { output: framedOut })).toBe(0);
+  const result = JSON.parse(framedOut.mock.lastCall![0]);
+  expect(result.framed).toContain('BEGIN UNTRUSTED AGENT BUS THREAD');
+  expect(result.framed).toContain('tf-root');
+  expect(result.framed).toContain('tf-reply');
+  expect(result.framed).toContain('tf-kid');
+  expect(result.framed).toContain('root question');
+  expect(result.framed).toContain('classified answer');
+  expect(result.framed).toContain('kindless follow-up');
+  expect(result.framed).toContain('END UNTRUSTED AGENT BUS THREAD');
+  // A thread block can never pass for an inbox page, a digest or a feed.
+  expect(result.framed).not.toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(result.framed).not.toContain('WORK DIGEST');
+  expect(result.framed).not.toContain('WORK FEED');
+  // Human (non-json) output is the bare frame — one bounded block, not the
+  // per-line envelope dump the unframed read prints.
+  const framedText = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'tf-root', '--frame', 'grok'],
+    { root: h.root, now: () => 150 }, { output: framedText })).toBe(0);
+  expect(framedText).toHaveBeenCalledTimes(1);
+  expect(framedText.mock.calls[0]![0]).toContain('BEGIN UNTRUSTED AGENT BUS THREAD');
+  expect(framedText.mock.calls[0]![0]).toContain('kindless follow-up');
+  // A proven miss frames its own not-found verdict, never an invented chain.
+  const miss = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'tf-404', '--json', '--frame', 'claude'],
+    { root: h.root, now: () => 150 }, { output: miss })).toBe(1);
+  const missResult = JSON.parse(miss.mock.lastCall![0]);
+  expect(missResult.framed).toContain('not found');
+  expect(missResult.framed).toContain('BEGIN UNTRUSTED AGENT BUS THREAD');
+  // --frame takes one of the five session CLIs; anything else is a usage error.
+  for (const bad of [['--frame'], ['--frame', 'gemini'], ['--frame', '--json'],
+    ['--frame='], ['--id', 'tf-root', '--frame', 'claude', '--frame', 'codex']]) {
+    const refused = vi.fn(), refusedError = vi.fn();
+    expect(await cmdFleetBusThread(bad, { root: h.root }, { output: refused, error: refusedError }),
+      JSON.stringify(bad)).toBe(2);
+  }
+}, 60000);
+
+it('pages the filtered chain members under --limit with matched/omitted', async () => {
+  const h = setup();
+  const postAt = (env: Record<string, unknown>, at: number) =>
+    expect(appendBusInbox(env, { root: h.root, now: () => at }).status).toBe('posted');
+  postAt({ id: 'root', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { kind: 'note', text: 'root ask' } }, 1000);
+  for (let i = 0; i < 5; i++) {
+    postAt({ id: `r-${i}`, from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: i === 0 ? 'root' : `r-${i - 1}`, kind: 'note', text: `reply ${i}` } }, 2000 + i);
+  }
+  // A member a filter would hide stays out of the page and the counts.
+  postAt({ id: 'other', from: 'fake-a', to: 'fake-b', priority: 'P0', ttl: 60_000,
+    body: { inReplyTo: 'r-4', kind: 'note', text: 'filtered out' } }, 9000);
+  const runArgs = async (args: string[]) => {
+    const output = vi.fn(), error = vi.fn();
+    const code = await cmdFleetBusThread(['--id', 'root', '--json', ...args],
+      { root: h.root, now: () => 10_000 }, { output, error });
+    return { code, result: output.mock.lastCall === undefined ? null : JSON.parse(output.mock.lastCall[0]),
+      error: error.mock.calls.flat().join(' ') };
+  };
+  const ids = (result: { messages: BusInboxReceipt[] }) => result.messages.map(row => row.envelope.id);
+  // Without --limit every member returns and no counts are invented.
+  const all = await runArgs([]);
+  expect(all.code).toBe(0);
+  expect(ids(all.result)).toEqual(['root', 'r-0', 'r-1', 'r-2', 'r-3', 'r-4', 'other']);
+  expect(all.result).not.toHaveProperty('matched');
+  expect(all.result).not.toHaveProperty('omitted');
+  // --limit keeps the first rows of cursor order; matched is the filtered
+  // total before the slice and omitted the members beyond the shown page.
+  const page = await runArgs(['--limit', '3']);
+  expect(page.code).toBe(0);
+  expect(ids(page.result)).toEqual(['root', 'r-0', 'r-1']);
+  expect(page.result).toMatchObject({ matched: 7, omitted: 4, total: 7, complete: true });
+  // The bound composes with the shared filters: matched counts the filtered
+  // total, not the chain size.
+  const filtered = await runArgs(['--priority', 'P2', '--limit', '2']);
+  expect(filtered.code).toBe(0);
+  expect(ids(filtered.result)).toEqual(['root', 'r-0']);
+  expect(filtered.result).toMatchObject({ matched: 6, omitted: 4 });
+  // A limit past the filtered total shows every member with omitted 0 —
+  // still an honest page, never invented counts.
+  const wide = await runArgs(['--limit', '50']);
+  expect(wide.code).toBe(0);
+  expect(ids(wide.result)).toHaveLength(7);
+  expect(wide.result).toMatchObject({ matched: 7, omitted: 0 });
+  // --limit= spelling parses the same.
+  const eq = await runArgs(['--limit=2']);
+  expect(eq.code).toBe(0);
+  expect(ids(eq.result)).toEqual(['root', 'r-0']);
+  // Human output names the page beside the count.
+  const humanOut = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'root', '--limit', '2'],
+    { root: h.root, now: () => 10_000 }, { output: humanOut })).toBe(0);
+  expect(humanOut.mock.calls.flat().join('\n')).toContain('2 of 7 messages matched=7 omitted=5');
+  // Invalid limits are usage errors before any store read.
+  for (const bad of [['--limit'], ['--limit', '0'], ['--limit', '-1'], ['--limit', '1001'],
+    ['--limit', '1.5'], ['--limit', 'abc'], ['--limit='], ['--limit', '--json'],
+    ['--limit', '2', '--limit', '3']]) {
     const refused = await runArgs(bad);
     expect(refused.code, JSON.stringify(bad)).toBe(2);
     expect(refused.result).toBeNull();

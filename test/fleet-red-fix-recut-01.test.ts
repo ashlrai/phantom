@@ -83,8 +83,9 @@ describe('fleet red-fix', () => {
     expect(await readdir(dir)).toHaveLength(5);
   });
   it('honors queue backpressure', async () => {
-    const f = await fixture(); const dir = join(f.root, 'queue/prompts'); await mkdir(dir, { recursive: true });
-    await Promise.all(Array.from({ length: DROP_JOB_QUEUE_LIMIT }, (_, i) => writeFile(join(dir, `RQ-PHX-QUEUE${i}.md`), 'queued')));
+    const f = await fixture(); const dir = join(f.root, 'queue'); await mkdir(dir, { recursive: true });
+    const rows = Array.from({ length: DROP_JOB_QUEUE_LIMIT }, (_, i) => `RQ-PHX-QUEUE${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-QUEUE${i}.md`);
+    await writeFile(join(dir, 'ready.tsv'), rows.join('\n'));
     expect((await f.call(true)).candidates[0]?.skipped).toBe('queue-full');
   });
   it('rejects invalid flags and resolves the registered convention', async () => {

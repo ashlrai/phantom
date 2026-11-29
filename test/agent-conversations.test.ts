@@ -58,7 +58,7 @@ describe('conversations from messages', () => {
     expect(c!.participants).toEqual([{ name: 'someone', label: 'unknown agent', known: false, node: null },
       { name: 'claude', label: 'claude', known: true, node: 'lane:claude' }]);
     expect(c!.waiting?.on).toBe('claude');
-    expect(formatAgentConversationsText({ schema: 'agents.conversations.v1', version: 1, generatedAt: '', source: 'available', conversations: [c!], matched: 1, waiting: 1, skipped: 0 }))
+    expect(formatAgentConversationsText({ schema: 'agents.conversations.v1', version: 1, generatedAt: '', source: 'available', conversations: [c!], matched: 1, omitted: 0, waiting: 1, skipped: 0 }))
       .toContain('unknown agent (someone)');
   });
 
@@ -612,6 +612,30 @@ describe('v2 work threads', () => {
     expect(await run(['--result', 'bogus'])).toBe(2);
     expect(errors.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('the CLI --frame prints the rollup as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const root = bus(CHAT), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    // The human read is the bare framed block under its own markers.
+    expect(await run(['--frame', 'claude'])).toBe(0);
+    const block = lines.join('\n');
+    expect(block).toContain('BEGIN UNTRUSTED AGENT BUS CONVERSATIONS');
+    expect(block).toContain('need the docs?');
+    expect(block).toContain('leader, claude');
+    expect(block).toContain('END UNTRUSTED AGENT BUS CONVERSATIONS');
+    expect(block).not.toContain('"schema"');
+    // --json carries the block as `framed` beside the full projection.
+    lines.length = 0;
+    expect(await run(['--frame', 'grok', '--json'])).toBe(0);
+    const parsed = JSON.parse(lines.pop()!) as { schema: string; framed: string };
+    expect(parsed.schema).toBe('agents.conversations.v1');
+    expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS CONVERSATIONS');
+    expect(parsed.framed).toContain('need the docs?');
+    // A bad cli or a repeated flag is a usage error.
+    expect(await run(['--frame', 'gemini'])).toBe(2);
+    expect(await run(['--frame', 'claude', '--frame', 'grok'])).toBe(2);
+    expect(await run(['--frame'])).toBe(2);
+  });
 });
 
 describe('--waiting-on', () => {
@@ -685,8 +709,8 @@ describe('--waiting-on', () => {
 describe('phm agents conversations --json', () => {
   it('has a stable shape and reads the bus', () => {
     const result = readAgentConversations({}, { root: bus(CHAT), now: () => NOW });
-    expect(Object.keys(result)).toEqual(['schema', 'version', 'generatedAt', 'source', 'conversations', 'matched', 'waiting', 'skipped']);
-    expect(result).toMatchObject({ schema: 'agents.conversations.v1', version: 1, source: 'available', matched: 2, waiting: 1, skipped: 0 });
+    expect(Object.keys(result)).toEqual(['schema', 'version', 'generatedAt', 'source', 'conversations', 'matched', 'omitted', 'waiting', 'skipped']);
+    expect(result).toMatchObject({ schema: 'agents.conversations.v1', version: 1, source: 'available', matched: 2, omitted: 0, waiting: 1, skipped: 0 });
     expect(Object.keys(result.conversations![0]!)).toEqual(['id', 'participants', 'subject', 'messageCount', 'lastAt', 'state', 'stateText', 'waiting', 'jobs', 'links', 'messages']);
     expect(result.conversations!.map(c => [c.id, c.state])).toEqual([['m3', 'waiting'], ['m1', 'answered']]);
     // Every member item carries its envelope band; a body `inReplyTo` citation
@@ -703,6 +727,7 @@ describe('phm agents conversations --json', () => {
     // Longest-waiting first is the kept order: the waiting thread shows.
     expect(capped.conversations!.map(c => c.id)).toEqual(['m3']);
     expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
     // The filter and the cap compose: --state narrows, then limit cuts.
     const answered = readAgentConversations({ state: 'answered', limit: 5 }, { root, now: () => NOW });
     expect(answered.matched).toBe(1);
@@ -752,7 +777,7 @@ describe('phm agents conversations --json', () => {
 
   it('an empty bus is source missing with no conversations', () => {
     expect(readAgentConversations({}, { root: bus(), now: () => NOW })).toEqual({ schema: 'agents.conversations.v1', version: 1,
-      generatedAt: '2026-11-18T12:30:00.000Z', source: 'missing', conversations: [], matched: 0, waiting: 0, skipped: 0 });
+      generatedAt: '2026-11-18T12:30:00.000Z', source: 'missing', conversations: [], matched: 0, omitted: 0, waiting: 0, skipped: 0 });
   });
 
   it('matches --agent through the identity registry and stays strict without one', () => {

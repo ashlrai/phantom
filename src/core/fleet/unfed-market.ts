@@ -26,6 +26,16 @@ export const MARKET_REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 export const MARKET_RECORDED_LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 export const MAX_MARKET_CODES = 32;
 
+/** Statuses that make the first bare cell of a positional ready.tsv row a
+ * status column rather than a dispatcher job id. lane-console re-exports
+ * this set for its other readers. */
+export const KNOWN_STATUSES = new Set([
+  'READY', 'CLAIMED', 'PR-OPEN', 'BLOCKED', 'HOLD', 'DONE', 'PROPOSED', 'LAND',
+  'LANDED', 'MERGED', 'RUNNING', 'STARTING', 'QUEUED', 'WAITING', 'FAILED',
+  'CANCELLED', 'SPLIT-PARENT', 'HELD', 'PUBLISHING', 'PUBLISHED', 'FINISHED',
+  'PUBLISH_UNKNOWN', 'DISPATCHED', 'IN-PROGRESS', 'WORKING',
+]);
+
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -308,8 +318,9 @@ export function readySpecCell(cell: string | undefined): Record<string, unknown>
  * would reject it before the market sees it (bad job id, repo or tier, or a
  * malformed spec/envelope — dead work, never supply); otherwise the resolved
  * market row, whose `hint` is null for lane-open supply. Status-first rows
- * (`READY job lane ...`) are not dispatcher jobs — callers filter them on
- * KNOWN_STATUSES before calling, exactly like countReady.
+ * (`READY job lane ...`) share the file but are not dispatcher jobs — the
+ * KNOWN_STATUSES check below returns null for them, exactly like countReady's
+ * pre-filter.
  */
 export function readyMarketLine(
   line: string, routerQueue?: string | null,
@@ -317,6 +328,7 @@ export function readyMarketLine(
   if (!line.trim() || line.startsWith('#')) return null;
   const cols = line.split('\t');
   if (cols.length < 5 || !cols[0] || cols[0].startsWith('PARKED-') || (cols[2] ?? '').startsWith('PARKED-')) return null;
+  if (KNOWN_STATUSES.has(cols[0]!.trim().toUpperCase())) return null;
   const job = cols[0]!;
   if (!JOB_ID.test(job) || cols[1]!.includes('/')) return 'invalid';
   const tier = cols[3]!;
@@ -368,7 +380,9 @@ export function parseReadyMarketRows(readyTsv: string, routerQueue?: string | nu
  * branch): when the launch gate kept the market from running, every non-parked
  * row with a valid job id and tier can count. Use the first such row per job
  * and its raw lane column. Requirements are never parsed, so spec-invalid
- * rows still wait.
+ * rows still wait. Status-first rows count here exactly like dispatchd's own
+ * `_waiting` — deliberately unlike readyMarketLine, which models the market
+ * pass those rows never reach.
  */
 export function stoppedReadyHints(readyTsv: string): { waiting: number; byLane: Map<string, number> } {
   const byLane = new Map<string, number>();
@@ -444,6 +458,10 @@ interface MarketLaneView {
   dataClass: string;
   running: number;
   target: number;
+  /** dispatchd's per-tick omlx loopback verdict, published as the lane's
+   * status.json `healthy`; only a proven false marks the lane unhealthy —
+   * missing or non-boolean stays unknown and never blocks. */
+  localUnhealthy: boolean;
 }
 
 function executorCapabilities(lane: string, slot: Record<string, unknown>): ReadonlySet<string> | null {
@@ -465,9 +483,14 @@ function hardDown(slot: Record<string, unknown>, operatorHold: boolean): boolean
     || String(slot.held_reason ?? '').startsWith('credits exhausted'));
 }
 
-/** Build the lane_view slice for one status.json lane. */
+/** Build the lane_view slice for one status.json lane. `localHealthy` is the
+ * dispatcher's published health for the lane's on-host executor — status.json
+ * carries `healthy` for omlx only, so other lanes and missing readings stay
+ * unknown. dispatchd gates every omlx row on that verdict
+ * (`local_unhealthy`), independent of slot holds. */
 export function marketLaneView(
   lane: string, running: number, target: number, statusHeld: boolean, ctx: MarketContext,
+  localHealthy?: boolean | null,
 ): MarketLaneView {
   const slot = isRecord(ctx.slots[lane]) ? ctx.slots[lane] as Record<string, unknown> : {};
   const family = lane.startsWith('codex') && lane !== 'codex-local' ? 'codex' : lane;
@@ -511,6 +534,7 @@ export function marketLaneView(
     backoff: Boolean(slot.backoff) || signal.backoff === true,
     local, repos, dataClass,
     running, target,
+    localUnhealthy: lane === 'omlx' && localHealthy === false,
   };
 }
 
@@ -547,10 +571,15 @@ export function derivedRowCodes(row: ReadyMarketRow, lane: string, v: MarketLane
   if (v.quota !== null && v.quota <= 0) reasons.push('quota_exhausted');
   if (v.backoff) reasons.push('provider_backoff');
   if (v.running >= v.target) reasons.push('saturated');
-  // The dispatcher keeps one `unavailable` verdict per lane: lane_view's
-  // invalid_capability_advertisement is overwritten by the per-destination
-  // metered-API opt-in gate, and choose appends that single code — never both.
-  if (METERED_API_LANES.has(lane) && v.costClass === 'metered' && row.maxCostClass !== 'metered') {
+  // The dispatcher keeps one `unavailable` verdict per lane, last writer
+  // wins: lane_view's invalid_capability_advertisement is overwritten by the
+  // per-destination metered-API opt-in gate, and choose appends that single
+  // code — never both. dispatchd's omlx loopback-health gate writes last for
+  // that lane, so a proven unhealthy omlx replaces every earlier unavailable
+  // code with local_unhealthy.
+  if (v.localUnhealthy) {
+    reasons.push('local_unhealthy');
+  } else if (METERED_API_LANES.has(lane) && v.costClass === 'metered' && row.maxCostClass !== 'metered') {
     reasons.push('metered_api_opt_in_required');
   } else if (v.capabilities === null) {
     reasons.push('invalid_capability_advertisement');

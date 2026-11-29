@@ -228,11 +228,15 @@ phm fleet imessage-tasks list --json
 `imessage-tasks list` accepts `--job <id>` plus the bounded `--peer
 dot|instinct`, `--state queued|sending|pending|replied|expired|cancelled` and
 `--kind research|triage|report|rebase` selectors; every supplied flag must
-match the stored row, and the report echoes the selection with an honest
-`matched` flag. The MCP `fleet_imessage_tasks` tool (`jobId`, `peer`,
+match the stored row, and the report echoes the selection with `matched`,
+the true filtered total the selectors admit (0 on an honest miss, null when
+the read is unfiltered or unavailable). The MCP `fleet_imessage_tasks` tool (`jobId`, `peer`,
 `state`, `kind`, `limit`) and the
 `/api/verse/fleet/control/teammate-tasks` read (`?job=`, `?peer=`, `?state=`,
-`?kind=`) apply the same ANDed selectors.
+`?kind=`) apply the same ANDed selectors; the MCP tool's `limit` page also
+reports `omitted`, the collected rows beyond the shown page (0 when the page
+shows them all, null when the collector is unavailable) — so a capped read
+names what it left behind even when `matched` stays null unfiltered.
 
 `imessage-tasks enqueue` requires `--peer dot|instinct`, `--job`,
 `--kind research|triage|report|rebase`, bounded `--scope`, `--repo owner/name`,
@@ -270,7 +274,9 @@ normalized to `delivery: "unknown"` in CLI/MCP evidence; the original journal
 remains unchanged. This source cannot prove delivery or non-delivery, even if
 a row claims a successful native return. `deliveryProof` remains false.
 `teammates` shows
-declared counterparts and masked handles with observed text times. Latency
+declared counterparts and masked handles with observed text times;
+`--frame <cli>` prints the same table as one bounded block marked
+untrusted under BEGIN/END UNTRUSTED TEAMMATE ROSTER markers. Latency
 summarizes recorded replies and unanswered age; missing sources remain unknown.
 The read-only fleet MCP equivalents are in the
 [fleet MCP onramp](FLEET-MCP-ONRAMP.md#coordination-and-imessage-observations).

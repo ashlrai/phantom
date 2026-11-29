@@ -38,7 +38,7 @@ import { readyEnvelopeSpec, readyMarketLine, readySpecCell } from '../fleet/unfe
 import { parseReadyRows, readReadyText, type ReadyRow } from '../fleet/ready-row-edit.js';
 import { readLaneTargets } from '../fleet/runs-lane-targets.js';
 import { replaceQueueText } from './dedupe.js';
-import { queueAgeText, type QueueActionRequest, type QueueActionV1, type QueueOrderV1, type QueueSteerCode } from './order-types.js';
+import { queueAgeText, type QueueActionRequest, type QueueActionV1, type QueueOrderMarket, type QueueOrderV1, type QueueSteerCode } from './order-types.js';
 import { ROUTER_LINE, appendGuarded, cycleOf, eventClock, parked, repoKey, supersedeQueue } from './supersede.js';
 
 export const READY_BACKUP = 'ready.tsv.bak';
@@ -139,10 +139,21 @@ export async function readQueueOrder(opts: QueueOrderOptions = {}): Promise<Queu
     if (!path.startsWith(`${queueDir}/`)) return null;
     try { return Math.max(0, Math.round((now.getTime() - (await lstat(path)).mtimeMs) / 1000)); } catch { return null; }
   };
-  const jobs = await Promise.all(live.map(async (row, index) => ({
-    position: index + 1, id: row.id, repo: row.repo, lane: marketHint(row, routerQueueText) ?? row.lane, tier: row.tier, ageSeconds: await age(row.promptPath),
-    family: cycleOf(row.id)?.family ?? null, supersededBy: newer.get(`${repoKey(row.repo)}\n${row.id}`) ?? null,
-  })));
+  const jobs = await Promise.all(live.map(async (row, index) => {
+    // The market's own verdict on the row, resolved exactly like the
+    // dispatcher: its declared requirements when work_market.requirements
+    // accepts it, null when it would reject the row — dead work still sits in
+    // ready.tsv, so it is listed but honestly marked as never market-runnable.
+    const marketRow = readyMarketLine(row.raw, routerQueueText);
+    const market: QueueOrderMarket | null = marketRow === null || marketRow === 'invalid' ? null : {
+      needs: marketRow.needs, dataClass: marketRow.dataClass,
+      minTier: marketRow.minTier, maxTier: marketRow.maxTier, maxCostClass: marketRow.maxCostClass,
+    };
+    return {
+      position: index + 1, id: row.id, repo: row.repo, lane: marketHint(row, routerQueueText) ?? row.lane, tier: row.tier, ageSeconds: await age(row.promptPath),
+      family: cycleOf(row.id)?.family ?? null, supersededBy: newer.get(`${repoKey(row.repo)}\n${row.id}`) ?? null, market,
+    };
+  }));
   return { schema: 'queue.order.v1', version: 1, generatedAt: now.toISOString(), count: jobs.length, parked: rows.length - live.length, lanes: await openLanes(runsDir), jobs };
 }
 
@@ -320,9 +331,20 @@ export async function steerQueue(req: QueueActionRequest, opts: QueueOrderOption
   return { ...report, message: sentence(report) };
 }
 
+/** The declared market requirements worth one glance; '' when the row is not a market row or declares nothing. */
+function marketBits(market: QueueOrderMarket | null): string {
+  if (market === null) return '';
+  const parts: string[] = [];
+  if (market.needs.length > 0) parts.push(`needs ${market.needs.slice(0, 6).join(',')}${market.needs.length > 6 ? ` +${market.needs.length - 6}` : ''}`);
+  if (market.dataClass !== null) parts.push(`data ${market.dataClass}`);
+  if (market.minTier !== null || market.maxTier !== null) parts.push(`tier ${market.minTier ?? 'any'}..${market.maxTier ?? 'any'}`);
+  if (market.maxCostClass !== null) parts.push(`cost<=${market.maxCostClass}`);
+  return parts.length === 0 ? '' : `  ${parts.join('  ')}`;
+}
+
 /** One plain line per queued job, after a one-line summary. */
 export function queueOrderText(order: QueueOrderV1): string[] {
   const head = order.count ? `${order.count} queued ${order.count === 1 ? 'job' : 'jobs'}, next to launch first.` : 'No queued jobs.';
   return [order.parked ? `${head} ${order.parked} parked.` : head, ...order.jobs.map(job =>
-    `${String(job.position).padStart(3)}  ${job.id}  ${job.repo}  ${job.lane}  ${job.tier}  ${queueAgeText(job.ageSeconds)}${job.supersededBy ? `  replaced by ${job.supersededBy}` : ''}`)];
+    `${String(job.position).padStart(3)}  ${job.id}  ${job.repo}  ${job.lane}  ${job.tier}  ${queueAgeText(job.ageSeconds)}${marketBits(job.market)}${job.supersededBy ? `  replaced by ${job.supersededBy}` : ''}`)];
 }

@@ -21,7 +21,7 @@ it('reports unreadable Messages and resumes waiting without sending again', asyn
     const before = readFileSync(stateFile, 'utf8');
     expect(JSON.parse(before)).toEqual({
       pending: { handles: ['synthetic-a', 'synthetic-b'], startedAt: deps.now(), expiresAt: deps.now() + 86_400_000, afterRowId: 42 },
-      lastStartAt: deps.now(), autoOff: false,
+      lastStartAt: deps.now(), autoOff: false, autoUnanswered: 0,
     });
     expect(await pairTick(deps)).toEqual({ action: 'waiting', detail: 'Messages replies are unreadable; YES cannot currently be checked' });
     expect(readFileSync(stateFile, 'utf8')).toBe(before);

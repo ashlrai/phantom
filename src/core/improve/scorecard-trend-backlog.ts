@@ -1,0 +1,378 @@
+/**
+ * Fleet scorecard history journal week-over-week regressions →
+ * self-improvement backlog items.
+ *
+ * `snapshotScorecardIfDue` (src/core/fleet/scorecard.ts) appends one
+ * ScorecardSnapshotRecord per window — '7d' and '30d' trailing views of
+ * the same computeFleetScorecard fold — to the append-only,
+ * monthly-partitioned ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl on a
+ * self-throttled daily cadence while the Verse fleet-history service is
+ * up. Until now the journal's only readers were point-in-time surfaces:
+ * `readScorecardTrend` feeding the Growth charts and the fleet-history
+ * API, each answering what the trend looks like now, never what kept
+ * getting worse. A fleet whose realized merges kept halving week over
+ * week, whose cost per merged change kept climbing, or whose proposal
+ * and lesson writers silently stalled only ever showed up inside a
+ * chart someone had to open — the self-improvement loop's own north
+ * star never became work. scorecardTrendBacklogItems folds each
+ * sustained endpoint regression into discoverBacklog.
+ *
+ * Honesty rules, same as every other backlog source:
+ *  - Read-only. The journal is read once through readScorecardHistory's
+ *    bounded newest-first helper read (the same POSIX custody worker
+ *    every other consumer uses); nothing is written and no command is
+ *    run. A missing source yields no items; the reader never throws —
+ *    a degraded read still returns the validated records it could
+ *    prove, and any fold failure yields no items rather than throwing
+ *    into discovery.
+ *  - Endpoint comparison, never interpolation. A signal compares the
+ *    window's newest snapshot against the newest snapshot at least
+ *    SCORECARD_COMPARE_LAG_MS (7 days) older — two independently
+ *    recorded measurements of the same trailing window, so the claim
+ *    is "regressed versus the snapshot N days earlier", quoted with
+ *    both dates. A window with fewer than SCORECARD_MIN_SERIES_POINTS
+ *    snapshots or no point old enough to compare emits nothing.
+ *  - Freshness is required. The newest snapshot must sit inside
+ *    SCORECARD_FRESH_MS of the fold's clock — the writer appends at
+ *    most daily while Verse is up, so a staler newest point means the
+ *    trend is frozen (console closed, host asleep, writer broken) and
+ *    a frozen journal cannot evidence a current regression; it emits
+ *    nothing rather than grading old data as today's news. A snapshot
+ *    dated more than a day in the future is equally unusable.
+ *  - Healthy endpoints only. Each scorecard section carries the
+ *    sourceQuality of the ledger read it was computed from; a signal
+ *    fires only when BOTH endpoints' section reads were 'healthy' and
+ *    'complete' at snapshot time and both recorded values are finite
+ *    numbers. null stays unknown — perMergedChangeUsd is null when the
+ *    window merged nothing, realized/filed/lessons counts are null
+ *    when their source was degraded — and degraded or missing sections
+ *    never fabricate a comparison.
+ *  - The bars are the fleet's own recurring-evidence convention. A
+ *    merges-decline cell fires only when realized merges at least
+ *    halved against a ≥SCORECARD_MERGES_BASELINE prior; cost-rise only
+ *    on a ≥SCORECARD_COST_RISE_RATIO week-over-week rise from a positive
+ *    baseline; the stall cells only when the newest count hit zero
+ *    against their baselines. Improvements, flat moves and recoveries
+ *    emit nothing.
+ *  - Degradation is stated, never hidden. When the bounded read
+ *    stopped early, skipped invalid rows or hit unreadable partition
+ *    files, every prompt says so — endpoint values remain recorded
+ *    figures but interior history may be incomplete.
+ *  - Fleet machinery only: the journal describes this install's fleet
+ *    scorecard and carries no repository column, so items emit only
+ *    for the fleet's own repository — the same last-segment rule the
+ *    sibling fleet-evidence sources apply. Item ids name the
+ *    (window, signal) cell — `fleet-scorecard-<window>-<signal>` —
+ *    never the counts, so a refresh re-derives the same id and
+ *    appendUserBacklogItems adds only what is new; shifted values do
+ *    not spawn twin items, and a signal that recovers simply stops
+ *    re-adding.
+ */
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import type { CloudBacklogItem } from '../cloud/types.js';
+import {
+  readScorecardHistory,
+  type ScorecardHistoryReadResult,
+  type ScorecardSnapshotRecord,
+} from '../fleet/scorecard-history.js';
+import type { ScorecardWindow } from '../fleet/scorecard.js';
+
+/** Most items one call may emit; four signals across two windows cap at eight. */
+export const SCORECARD_TREND_MAX_ITEMS = 6;
+const SCORECARD_TREND_ITEM_HARD_MAX = 12;
+/**
+ * Records requested per read. Each daily snapshot pass appends one
+ * record per window, so 160 records cover roughly 80 days of both
+ * windows — far deeper than the 7-day comparison lag needs while
+ * staying inside the reader's own bounds.
+ */
+export const SCORECARD_HISTORY_LIMIT = 160;
+/** The newest snapshot must be this fresh for its window to speak. */
+const SCORECARD_FRESH_MS = 48 * 60 * 60 * 1000;
+/** A snapshot dated further than this ahead of the fold clock is unusable. */
+const SCORECARD_FUTURE_TOLERANCE_MS = 24 * 60 * 60 * 1000;
+/** Baseline must be at least this much older than the newest snapshot. */
+const SCORECARD_COMPARE_LAG_MS = 7 * 24 * 60 * 60 * 1000;
+/** Minimum snapshots in a window series before it can evidence a trend. */
+const SCORECARD_MIN_SERIES_POINTS = 3;
+/** Realized-merge baseline the halving bar is measured against. */
+const SCORECARD_MERGES_BASELINE = 5;
+/** Filed-proposal baseline the stall bar is measured against. */
+const SCORECARD_PROPOSALS_BASELINE = 3;
+/** Rejection-lesson baseline the stall bar is measured against. */
+const SCORECARD_LESSONS_BASELINE = 2;
+/** Cost-per-merge rise ratio that counts as a regression. */
+const SCORECARD_COST_RISE_RATIO = 1.5;
+/** Backlog title cap mirrored from validBacklogItem. */
+const MAX_TITLE_CHARS = 200;
+/** The fleet's own repository label: scorecard evidence is this repo's machinery. */
+const FLEET_REPO = 'ashlrai/phantom';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const WINDOWS: readonly ScorecardWindow[] = ['7d', '30d'];
+
+export interface ScorecardTrendItemsOptions {
+  /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
+  repo: string;
+  /** Injected history read result (tests); skips the journal read when set. */
+  history?: ScorecardHistoryReadResult;
+  /** Most items one call emits (default SCORECARD_TREND_MAX_ITEMS, hard-capped). */
+  limit?: number;
+  /** Clock anchoring freshness and snapshot dates (default: now). */
+  now?: Date;
+}
+
+/** One validated snapshot point inside a window series, ascending by ts. */
+interface SeriesPoint {
+  tsMs: number;
+  ts: string;
+  record: ScorecardSnapshotRecord;
+}
+
+/** The recorded section value at one endpoint, or undefined when unusable. */
+type EndpointValue = number | undefined;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isScorecardWindow(value: unknown): value is ScorecardWindow {
+  return value === '7d' || value === '30d';
+}
+
+/**
+ * The section's recorded field when the section's own source read was
+ * healthy and complete at snapshot time and the field is a finite
+ * number; undefined otherwise — missing section, degraded or
+ * incomplete sourceQuality, null (the writer's unknown) and non-number
+ * shapes all collapse to "cannot compare", never a fabricated value.
+ */
+function endpointValue(record: ScorecardSnapshotRecord, section: string, field: string): EndpointValue {
+  const scorecard: unknown = record.scorecard;
+  if (!isRecord(scorecard)) return undefined;
+  const body = scorecard[section];
+  if (!isRecord(body)) return undefined;
+  const sq = body['sourceQuality'];
+  if (!isRecord(sq) || sq['sourceState'] !== 'healthy' || sq['complete'] !== true) return undefined;
+  const value = body[field];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Pure: dedupe the newest-first record stream into per-window ascending
+ * series. The writer stamps both windows with one ts per pass, so the
+ * dedupe key is (ts, window); records failing the writer's own contract
+ * — unparseable ts, foreign window, non-object scorecard — drop like
+ * the reader's malformed-line handling.
+ */
+export function scorecardSeries(records: readonly ScorecardSnapshotRecord[]): Map<ScorecardWindow, SeriesPoint[]> {
+  const seen = new Set<string>();
+  const byWindow = new Map<ScorecardWindow, SeriesPoint[]>();
+  for (const record of records) {
+    if (!isRecord(record) || typeof record.ts !== 'string' || !isScorecardWindow(record.window) ||
+      !isRecord(record.scorecard)) continue;
+    const tsMs = Date.parse(record.ts);
+    if (!Number.isFinite(tsMs)) continue;
+    const key = `${record.ts}${record.window}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const list = byWindow.get(record.window) ?? [];
+    list.push({ tsMs, ts: record.ts, record });
+    byWindow.set(record.window, list);
+  }
+  for (const list of byWindow.values()) list.sort((a, b) => a.tsMs - b.tsMs);
+  return byWindow;
+}
+
+function utcDay(tsMs: number): string {
+  return new Date(tsMs).toISOString().slice(0, 10);
+}
+
+function usd(value: number): string {
+  return `$${Number(value.toPrecision(4))}`;
+}
+
+function degradedNote(history: ScorecardHistoryReadResult): string[] {
+  const bits: string[] = [];
+  if (history.complete === false) {
+    const reasons = Array.isArray(history.stopReasons)
+      ? history.stopReasons.filter((reason) => typeof reason === 'string')
+      : [];
+    bits.push(`the bounded read stopped early${reasons.length > 0 ? ` (${reasons.join(', ')})` : ''}`);
+  }
+  if (Number.isInteger(history.unreadableFiles) && history.unreadableFiles > 0) {
+    bits.push(`${history.unreadableFiles} partition file(s) unreadable`);
+  }
+  if (Number.isInteger(history.invalidRows) && history.invalidRows > 0) {
+    bits.push(`${history.invalidRows} invalid row(s) skipped`);
+  }
+  if (bits.length === 0) return [];
+  return [
+    `The retained history read was degraded — ${bits.join('; ')}. Endpoint values are recorded figures, but interior history may be incomplete.`,
+    '',
+  ];
+}
+
+interface SignalEvaluation {
+  prior: SeriesPoint;
+  newest: SeriesPoint;
+  priorValue: number;
+  newestValue: number;
+}
+
+interface SignalSpec {
+  /** Closed cell key; the item id is `fleet-scorecard-<window>-<key>`. */
+  key: string;
+  section: string;
+  field: string;
+  /** The scorecard section's own name as the prompts quote it. */
+  sectionName: string;
+  fires(evaln: SignalEvaluation): boolean;
+  /** One evidence bullet quoting both recorded endpoints. */
+  evidenceLine(evaln: SignalEvaluation, window: ScorecardWindow): string;
+  /** Investigation framing naming the owning machinery. */
+  body: string;
+  title(window: ScorecardWindow): string;
+}
+
+const SIGNALS: readonly SignalSpec[] = [
+  {
+    key: 'merges-decline',
+    section: 'merges',
+    field: 'realized',
+    sectionName: 'merges',
+    fires: ({ priorValue, newestValue }) =>
+      priorValue >= SCORECARD_MERGES_BASELINE && newestValue * 2 <= priorValue,
+    evidenceLine: ({ priorValue, newestValue, prior, newest }, window) =>
+      `- ${window} realized merges: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — at least halved against the ≥${SCORECARD_MERGES_BASELINE} baseline bar.`,
+    body: `realized merges are decision rows correlated to authenticated realized-merge proposals — computeFleetScorecard in src/core/fleet/scorecard.ts over the proposals and decisions ledgers. A halving week over week means the fleet's merge throughput, the north star this scorecard exists to track, is falling. Find what slowed realized merges: dispatch outcomes in the jobs ledger, review blocks, CI baseline failures, merge-queue stalls, or an intentional throttle. The same journal feeds the Growth charts and the fleet-history API; \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: realized merges at least halved week over week`,
+  },
+  {
+    key: 'cost-rise',
+    section: 'cost',
+    field: 'perMergedChangeUsd',
+    sectionName: 'cost',
+    fires: ({ priorValue, newestValue }) =>
+      priorValue > 0 && newestValue >= priorValue * SCORECARD_COST_RISE_RATIO,
+    evidenceLine: ({ priorValue, newestValue, prior, newest }, window) =>
+      `- ${window} cost per merged change: ${usd(priorValue)} (${utcDay(prior.tsMs)}) → ${usd(newestValue)} (${utcDay(newest.tsMs)}) — up at least ${Math.round((SCORECARD_COST_RISE_RATIO - 1) * 100)}%.`,
+    body: `cost per merged change is producer spend joined to authenticated realized merges (ScorecardCost in src/core/fleet/scorecard.ts). A ≥50% week-over-week rise means each merge is costing more — check whether total spend grew or the merge denominator shrank: cost.mergedChanges and merges.realized on the same snapshots separate the two. The job-cost and launch-cost ledgers and \`phm fleet router-weights\` show which lanes and engines drove spend.`,
+    title: (window) => `Fleet scorecard ${window}: cost per merged change up at least 50% week over week`,
+  },
+  {
+    key: 'proposals-stall',
+    section: 'proposals',
+    field: 'filed',
+    sectionName: 'proposals',
+    fires: ({ priorValue, newestValue }) =>
+      priorValue >= SCORECARD_PROPOSALS_BASELINE && newestValue === 0,
+    evidenceLine: ({ priorValue, newestValue, prior, newest }, window) =>
+      `- ${window} proposals filed: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — stalled at zero against the ≥${SCORECARD_PROPOSALS_BASELINE} baseline bar.`,
+    body: `filed proposals are proposals created or dispatched inside the window (ScorecardProposals over the inbox proposal store). Zero after a real baseline means the proposal pipeline stopped feeding the fleet — check the steward and improve loop, proposal intake and dispatch health (\`phm improve\`, the daemon tick ledgers, the proposals store under the fleet home).`,
+    title: (window) => `Fleet scorecard ${window}: filed proposals fell to zero week over week`,
+  },
+  {
+    key: 'lessons-stall',
+    section: 'learning',
+    field: 'rejectionLessonsWritten',
+    sectionName: 'learning',
+    fires: ({ priorValue, newestValue }) =>
+      priorValue >= SCORECARD_LESSONS_BASELINE && newestValue === 0,
+    evidenceLine: ({ priorValue, newestValue, prior, newest }, window) =>
+      `- ${window} rejection lessons written: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — stalled at zero against the ≥${SCORECARD_LESSONS_BASELINE} baseline bar.`,
+    body: `rejectionLessonsWritten counts 'self-improve:written' decision rows — the anti-playbook lesson writer's own telemetry (ScorecardLearning over the decisions ledger). Zero after a real baseline means rejected-work lessons stopped being written — check sweepRejectionLearning and the self-improve decision path on the daemon tick. A legitimately quiet window (no rejections to learn from) explains a zero too, which is why this stays a question, not a verdict.`,
+    title: (window) => `Fleet scorecard ${window}: rejection lessons written fell to zero week over week`,
+  },
+];
+
+const NO_CHANGE = 'If the recorded movement is explained — an intentional operator throttle, a declared maintenance hold, a reclassification the ledgers show, or the window simply had nothing to measure — report no-change and name the evidence.';
+
+function scorecardTrendPrompt(
+  spec: SignalSpec,
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  evaln: SignalEvaluation,
+  degraded: readonly string[],
+): string {
+  const spanDays = Math.max(1, Math.round((evaln.newest.tsMs - points[0]!.tsMs) / DAY_MS));
+  return [
+    `Phantom's fleet scorecard history journal shows a sustained regression on the ${window} trailing window — the fleet's own north-star telemetry this backlog exists to act on.`,
+    '',
+    'Recorded snapshot evidence (append-only journal values, never estimates):',
+    spec.evidenceLine(evaln, window),
+    `- Series: ${points.length} snapshot(s) spanning ~${spanDays} day(s) ending ${utcDay(evaln.newest.tsMs)}; the baseline is the newest snapshot at least 7 days older (${utcDay(evaln.prior.tsMs)}); both endpoints' ${spec.sectionName} source read was healthy and complete at snapshot time.`,
+    ...degraded,
+    '',
+    spec.body,
+    '',
+    `The journal is ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — appendScorecardSnapshot writes it and readScorecardHistory reads it (src/core/fleet/scorecard-history.ts); computeFleetScorecard builds each snapshot (src/core/fleet/scorecard.ts). Its only other readers are the Growth charts and the fleet-history API — trend surfaces, never a fold into work. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function scorecardTrendItem(
+  spec: SignalSpec,
+  window: ScorecardWindow,
+  points: readonly SeriesPoint[],
+  evaln: SignalEvaluation,
+  degraded: readonly string[],
+  repo: string,
+): CloudBacklogItem {
+  return {
+    id: `fleet-scorecard-${window}-${spec.key}`,
+    title: spec.title(window).slice(0, MAX_TITLE_CHARS),
+    prompt: scorecardTrendPrompt(spec, window, points, evaln, degraded),
+    area: 'fleet-scorecard',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/**
+ * Backlog items for sustained week-over-week regressions in the fleet
+ * scorecard history journal. Total: any read or fold failure yields no
+ * items rather than throwing into discovery.
+ */
+export async function scorecardTrendBacklogItems(opts: ScorecardTrendItemsOptions): Promise<CloudBacklogItem[]> {
+  try {
+    const repo = opts.repo.trim();
+    const repoKey = repo.toLowerCase();
+    if (repoKey !== FLEET_REPO && repoKey !== 'phantom') return [];
+    const nowMs = (opts.now ?? new Date()).getTime();
+    const history = opts.history ?? readScorecardHistory({ limit: SCORECARD_HISTORY_LIMIT });
+    if (!isRecord(history) || !Array.isArray(history.records)) return [];
+    const degraded = degradedNote(history);
+    const seriesByWindow = scorecardSeries(history.records);
+    const limit = Math.max(1, Math.min(opts.limit ?? SCORECARD_TREND_MAX_ITEMS, SCORECARD_TREND_ITEM_HARD_MAX));
+    const items: CloudBacklogItem[] = [];
+    // Signal-major order: the north-star regression outranks the
+    // operational stalls regardless of which window recorded it.
+    for (const spec of SIGNALS) {
+      for (const window of WINDOWS) {
+        if (items.length >= limit) return items;
+        const points = seriesByWindow.get(window);
+        if (points === undefined || points.length < SCORECARD_MIN_SERIES_POINTS) continue;
+        const newest = points[points.length - 1]!;
+        // A frozen or future-dated journal cannot evidence a current
+        // regression — the writer appends at most daily while Verse is
+        // up, so silence is ambiguous, never proof.
+        if (nowMs - newest.tsMs > SCORECARD_FRESH_MS ||
+          newest.tsMs - nowMs > SCORECARD_FUTURE_TOLERANCE_MS) continue;
+        let prior: SeriesPoint | undefined;
+        for (let i = points.length - 2; i >= 0; i--) {
+          if (newest.tsMs - points[i]!.tsMs >= SCORECARD_COMPARE_LAG_MS) { prior = points[i]; break; }
+        }
+        if (prior === undefined) continue;
+        const priorValue = endpointValue(prior.record, spec.section, spec.field);
+        const newestValue = endpointValue(newest.record, spec.section, spec.field);
+        if (priorValue === undefined || newestValue === undefined) continue;
+        const evaln: SignalEvaluation = { prior, newest, priorValue, newestValue };
+        if (!spec.fires(evaln)) continue;
+        items.push(scorecardTrendItem(spec, window, points, evaln, degraded, repo));
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}

@@ -94,6 +94,15 @@ exhausted lane. Unknown/zero capacity and lower tiers stay pending. A ready
 advisory contains a validated packet and exact resume arguments; it executes
 nothing. The acceptance harness consumes those arguments to run the next turn.
 
+The `show`, `plan` and `failover` reads also take `--frame <cli>` (`claude`,
+`codex`, `devin`, `cursor` or `grok`): the verb's JSON result prints as one
+bounded block marked untrusted under BEGIN/END UNTRUSTED SESSION HANDOFF
+markers — data only, never execution authority — with `--json` carrying it
+as `framed` beside the full result. Every field is agent-authored checkpoint
+text, so a host feeding the read to a CLI's next turn gets it marked like a
+bus page; `save` is a write and `list` projects no authored text, so neither
+takes a frame.
+
 ## Harness resume contract
 
 Use `runSessionTurn(options, callback)` from

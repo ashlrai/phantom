@@ -57,7 +57,7 @@ import { NO_OWNER_THREAD, ownerThreadQuery } from './owner-thread-queries.js';
 import { LeaderHealth } from './LeaderHealth.js';
 import { LeaderPresence } from './LeaderPresence.js';
 import { fetchLeaderStatusNow } from './leader-status-now.js';
-import { sendLeaderInboxMessage, sendLeaderThreadMessage } from './leader-inbox-data.js';
+import { leaderComposeKey, sendLeaderInboxMessage, sendLeaderThreadMessage, type LeaderComposeKey } from './leader-inbox-data.js';
 import { subscribeLeaderDraft, takeLeaderDraft } from './leader-draft-store.js';
 import { ReplyDraft } from './ReplyDraft.js';
 import { COMMS_CONFIRM_LINE, COMMS_TOML_PATH, INBOX_HELD_SENTENCE, inboxHeld } from './inbox-held-model.js';
@@ -211,6 +211,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   const logRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const inFlight = useRef(false);
+  // One request id per composed message: a retry reposts it and the hub
+  // lands the compose once; a confirmed send clears it for the next message.
+  const composeKey = useRef<LeaderComposeKey | null>(null);
   const [statusNow, setStatusNow] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [needsYouOnly, setNeedsYouOnly] = useState(false);
@@ -393,7 +396,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
     setFailure(null);
     setHeld(false);
     try {
-      await sendLeaderInboxMessage(text);
+      composeKey.current = leaderComposeKey(composeKey.current, text);
+      await sendLeaderInboxMessage(text, composeKey.current.id);
+      composeKey.current = null;
       setDraft('');
       await refetchQuery(fleetRunsQuery.key, () => fleetRunsQuery.fetch(), true);
       setScrollVersion(version => version + 1);

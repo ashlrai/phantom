@@ -92,8 +92,15 @@ export interface FleetImessageTasksReport {
   peer?: TeammateTaskPeer;
   state?: TeammateTaskState;
   kind?: TeammateTaskKind;
-  /** Selector outcome on a healthy read; null when unfiltered or unavailable. */
-  matched: boolean | null;
+  /** True filtered total on a healthy read — the same count every other bus read's
+   * `matched` reports, so a page capped by `limit` still names how many rows the
+   * selectors admit; null when unfiltered or unavailable, never an invented 0. */
+  matched: number | null;
+  /** Collected rows beyond the shown page — the same count every other bus read's
+   * `omitted` reports, so a `limit`-capped page still names what it left behind
+   * even when `matched` is null (unfiltered); 0 when the page shows every
+   * collected row; null when the collector is unavailable, never an invented 0. */
+  omitted: number | null;
   /** 'ok' only for a healthy collector report; otherwise 'unavailable'. */
   sourceState: FleetImessageSourceState;
   /** Filesystem presence of teammate-tasks.json at the server-owned root. */
@@ -229,7 +236,7 @@ export async function readFleetImessageTasks(
     if (!collected || collected.state !== 'healthy' || !Array.isArray(collected.tasks)) throw new Error('invalid collector report');
     tasks = collected.tasks;
   } catch {
-    return { ...base, sourceState: 'unavailable', ledgerState, queueState, matched: null, tasks: null };
+    return { ...base, sourceState: 'unavailable', ledgerState, queueState, matched: null, omitted: null, tasks: null };
   }
   const filter = {
     ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
@@ -241,12 +248,14 @@ export async function readFleetImessageTasks(
   const matchedTasks = filtered ? tasks.filter(task => teammateTaskLedgerMatch(task, filter)) : tasks;
   let identities: ReturnType<typeof teammateTaskQueueIdentities> | null = null;
   try { identities = (deps.listIdentities ?? teammateTaskQueueIdentities)({ runsDir }); } catch { /* Unverifiable identity is not a match. */ }
+  const shown = matchedTasks.slice(-input.limit);
   return {
     ...base,
     sourceState: 'ok',
     ledgerState,
     queueState,
-    matched: filtered ? matchedTasks.length > 0 : null,
-    tasks: matchedTasks.slice(-input.limit).map(task => projectTask(task, jobs, identities)),
+    matched: filtered ? matchedTasks.length : null,
+    omitted: matchedTasks.length - shown.length,
+    tasks: shown.map(task => projectTask(task, jobs, identities)),
   };
 }

@@ -56,8 +56,12 @@ function canonicalKey(message: OwnerThreadMessage): string {
  * `readOwnerThread` applies — one `OwnerThreadReadFilter` vocabulary, so
  * `phm fleet owner-history` and `fleet_owner_history` can slice archived
  * cross-channel history exactly the way `phm comms thread` slices the live
- * window. Filters match the stored scrubbed text and keep `archives` /
- * `skipped` honest: they describe discovery, not how many rows matched.
+ * window. Filters match the stored scrubbed text; `archives` and `skipped`
+ * describe discovery — every retained archive file found and every file the
+ * read attempted but could not use — while `matched` reports how many
+ * unique archived messages the slice kept inside the page's seq window
+ * before the `limit` cap, the same honest-truncation count the live read's
+ * `matched` reports.
  */
 export interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
   /** Keep only archived messages with seq below this sequence number. */
@@ -73,7 +77,7 @@ export function readOwnerThreadHistory(options: { runsDir: string }, page: Owner
   // sent-marks leave with it), so either slice of history is honestly empty
   // — never archived rows passed off as still waiting or still unconfirmed.
   if (page.awaiting === true || page.undelivered === true) {
-    return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0 };
+    return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0, matched: 0 };
   }
   const inView = ownerThreadViewPredicate(page);
   const archives = listOwnerThreadArchives(options);
@@ -82,14 +86,12 @@ export function readOwnerThreadHistory(options: { runsDir: string }, page: Owner
   const seen = new Set<string>();
   const messages: OwnerThreadMessage[] = [];
   const dir = join(options.runsDir, 'leader');
-  // Prefix maxima account for ranges that extend beyond later-starting archives.
-  const maxLastSeq: number[] = [];
-  for (let i = 0; i < archives.length; i++) {
-    maxLastSeq[i] = Math.max(maxLastSeq[i - 1] ?? -Infinity, archives[i]!.lastSeq);
-  }
+  // Every archive inside the seq window is read even after the page fills:
+  // `matched` counts the whole filtered archive set and `skipped` every
+  // unreadable file, so a capped page never passes a truncated slice — or a
+  // partially discovered history — off as the whole view. The byte budget
+  // still bounds the scan; an archive it cannot afford counts as skipped.
   for (let i = archives.length - 1; i >= 0; i--) {
-    // Equal sequence numbers can still change the stable ordering at the boundary.
-    if (messages.length === limit && maxLastSeq[i]! < messages[0]!.seq) break;
     const archive = archives[i]!;
     if (page.before !== undefined && archive.firstSeq >= page.before) continue;
     const result = readStableRegularFile(join(dir, archive.file), { anchorPath: dir, maxFileBytes: FILE_BYTES, remainingBytes });
@@ -113,5 +115,11 @@ export function readOwnerThreadHistory(options: { runsDir: string }, page: Owner
       if (messages.length > limit) messages.splice(0, messages.length - limit);
     } catch { skipped++; }
   }
-  return { schema: 'comms.owner-thread-history.v1' as const, messages, archives: archives.length, skipped };
+  // `seen` keeps the canonical key of every unique in-window message the
+  // slice accepted — including ones the `limit` splice later dropped — so
+  // its size is the filtered total before the cap, counted over the
+  // archives actually read. A skipped archive contributes nothing
+  // countable, so `skipped > 0` makes `matched` a floor over readable
+  // archives, never a fabricated total.
+  return { schema: 'comms.owner-thread-history.v1' as const, messages, archives: archives.length, skipped, matched: seen.size };
 }

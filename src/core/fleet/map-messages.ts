@@ -61,6 +61,8 @@ export interface MapMessages {
   messages: MapMessage[] | null;
   /** Messages the filters kept in the window before the limit; null with `messages`. */
   matched: number | null;
+  /** Matched messages beyond the shown page (`matched` minus `messages.length`); null with `matched`. */
+  omitted: number | null;
   /** Damaged bus rows skipped while reading. */
   skipped: number;
 }
@@ -78,7 +80,7 @@ export function buildMapMessages(scan: { source: MapMessages['source']; matched:
   query: { since: number; limit?: number }, now: number,
   redact: (text: string) => string = scrubSecrets): MapMessages {
   const head = { schema: 'fleet.map-messages.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(), since: new Date(query.since).toISOString(), source: scan.source };
-  if (scan.source === 'unavailable') return { ...head, messages: null, matched: null, skipped: scan.skipped ?? 0 };
+  if (scan.source === 'unavailable') return { ...head, messages: null, matched: null, omitted: null, skipped: scan.skipped ?? 0 };
   const messages = scan.matched.slice(0, query.limit ?? MAP_MESSAGES_DEFAULT_LIMIT).map(message => {
     const from = mapEdgeAgent(message.from), to = mapEdgeAgent(message.to);
     const body = scan.bodies?.get(message.id);
@@ -88,7 +90,7 @@ export function buildMapMessages(scan: { source: MapMessages['source']; matched:
     return { id: message.id, from: from.name, to: to.name, fromNode: from.node, toNode: to.node, kind: message.kind,
       summary: redact(message.summary).replace(/\s+/g, ' ').trim().slice(0, MAP_EDGE_SUMMARY_MAX) || 'No text.', at: message.ts, text };
   });
-  return { ...head, messages, matched: scan.matched.length, skipped: scan.skipped ?? 0 };
+  return { ...head, messages, matched: scan.matched.length, omitted: scan.matched.length - messages.length, skipped: scan.skipped ?? 0 };
 }
 
 /** `limit` is a whole number from 1 to 100; null when it is anything else. */

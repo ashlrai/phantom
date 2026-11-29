@@ -87,6 +87,15 @@ A proposal earns credit only from a metric it declares up front:
   --ignore-scripts` still runs outside it, since it needs the registry and
   runs no package code. A failed run, a missing script, or two runs of one
   commit that disagree make the outcome **unknown**, never zero.
+* Measurement does not only wait for that verb either:
+  `syncImproveMeasurements` (`src/core/improve/measure-sync.ts`) runs on its
+  own cloud-scheduler job (`CLOUD_MEASURE_EVERY_MS`, hourly, held by
+  Stop/Pause like the launch) and appends the same `measured` events for the
+  stalest measurable registered proposals — at most two proposals and eight
+  PR lookups per pass, the fleet mirror as the only checkout, `measureAt`
+  under the same standing confinement, a phase re-measured only when its
+  commit moved or it still scores unknown past a 24-hour retry window.
+  Promotion stays manual: the pass records evidence, never gate decisions.
 * `phm improve outcomes` lists outcomes and compares proposers. Proposals
   chosen by the deterministic rules are the baseline; each exact engine/model
   pair is a fixed-model group. A rate or comparison needs at least three
@@ -186,8 +195,14 @@ FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as
 (fleet lane/pool/arm, else `model:<model>`; task lanes use `cloud:<seat>` and
 `devin:<mode>`), and rows that cannot prove attribution are skipped — unknown
 stays unknown. A merged-then-reverted task counts as `failed`, matching the
-fleet revert rule, and tasks superseded by a fleet PR are skipped because the
-carrying PR reports its own outcome. Batch-member `task_outcome` rows are
+fleet revert rule. Fleet merges join the same standing revert set every
+other outcome consumer reads (`improve/reverted.ts revertedPrKeys` —
+outcome-ledger, cloud-task and `phm fleet reverts --record` detections):
+a merge verdict whose own unambiguous PR claim stands in that set counts
+`failed`, restamped at feed time so the correction wins the
+latest-observation merge over the stale `succeeded` row, while a contested
+or unnamed claim resolves nothing. Tasks superseded by a fleet PR are
+skipped because the carrying PR reports its own outcome. Batch-member `task_outcome` rows are
 session bookkeeping, not lifecycle evidence: their `outcome` word
 (done/skipped/failed/deferred/unreported) reports what the bundle session
 did with the line — `failed` and kin mean it went back to `ready.tsv` — so
@@ -240,6 +255,23 @@ routing policy is written. Source files are read-only. The nightly path calls
 no model and requires no new credentials. Rotating source files is safe after
 a successful run because normalized observations remain in the proposal file.
 Corrupt output fails closed instead of resetting that history.
+
+Every terminal run outcome is also journaled: `recordNightlyRetroRun` appends
+one `learn.nightly-retro.v1` row — `{v, at, status}` plus the mined
+jobs/reviews/proposals counts on `completed` — to
+`~/.ashlr/learn/nightly-retro.jsonl`, fire-and-forget under the same private
+directory inspection the state transaction uses. `completed`, `unavailable`
+and `busy` are recorded; routine gate outcomes (`disabled`, `not-due`) are
+schedule position, not run evidence, and write no row — while a run whose
+clock cannot produce a timestamp still ends `unavailable` and is journaled
+on the wall clock. Until this journal
+the result reached only the sweep timer's `onNightly` observability callback,
+which production never wires, so a due night that threw inside the state
+transaction returned `unavailable` with the same empty counts a quiet night
+carries and retried silently forever. `readNightlyRetroRuns` folds the
+bounded tail back for the improvement backlog's recurring-adverse-outcome
+feed (`improve/nightly-retro-backlog.ts`); the file compacts at 512 KiB
+keeping the newest 2,048 rows.
 
 `phm improve nightly [--json] [--limit <1-200>]` reads that file back
 (read-only, `learn.nightly-report.v1`): the completed UTC night, exact retained

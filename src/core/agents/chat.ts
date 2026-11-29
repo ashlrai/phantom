@@ -27,6 +27,13 @@ export type ChatResult = {
   status: 'ok'; schema: typeof CHAT_SCHEMA; channel: string; asOf: number;
   participants: ChatParticipant[]; threads: ChatThread[]; messages: ChatMessage[];
   nextCursor: number; hasMore: boolean; retention: 'live-retained-only';
+  /** `read` pages only: `matched` is the filtered total of the thread's
+   * retained messages after `after` before the `limit` slice, and `omitted`
+   * the matched rows beyond the shown page — the same honest-truncation pair
+   * every bounded bus read reports, so a cut page never passes a slice off
+   * as the whole thread. `list` has no message page (its threads already
+   * carry per-thread counts), so neither field appears there. */
+  matched?: number; omitted?: number;
 } | { status: 'invalid' | 'unavailable' | 'retryable' | 'unknown-channel' };
 export interface ChatQuery {
   channel: string; thread?: string; after?: number; limit?: number;
@@ -155,5 +162,42 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
   const selected = messages.slice(0, limit), hasMore = messages.length > limit;
   return { status: 'ok', schema: CHAT_SCHEMA, channel: channel.name, asOf, participants,
     threads: [...threads.values()].sort((a, b) => b.lastCursor - a.lastCursor), messages: selected,
-    nextCursor: hasMore ? selected.at(-1)!.cursor : Math.max(after, cursor), hasMore, retention: 'live-retained-only' };
+    nextCursor: hasMore ? selected.at(-1)!.cursor : Math.max(after, cursor), hasMore,
+    // The scan already collects every filter-matched thread row after `after`,
+    // so the honest-truncation pair costs nothing extra: `matched` the
+    // filtered total before the slice, `omitted` the rows beyond the page.
+    ...(query.thread === undefined ? {} : { matched: messages.length, omitted: messages.length - selected.length }),
+    retention: 'live-retained-only' };
+}
+
+/**
+ * The display lines `phm agents chat --frame <cli>` wraps in the bounded
+ * untrusted block: one header naming the channel, the page counts, the
+ * live-retained-only honesty and the as-of stamp; one line per participant
+ * with its agent id, routing handle, scrubbed display name and registered
+ * engine (unknown stays unknown); one line per thread with its message
+ * count and last cursor; and one scrubbed single-line row per message with
+ * cursor, received-at, agent id, kind — an owner interjection stays marked
+ * as one — thread and text. A refused or incomplete read frames its own
+ * state line, never an invented page.
+ */
+export function formatAgentChatText(result: ChatResult): string {
+  if (result.status !== 'ok') {
+    return result.status === 'invalid' ? 'Agent chat: invalid query.'
+      : result.status === 'unavailable' ? 'Agent chat: unavailable (the agent bus could not be read).'
+      : result.status === 'retryable' ? 'Agent chat: retryable (the read did not finish; try again).'
+      : 'Agent chat: unknown channel.';
+  }
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const head = `Agent chat ${result.channel}: ${plural(result.threads.length, 'thread')}, ` +
+    `${plural(result.messages.length, 'message')}${result.matched === undefined ? '' : ` of ${result.matched} matched`} this page, live retained only, ` +
+    `as of ${new Date(result.asOf).toISOString()}${result.hasMore ? ' · more available' : ''}.`;
+  return [head,
+    ...(result.participants.length ? ['  participants:'] : []),
+    ...result.participants.map(p => `  participant ${p.agentId} handle=${p.handle} "${p.displayName}" engine=${p.engine ?? 'unknown'}`),
+    ...(result.threads.length ? ['  threads:'] : []),
+    ...result.threads.map(t => `  thread ${t.id} · ${plural(t.messageCount, 'message')} · last cursor ${t.lastCursor}`),
+    ...(result.messages.length ? ['  messages:'] : []),
+    ...result.messages.map(m => `  #${m.cursor} ${new Date(m.receivedAt).toISOString()} ${m.agentId} [${m.kind}] ${m.thread} ${m.text}`),
+  ].join('\n');
 }

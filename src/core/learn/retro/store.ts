@@ -4,7 +4,9 @@
  *   ~/.ashlr/learn/retros/<id>.json     one RetroV1 per task end (0600)
  *   ~/.ashlr/learn/knowledge.json       the review queue + approved notes (0600)
  *   ~/.ashlr/learn/knowledge-hits.jsonl append-only injection hits (0600)
+ *   ~/.ashlr/learn/knowledge-runs.jsonl append-only injection runs (0600)
  *   ~/.ashlr/learn/retro-sweep.json     last sweep time + cursors (0600)
+ *   ~/.ashlr/learn/retro-sweeps.jsonl   one outcome row per completed sweep (0600)
  *
  * WHY async first: the Verse sidecar serves every route from one thread, so
  * the route reads and writes through fs/promises. The ONE synchronous reader,
@@ -741,4 +743,359 @@ export async function readSweepState(): Promise<SweepStateV1> {
 
 export async function writeSweepState(state: SweepStateV1): Promise<void> {
   await writePrivateJson(sweepStatePath(), state, learnHome());
+}
+
+// ---------------------------------------------------------------------------
+// Sweep journal (completed-sweep outcome evidence)
+// ---------------------------------------------------------------------------
+//
+// runSweep returns {created, candidates, modelRefined, unavailable} but until
+// now only POST /api/verse/learning/lessons/sweep callers saw it: the hourly
+// sweep-timer and the stale-GET kick both discard the result, and
+// retro-sweep.json keeps cursors only. A sweep whose sources keep failing
+// produced created:0 with a fresh sweptAt — indistinguishable from a quiet
+// window — so the learning pipeline could stall silently forever. This journal
+// appends one learn.retro-sweep.v1 row per COMPLETED sweep; the self-
+// improvement backlog folds it (src/core/improve/retro-sweep-backlog.ts).
+// A sweep that throws mid-run writes no row: it did not complete.
+
+export const RETRO_SWEEP_JOURNAL_SCHEMA = 'learn.retro-sweep.v1' as const;
+
+/**
+ * Closed vocabulary of unavailable-source labels runSweep can record.
+ * The feed validates journal rows against it; sweep.ts's guard labels and
+ * store-failure pushes must stay inside this list.
+ */
+export const RETRO_SWEEP_SOURCES = [
+  'ledger',
+  'inbox',
+  'cloud',
+  'devin',
+  'leader',
+  'execution-feedback',
+  'execution-feedback-partial',
+  'execution-proposal-join',
+  'retro-store',
+  'knowledge-store',
+] as const;
+export type RetroSweepSource = (typeof RETRO_SWEEP_SOURCES)[number];
+
+/** One learn.retro-sweep.v1 journal row: the completed sweep's outcome. */
+export interface RetroSweepJournalRow {
+  v: 1;
+  /** ISO timestamp of the sweep (the same sweptAt the result carries). */
+  sweptAt: string;
+  /** Retros persisted this sweep. */
+  created: number;
+  /** Suggested-knowledge candidates enqueued this sweep. */
+  candidates: number;
+  /** Retros the optional model pass refined this sweep. */
+  modelRefined: number;
+  /** Sources that could not be read or written this sweep (deduped, sorted). */
+  unavailable: string[];
+}
+
+/** Newest rows kept when the journal compacts; the feed's window is far smaller. */
+const SWEEPS_KEEP_ROWS = 2048;
+/** Compact once the journal passes this size (well under the kept-rows footprint). */
+const SWEEPS_COMPACT_BYTES = 512 * 1024;
+/** Tail bytes a read inspects; older rows are outside every recurrence window. */
+const SWEEPS_READ_BYTES = 1024 * 1024;
+const SWEEPS_MAX_ROWS = 8192;
+
+export function retroSweepsPath(): string {
+  return join(learnHome(), 'retro-sweeps.jsonl');
+}
+
+function cleanSweepCount(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+/**
+ * Append one completed-sweep outcome row. Fire-and-forget safe: never
+ * rejects; a lost row is lost evidence, never a lost sweep. The row mirrors
+ * RetroSweepResult; malformed counts clamp to 0 and unavailable labels are
+ * deduped + sorted defensively.
+ */
+export async function recordRetroSweep(outcome: {
+  sweptAt: string;
+  created: number;
+  candidates: number;
+  modelRefined: number;
+  unavailable: readonly string[];
+}): Promise<void> {
+  if (typeof outcome.sweptAt !== 'string' || !Number.isFinite(Date.parse(outcome.sweptAt))) return;
+  const row: RetroSweepJournalRow = {
+    v: 1,
+    sweptAt: outcome.sweptAt,
+    created: cleanSweepCount(outcome.created),
+    candidates: cleanSweepCount(outcome.candidates),
+    modelRefined: cleanSweepCount(outcome.modelRefined),
+    unavailable: [...new Set(outcome.unavailable.filter((s): s is string => typeof s === 'string' && s.length > 0 && s.length <= 80))].sort(),
+  };
+  try {
+    await ensurePrivateDir(learnHome());
+    await appendFile(retroSweepsPath(), `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const size = (await stat(retroSweepsPath())).size;
+    if (size > SWEEPS_COMPACT_BYTES) await compactRetroSweeps();
+  } catch {
+    /* a lost journal row is lost evidence, never a lost sweep */
+  }
+}
+
+export interface RetroSweepJournalRead {
+  /** 'missing' = no completed sweep journaled yet; 'degraded' = unsafe/unreadable. */
+  state: 'read' | 'missing' | 'degraded';
+  /** Validated rows in file order (oldest → newest). */
+  rows: RetroSweepJournalRow[];
+  /** The bounded tail read dropped older bytes or hit the row cap. */
+  truncated: boolean;
+  /** Lines that failed the journal contract; skipped, never folded. */
+  invalidRows: number;
+}
+
+function isSweepJournalRow(raw: unknown): raw is RetroSweepJournalRow {
+  if (!isRecord(raw) || raw['v'] !== 1) return false;
+  if (typeof raw['sweptAt'] !== 'string' || !Number.isFinite(Date.parse(raw['sweptAt']))) return false;
+  for (const key of ['created', 'candidates', 'modelRefined'] as const) {
+    const n = raw[key];
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return false;
+  }
+  const unavailable = raw['unavailable'];
+  if (!Array.isArray(unavailable)) return false;
+  return unavailable.every((s) => typeof s === 'string' && (RETRO_SWEEP_SOURCES as readonly string[]).includes(s));
+}
+
+/** Bounded tail read of the sweep journal; malformed lines are counted, never fatal. */
+export async function readRetroSweeps(): Promise<RetroSweepJournalRead> {
+  const out: RetroSweepJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
+  const file = retroSweepsPath();
+  let raw: string;
+  try {
+    const size = (await stat(file)).size;
+    if (size > SWEEPS_READ_BYTES) {
+      out.truncated = true;
+      const handle = await open(file, 'r');
+      try {
+        const buf = Buffer.alloc(SWEEPS_READ_BYTES);
+        const { bytesRead } = await handle.read(buf, 0, SWEEPS_READ_BYTES, size - SWEEPS_READ_BYTES);
+        raw = buf.subarray(0, bytesRead).toString('utf8');
+        const nl = raw.indexOf('\n');
+        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
+      } finally {
+        await handle.close();
+      }
+    } else {
+      raw = await readFile(file, 'utf8');
+    }
+  } catch (error) {
+    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+    return out;
+  }
+  let lines = 0;
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    if (++lines > SWEEPS_MAX_ROWS) { out.truncated = true; break; }
+    try {
+      const row = JSON.parse(line) as unknown;
+      if (!isSweepJournalRow(row)) { out.invalidRows += 1; continue; }
+      out.rows.push({ ...row, unavailable: [...new Set(row.unavailable)].sort() });
+    } catch {
+      out.invalidRows += 1;
+    }
+  }
+  return out;
+}
+
+/** Rewrite the sweep journal as its newest SWEEPS_KEEP_ROWS rows. */
+async function compactRetroSweeps(): Promise<void> {
+  const file = retroSweepsPath();
+  let raw: string;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch {
+    return;
+  }
+  const lines = raw.split('\n').filter((line) => line.trim());
+  const kept = lines.slice(-SWEEPS_KEEP_ROWS);
+  await writePrivateAtomic(file, kept.length ? `${kept.join('\n')}\n` : '').catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Nightly retro run journal (per-attempt outcome evidence)
+// ---------------------------------------------------------------------------
+//
+// runNightlyRetro (nightly.ts) returns {status, jobs, reviews, proposals} but
+// until now only the sweep timer's onNightly observability callback saw it —
+// and production wires no onNightly, so the result was discarded entirely.
+// A due night whose run threw inside the state transaction — corrupt or
+// unsafe retro-proposals.json, a malformed retro-input line, a conflicting
+// observation, a failed private write — returned 'unavailable' with the same
+// empty counts a quiet night carries, and the next due tick retried silently
+// forever: the priors/lessons/proposals mining could stall with no surface
+// ever turning it into work. This journal appends one journaled row per
+// terminal attempt outcome — 'completed' (with the mined counts),
+// 'unavailable' or 'busy' — under the same fire-and-forget contract
+// recordRetroSweep keeps; the self-improvement backlog folds it
+// (src/core/improve/nightly-retro-backlog.ts). Routine gate outcomes
+// ('disabled' config, 'not-due' before 02:00 or already completed tonight)
+// are schedule position, not run evidence, and write no row.
+
+export const NIGHTLY_RETRO_JOURNAL_SCHEMA = 'learn.nightly-retro.v1' as const;
+
+/** Terminal outcomes the journal records; routine gates ('disabled', 'not-due') never reach it. */
+export const NIGHTLY_RETRO_STATUSES = ['completed', 'unavailable', 'busy'] as const;
+export type NightlyRetroRunStatus = (typeof NIGHTLY_RETRO_STATUSES)[number];
+
+/** One journaled nightly retro attempt: {v:1, at, status} plus counts on 'completed'. */
+export interface NightlyRetroJournalRow {
+  v: 1;
+  /** ISO timestamp of the attempt (the run's own clock). */
+  at: string;
+  /** Terminal outcome the run recorded. */
+  status: NightlyRetroRunStatus;
+  /** Retained job-input rows — present only on 'completed'. */
+  jobs?: number;
+  /** Retained review-input rows — present only on 'completed'. */
+  reviews?: number;
+  /** Mined proposals this night — present only on 'completed'. */
+  proposals?: number;
+}
+
+/** Newest rows kept when the journal compacts; the feed's window is far smaller. */
+const NIGHTLY_RETRO_KEEP_ROWS = 2048;
+/** Compact once the journal passes this size (well under the kept-rows footprint). */
+const NIGHTLY_RETRO_COMPACT_BYTES = 512 * 1024;
+/** Tail bytes a read inspects; older rows are outside every recurrence window. */
+const NIGHTLY_RETRO_READ_BYTES = 1024 * 1024;
+const NIGHTLY_RETRO_MAX_ROWS = 8192;
+
+export function nightlyRetroPath(): string {
+  return join(learnHome(), 'nightly-retro.jsonl');
+}
+
+function isNightlyCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNightlyRetroJournalRow(raw: unknown): raw is NightlyRetroJournalRow {
+  if (!isRecord(raw) || raw['v'] !== 1) return false;
+  if (typeof raw['at'] !== 'string' || !Number.isFinite(Date.parse(raw['at']))) return false;
+  const status = raw['status'];
+  if (typeof status !== 'string' || !(NIGHTLY_RETRO_STATUSES as readonly string[]).includes(status)) return false;
+  const keys = ['jobs', 'reviews', 'proposals'] as const;
+  // 'completed' rows carry the mined counts; every other outcome records
+  // status only — absent means unknown, never a fabricated zero.
+  return status === 'completed'
+    ? keys.every((key) => isNightlyCount(raw[key]))
+    : keys.every((key) => raw[key] === undefined);
+}
+
+/**
+ * Append one terminal nightly-retro outcome row. Fire-and-forget safe:
+ * never rejects; a lost row is lost evidence, never a lost run. The row
+ * mirrors NightlyRetroResult's journaled fields; malformed counts clamp to
+ * 0 defensively and non-completed outcomes carry no counts. The write runs
+ * the same directory safety inspection the state transaction uses, so a
+ * redirected ~/.ashlr or learn directory can never become a journal sink,
+ * and a planted or unsafe journal file is refused rather than appended.
+ */
+export async function recordNightlyRetroRun(outcome: {
+  at: string;
+  status: NightlyRetroRunStatus;
+  jobs?: number;
+  reviews?: number;
+  proposals?: number;
+}): Promise<void> {
+  if (typeof outcome.at !== 'string' || !Number.isFinite(Date.parse(outcome.at))) return;
+  if (!(NIGHTLY_RETRO_STATUSES as readonly string[]).includes(outcome.status)) return;
+  const row: NightlyRetroJournalRow = { v: 1, at: outcome.at, status: outcome.status };
+  if (outcome.status === 'completed') {
+    row.jobs = cleanSweepCount(outcome.jobs);
+    row.reviews = cleanSweepCount(outcome.reviews);
+    row.proposals = cleanSweepCount(outcome.proposals);
+  }
+  try {
+    await inspectNightlyDirectory(false, true);
+    const file = nightlyRetroPath();
+    try {
+      const named = await lstat(file);
+      if (!named.isFile() || named.isSymbolicLink() ||
+        (typeof process.getuid === 'function' && named.uid !== process.getuid()) ||
+        (process.platform !== 'win32' && (named.mode & 0o022) !== 0)) return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+    }
+    await appendFile(file, `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const size = (await stat(file)).size;
+    if (size > NIGHTLY_RETRO_COMPACT_BYTES) await compactNightlyRetroRuns();
+  } catch {
+    /* a lost journal row is lost evidence, never a lost run */
+  }
+}
+
+export interface NightlyRetroJournalRead {
+  /** 'missing' = no journaled run yet; 'degraded' = unsafe/unreadable. */
+  state: 'read' | 'missing' | 'degraded';
+  /** Validated rows in file order (oldest → newest). */
+  rows: NightlyRetroJournalRow[];
+  /** The bounded tail read dropped older bytes or hit the row cap. */
+  truncated: boolean;
+  /** Lines that failed the journal contract; skipped, never folded. */
+  invalidRows: number;
+}
+
+/** Bounded tail read of the nightly run journal; malformed lines are counted, never fatal. */
+export async function readNightlyRetroRuns(): Promise<NightlyRetroJournalRead> {
+  const out: NightlyRetroJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
+  const file = nightlyRetroPath();
+  let raw: string;
+  try {
+    const size = (await stat(file)).size;
+    if (size > NIGHTLY_RETRO_READ_BYTES) {
+      out.truncated = true;
+      const handle = await open(file, 'r');
+      try {
+        const buf = Buffer.alloc(NIGHTLY_RETRO_READ_BYTES);
+        const { bytesRead } = await handle.read(buf, 0, NIGHTLY_RETRO_READ_BYTES, size - NIGHTLY_RETRO_READ_BYTES);
+        raw = buf.subarray(0, bytesRead).toString('utf8');
+        const nl = raw.indexOf('\n');
+        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
+      } finally {
+        await handle.close();
+      }
+    } else {
+      raw = await readFile(file, 'utf8');
+    }
+  } catch (error) {
+    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+    return out;
+  }
+  let lines = 0;
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    if (++lines > NIGHTLY_RETRO_MAX_ROWS) { out.truncated = true; break; }
+    try {
+      const row = JSON.parse(line) as unknown;
+      if (!isNightlyRetroJournalRow(row)) { out.invalidRows += 1; continue; }
+      out.rows.push(row);
+    } catch {
+      out.invalidRows += 1;
+    }
+  }
+  return out;
+}
+
+/** Rewrite the nightly run journal as its newest NIGHTLY_RETRO_KEEP_ROWS rows. */
+async function compactNightlyRetroRuns(): Promise<void> {
+  const file = nightlyRetroPath();
+  let raw: string;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch {
+    return;
+  }
+  const lines = raw.split('\n').filter((line) => line.trim());
+  const kept = lines.slice(-NIGHTLY_RETRO_KEEP_ROWS);
+  await writePrivateAtomic(file, kept.length ? `${kept.join('\n')}\n` : '').catch(() => undefined);
 }

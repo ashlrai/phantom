@@ -274,13 +274,11 @@ export function resolveRequest(id: string, answerIndex: number, answerText?: str
   }
 }
 
-/**
- * Return the one currently-outstanding request (status='sent', type question
- * or approval). There should be at most one at any time; returns the most
- * recently sent if somehow multiple exist.
- */
-export function outstanding(): CommsRequest | undefined {
-  const sent = loadAll().filter(
+/** The outstanding pick every surface shares: the one currently-outstanding
+ * request (status='sent', type question or approval). There should be at most
+ * one at any time; the most recently sent wins if somehow multiple exist. */
+function pickOutstanding(requests: CommsRequest[]): CommsRequest | undefined {
+  const sent = requests.filter(
     (r) => r.status === 'sent' && (r.type === 'question' || r.type === 'approval'),
   );
   if (sent.length === 0) return undefined;
@@ -288,6 +286,54 @@ export function outstanding(): CommsRequest | undefined {
   return sent.sort((a, b) =>
     (b.sentAt ?? b.createdAt) > (a.sentAt ?? a.createdAt) ? 1 : -1,
   )[0];
+}
+
+/**
+ * Return the one currently-outstanding request (status='sent', type question
+ * or approval). There should be at most one at any time; returns the most
+ * recently sent if somehow multiple exist.
+ */
+export function outstanding(): CommsRequest | undefined {
+  return pickOutstanding(loadAll());
+}
+
+export interface CommsQueueRead {
+  /** The same store state `readCommsRequests` reports: 'unavailable' means the
+   * store exists but could not be read, so every count below is null —
+   * unknown stays unknown, never a fabricated zero; 'missing' is a
+   * verified-absent store, an honest empty. */
+  status: CommsRequestsRead['status'];
+  /** Requests in 'pending' status; null when the store is unreadable. */
+  pending: number | null;
+  /** Requests in 'sent' status; null when the store is unreadable. */
+  sent: number | null;
+  /** The outstanding question/approval under `outstanding()`'s rule; null
+   * when none is outstanding or the store is unreadable — read `status` to
+   * tell an honest empty from unknown. */
+  outstanding: CommsRequest | null;
+}
+
+/**
+ * The queue counts status surfaces report — `phm comms status`, the
+ * `ashlr_comms` MCP tool, the Telegram status line and the visibility
+ * snapshot's escalation count — derived from the honest `readCommsRequests`
+ * read so an unreadable store reports unknown instead of the fabricated
+ * zeros `listRequests`' silent degradation produces. Send-path callers keep
+ * `listRequests`/`outstanding`, where an unreadable store must fail closed,
+ * not fail loud. Never throws.
+ */
+export function readCommsQueue(): CommsQueueRead {
+  const read = readCommsRequests();
+  if (read.status === 'unavailable') {
+    return { status: 'unavailable', pending: null, sent: null, outstanding: null };
+  }
+  const requests = read.requests;
+  return {
+    status: read.status,
+    pending: requests.filter((r) => r.status === 'pending').length,
+    sent: requests.filter((r) => r.status === 'sent').length,
+    outstanding: pickOutstanding(requests) ?? null,
+  };
 }
 
 /** Default lifetime of a comms request before it is expired (hours). */

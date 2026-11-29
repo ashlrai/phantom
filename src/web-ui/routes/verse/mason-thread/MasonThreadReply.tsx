@@ -11,7 +11,7 @@ import { hasMutationHold } from '../../../data/auth-store.js';
 import { readFailureReason } from '../../../data/client.js';
 import { refetchQuery } from '../../../data/cache.js';
 import { inboxHeld } from '../leader-thread/inbox-held-model.js';
-import { sendLeaderInboxMessage } from '../leader-thread/leader-inbox-data.js';
+import { leaderComposeKey, sendLeaderInboxMessage, type LeaderComposeKey } from '../leader-thread/leader-inbox-data.js';
 import { canSend, trimReply } from '../leader-thread/thread-reply-model.js';
 import { masonThreadQuery } from './mason-thread-queries.js';
 import styles from './mason-thread.module.css';
@@ -22,6 +22,9 @@ export function MasonThreadReply() {
   const [failure, setFailure] = useState<string | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const inFlight = useRef(false);
+  // One request id per composed message: a retry reposts it and the hub
+  // lands the compose once; a confirmed send clears it for the next message.
+  const composeKey = useRef<LeaderComposeKey | null>(null);
 
   async function send() {
     if (inFlight.current || !canSend(draft, sending)) return;
@@ -30,7 +33,10 @@ export function MasonThreadReply() {
     setSending(true);
     setFailure(null);
     try {
-      await sendLeaderInboxMessage(trimReply(draft));
+      const text = trimReply(draft);
+      composeKey.current = leaderComposeKey(composeKey.current, text);
+      await sendLeaderInboxMessage(text, composeKey.current.id);
+      composeKey.current = null;
       setDraft('');
       // Refresh is separate from delivery: a read failure must not invite a resend.
       void refetchQuery(masonThreadQuery.key, () => masonThreadQuery.fetch(), true).catch(() => {});

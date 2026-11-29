@@ -14,8 +14,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { cmdCompletions } from '../src/cli/completions.js';
+import { cmdFleet } from '../src/cli/fleet-entry.js';
 
 const CLI_DIR = join(__dirname, '..', 'src', 'cli');
+const FLEET_HELP_VERBS = ['guardian-compact', 'guardian-retry', 'main-repair-time', 'intent-sweep'];
 
 async function script(shell: 'bash' | 'zsh'): Promise<string> {
   const chunks: string[] = [];
@@ -59,7 +61,9 @@ describe('completions offer every dispatched verb', () => {
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
-    fleet: ['stray-slots', 'stray-stop'],
+    fleet: ['stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked', ...FLEET_HELP_VERBS],
+    graph: ['node', 'neighbors', 'export', 'cycles', 'path'],
+    nodes: ['offload', '--discover'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
       'preparation-measurement-capture', 'preparation-measurement-compare',
@@ -73,6 +77,15 @@ describe('completions offer every dispatched verb', () => {
   it.each(Object.entries(expected))('bash completes `phm %s` verbs', async (cmd, verbs) => {
     const offered = bashVerbs(await script('bash'), cmd);
     for (const verb of verbs) expect(offered, `phm ${cmd} ${verb}`).toContain(verb);
+  });
+
+  it.each(FLEET_HELP_VERBS)('dispatches both help flags for `phm fleet %s`', async (verb) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const flag of ['--help', '-h']) {
+      log.mockClear();
+      expect(await cmdFleet([verb, flag])).toBe(0);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(`fleet ${verb}`));
+    }
   });
 
   it('zsh offers the same verbs', async () => {

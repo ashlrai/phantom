@@ -45,6 +45,7 @@ phm node rpc --json (SSH stdin endpoint)
 phm node lanes [--json] (local oMLX lane plan: model pick, caps, backoff)
 phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json] (measured agents runnable now per harness)
 phm node measure [--json] (print the measured --capacity sample for phm node beat)
+phm node task-digest --task-part <text> [--task-part <text>...] [--json] (print the --task-sha256 digest for embedded task text)
 phm node route --capacity <file>... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <p,p>] [--json] (node, provider, model scoring; --outcomes-ledger derives lane merge tallies from metrics/jobs.jsonl)
 phm node self-update [--owner <scope>] [--target <x.y.z>] [--json] (plan only: per-node phm version drift)
 phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)`;
@@ -60,6 +61,11 @@ function extraUsageLines(...verbs: string[]): string {
  * stdin endpoints — the commands a multi-Mac setup runs together. */
 const NODE_POOL_USAGE = `${NODE_POOL_HEADER}\n${extraUsageLines('pool', 'join', 'watch', 'worker', 'run-once', 'rpc')}`;
 
+/** True for either spelling of a pool-enrollment alias flag: `--primary x`
+ * and `--primary=x` (the pool flag parser takes both). */
+const poolJoinFlag = (a: string) =>
+  a === '--primary' || a.startsWith('--primary=') || a === '--backup' || a.startsWith('--backup=');
+
 /**
  * Help scoped to the verb the user asked about, so `phm node join --help`
  * leads with join's usage instead of the whole command list. Returns null for
@@ -74,7 +80,7 @@ async function scopedNodeHelp(
 ): Promise<string | null> {
   if (!verb || verb.startsWith('-')) return null;
   const pointer = `\n\n${NODE_HELP_POINTER}`;
-  if (verb === 'join' && (args.includes('--primary') || args.includes('--backup'))) {
+  if (verb === 'join' && args.some(poolJoinFlag)) {
     return `${NODE_POOL_USAGE}${pointer}`;
   }
   if (fleetVerb) {
@@ -89,6 +95,8 @@ async function scopedNodeHelp(
       return `${(await import('./node-capacity.js')).NODE_CAPACITY_USAGE}${pointer}`;
     case 'measure':
       return `${(await import('./node-measure.js')).NODE_MEASURE_USAGE}${pointer}`;
+    case 'task-digest':
+      return `${(await import('./node-task-digest.js')).NODE_TASK_DIGEST_USAGE}${pointer}`;
     case 'self-update':
       return `${(await import('./node-self-update.js')).SELF_UPDATE_USAGE}${pointer}`;
     case 'pool':
@@ -121,13 +129,16 @@ export async function cmdNode(args: string[]): Promise<number> {
   if (args[0] === 'light' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-light.js')).cmdNodeLight(args.slice(1));
   }
-  // Only first pool enrollment (`--primary`) must bypass the standalone parser:
-  // --primary/--backup are not node-fleet flags. Every other join form — bare,
-  // --json-only or explicit — reaches cmdNodeFleet, which delegates to the pool
-  // only when a pool config exists and otherwise answers with the standalone
-  // registry's own usage error.
+  // Only first pool enrollment (`--primary`/`--backup`) must bypass the
+  // standalone parser: neither is a node-fleet flag, and `--backup` has no
+  // standalone meaning at all, so either one alone still means pool
+  // enrollment — route it there for the real alias check instead of the
+  // standalone parser's "flag not supported". Every other join form — bare,
+  // --json-only or explicit — reaches cmdNodeFleet, which delegates to the
+  // pool only when a pool config exists and otherwise answers with the
+  // standalone registry's own usage error.
   if (!args.includes('--help') && !args.includes('-h') &&
-      (['pool', 'rpc', 'watch', 'worker', 'replica'].includes(args[0] ?? '') || (args[0] === 'join' && args.includes('--primary')))) {
+      (['pool', 'rpc', 'watch', 'worker', 'replica'].includes(args[0] ?? '') || (args[0] === 'join' && args.some(poolJoinFlag)))) {
     return (await import('./node-pool.js')).cmdNodePool(args[0]!, args.slice(1));
   }
   if ((args[0] === 'capacity' || args[0] === 'route') && !args.includes('--help') && !args.includes('-h')) {
@@ -136,6 +147,9 @@ export async function cmdNode(args: string[]): Promise<number> {
   }
   if (args[0] === 'measure' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-measure.js')).cmdNodeMeasure(args.slice(1));
+  }
+  if (args[0] === 'task-digest' && !args.includes('--help') && !args.includes('-h')) {
+    return (await import('./node-task-digest.js')).cmdNodeTaskDigest(args.slice(1));
   }
   if (args[0] === 'self-update' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-self-update.js')).cmdNodeSelfUpdate(args.slice(1));

@@ -68,8 +68,6 @@ export function decideEmptyFamily(row: ActionInput): { action: EmptyFamilyAction
   return row.workEmpties / runs >= RECUT_RATE ? { action: 'recut', why: `${share} Recut the goals.${note}` } : { action: 'keep', why: `${share} Healthy.${note}` };
 }
 
-export const emptyFamilyAction = (row: ActionInput): EmptyFamilyAction => decideEmptyFamily(row).action;
-
 const rank: Record<EmptyFamilyAction, number> = { stop: 0, reroute: 1, recut: 2, keep: 3 };
 
 /** Pure: group launches by family and lane. Worst first: action, then empty rate, then size. */
