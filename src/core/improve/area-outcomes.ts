@@ -147,3 +147,67 @@ export function backlogAreaOutcomes(
   }
   return cells;
 }
+
+/** Standing reverts an unmeasured area needs before its pick order drops behind clean areas. */
+export const AREA_REVERT_DEMOTE_MIN = 2;
+
+/**
+ * The backlog pick-order tier for one area — the single rule
+ * cloud/backlog.ts ordered() applies and `phm improve outcomes` reports:
+ * 0 = a measured-positive leverage record, 1 = unmeasured (ranked inside
+ * the tier by held merges), 2 = a measured non-positive record or an
+ * unmeasured area carrying standing reverts. `v` is the within-tier sort
+ * weight ordered() compares (leverage, or held/reverted counts).
+ */
+export function areaPickTier(
+  area: string,
+  leverage: ReadonlyMap<string, number | null>,
+  areaOutcomes: ReadonlyMap<string, AreaOutcomeCell>,
+): { t: number; v: number } {
+  const kind = kindOf(area);
+  const v = leverage.get(kind) ?? null;
+  if (v !== null) return v > 0 ? { t: 0, v } : { t: 2, v };
+  const o = areaOutcomes.get(kind);
+  if (o !== undefined && o.reverted >= AREA_REVERT_DEMOTE_MIN && o.reverted > o.held) {
+    return { t: 2, v: -o.reverted };
+  }
+  return { t: 1, v: o?.held ?? 0 };
+}
+
+/** One area kind's pick-order evidence row — the signals ordered() ranks on, made visible. */
+export interface KindPickOrder {
+  /** Normalized area kind (kindOf of the backlog item's area, or the proposal kind). */
+  kind: string;
+  /** areaPickTier's tier: 0 proven-positive, 1 unmeasured, 2 non-positive or standing-reverted. */
+  tier: 0 | 1 | 2;
+  /** kindLeverage's realized metric leverage; null = no measured outcome (unknown, never 0). */
+  leverage: number | null;
+  /** Resolved post-merge merges still standing; null = no resolved carrier evidence. */
+  held: number | null;
+  /** Resolved post-merge standing reverts; null = no resolved carrier evidence. */
+  reverted: number | null;
+}
+
+/**
+ * Per-kind pick-order evidence for `phm improve outcomes`: the union of
+ * kinds the metric ledger measured (kindLeverage keys) and kinds with
+ * resolved merge/revert cells, each row carrying the tier ordered() would
+ * assign it. Kinds with no evidence in either map have no row — absence
+ * is unknown, not a zeroed cell. Ordering mirrors ordered(): tier, then
+ * the tier's own sort weight descending, then kind name for determinism.
+ */
+export function kindPickOrder(
+  leverage: ReadonlyMap<string, number | null>,
+  areaOutcomes: ReadonlyMap<string, AreaOutcomeCell>,
+): KindPickOrder[] {
+  const kinds = new Set<string>([...leverage.keys(), ...areaOutcomes.keys()]);
+  return [...kinds]
+    .map((kind) => {
+      const cell = areaOutcomes.get(kind);
+      const { t, v } = areaPickTier(kind, leverage, areaOutcomes);
+      return { kind, tier: t as 0 | 1 | 2, leverage: leverage.get(kind) ?? null,
+        held: cell?.held ?? null, reverted: cell?.reverted ?? null, v };
+    })
+    .sort((a, b) => a.tier - b.tier || b.v - a.v || a.kind.localeCompare(b.kind))
+    .map(({ v: _v, ...row }) => row);
+}

@@ -115,6 +115,15 @@ A proposal earns credit only from a metric it declares up front:
   unreadable task store degrades to "no cost evidence", never a throw.
   This is evidence only: ranking and admission still key on measured
   outcome leverage, not cost.
+  The same report ends with the pick-order evidence the backlog ordering
+  ranks on (`pickOrder` in `--json`): per area kind, the measured
+  `kindLeverage` value (null = unmeasured, never zero) and the
+  merge/revert cell `backlogAreaOutcomes` resolves from task outcomes,
+  fleet merge state and the revert journal — the two signals
+  `cloud/backlog.ts`'s `ordered()` combines into its proven /
+  unmeasured / last tiers, now computed by the shared `areaPickTier` so
+  the report and the picker can never disagree. A kind with no evidence
+  on either side has no row.
 * `phm improve promote <id> --repo <dir> [--queue-merge]` evaluates the promotion
   gate: the PR is on an improvement-owned branch (`improve/*`, `ashlr-cloud/*`),
   targets the default branch, is not from a fork, has every reported check
