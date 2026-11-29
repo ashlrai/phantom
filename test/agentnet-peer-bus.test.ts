@@ -139,6 +139,25 @@ describe('team peer mesh', () => {
     expect(await cmdAgentnet(['peers', 'read', '--status', 'queued', '--json'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'list', '--claims', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'hi', '--open', '--json'], options(), session())).toBe(2);
+    // --with is the pairwise exchange filter every other work-feed surface
+    // serves: agent0's announcement addressed to agent1 pairs the two
+    // identities in either direction, while the leaders/group-addressed jobs
+    // never pair — and --with without --to is the same usage error every bus
+    // --with read enforces.
+    announce('feed-post-d', 'RQ-FEED-D', {}, now + 3, 'agent1');
+    for (const args of [
+      ['--to', 'agent1', '--with', 'agent0'],
+      ['--to', 'agent0', '--with', 'agent1'],
+    ]) {
+      expect(await cmdAgentnet(['peers', 'work-feed', ...args, '--json'], options(), session())).toBe(0);
+      expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [{ id: 'RQ-FEED-D' }] });
+    }
+    expect(await cmdAgentnet(['peers', 'work-feed', '--with', 'agent0', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'work-feed', '--to', 'agent1', '--with'], options(), session())).toBe(2);
+    // The flag stays feed-only: peers read, dispatch and every other verb refuse it.
+    expect(await cmdAgentnet(['peers', 'read', '--with', 'agent0', '--json'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'dispatch', '--with', 'agent0', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'hi', '--with', 'agent0', '--json'], options(), session())).toBe(2);
   });
   it('binds callsigns across arbitrary lanes and sends through the existing authenticated broker', async () => {
     const call = api(), result = await sendPeerMessage(request, session(), options(0, call));
