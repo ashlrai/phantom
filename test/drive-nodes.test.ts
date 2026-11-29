@@ -1195,18 +1195,49 @@ describe('result: read-only owner-scoped outcome', () => {
     f.a.enqueue('foreign', { owner: 'other' });
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a)).toEqual({ jobId: 'waiting', state: 'pending' });
     expect(executeNodeFleet('result', resultArgs('ghost', 'o'), f.a)).toEqual({ jobId: 'ghost', state: 'absent' });
-    // Another owner's job is absent inside this scope and pending inside its own.
+    // Another owner's job is absent inside this scope and pending inside its
+    // own — where no live node serves 'other', the pending read names the fix.
     expect(executeNodeFleet('result', resultArgs('foreign', 'o'), f.a)).toEqual({ jobId: 'foreign', state: 'absent' });
-    expect(executeNodeFleet('result', resultArgs('foreign', 'other'), f.a)).toEqual({ jobId: 'foreign', state: 'pending' });
+    expect(executeNodeFleet('result', resultArgs('foreign', 'other'), f.a))
+      .toEqual({ jobId: 'foreign', state: 'pending',
+        fix: "No live node belongs to owner 'other'. Run: phm node join --owner other" });
     // Pull the one routable job: running names the node whose live claim can act.
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('waiting');
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
       .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker' });
     // A lapsed claim is fenced: still running, but no live claimant is named.
+    // The claim's expiry also makes the job routable again — and with every
+    // node expired too, the read names the join that restores a taker.
     f.advance(100);
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
-      .toEqual({ jobId: 'waiting', state: 'running' });
+      .toEqual({ jobId: 'waiting', state: 'running',
+        fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+  });
+  it('names the routing fix only while the job has no taker', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'] })!;
+    f.a.heartbeat(worker);
+    // A cap the live node lacks: the pending read carries the same caps
+    // rejoin fix plan and status print.
+    f.a.enqueue('stuck', { owner: 'o', requires: ['gh'] });
+    expect(executeNodeFleet('result', resultArgs('stuck', 'o'), f.a))
+      .toEqual({ jobId: 'stuck', state: 'pending',
+        fix: "No node owned by 'o' advertises every required cap (gh). On worker, rejoin with: phm node join --node worker --owner o --caps build,gh" });
+    // A job the node can take stays bare — its node will pull it.
+    f.a.enqueue('ready', { owner: 'o' });
+    expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
+      .toEqual({ jobId: 'ready', state: 'pending' });
+    // Once claimed the read is the claim, not a route.
+    const claim = f.a.pull(worker)!.claim;
+    expect(claim.jobId).toBe('ready');
+    expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
+      .toEqual({ jobId: 'ready', state: 'running', claimedBy: 'worker' });
+    // And a finished job never carries one.
+    f.a.complete(claim, 'done');
+    const done = executeNodeFleet('result', resultArgs('ready', 'o'), f.a);
+    expect(done).toMatchObject({ jobId: 'ready', state: 'completed', result: 'done' });
+    expect(done['fix']).toBeUndefined();
   });
   it('marks a producer withdrawal instead of passing it off as node work', () => {
     const f = fixture();
@@ -1366,9 +1397,11 @@ describe('text output names outcomes in plain words', () => {
       advance(31_000);
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('job j4 running (no live claim)');
-      // A lapsed claim reads the same on result: still running, but no live claimant is named.
+      // A lapsed claim reads the same on result: still running, but no live
+      // claimant is named — and with the node's session expired too, the read
+      // names the rejoin that restores a taker, --watch included.
       expect(await cmdNodeFleet('result', ['--job', 'j4', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('job j4: running (no live claim)');
+      expect(last(lines)).toBe("job j4: running (no live claim) — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
       // leave names the live session on a refusal, then succeeds.
       const live = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
@@ -1549,6 +1582,20 @@ describe('text output names outcomes in plain words', () => {
       // list renders the same annotations.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain("job j2 pending — No node owned by 'acme' advertises every required cap (gh)");
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('result names why a pending job has no taker', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // No live node at all: the pending read carries the same fix plan prints.
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe("job j1: pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      // A job a live node can take stays bare — its node will pull it.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('result', ['--job', 'j2', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe('job j2: pending');
     } finally { vi.restoreAllMocks(); }
   });
   it('status names each node\'s advertised slots and last measured hold', async () => {

@@ -539,9 +539,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'result') {
     const jobId = String(out['jobId']), state = out['state'];
+    // An unrouted pending or claim-lapsed job carries the same fix plan and
+    // status print, so the read-back names why it has no taker instead of
+    // leaving "pending" to a second command.
+    const fixValue = out['fix'];
+    const fix = typeof fixValue === 'string' && fixValue.length > 0 ? ` — ${fixValue}` : '';
     if (state === 'absent') return `job ${jobId}: absent (no such job in this owner scope)`;
-    if (state === 'pending') return `job ${jobId}: pending`;
-    if (state === 'running') return `job ${jobId}: ${jobStateWords({ state, claimedBy: out['claimedBy'] as string | undefined })}`;
+    if (state === 'pending') return `job ${jobId}: pending${fix}`;
+    if (state === 'running') return `job ${jobId}: ${jobStateWords({ state, claimedBy: out['claimedBy'] as string | undefined })}${fix}`;
     const head = out['producerWithdrawn'] === true ? 'withdrawn by the producer'
       : `completed by ${String(out['completedBy'] ?? 'unknown')}`;
     const when = typeof out['completedAt'] === 'number' ? ` at ${new Date(out['completedAt']).toISOString()}` : '';

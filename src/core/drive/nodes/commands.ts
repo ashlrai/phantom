@@ -614,7 +614,24 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // live state while it is still pending or running. Never a fence.
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'result');
-      return { jobId, ...nodes.jobOutcome(jobId, needId(flags, '--owner')) };
+      const owner = needId(flags, '--owner');
+      const outcome = nodes.jobOutcome(jobId, owner);
+      // A pending job — or a running one whose claim lapsed — is still
+      // routable, so the plan already knows whether a live node can take it.
+      // An unrouted one carries the same fix status and plan print; naming it
+      // here answers "why is this stuck" without a second command. A routed
+      // job keeps the bare state — its node will pull it — and a completed
+      // or absent job is never in the plan. The standalone path's --watch
+      // rule applies to the fix's join command exactly as plan/status apply
+      // it; the pool path leaves rejoinWatch unset like every other verb.
+      if (outcome.state === 'pending' || outcome.state === 'running') {
+        const route = nodes.plan(owner).find(a => a.jobId === jobId);
+        if (route !== undefined && route.nodeId === null && route.fix !== undefined) {
+          return { jobId, ...outcome,
+            fix: opts.rejoinWatch === true ? routeFixWithJoinWatch(route.fix) : route.fix };
+        }
+      }
+      return { jobId, ...outcome };
     }
     case 'list':
     case 'status': {
