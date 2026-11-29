@@ -5514,6 +5514,27 @@ its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
 `fleet.claim-drift.v1` result the same way.
 
+`frameCoordinationBoard(cli, board)`, `frameCoordinationInbox(cli, agent,
+view)` and `frameCoordinationReturns(cli, view)` render the three reads of
+the advisory `fleet.coordination.v1` ledger — `phm fleet coordination
+board|inbox --agent <name>|returns --frame <cli>` — through the same
+shared line renderer under BEGIN/END UNTRUSTED FLEET COORDINATION markers:
+every live claim's and proposal's agent-authored `task`, every ledger
+message's `body` (up to the ledger's 4000-char bound) and every RESULT
+receipt's `evidence` are peer-written free text a host feeding the read to
+a CLI's next turn must see marked exactly like a bus page, while the
+`from`/`to`/`agent`/`repo`/`claim` labels stay coordination names, never
+authenticated identity and never bus routing labels. Each head reports only
+what its read proves — `state`, the live or filtered `matched`/`omitted`/
+`unparsed` counts, `expiredClaims` and the returns `as-of`/`temporal`
+verdicts — and an unreadable or corrupt ledger frames its own
+`state=unknown` line with `unknown` counts and the returns `reason`, never
+an invented empty board, inbox or receipt list; a planted copy of a frame
+marker inside a body is stripped by the shared `clean()` so injected text
+can never forge a boundary. `--json` carries the block as `framed` beside
+the full read the same way, and the write verbs (`claim`, `release`,
+`return`, `handoff`, `post`, `assign`) take no frame.
+
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
 message store (`inspectBusInbox` pass-through), the identity registry (counts,

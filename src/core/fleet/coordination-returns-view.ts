@@ -164,6 +164,10 @@ function returnsRowMatch(entry: { row: Row; at: number }, filters: CoordinationR
   return true;
 }
 
+/** The projected returns view `projectCoordinationReturns` returns — the
+ * shape `phm fleet coordination returns` and its `--frame` block consume. */
+export type CoordinationReturnsView = ReturnType<typeof projectCoordinationReturns>;
+
 /** Explicit selection keeps unrelated ledger fields out of the public projection. */
 export function projectCoordinationReturns(board: FleetBoard | null, nowMs: number,
   filters?: CoordinationReturnsFilters) {
