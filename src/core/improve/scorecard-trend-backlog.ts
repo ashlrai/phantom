@@ -84,7 +84,13 @@
  *    from a quiet fleet; judge-failure-rise only when both
  *    endpoints recorded ≥SCORECARD_JUDGE_MIN_CALLS judge calls and the
  *    failure rate jumped ≥SCORECARD_JUDGE_FAILURE_JUMP to at least
- *    SCORECARD_JUDGE_FAILURE_BAR; verdict-latency-rise only when both
+ *    SCORECARD_JUDGE_FAILURE_BAR; judge-verdicts-starved only when both
+ *    endpoints recorded ≥SCORECARD_JUDGE_MIN_CALLS judge calls, the
+ *    prior endpoint still landed ≥SCORECARD_VERDICTS_BASELINE real
+ *    verdicts and the newest recorded zero — every 'judged' row a
+ *    parse/network fallback, the terminal state a failure climb that
+ *    stayed under the jump bar week over week reaches silently;
+ *    verdict-latency-rise only when both
  *    endpoints carried ≥SCORECARD_LATENCY_MIN_SAMPLES proposed→judged
  *    pairs, the prior median cleared SCORECARD_LATENCY_BASELINE_MS and
  *    the newest at least doubled it past SCORECARD_LATENCY_FLOOR_MS;
@@ -208,6 +214,12 @@ const SCORECARD_JUDGE_MIN_CALLS = 10;
 const SCORECARD_JUDGE_FAILURE_BAR = 0.25;
 /** Week-over-week failureRate jump (fraction) that counts as a regression. */
 const SCORECARD_JUDGE_FAILURE_JUMP = 0.15;
+/**
+ * Real verdicts the prior endpoint must land before a zero-verdict
+ * newest endpoint can claim a starve — one recorded judgment proves
+ * the verdict path worked end to end at baseline time.
+ */
+const SCORECARD_VERDICTS_BASELINE = 1;
 /** Proposed→judged pairs each endpoint must carry before its median can speak. */
 const SCORECARD_LATENCY_MIN_SAMPLES = 8;
 /** Prior-endpoint median floor — below it the absolute move is noise. */
@@ -670,6 +682,28 @@ const SIGNALS: readonly SignalSpec[] = [
       `- ${window} judge failure rate: ${pct(priorValue)} of ${shown(judgeCalls(prior.record))} judged call(s) (${utcDay(prior.tsMs)}) → ${pct(newestValue)} of ${shown(judgeCalls(newest.record))} judged call(s) (${utcDay(newest.tsMs)}) — a ≥${Math.round(SCORECARD_JUDGE_FAILURE_JUMP * 100)}-point jump to a ≥${Math.round(SCORECARD_JUDGE_FAILURE_BAR * 100)}% rate against the ≥${SCORECARD_JUDGE_MIN_CALLS}-call volume bar; ${shown(judgeFailures(prior.record))} → ${shown(judgeFailures(newest.record))} recorded parse/network failure(s).`,
     body: `judge failureRate is the share of 'judged' decision rows whose judgeReasonCode is judge-parse-failure or judge-network-failure over all judge calls (ScorecardJudge over the decisions ledger in src/core/fleet/scorecard.ts; the verdict client is resolveFrontierJudgeClient in src/core/fleet/manager.ts). A sustained jump means the fleet's verdict pipeline is degrading — parse failures say the judge's output broke its verdict contract, network failures say the endpoint is unreachable — and every credit, cost and merge attribution downstream of 'judged' rows inherits the gap. Check \`phm fleet judge-health --json\` for the live kappa/failure read, whether the engine or rubric drifted, and whether judge calls are being throttled or erroring before they record.`,
     title: (window) => `Fleet scorecard ${window}: judge failure rate jumped to ≥25% week over week`,
+  },
+  {
+    key: 'judge-verdicts-starved',
+    section: 'judge',
+    field: 'verdicts',
+    sectionName: 'judge',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorCalls = judgeCalls(prior.record);
+      const newestCalls = judgeCalls(newest.record);
+      return priorCalls !== undefined && newestCalls !== undefined &&
+        priorCalls >= SCORECARD_JUDGE_MIN_CALLS &&
+        newestCalls >= SCORECARD_JUDGE_MIN_CALLS &&
+        priorValue >= SCORECARD_VERDICTS_BASELINE &&
+        newestValue === 0;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) => {
+      const priorCalls = judgeCalls(prior.record);
+      const newestCalls = judgeCalls(newest.record);
+      return `- ${window} judge real verdicts: ${priorValue} of ${shown(priorCalls)} 'judged' call(s) (${utcDay(prior.tsMs)}) → ${newestValue} of ${shown(newestCalls)} 'judged' call(s) (${utcDay(newest.tsMs)}) — every call at the newest endpoint was a judge-parse-failure or judge-network-failure fallback (${shown(judgeFailures(newest.record))} recorded failure(s)); both endpoints cleared the ≥${SCORECARD_JUDGE_MIN_CALLS}-call volume bar and the prior endpoint still landed verdicts.`;
+    },
+    body: `judge.verdicts is the count of 'judged' decision rows that produced a real judgment — calls minus the judge-parse-failure and judge-network-failure synthetic fallbacks (buildJudgeSection in src/core/fleet/scorecard.ts over the decisions ledger; the same rows judge-stall, judge-failure-rise and verdict-latency-rise read). The 'judged' writers are the manager's judge sweep (src/core/fleet/manager.ts), the inbox merge gate's Gate 7 (src/core/inbox/merge.ts), the auto-merge pass (src/core/fleet/automerge-pass.ts) and the racing recorder (src/core/fleet/model-racing.ts); judgeDecisionReasonCode in src/core/fleet/judge-decision-metadata.ts derives the failure codes from the finite detail sentinel. Zero verdicts on ≥${SCORECARD_JUDGE_MIN_CALLS} recorded calls means failureRate is exactly 100% — every merge attempt fails closed at the verdict step while the pipeline still looks busy — yet the sibling signals cannot see it: judge-stall needs calls at zero, judge-failure-rise needs a ≥${Math.round(SCORECARD_JUDGE_FAILURE_JUMP * 100)}-point weekly jump so a failure climb that stayed under the bar week over week — or one already near-total at baseline — reaches 100% silently, and decisions-backlog's recurring cells need failure records across ≥2 distinct days and ≥2 proposals a concentrated burst can miss. Parse failures say the judge's output broke its verdict contract; network failures say the endpoint is unreachable — check resolveIndependentReviewer and getActiveClient resolution, provider auth, quota and engine availability, and whether the judge model or rubric drifted. \`phm fleet judge-health --json\` for the live kappa/failure read, and the decisions ledger's 'judged' rows for the recorded failure-kind split.`,
+    title: (window) => `Fleet scorecard ${window}: zero real judge verdicts on ≥10 calls week over week`,
   },
   {
     key: 'verdict-latency-rise',

@@ -2734,12 +2734,14 @@
  *     (readScorecardTrend feeding the Growth charts and the
  *     fleet-history API), so realized merges that kept halving, cost
  *     per merged change that kept climbing, the newest persisted eval
- *     resolve rate that kept sliding, judge calls that kept
- *     failing to verdict or stopped recording judgments while
- *     proposals kept filing, proposals that waited twice as long for
- *     judgment, filed proposals that increasingly carried no usable
- *     diff, and proposal or lesson writers that silently stalled never
- *     became work (scorecardTrendBacklogItems below). A (window, signal)
+ *     resolve rate that kept sliding, judge calls that stopped recording
+ *     judgments while proposals kept filing or kept recording while
+ *     every one failed to verdict, proposals that waited twice as long
+ *     for judgment or whose verdict waits doubled at the tail while the
+ *     median held, filed proposals that increasingly carried no usable
+ *     diff, and proposal, lesson and verified-skill-card writers that
+ *     silently stalled never became work
+ *     (scorecardTrendBacklogItems below). A (window, signal)
  *     cell emits only when the window's newest snapshot sits inside the
  *     freshness bound, a same-window snapshot at least 7 days older
  *     supplies the baseline, both endpoints' section source reads were
@@ -2747,18 +2749,23 @@
  *     cross the signal's own bar — merges at least halved against a
  *     >=5 baseline, latest eval resolve rate down >=10 points to <=70%
  *     of the prior on >=20-task reports, cost per merged change up
- *     >=50% from a positive baseline, proposals filed or rejection
- *     lessons written stalled at zero against theirs, judge calls
- *     stalled at zero while the newest endpoint still filed >=3
+ *     >=50% from a positive baseline or recorded tokens per realized
+ *     merge up >=50% on >=3-merge endpoints, proposals filed or
+ *     rejection lessons written stalled at zero against theirs, judge
+ *     calls stalled at zero while the newest endpoint still filed >=3
  *     proposals, judge failure rate up >=15 points to >=25% on
- *     >=10-call endpoints,
+ *     >=10-call endpoints, zero real judge verdicts on >=10-call
+ *     endpoints against a verdict-landing prior,
  *     dispatch-to-verdict median latency doubled past 4h on >=8-pair
  *     endpoints, dispatch-to-verdict mean latency doubled past 12h at
  *     >=3x the newest median on the same endpoints, the partial-capture
- *     share up >=20 points to >=40%,
- *     or per-job recorded memory footprint (RSS·hours per
- *     memory-accounted job) up >=50% on
- *     >=5-job endpoints; a frozen journal, degraded
+ *     share up >=20 points to >=40%, per-job recorded memory footprint
+ *     (RSS·hours per memory-accounted job) up >=50% on >=5-job
+ *     endpoints, verified skill-card writes stalled at zero against a
+ *     >=1 prior baseline, the cost section's own recorded join-cap
+ *     flag, and the byEngine split's per-(engine, model) merge-stall
+ *     and cost-rise cells under the same endpoint rules; a frozen
+ *     journal, degraded
  *     endpoints, thin series and improving moves all emit nothing,
  *     degraded reads are stated inside the prompts, and only the
  *     fleet's own repository inherits the items since the journal
