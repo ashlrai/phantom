@@ -50,11 +50,16 @@ describe('status/list unverified advertised caps', () => {
     try {
       const store = new MemoryStore();
       // node-a advertises aider (no binary) and build; node-b advertises codex
-      // (binary present) and a custom cap.
+      // (binary present) and a custom cap. codex's binary resolves, so the
+      // join's provider sign-in check would spawn the real CLI — the
+      // providerStates seam answers ok instead.
+      const providersOk = () => [
+        { provider: 'codex' as const, binary: '/x/codex', signIn: 'ok' as const },
+        { provider: 'claude' as const, binary: null, signIn: 'absent' as const }];
       expect(await cmdNodeFleet('join', ['--node', 'a', '--owner', 'acme', '--caps', 'aider,build', '--json'],
         { store, phmVersion: version, cliBinaryDeps: binaries() })).toBe(0);
       expect(await cmdNodeFleet('join', ['--node', 'b', '--owner', 'acme', '--caps', 'codex,custom-lane', '--json'],
-        { store, phmVersion: version, cliBinaryDeps: binaries('codex') })).toBe(0);
+        { store, phmVersion: version, providerStates: providersOk, cliBinaryDeps: binaries('codex') })).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme'],
         { store, phmVersion: version, cliBinaryDeps: binaries('codex') })).toBe(0);

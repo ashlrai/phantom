@@ -84,8 +84,10 @@ support, probed exactly the way a pool worker probes them — `codex` and
 when `gh auth status` passes — reported as `autoCaps` in `--json` and named in
 text mode; an empty probe reports `autoCaps: []` and says so, since the node
 then advertises no sign-in lanes. An explicit `--caps` list is the complete
-manual advertisement and skips that lane probe (the local-model and
-`phm-<version>` caps still merge in); a `--caps` that names no capability is
+manual advertisement and skips that lane detection (the local-model and
+`phm-<version>` caps still merge in) — though the advertisement itself is
+still verified, not trusted: `unverifiedCaps` and `providerSignIn` below. A
+`--caps` that names no capability is
 refused (`bad-caps`) — omit the flag to auto-detect or name at least one
 capability. Whenever the advertised caps include `gh` — detected or
 explicit — the reply also reports this machine's gh login state as `ghAuth`
@@ -104,7 +106,15 @@ that names a known agent CLI (`codex`, `claude` or a community harness) is
 looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never
-refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
+refuses the join. A `codex` or `claude` cap goes one step further: the join
+runs that provider's own sign-in status check once — the same
+exit-code-only probe a bare join pays, bounded, no credential read — and
+names each advertised provider whose verdict is not `ok` under
+`providerSignIn` (`signed-out` or `unknown`), since jobs requiring it will
+route here and cannot run until the login passes; text mode prints the
+provider's login command and notes the lane is already advertised, so the
+login alone closes the gap. An `ok` verdict stays quiet, and a community
+harness cap stays presence-only — installed is not signed in. A job with no live node prints a `phm node join --owner` fix that names the
 caps it needs.
 
 To send real work instead of an empty claim, embed the task text in the job:

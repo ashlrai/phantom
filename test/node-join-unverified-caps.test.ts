@@ -7,7 +7,9 @@
  * that names a known agent CLI (codex, claude and the community harnesses)
  * and names the ones it cannot find under `unverifiedCaps` — jobs requiring
  * them would route here and cannot run. Presence only: a miss warns, it
- * never refuses the join, and a hit still says nothing about sign-in.
+ * never refuses the join. A hit on codex or claude then pays the provider
+ * sign-in check the bare join runs (see node-join-provider-signin.test.ts);
+ * community harness caps stay presence-only — installed is not signed in.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
@@ -106,9 +108,14 @@ describe('standalone join unverified advertised caps', () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
+      // codex's binary resolves, so the join's provider sign-in check would
+      // spawn the real CLI — the providerStates seam answers ok instead.
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,codex,aider', '--json'],
         { store, phmVersion: () => null,
+          providerStates: () => [
+            { provider: 'codex', binary: '/x/codex', signIn: 'ok' },
+            { provider: 'claude', binary: null, signIn: 'absent' }],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true } });
       expect(code).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('unverifiedCaps');
