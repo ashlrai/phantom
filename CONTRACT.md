@@ -2603,7 +2603,10 @@ the approval-gated broker and bounded chief-of-staff delegation.
 `--id`, `--kind`, `--body-kind`, `--priority`, `--peer-kind`, `--thread`,
 `--job`, `--result`) owned by
 `agentnet/peer-inbox.ts`; they narrow the admitted page only and never affect
-admission or cursor semantics.
+admission or cursor semantics. `peers read --matched` adds `matched`, the true
+filtered total `countPeerInboxMatches` proves across every live retained
+receipt after the cursor under the same admission and filters — the count the
+sibling bus page reads report, `null` when unprovable, never an invented 0.
 ## Persistent specialist identities (RQ-GROK-SPECIALISTS-1)
 
 `src/core/fleet/roster.ts` owns `fleet-specialist-roster.v1`: named identities,

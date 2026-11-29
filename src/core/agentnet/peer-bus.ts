@@ -11,13 +11,15 @@ import { configuredSlackCall, readSlackDeliveryPolicy } from '../agents/slack-le
 import { evaluateSlackAudience } from '../agents/slack-audience.js';
 import { deliverSlackEnvelope, observeSlackAudience, type SlackCall } from '../agents/slack-transport.js';
 import { parseSlackThreadRef } from '../agents/slack-network.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ,
+  type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { appendNeedsMasonLine } from '../fleet/needs-mason-append.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentnetPaths, authenticatePeer, callsignSchema, readPeerBindings, readPeerJson, type PeerSession } from './slack-identities.js';
 import { readWorkDispatchJournal, workDispatchResultBody, type WorkDispatchReceipt } from './work-dispatch-journal.js';
+import { peerInboxMessageMatches, type PeerInboxFilters, type PeerInboxMessage } from './peer-inbox.js';
 
 export const PEER_MAX_HOPS = 8, PEER_PAIR_LIMIT = 6, PEER_WINDOW_MS = 60_000;
 const idSchema = z.string().regex(/^peer-[a-f0-9-]{36}(?![\s\S])/);
@@ -194,6 +196,19 @@ function admittedWorkResult(original: NonNullable<BusInboxReceipt['originalEnvel
   return JSON.stringify(original.body) === JSON.stringify(workDispatchResultBody(receipt));
 }
 
+/** One retained receipt's peer admission — the coordination-ledger digest row
+ * or the journal-proven work.result `readPeerInbox` applies, shared with the
+ * matched count so a counted row is exactly an admitted one. */
+function peerReceiptAdmitted(receipt: BusInboxReceipt, callsign: string, rows: readonly Row[],
+  dispatched: ReadonlyMap<string, WorkDispatchReceipt>, now: number): boolean {
+  const original = receipt.originalEnvelope;
+  return original !== undefined && (rows.some(row => row.id === original.id &&
+    row.target === callsign && row.at <= now && now - row.at < 86_400_000 &&
+    receipt.receivedAt === row.at &&
+    row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
+    admittedWorkResult(original, callsign, dispatched));
+}
+
 /** Raw bus labels are never identities. Only matching private admission receipts are peers. */
 export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
   const paths = { ...agentnetPaths(), ...options }, now = (options.now ?? Date.now)();
@@ -204,13 +219,53 @@ export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusO
   const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
   const page = listBusInboxAfter(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
   if (page.status !== 'ok') return { ...page, workResults: journal.status };
-  const messages = page.messages.filter(receipt => {
-    const original = receipt.originalEnvelope;
-    return original !== undefined && (rows.some(row => row.id === original.id &&
-      row.target === peer.callsign && row.at <= now && now - row.at < 86_400_000 &&
-      receipt.receivedAt === row.at &&
-      row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
-      admittedWorkResult(original, peer.callsign, dispatched));
-  }).map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
+  const messages = page.messages
+    .filter(receipt => peerReceiptAdmitted(receipt, peer.callsign, rows, dispatched, now))
+    .map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
   return { ...page, messages, workResults: journal.status };
+}
+
+/** The page-walk bound `countBusPageMatches` applies — the whole retained scan a matched count can prove. */
+const PEER_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
+
+export type PeerInboxMatchCount =
+  | { status: 'ok'; matched: number }
+  | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
+
+/**
+ * The true filtered total `peers read --matched` reports: every live retained
+ * receipt after `after` that is both peer-admitted — the same ledger digest
+ * and journal proof `readPeerInbox` applies — and kept by the read filters,
+ * counted by the same `listBusInboxAfter` page walk `countBusPageMatches`
+ * runs. The count is a pure addition: it never alters the shown page or its
+ * resume cursor, and admission is never widened — a row the ledger or journal
+ * refuses cannot match. A store read that fails mid-scan, or any admission
+ * input that cannot be proven, answers its own status — the caller reports
+ * `matched` unknown, never an invented count.
+ */
+export function countPeerInboxMatches(session: PeerSession, after: number,
+  filters: PeerInboxFilters, options: PeerBusOptions = {}): PeerInboxMatchCount {
+  try {
+    const paths = { ...agentnetPaths(), ...options }, now = (options.now ?? Date.now)();
+    const peer = authenticatePeer(readPeerBindings(paths.bindings), session, now);
+    const file = join(paths.busRoot, 'agentnet', 'coordination.json');
+    const rows = existsSync(file) ? z.array(rowSchema).max(1024).parse(readPeerJson(file, paths.busRoot)) : [];
+    const journal = readWorkDispatchJournal(paths.busRoot);
+    const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
+    let cursor = after, matched = 0;
+    for (let index = 0; index < PEER_MATCH_SCAN_PAGES; index += 1) {
+      const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ,
+        { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
+      if (page.status !== 'ok') return { status: page.status };
+      for (const receipt of page.messages) {
+        if (!peerReceiptAdmitted(receipt, peer.callsign, rows, dispatched, now)) continue;
+        const message: PeerInboxMessage = { cursor: receipt.cursor, receivedAt: receipt.receivedAt,
+          envelope: receipt.envelope };
+        if (peerInboxMessageMatches(message, filters)) matched += 1;
+      }
+      if (page.nextCursor <= cursor) break;
+      cursor = page.nextCursor;
+    }
+    return { status: 'ok', matched };
+  } catch { return { status: 'unavailable' }; }
 }

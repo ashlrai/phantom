@@ -1,8 +1,9 @@
 # RQ-AGENTNET-PEERBUS-1: authenticated team peers
 
 `src/core/agentnet/peer-bus.ts` owns `PeerRequest`, `PeerBusOptions`, `PeerResult`,
-`peerRequestSchema`, `sendPeerMessage(input: unknown, session: PeerSession, options?: PeerBusOptions)`
-and `readPeerInbox(session: PeerSession, after?: number, options?: PeerBusOptions)`.
+`peerRequestSchema`, `sendPeerMessage(input: unknown, session: PeerSession, options?: PeerBusOptions)`,
+`readPeerInbox(session: PeerSession, after?: number, options?: PeerBusOptions)`
+and `countPeerInboxMatches(session: PeerSession, after: number, filters: PeerInboxFilters, options?: PeerBusOptions)`.
 `slack-identities.ts` owns `PeerBinding`, `PeerSession`, `readPeerBindings`,
 `authenticatePeer`, `listPeers`, and `proposeSlackAction`; `cos/peer-plan.ts` owns
 `cosPeerPlanSchema` and `emitCosPeerPlan`. None grants execution or spending authority.
@@ -65,6 +66,16 @@ messages the bounded scan carried before the filters narrowed `messages` — so
 a filtered read answers how much mail the page held ("N admitted, M shown")
 rather than an empty-looking `messages` alone; the count is page-scoped and
 never the whole-store total this paged read does not scan.
+`peers read --matched` adds `matched` to an ok page's JSON — the true filtered
+total `countPeerInboxMatches` proves across every live retained receipt after
+the page's cursor, walking the same `listBusInboxAfter` pages the sibling bus
+reads' matched counts run and re-applying the same ledger-digest and
+journal-proof admission the shared `peerReceiptAdmitted` predicate gives the
+page, so a counted row is exactly an admitted one and a filter can never count
+mail admission refused. Like `comms bus read --matched` it is a pure addition:
+the page, `admitted` and `nextCursor` are unchanged, and an unprovable count
+reports `matched: null`, never an invented 0; a non-ok page carries no
+`matched`.
 `peers read --frame <cli>` adds `framed` to an ok page's JSON — the shared
 bounded untrusted block under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers,
 one `[priority id=… from … to …]` bracket and scrubbed summary per admitted
@@ -72,7 +83,7 @@ envelope — because every admitted row was written on another machine by
 another agent; the wire `from`/`to` labels stay unauthenticated routing
 labels, a non-ok page carries no frame, and `--frame` outside the bus CLI
 vocabulary is a usage error. Every other `agentnet` verb refuses the
-read-only flags and `--frame`.
+read-only filters, `--matched` and `--frame`.
 
 `agentnet/mesh-read.ts` owns `PeerWorkFeedQuery` and
 `readPeerFleet(view: 'mesh' | 'work-feed', session: PeerSession, options?: PeerBusOptions, feed?: PeerWorkFeedQuery)`.
