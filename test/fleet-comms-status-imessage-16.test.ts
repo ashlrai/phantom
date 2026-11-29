@@ -16,15 +16,15 @@ const path = () => {
   return result;
 };
 const evidence: AckEvidence = { sourceState: 'ok', rows: [
-  { timestamp: '2026-11-09T11:56:00.000Z', rowid: 987654, status: 'accepted', delivery: 'recorded-not-sent' },
+  { timestamp: '2026-11-09T11:56:00.000Z', rowid: 987654, status: 'accepted', delivery: 'unknown' },
   { timestamp: '2026-11-07T11:56:00.000Z', rowid: 987655, status: 'duplicate', delivery: 'unknown' },
-], malformedRows: 0, deliveryProof: false };
+], malformedRows: 0, deliveryProof: false, matched: 2, omitted: 0, tailTruncated: false };
 async function call(over: Partial<Parameters<typeof createFleetCommsStatusApi>[0]> = {}) {
   const runsDir = await mkdtemp(join(tmpdir(), 'imsg-card-'));
   const api = createFleetCommsStatusApi({ runsDir, now: () => now, imessagePath: path, imessageAcks: async () => evidence, ...over });
   let text = '';
   const res = { writeHead() { return this; }, end(body: string) { text = body; } } as unknown as ServerResponse;
-  await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as IncomingMessage, res, VERSE_FLEET_COMMS_STATUS_PATH, 'GET');
+  await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as unknown as IncomingMessage, res, VERSE_FLEET_COMMS_STATUS_PATH, 'GET');
   return { body: JSON.parse(text), text };
 }
 it('projects bounded ack evidence without identifiers', async () => {

@@ -269,7 +269,12 @@ phm fleet teammate-latency --window-hours 24 --target-minutes 5 --json
 transport and unsupported-collaborator states do not assess the separate
 teammate task transport described above. `imessage-acks` reads the
 acknowledgement journal; no match in its bounded tail does not prove a message
-was never ingested. Legacy journal labels such as `recorded-not-sent` are
+was never ingested. The read reports its own coverage honestly: `matched`
+counts the valid rows the scanned window held before `--limit`, `omitted` the
+ones beyond the shown page, and `tailTruncated` marks a journal larger than
+the 256 KiB tail whose older records were never scanned — all null when the
+journal is unreadable, never an invented count. Legacy journal labels such as
+`recorded-not-sent` are
 normalized to `delivery: "unknown"` in CLI/MCP evidence; the original journal
 remains unchanged. This source cannot prove delivery or non-delivery, even if
 a row claims a successful native return. `deliveryProof` remains false.

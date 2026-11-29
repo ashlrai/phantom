@@ -64,14 +64,23 @@ describe('fleet imessage-acks', () => {
     const result = JSON.parse((await run(dir, ['--limit', '2', '--json'])).out);
     expect(result.rows.map((r: { rowid: number }) => r.rowid)).toEqual([24, 25]);
     expect(result.malformedRows).toBe(2);
+    // Coverage: 25 valid rows sat in the scanned window, the limit hid 23,
+    // and the 300 KB journal exceeded the 256 KiB tail so older records may
+    // be unscanned — reported, never claimed complete.
+    expect(result).toMatchObject({ matched: 25, omitted: 23, tailTruncated: true });
   });
   it('distinguishes missing, empty, and unreadable sources', async () => {
     const { dir, file } = fixture();
-    expect(JSON.parse((await run(dir, ['--json'])).out).sourceState).toBe('missing');
+    // A verified-absent journal is a proven empty window: matched 0, nothing
+    // omitted, no tail to cut. An unreadable one leaves every count unknown.
+    expect(JSON.parse((await run(dir, ['--json'])).out)).toMatchObject({
+      sourceState: 'missing', matched: 0, omitted: 0, tailTruncated: false });
     writeFileSync(file, '');
-    expect(JSON.parse((await run(dir, ['--json'])).out)).toMatchObject({ sourceState: 'ok', rows: [], malformedRows: 0 });
+    expect(JSON.parse((await run(dir, ['--json'])).out)).toMatchObject({
+      sourceState: 'ok', rows: [], malformedRows: 0, matched: 0, omitted: 0, tailTruncated: false });
     rmSync(file); mkdirSync(file);
-    expect(JSON.parse((await run(dir, ['--json'])).out).sourceState).toBe('unreadable');
+    expect(JSON.parse((await run(dir, ['--json'])).out)).toMatchObject({
+      sourceState: 'unreadable', matched: null, omitted: null, tailTruncated: null });
   });
   it('rejects invalid flags before filesystem reads', async () => {
     const { dir } = fixture();
@@ -79,7 +88,7 @@ describe('fleet imessage-acks', () => {
       const result = await run(dir, args);
       expect(result.code).toBe(2);
       expect(result.out).toBe('');
-      expect(result.errors).toBe('Usage: phm fleet imessage-acks [--limit N] [--json]');
+      expect(result.errors).toBe('Usage: phm fleet imessage-acks [--limit N] [--rowid N] [--json]');
     }
   });
 });
