@@ -738,6 +738,26 @@ describe('phm agents bus (unified)', () => {
       .toMatchObject({ code: 1, json: { status: 'invalid' } });
     expect(await run(['thread', 'th-1', '--to', 'atlas', '--with', 'has space']))
       .toMatchObject({ code: 1, json: { status: 'invalid' } });
+
+    // A clean scan reports the verified zero; a damaged retained row outside
+    // the chain is skipped and counted, never fatal to the read — the same
+    // tolerant coverage every sibling bus view reports.
+    expect(thread.json.skipped).toBe(0);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    const damagedIndex = snapshot.rows.findIndex((row: { envelope?: { id?: string } }) => row.envelope?.id === 'th-x');
+    expect(damagedIndex).toBeGreaterThanOrEqual(0);
+    snapshot.rows[damagedIndex].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const damaged = await run(['thread', 'th-1']);
+    expect(damaged.code).toBe(0);
+    expect(damaged.json).toMatchObject({ rootFound: true, complete: true, sourceFailure: null, skipped: 1 });
+    expect(damaged.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id))
+      .toEqual(['th-1', 'th-2', 'th-3', 'th-4']);
+    const damagedText: string[] = [];
+    expect(await runAgentsBusUnified(['thread', 'th-1', '--root', root],
+      t => damagedText.push(t), () => {}, {})).toBe(0);
+    expect(damagedText.join('\n')).toContain('Skipped 1 damaged bus record.');
   });
 
   it('frames the reply chain as untrusted data', async () => {

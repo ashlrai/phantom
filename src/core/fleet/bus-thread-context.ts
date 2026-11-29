@@ -1,5 +1,5 @@
 import { isProxy } from 'node:util/types';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { annotateLiveEvidence, busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch,
@@ -248,6 +248,14 @@ export interface BusThreadResult {
   scannedThrough: number;
   complete: boolean;
   sourceFailure: string | null;
+  /**
+   * Damaged retained rows the tolerant store scan skipped while reading —
+   * 0 on a clean scan or a verified-absent store, the verified count
+   * otherwise, so a chain projected over partial coverage never passes as
+   * complete. Absent when the store itself is unreadable or the scan never
+   * ran: an unproven coverage stays unknown, never an invented 0.
+   */
+  skipped?: number;
 }
 
 /**
@@ -333,30 +341,43 @@ function busThreadRowFilter(filters: BusThreadFilters, options: BusInboxOptions)
   };
 }
 
-/** Read bounded live pages and recheck TTL before projection. Pages are not an atomic snapshot. */
-export function readBusThread(id: string, options: BusThreadOptions = {}, list = listBusInboxAfter): BusThreadResult {
+/**
+ * Read the tolerant live snapshot every sibling bus view scans — one
+ * atomic `scanBusInbox` read replaces the strict page walk, so a damaged
+ * retained row is skipped and counted in `skipped` rather than failing the
+ * whole reply chain the way the paged read did, while a damaged file
+ * header, unsafe path or invalid clock still answers `unavailable` (or
+ * `clock` on the completion recheck). Each row's `ttl` is reported as what
+ * remained at the read instant — the same rewrite the paged read applied —
+ * and TTL is rechecked against the finished-at clock before projection
+ * exactly as before; `scannedThrough` reports the store's high-water mark —
+ * the same resume bound every sibling scan consumer keeps — 0 when the
+ * store could not be read at all.
+ */
+export function readBusThread(id: string, options: BusThreadOptions = {}, scan = scanBusInbox): BusThreadResult {
   const { liveEvidence = false, filters, limit, ...busOptions } = options;
   const rows: BusInboxReceipt[] = [];
-  let cursor = 0, complete = false, failure: string | null = null;
+  let scannedThrough = 0, complete = false, failure: string | null = null;
+  let skipped: number | undefined;
   let now = 0, clockValid = false;
   try {
     now = (busOptions.now ?? Date.now)();
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('clock');
     clockValid = true;
-    while (cursor < BUS_INBOX_MAX_MESSAGES) {
-      const page = list(cursor, BUS_INBOX_MAX_READ, { ...busOptions, now: () => now });
-      if (page.status !== 'ok') { failure = page.status; break; }
-      if (!Number.isSafeInteger(page.nextCursor) || page.nextCursor < cursor || page.nextCursor > BUS_INBOX_MAX_MESSAGES ||
-        page.messages.length > BUS_INBOX_MAX_READ || page.messages.some((row, i) =>
-          !Number.isSafeInteger(row.cursor) || row.cursor <= (i ? page.messages[i - 1]!.cursor : cursor) || row.cursor > page.nextCursor)) {
-        failure = 'invalid-page'; break;
+    const snapshot = scan({ ...busOptions, now: () => now });
+    if (snapshot.source === 'unavailable') { failure = 'unavailable'; }
+    else {
+      scannedThrough = snapshot.highWater ?? 0;
+      // The tolerant scan keeps the stored ttl unrewritten; the paged read
+      // reported what remained at the read instant, so the same
+      // remaining-ttl rule is applied per row before the finished-at
+      // recheck below.
+      for (const row of snapshot.rows) {
+        const elapsed = Math.max(0, now - row.receivedAt);
+        rows.push({ ...row, envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } });
       }
-      if (page.nextCursor === cursor && page.messages.length !== 0) { failure = 'invalid-page'; break; }
-      rows.push(...page.messages);
-      const advanced = page.nextCursor > cursor;
-      cursor = page.nextCursor;
-      if (page.messages.length < BUS_INBOX_MAX_READ || cursor === BUS_INBOX_MAX_MESSAGES) { complete = true; break; }
-      if (!advanced) { failure = 'invalid-page'; break; }
+      skipped = snapshot.skipped;
+      complete = true;
     }
   } catch { failure = 'unavailable'; }
   let live: BusInboxReceipt[] = [];
@@ -392,6 +413,7 @@ export function readBusThread(id: string, options: BusThreadOptions = {}, list =
     annotateThreadSenders(messages, busOptions);
   }
   return { schema: 'fleet.bus-thread.v1', requestedId: id, rootFound,
-    messages, total: projected.length, scannedThrough: cursor, complete, sourceFailure: failure,
+    messages, total: projected.length, scannedThrough, complete, sourceFailure: failure,
+    ...(skipped === undefined ? {} : { skipped }),
     ...(limit === undefined ? {} : { matched: matchedRows.length, omitted: matchedRows.length - messages.length }) };
 }
