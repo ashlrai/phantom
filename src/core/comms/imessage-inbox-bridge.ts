@@ -1,3 +1,4 @@
+import { isOwnerPairEcho } from './owner-pair-text.js';
 import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
 /**
  * RQ-IMSG-BRIDGE-1: private iMessage → local inbox; explicit owner share is separately gated.
@@ -38,6 +39,9 @@ import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
  * accepted envelope through cos/intake.ts). Secret-shaped, empty and oversize
  * bodies are refused there, not stored. iMessage opts out of the agent-bus
  * mirror (`publish: null`): Mason's texts stay in local inbox/queue files.
+ * Phantom's own pairing invitation coming back through Mason's self-chat is
+ * counted as `selfEcho`, never receipted, and its row advances the cursor.
+ *
  * Each accepted or deduplicated receipt is also copied into the unified owner
  * thread (comms/owner-thread.ts) — the same record the Telegram, email and
  * Slack receivers get — as a best-effort step that never changes the receipt,
@@ -132,6 +136,8 @@ export interface IMessageIngestResult {
   scanned: number;
   accepted: number;
   notMason: number;
+  /** Verified-Mason rows that were Phantom's own pairing invitation echoed back; skipped. */
+  selfEcho: number;
   /** Allowlisted non-Mason texts recorded to the local teammate inbox. */
   teammate: number;
   duplicate: number;
@@ -240,7 +246,7 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
 }
 
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
-  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
+  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, selfEcho: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
   try {
     if (cfg.comms?.enabled !== true || imessageAllowlist(cfg).length === 0) return { ...result, state: 'disabled' };
     if ((deps.platform ?? process.platform) !== 'darwin') return { ...result, state: 'unsupported' };
@@ -327,6 +333,8 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
           result.deferred = true;
           break;
         }
+      } else if (isOwnerPairEcho(msg.text)) {
+        result.selfEcho++;
       } else if (message) {
         current = msg.rowid;
         currentHandle = msg.handle;

@@ -34,7 +34,8 @@ export { PAIR_MAX_HANDLES };
 export type { PairPending };
 export { readOwnerPairPending, type OwnerPairPendingRead, type OwnerPairPendingSummary } from './owner-pair-pending.js';
 
-export const PAIR_TEXT = 'Phantom: reply YES to get fleet updates here.';
+import { PAIR_TEXT } from './owner-pair-text.js';
+export { PAIR_TEXT };
 export const PAIR_TTL_MS = 24 * 60 * 60 * 1000;
 /** Automatic invitations that may expire unanswered before the self-tick stops until Mason pairs by hand. */
 export const PAIR_AUTO_MAX_UNANSWERED = 2;

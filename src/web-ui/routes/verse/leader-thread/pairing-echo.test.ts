@@ -21,8 +21,8 @@ describe('isPairingInviteEcho', () => {
     expect(isPairingInviteEcho(PAIRING_INVITE_TEXT.toLowerCase())).toBe(false);
     expect(isPairingInviteEcho('')).toBe(false);
   });
-  it('matches PAIR_TEXT in src/core/comms/owner-pair.ts', () => {
-    const src = readFileSync(join(process.cwd(), 'src/core/comms/owner-pair.ts'), 'utf8');
+  it('matches PAIR_TEXT in src/core/comms/owner-pair-text.ts', () => {
+    const src = readFileSync(join(process.cwd(), 'src/core/comms/owner-pair-text.ts'), 'utf8');
     const m = /export const PAIR_TEXT = '([^']*)';/.exec(src);
     expect(m?.[1]).toBe(PAIRING_INVITE_TEXT);
   });
