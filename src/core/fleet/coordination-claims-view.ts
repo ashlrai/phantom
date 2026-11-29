@@ -57,11 +57,11 @@ export function projectCoordinationClaims(board: FleetBoard | null, nowMs: numbe
   const base = { v: 1 as const, source: 'coordination-ledger' as const, asOf: iso(nowMs) };
   if (board === null || board.state === 'unknown') {
     return { ...base, state: 'unknown' as const, claims: [], expiredClaims: null,
-      coverage: { matched: null, omitted: null },
+      coverage: { parsedTotal: null, matched: null, omitted: null },
       reason: 'coordination ledger: reader failed' };
   }
   const observationKnown = base.asOf !== 'unknown';
-  // Coverage counts filtered claims before pagination.
+  const parsedTotal = board.claims.length;
   const matchedRows = filters ? board.claims.filter(claim => matchesClaim(claim, filters)) : [...board.claims];
   const matched = matchedRows.length;
   const claims = matchedRows
@@ -74,7 +74,7 @@ export function projectCoordinationClaims(board: FleetBoard | null, nowMs: numbe
         ? Math.round((c.expiresAt - nowMs) / 1000) : null,
     }));
   return { ...base, state: board.state, claims, expiredClaims: board.expiredClaims,
-    coverage: { matched, omitted: matched - claims.length } };
+    coverage: { parsedTotal, matched, omitted: matched - claims.length } };
 }
 
 export function readCoordinationClaims(filters: CoordinationClaimsFilters, now = Date.now()) {

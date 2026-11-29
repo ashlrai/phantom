@@ -49,7 +49,7 @@ describe('fleet coordination claims real MCP handler (376)', () => {
     const output = await read();
     expect(output.value).toMatchObject({ v: 1, source: 'coordination-ledger', state: 'known', expiredClaims: 0,
       claims: [{ id: result.value.claim.id, repo: 'ashlrai/phantom', task: 'example work', agent: 'dot-example' }],
-      coverage: { matched: 1, omitted: 0 } });
+      coverage: { parsedTotal: 1, matched: 1, omitted: 0 } });
     expect(output.value.claims).toHaveLength(1);
     expect(Number.isFinite(Date.parse(output.value.asOf))).toBe(true);
     for (const forbidden of [result.value.lease, 'leaseHash', 'lease', 'messages', 'proposals']) expect(output.text).not.toContain(forbidden);
@@ -72,7 +72,7 @@ describe('fleet coordination claims real MCP handler (376)', () => {
 
     const byId = await read({ id: first.value.claim.id });
     expect(byId.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
-    expect(byId.value.coverage.matched).toBe(1);
+    expect(byId.value.coverage).toMatchObject({ parsedTotal: 2, matched: 1, omitted: 0 });
 
     const repo = await read({ repo: 'ASHLRAI/Phantom' });
     expect(repo.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);

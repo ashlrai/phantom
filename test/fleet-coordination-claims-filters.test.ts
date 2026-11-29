@@ -63,7 +63,7 @@ describe('fleet coordination claims filters', () => {
     expect(all.code).toBe(0);
     expect(all.json.state).toBe('known');
     expect(all.json.claims.map(c => c.id)).toEqual([c3.id, c2.id, c1.id]);
-    expect(all.json.coverage).toMatchObject({ matched: 3, omitted: 0 });
+    expect(all.json.coverage).toMatchObject({ parsedTotal: 3, matched: 3, omitted: 0 });
 
     const byId = await claimsRead(['--id', c1.id]);
     expect(byId.json.claims.map(c => c.id)).toEqual([c1.id]);
@@ -94,18 +94,18 @@ describe('fleet coordination claims filters', () => {
 
     const unfiltered = await claimsRead();
     expect(unfiltered.json.claims).toHaveLength(50);
-    expect(unfiltered.json.coverage).toMatchObject({ matched: 56, omitted: 6 });
+    expect(unfiltered.json.coverage).toMatchObject({ parsedTotal: 56, matched: 56, omitted: 6 });
     const reached = await claimsRead(['--id', oldest.id]);
     expect(reached.code).toBe(0);
     expect(reached.json.claims).toHaveLength(1);
     expect(reached.json.claims[0]?.id).toBe(oldest.id);
-    expect(reached.json.coverage).toMatchObject({ matched: 1, omitted: 0 });
+    expect(reached.json.coverage).toMatchObject({ parsedTotal: 56, matched: 1, omitted: 0 });
 
     const miss = await claimsRead(['--id', 'never-claimed']);
     expect(miss.code).toBe(0);
     expect(miss.json.state).toBe('known');
     expect(miss.json.claims).toEqual([]);
-    expect(miss.json.coverage.matched).toBe(0);
+    expect(miss.json.coverage).toMatchObject({ parsedTotal: 56, matched: 0, omitted: 0 });
   });
 
   it('matches contains against the displayed capped task text', async () => {
@@ -141,7 +141,7 @@ describe('fleet coordination claims filters', () => {
     const result = await claimsRead(['--id', 'c1']);
     expect(result.code).toBe(1);
     expect(result.json).toMatchObject({ state: 'unknown', claims: [] });
-    expect(result.json.coverage).toMatchObject({ matched: null, omitted: null });
+    expect(result.json.coverage).toMatchObject({ parsedTotal: null, matched: null, omitted: null });
   });
 });
 
@@ -177,7 +177,7 @@ describe('projectCoordinationClaims filters', () => {
     const wide = projectCoordinationClaims(board, 2000, { contains: 'item 5' });
     expect(wide.claims).toHaveLength(11);
     expect(wide.claims[0]!.id).toBe('claim-k59');
-    expect(wide.coverage).toMatchObject({ matched: 11, omitted: 0 });
+    expect(wide.coverage).toMatchObject({ parsedTotal: 60, matched: 11, omitted: 0 });
 
     const single = projectCoordinationClaims(board, 2000, { id: 'claim-k42' });
     expect(single.claims.map(c => c.id)).toEqual(['claim-k42']);

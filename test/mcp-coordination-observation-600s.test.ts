@@ -93,6 +93,7 @@ describe('MCP coordination observations over a real isolated ledger', () => {
       const claims = await read(names[0]!);
       expect(claims).toMatchObject({ state: 'known', source: 'coordination-ledger',
         asOf: new Date(now).toISOString(), expiredClaims: 1,
+        coverage: { parsedTotal: 1, matched: 1, omitted: 0 },
         claims: [{ repo: 'ashlrai/phantom', agent: 'fixture', expiresInSeconds: 3599 }] });
       expect(claims.claims).toHaveLength(1);
       expect(claims.claims[0].task).toBe('Active synthetic task');
