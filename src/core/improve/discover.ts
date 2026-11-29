@@ -2957,6 +2957,7 @@ import { evalPasskBacklogItems } from './eval-passk-backlog.js';
 import { frictionBacklogItems } from './friction-backlog.js';
 import { tickHealthBacklogItems } from './tick-health-backlog.js';
 import { discoveryErrorsBacklogItems } from './discovery-errors-backlog.js';
+import { discoveryCadenceBacklogItems } from './discovery-cadence-backlog.js';
 import { appendDiscoveryPass } from './discovery-pass-journal.js';
 import { creditReleaseBacklogItems } from './credit-release-backlog.js';
 import { crossReviewBacklogItems } from './xreview-backlog.js';
@@ -3305,6 +3306,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // source, an unreadable one emits the degraded-source item, and only
   // the fleet's own repository inherits the items.
   await feed('discoveryErrorsBacklogItems', () => discoveryErrorsBacklogItems({ repo }));
+
+  // Same journal, one level up: discoveryErrorsBacklogItems folds the
+  // errors[] CONTENT of in-window pass rows, but nothing folded the rows'
+  // cadence — and appendDiscoveryPass only lands a row AFTER
+  // discoverBacklog returns, through a best-effort append that swallows
+  // every write failure. A journal whose newest pass row has aged past
+  // the pass interval while this feed itself is evaluating inside a pass
+  // means the post-discovery path (appendUserBacklogItems, the journal
+  // write, or the scheduler's improve tick) has been failing silently —
+  // the loop's own health evidence going dark while discovery keeps
+  // looking alive. discoveryCadenceBacklogItems emits only past the
+  // ~8h worst healthy cadence, only when self-improvement is enabled and
+  // no unattended hold is active (the deliberate-silence gates mirror
+  // autoDiscover's own), a missing journal stays a clean empty source,
+  // and an unreadable one stays the sibling feed's degraded item.
+  await feed('discoveryCadenceBacklogItems', () => discoveryCadenceBacklogItems({ repo }));
 
   // Post-merge credit release funnel: the per-reason skip tallies and
   // source-completeness verdicts the producer-maintenance sweep records on
