@@ -282,7 +282,13 @@ export async function cmdOrg(argv: string[]): Promise<number> {
           `Opt in by re-joining — it replaces this record, so name every lane to keep: ` +
           `${formatOrgJoinCommand(r.member, r.machine, [...r.lanes, ...open.map((l) => l.lane)])}.\n`
         : '';
-      return print({ schema: 'org.join.v1', record: r, dir: joinsDir(), recordFile, droppedLanes: dropped, availableLanes: open }, `${r.member} joined on ${r.machine} with ${r.lanes.length ? r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ') : 'no lanes (nothing contributed)'}.\n${droppedNote}${openNote}Record: ${recordFile}\nSign in to your own provider CLIs on this machine; nothing was sent and no auth was read. Copy the record file into the leader's joins directory to count this machine.`);
+      // The step that makes the opt-in count is delivering the record file to
+      // the leader's joins directory — a path on another machine this command
+      // cannot know, so the instruction names the step rather than a runnable
+      // command. `next` is the same follow-up slot org.init uses; JSON
+      // consumers get it instead of having to re-run in text mode.
+      const next = `Copy ${recordFile} into the leader's joins directory to count this machine.`;
+      return print({ schema: 'org.join.v1', record: r, dir: joinsDir(), recordFile, droppedLanes: dropped, availableLanes: open, next }, `${r.member} joined on ${r.machine} with ${r.lanes.length ? r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ') : 'no lanes (nothing contributed)'}.\n${droppedNote}${openNote}Record: ${recordFile}\nSign in to your own provider CLIs on this machine; nothing was sent and no auth was read. ${next}`);
     }
     const queue = queueFile ? parseQueue(readFileSync(queueFile, 'utf8')) : [];
     let view = null;

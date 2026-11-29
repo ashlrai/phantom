@@ -494,6 +494,27 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('join carries the record-delivery step as next in JSON and as the text last line', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const base = ['join', '--file', file, '--member', 'evan-deloria', '--machine', 'evan-mac', '--lane', 'claude=20'];
+    // The opt-in only counts once the record file reaches the leader's joins
+    // directory — a step text mode always printed but --json never carried,
+    // so an agent consumer had to re-run in text mode to learn it. `next` is
+    // the same follow-up slot org.init uses.
+    expect(await cmdOrg([...base, '--json'])).toBe(0);
+    const reply = JSON.parse(logs.pop()!);
+    expect(reply.schema).toBe('org.join.v1');
+    expect(reply.next).toBe(`Copy ${reply.recordFile} into the leader's joins directory to count this machine.`);
+    expect(reply.next).toContain(reply.recordFile);
+    expect(await cmdOrg(base)).toBe(0);
+    const text = logs.pop()!;
+    expect(text.trimEnd().endsWith(reply.next)).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
   it('join without --machine hands back the runnable fix or names the declared machines', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];
