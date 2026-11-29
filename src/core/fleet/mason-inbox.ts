@@ -4,7 +4,7 @@ import { appendFile, mkdir, open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
-import { INBOX_CHANNEL_LINE } from './inbox-channel-line.js';
+import { INBOX_CHANNEL_LINE, isOwnPairEcho } from './inbox-channel-line.js';
 import type { RecentInboxEntry } from './cross-channel-dedupe.js';
 import { inboxChannelSlug } from './inbox-channel-slug.js';
 import { INBOX_ATTACH_MAX_CHARS, INBOX_ATTACH_SUMMARY_CHARS, inboxAttachmentRelPath, parseInboxAttachmentPointer, summariseForInbox, writeInboxAttachment } from './inbox-attachment.js';
@@ -232,7 +232,12 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
       const firstNewline = markdown.indexOf('\n');
       markdown = firstNewline < 0 ? '' : markdown.slice(firstNewline + 1);
     }
-    return { sourceState: 'healthy', entries: parseInbox(markdown, opts.limit) };
+    // Hide Phantom's own pairing text that the iMessage intake receipted from a
+    // self-chat before it learned to skip it; the file itself is never rewritten.
+    // Parse everything, filter, then apply the limit so echoes do not eat slots.
+    const limit = opts.limit ?? 20;
+    const kept = parseInbox(markdown, Number.MAX_SAFE_INTEGER).filter((entry) => !(entry.channel === 'imessage' && isOwnPairEcho(entry.text)));
+    return { sourceState: 'healthy', entries: Number.isFinite(limit) && limit > 0 ? kept.slice(0, Math.floor(limit)) : [] };
   } catch (error) {
     const missing = !handle && (error as NodeJS.ErrnoException).code === 'ENOENT';
     return { sourceState: missing ? 'missing' : 'degraded', entries: [] };

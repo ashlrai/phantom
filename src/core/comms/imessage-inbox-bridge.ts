@@ -51,6 +51,12 @@ import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
  * agents/owner-status-reply.ts through the same outbox to the same handle; the
  * receipt, dedupe, cursor and acks.jsonl record are unchanged.
  *
+ * Self-chat echo: a verified-Mason row whose text is exactly Phantom's own
+ * pairing invitation (fleet/inbox-channel-line.ts isOwnPairEcho) is the copy
+ * chat.db stores when the owner-pair tick texts this Mac's own account; it is
+ * counted (`selfEcho`) and consumed without a receipt, owner-thread note, owner
+ * share or ack. The pairing YES is read separately by owner-pair.ts.
+ *
  * Cursor rules: first run baselines to the current max ROWID (history is never
  * replayed). A message advances the cursor once it is receipted or permanently
  * refused. A transient failure (queue/dedupe store unavailable) stops the batch
@@ -72,6 +78,7 @@ import {
 import { createChannelReceiver, OPERATOR_SENDER_ID, type ChannelAck, type ChannelEnvelope, type ChannelMessage } from '../fleet/channel-envelope.js';
 import { formatChannelAck } from '../fleet/channel-ack-text.js';
 import { inboxWriteHealth } from '../fleet/mason-inbox.js';
+import { isOwnPairEcho } from '../fleet/inbox-channel-line.js';
 import { appendBusInbox } from '../fleet/bus-inbox.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import type { AshlrConfig } from '../types.js';
@@ -136,6 +143,8 @@ export interface IMessageIngestResult {
   teammate: number;
   duplicate: number;
   refused: number;
+  /** Phantom's own pairing text echoed back from a self-chat; consumed, never receipted. */
+  selfEcho: number;
   /** Stopped early on a transient failure; the rest is retried next poll. */
   deferred: boolean;
   cursor: number | null;
@@ -240,7 +249,7 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
 }
 
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
-  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
+  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, selfEcho: 0, deferred: false, cursor: null, findings: null, patches: null };
   try {
     if (cfg.comms?.enabled !== true || imessageAllowlist(cfg).length === 0) return { ...result, state: 'disabled' };
     if ((deps.platform ?? process.platform) !== 'darwin') return { ...result, state: 'unsupported' };
@@ -327,6 +336,9 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
           result.deferred = true;
           break;
         }
+      } else if (isOwnPairEcho(msg.text)) {
+        // Phantom's own invitation, stored again as received in the self-chat: never Mason's order.
+        result.selfEcho++;
       } else if (message) {
         current = msg.rowid;
         currentHandle = msg.handle;
