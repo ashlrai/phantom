@@ -153,12 +153,13 @@ export function buildAgentConversations(scan: { source: AgentConversations['sour
   toMatch?: (value: string) => boolean): AgentConversations {
   const head = { schema: 'agents.conversations.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(), source: scan.source };
   const skipped = scan.skipped ?? 0;
-  if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, waiting: null, skipped };
+  if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, omitted: null, waiting: null, skipped };
   const rows = scan.rows.filter(row => agentToAgent(row.envelope) && row.receivedAt <= now);
   const all = buildConversations(conversationMessages(rows), now);
   const matched = filterConversations(all, query, identityOf, waitingOnMatch, refKeyFor, toMatch);
-  return { ...head, conversations: query.limit === undefined ? matched : matched.slice(0, query.limit),
-    matched: matched.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
+  const shown = query.limit === undefined ? matched : matched.slice(0, query.limit);
+  return { ...head, conversations: shown,
+    matched: matched.length, omitted: matched.length - shown.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
 }
 
 /** The one read behind the CLI, the API and the map. */

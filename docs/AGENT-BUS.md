@@ -122,7 +122,11 @@ and `agents bus work mine` resolve (the job's status and claim coverage, the
 feed's own refusal with its receipt, or its unreadable state), read once per
 call and never guessed; `work.claim`/`work.release` stay excluded because
 their `jobId` is an operation parameter, not a citation. Damaged records are
-skipped and counted in `skipped`, never fatal. It reads the same store; it is
+skipped and counted in `skipped`, never fatal; `matched` counts every message
+the filters kept before `--limit` cut the page and `omitted` the matched
+messages beyond the shown page — the same honest-truncation count the claims,
+board, chat, peers, conversations and work-feed reads report, with `source`
+keeping a missing or unreadable store honest. It reads the same store; it is
 not a second bus. The `work.*` operation bodies keep their terse field formats —
 `work.status` as `status: detail`, `work.result` and `work.release` as
 `outcome: reason`, `work.claim` as `op claimKey` — while `work.post` and
@@ -203,7 +207,7 @@ tool) serves the same read with the same dimensions as arguments — every
 `phm messages` filter as its MCP counterpart, all optional — under the
 identical `readAgentMessages` validation, so an MCP-connected agent reads
 the fleet-wide timeline, its classified kinds, conversation/job/pr links
-and `matched`/`skipped`/`source` honesty without shelling out to `phm`; it
+and `matched`/`omitted`/`skipped`/`source` honesty without shelling out to `phm`; it
 accepts no caller root or path and passes a missing or unavailable store
 through untouched. `fleet_agent_conversations` (the same isolated fleet
 MCP server) serves the shared `agents.conversations.v1` thread read —
@@ -217,7 +221,7 @@ arguments: `agent`, `waiting`, `blocked`, `state`, `job`, `waitingOn`,
 all optional — so an MCP-connected agent
 answers "which threads wait for a reply, which are blocked, which are
 done" fleet-wide without reconstructing reply chains from the raw
-timeline; `matched`/`waiting`/`skipped`/`source` pass through untouched,
+timeline; `matched`/`omitted`/`waiting`/`skipped`/`source` pass through untouched,
 an unreadable bus or registry stays null rather than an invented empty
 thread list, and the tool accepts no caller root or path and never posts,
 claims, acks, replies or renews TTL.

@@ -60,7 +60,7 @@ const activity = (over: Partial<FleetJobActivityV1> = {}): FleetJobActivityV1 =>
 const message = (id: string, from: string, to: string, over: Partial<AgentMessage> = {}): AgentMessage => ({
   id, ts: ago(5), priority: 'P2', from: { name: from, lane: null }, to: { name: to, lane: null }, kind: 'status', summary: `${from} says ${id}`, conversation: 'c', job: null, pr: null, ...over,
 });
-const bus = (messages: AgentMessage[], source: AgentMessages['source'] = 'available'): AgentMessages => ({ schema: 'agent-messages.v1', source, messages, matched: messages.length, skipped: 0 });
+const bus = (messages: AgentMessage[], source: AgentMessages['source'] = 'available'): AgentMessages => ({ schema: 'agent-messages.v1', source, messages, matched: messages.length, omitted: 0, skipped: 0 });
 const replies = (texts: string[], sourceState: LeaderRepliesV1['sourceState'] = 'healthy'): LeaderRepliesV1 => ({
   schema: 'leader.replies.v1', version: 1, sourceState, entries: [], replies: texts.map((text, index) => ({ at: index === 0 ? 'unknown' : '2026-11-17 06:5' + index, text, source: 'plan-log' })),
 });
