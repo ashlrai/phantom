@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
-import { fleetNotRunning, type LaunchRecord, type NotRunningRow } from './fleet-held.js';
+import { fleetNotRunning, launchVerdictLine, type LaunchRecord, type NotRunningRow } from './fleet-held.js';
 import { GLOBAL_SLOT_KEYS, LANE_ID_RE } from './runs-lane-targets.js';
 import { ledgerEventName, ledgerJobId, ledgerLane, ledgerPrUrl, ledgerStamp } from './empty-cause.js';
 import { dispatcherAdmissionHeadroom } from './lane-launch-target.js';
@@ -138,7 +138,7 @@ async function read(path: string, tail = false): Promise<{ text: string; clipped
 const missing = (e: unknown) => object(e).code === 'ENOENT';
 const LAUNCH_WINDOW_MS = 7 * 86_400_000;
 const LAUNCH_MAX = 500;
-/** First lines of the newest `<job>.launch` records from the last week. Unreadable records are skipped; never throws. */
+/** Verdict lines of the newest `<job>.launch` records from the last week. Unreadable records are skipped; never throws. */
 async function readLaunchRecords(root: string, now: number): Promise<LaunchRecord[]> {
   let names: string[];
   try { names = await readdir(root); } catch { return []; }
@@ -156,8 +156,8 @@ async function readLaunchRecords(root: string, now: number): Promise<LaunchRecor
   const records: LaunchRecord[] = [];
   for (const { job, ms } of found.sort((a, b) => b.ms - a.ms || a.job.localeCompare(b.job)).slice(0, LAUNCH_MAX)) {
     try {
-      const firstLine = clean((await read(join(root, `${job}.launch`))).text.split(/\r?\n/).find(line => line.trim()) ?? '', 300);
-      records.push({ job, firstLine, at: new Date(ms).toISOString(), published: published.has(job) });
+      const verdict = clean(launchVerdictLine((await read(join(root, `${job}.launch`))).text), 300);
+      records.push({ job, verdict, at: new Date(ms).toISOString(), published: published.has(job) });
     } catch { /* Skip one unreadable record; the rest still report. */ }
   }
   return records;

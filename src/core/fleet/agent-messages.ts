@@ -51,6 +51,8 @@ export interface AgentMessages {
   messages: AgentMessage[];
   /** Live messages that matched the filter before --limit. */
   matched: number;
+  /** Matched messages beyond the shown page (`matched` minus `messages.length`) — the same honest-truncation count the claims, board, chat, peers and work-feed reads report beside `matched`. */
+  omitted: number;
   /** Damaged bus rows skipped while reading. */
   skipped: number;
 }
@@ -420,7 +422,8 @@ export function readAgentMessages(query: AgentMessagesQuery = {}, options: BusIn
   const scan = scanBusInbox(options);
   const matched = matchAgentMessages(scan.rows, query, options);
   const limit = query.limit ?? AGENT_MESSAGES_DEFAULT_LIMIT;
-  return { schema: 'agent-messages.v1', source: scan.source, messages: matched.slice(0, limit), matched: matched.length, skipped: scan.skipped };
+  const shown = matched.slice(0, limit);
+  return { schema: 'agent-messages.v1', source: scan.source, messages: shown, matched: matched.length, omitted: matched.length - shown.length, skipped: scan.skipped };
 }
 
 /** `15m`, `2h`, `1d`, epoch ms or an ISO time → epoch ms; null when unparseable. */

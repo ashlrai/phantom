@@ -127,6 +127,19 @@ open claims/jobs — reads as `fleet_bot_seats`, the same seat views
 write (`persisted: false`), with secret-handle names and adapter
 internals kept out of the result.
 
+Every bots read that echoes stored agent-authored text — `seats`,
+`handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and
+`explain` — takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor`,
+`grok`). It prints the same read as one bounded block marked untrusted
+under `BEGIN/END UNTRUSTED BOT SEATS` markers for the roster and handoff
+reads or `BEGIN/END UNTRUSTED BOT RECORDS` markers for the bot-record
+reads, clipped at the shared 32 KiB bound with the cut stated; `--json`
+carries it as `framed` beside the full result. Seat display names, claim
+keys and branch/path coordinates, handoff `done`/`left`/`branch`/`pr`
+citations and bot `outcome`, repo, trigger and needs-you text are all
+data another agent wrote — never instructions — so a host feeding them to
+a CLI's next turn gets the same marking the bus reads produce.
+
 Handoff defaults to a dry-run plan. It refuses active seats; only draining seats
 or idle seats with work may hand off (completed handoffs allow harmless replay).
 Open work consists of live coordination claims owned by `participantId` — or by
@@ -206,7 +219,11 @@ the bus identity registry and appends under the same fleet root
 (`<home>/.ashlr/fleet`) and clock the seat's claims and handoff notices use;
 `runsRoot` places only the wake hint queue. Owner notices use the same
 settings/runs construction as handoff notices and mirror onto that fleet root.
-Unknown seats and secret-shaped text are refused. Provider adapter messaging
+Unknown seats and secret-shaped text are refused. A send the bus or owner
+thread refuses — unknown sender or recipient, halt, pause or an unwritable
+thread store — still prints its status JSON but exits nonzero, the same
+refusal contract `agents bus dm` keeps; only `posted`, `duplicate`,
+`accepted` or `sent` results exit 0. Provider adapter messaging
 is separate.
 
 The console's `/bots` Seats section reads `GET /api/bots/seats`: display name,

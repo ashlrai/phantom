@@ -67,6 +67,21 @@ describe('installedAgentClis', () => {
   it('reports an empty list when no candidate binary is installed', () => {
     expect(installedAgentClis({ home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false })).toEqual([]);
   });
+
+  it('finds community CLIs at the install locations their own installers use', () => {
+    // opencode's install script drops the binary in ~/.opencode/bin and a
+    // `pnpm add -g` CLI lands in pnpm's global bin — outside the original
+    // allowlist, where an installed CLI read as missing.
+    const deps = { home: '/Users/air', execPath: '/nonexistent/node' };
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/.opencode/bin/opencode' }))
+      .toEqual(['opencode']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/Library/pnpm/bin/gemini' }))
+      .toEqual(['gemini']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/Users/air/.local/share/pnpm/copilot' }))
+      .toEqual(['copilot']);
+    expect(installedAgentClis({ home: '/home/dev', execPath: '/nonexistent/node',
+      executable: path => path === '/home/dev/.cargo/bin/goose' })).toEqual(['goose']);
+  });
 });
 
 describe('standalone join installed-CLI candidates', () => {
@@ -100,6 +115,25 @@ describe('standalone join installed-CLI candidates', () => {
       // --caps replaces the whole advertisement, so the suggested command keeps
       // the sign-in lane the bare join already found.
       expect(text).toContain('--caps aider,codex');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('does not claim sign-in lanes to keep when the sign-in probe found none', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // The first-run community case: no codex/claude/gh sign-ins, but aider
+      // and gemini binaries installed. The suggested --caps is then just the
+      // installed set — there are no sign-in lanes to keep, and the sentence
+      // must not imply the join advertised some.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme'],
+        { store, phmVersion: () => null, providerLanes: () => [], installedClis: () => ['aider', 'gemini'] });
+      expect(code).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('No codex, claude or gh sign-ins detected');
+      expect(text).toContain('Agent CLIs installed on this machine that --caps can advertise: aider, gemini.');
+      expect(text).toContain('--caps aider,gemini');
+      expect(text).not.toContain('keep the sign-in lanes');
     } finally { vi.restoreAllMocks(); }
   });
 

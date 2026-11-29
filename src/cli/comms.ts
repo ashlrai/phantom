@@ -28,7 +28,7 @@ import { readEnvironmentCredential } from '../core/integrations/secrets.js';
 import { loadConfig } from '../core/config.js';
 import { commsEnabled } from '../core/integrations/imessage.js';
 import { readTelegramHealth, telegramEnabled } from '../core/integrations/telegram.js';
-import { listRequests, outstanding, postRequest } from '../core/comms/requests.js';
+import { listRequests, postRequest, readCommsQueue } from '../core/comms/requests.js';
 import { runCommsCycle } from '../core/comms/dispatch.js';
 import { registerCommsHandlers } from '../core/comms/handlers.js';
 import { runChangeDigest, readDigestState, type ChangeDigestResult } from '../core/comms/change-digest.js';
@@ -243,15 +243,17 @@ async function cmdStatus(): Promise<number> {
     return 0;
   }
 
-  const pending = listRequests({ status: 'pending' });
-  const sent = listRequests({ status: 'sent' });
-  const out = outstanding();
+  // The honest queue read: an unreadable request store reports unknown
+  // counts, never the fabricated zeros listRequests' silent degrade gives.
+  const queue = readCommsQueue();
   const watermarkMs = loadWatermark();
 
-  console.log(`pending requests:     ${pending.length}`);
-  console.log(`outstanding (sent):   ${sent.length}`);
-  if (out) {
-    console.log(`  awaiting reply: [${out.id.slice(0, 8)}] "${out.text.slice(0, 60)}"`);
+  console.log(`pending requests:     ${queue.pending === null ? 'unknown' : queue.pending}`);
+  console.log(`outstanding (sent):   ${queue.sent === null ? 'unknown' : queue.sent}`);
+  if (queue.outstanding) {
+    console.log(`  awaiting reply: [${queue.outstanding.id.slice(0, 8)}] "${queue.outstanding.text.slice(0, 60)}"`);
+  } else if (queue.status === 'unavailable') {
+    console.log('  awaiting reply:     unknown');
   }
 
   if (!isTelegram) {
@@ -593,7 +595,7 @@ function printCommsHelp(): void {
   console.log('    email-cycle                  process the enabled saved email drop configuration');
   console.log('    setup-email                  print drop paths and Mail.app / forwarder setup');
   console.log('    status [--json]              config + pending/outstanding + watermark; --json is the owner-thread adapter rollup');
-  console.log('    thread [--limit n] [--channel c] [--since t] [--json]  the single owner thread, oldest first');
+  console.log('    thread [--limit n] [--channel c] [--since t] [--json]  the single owner thread, oldest first (--watch streams it)');
   console.log('    send-owner --text <message>  fan a leader reply out to the owner channel and the desktop thread');
   console.log('    send-test                    post + send a test report to verify the channel');
   console.log('    cycle                        run one send-pending + poll-replies pass');

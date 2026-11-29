@@ -26,7 +26,10 @@
  * awaiting-reply mark names, or `undelivered`, the live-window slice
  * keeping only the outbound replies the `undeliveredReplies` mark names —
  * the same set `readOwnerUndeliveredReplies` reports. `limit` caps the
- * newest messages kept (1–200, default 50). An unreadable thread keeps
+ * newest messages kept (1–200, default 50); `matched` reports the filtered
+ * total before that cap and `omitted` the matched messages it left out —
+ * `matched` minus the shown page, `null` with `matched` when the thread
+ * is unreadable. An unreadable thread keeps
  * `unavailable: true` and
  * `awaitingReply: null`/`undeliveredReplies: null` — unknown stays unknown,
  * never an empty list

@@ -54,7 +54,7 @@ it('bounds 500 jobs, ranks zero PRs in six launches first, and reads status and 
   await writeFile(join(dir, 'metrics/jobs.jsonl'), rows.map(r => JSON.stringify(r)).join('\n'));
   await writeFile(join(dir, 'queue/slots.json'), JSON.stringify({ local: { target: 4 } }));
   await writeFile(join(dir, 'queue/status.json'), JSON.stringify({ last_tick: at, paused: false, lanes: { local: { running: 2, held: false } }, budget: { local: { observed_at: at, used_pct: 40, hours_to_reset: 10, burn_pct_per_hour: 2 } } }));
-  await writeFile(join(dir, 'queue/ready.tsv'), 'waiting\tphantom\tlocal\twork\tplain\n');
+  await writeFile(join(dir, 'queue/ready.tsv'), 'RQ-WAIT-1\tphantom\tlocal\twork\tplain\n');
   await writeFile(join(dir, 'stops.tsv'), `^empty.*$\t${now / 1000 + 60}\tquiet\n`);
   const host = groupHostFamilies(Array.from({ length: 8 }, (_, i) => `${100 + i} 1 5 1024 00:01 worker /repo/wt/RQ-WORK-${i}`).join('\n'));
   const b = await readCompactBrief(dir, now, async () => host);
@@ -166,7 +166,7 @@ it('reports starvation when duplicate ready rows would otherwise fill the lane',
 });
 it('returns no data on an empty directory and writes a private snapshot each tick', async () => {
   expect(await readCompactBrief(dir, now)).toMatchObject({ state: 'no data', lanes: [], medianOpenToMergeSeconds: null });
-  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: '{}' })])) as SelfTickSteps;
+  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: '{}' })])) as unknown as SelfTickSteps;
   expect((await runSelfTick({ runsDir: dir, now: () => now, steps })).report.leaderBrief).toBe('written');
   expect(JSON.parse(await readFile(join(dir, LEADER_COMPACT_FILE), 'utf8')).at).toBe(at);
   expect((await stat(join(dir, LEADER_COMPACT_FILE))).mode & 0o777).toBe(0o600);
@@ -180,7 +180,7 @@ it('shows active automatic stops in plain words and carries them in the self-tic
   const brief = await readCompactBrief(dir, now);
   expect(brief.stopped).toHaveLength(1);
   expect(compactBriefLines(brief)).toContain("Stopped 'red' for 12 h: 0 of 12 merged");
-  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: JSON.stringify({ familyStops: [stop] }) })])) as SelfTickSteps;
+  const steps = Object.fromEntries(SELF_TICK_STEP_ORDER.map(s => [s, async () => ({ exitCode: 0, output: JSON.stringify({ familyStops: [stop] }) })])) as unknown as SelfTickSteps;
   expect((await runSelfTick({ runsDir: dir, now: () => now, steps })).report.familyStops).toEqual([stop]);
   expect(JSON.parse(await readFile(join(dir, 'queue/self-tick-last.json'), 'utf8')).familyStops).toEqual([stop]);
 });

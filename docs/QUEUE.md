@@ -426,7 +426,33 @@ headroom using any valid lower lane `target` or `hard_cap` in
 Published unfed blocks use their own tick's targets.
 The fleet-wide `unfedSlots` upper bound sums each unfed lane's smaller
 count of headroom and rows waiting elsewhere, capped by total waiting rows
-because lanes can see the same work. If `ready.tsv` is unavailable, queue-derived
+because lanes can see the same work. Each unfed lane also reports `feedable`:
+the waiting-elsewhere rows it does not reject — the `deferred_after_selection`
+blocked count, rows eligible on paper that still waited (deferral, batch
+limit, tick end, or a pre-choose gate). `feedableLanes` lists the unfed lanes
+with at least one such row and `feedableSlots` bounds the slots feedable work
+could fill the same way `unfedSlots` bounds unfed headroom. Waiting rows the
+dispatcher's disk reuse-only gate deferred before market selection carry the
+observed `disk_guarded` blocked code instead of `deferred_after_selection` —
+the `queue/run/<job>.diskguard` mark names the gate, the same evidence
+`phm fleet lane-starve` reads — so they never count as feedable while the
+gate is live, and the report totals the carried marks as `diskGuardedRows`
+(null when `queue/run` cannot be listed). The gate writes a mark only while
+it is active but leaves it in place after the volume recovers until the job
+launches, so a carried mark counts as live evidence only while the runs
+volume still reads below the reuse-only threshold: the report's `diskGate`
+carries the measured `freeGb`, `reuseOnlyBelowGb` and `reuseOnly` verdict
+(the same `statvfs`/`DISK_REUSE_ONLY_GB` read dispatchd applies), and on a
+recovered volume the marks are stale leftovers that record ordinary market
+codes and can count as feedable. An unmeasured volume keeps marks as
+evidence rather than guessing. An unfed lane
+whose every elsewhere row carries a rejection code — `cost_class_unknown`,
+`tier_unavailable`, `quota_exhausted` — adds headroom to `unfedSlots` but
+nothing to `feedableSlots`; when no unfed lane can take a waiting row the
+text report says so, unless a fleet stop rather than lane eligibility kept
+the rows from running. `feedable` stays null where no per-row eligibility
+evidence exists: an unknown waiting-elsewhere count, or a lane that recorded
+no blocked codes at all. If `ready.tsv` is unavailable, queue-derived
 counts show as unknown. Published dispatcher counts still apply, and a free
 lane with no waiting evidence has an unknown unfed verdict. A readable empty
 queue supplies measured zero counts in the derived report. A partial dispatcher
@@ -537,6 +563,24 @@ A missing or unreadable jobs ledger leaves `claims.claimed` and
 matching events supplies zero counts.
 `claims.truncated` is true when the ledger
 exceeded the retained tail, so those counts are a lower bound.
+Every dispatcher version writes a `launch` receipt per launch, but only the
+dedupe protocol writes the `claim` row that carries hint and override detail.
+A `launch` receipt no claim record can pair with — an older pinned
+dispatcher, or a launch outside the market's claim path — counts under
+`claims.unclaimedLaunches`: launch activity is real while its lane-override
+accounting stays unknown, so `claimed: 0` beside a positive count never
+reads as "nothing launched".
+The same window's `queue_reroute` rows fold into `reroutes`: the Leader's
+own lane moves, which the route_decision stream never records — each
+receipt is one applied re-hint of a READY row toward an under-target
+included lane ahead of an expiring quota deadline, so every valid receipt
+counts once while `jobs` reports the distinct jobs touched. `byReason`
+tallies receipts by expiring-quota reason (`expiring_included_quota`,
+`expiring_reset_bank`) and `lanes` tallies hinted-to-target lane pairs —
+null `from` for open work — with per-pair receipt and distinct-job
+counts. Rows that fail the writer's contract (missing
+`resource_plan_under_target` marker, no `expiring_*` code, malformed lane,
+deadline, count or timestamp fields) are skipped rather than guessed.
 The jobs and work-market journal readers retain the first line at a byte
 cutoff when it starts on a line boundary. When the cutoff lands inside a
 line, they discard its fragment, including when no newline follows it.
@@ -592,10 +636,22 @@ derived report follows that. Independently of `source`, `fleetStop` names the
 tick's fleet-wide stop in the dispatcher's own codes — `admission_stopped`
 when the PAUSE file, disk guard or load gate kept the market from running,
 `global_admission` when the launch budget or fleet cap was spent — or `null`
-when no stop is recorded. The verdict comes from status.json's `paused`
+when no stop is recorded. `fleetStopWhy` names the recorded reason when
+status.json kept one: the PAUSE file's parsed reasons, the admission gate's
+reasons, the joined admission reason, or the cap/launch-budget comparison;
+it stays null when the stop kept no readable detail. The verdict comes from
+status.json's `paused`
 and `admission` fields even when no lanes have blocked rows. Published
 `blocked` codes provide fallback evidence. Derived per-lane reasons use
-the fleet-wide stop when one is recorded.
+the fleet-wide stop when one is recorded. Each resource's `feedable` counts
+the waiting-elsewhere rows the lane does not reject — its
+`deferred_after_selection` blocked count — and `feedableLanes`/`feedableSlots`
+roll the same bound up fleet-wide; both stay null where per-row eligibility
+was never evaluated, matching the `unfed`/`unfedSlots` unknown-stays-unknown
+rule. Rows carrying the dispatcher's `.diskguard` mark record `disk_guarded`
+instead and never count as feedable while the runs volume still reads below
+the reuse-only threshold (`diskGate.reuseOnly`); `diskGuardedRows` totals the
+carried marks across the waiting set either way.
 `--json` also carries `statusAsOf` (status.json's `last_tick` as ISO-8601, or
 null) and `statusFresh`: the snapshot is fresh only when `last_tick` parses,
 is not in the future, and is within the same two-minute window the spend
@@ -625,7 +681,8 @@ fall back to metered execution. Dispatch still decides whether and where to
 launch. The move is recorded in `metrics/work-market.jsonl` as
 `work-market.v1` / `queue_reroute` with `resource_plan_under_target` and
 `expiring_included_quota` or `expiring_reset_bank`; these are not claim or
-route-decision events.
+route-decision events, so `phm fleet unfed` accounts for them in its own
+`reroutes` fold rather than in `overrides` or `claims`.
 
 ## Dispatch-neutral queue snapshot
 
@@ -954,7 +1011,11 @@ counts merged PRs per UTC day from each clone's first-parent history
 `fleet.merged-per-day.v1` rows to `~/.ashlr-runs/metrics/merged-per-day.jsonl`.
 A row is `verified` only when the ref tip closes the day, first-parent dates
 are ordered and no PR repeats; a shallow clone that stops inside the day is
-reported as `history-short`, not as a low count.
+reported as `history-short`, not as a low count. The self-improvement
+discovery feed folds the journal's newest row per (repo, day): recurring
+verified days with `direct > 0` (first-parent commits naming no PR —
+default-branch landings outside the pull-request path) and recurring
+`verified: false` days become backlog items targeting the measured repo.
 
 ### Stage delegation (bottleneck-only)
 
@@ -1084,6 +1145,24 @@ for (the same `derivedRowCodes` rules `phm fleet unfed` replays), and
 other ready.tsv dialects are never scored. `blocked` and `scored` stay
 `null` when `slots.json` is absent or unreadable, and the text output says
 `blocked unknown`; an unreadable optional input never fails the report.
+Each starved lane also reports `diskguarded`, how many of its
+market-evaluated ready rows carry the dispatcher's `.diskguard` mark in
+`queue/run/`: dispatchd writes `<job>.diskguard` when its disk reuse-only
+gate defers a non-reuse job before market selection, and removes it when
+the job launches, so a waiting row that still carries the mark was
+deferred by the disk gate — live evidence only while the runs volume still
+reads below the reuse-only threshold. The report totals the
+marks across every market-evaluated row — lane-open supply included — as
+`disk_guarded_rows`, and carries the measured runs-volume reading behind
+them as `disk_gate` (`free_gb`, `reuse_only_below_gb`, `reuse_only` — the
+same `statvfs`/`DISK_REUSE_ONLY_GB` verdict `phm fleet unfed` reports as
+`diskGate`; null fields when the volume cannot be measured, null when no
+reading is supplied). On a recovered volume the marks are stale leftovers,
+not a live block, and the text output says so; an unmeasured volume keeps
+marks as evidence. The text output adds a per-lane `disk-guarded N`
+clause plus a footer explaining the mark when any row carries one.
+Tolerant ready.tsv dialects are not dispatcher jobs and never count, and
+the mark counts stay `null` when `queue/run` cannot be listed.
 Lanes with `held: true` in the dispatcher snapshot are excluded.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is
@@ -1120,6 +1199,13 @@ preserving ready supply. A timestamped admission record must match
 own headroom. The bounds describe each lane individually and share the same
 fleet slots.
 
+The report carries the snapshot's `last_tick` as `statusAsOf` and flags
+`statusFresh` false when the tick is missing, unparseable, in the future,
+older than two minutes, or the document is not a `dispatchd.status.v1`
+status — the same freshness rule `phm fleet unfed` applies. A stale
+snapshot still prints the last published counts, but the under-supply
+verdict is then unknown rather than live.
+
 The leader's compact brief (`leader.compact-brief.v1`) counts each lane's
 `queued`/`queuedReady` by the same market-resolved hint, reports lane-open
 rows once as `openRows`, and credits that shared supply before calling a
@@ -1130,9 +1216,11 @@ lane has no phantom room in the supply-starved headline or the idle
 explanations.
 
 `lane-starve` exits 1 when it finds a starved lane; `launchable` exits 1 when
-any lane has more free slots than launchable rows plus lane-open supply — a
-lane is under-supplied only when even all open rows could not fill it. Both
-exit 0 otherwise and 2 for invalid arguments or unreadable required data.
+a fresh snapshot shows any lane with more free slots than launchable rows
+plus lane-open supply — a lane is under-supplied only when even all open
+rows could not fill it. Both exit 0 otherwise and 2 for invalid arguments,
+unreadable required data, or — for `launchable` — a snapshot whose
+`statusFresh` is not true.
 Their JSON schemas are `fleet.lane-starve.v1` and `fleet.launchable.v1`.
 Neither report launches work or removes a hold.
 
@@ -1447,13 +1535,16 @@ Restock also checks semantic goal overlap before admitting READY rows. Within th
 
 Run `phm fleet supply --lane codex-personal --n 5 --json` from the Phantom
 checkout. It suggests READY lines from open TODO issues, unchecked root
-`ROADMAP.md` items and `// TODO(owner)` source comments. It reads the local
-`~/.ashlr-runs/queue/router-queue.md` to skip matching title hashes; it does
+`ROADMAP.md` items and `// TODO(owner)` source comments. It reads
+`queue/router-queue.md` under the resolved runs dir (`ASHLR_RUNS_DIR`, else
+`~/.ashlr-runs`) to skip matching title hashes; it does
 not add lines to the queue. The JSON reports the requested count, emitted
 lines, gap and each source's status. An unavailable source is `unknown`;
-if the queue is unavailable no lines are emitted because deduplication cannot
+if the queue is unavailable — missing, unreadable or over the 32 MiB read
+bound — no lines are emitted because deduplication cannot
 be verified. GitHub reads are public and may be unavailable or incomplete.
-Without `--lane` and `--n`, `fleet supply` retains its batch activity report.
+Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
+which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
 ### Generator yield
 
@@ -1628,7 +1719,8 @@ Run `phm queue supply` for one plain line per pool: usage left, hours to reset, 
 per hour over the last 6 hours, and the hours of work queued (ready jobs divided by starts per hour). Pools that need work
 come first: "Claude: 0 jobs queued, 16% left, about 3 hours of usage idle" or "codex-personal: 104 jobs queued, plan used
 up until Sat 3:30 PM". `--json` returns `queue.supply.v1` for agents. It is read-only and built from `phm pools`, the
-ready queue and the dispatch events. A figure that cannot be read is `null` and shown as unknown. A missing `ready.tsv`
+ready queue and the dispatch events. A figure that cannot be read is `null` and shown as unknown — including the idle
+time, which stays unknown when the pool's burn rate has too few readings rather than reporting the bare time to reset. A missing `ready.tsv`
 leaves the ready count unknown and suppresses the `supply_low` alert. An observed empty file counts as zero. Ready jobs
 are counted by the lane the work market resolves for the row — its requirements `preferred_lane`, read from the row's
 spec or its router-queue.md envelope when the row carries no spec, else the lane column — so a job the market leaves
@@ -1723,8 +1815,13 @@ repo, lane, tier, age and, when a newer cycle of the same job is queued, the id
 that replaces it. A row's lane is the hint the work market resolves — the
 requirements cell's `preferred_lane`, a spec-less row's router-queue.md
 envelope, or the lane column when neither names one — matching Queue health
-below. `phm queue --json` returns the same list as the `launch` field
-(schema `queue.order.v1`, `version` 1) beside the batch report.
+below. Each job also reports the work-market requirements its row declares —
+`needs` capabilities, `dataClass`, `minTier`/`maxTier` bounds and the
+`maxCostClass` ceiling — resolved exactly like the dispatcher; the text list
+appends them when declared, and `market` is null when the row's spec would
+keep it out of the market entirely (the dispatcher drops such rows before
+they can launch). `phm queue --json` returns the same list as the `launch`
+field (schema `queue.order.v1`, `version` 1) beside the batch report.
 
 Three actions change one queued job. Each takes `--dry-run`, which prints the
 change and writes nothing, and `--json` (schema `queue.action.v1`):

@@ -26,7 +26,7 @@ const read = (root: string, query = {}, now = T0 + 60_000) => readAgentMessages(
 describe('phm messages projection', () => {
   it('reads an empty bus as missing with no messages', () => {
     const root = store();
-    expect(read(root)).toEqual({ schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, skipped: 0 });
+    expect(read(root)).toEqual({ schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 });
     expect(formatAgentMessagesText(read(root))).toBe('No agent messages.');
   });
 
@@ -50,7 +50,7 @@ describe('phm messages projection', () => {
     expect(result.messages[1]).toMatchObject({ pr: 'ashlrai/phantom#6670', job: null });
     expect(read(root, { agent: 'grok-3' }).messages.map(m => m.id)).toEqual(['m3', 'm2']);
     expect(read(root, { since: T0 + 1_500 }).messages.map(m => m.id)).toEqual(['m3']);
-    expect(read(root, { limit: 1 })).toMatchObject({ matched: 3, messages: [{ id: 'm3' }] });
+    expect(read(root, { limit: 1 })).toMatchObject({ matched: 3, omitted: 2, messages: [{ id: 'm3' }] });
     expect(formatAgentMessagesText(read(root))).toContain('handoff claude-1 (claude) → codex-local-2 (codex-local): handoff task RQ-CHAINA1: Take over the parser fix  [RQ-CHAINA1]');
   });
 
@@ -116,7 +116,7 @@ describe('phm messages projection', () => {
     const first = JSON.stringify(read(root)), second = JSON.stringify(read(root));
     expect(first).toBe(second);
     const parsed = JSON.parse(first) as { messages: Record<string, unknown>[] };
-    expect(Object.keys(parsed)).toEqual(['schema', 'source', 'messages', 'matched', 'skipped']);
+    expect(Object.keys(parsed)).toEqual(['schema', 'source', 'messages', 'matched', 'omitted', 'skipped']);
     expect(Object.keys(parsed.messages[0]!)).toEqual(['id', 'ts', 'priority', 'from', 'to', 'kind', 'summary', 'conversation', 'job', 'pr']);
     // Same timestamp: cursor order breaks the tie, newest cursor first.
     expect(parsed.messages.map(m => [m.id, m.kind])).toEqual([['k2', 'status'], ['k1', 'blocker']]);
@@ -923,7 +923,7 @@ describe('phm messages projection', () => {
 
   it('serves the same read at GET /api/verse/agent-bus/messages', async () => {
     const calls: unknown[] = [];
-    const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, skipped: 0 }; } });
+    const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 }; } });
     const ctx = { readSession: { expiresAt: Date.now() + 60_000 } } as never;
     const send = async (url: string) => {
       let status = 0, body = '';

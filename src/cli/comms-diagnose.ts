@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { loadConfigReadOnlyStrict } from '../core/config.js';
 import { readTelegramHealth, telegramEnabled } from '../core/integrations/telegram.js';
 import { commsEnabled } from '../core/integrations/imessage.js';
-import { listRequests } from '../core/comms/requests.js';
+import { readCommsRequests } from '../core/comms/requests.js';
 import { inspectBusInbox } from '../core/fleet/bus-inbox.js';
 import { readInboxEntries } from '../core/fleet/mason-inbox.js';
 import { diagnoseEmailDrop, type EmailDiagnosis } from '../core/comms/email-diagnosis.js';
@@ -53,13 +53,19 @@ export async function cmdCommsDiagnose(json: boolean, deps: CommsDiagnoseDeps = 
   } catch {
     add('configuration', 'unavailable', 'configuration-unreadable');
   }
-  // This established reader silently degrades on I/O errors. Counts are observed,
-  // not proof that the store is readable or that the outbound queue is drained.
-  const requests = listRequests();
-  const pending = requests.filter(row => row?.status === 'pending').length;
-  const outstanding = requests.filter(row => row?.status === 'sent' && row.type !== 'report').length;
-  add('requests', pending || outstanding ? 'blocked' : 'ok', pending ? 'pending-requests-observed'
-    : outstanding ? 'awaiting-reply-observed' : 'no-requests-observed-reader-may-degrade');
+  // The honest request-store read: an unreadable store reports unknown
+  // counts — never the fabricated zeros listRequests' silent degrade gives —
+  // the same degrade-to-unavailable rule the bus and receiver legs apply.
+  const requestRead = readCommsRequests();
+  const pending = requestRead.status === 'unavailable' ? null
+    : requestRead.requests.filter(row => row?.status === 'pending').length;
+  const outstanding = requestRead.status === 'unavailable' ? null
+    : requestRead.requests.filter(row => row?.status === 'sent' && row?.type !== 'report').length;
+  add('requests', requestRead.status === 'unavailable' ? 'unavailable'
+    : (pending ?? 0) > 0 || (outstanding ?? 0) > 0 ? 'blocked' : 'ok',
+    requestRead.status === 'unavailable' ? 'requests-store-unavailable'
+    : (pending ?? 0) > 0 ? 'pending-requests-observed'
+    : (outstanding ?? 0) > 0 ? 'awaiting-reply-observed' : 'no-requests-observed-reader-may-degrade');
   const bus = inspectBusInbox();
   add('local-bus', bus.source === 'available' ? 'ok' : 'unavailable', `bus-source-${bus.source}`, 'phm comms bus status');
   const inbox = await readInboxEntries();

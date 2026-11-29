@@ -25,7 +25,7 @@ it.each(['fresh', 'expired history'])('persists an idle opt-out with %s', async 
   const deps = (): PairDeps => ({ configDir: dir, bridge, now: () => now });
   expect(unpairOwner(dir).status).toBe('not-paired');
   expect(unpairOwner(dir).status).toBe('not-paired');
-  expect(readPairState(dir)).toEqual({ pending: null, lastStartAt, autoOff: true });
+  expect(readPairState(dir)).toEqual({ pending: null, lastStartAt, autoOff: true, autoUnanswered: 0 });
   expect(await pairTick(deps())).toEqual({ action: 'none', detail: 'too-soon' });
   expect(bridge.ownHandles).not.toHaveBeenCalled();
   expect(bridge.baseline).not.toHaveBeenCalled();

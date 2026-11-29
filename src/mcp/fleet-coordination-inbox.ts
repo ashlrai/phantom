@@ -4,13 +4,10 @@
  * `phm fleet coordination inbox --agent <name>` serves. The ledger's agent
  * labels are coordination names, not bus routing labels: `agent` is required
  * and matched exactly (plus the `all` broadcast), and `from` matches the
- * recorded sender exactly — nothing resolves through the agent registry.
- * `from`, `since`, `before` and `contains` take the same names and rules the
- * CLI flags share — validation delegates to the one
- * `parseCoordinationInboxFilters` parser, so an MCP client can never
- * disagree with the CLI about what a filter means; `since` is the inclusive
- * lower bound and `before` the exclusive upper bound composing one
- * `[since, before)` window on each record's `at` stamp.
+ * recorded sender exactly. `excludeFrom` drops posts by that sender and
+ * retains senderless proposals. `id` matches a record ID exactly and `kind`
+ * selects messages or proposals. The CLI and MCP use the same parser, with
+ * `since` inclusive and `before` exclusive on each record's `at` stamp.
  *
  * Read-only: the ledger path stays server-owned (`reap: false`, so the read
  * never appends an expiry row), no caller root, path or cwd is accepted, and
@@ -27,7 +24,7 @@ import {
 
 /** The ledger's own agent-label grammar — the same bound `from` validates under. */
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const FILTER_KEYS = ['from', 'since', 'before', 'contains'] as const;
+const FILTER_KEYS = ['from', 'excludeFrom', 'id', 'kind', 'since', 'before', 'contains'] as const;
 const INBOX_KEYS: ReadonlySet<string> = new Set(['agent', ...FILTER_KEYS]);
 
 /** Resolved inbox read — the addressed agent plus the shared filter set the CLI read applies. */
@@ -44,8 +41,9 @@ export interface FleetCoordinationInboxArgs {
  * already satisfies, so a value outside it could never match a row and is a
  * usage error, not an empty inbox. Every filter value must be a string — the
  * shared `parseCoordinationInboxFilters` then applies the CLI grammar
- * (`from` the same label rule, `since`/`before` the 15m/2h/1d/epoch-ms/ISO
- * time grammar, `contains` a non-empty needle of at most 512 chars).
+ * (`from`, `excludeFrom` and `id` use the same label rule, `kind` selects
+ * one record class, `since`/`before` use the 15m/2h/1d/epoch-ms/ISO time
+ * grammar, and `contains` takes a non-empty needle of at most 512 chars).
  * Unknown keys, wrong types and malformed values are all refused before the
  * ledger is touched.
  */

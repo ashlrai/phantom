@@ -274,29 +274,36 @@ describe('channel reads', () => {
     await postChannelMessage({ from: 'atlas', channel: 'other', text: 'elsewhere', id: 'ch-m4' }, options);
     await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'dm noise', id: 'dm-m5' }, options);
 
-    // Without the flag the page shape is unchanged: no matched field at all.
+    // Without the flag the page shape is unchanged: no matched or omitted field.
     const plain = readAgentChannel('release', { limit: 2 }, options);
     if (plain.status !== 'ok') throw new Error(`unexpected ${plain.status}`);
     expect(plain.messages).toHaveLength(2);
     expect(plain.matched).toBeUndefined();
+    expect(plain.omitted).toBeUndefined();
 
     // With it, messages still caps at limit while matched counts every post
-    // the same filters accept — and nextCursor already covers the whole scan.
+    // the same filters accept and omitted counts the posts beyond the shown
+    // page — and nextCursor already covers the whole scan.
     const counted = readAgentChannel('release', { limit: 2, matched: true }, options);
     if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
     expect(counted.messages).toHaveLength(2);
     expect(counted.matched).toBe(3);
+    expect(counted.omitted).toBe(1);
 
-    // The count honors the same topic, sender and after cursor as the page.
+    // The count honors the same topic, sender and after cursor as the page; a
+    // page showing every match reports omitted 0, never a guess.
     const topic = readAgentChannel('release', { topic: 'deploy', matched: true }, options);
     if (topic.status !== 'ok') throw new Error(`unexpected ${topic.status}`);
     expect(topic.matched).toBe(1);
+    expect(topic.omitted).toBe(0);
     const filtered = readAgentChannel('release', { matched: true, from: 'atlas' }, options);
     if (filtered.status !== 'ok') throw new Error(`unexpected ${filtered.status}`);
     expect(filtered.matched).toBe(2);
+    expect(filtered.omitted).toBe(0);
     const resumed = readAgentChannel('release', { after: counted.nextCursor, matched: true }, options);
     if (resumed.status !== 'ok') throw new Error(`unexpected ${resumed.status}`);
     expect(resumed.matched).toBe(0);
+    expect(resumed.omitted).toBe(0);
     expect(resumed.messages).toEqual([]);
   });
 });
@@ -759,26 +766,32 @@ describe('sender-filtered inbox reads', () => {
     // Mail addressed to someone else never enters the count.
     await sendDirectMessage({ from: 'atlas', to: 'orion', text: 'not nova', id: 'dm-m4' }, options);
 
-    // Without the flag the page shape is unchanged: no matched field at all.
+    // Without the flag the page shape is unchanged: no matched or omitted field.
     const plain = readAgentInbox('nova', { limit: 2 }, options);
     if (plain.status !== 'ok') throw new Error(`unexpected ${plain.status}`);
     expect(plain.messages).toHaveLength(2);
     expect(plain.matched).toBeUndefined();
+    expect(plain.omitted).toBeUndefined();
 
     // With it, messages still caps at limit while matched counts every row
-    // the same filters accept — and nextCursor already covers the whole scan.
+    // the same filters accept and omitted counts the rows beyond the shown
+    // page — and nextCursor already covers the whole scan.
     const counted = readAgentInbox('nova', { limit: 2, matched: true }, options);
     if (counted.status !== 'ok') throw new Error(`unexpected ${counted.status}`);
     expect(counted.messages).toHaveLength(2);
     expect(counted.matched).toBe(3);
+    expect(counted.omitted).toBe(1);
 
-    // The count honors the same sender filter and the same after cursor.
+    // The count honors the same sender filter and the same after cursor; a
+    // page showing every match reports omitted 0, never a guess.
     const filtered = readAgentInbox('nova', { limit: 2, matched: true, from: 'atlas' }, options);
     if (filtered.status !== 'ok') throw new Error(`unexpected ${filtered.status}`);
     expect(filtered.matched).toBe(2);
+    expect(filtered.omitted).toBe(0);
     const resumed = readAgentInbox('nova', { after: counted.nextCursor, matched: true }, options);
     if (resumed.status !== 'ok') throw new Error(`unexpected ${resumed.status}`);
     expect(resumed.matched).toBe(0);
+    expect(resumed.omitted).toBe(0);
     expect(resumed.messages).toEqual([]);
   });
 });
@@ -3110,6 +3123,73 @@ describe('wake hint sender filter', () => {
     expect(readAgentWakes('nova', undefined, options, { excludeFrom: '' }))
       .toMatchObject({ status: 'invalid' });
     expect(readAgentWakes('nova', undefined, options, { excludeFrom: 'x'.repeat(129) }))
+      .toMatchObject({ status: 'invalid' });
+  });
+});
+
+describe('wake hint exchange-peer filter', () => {
+  it('keeps only hints whose endpoints pair the addressee with one peer', async () => {
+    const options = setup();
+    register(options, 'nova', 'orion');
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, options).status).toBe('created');
+    // Nova sits in eng so the room-addressed hint reaches her page — the
+    // pairwise verdict, not the addressee scope, is what must drop it.
+    expect(createAgentChannel({ name: 'eng', createdBy: 'atlas', members: ['nova'] }, options).status).toBe('created');
+    // The provable pair: atlas -> nova under the canonical agent: label.
+    expect(await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'a', id: 'w-atlas', wake: true }, options))
+      .toMatchObject({ status: 'posted' });
+    // The same identity under its alias label still pairs.
+    enqueueBusWake({ kind: 'bus.send', id: 'w-lane', from: 'lane-atlas', to: 'agent:nova' }, { root: options.runsRoot });
+    // A different peer never pairs with atlas.
+    expect(await sendDirectMessage({ from: 'orion', to: 'nova', text: 'b', id: 'w-orion', wake: true }, options))
+      .toMatchObject({ status: 'posted' });
+    // A room-addressed hint is a channel post, never an agent exchange.
+    enqueueBusWake({ kind: 'bus.send', id: 'w-room', from: 'agent:atlas', to: 'group:eng:alerts' },
+      { root: options.runsRoot });
+    // A bare sender label no identity claims keeps exact-label matching.
+    enqueueBusWake({ kind: 'bus.send', id: 'w-ghost', from: 'ghost-sender', to: 'agent:nova' }, { root: options.runsRoot });
+    // Label-scope reads name no identity; this hint is their only row.
+    enqueueBusWake({ kind: 'bus.send', id: 'w-to-ghost', from: 'agent:atlas', to: 'ghost-sender' },
+      { root: options.runsRoot });
+
+    expect(readAgentWakes('nova', undefined, options)).toMatchObject({ status: 'ok', matched: 5 });
+    // Every spelling of the peer ref keeps the same pairwise verdict.
+    for (const withPeer of ['atlas', 'agent:atlas', stableAgentId('atlas'), 'lane-atlas']) {
+      const page = readAgentWakes('nova', undefined, options, { with: withPeer });
+      expect(page).toMatchObject({ status: 'ok', matched: 2, truncated: false });
+      if (page.status !== 'ok') throw new Error('unreachable');
+      expect(page.wakes.map(row => row.id).sort()).toEqual(['w-atlas', 'w-lane']);
+    }
+    expect(readAgentWakes('nova', undefined, options, { with: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    // An unresolvable peer ref degrades to exact-label matching — the
+    // literal ghost-sender row pairs, nothing widens.
+    const ghost = readAgentWakes('nova', undefined, options, { with: 'ghost-sender' });
+    expect(ghost).toMatchObject({ status: 'ok', matched: 1 });
+    if (ghost.status !== 'ok') throw new Error('unreachable');
+    expect(ghost.wakes.map(row => row.id)).toEqual(['w-ghost']);
+    expect(readAgentWakes('nova', undefined, options, { with: 'ghost' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    // The pairwise verdict composes with the sender filter.
+    expect(readAgentWakes('nova', undefined, options, { with: 'atlas', from: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    // Under label scope the literal to-label stands in for the addressee
+    // identity, so atlas's hint to 'ghost-sender' still pairs.
+    const label = readAgentWakes('ghost-sender', undefined, options);
+    expect(label).toMatchObject({ status: 'ok', scope: 'label', matched: 1 });
+    expect(readAgentWakes('ghost-sender', undefined, options, { with: 'atlas' }))
+      .toMatchObject({ status: 'ok', scope: 'label', matched: 1 });
+    expect(readAgentWakes('ghost-sender', undefined, options, { with: 'orion' }))
+      .toMatchObject({ status: 'ok', scope: 'label', matched: 0, wakes: [] });
+    // The fleet read names no addressee, so the agent side of the pair
+    // can never be proven — an honest empty page, never a widened one.
+    expect(readAllWakes(undefined, options)).toMatchObject({ status: 'ok', matched: 6 });
+    expect(readAllWakes(undefined, options, { with: 'atlas' }))
+      .toMatchObject({ status: 'ok', scope: 'fleet', matched: 0, wakes: [] });
+    // The same validation the sender filter applies.
+    expect(readAgentWakes('nova', undefined, options, { with: '' }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readAgentWakes('nova', undefined, options, { with: 'x'.repeat(129) }))
       .toMatchObject({ status: 'invalid' });
   });
 });

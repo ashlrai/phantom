@@ -86,7 +86,7 @@ job IDs deduplicated by the parser. Its optional second argument is the
 queue TSV header, or `null` for a data row. `conflictingPrIds(readyTsvText)`
 reads rebase identifiers from the job ID field, including parked rows.
 
-`findStarvedLanes(statusJson, readyTsv, routerQueue?, now?, market?)`
+`findStarvedLanes(statusJson, readyTsv, routerQueue?, now?, market?, diskGuarded?)`
 (`src/core/fleet/lane-starve.ts`) accepts `null` for a missing ready snapshot
 and an optional `router-queue.md` text that resolves spec-less dispatcher
 rows' requirement envelopes. When supplied, `now` (epoch milliseconds) requires
@@ -114,6 +114,26 @@ of the work-market reason codes `derivedRowCodes` records for that lane's own
 market-hinted ready rows (never lane-open supply, and never rows in other
 ready.tsv dialects), and `scored`, how many ready rows the tally covers; both
 stay `null` when the market inputs cannot be read.
+The optional `diskGuarded` argument is a set of job ids carrying the
+dispatcher's `.diskguard` mark under `queue/run/` — `diskGuardedJobIds`
+extracts them from a directory listing; dispatchd writes the mark when its
+disk reuse-only gate defers a non-reuse job before market selection and
+clears it when the job launches. When a set is supplied, each starved lane
+exposes `diskguarded`, how many of its market-evaluated ready rows carry the
+mark (lane-open supply counts only in the total), the result exposes
+`diskGuardedRows` across all market-evaluated rows, and the
+`fleet.lane-starve.v1` CLI report exposes `disk_guarded_rows`; all stay
+`null` when the `queue/run` listing cannot be read. The CLI report also
+exposes `disk_gate` — the measured runs-volume reading behind the marks
+(`free_gb`, `reuse_only_below_gb`, `reuse_only`, the same `statvfs` /
+`DISK_REUSE_ONLY_GB` / `DISKGUARD_TEST` verdict `fleet.unfed.v1` reports as
+`diskGate`, read through the shared `readRunsDiskGate` in
+`src/core/fleet/disk-gate.ts`), null when the caller supplies no reading
+and null fields when the volume cannot be measured. A carried mark is live
+deferral evidence only while `reuse_only` is not false — on a recovered
+volume the marks are stale leftovers, not a live block, and the text
+footer says so; an unmeasured or absent gate keeps marks as evidence,
+matching dispatchd's fail-closed disk read.
 
 ## Wiki context and ecosystem
 
@@ -1528,7 +1548,8 @@ the proposals. Nothing here routes, weights or applies anything.
 `OutsidePrCommunitySeatsRead`/`CommunitySeatOutcome`/
 `CommunitySeatsCoverage`/`CommunitySeatsState` types. It reads
 `<runsDir>/metrics/outside-pr-outcomes.jsonl` — the
-`fleet.outside-pr-outcome.v1`/`fleet.outside-pr-scan.v1` journal
+`fleet.outside-pr-outcome.v1`/`fleet.outside-pr-closed.v1`/
+`fleet.outside-pr-scan.v1` journal
 `outside-outcome-sync` writes — through `readLedgerTail`'s bounded
 no-follow tail read and `parseOutsidePrOutcomeJournal`, resolving
 `runsDir` like `readRouterOutcomes` (ASHLR_RUNS_DIR, then
@@ -1741,11 +1762,21 @@ codes. Queue/receipt IDs are `peer-work-<32 hex>` / `pw-<32 hex>`.
 Existing work posts remain coordination-only without a dispatch payload.
 
 `agentnet/work-dispatch.ts` exports
-`consumePeerWork(session: PeerSession, input?: {apply?: boolean; after?: number},
-options?: PeerBusOptions)`. The host-owned private `dispatch.json` beside peer
+`consumePeerWork(session: PeerSession, input?: {apply?: boolean; after?: number;
+filters?: PeerInboxFilterInput}, options?: PeerBusOptions)`. The host-owned
+private `dispatch.json` beside peer
 bindings supplies enabled state, peer allowlist, repository allowlist, tier ceilings
 and exact permitted paths. See [Agent Bus dispatch](docs/AGENT-BUS.md#bounded-peer-dispatch).
-Results contain status, dryRun, bounded results, and a cursor on success.
+`filters` is the optional `peers read` filter subset that can match a `work.post`
+proposal (`from`, `excludeFrom`, `to`, `since`, `before`, `contains`, `id`,
+`priority`, `job`), parsed by the same `parsePeerInboxFilters` and applied by the
+same `peerInboxMessageMatches` `peers read` uses; it only narrows which admitted
+proposals are consume candidates — admission stays ledger/journal-proven, journal
+reconciliation and the unpublished-result flush still cover every receipt, and a
+proposal the filters drop stays pending on the bus. A malformed filter refuses the
+whole call before any lock, journal or queue write.
+Results contain status, dryRun, bounded results, `matched` (the `work.post`
+proposals the filters kept in the scanned page), and a cursor on success.
 Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
 `work.result` envelope only when the private journal proves this host published
@@ -1765,7 +1796,8 @@ nowMs, windowHours)`, `foldMarketOverrides(jsonl, nowMs, windowHours)`,
 `foldClaimOverrides(jsonl, nowMs, windowHours, truncated?)`,
 `foldDecisionOutcomes(marketJsonl, jobsJsonl, nowMs, windowHours,
 jobsTruncated?)`,
-`foldRouteRejections(marketJsonl, nowMs, windowHours)` and
+`foldRouteRejections(marketJsonl, nowMs, windowHours)`,
+`foldReroutes(marketJsonl, nowMs, windowHours)` and
 `renderUnfed(report)` in
 `src/core/fleet/unfed-capacity.ts` and `src/core/fleet/unfed-market.ts` back
 `phm fleet unfed` (`fleet.unfed.v1`). `currentUnfed` accepts `null` for an
@@ -1780,7 +1812,38 @@ only when it is positive and at most the lane's waiting-elsewhere count.
 Live and historical readers keep valid reasons and lane counts when an
 individual reason count fails this bound.
 `unfedLanes` lists confirmed lanes and `unfedSlots` is null when the fleet-wide
-bound cannot be established. `unfedExitCode(report)` returns 2 when freshness
+bound cannot be established. Each resource's `feedable` counts the
+waiting-elsewhere rows the lane does not reject — its
+`deferred_after_selection` blocked count — and is null where per-row
+eligibility was never evaluated (unknown waiting-elsewhere, or a lane that
+recorded no blocked codes). `feedableLanes` lists unfed lanes with feedable
+rows and `feedableSlots` is the fleet bound, null when any lane's feedable
+count is unknown or the waiting total cannot bound a positive estimate.
+`currentUnfed`'s optional fourth argument is the set of job ids carrying the
+dispatcher's `.diskguard` mark (`diskGuardedJobIds` over a `queue/run`
+listing, the same evidence `phm fleet lane-starve` reads). When it is a set,
+the derived blocked pass names each marked waiting-elsewhere row
+`disk_guarded` — replacing `deferred_after_selection` for rows the market
+would have passed, since the disk reuse-only gate deferred them before
+market selection, and recorded beside a row's rejection codes otherwise —
+so `feedable`/`feedableSlots` never count a row the disk gate holds. The
+report's `diskGuardedRows` totals the marked market-evaluated waiting rows
+and stays null when the listing or ready.tsv is unavailable; published
+`unfed_capacity` verdicts are the dispatcher's own and are not folded with
+the live mark set. `currentUnfed`'s optional fifth argument is the
+`UnfedDiskGate` reading (`freeGb`, `reuseOnlyBelowGb`, `reuseOnly`) of the
+runs volume behind those marks: dispatchd writes a mark only while its
+reuse-only gate is active but leaves it in place after the volume recovers
+until the job launches, so a carried mark is live evidence only while
+`reuseOnly` is not false — on a recovered volume the mark is a stale
+leftover that records ordinary market codes and can count as `feedable`,
+while `diskGuardedRows` still totals the carried marks. An unmeasured gate
+(`null`, or `reuseOnly: null`) keeps marks as evidence, matching dispatchd's
+fail-closed disk read. The report exposes the reading as `diskGate` (null
+when the caller supplies none); `readUnfedReport` measures the runs root
+with the same `statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` +
+`DISKGUARD_FREE_GB` seams dispatchd applies.
+`unfedExitCode(report)` returns 2 when freshness
 is unconfirmed. For fresh reports it returns 1 when any lane is confirmed
 unfed, 2 when no lane is confirmed unfed and the bound is unknown, or 0
 when the report establishes no unfed capacity. The report's `marketTruncated` boolean
@@ -1797,9 +1860,13 @@ window's `route_decision` rows to each job's latest decision and tallies
 `claim`/`batch_claim` events — launches that actually left their hinted
 lane, including `batch_session` moves decisions never record — into the
 report's `claims` field (`available`, `truncated`, `claimed`, `overridden`,
-`byReason`, `lanes`). A missing or unreadable jobs ledger sets `available`
-to false and both `claimed` and `overridden` to null. A readable ledger
-with no matching evidence returns zero counts. Counts from a truncated tail
+`unclaimedLaunches`, `byReason`, `lanes`). A missing or unreadable jobs ledger sets `available`
+to false and `claimed`, `overridden` and `unclaimedLaunches` to null. A readable ledger
+with no matching evidence returns zero counts. `unclaimedLaunches` counts in-window
+`launch` receipts no claim record could pair with — launch activity every
+dispatcher version writes but only the dedupe protocol attributes, so
+`claimed: 0` beside a positive count means overrides are unknown, not that
+nothing launched. Counts from a truncated tail
 are lower bounds. `foldDecisionOutcomes` joins the same collapsed
 latest-per-job decisions to the newest recorded outcome in the retained
 jobs.jsonl tail through the router outcome fold, partitioning decided jobs
@@ -1814,7 +1881,19 @@ refused each job, with its recorded reason codes — into the report's
 `rejections` field (`available`, `decided`, `unrouted`, `lanes`,
 `byReason`): `lanes` tallies rejected lanes per job with per-lane reason
 counts, `byReason` counts each job once per reason across all its rejected
-lanes, and malformed entries or codes are skipped rather than guessed. The optional `market` carries the
+lanes, and malformed entries or codes are skipped rather than guessed.
+`foldReroutes` reads the journal's `queue_reroute` rows — the Leader's own
+re-hints of READY rows toward under-target included lanes ahead of an
+expiring quota deadline, recorded outside the route_decision stream — into
+the report's `reroutes` field (`available`, `receipts`, `jobs`, `byReason`,
+`lanes`): every valid receipt counts once since each is one applied lane
+move rather than a re-stated decision, `jobs` collapses to distinct job
+ids, `byReason` tallies receipts by expiring-quota reason code, and
+`lanes` tallies hinted-to-target lane pairs (null `from` for open work)
+with per-pair receipt and distinct-job counts; rows failing the writer's
+contract — missing marker, no `expiring_*` code, malformed lane, deadline,
+count or timestamp fields — are skipped rather than guessed. The optional
+`market` carries the
 dispatcher's own input files (slots.json, models.json, budget-overrides.json,
 adaptive.json, HOLD, router-queue.md); when slots.json parses, a derived
 report recomputes per-lane `blocked` reason codes with the same eligibility
@@ -1832,7 +1911,13 @@ Reports also carry `fleetStop` (`admission_stopped` | `global_admission` | null)
 tick's fleet-wide stop in the dispatcher's own codes, read from status.json's
 `paused`/`admission` verdict for either source. Published `blocked` codes
 provide fallback evidence, and derived per-lane reasons use the fleet-wide
-stop when recorded. Every report carries `statusAsOf` (status.json's `last_tick`
+stop when recorded. `fleetStopWhy` (`string | null`) names the recorded
+reason the stop fired, assembled only from status.json's own fields: the
+`paused` marker parsed like the PAUSE file (timestamp plus reasons), the
+same-tick admission block's `gate_reason`/`reason`, or — when the
+dispatcher kept no reason string — the running/cap and launched/claim_limit
+comparisons; it is bounded plain text and stays null when the stop carried
+no readable detail or no stop was recorded. Every report carries `statusAsOf` (status.json's `last_tick`
 as ISO-8601, or null) and `statusFresh` (boolean, or null when no evaluation
 clock was supplied): fresh requires a `dispatchd.status.v1` schema, a
 parseable non-future `last_tick`, and an age within the same two-minute
@@ -2683,14 +2768,22 @@ See [node admission](docs/NODES.md#small-mac-enrollment-and-admission).
 `isNodeProvider`, `providerBinaryCandidates(provider, deps?)`,
 `binaryCandidates(name, deps?)`, `executableFile(path)`,
 `resolveProviderBinary(provider, deps?) => string | null`, the single absolute
-allowlist resolver (no `PATH` lookup), plus `COMMUNITY_CLI_CANDIDATES` and
-`installedAgentClis(deps?) => string[]`, the bare join's installed-community-CLI
-probe (file presence at the same allowlist only — no execution, sign-in check or
-credential read). The allowlist covers macOS and
+allowlist resolver (no `PATH` lookup), plus `COMMUNITY_CLI_CANDIDATES`,
+`installedAgentClis(deps?) => string[]`, the bare join's
+installed-community-CLI probe (file presence at the same allowlist only — no
+execution, sign-in check or credential read), and `unverifiedCliCaps(caps,
+deps?) => string[]`, the explicit `--caps` honesty check naming advertised
+caps whose agent CLI has no binary at the allowlist. The allowlist covers macOS and
 user-level locations first, then version-manager shims and Linux system
 locations (`/usr/bin`, `/bin`, `/snap/bin`); appended locations only resolve
-when nothing earlier exists. `worker.ts` adds
+when nothing earlier exists. `provider-binary.ts` also exports
+`PROVIDER_LOGIN_COMMANDS`, the login command each sign-in-probed provider's
+own CLI documents. `worker.ts` adds
 `probeProviderBinaries(run?, deps?) => ProviderBinaries`,
+`probeProviderStates(run?, deps?) => ProviderProbe[]` — the same exit-code-only
+sign-in probe kept per provider (`signIn` `ok`/`failed`/`unknown`/`absent`,
+`binary` the resolved path or null) so the bare `phm node join` reply can name
+an installed CLI whose sign-in check did not pass —
 `classifyRunnerReply(code, fenced, stdout)`, `PACK_FAILURE_LIMIT` (2), and an
 optional third `binaryDeps` argument to `probeNodeLanes`. `NodeRunnerRequest` gains
 optional `providerBinaries`; `NodeRunnerDeps` gains `resolveBinary`.
@@ -2780,10 +2873,11 @@ windows. Existing repair and freshness emissions share the configured cycle cap.
 `src/core/drive/nodes/ready-bridge.ts` exports `runNodeBridge`, `planNodeBridge`,
 `parseReadyRow`, `remoteLaneCap` (defined in `src/core/fleet/unfed-market.ts`
 alongside `LOCAL_LANES` and re-exported here), `remotePackFor`, `bridgeLeaseOwner`,
-`nodeBridgeReadiness`, `flockDispatcher`, `localBridgeRouter`, `poolBridgeRouter`,
+`nodeBridgeReadiness`, `nodeBridgeInertFix`, `flockDispatcher`, `localBridgeRouter`, `poolBridgeRouter`,
 the constants `NODE_BRIDGE_SCHEMA`, `NODE_BRIDGE_LEASE_PREFIX`,
 `NODE_BRIDGE_READ_ONLY_KINDS`, `NODE_BRIDGE_WORKTREE_PACK_ENABLED`,
-`NODE_BRIDGE_PENDING_TTL_MS` and `NODE_BRIDGE_MAX_PER_PASS`, and the types
+`NODE_BRIDGE_PENDING_TTL_MS`, `NODE_BRIDGE_MAX_PER_PASS` and
+`NODE_BRIDGE_HOST_BOUND` (the ready-row prefixes bound to this host), and the types
 `NodeBridgeReport`, `BridgeRowDecision`, `BridgeNodeView`, `BridgeLeaseView`,
 `BridgeRouter`, `ReadyRow`, `NodeBridgeHost`, `NodeBridgeOptions`,
 `DispatcherLock` and `AcquireDispatcherLock`.
@@ -3251,7 +3345,11 @@ label a `note`/`context` body carries (null for every other kind and shape),
 `busBodyResultOutcome(body)`, the read-side predicate that returns the
 `outcome` a `work.result` body reports (null for every other kind and
 shape — a `work.release` body's own `released`/`completed` vocabulary stays
-out), and the exported `repoSlugSchema` — the `owner/name` slug `work.post` and
+out), `canonClaimPath(path)`, the canonical repo-relative form claim-scope
+comparisons share — leading `./`/`/` runs and trailing `/` stripped, `.`
+segments and empty segments dropped so `a/./b` and `a//b` scope like `a/b`,
+`..` kept verbatim for callers' own guards — and the exported
+`repoSlugSchema` — the `owner/name` slug `work.post` and
 `workJob` enforce and `busWorkFeedRepoKey` validates `--repo` feed filters
 against. `note`/`context` bodies may also carry `inReplyTo`, the printable
 envelope-id citation naming the message they answer — the same field
@@ -3470,12 +3568,12 @@ undefined for non-claim bodies so opaque mail still appends),
 `BusClaimJobRef` claim views share — id, announcer, status, title, newest
 detail and the `postId`/`statusId` receipt citations.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `job?`, `jobs?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `job?`, `jobs?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
 not free), plus `asOf`. A malformed `key`, `owner`, `excludeOwner`,
-`contains`, `origin`, `job`, `since` or `before` answers
+`contains`, `origin`, `job`, `since`, `before` or `limit` answers
 `invalid`; a set
 `key` narrows the list through the same `coordinationRowBlocks` overlap rule
 an acquire applies, previewing the claims that would block it. A set `owner`
@@ -3519,8 +3617,17 @@ whenever either is given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
 listed answers `unavailable` with `feed` carrying the feed's own state
 (never an unfiltered or invented-empty list), and a claim table already
-empty keeps its proven-empty list under the reported `feed` state.
-`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs]`
+empty keeps its proven-empty list under the reported `feed` state. A set
+`limit` keeps only the first `limit` claims of the fully filtered and
+joined list in the store's own order — a safe integer 1..1024, the
+coordination table's own row bound `BUS_CLAIMS_LIST_LIMIT_MAX`, so a page
+can always cover the whole live set — and the result then reports
+`matched`, the filtered total before the slice, and `omitted`, the claims
+beyond the shown page: the same honest-truncation pair `work feed
+--limit` reports, so a cut page never passes a truncated slice off as the
+whole table. `matched`/`omitted` are present only when `limit` was given;
+absent `limit` returns the whole filtered list exactly as before.
+`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--limit]`
 prints it.
 `claimBusWorkJob(BusWorkJobClaimOptions)` (`job`, `owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and optional `key?`/`id?`) is the job-level
@@ -3557,7 +3664,14 @@ holds the job's scopes. Each hold is `{claimKey, owner, leaseUntil}`.
 `source` is `missing`, `available` or `unavailable`; an unavailable table
 means holds are unknown, never an empty free set. A feed that cannot be read refuses
 rather than claiming against a guessed job. `phm agents bus work claim --job <id> --lease-ms <ms> [--key]
-[--owner] [--id]` prints it, exit 0 acquired, 2 invalid, 1 otherwise.
+[--owner] [--id] [--frame <cli>]` prints it, exit 0 acquired, 2 invalid, 1 otherwise.
+`--frame` renders the echoed job ref — the announcement's title, newest
+status detail and dispatch scope/acceptance — as one bounded block under
+BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM markers on every outcome that
+resolves a job (`acquired`, `conflict` and the job-resolved refusals), the
+feed job line's own scrub and clip carried as `framed` beside the JSON
+result or printed under the human line; the fencing token and lease fields
+stay out of the block and outcomes carrying no job frame nothing.
 `claimNextBusWorkJob(BusWorkJobNextOptions)` (`owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and the `BusWorkJobNextFilters` dims
 `jobId?`/`repo?`/`provider?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
@@ -3579,7 +3693,7 @@ failures and a feed that cannot be read never produces a guessed claim.
 [--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic]
 [--result] [--id <envelope-id>] [--since] [--before] [--contains]
-[--wait-ms <1..300000>]` prints
+[--wait-ms <1..300000>] [--frame <cli>]` prints
 it — the positional agent (default `PHM_AGENT_ID`) is the pending-work
 address filter, `--owner` the lease label (default `PHM_AGENT_ID` then the
 agent), `--announcer` the feed `--owner` job-announcer filter under a name
@@ -3587,7 +3701,10 @@ that cannot collide with the lease owner, `--exclude-announcer` its
 negative counterpart dropping every job the named ref announced under the
 same identity-label rule, and `--id` the retained-envelope
 citation filter, never an operation id (each call mints its own) — exit 0
-on `acquired`/`empty`, 2 on invalid, 1 otherwise.
+on `acquired`/`empty`, 2 on invalid, 1 otherwise. `--frame` is the same
+untrusted-data marking `work claim --frame` applies over the echoed job
+ref: only `acquired` carries a job, so `empty`, `timeout`, `cancelled` and
+refused outcomes frame nothing.
 `waitClaimNextBusWorkJob(BusWorkJobNextWaitOptions)` (`BusWorkJobNextOptions`
 plus `waitMs`) is the blocking companion behind `agents bus work
 claim-next --wait-ms`; `agents bus work next --wait-ms` runs the same
@@ -3610,17 +3727,23 @@ is the same message-id claim journal `fleet bus-claim`/`comms bus claim` drive:
 verbs take `--token`; the result echoes the id, exit 0 on
 acquired/renewed/released/completed, 2 on invalid, 1 otherwise.
 `work.claim` acquire/renew run through `acquireCoordination`/`renewCoordination`
-and `work.release` through `settleCoordination` on the one coordination table
-with `origin:'resource'`; lease source ids are `agentbus:<opId>:<sha256-16 of
+and `work.release` through `settleCoordination` on the one coordination table.
+Every verb — renew, settle and the owner-side `releaseLiveClaimByOwner` —
+takes the caller's claim class as `origin` and resolves only rows of that
+class, so a `queue:` key held by a `message` claim or `board` lease answers
+`lost` to the v2 verbs rather than a cross-origin mutation that would leave
+the owning journal live and report claim drift; the message journal's own
+verbs pass `origin:'message'` and resource callers `origin:'resource'`.
+Lease source ids are `agentbus:<opId>:<sha256-16 of
 claimKey>` so an operation id retried on the same key replaces its own lease
 while reuse on another key cannot relocate it. Claims coordinate only and grant
 no execution authority; the token returns only to its acquirer.
 
 `src/core/agents/bus-work-mine.ts` is the read-side per-agent digest behind
-`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>]`. `readBusWorkMine(agent, options?)`
-(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
+`phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>]`. `readBusWorkMine(agent, options?)`
+(`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -3631,13 +3754,13 @@ rule every bus `--contains` read applies (`invalid-contains`), a
 grammar every bus `--channel` read validates (`invalid-channel`), a
 `topic` outside the same grammar a `group:<room>:<topic>` label's
 topic segment must satisfy (`invalid-topic`), a
-`from`/`excludeFrom` outside the same printable-label bound every bus
-sender filter shares (`invalid-from`/`invalid-exclude-from`), an
+`from`/`excludeFrom`/`with` outside the same printable-label bound every bus
+sender filter shares (`invalid-from`/`invalid-exclude-from`/`invalid-with`), an
 `id`/`inReplyTo`/`bodyKind`/`thread` outside the same printable-label bound every bus
 `--id`/`--in-reply-to`/`--body-kind`/`--thread` read validates (`invalid-id`/`invalid-in-reply-to`/`invalid-body-kind`/`invalid-thread`),
 or a `result` outside the `WORK_RESULT_OUTCOMES` vocabulary every bus
 `--result` read validates (`invalid-result`).
-`job`, `contains`, `since`/`before` (as ISO), `priority`, `channel`, `topic`, `from`, `excludeFrom`, `id`, `inReplyTo`, `bodyKind`, `result` and `thread` echo the applied
+`job`, `contains`, `since`/`before` (as ISO), `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `bodyKind`, `result` and `thread` echo the applied
 filters and are absent on an
 unfiltered read. `agent` echoes `ref`, resolved
 `handle`/`identity` (null when unregistered) and the `registry` state.
@@ -3904,9 +4027,13 @@ reports `unknown-agent`/`unavailable`/`retryable`/`invalid` with `reason`.
 (unacked, unexpired) message addressed to any of the agent's labels, merged in
 the mailbox's own priority/acceptance/id drain order, capped at the first 20
 shown with `matched` the true total and `truncated` definitive. The store's
-`inbox(to, limit?, match?)` takes the same optional `match` predicate
+`inbox(to, limit?, match?, report?)` takes the same optional `match` predicate
 `pendingFor` does — applied to the pending set before `limit` and `hasMore`
-count it — and `phm bus inbox` composes the shared bus read filters
+count it — plus an optional `{ matched }` report flag that adds `matched`,
+the true filtered pending total, to the page only when asked (the same
+count `pendingFor` always returns and the `--matched` flag `agents bus
+inbox`/`channel read` apply; `phm bus inbox --matched` passes it through) —
+and `phm bus inbox` composes the shared bus read filters
 (`--from`/`--exclude-from` sender matching, `--priority`, `--job`,
 `--channel`, `--topic`, the `[since, before)` acceptance-time window,
 `--contains`, `--in-reply-to`, `--thread`, `--id`, `--body-kind` and
@@ -4437,6 +4564,44 @@ order every bus read applies — a sender both included and excluded
 matches nothing; every count stays the filtered total, and the result
 echoes `excludeFrom`.
 
+`options.with` narrows the whole digest to the two-way exchange the
+agent and one peer name — the same pairwise rule `readAgentInbox`'s
+`with`, `readAgentConversations`' `agent`+`with` and `phm messages
+--with` apply: an item lists only when its exchange endpoints provably
+pair an agent-identity label with the peer's labels in either
+direction, a `group:` room address never standing as either side, and
+an item naming no provable endpoint pair never listing — unknown stays
+out, never a widened match. The peer ref resolves through the registry
+through the same `agentRefAddressMatcher` identity-label rule `from`
+applies, an unresolvable ref keeping exact-label matching and never
+widening. `jobs`/`announced` keep announcements whose `owner`/`to`
+labels pair the two identities in either direction; `next`/`handoffs`/
+`mailbox` keep envelopes whose `to` is the agent's own identity label
+while `from` matches the peer, or the reverse — a room-addressed `to`
+never pairing; `deadLetters` apply the same verdict to the ORIGINAL
+`to`/`from` the lost mail carried, a report naming no provable pair
+never listing; `claims` keep only resolved message claims whose leased
+envelope's endpoints pair the two — a scope-key claim or an
+unresolvable lease names no provable pair and never lists; `wakes` and
+`inbox` pass `with` to their own reads' exchange filters;
+`threads`/`awaiting`/`blocked` pass `agent`+`with` into the one shared
+`readAgentConversations` query, which keeps a thread only while a
+member message pairs the two; `coordination` keeps only ledger
+messages and pending returns whose recorded `from`/`to` labels pair
+the agent's own labels with the peer exactly, proposals carrying no
+endpoints reporting honestly empty; `board` deliveries keep posts
+whose `sender` peer label matches — the recipient is always the
+agent's own label — composed into the same sender slot `from` fills,
+while board tasks and thread rollups, which record no endpoints,
+never match under a positive `with` the same way they drop under
+`from`; `workBoard` keeps requests whose recorded `from`/`to`
+endpoints pair the agent's own labels with the peer's in either
+direction — a request the agent meets only through a third party or
+a room names no agent↔peer pair and never lists. `sessions`, `channels` and `seats` carry no exchange endpoint
+pair in their projections and stay unfiltered, like they do under
+`from`; every count stays the filtered total, the result echoes `with`,
+and an invalid peer ref is refused before any store read.
+
 `options.bodyKind` narrows the whole digest to pending items whose body
 carries that exact kind discriminator — the same `busBodyKind` match
 every bus read's `--body-kind` applies (the body's own `kind`, else
@@ -4658,7 +4823,9 @@ match and a body with no discriminator never matching, so "only the
 `work.post` announcements" or "only `worker-handoff` assignments" is one
 filtered read; `matched: true` scans the whole retained store
 and returns `matched`, the count of every filter-matched row, while
-`messages` still caps at `limit`; `group.presence` heartbeats are observations
+`messages` still caps at `limit` and `omitted` reports the matched rows
+beyond the shown page — 0 when every match is shown; `group.presence`
+heartbeats are observations
 with their own read and never appear as mail of any kind; claimable work and
 worker-handoff items
 additionally carry `held`/`holder` — the same hold evidence
@@ -4720,7 +4887,19 @@ every registered spelling of one identity through the same matcher and
 exact-label fallback, composing with `from` so a sender both included
 and excluded matches nothing — the drop runs inside the queue-tail
 match, so `matched` stays the count the whole filter set accepts, with a
-malformed exclusion answering `invalid`; `filter.channel` keeps only
+malformed exclusion answering `invalid`; `filter.with` keeps only the
+two-way exchange the addressee and one peer name — the same pairwise
+rule `readAgentInbox`'s `with` applies, decided on the hint row's own
+`to`/`from` endpoints: the `to` must resolve to the queried identity's
+label (a member-channel `group:` address is a room, never the peer —
+the inbox's addressed-to rule — and under label scope the literal `to`
+label stands in) and the `from` must match the peer's registered
+labels through the same `agentRefAddressMatcher` identity-label rule,
+an unresolvable peer ref keeping exact-label matching and unknown
+identity state never widening — the verdict needs only the queue row,
+so it counts inside the queue-tail match like `from`/`channel`, never
+fails closed on an unreadable bus store, and a malformed peer answers
+`invalid`; `filter.channel` keeps only
 hints whose own `to` label sits under `group:<name>:*` — the same room
 prefix `readAgentInbox`'s `channel` and `phm messages --channel` match,
 grammar-validated by the shared channel-name rule and decided on the
@@ -4805,9 +4984,13 @@ claim-holder fan-out writes appear beside registered identities' hints,
 each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched` and `truncated` under the same
 queue-tail semantics `readAgentWakes` documents, and the same
-`job`/`from`/`excludeFrom`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
+`job`/`from`/`excludeFrom`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
 and resolves referents identically — sender matchers resolve through
-the registry with exact-label fallback, `channel` keeps only hints whose
+the registry with exact-label fallback, `with` names no addressee on
+the fleet read so the agent side of the pair can never be proven and
+every hint fails the match — an honest empty page (`matched: 0`),
+never a widened one, the same rule `readAgentConversations`' `with`
+without `agent` reports — `channel` keeps only hints whose
 own `to` label sits under `group:<name>:*` inside the queue-tail match,
 `topic` keeps only hints whose own `to` label parses to that exact
 topic component of a well-formed `group:<room>:<topic>` address under
@@ -4860,7 +5043,9 @@ with no discriminator never matching — so "only the room's `work.result`
 posts" is one filtered read;
 `matched: true` scans the whole retained store and returns `matched`, the
 count of every filter-matched post, while `messages` still caps at
-`limit`; claimable work and worker-handoff posts additionally carry
+`limit` and `omitted` reports the matched posts beyond the shown page —
+0 when every match is shown; claimable work and worker-handoff posts
+additionally carry
 `held`/`holder` — the same hold evidence `readAgentInbox` and
 `readBusEnvelopeById` report, read once per page, `held` null when a hold
 store cannot be read, never proven free — and bodies that declare a
@@ -5033,6 +5218,9 @@ share (`comms bus read|watch --channel`, `fleet bus-follow --channel`,
 the work feed's `--channel`; the addressed `agents bus inbox --channel`
 resolves the same prefix only across the agent's member channels), strict
 channel-name grammar with no registry dependence — and
+`groupTopic` / `--group-topic`, the exact topic component of a well-formed
+`group:<room>:<topic>` address under the channel-name grammar, which
+composes with `channel` and the protocol-v1 body `topic` filter — and
 `with`, the pairwise exchange filter `agents bus inbox --with`, `agents bus
 follow --with`, `phm messages --with` and `agents conversations --with`
 share: `--with` requires `--to`, and an envelope emits only when its `to`
@@ -5042,7 +5230,12 @@ every registered spelling of the peer through the same
 `agentRefAddressMatcher` rule `--from`/`--exclude-from` apply, an
 unresolvable ref on either side and an unreadable registry keeping
 exact-label matching — each
-skipping non-matching rows while checkpoints still advance past them.
+skipping non-matching rows while checkpoints still advance past them,
+except that while the identity registry is unreadable the `--to`,
+`--from` and `--with` include matchers degrade to exact labels and the
+checkpoint holds behind the first row only they reject — the scan still
+advances and later matches still emit — so a resume after recovery
+replays that span instead of skipping mail that might have matched.
 `bus-page-filters.ts` (`src/core/fleet/`) owns the one page-filter
 contract the durable-store reads share: `BusPageFilters` (the scalar and
 body dimensions — `id`, `inReplyTo`, `priority`, `kind`, `topic`,
@@ -5180,14 +5373,16 @@ honest `jobs=… feed=…` summary — through the same shared line renderer
 under BEGIN/END UNTRUSTED AGENT BUS WORK FEED markers, so a refused or
 unavailable feed frames its own state line and never an invented job
 list; `--json` carries it as `framed` beside the full projection the same
-way. `frameBusThread(cli, lines)` renders one reply chain
-(`agents bus thread <id> --frame <cli>`) — the already-formatted
-`threadHuman` lines, verdict header and per-receipt summary and
-held/holder/job evidence rows — through the same shared line renderer
-under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, so the whole
-exchange reaches a CLI's next turn as marked-untrusted data in a single
-block and a thread block can never pass for an inbox page, a digest or
-a feed; `--json` carries it as `framed` beside the full projection the
+way. `frameBusThread(cli, lines)` renders one reply chain for both CLI
+thread reads — `agents bus thread <id> --frame <cli>` feeds it the
+already-formatted `threadHuman` lines (verdict header and per-receipt
+summary and held/holder/job evidence rows) and `fleet bus-thread --id
+<id> --frame <cli>` feeds it that read's own verdict header and
+per-envelope lines — through the same shared line renderer under
+BEGIN/END UNTRUSTED AGENT BUS THREAD markers, so the whole exchange
+reaches a CLI's next turn as marked-untrusted data in a single block
+and a thread block can never pass for an inbox page, a digest or a
+feed; `--json` carries it as `framed` beside the full projection the
 same way, and a proven miss frames its own not-found verdict.
 `frameBusClaims(cli, lines)` renders the live-claims list
 (`agents bus claim list --frame <cli>`) — the already-formatted claim
@@ -5198,9 +5393,21 @@ whole held-scope table reaches a CLI's next turn as marked-untrusted
 data in a single block; `--json` carries it as `framed` beside the full
 projection the same way, and a read that cannot complete still answers
 its own status line rather than an invented claim list.
+`frameBusWorkJobClaim(cli, job)` renders the announced job a `work claim`
+or `work claim-next` result echoes (`--frame <cli>` on either verb) — the
+job-level counterpart of the claimed receipt `work next --frame` marks —
+through the same shared line renderer under BEGIN/END UNTRUSTED AGENT BUS
+JOB CLAIM markers: the job ref renders as the identical
+`formatBusWorkFeedJob` line the feed read prints, announcement title,
+status detail and dispatch scope/acceptance scrubbed, single-lined and
+display-clipped the same way, while the fencing token and lease fields —
+the acquirer's own coordination data — stay out of the block; `--json`
+carries it as `framed` beside the full result the same way, and outcomes
+carrying no job frame nothing.
 `frameBusDeadLetters(cli, lines)` renders the transport dead-letter
 list (`agents bus dead-letters --frame <cli>`) — the already-formatted
-letter lines and the `matched=… shown=… source=… as-of=…` summary —
+letter lines and the `matched=… shown=… omitted=… source=… as-of=…`
+summary —
 through the same shared line renderer under BEGIN/END UNTRUSTED AGENT
 BUS DEAD LETTERS markers, so the whole delivery-failure backlog reaches
 a CLI's next turn as marked-untrusted data in a single block; `--json`
@@ -5216,8 +5423,159 @@ citation names reaches a CLI's next turn as marked-untrusted data in
 a single block and an envelope block can never pass for an inbox
 page, a chain or a feed; `--json` carries it as `framed` beside the
 full lookup the same way, and a not-found or unreadable lookup
-answers its own status rather than an invented envelope. Identities
+answers its own status rather than an invented envelope.
+`frameBusIdentities(cli, lines)` renders the identity-registry reads
+(`agents bus id list --frame <cli>` and `agents bus id show [<ref>]
+--frame <cli>`) — the already-formatted identity and participant rows
+`id list` prints (plus its honest `No identities registered.` empty
+line) or the `id show` identity card — through the same shared line
+renderer under BEGIN/END UNTRUSTED AGENT BUS IDENTITIES markers, so
+the directory every bus label resolves through reaches a CLI's next
+turn as marked-untrusted data in a single block; `--json` carries it
+as `framed` beside the full projection the same way, and a read that
+cannot complete — `unknown`, `invalid`, `unavailable`, `unset` or
+`unknown-agent` — answers its own status rather than an invented
+roster. `frameBusChannelList(cli, lines)` renders the channel-roster
+read (`agents bus channel list [--agent <handle>] --frame <cli>`) —
+the already-formatted `#name members=… createdBy=… createdAt=…` rows
+and the honest `channels=… source=… agent=…` footer — through the same
+shared line renderer under BEGIN/END UNTRUSTED AGENT BUS CHANNELS
+markers, so the "which rooms exist and who may post" directory reaches
+a CLI's next turn as marked-untrusted data in a single block and a
+roster block can never pass for a channel transcript, which frames
+under the inbox MESSAGES markers; `--json` carries it as `framed`
+beside the full projection the same way.
+`frameOwnerThread(cli, lines)` renders the owner-thread reads
+(`phm comms thread --frame <cli>` and `phm fleet owner-history
+--frame <cli>`) — the already-formatted `seq at channel direction
+text` rows with their awaiting/undelivered/receipt annotations and
+the live read's `matched=`/`omitted=` filtered-total footer, or
+the `#seq` archive row plus the `archives: …, skipped: …, matched: …,
+omitted: …` tail —
+through the same shared line renderer under BEGIN/END UNTRUSTED
+OWNER THREAD markers, so channel-relayed message text reaches a
+CLI's next turn as marked-untrusted data in a single block; `--json`
+carries it as `framed` beside the full view the same way, an empty
+thread frames its own `(empty)` line and an unreadable one its
+unavailable state — never an invented conversation.
+`frameBusMailbox(cli, messages)` renders one `phm bus inbox` page of
+the durable mailbox (`--frame <cli>`) — the pending `BusEnvelope`
+list — through the same markers, scrub and bound under BEGIN/END
+UNTRUSTED AGENT BUS MESSAGES, each line the raw `from`/`to` routing
+labels with the envelope id, priority and scrubbed one-line summary;
+`--json` carries it as `framed` beside the page and an empty page
+frames its own marker pair. Identities
 are routing names and grant no authority.
+`frameTeammateTexts(cli, lines)` renders the unanswered iMessage texts
+allowlisted teammates sent that still wait for a reply
+(`phm fleet teammate-texts --frame <cli>`) — the already-formatted
+`<age>m <rowid> <senderId> <preview>` rows plus a tail carrying the
+observed `N waiting` count and the honest `sourceState=` — through the
+same shared line renderer under BEGIN/END UNTRUSTED TEAMMATE TEXTS
+markers, so channel-relayed text reaches a CLI's next turn as
+marked-untrusted data in a single block and a texts block can never
+pass for a bus page, an inbox or the owner thread; `--json` carries it
+as `framed` beside the full read the same way, a missing or degraded
+ledger names its state on the tail rather than an invented empty inbox,
+and `--frame` is refused with `--answered`, which stays a write.
+`frameFleetTeammates(cli, lines)` renders the teammate roster read
+(`phm fleet teammates --frame <cli>`) — the already-formatted table
+lines: the column header, one padded row per configured counterpart,
+declared teammate or allowlisted non-self iMessage handle with its
+channel, masked handle, observed inbound/outbound times, unanswered
+count and roster source, plus the `chat.db: <state>` note when the
+activity source is not `ok` — through the same shared line renderer
+under BEGIN/END UNTRUSTED TEAMMATE ROSTER markers, so config-authored
+roster fields reach a CLI's next turn as marked-untrusted data in a
+single block and a roster block can never pass for the texts read, a
+bus page, an inbox or the owner thread; `--json` carries it as `framed`
+beside the full report the same way, a degraded chat.db names its state
+on the tail line with the honest null times rather than invented
+activity, and an empty roster frames its own `teammates: none
+configured` line.
+`frameFleetNeeds(cli, view)` renders the NEEDS-MASON.md pending-items
+read plus the needs-you reply-delivery receipts (`phm fleet needs
+--frame <cli>`) — an honest `status=` head (an unavailable ledger names
+its state inside the block, never an invented empty list), one
+`[id] text` row per open item with the agent-authored body scrubbed and
+clipped, the resolve hint, then the delivery section's pending rows with
+their ledger text or `(ledger text unknown)`, the unreadable-receipt
+count and the `delivered=` tail — through the same shared line renderer
+under BEGIN/END UNTRUSTED NEEDS-MASON ITEMS markers, so a needs block
+can never pass for an owner thread, a bus page or an inbox; `--json`
+carries it as `framed` beside the full view the same way.
+`frameNeedsYouList(cli, lines)` renders the `phm needs-you` reads — the
+classified pending list, its one-message batch and the auto-resolve
+audit log (`--frame <cli>` on each; `resolve` is the action verb and
+takes none) — a `needs-you ledger=`/`batch`/`audit` state head naming
+the store's honesty state, then the same item, message or record rows
+the human read prints, through the same shared line renderer under
+BEGIN/END UNTRUSTED NEEDS-YOU LIST markers; an unavailable ledger
+answers its own error and frames nothing, and `--json` carries the
+block as `framed` beside the full read the same way.
+`frameFleetNeedsTriage(cli, view)` renders the `phm fleet needs-triage`
+read (`--frame <cli>`; an `--apply` run frames the same report beside its
+resolution counts) — the NEEDS-MASON.md items the classifier split into
+auto-resolvable and hard-limit buckets, every item text agent-authored —
+as one bounded block under BEGIN/END UNTRUSTED NEEDS TRIAGE markers: a
+`fleet needs-triage status=`/`applied=` head that keeps an unavailable or
+missing ledger's state inside the block rather than inventing counts, the
+`N auto-resolvable, M need the owner` summary, one `[id] auto:` or
+`[id] hard-limit (<limit>):` row per item with the agent-authored text
+scrubbed, flattened and clipped at the shared per-field bound, and the
+`ok/duplicate/failed` counts tail an apply adds; `--json` carries the
+block as `framed` beside the full report the same way.
+`frameSessionHandoff(cli, lines)` renders the session-handoff record reads
+(`phm checkpoint handoff show|plan|failover --frame <cli>`) — the
+already-serialized JSON lines of the verb's result, where every field of a
+`session-handoff.v1` record is agent-authored checkpoint text — through the
+same shared line renderer under BEGIN/END UNTRUSTED SESSION HANDOFF
+markers, so the goal, plan, decisions, evidence, next action and context
+digest a resuming agent inherits reach a CLI's next turn as
+marked-untrusted data in a single block; `--json` carries it as `framed`
+beside the full result the same way. `save` is a write and `list`
+projects no authored text, so neither takes a frame.
+`frameFleetWorkTrace(cli, lines)` renders the `phm fleet work-trace
+--frame <cli>` verdict — the one-id read that classifies a bus message
+RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED from the durable
+stores — through the same shared line renderer under BEGIN/END
+UNTRUSTED AGENT BUS WORK TRACE markers, because the BLOCKED `dependency`,
+the VERIFIED `head`/`tests`/`artifact` proof fields and the
+`owner`/`claimReceipt` labels are agent-authored evidence an envelope
+writer chose, scrubbed at print but never authenticated; an unknown or
+unavailable source stays `unknown`/`unavailable` inside the block rather
+than an invented state, and `--json` carries the block as `framed` beside
+the full result the same way.
+`frameFleetClaimDrift(cli, lines)` renders the `ashlr fleet claim-drift
+--frame <cli>` verdict — the read-only comparison of live bus work claims
+against the coordination leases they are dual-written to — through the
+same shared line renderer under BEGIN/END UNTRUSTED FLEET CLAIM DRIFT
+markers: every drift row's `owner=`/`bus-owner=`/`coord-owner=` labels and
+`source-id=` join evidence are agent-chosen routing data, scrubbed at
+print but never authenticated, while the VERIFIED/DRIFT/UNKNOWN verdict
+stays on the exit code no frame can forge and an unreadable store frames
+its own `state:`/`missing=` line rather than an invented verified pair;
+`--json` carries the block as `framed` beside the full
+`fleet.claim-drift.v1` result the same way.
+`frameCommsBusPeers(cli, messages)` renders the Locus peers session
+snapshot (`phm comms bus peers --session-id <id> --frame <cli>`) — the
+one bus read whose rows are not bus envelopes: the relay's raw inbox
+array, each row its array index and the shared `busBodySummary`/
+`busBodyFallbackSummary` scrubbed one-line summary — through the same
+shared row renderer under BEGIN/END UNTRUSTED LOCUS PEERS SESSION
+markers, so a session snapshot fed to a CLI's next turn is marked
+untrusted data in a single block and a peers block can never pass for
+agentnet peer mail, a local bus page, an inbox or a feed; `--json`
+carries it as `framed` beside the full result the same way, the flag
+is refused without `--session-id` — the only mode that returns
+messages — and an unavailable read frames nothing.
+
+`frameLeaderInbox(cli, inbox)` renders `phm leader inbox --frame <cli>`
+under the shared BEGIN/END UNTRUSTED MASON INBOX markers. It includes the
+observed `sourceState` and one bounded, scrubbed `[at source priority] text`
+row per entry. With `--json`, `framed` accompanies the full
+`leader.inbox.v1` result, including its structured outbox and CEO plan
+log. The flag is available only on inbox reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
@@ -5373,9 +5731,10 @@ reports its own real state, a failed probe degrades only its own section, and
 the read never throws, writes or takes a lock; unknown stays null, never zero.
 See [Unified bus](docs/AGENT-BUS.md#unified-bus-identities-dms-channels-handoffs-and-wake).
 
-`src/core/agents/bus-thread.ts`: `readAgentBusThread(id, options?, filters?)`
-returns `{ status: 'invalid'; reason }` for a non-printable id or a filter set
-`validBusThreadFilters` rejects — before any store read —
+`src/core/agents/bus-thread.ts`: `readAgentBusThread(id, options?, filters?, limit?)`
+returns `{ status: 'invalid'; reason }` for a non-printable id, a filter set
+`validBusThreadFilters` rejects or a `limit` outside 1..BUS_THREAD_READ_LIMIT_MAX
+— before any store read —
 or `{ status: 'ok'; thread }` carrying the `fleet.bus-thread.v1` result
 `readBusThread` produces with `liveEvidence` always on — the root receipt plus
 every live envelope whose own `inReplyTo` field transitively cites it, in
@@ -5389,9 +5748,18 @@ shared bus-read filter set `BusThreadFilters` declares — `to`/`from`/
 projected chain members only under the same matcher rules `followBusStream`
 builds, so the walk, `rootFound` and the scan honesty fields still describe
 the whole chain and a root whose every member a filter excludes reports
-`rootFound: true` with an empty `messages`, never a proven miss. It backs
-`phm agents bus thread <id>`; a `wh-…` claim-holder hint id is not an envelope
-id and reports `rootFound: false`, never `show`'s wake-hint resolution.
+`rootFound: true` with an empty `messages`, never a proven miss. `total`
+reports the unfiltered chain member count — every live receipt the `inReplyTo`
+walk selected — so a filtered read's shown-of-total count
+(`messages.length` of `total`) never reads as a chain that was genuinely
+small. `limit` pages the filtered members the way every other bounded bus
+list does — the first `limit` rows of cursor order with `matched` the
+filtered total before the slice and `omitted` the members beyond the shown
+page, present only when a page was asked for — so a capped read never
+passes a truncated slice off as the whole chain, and live evidence
+annotates the shown page only. It backs `phm agents bus thread <id>`; a `wh-…` claim-holder hint id
+is not an envelope id and reports `rootFound: false`, never `show`'s
+wake-hint resolution.
 
 `src/core/agents/bus-dead-letter.ts` is the shared defensive parse of the
 transport dead-letter report every bus dead-letter surface reads — the
@@ -5430,8 +5798,10 @@ literal-label matching; a report proving no such label never matches, and
 same `groupAddressTopicOf` match every bus read's `--topic` applies,
 composing with `channel` into one room and one topic — `bodyKind` the
 original envelope kind, `limit` (1..100, default the max)
-caps `letters` while `matched` reports the filtered total and `truncated`
-marks the cut. Items sort in the same claim order `work mine`'s deadLetters
+caps `letters` while `matched` reports the filtered total, `omitted` the
+filtered rows beyond the shown page and `truncated` marks the cut — the
+same honest-truncation pair `work feed --limit` and the claims list
+report. Items sort in the same claim order `work mine`'s deadLetters
 section uses — priority band, then cursor. `source` is `missing` with real
 zeros on a verified-absent store, `available` otherwise; an unreadable store
 or failed page reports `unavailable`/`invalid`/`retryable` and a scan that
@@ -5520,14 +5890,18 @@ command used to print) and `GET /api/verse/fleet/runs/tools/parity[?lane=L]`
 `src/core/fleet/fleet-held.ts` exports the pure `fleetNotRunning({ lanes,
 launches, metricsTail, metricsClipped?, now, limit? })`, returning
 `NotRunningRow[]`: `{ job_or_lane, kind, reason, since, unblock }`. `kind` is
-`held_launch` (a `<job>.launch` record whose first line is not `launched ...`),
-`idle_lane` (target above 0, nothing running, nothing queued),
-`launched_no_finish` (launch older than 60 minutes with no finish) or
-`finished_no_publish` (a non-empty finish 10 minutes to 24 hours old with no
-publish row and no `<job>.publish`). `since` is ISO or null when not known.
-`unblock` is one plain sentence; an unrecognized reason passes its raw first
-line through as `reason` with `unblock: "unknown"`. A null `metricsTail` leaves
-the finish and publish kinds unlisted. `readFleetRunsDirState` reads the newest
+`held_launch` (a `<job>.launch` record whose verdict line is not
+`launched ...`), `idle_lane` (target above 0, nothing running, nothing
+queued), `launched_no_finish` (launch older than 60 minutes with no finish)
+or `finished_no_publish` (a non-empty finish 10 minutes to 24 hours old with
+no publish row and no `<job>.publish`). A record's verdict line is its
+`launched ...` line when one exists, else its last non-empty line — the
+launcher prints informational preamble (lock-dir warnings, branch-reuse
+notes, bundle lines) before the outcome — and `launchVerdictLine(text)`
+extracts it. `since` is ISO or null when not known. `unblock` is one plain
+sentence; an unrecognized reason passes its raw verdict line through as
+`reason` with `unblock: "unknown"`. A null `metricsTail` leaves the finish
+and publish kinds unlisted. `readFleetRunsDirState` reads the newest
 500 launch records from the last 7 days and returns the list as `notRunning`
 (empty for a missing directory). `phm fleet held [--json]` prints it
 (`fleet.held.v1`: `{ schema, generatedAt, count, items }`; exit 0 when read, 1
@@ -5691,6 +6065,16 @@ Each `ci` bucket (`clean`, `failedChecks`, `jobFinishFailed`) retains its total
 post-merge outcomes. `adverseRate` is `adverse / resolved`. Rates with zero
 resolved outcomes are null. CI direction is `insufficient-data` when either
 required-check bucket lacks resolved outcomes.
+
+`buildFleetEvalReport` accepts an optional `communitySeats` input — the
+`readOutsidePrCommunitySeats` result for the outside-PR outcome journal —
+and reports it as `communitySeats` (`windowDays`, `since`, `seats`,
+`coverage`) plus `sources.communitySeats` (`state`, `truncated`,
+`ignored`). The section is advisory context: outside PRs carry no
+lane/work_class and never enter the merged cohort, group rollups or
+rankings. `communitySeats` is null unless the read state is 'read';
+`sources.communitySeats.state` is 'unreported' when the caller supplies no
+read, distinct from 'missing' (no journal yet) and the degraded states.
 
 ## Recovery skill ledger fold
 

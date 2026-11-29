@@ -12,7 +12,10 @@
  * Once-only is durable, not incidental: a JSONL ledger under
  * `~/.ashlr-runs/work-board-notify/` dedupes across passes, and a row is
  * appended only after a send returns a durable receipt. A failed send
- * writes nothing and retries on the next pass. Delta-backed rows dedupe
+ * writes no ledger row and retries on the next pass; its outcome —
+ * like every plan drop — is journaled to `attempts.jsonl` beside the
+ * ledger so the self-improvement fold can see what sent.jsonl
+ * deliberately omits. Delta-backed rows dedupe
  * exact normalized evidence and thread bindings, including on reentry.
  * Legacy state-only rows conservatively fence state entries because their
  * delivered evidence is unknown; same-state changes remain eligible. The
@@ -161,6 +164,10 @@ export interface BoardPlanDrop {
   itemId: string;
   state: WorkItemState;
   reason: string;
+  /** Envelope channel label the notice would have routed to. */
+  channel: string;
+  /** Exact channel_ref the notice would have replied into, or null. */
+  thread: string | null;
 }
 
 export interface BoardNotifyPlan {
@@ -336,7 +343,7 @@ export function planNotifications(
     const state = t.to as BoardNotifyState;
     const missing = missingNoticeEvidence(t, state);
     if (missing !== null) {
-      dropped.push({ itemId: t.itemId, state, reason: missing });
+      dropped.push({ itemId: t.itemId, state, reason: missing, channel: t.sourceChannel, thread: t.sourceThread });
       try { log?.(`board-notify ${t.itemId}: ${missing}`); } catch { /* logging never breaks the plan */ }
       continue;
     }
@@ -360,7 +367,7 @@ export function planNotifications(
       || (sentLedger.has(entryKey) && !sentLedger.has(provenanceKey(t.itemId, state, 'modern')));
     const entered = t.from !== t.to;
     if (sentLedger.has(deltaKey) || oldReceipt || planned.has(deltaKey) || (entered && legacy)) {
-      dropped.push({ itemId: t.itemId, state, reason: `${state} dropped: already notified` });
+      dropped.push({ itemId: t.itemId, state, reason: `${state} dropped: already notified`, channel: t.sourceChannel, thread: t.sourceThread });
       continue;
     }
     planned.add(deltaKey);
@@ -426,6 +433,107 @@ export function boardNotifyLedgerPath(stateDir: string): string {
 
 export function boardNotifySnapshotPath(stateDir: string): string {
   return join(stateDir, SNAPSHOT_FILE);
+}
+
+const ATTEMPTS_FILE = 'attempts.jsonl';
+
+/** `<stateDir>/attempts.jsonl` — the per-pass outcome journal. sent.jsonl
+ * records only durable receipts by design, so plan drops and failed send
+ * attempts used to leave no trace outside the overwritten last-run
+ * report; this append-only journal is that trace. */
+export function boardNotifyAttemptsPath(stateDir: string): string {
+  return join(stateDir, ATTEMPTS_FILE);
+}
+
+/** One non-delivered notify outcome. 'plan' rows are planner drops
+ * (outcome 'drop', reason the planner's bounded drop text); 'send' rows
+ * are send results that are not durable receipts (outcome the send
+ * status — 'refused', 'unavailable' or 'no-sender'). Delivered
+ * 'sent'/'duplicate' results are never journaled: sent.jsonl already
+ * owns them. */
+export interface BoardNotifyAttemptRow {
+  v: 1;
+  at: string;
+  itemId: string;
+  state: string;
+  channel: string;
+  thread: string | null;
+  stage: 'plan' | 'send';
+  outcome: string;
+  reason: string;
+}
+
+/** Build one bounded, scrubbed attempt row; null when the inputs cannot
+ * carry the contract (unparseable timestamp, empty identity fields). */
+export function boardNotifyAttemptRow(input: {
+  at: string;
+  itemId: string;
+  state: string;
+  channel: string;
+  thread: string | null;
+  stage: 'plan' | 'send';
+  outcome: string;
+  reason: string;
+}): BoardNotifyAttemptRow | null {
+  const atMs = Date.parse(input.at);
+  if (!Number.isFinite(atMs)) return null;
+  const itemId = field(scrubSecrets(input.itemId), 128);
+  const channel = field(scrubSecrets(input.channel), 64);
+  const state = field(input.state, 32);
+  const outcome = field(input.outcome, 32);
+  if (itemId === '' || channel === '' || state === '' || outcome === '') return null;
+  const thread = input.thread === null ? null : field(scrubSecrets(input.thread), 256);
+  return {
+    v: 1, at: new Date(atMs).toISOString(), itemId, state, channel,
+    thread: thread === '' ? null : thread,
+    stage: input.stage, outcome,
+    reason: field(scrubSecrets(input.reason), 256),
+  };
+}
+
+/** Fold one completed pass's plan drops and non-delivered send results
+ * into attempt rows — the durable trace sent.jsonl deliberately lacks.
+ * Rows the contract cannot carry are skipped, never guessed. */
+export function boardNotifyAttemptRows(
+  plan: BoardNotifyPlan,
+  results: readonly BoardSendResult[],
+  at: string,
+): BoardNotifyAttemptRow[] {
+  const rows: BoardNotifyAttemptRow[] = [];
+  for (const drop of plan.dropped) {
+    const row = boardNotifyAttemptRow({
+      at, itemId: drop.itemId, state: drop.state, channel: drop.channel,
+      thread: drop.thread, stage: 'plan', outcome: 'drop', reason: drop.reason,
+    });
+    if (row !== null) rows.push(row);
+  }
+  for (const result of results) {
+    if (result.status === 'sent' || result.status === 'duplicate') continue;
+    const row = boardNotifyAttemptRow({
+      at, itemId: result.notice.itemId, state: result.notice.state,
+      channel: result.notice.sourceChannel, thread: result.notice.sourceThread,
+      stage: 'send', outcome: result.status, reason: result.reason ?? '',
+    });
+    if (row !== null) rows.push(row);
+  }
+  return rows;
+}
+
+/** Append this pass's attempt rows; creates the private state dir on
+ * first use. Best-effort evidence capture — returns ok:false rather than
+ * throwing so a journal failure can never change the notify pass. */
+export function appendBoardNotifyAttempts(
+  stateDir: string,
+  rows: readonly BoardNotifyAttemptRow[],
+): { ok: true } | { ok: false } {
+  try {
+    if (rows.length === 0) return { ok: true };
+    ensurePrivateDirectory(stateDir);
+    const path = boardNotifyAttemptsPath(stateDir);
+    appendFileSync(path, `${rows.map(row => JSON.stringify(row)).join('\n')}\n`, { mode: 0o600 });
+    chmodSync(path, 0o600);
+    return { ok: true };
+  } catch { return { ok: false }; }
 }
 
 /** Public state keys and exact delta keys, plus internal provenance markers.

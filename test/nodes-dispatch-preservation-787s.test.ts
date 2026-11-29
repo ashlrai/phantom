@@ -10,10 +10,10 @@ import type { QueueOrderV1 } from '../src/core/queue/order-types.js';
 const now = Date.parse('2026-11-17T12:00:00Z');
 const view: NodesViewDeps = {
   peers: { now: () => new Date(now), homeDir: () => '/fake', exec: () => JSON.stringify({ BackendState: 'Running', Self: { HostName: 'local-fake' }, Peer: { x: { HostName: 'remote-fake', OS: 'macOS', Online: true } } }) },
-  readRegistry: () => ({ source: 'pool-witness', selfNode: 'local-fake', pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: { version: 'drive.nodes.v1', sequence: 1, observedAt: now, leader: null, jobs: [], nodes: [{ nodeId: 'remote-fake', session: 1, heartbeatAt: now, expiresAt: now + 30000, caps: ['codex'], slots: 1 }] } }),
+  readRegistry: () => ({ source: 'pool-witness', selfNode: 'local-fake', pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: { version: 'drive.nodes.v1', sequence: 1, observedAt: now, leader: null, jobs: [], nodes: [{ nodeId: 'remote-fake', session: 1, heartbeatAt: now, expiresAt: now + 30000, caps: ['codex', 'pack:codex-file'], slots: 1 }] } }),
   localStats: () => { throw new Error('no sample'); }, hostName: () => 'local-fake', timeZone: 'UTC',
 };
-const queue: QueueOrderV1 = { schema: 'queue.order.v1', version: 1, generatedAt: '', count: 1, parked: 0, lanes: ['codex'], jobs: [{ position: 1, id: 'job-one', repo: 'fake', lane: 'codex', tier: 'work', ageSeconds: 1, family: null, supersededBy: null }] };
+const queue: QueueOrderV1 = { schema: 'queue.order.v1', version: 1, generatedAt: '', count: 1, parked: 0, lanes: ['codex'], jobs: [{ position: 1, id: 'RQ-REVIEW-job-one', repo: 'fake', lane: 'codex', tier: 'work', ageSeconds: 1, family: null, supersededBy: null, market: null }] };
 const plan = () => buildNodesPlan(readNodesView(view), queue);
 const ok: NodeProbe = { reachable: true, cliInstalled: true, signedIn: true };
 let runs: string;
@@ -23,16 +23,16 @@ function fake(probe: NodeProbe = ok) {
   return { probe: vi.fn(async () => probe), start: vi.fn(async () => ({ started: true, why: '' })) };
 }
 function run(adapter: NodeDispatchAdapter, options: { dryRun?: boolean; job?: string; node?: string; readPlan?: () => Promise<NodesPlan> } = {}) {
-  return dispatchNodeJob({ adapter, runsDir: runs, self: 'local-fake', readPlan: options.readPlan ?? (async () => plan()) }, { job: options.job ?? 'job-one', node: options.node ?? 'remote-fake', dryRun: options.dryRun ?? false });
+  return dispatchNodeJob({ adapter, runsDir: runs, self: 'local-fake', readPlan: options.readPlan ?? (async () => plan()) }, { job: options.job ?? 'RQ-REVIEW-job-one', node: options.node ?? 'remote-fake', dryRun: options.dryRun ?? false });
 }
 describe('preserved dispatch decision', () => {
   it('passes the real queue lane to the adapter and starts once', async () => {
     const adapter = fake();
-    expect(plan().assignable[0]).toMatchObject({ job: 'job-one', node: 'remote-fake', lane: 'codex' });
+    expect(plan().assignable[0]).toMatchObject({ job: 'RQ-REVIEW-job-one', node: 'remote-fake', lane: 'codex' });
     expect(await run(adapter)).toMatchObject({ accepted: true, outcome: 'started', lane: 'codex' });
     expect(adapter.probe).toHaveBeenCalledWith('remote-fake', 'codex');
     expect(adapter.start).toHaveBeenCalledOnce();
-    expect(adapter.start).toHaveBeenCalledWith({ job: 'job-one', node: 'remote-fake', lane: 'codex', branch: 'codex-bridge/job-one' });
+    expect(adapter.start).toHaveBeenCalledWith({ job: 'RQ-REVIEW-job-one', node: 'remote-fake', lane: 'codex', branch: 'codex-bridge/RQ-REVIEW-job-one' });
   });
   it('never starts on dry run, unknown, offline, missing CLI or signed-out facts', async () => {
     for (const probe of [ok, { ...ok, reachable: 'unknown' as const }, { ...ok, reachable: false }, { ...ok, cliInstalled: false }, { ...ok, signedIn: false }]) {

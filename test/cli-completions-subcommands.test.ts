@@ -60,7 +60,7 @@ describe('completions offer every dispatched verb', () => {
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
     fleet: ['stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked'],
-    nodes: ['offload'],
+    nodes: ['offload', '--discover'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
       'preparation-measurement-capture', 'preparation-measurement-compare',

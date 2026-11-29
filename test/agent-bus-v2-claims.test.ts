@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, waitClaimNextBusWorkJob, type BusClaimResult } from '../src/core/agents/bus-claims.js';
-import { acquireCoordination, listCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, listCoordination, releaseLiveClaimByOwner, settleCoordination, teamClaimKey, upsertBoardLease } from '../src/core/agents/claim-store.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
@@ -166,6 +166,103 @@ describe('executeBusClaimBody', () => {
     expect(acquire('path:ashlrai/phantom:src/*/bar/**', 'bus-lane', 600_000, 'op-2', root3)).toMatchObject({ status: 'acquired' });
   });
 
+  it('conflicts across claim paths that differ only by dot or empty segments', () => {
+    // 'src/./core' and 'src//core' name the same files as 'src/core', so a
+    // team lease on either spelling is the same prefix claim — the overlap
+    // check canonicalizes before comparing rather than missing the conflict.
+    for (const [index, spelling] of ['src/./core', 'src//core'].entries()) {
+      const root = tempDir('v2claim-');
+      const team = acquireCoordination({ root, origin: 'team',
+        key: teamClaimKey({ repo: 'ashlrai/phantom', path: spelling }), owner: 'agent:team-lane',
+        leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: `team-ev-${index}`,
+        teamTarget: { repo: 'ashlrai/phantom', path: spelling }, now: NOW });
+      expect(team.status).toBe('acquired');
+      expect(acquire('path:ashlrai/phantom:src/core/**', 'bus-lane', 600_000, `op-${index}`, root))
+        .toMatchObject({ status: 'conflict', holder: { owner: 'agent:team-lane' } });
+      expect(acquire('path:ashlrai/phantom:src/./core/x.ts', 'bus-lane', 600_000, `op-b-${index}`, root))
+        .toMatchObject({ status: 'conflict' });
+    }
+    // Provably disjoint scopes still coordinate independently.
+    const root2 = tempDir('v2claim-');
+    expect(acquireCoordination({ root: root2, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: 'src/./core' }), owner: 'agent:team-lane',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-d1',
+      teamTarget: { repo: 'ashlrai/phantom', path: 'src/./core' }, now: NOW }).status).toBe('acquired');
+    expect(acquire('path:ashlrai/phantom:src/./docs/**', 'bus-lane', 600_000, 'op-1', root2)).toMatchObject({ status: 'acquired' });
+  });
+
+  it('conflicts with a live team claim whose path canonicalizes to the repo root', () => {
+    // '.', '/', './' and '//' normalize to an empty path — the same
+    // whole-repo prefix scope claimsOverlap's `pa === ''` rule gives a team
+    // claim — so every bus path glob in the repo must conflict.
+    for (const [index, spelling] of ['.', '/', './', '//'].entries()) {
+      const root = tempDir('v2claim-');
+      const team = acquireCoordination({ root, origin: 'team',
+        key: teamClaimKey({ repo: 'ashlrai/phantom', path: spelling }), owner: 'agent:team-lane',
+        leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: `team-ev-r${index}`,
+        teamTarget: { repo: 'ashlrai/phantom', path: spelling }, now: NOW });
+      expect(team.status).toBe('acquired');
+      expect(acquire('path:ashlrai/phantom:src/**', 'bus-lane', 600_000, `op-r${index}`, root))
+        .toMatchObject({ status: 'conflict', holder: { owner: 'agent:team-lane' } });
+      expect(acquire('path:ashlrai/phantom:docs/x.md', 'bus-lane', 600_000, `op-rb${index}`, root))
+        .toMatchObject({ status: 'conflict' });
+    }
+    // The reverse order conflicts the same way: the bus glob blocks the team claim.
+    const root2 = tempDir('v2claim-');
+    expect(acquire('path:ashlrai/phantom:src/**', 'bus-lane', 600_000, 'op-1', root2)).toMatchObject({ status: 'acquired' });
+    expect(acquireCoordination({ root: root2, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: '.' }), owner: 'agent:team-lane',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-r9',
+      teamTarget: { repo: 'ashlrai/phantom', path: '.' }, now: NOW }).status).toBe('conflict');
+    // Provably disjoint scopes still coordinate independently.
+    const root3 = tempDir('v2claim-');
+    expect(acquireCoordination({ root: root3, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: '.' }), owner: 'agent:team-lane',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-r10',
+      teamTarget: { repo: 'ashlrai/phantom', path: '.' }, now: NOW }).status).toBe('acquired');
+    expect(acquire('repo:ashlrai/other', 'bus-lane', 600_000, 'op-1', root3)).toMatchObject({ status: 'acquired' });
+    expect(acquire('queue:RQ-OTHER', 'bus-lane', 600_000, 'op-2', root3)).toMatchObject({ status: 'acquired' });
+  });
+
+  it('errs toward conflict when a team claim path carries dot-dot segments', () => {
+    // `..` cannot be resolved against the bus side — claim keys reject it —
+    // so coverage is unprovable and the overlap check must conflict, never miss.
+    const root = tempDir('v2claim-');
+    const team = acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: 'a/../b' }), owner: 'agent:team-lane',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-dd',
+      teamTarget: { repo: 'ashlrai/phantom', path: 'a/../b' }, now: NOW });
+    expect(team.status).toBe('acquired');
+    expect(acquire('path:ashlrai/phantom:b/x', 'bus-lane', 600_000, 'op-1', root))
+      .toMatchObject({ status: 'conflict', holder: { owner: 'agent:team-lane' } });
+    expect(acquire('path:ashlrai/phantom:**', 'bus-lane', 600_000, 'op-2', root))
+      .toMatchObject({ status: 'conflict' });
+  });
+
+  it('exempts same-owner team leases in both acquisition orders', () => {
+    // A team lease is the soft coordination class: the same owner's other
+    // claims never block it and it never blocks the same owner's claims.
+    // Resource claim first — the team lease still acquires beside it.
+    const root = tempDir('v2claim-');
+    expect(acquire('path:ashlrai/phantom:src/x', 'alice', 600_000, 'op-1', root)).toMatchObject({ status: 'acquired' });
+    expect(acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' }), owner: 'alice',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-1',
+      teamTarget: { repo: 'ashlrai/phantom', path: 'src' }, now: NOW }).status).toBe('acquired');
+    // The reverse order must agree — before the fix this answered conflict
+    // naming the owner's own team lease as the holder.
+    const root2 = tempDir('v2claim-');
+    expect(acquireCoordination({ root: root2, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' }), owner: 'alice',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-2',
+      teamTarget: { repo: 'ashlrai/phantom', path: 'src' }, now: NOW }).status).toBe('acquired');
+    expect(acquire('path:ashlrai/phantom:src/x', 'alice', 600_000, 'op-1', root2)).toMatchObject({ status: 'acquired' });
+    // Mutual exclusion across principals is untouched: a different owner's
+    // claim still conflicts with the live team lease.
+    expect(acquire('path:ashlrai/phantom:src/x', 'bob', 600_000, 'op-2', root2))
+      .toMatchObject({ status: 'conflict', holder: { owner: 'alice' } });
+  });
+
   it('lets non-overlapping keys coexist across claim forms', () => {
     const root = tempDir('v2claim-');
     expect(acquire('repo:ashlrai/phantom', 'a', 600_000, 'op-1', root)).toMatchObject({ status: 'acquired' });
@@ -205,6 +302,66 @@ describe('executeBusClaimBody', () => {
       expect(executeBusClaimBody(body, 'op-bad', { root, now: NOW })).toEqual({ v: 2, status: 'invalid' });
     }
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
+  });
+});
+
+describe('claim origin scoping', () => {
+  it('keeps v2 renew and release verbs off message-origin queue claims', () => {
+    const root = tempDir('v2claim-origin-');
+    // A message claim dual-writes a `queue:<envelope-id>` coordination row
+    // beside its own journal; the v2 verbs manage resource claims only, so
+    // aimed at that key they answer lost and the row stays untouched —
+    // settling it here would leave the journal lease live and report drift.
+    const message = acquireCoordination({ root, origin: 'message', key: 'queue:env-1',
+      owner: 'agent:atlas', leaseMs: 600_000, leaseUntil: NOW + 600_000,
+      sourceId: 'env-1:1:123', now: NOW });
+    expect(message.status).toBe('acquired');
+    if (message.status !== 'acquired' || !message.token) throw new Error('expected acquired');
+    expect(renew('queue:env-1', message.token, 600_000, root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(release('queue:env-1', message.token, 'released', root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(release('queue:env-1', message.token, 'completed', root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(listCoordination(root, NOW).claims.find(claim => claim.key === 'queue:env-1'))
+      .toMatchObject({ origin: 'message', owner: 'agent:atlas', live: true, leaseUntil: NOW + 600_000 });
+    // The owning path still settles the same row.
+    expect(settleCoordination({ root, origin: 'message', key: 'queue:env-1',
+      token: message.token, outcome: 'released', now: NOW }).status).toBe('released');
+  });
+
+  it('keeps v2 verbs off board leases that share the queue key form', () => {
+    const root = tempDir('v2claim-origin-');
+    // A board lease on an item id that parses as a queue claim key lands as
+    // origin 'board' under the same `queue:` spelling a v2 claim uses.
+    const board = upsertBoardLease({ root, sourceId: 'item-7', owner: 'peer-1',
+      leaseUntil: NOW + 600_000, now: NOW });
+    expect(board.status).toBe('acquired');
+    if (board.status !== 'acquired' || !board.token) throw new Error('expected acquired');
+    expect(listCoordination(root, NOW).claims[0]).toMatchObject({ origin: 'board', key: 'queue:item-7', live: true });
+    expect(renew('queue:item-7', board.token, 600_000, root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(release('queue:item-7', board.token, 'released', root, NOW)).toEqual({ v: 2, status: 'lost' });
+    expect(listCoordination(root, NOW).claims[0]).toMatchObject({ origin: 'board', live: true });
+  });
+
+  it('scopes releaseLiveClaimByOwner to the caller\'s own claim class', () => {
+    const root = tempDir('v2claim-origin-');
+    const message = acquireCoordination({ root, origin: 'message', key: 'queue:env-2',
+      owner: 'agent:atlas', leaseMs: 600_000, leaseUntil: NOW + 600_000,
+      sourceId: 'env-2:1:124', now: NOW });
+    expect(message.status).toBe('acquired');
+    // A resource-class release by the same owner label cannot splice the
+    // message row — its journal would stay live and drift forever.
+    expect(releaseLiveClaimByOwner({ root, origin: 'resource', key: 'queue:env-2',
+      owner: 'agent:atlas', now: NOW }).status).toBe('lost');
+    expect(listCoordination(root, NOW).claims[0]).toMatchObject({ origin: 'message', live: true });
+    expect(releaseLiveClaimByOwner({ root, origin: 'message', key: 'queue:env-2',
+      owner: 'agent:atlas', now: NOW }).status).toBe('released');
+    // A resource row answers the same way in reverse.
+    const resource = acquireCoordination({ root, origin: 'resource', key: 'repo:a/b',
+      owner: 'lane-1', leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 's-1', now: NOW });
+    expect(resource.status).toBe('acquired');
+    expect(releaseLiveClaimByOwner({ root, origin: 'message', key: 'repo:a/b',
+      owner: 'lane-1', now: NOW }).status).toBe('lost');
+    expect(releaseLiveClaimByOwner({ root, origin: 'resource', key: 'repo:a/b',
+      owner: 'lane-1', now: NOW }).status).toBe('released');
   });
 });
 
@@ -600,6 +757,52 @@ describe('listBusClaims', () => {
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(listBusClaims({ root, now: NOW, since: bad })).toMatchObject({ status: 'invalid' });
       expect(listBusClaims({ root, now: NOW, before: bad })).toMatchObject({ status: 'invalid' });
+    }
+  });
+
+  it('pages the filtered list with limit and reports matched/omitted honestly', () => {
+    const root = tempDir('v2claim-list-');
+    acquire('queue:RQ-L1', 'seat-a', 600_000, 'op-l1', root);
+    acquire('queue:RQ-L2', 'seat-b', 600_000, 'op-l2', root);
+    acquire('queue:RQ-L3', 'seat-c', 600_000, 'op-l3', root);
+
+    // No limit: the whole filtered list returns with no page fields at all.
+    const all = listBusClaims({ root, now: NOW });
+    expect(all).toMatchObject({ status: 'ok', source: 'available' });
+    if (all.status !== 'ok') throw new Error('expected ok');
+    expect(all.claims).toHaveLength(3);
+    expect(all).not.toHaveProperty('matched');
+    expect(all).not.toHaveProperty('omitted');
+
+    // A page keeps the store's own order prefix and reports the honest cut:
+    // matched is the filtered total before the slice, omitted the claims
+    // beyond the shown page — the same pair work feed --limit reports.
+    const page = listBusClaims({ root, now: NOW, limit: 2 });
+    expect(page).toMatchObject({ status: 'ok', matched: 3, omitted: 1 });
+    if (page.status !== 'ok') throw new Error('expected ok');
+    expect(page.claims.map(row => row.key)).toEqual(all.claims.slice(0, 2).map(row => row.key));
+
+    // A limit at or beyond the filtered total shows everything, omitted 0 —
+    // and the table's own row bound always covers the whole live set.
+    expect(listBusClaims({ root, now: NOW, limit: 3 }))
+      .toMatchObject({ status: 'ok', matched: 3, omitted: 0, claims: all.claims });
+    expect(listBusClaims({ root, now: NOW, limit: 1024 }))
+      .toMatchObject({ status: 'ok', matched: 3, omitted: 0 });
+
+    // matched counts the filtered total, not the table total: one owner keeps
+    // one claim, so a page of one is the whole filtered set.
+    expect(listBusClaims({ root, now: NOW, limit: 1, owner: 'seat-a' }))
+      .toMatchObject({ status: 'ok', matched: 1, omitted: 0, claims: [{ owner: 'seat-a' }] });
+    // The page applies after the other filters in store order.
+    expect(listBusClaims({ root, now: NOW, limit: 1, owner: 'seat-b' }))
+      .toMatchObject({ status: 'ok', matched: 1, omitted: 0, claims: [{ key: 'queue:RQ-L2' }] });
+    expect(listBusClaims({ root, now: NOW, limit: 2, contains: 'rq-l' }))
+      .toMatchObject({ status: 'ok', matched: 3, omitted: 1 });
+
+    // Out-of-range or non-integer limits are invalid, never a silent widen
+    // or an invented empty page.
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1025]) {
+      expect(listBusClaims({ root, now: NOW, limit: bad })).toMatchObject({ status: 'invalid' });
     }
   });
 });
@@ -1073,7 +1276,7 @@ describe('POST /api/verse/agent-bus claim operations', () => {
     let wire: unknown;
     const res = {
       headersSent: false,
-      writeHead(code: number) { status = code; this.headersSent = true; },
+      writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
       end(payload: string) { wire = JSON.parse(payload); },
     } as unknown as ServerResponse;
     const ctx = { cfg: {}, token: HTTP_TOKEN, allowDispatch, readSession: { id: 'fake-session', expiresAt: now + 60_000 } } as VerseApiContext;

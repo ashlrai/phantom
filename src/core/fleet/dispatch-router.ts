@@ -109,7 +109,7 @@ export const LANE_DEFAULT_SLOTS: Readonly<Record<FleetEngine, number>> = Object.
 });
 
 /** Local lane width while Mason is present. */
-export const PRESENCE_LOCAL_SLOTS = 2;
+const PRESENCE_LOCAL_SLOTS = 2;
 
 /** A Claude Code transcript younger than this means Mason is at the keyboard. */
 export const PRESENCE_WINDOW_MS = 15 * 60_000;
@@ -430,7 +430,7 @@ export function laneStates(
  * Working-set estimate by difficulty, before the item's own text. An
  * ESTIMATE (like context-math's overheads), never shown as a measurement.
  */
-export const WORKING_SET_TOKENS: Readonly<Record<RoutingDifficulty, number>> = Object.freeze({
+const WORKING_SET_TOKENS: Readonly<Record<RoutingDifficulty, number>> = Object.freeze({
   low: 8_000,
   medium: 20_000,
   high: 48_000,

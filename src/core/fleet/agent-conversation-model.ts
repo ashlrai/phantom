@@ -122,6 +122,9 @@ export interface AgentConversations {
   /** Every thread the filters kept before `limit` cut the page; null when
    * `conversations` is null, the same unknown-stays-unknown rule. */
   matched: number | null;
+  /** Matched threads beyond the shown page (`matched` minus
+   * `conversations.length`); null when `matched` is null. */
+  omitted: number | null;
   waiting: number | null;
   skipped: number;
 }

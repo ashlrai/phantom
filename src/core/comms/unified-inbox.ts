@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates forty local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates forty-five local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -144,6 +144,15 @@
  *               and edges projections deliberately exclude it as "not agent
  *               mail" — act: `phm agents bus show`, `phm agents bus
  *               dead-letters`, `phm comms bus read --to bus.dead-letter`.
+ *               Every live `forum.mention` envelope lists too, as
+ *               `forum-mention`: the fleet forum's wake into the bus —
+ *               the forum store keeps the post and its thread, so this
+ *               envelope is the only bus-side trace that someone pulled
+ *               the `to` addressee into a forum thread, and without the
+ *               item a live mention is visible only inside the
+ *               addressee's own inbox mail until the wake TTL lapses —
+ *               act: `phm agents bus show`, `phm comms bus read --to
+ *               <addressee>`.
  *               When the claims table itself
  *               cannot be read the section reports 'degraded' and still lists
  *               candidates rather than hiding possibly unclaimed work; a
@@ -347,6 +356,33 @@
  *               store schema is mirrored locally for the Tier-1 closure, so
  *               this source and the org-sync/org-board reads can never
  *               disagree about whether the store is trustworthy.
+ *   subagents   unsettled `subagent.v1` records — the held child plans
+ *               `phm subagent spawn --apply` persists under
+ *               `~/.ashlr/subagents/` awaiting the scoped-dispatch path
+ *               their own `next_step` names. Until now the only surfaces
+ *               were `phm subagent list --parent` and `phm subagent result
+ *               <id>` — a parent had to be known before its children could
+ *               be seen, so queued child work accumulated invisibly. Each
+ *               `planned`/`held`/`running` record lists one warn,
+ *               non-blocking item — spawning children is agent work, never
+ *               Mason-blocking — with `since` the record's `created_at`,
+ *               `expiresAt` null (a held record waits for dispatch wiring
+ *               or a result record, never a guessed deadline), the record
+ *               id as its item ref and acts `phm subagent result <id>` /
+ *               `phm subagent list --parent <parent>`; `completed`,
+ *               `failed` and `refused` records are settled decisions and
+ *               never list. The record carries no task text and no provable
+ *               job citation — `parent_id` is a session label, not a bus
+ *               job — so items keep `jobIds` absent and `--job` never
+ *               matches. The `subagent.v1` schema is mirrored locally for
+ *               the Tier-1 closure (the same rule the org-outbox read
+ *               follows); a record file that fails the mirror or sits past
+ *               the bounded scan could hide a held plan, so `unreadable`/
+ *               `truncated` degrade the source — pending stays a stated
+ *               floor, never a complete count passed off as fact. An absent
+ *               store is 'missing' (no child was ever planned); an
+ *               uninspectable or non-private one 'unavailable'. Act:
+ *               `phm subagent result`, `phm subagent list`.
  *   gmail       one item per inbox in the saved Gmail archive plan whose unread
  *               count is over its target (`phm fleet gmail-archive-plan`). A
  *               read of the saved plan only: no mail is read, moved or deleted.
@@ -899,7 +935,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
@@ -992,7 +1028,7 @@ const SUGGESTED_LEASE_MS = 600_000;
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread',
   'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'board', 'work-board', 'conversations', 'wakes', 'seats',
-  'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
+  'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
   'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
   'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery',
@@ -1016,9 +1052,9 @@ export const isUnifiedInboxSeverity = (value: string): value is UnifiedInboxSeve
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
-  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'mailbox-message',
+  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'mailbox-message',
   'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
-  'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'gmail-over-target',
+  'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
@@ -1394,6 +1430,10 @@ export interface UnifiedInboxOptions {
   readSessionHandoffs?: (options: { runsDir?: string }) => SessionHandoffList;
   /** Org-plane outbox seam; default reads `<runsDir>/org/agents.json` like `phm fleet org-sync`/`org-board`. */
   readOrgOutbox?: (options: { runsDir?: string }) => OrgOutboxRead;
+  /** Subagent-store seam; default reads `subagent.v1` record files under `subagentStoreDir` through the schema mirror below — the same records `phm subagent list`/`result` serve. */
+  readSubagents?: (options: { dir?: string }) => SubagentStoreRead;
+  /** Directory override for the default subagent-store read; default `~/.ashlr/subagents`, the path `phm subagent` resolves under the real home. */
+  subagentStoreDir?: string;
   readRequests?: typeof readCommsRequests;
   /** Test seam: the request TTL `expiresAt` uses; default resolves cfg.comms.requestTtlHours like dispatch. */
   requestTtlMs?: number;
@@ -2368,7 +2408,56 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
           expiresAt: iso(now + envelope.ttl),
           act: [
             `phm agents bus show ${envelope.id}`,
+            'phm agents bus dead-letters',
             `phm comms bus read --to ${BUS_DEAD_LETTER_ADDRESS}`,
+          ],
+        });
+        continue;
+      }
+      // A forum mention is the fleet forum's wake into the bus: the forum
+      // store keeps the post and its thread, this envelope is the only
+      // trace the bus carries that someone pulled the `to` addressee into
+      // a forum thread. It is neither claimable work nor feed traffic, so
+      // without this branch a live mention is visible only inside the
+      // addressee's own inbox mail — and only until the wake TTL lapses —
+      // while finding it otherwise takes a forum read this view cannot
+      // run. Listing it here keeps the one pending view honest about
+      // mentions that would otherwise need the forum store to discover.
+      // Agent coordination, never Mason-blocking.
+      if (busBodyKind(envelope.body) === 'forum.mention') {
+        // busBodyKind matched, so the body is a non-array object; every
+        // field below is read defensively because stored bodies are
+        // untrusted data.
+        const record = envelope.body as Record<string, unknown>;
+        const mentionField = (key: string): string | null => {
+          const value = record[key];
+          return typeof value === 'string' && value.trim() ? value : null;
+        };
+        const threadId = mentionField('threadId');
+        const postId = mentionField('postId');
+        const channelId = mentionField('channelId');
+        const detail = oneLine([
+          threadId === null ? null : `thread ${threadId}`,
+          postId === null ? null : `post ${postId}`,
+          channelId === null ? null : `channel ${channelId}`,
+          `from ${envelope.from}`,
+          `cursor ${receipt.cursor}`,
+        ].filter((part): part is string => part !== null).join(' · '), DETAIL_MAX);
+        covered.envelopes.add(envelope.id);
+        items.push({
+          id: `bus-mention:${envelope.id}`,
+          source: 'bus',
+          kind: 'forum-mention',
+          severity: envelope.priority === 'P0' ? 'high' : 'warn',
+          blocking: false,
+          title: oneLine(`forum mention for ${envelope.to}: ${busBodySummary(envelope.body) ?? 'forum thread'}`, TITLE_MAX),
+          detail: detail || null,
+          since: iso(receipt.receivedAt),
+          expiresAt: iso(now + envelope.ttl),
+          ...jobIdsField(busBodyJobIds(envelope.body)),
+          act: [
+            `phm agents bus show ${envelope.id}`,
+            `phm comms bus read --to ${envelope.to}`,
           ],
         });
         continue;
@@ -3486,6 +3575,185 @@ function orgOutboxItems(read: NonNullable<UnifiedInboxOptions['readOrgOutbox']>,
     act: ['phm fleet org-sync --apply', 'phm fleet org-board'],
   }));
   return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
+ * The `subagent.v1` record schema, restated locally: the canonical module
+ * (`src/core/subagent/spawn.ts`) sits outside the Tier-1 authority import
+ * closure and this file cannot import it without growing that closure, so
+ * the record shape — every field `subagentRecordSchema` validates, strict —
+ * is mirrored here field for field, the same way the org-plane schema is
+ * mirrored above. A schema or validation change on the subagent side must
+ * move this mirror too; until then both reads agree on what the store says.
+ */
+const subagentRecordMirrorSchema = z.object({
+  schema: z.literal('subagent.v1'),
+  id: z.string().regex(/^sa-[a-f0-9]{16}$/),
+  parent_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  depth: z.number().int().positive(),
+  tier: z.enum(['frontier', 'work', 'mid', 'fast']),
+  lane: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/).nullable(),
+  model: z.string().nullable(),
+  tools_allowed: z.array(z.enum(['read', 'search', 'edit', 'test', 'shell', 'web'])),
+  write_scope: z.array(z.string()),
+  max_tokens: z.number().int().positive(),
+  max_cost_class: z.enum(['local', 'included', 'metered']),
+  state: z.enum(['planned', 'held', 'refused', 'running', 'completed', 'failed']),
+  result_ref: z.string().nullable(),
+  created_at: z.string().datetime(),
+  reason_codes: z.array(z.string()),
+  task_digest: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+export type SubagentStoreRecord = z.infer<typeof subagentRecordMirrorSchema>;
+
+/** The resolved subagent-store read: 'missing' a verified-absent directory
+ * (no record can exist), 'unavailable' a store that cannot be inspected or
+ * fails the private-storage gate (the record set is unknown, never an empty
+ * list), 'available' the full bounded scan. `truncated` marks a scan that
+ * stopped at its file or byte bound — `records` is then a floor, never a
+ * complete list passed off as fact. `unreadable` counts `sa-*.json` files
+ * that exist but fail the mirror (torn or hostile writes could hide a held
+ * plan). */
+export interface SubagentStoreRead {
+  state: 'missing' | 'available' | 'unavailable';
+  records: SubagentStoreRecord[];
+  truncated: boolean;
+  unreadable: number;
+}
+
+/** Bounds mirroring the canonical reader's own caps: at most 500 record
+ * files, each at most 1 MiB (`readBounded`'s limit in spawn.ts), with an
+ * 8 MiB cumulative budget so a hostile store cannot make the inbox read
+ * unbounded data. */
+const SUBAGENT_STORE_MAX_FILES = 500;
+const SUBAGENT_RECORD_MAX_BYTES = 1024 * 1024;
+const SUBAGENT_STORE_MAX_BYTES = 8 * 1024 * 1024;
+const SUBAGENT_FILE = /^sa-[a-f0-9]{16}\.json$/;
+
+/** `~/.ashlr/subagents` under the real home — the same resolution
+ * `store(options)` applies in `src/core/subagent/spawn.ts` with its default
+ * `home`. */
+function subagentStoreDir(dir: string | undefined): string {
+  return dir ?? join(homedir(), '.ashlr/subagents');
+}
+
+/**
+ * Read the subagent record store the way `readSubagentRecords` does —
+ * `sa-<16 hex>.json` files only (any other name is definitionally not a
+ * record, the same null the canonical per-id read returns), each through
+ * `readStableRegularFile` under the store directory as anchor so symlink,
+ * non-private and unstable files never reach the parser — but reporting
+ * the honest store state the canonical reader's empty-list contract
+ * cannot: absent directory 'missing', unsafe or unlistable directory
+ * 'unavailable', per-file failures counted in `unreadable` and bound hits
+ * in `truncated`. Records come back oldest first by `created_at`, the same
+ * order `readSubagentRecords` sorts.
+ */
+function readSubagentStoreSource(options: { dir?: string }): SubagentStoreRead {
+  const empty = { records: [] as SubagentStoreRecord[], truncated: false, unreadable: 0 };
+  const dir = subagentStoreDir(options.dir);
+  let stat;
+  try { stat = lstatSync(dir); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { state: 'missing', ...empty }
+      : { state: 'unavailable', ...empty };
+  }
+  // The private-storage gate `readStableRegularFile` applies to the anchor:
+  // a symlinked, non-directory, other-writable or foreign-owned store fails
+  // it, so its records are untrusted — 'unavailable', never a partial list.
+  if (stat.isSymbolicLink() || !stat.isDirectory() ||
+      (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return { state: 'unavailable', ...empty };
+  }
+  let names: string[];
+  try { names = readdirSync(dir); }
+  catch { return { state: 'unavailable', ...empty }; }
+  const records: SubagentStoreRecord[] = [];
+  let unreadable = 0;
+  let truncated = false;
+  let bytes = 0;
+  for (const name of names.filter(n => SUBAGENT_FILE.test(n)).sort()) {
+    if (records.length + unreadable >= SUBAGENT_STORE_MAX_FILES ||
+        bytes + SUBAGENT_RECORD_MAX_BYTES > SUBAGENT_STORE_MAX_BYTES) {
+      truncated = true;
+      break;
+    }
+    const read = readStableRegularFile(join(dir, name), {
+      anchorPath: dir, maxFileBytes: SUBAGENT_RECORD_MAX_BYTES,
+      remainingBytes: SUBAGENT_STORE_MAX_BYTES - bytes,
+    });
+    if (!read.ok) {
+      // 'byte-limit' means the cumulative budget ran out mid-store — more
+      // records may exist beyond it, so the scan is a floor, not a gap.
+      if (read.reason === 'byte-limit') { truncated = true; break; }
+      unreadable += 1;
+      continue;
+    }
+    bytes += read.bytesRead;
+    try {
+      const parsed = subagentRecordMirrorSchema.parse(JSON.parse(read.text));
+      // The canonical reader binds the record id to its filename; a record
+      // filed under another id's name is not that record.
+      if (parsed.id !== name.slice(0, -'.json'.length)) { unreadable += 1; continue; }
+      records.push(parsed);
+    } catch { unreadable += 1; }
+  }
+  records.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return { state: 'available', records, truncated, unreadable };
+}
+
+/** Record states that still owe the factory work: `planned`/`held` await
+ * the scoped-dispatch path, `running` awaits its result record.
+ * `completed`/`failed` are settled outcomes and `refused` a settled
+ * refusal — none is pending work. */
+const SUBAGENT_UNSETTLED_STATES: ReadonlySet<string> = new Set(['planned', 'held', 'running']);
+
+/**
+ * Unsettled subagent records — the held child plans `phm subagent spawn
+ * --apply` persists and nothing else lists fleet-wide. `phm subagent list`
+ * needs a parent id up front and `phm subagent result` one record id, so a
+ * parent had to be known before its queued children could be seen; this
+ * source is the fleet-wide read of the same store. Each unsettled record
+ * lists one warn, non-blocking item — child spawning is agent coordination,
+ * never Mason-blocking — with `since` the record's `created_at` and
+ * `expiresAt` null: a held record waits for the dispatch path its
+ * `next_step` names or a `recordSubagentResult` settle, never a guessed
+ * deadline. The record keeps only a task digest, never task text, and
+ * `parent_id` is a session label rather than a provable bus job citation,
+ * so items carry no `jobIds` and `--job` never matches. An absent store is
+ * 'missing' (no child was ever planned), an uninspectable or non-private
+ * one 'unavailable' with a null pending — the record set is unknown, never
+ * an empty store passed off as fact — and `unreadable`/`truncated` degrade
+ * the source so pending stays a stated floor.
+ */
+function subagentItems(read: NonNullable<UnifiedInboxOptions['readSubagents']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: SubagentStoreRead;
+  try { result = read({ dir: options.subagentStoreDir }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = result.records
+    .filter(record => SUBAGENT_UNSETTLED_STATES.has(record.state))
+    .map((record): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `subagents:${record.id}`,
+      source: 'subagents',
+      kind: 'subagent-plan',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Subagent ${record.id}: ${record.state}`, TITLE_MAX),
+      detail: oneLine(`parent ${record.parent_id} · depth ${record.depth} · tier ${record.tier}` +
+        ` · lane ${record.lane ?? 'unrouted'}${record.model === null ? '' : ` · ${record.model}`}` +
+        ` · scope ${record.write_scope.join(' ') || 'none'}` +
+        ` · ${record.reason_codes.join(', ') || 'no reasons'}`, DETAIL_MAX) || null,
+      since: record.created_at,
+      expiresAt: null,
+      act: [`phm subagent result ${record.id}`, `phm subagent list --parent ${record.parent_id}`],
+    }));
+  const degraded = result.truncated || result.unreadable > 0;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 function gmailItems(read: typeof readGmailArchivePlanLatest, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -5234,6 +5502,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const sessionHandoffs = sessionHandoffItems(options.readSessionHandoffs ?? ((o) => listSessionHandoffs(
     o.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), { state: 'open' })), options);
   const orgOutbox = orgOutboxItems(options.readOrgOutbox ?? readOrgPlaneOutbox, options);
+  const subagents = subagentItems(options.readSubagents ?? readSubagentStoreSource, options);
   const gmail = gmailItems(options.readGmailPlans ?? readGmailArchivePlanLatest, options.runsDir);
   const linkedin = linkedInItems(options.readLinkedIn ?? readLinkedInDrop, options.runsDir, now);
   const requests = requestItems(options.readRequests ?? readCommsRequests, now, options.requestTtlMs);
@@ -5284,6 +5553,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'peer-inbox': peerInbox.report,
     'session-handoff': sessionHandoffs.report,
     'org-outbox': orgOutbox.report,
+    subagents: subagents.report,
     gmail: gmail.report,
     linkedin: linkedin.report,
     requests: requests.report,
@@ -5308,7 +5578,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'dispatch-stuck': dispatchStuck.report,
     'apps-recovery': appsRecovery.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };

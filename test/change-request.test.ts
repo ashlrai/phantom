@@ -32,11 +32,11 @@ it('queues once and deduplicates against the existing drop job', async () => {
   expect(queued.jobId).toMatch(/^RQ-PHX-UIREQ[A-F0-9]{12}$/);
   expect(await submit()).toEqual({ status: 'duplicate', jobId: queued.jobId });
 });
-it('defers when the drop-job prompt queue is full', async () => {
-  const promptDir = join(runsRoot, 'queue', 'prompts');
-  await mkdir(promptDir, { recursive: true });
-  await Promise.all(Array.from({ length: 40 }, (_, i) =>
-    writeFile(join(promptDir, `RQ-PHX-Q${String(i).padStart(4, '0')}.md`), 'queued\n')));
+it('defers when the drop-job ready queue is full', async () => {
+  const queue = join(runsRoot, 'queue');
+  await mkdir(queue, { recursive: true });
+  const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-JOB${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-JOB${i}.md`);
+  await writeFile(join(queue, 'ready.tsv'), rows.join('\n'));
   expect(await submit()).toEqual({ status: 'deferred', reason: 'queue-full' });
   expect(await exists(changeRequestStatusPath(statusRoot))).toBe(false);
   expect(await exists(join(runsRoot, 'leader', 'drop', 'claude'))).toBe(false);

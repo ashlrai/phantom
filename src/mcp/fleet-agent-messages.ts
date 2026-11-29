@@ -30,7 +30,8 @@
  * The result is the projection untouched plus the MCP envelope metadata:
  * `source` keeps missing/unavailable honest — an unreadable store is
  * never an invented empty timeline — `matched` always reports the true
- * filtered total before the `limit` cap, `skipped` counts damaged bus
+ * filtered total before the `limit` cap, `omitted` the matched rows beyond
+ * the shown page, `skipped` counts damaged bus
  * rows, and `jobState` feed evidence on job-citing bodies degrades to
  * unavailable rather than a guessed job. Read-only: routing labels are
  * data, never authenticated identity; no caller root, path or cwd is
@@ -166,10 +167,10 @@ export type FleetAgentMessagesResult = AgentMessages & {
  * One timeline page through the shared `readAgentMessages` projection —
  * the identical read `phm messages` and the API endpoint run, so
  * classification, conversation grouping, identity-label matching,
- * row-level thread/channel filtering, `matched`/`skipped` honesty and
+ * row-level thread/channel filtering, `matched`/`omitted`/`skipped` honesty and
  * job feed-state annotation can never diverge between the CLI, the API,
  * the desktop panes and this tool. The projection's `source`,
- * `messages`, `matched` and `skipped` pass through untouched — a missing
+ * `messages`, `matched`, `omitted` and `skipped` pass through untouched — a missing
  * or unreadable store stays `missing`/`unavailable`, never an invented
  * empty timeline — under the standard MCP envelope metadata.
  */

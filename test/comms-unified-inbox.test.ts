@@ -16,7 +16,8 @@ import { appendDraft as appendCommsDraft, writeInbox as writeCommsInbox, type Co
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { emptyOwnerSettings, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { acceptOwnerInbound, postOwnerNotice, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
-import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { readUnifiedInbox, UNIFIED_INBOX_MAX_ITEMS, type AppsRecoverySourceRead, type DispatchStuckSourceRead, type JobsStuckSourceRead, type QueueParkedRead, type RouterQueueStuckRead, type StuckFixesSourceRead, type StrandedWorkSourceRead, type SubagentStoreRead, type UnifiedInbox, type UnifiedInboxOptions } from '../src/core/comms/unified-inbox.js';
+import { writeSubagentRecord } from '../src/core/subagent/spawn.js';
 import type { ParkedGroup, ParkedMetDep, ParkedUnmetDep } from '../src/core/fleet/runs-parked-queue.js';
 import type { StuckFixRow } from '../src/core/fleet/stuck-fixes.js';
 import type { StrandedItem } from '../src/core/fleet/stranded-work.js';
@@ -941,7 +942,7 @@ describe('dead-letter reports in the bus source', () => {
       detail: 'reason exhausted · 2 attempts · kind task · original orig-env-1 · correlation corr-dead-1 · cursor 1',
       since: new Date(now).toISOString(),
       expiresAt: new Date(now + 7 * 24 * 3_600_000).toISOString(),
-      act: [`phm agents bus show ${id}`, 'phm comms bus read --to bus.dead-letter'],
+      act: [`phm agents bus show ${id}`, 'phm agents bus dead-letters', 'phm comms bus read --to bus.dead-letter'],
     });
     expect(items[0]!.jobIds).toBeUndefined();
     expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
@@ -1003,6 +1004,83 @@ describe('dead-letter reports in the bus source', () => {
     expect(byJob.total).toBe(0);
     const work = await read({ filter: { kind: 'bus-work' } });
     expect(work.items.map(i => i.id)).toEqual(['bus:kind-work-neighbor']);
+  });
+});
+
+describe('forum mentions in the bus source', () => {
+  /** The forum's wake body (forum/service.ts defaultDeliver): a `type`-keyed
+   * notice — channelId, threadId, postId and a bounded excerpt — posted from
+   * 'forum' to the mentioned agent's callsign under a ten-minute TTL. */
+  const mentionBody = (over: { channelId?: string; threadId?: string; postId?: string; excerpt?: string } = {}) => ({
+    type: 'forum.mention',
+    channelId: over.channelId ?? 'general',
+    threadId: over.threadId ?? 't-abc123',
+    postId: over.postId ?? 'p-def456',
+    excerpt: over.excerpt ?? '@devin-lead can you sanity-check the shed plan?',
+  });
+  const postMention = (body: unknown, extra: { priority?: 'P0' | 'P1' | 'P2' | 'P3'; ttl?: number; at?: number; to?: string } = {}) =>
+    postV2Body(body as BusJsonValue, { from: 'forum', to: extra.to ?? 'devin-lead', priority: extra.priority ?? 'P2', ttl: extra.ttl ?? 600_000, at: extra.at });
+
+  it('lists a live mention naming the addressee, thread and post with inspect acts', async () => {
+    const id = postMention(mentionBody());
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id)).toEqual([`bus-mention:${id}`]);
+    expect(items[0]).toMatchObject({
+      kind: 'forum-mention', severity: 'warn', blocking: false,
+      title: 'forum mention for devin-lead: forum.mention general: @devin-lead can you sanity-check the shed plan?',
+      detail: 'thread t-abc123 · post p-def456 · channel general · from forum · cursor 1',
+      since: new Date(now).toISOString(),
+      expiresAt: new Date(now + 600_000).toISOString(),
+      act: [`phm agents bus show ${id}`, 'phm comms bus read --to devin-lead'],
+    });
+    expect(items[0]!.jobIds).toBeUndefined();
+    expect(inbox.sources.bus).toEqual({ state: 'healthy', pending: 1 });
+  });
+
+  it('drops an expired mention and never mistakes one for claimable work', async () => {
+    postMention(mentionBody(), { ttl: 1, at: now - 10_000 });
+    const live = postMention(mentionBody());
+    postWork('still-work');
+    const inbox = await read();
+    const items = inbox.items.filter(i => i.source === 'bus');
+    expect(items.map(i => i.id).sort()).toEqual([`bus-mention:${live}`, 'bus:still-work']);
+    expect(items.find(i => i.id === `bus-mention:${live}`)).toMatchObject({ kind: 'forum-mention' });
+    expect(items.find(i => i.id === 'bus:still-work')).toMatchObject({ kind: 'bus-work' });
+  });
+
+  it('filters by its own kind without joining --job or the work kinds', async () => {
+    const id = postMention(mentionBody());
+    postWork('mention-neighbor');
+    const mentions = await read({ filter: { kind: 'forum-mention' } });
+    expect(mentions.items.map(i => i.id)).toEqual([`bus-mention:${id}`]);
+    expect(mentions.items[0]!.source).toBe('bus');
+    // A mention names no job citation, so --job never claims one.
+    const byJob = await read({ filter: { kind: 'forum-mention', job: 'RQ-NOTHING' } });
+    expect(byJob.total).toBe(0);
+    const work = await read({ filter: { kind: 'bus-work' } });
+    expect(work.items.map(i => i.id)).toEqual(['bus:mention-neighbor']);
+  });
+
+  it('scrubs secret-shaped excerpt text before it reaches the item', async () => {
+    const id = postMention(mentionBody({ excerpt: 'use key sk-abcdefghijklmnop for the eval' }));
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === `bus-mention:${id}`)!;
+    expect(item).toMatchObject({ kind: 'forum-mention' });
+    expect(item.title).toContain('[REDACTED]');
+    expect(item.title).not.toContain('sk-abcdefghijklmnop');
+    expect(JSON.stringify(item)).not.toContain('sk-abcdefghijklmnop');
+  });
+
+  it('keeps unknown mention fields out of the detail rather than guessing', async () => {
+    const id = postMention({ type: 'forum.mention' });
+    const inbox = await read();
+    const item = inbox.items.find(i => i.id === `bus-mention:${id}`)!;
+    expect(item).toMatchObject({
+      kind: 'forum-mention', severity: 'warn',
+      title: 'forum mention for devin-lead: forum thread',
+      detail: 'from forum · cursor 1',
+    });
   });
 });
 
@@ -1138,10 +1216,13 @@ describe('agent conversation threads in the unified inbox', () => {
   });
 
   it('reports unavailable and degraded reads honestly and uses the seam', async () => {
-    const convStub = (over: Partial<AgentConversations>): AgentConversations => ({
-      schema: 'agents.conversations.v1', version: 1, generatedAt: new Date(now).toISOString(),
-      source: 'available', conversations: [], matched: 0, waiting: 0, skipped: 0, ...over,
-    });
+    const convStub = (over: Partial<AgentConversations>): AgentConversations => {
+      const merged = { schema: 'agents.conversations.v1' as const, version: 1 as const,
+        generatedAt: new Date(now).toISOString(), source: 'available' as const,
+        conversations: [] as AgentConversations['conversations'], matched: 0 as AgentConversations['matched'],
+        waiting: 0 as AgentConversations['waiting'], skipped: 0, ...over };
+      return { ...merged, omitted: merged.matched === null || merged.conversations === null ? null : merged.matched - merged.conversations.length };
+    };
     const seen: unknown[] = [];
     const degraded = await readUnifiedInbox({ runsDir, busRoot, now: () => now,
       readConversations: (query) => { seen.push(query); return convStub({ skipped: 2 }); } });
@@ -4161,7 +4242,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--frame <cli>] [--json]');
+    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json'],
       ['--id'], ['--id', 'has space'], ['--id', 'x'.repeat(257)]]) {
       expect(await command(args)).toBe(2);
@@ -4172,7 +4253,7 @@ describe('phm comms inbox cli', () => {
   });
 
   it('filters the unified JSON view by source, severity and blocking', async () => {
-    const { command, json } = setupCli();
+    const { command, lines, json } = setupCli();
     writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- Rotate the deploy secret for the example app\n');
     postWork('cli-bus', { priority: 'P0' });
     postWork('cli-bus2');
@@ -4195,6 +4276,22 @@ describe('phm comms inbox cli', () => {
     expect(report.filter).toEqual({ blocking: true });
     expect(report.total).toBe(1);
     expect(report.items[0]!.source).toBe('needs-you');
+
+    // --non-blocking is the complement the ?blocking=false query param and
+    // fleet_comms_inbox's blocking:false already serve: only items that do
+    // not block, with the same filter echo and unfiltered source counts.
+    expect(await command(['--non-blocking', '--json'])).toBe(0);
+    report = json();
+    expect(report.filter).toEqual({ blocking: false });
+    expect(report.total).toBe(2);
+    expect(report.items.every(i => i.blocking === false)).toBe(true);
+    expect(report.items.map(i => i.source).sort()).toEqual(['bus', 'bus']);
+    expect(report.sources['needs-you'].pending).toBe(1);
+
+    // The human view names the applied complement the same way the
+    // ?blocking=false query param does.
+    expect(await command(['--non-blocking'])).toBe(0);
+    expect(lines().join('\n')).toContain('matching blocking=false');
 
     expect(await command(['--source', 'bus', '--severity', 'info', '--json'])).toBe(0);
     report = json();
@@ -4527,6 +4624,8 @@ describe('phm comms inbox cli', () => {
       ['--severity'], ['--severity', 'P0'], ['--severity', 'warn', '--severity', 'info'],
       ['--blocking', '--blocking'], ['--json', '--source'], ['--source', '--json'],
       ['--source', 'read'], ['--blocking', 'true'],
+      ['--blocking', '--non-blocking'], ['--non-blocking', '--blocking'],
+      ['--non-blocking', '--non-blocking'], ['--non-blocking', 'true'],
       ['--job'], ['--job', ''], ['--job', '--json'], ['--job', 'bad job'],
       ['--job', 'x'.repeat(129)], ['--job', 'RQ-1', '--job', 'RQ-2'],
       ['--job', 'RQ-1', '--source'], ['--json', '--job'],
@@ -4583,6 +4682,152 @@ describe('phm comms inbox cli', () => {
     const narrowed = lines().at(-1)!;
     expect(narrowed).toContain('1 pending matching source=bus');
     expect(narrowed).not.toContain('needs-you  Rotate');
+  });
+
+  it('streams the unified view as JSONL snapshots under --watch', async () => {
+    postWork('cli-watch');
+    const waits: number[] = [];
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async ms => { waits.push(ms); },
+      signals: { on: () => {}, off: () => {} },
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await command(['--watch', '--max-samples', '3', '--interval-ms', '1000'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox);
+    expect(samples).toHaveLength(3);
+    expect(waits).toEqual([1000, 1000]);
+    for (const sample of samples) {
+      expect(sample.total).toBe(1);
+      expect(sample.items.map(i => i.id)).toEqual(['bus:cli-watch']);
+    }
+    // --watch is a stream: one JSON view per line, never the human rendering.
+    expect(log.mock.calls.every(c => String(c[0]).startsWith('{'))).toBe(true);
+  });
+
+  it('emits only newly-appeared items under --watch --new-only', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) postWork('cli-new-1');
+        if (waits === 2) postWork('cli-new-2');
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '3'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])));
+    expect(samples).toHaveLength(3);
+    // Sample 1: the verified-empty pending set is the initial selection.
+    expect(samples[0]!.items).toEqual([]);
+    expect(samples[0]!.total).toBe(0);
+    expect(samples[0]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 2: the item posted during the first wait is the only new one.
+    expect(samples[1]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-new-1']);
+    expect(samples[1]!.total).toBe(1);
+    expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+    // Sample 3: cli-new-1 is carryover; only cli-new-2 is new, while total and
+    // omitted still describe the whole matched view.
+    expect(samples[2]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-new-2']);
+    expect(samples[2]!.total).toBe(2);
+    expect(samples[2]!.omitted).toBe(1);
+    expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('marks items leaving the page under --new-only observation.selectionReduced', async () => {
+    postWork('cli-gone', { ttl: 3_600_000 });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) { now += 2 * 3_600_000; postWork('cli-stay'); }
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '3'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])));
+    expect(samples).toHaveLength(3);
+    expect(samples[0]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-gone']);
+    // cli-gone expired during the first wait: cli-stay is new and the departed
+    // id marks selectionReduced — pending items leaving is the normal lifecycle.
+    expect(samples[1]!.items.map((i: { id: string }) => i.id)).toEqual(['bus:cli-stay']);
+    expect(samples[1]!.total).toBe(1);
+    expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: true, recovered: false });
+    // The carryover item is not re-emitted and nothing left since last sample.
+    expect(samples[2]!.items).toEqual([]);
+    expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
+  });
+
+  it('stops the watch stream on SIGINT/SIGTERM and removes its handlers', async () => {
+    postWork('cli-sig');
+    const listeners = new Map<string, () => void>();
+    const signals = {
+      on: (event: string, listener: () => void) => { listeners.set(event, listener); },
+      off: (event: string) => { listeners.delete(event); },
+    };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot, signals,
+      wait: async () => { waits += 1; listeners.get('SIGINT')?.(); },
+    });
+    expect(await command(['--watch'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox);
+    expect(samples).toHaveLength(1);
+    expect(samples[0]!.total).toBe(1);
+    expect(waits).toBe(1);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('applies the view filters to every watch sample', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
+    postWork('cli-watch-bus');
+    postWork('cli-watch-bus-2');
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {},
+      signals: { on: () => {}, off: () => {} },
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await command(['--watch', '--source', 'bus', '--limit', '1', '--max-samples', '2'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox);
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.filter).toEqual({ source: 'bus' });
+      expect(sample.items).toHaveLength(1);
+      expect(sample.items[0]!.source).toBe('bus');
+      // total/omitted and the per-source counts keep the unfiltered store truth.
+      expect(sample.total).toBe(2);
+      expect(sample.omitted).toBe(1);
+      expect(sample.sources['needs-you'].pending).toBe(1);
+    }
+  });
+
+  it('refuses watch misuse: flags without --watch, --frame with --watch, bad bounds and duplicates', async () => {
+    const { command, lines } = setupCli();
+    for (const args of [
+      ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
+      ['--new-only', '--interval-ms', '1000'],
+      ['--watch', '--frame', 'claude'], ['--watch', '--frame', 'devin'],
+      ['--frame', 'claude', '--watch'],
+      ['--watch', '--interval-ms'], ['--watch', '--interval-ms', '--json'],
+      ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
+      ['--watch', '--interval-ms', '1.5'], ['--watch', '--interval-ms', 'abc'],
+      ['--watch', '--interval-ms', '1000', '--interval-ms', '2000'],
+      ['--watch', '--max-samples'], ['--watch', '--max-samples', '--json'],
+      ['--watch', '--max-samples', '0'], ['--watch', '--max-samples', '10001'],
+      ['--watch', '--max-samples', '-1'], ['--watch', '--max-samples', '1.5'],
+      ['--watch', '--max-samples', '2', '--max-samples', '3'],
+      ['--watch', '--new-only', '--new-only'], ['--watch', '--watch'],
+      ['--watch', 'extra'], ['--watch', '--source'],
+    ]) {
+      expect(await command(args), args.join(' ')).toBe(2);
+      expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
+    }
   });
 });
 
@@ -6441,7 +6686,8 @@ describe('readUnifiedInbox inbox acks', () => {
     state: 'pending', reason: 'no leader reply after this entry yet', ...over,
   });
   const acksRead = (entries: InboxAckReportRow[], over: Partial<InboxAcksRead> = {}): InboxAcksRead => ({
-    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', entries, malformedLedgerRows: 0, ...over,
+    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', entries, malformedLedgerRows: 0,
+    matched: entries.length, omitted: 0, tailTruncated: false, ...over,
   });
   const readAcks = (result: InboxAcksRead, extra: Partial<UnifiedInboxOptions> = {}) =>
     read({ readInboxAcks: async () => result, ...extra });
@@ -6533,5 +6779,128 @@ describe('readUnifiedInbox inbox acks', () => {
     // An owed ack names no job — --job never matches it.
     const byJob = await readAcks(pending, { filter: { job: 'job-1' } });
     expect(byJob.items.filter(i => i.source === 'inbox-acks')).toHaveLength(0);
+  });
+});
+
+describe('readUnifiedInbox subagents', () => {
+  const AT = '2026-11-07T10:00:00.000Z';
+  type StoreRecord = SubagentStoreRead['records'][number];
+  const record = (id: string, over: Partial<StoreRecord> = {}): StoreRecord => ({
+    schema: 'subagent.v1', id, parent_id: 'session-123', depth: 1, tier: 'fast',
+    lane: 'claude-personal', model: 'model-a',
+    tools_allowed: ['read', 'search'], write_scope: ['src/'],
+    max_tokens: 16000, max_cost_class: 'included',
+    state: 'held', result_ref: null, created_at: AT,
+    reason_codes: ['apply-inert-no-scoped-live-path'],
+    task_digest: 'a'.repeat(64),
+    ...over,
+  });
+  const store = (records: StoreRecord[], over: Record<string, unknown> = {}) =>
+    ({ state: 'available' as const, records, truncated: false, unreadable: 0, ...over });
+  const held = record('sa-0123456789abcdef');
+
+  it('lists unsettled records and hides settled ones', async () => {
+    const inbox = await read({
+      readSubagents: () => store([
+        held,
+        record('sa-1111111111111111', { state: 'planned', created_at: '2026-11-07T09:00:00.000Z' }),
+        record('sa-2222222222222222', { state: 'running', parent_id: 'sa-0123456789abcdef', depth: 2, lane: null, model: null, reason_codes: [] }),
+        record('sa-3333333333333333', { state: 'completed', result_ref: 'run:1' }),
+        record('sa-4444444444444444', { state: 'failed', result_ref: 'run:2' }),
+        record('sa-5555555555555555', { state: 'refused' }),
+      ]),
+    });
+    expect(inbox.sources.subagents).toEqual({ state: 'healthy', pending: 3 });
+    const items = inbox.items.filter(i => i.source === 'subagents');
+    expect(items.map(i => i.id).sort()).toEqual([
+      'subagents:sa-0123456789abcdef', 'subagents:sa-1111111111111111', 'subagents:sa-2222222222222222',
+    ]);
+    const byId = new Map(items.map(i => [i.id, i]));
+    const item = byId.get('subagents:sa-0123456789abcdef')!;
+    expect(item).toMatchObject({
+      kind: 'subagent-plan', severity: 'warn', blocking: false,
+      title: 'Subagent sa-0123456789abcdef: held',
+      since: AT, expiresAt: null,
+    });
+    expect(item.detail).toContain('parent session-123');
+    expect(item.detail).toContain('tier fast');
+    expect(item.detail).toContain('claude-personal');
+    expect(item.detail).toContain('model-a');
+    expect(item.detail).toContain('src/');
+    expect(item.detail).toContain('apply-inert-no-scoped-live-path');
+    expect(item.act).toEqual(['phm subagent result sa-0123456789abcdef', 'phm subagent list --parent session-123']);
+    expect(item.jobIds).toBeUndefined();
+    const running = byId.get('subagents:sa-2222222222222222')!;
+    expect(running.title).toBe('Subagent sa-2222222222222222: running');
+    expect(running.detail).toContain('lane unrouted');
+  });
+
+  it('reports missing, degraded and unavailable honestly, never an empty pass-off', async () => {
+    const missing = await read({ readSubagents: () => ({ state: 'missing' as const, records: [], truncated: false, unreadable: 0 }) });
+    expect(missing.sources.subagents).toEqual({ state: 'missing', pending: 0 });
+
+    const degraded = await read({ readSubagents: () => store([held], { unreadable: 1 }) });
+    expect(degraded.sources.subagents).toEqual({ state: 'degraded', pending: 1 });
+    expect(degraded.items.filter(i => i.source === 'subagents')).toHaveLength(1);
+
+    const truncated = await read({ readSubagents: () => store([held], { truncated: true }) });
+    expect(truncated.sources.subagents).toEqual({ state: 'degraded', pending: 1 });
+
+    const unavailable = await read({ readSubagents: () => ({ state: 'unavailable' as const, records: [], truncated: false, unreadable: 0 }) });
+    expect(unavailable.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+    expect(unavailable.items.filter(i => i.source === 'subagents')).toHaveLength(0);
+
+    const throwing = await read({ readSubagents: () => { throw new Error('boom'); } });
+    expect(throwing.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+    expect(throwing.items.filter(i => i.source === 'subagents')).toHaveLength(0);
+  });
+
+  it('reads real record files through the default store path', async () => {
+    const home = join(root, 'sub-home');
+    const dir = join(home, '.ashlr/subagents');
+    await writeSubagentRecord(held, { home });
+    await writeSubagentRecord(record('sa-9999999999999999', { state: 'completed', result_ref: 'run:9', created_at: '2026-11-07T11:00:00.000Z' }), { home });
+    // A torn record file degrades the source but the valid one still lists.
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'sa-aaaaaaaaaaaaaaaa.json'), '{not json', { mode: 0o600 });
+    // A non-record name is definitionally not a subagent record — ignored.
+    writeFileSync(join(dir, 'notes.json'), '{}', { mode: 0o600 });
+    const inbox = await read({ subagentStoreDir: dir });
+    expect(inbox.sources.subagents).toEqual({ state: 'degraded', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'subagents');
+    expect(items.map(i => i.id)).toEqual(['subagents:sa-0123456789abcdef']);
+    expect(items[0]!.since).toBe(AT);
+  });
+
+  it('reports an absent or non-private store directory honestly', async () => {
+    const absent = await read({ subagentStoreDir: join(root, 'no-such-dir') });
+    expect(absent.sources.subagents).toEqual({ state: 'missing', pending: 0 });
+
+    const file = join(root, 'store-file');
+    writeFileSync(file, 'x', { mode: 0o600 });
+    const notDir = await read({ subagentStoreDir: file });
+    expect(notDir.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+
+    const open = join(root, 'open-store');
+    mkdirSync(open, { mode: 0o777 });
+    chmodSync(open, 0o777);
+    const writable = await read({ subagentStoreDir: open });
+    expect(writable.sources.subagents).toEqual({ state: 'unavailable', pending: null });
+  });
+
+  it('narrows under --source, --kind, --since and never joins --job', async () => {
+    const pending = {
+      readSubagents: () => store([held, record('sa-7777777777777777', { created_at: '2026-11-06T10:00:00.000Z' })]),
+    };
+    const all = await read(pending);
+    expect(all.items.filter(i => i.source === 'subagents')).toHaveLength(2);
+    const byKind = await read({ ...pending, filter: { kind: 'subagent-plan' } });
+    expect(byKind.items.filter(i => i.source === 'subagents')).toHaveLength(2);
+    const bySince = await read({ ...pending, filter: { since: Date.parse('2026-11-07T00:00:00.000Z') } });
+    expect(bySince.items.filter(i => i.source === 'subagents').map(i => i.id)).toEqual(['subagents:sa-0123456789abcdef']);
+    // A record's parent_id is a session label, not a provable job citation —
+    // --job never matches, even when the label looks like one.
+    const byJob = await read({ ...pending, filter: { job: 'session-123' } });
+    expect(byJob.items.filter(i => i.source === 'subagents')).toHaveLength(0);
   });
 });

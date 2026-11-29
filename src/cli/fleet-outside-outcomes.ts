@@ -25,10 +25,11 @@ Per repo: merged PRs outside work touched, each marked reverted yes/no/
 unknown against the standing revert ledger (unreadable ledger → unknown,
 never "not reverted") plus its recorded open→merge minutes, review
 evidence, diff size and check-rollup CI verdict when gh returned them.
-Per author: merged and reverted counts;
-per agent:
-the same tallies attributed by recorded branch/login convention (unmatched
-→ unattributed, never guessed); model is always null — gh records none.
+Per author and per agent: merged counts split by revert verdict —
+reverted/kept/unknown ('unknown' is missing ledger evidence, never a
+kept merge). The agent rollup is attributed by recorded branch/login
+convention (unmatched → unattributed, never guessed); model is always
+null — gh records none.
 gh absent → sourceState "missing". Read-only.`;
 
 interface Parsed { json: boolean; days?: number; help: boolean }
@@ -74,11 +75,11 @@ function renderText(r: OutsidePrOutcomesV1): string {
   }
   if (r.authors.length > 0) {
     lines.push('Authors (one login pushes work for many agents — attribution lives on the agents rollup):');
-    for (const a of r.authors) lines.push(`  ${a.author ?? 'unknown'}: ${a.prs} merged, ${a.reverted} reverted.`);
+    for (const a of r.authors) lines.push(`  ${a.author ?? 'unknown'}: ${a.prs} merged, ${a.reverted} reverted, ${a.kept} kept, ${a.unknown} unknown.`);
   }
   if (r.agents.length > 0) {
     lines.push('Agents (branch/login convention attribution; model never recorded):');
-    for (const a of r.agents) lines.push(`  ${a.agent ?? 'unattributed'}: ${a.prs} merged, ${a.reverted} reverted.`);
+    for (const a of r.agents) lines.push(`  ${a.agent ?? 'unattributed'}: ${a.prs} merged, ${a.reverted} reverted, ${a.kept} kept, ${a.unknown} unknown.`);
   }
   return lines.join('\n');
 }

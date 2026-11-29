@@ -13,7 +13,7 @@
  * and reports `not-found` here exactly as it does on the fleet read — hint
  * resolution stays `show`'s alone.
  */
-import { readBusThread, validBusThreadFilters, type BusThreadFilters, type BusThreadResult } from '../fleet/bus-thread-context.js';
+import { BUS_THREAD_READ_LIMIT_MAX, readBusThread, validBusThreadFilters, type BusThreadFilters, type BusThreadResult } from '../fleet/bus-thread-context.js';
 import type { UnifiedBusOptions } from './bus-unified.js';
 
 /** The printable routing-label rule every bus id filter shares. */
@@ -33,16 +33,26 @@ export type AgentBusThread =
  * set `fleet bus-thread`, `fleet_bus_thread` and `agents bus inbox` apply —
  * validated here like every other read's filters, so a malformed value is
  * `invalid` before the store is touched and a valid one narrows `messages`
- * to the matching chain members while `rootFound`/`scannedThrough`/
- * `complete`/`sourceFailure` keep describing the whole chain.
+ * to the matching chain members while `rootFound`/`total`/`scannedThrough`/
+ * `complete`/`sourceFailure` keep describing the whole chain — `total` is
+ * the unfiltered member count, so a filtered read's shown-of-total count
+ * never reads as a chain that was genuinely small. `limit` pages the
+ * filtered members the way every other bounded bus list does — the first
+ * `limit` rows of cursor order with `matched` the filtered total before
+ * the slice and `omitted` the members beyond the shown page — and an
+ * out-of-range value is `invalid` before the store is touched, the same
+ * usage split the filters keep.
  */
 export function readAgentBusThread(id: string, options: UnifiedBusOptions = {},
-  filters?: BusThreadFilters): AgentBusThread {
+  filters?: BusThreadFilters, limit?: number): AgentBusThread {
   if (typeof id !== 'string' || !THREAD.test(id)) {
     return { status: 'invalid', reason: 'Invalid message id.' };
   }
   if (!validBusThreadFilters(filters)) {
     return { status: 'invalid', reason: 'Invalid thread filter.' };
   }
-  return { status: 'ok', thread: readBusThread(id, { ...options, liveEvidence: true, filters }) };
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > BUS_THREAD_READ_LIMIT_MAX)) {
+    return { status: 'invalid', reason: 'Invalid thread limit.' };
+  }
+  return { status: 'ok', thread: readBusThread(id, { ...options, liveEvidence: true, filters, limit }) };
 }

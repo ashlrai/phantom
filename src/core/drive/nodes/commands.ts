@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { DriveNodes, JobClaim, JobSpec, NodeProfile } from './index.js';
+import { NODE_JOB_RESULT_LIMIT, type DriveNodes, type JobClaim, type JobSpec, type NodeProfile } from './index.js';
 import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
 import { jobBlockers, nodeCapacityView, routable, type RouteAssignment } from './router.js';
-import { NODE_TASK_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
+import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
   constructor(readonly code: string, message: string, readonly fix: string, readonly exit = 2) { super(message); }
@@ -44,7 +44,7 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
       if (name === '--task-part') {
         // Task text is carried in bounded parts and reassembled here; errors never echo it.
         const text = (flags.get(name) ?? '') + value;
-        if (value.length > 4000 || Buffer.byteLength(text) > NODE_TASK_LIMIT) {
+        if (value.length > NODE_TASK_PART_LIMIT || Buffer.byteLength(text) > NODE_TASK_LIMIT) {
           throw new UsageError('bad-task', 'Invalid embedded node task: --task-part is limited to 4000 characters per part and 16 KiB in total.',
             'Split the task into smaller --task-part values or shorten it. Run: phm node --help');
         }
@@ -55,9 +55,9 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
   return flags;
 }
 
-const need = (flags: Map<string, string>, name: string): string => {
+const need = (flags: Map<string, string>, name: string, fix?: () => string | undefined): string => {
   const value = flags.get(name);
-  if (value === undefined) throw new UsageError('missing-flag', `${name} is required.`, `Add ${name} <value>. Run: phm node --help`);
+  if (value === undefined) throw new UsageError('missing-flag', `${name} is required.`, fix?.() ?? `Add ${name} <value>. Run: phm node --help`);
   return value;
 };
 
@@ -120,8 +120,8 @@ export function nodeFleetListItems(value: string | undefined, name: string): str
   return items;
 }
 
-const needId = (flags: Map<string, string>, name: string): string => {
-  const value = need(flags, name);
+const needId = (flags: Map<string, string>, name: string, fix?: () => string | undefined): string => {
+  const value = need(flags, name, fix);
   if (!validId(value)) throw badFlag(name, `${name} is not a valid id.`, ID_FIX);
   return value;
 };
@@ -152,8 +152,8 @@ const optSecretList = (flags: Map<string, string>, name: string): string[] => {
   return items;
 };
 
-function claimOf(flags: Map<string, string>): JobClaim {
-  return { nodeId: needId(flags, '--node'), session: num(flags, '--session'), jobId: needId(flags, '--job'),
+function claimOf(flags: Map<string, string>, nodeFix?: () => string | undefined): JobClaim {
+  return { nodeId: needId(flags, '--node', nodeFix), session: num(flags, '--session'), jobId: needId(flags, '--job'),
     token: num(flags, '--token'), leaderToken: num(flags, '--leader-token'), expiresAt: 0 };
 }
 
@@ -186,9 +186,17 @@ export function joinHintCommand(nodeId: string, profile: { owners?: string[]; ca
     ...watch].join(' ');
 }
 
-/** Rejoin command for a dead session's fix text. */
+/** Rejoin command for a dead session's fix text. When the store holds no
+ * profile for the id — the node never joined or left — joinHintCommand can
+ * only print `--owner <scope>`; name the scopes the store does know, the same
+ * "this store knows" hint missingOwnerFix prints, so the rejoin does not
+ * invent a scope label that splits the registry. */
 function joinHint(nodes: DriveNodes, nodeId: string, watch = false): string {
-  return joinHintCommand(nodeId, nodes.nodeProfile(nodeId), { watch });
+  const profile = nodes.nodeProfile(nodeId);
+  const command = joinHintCommand(nodeId, profile, { watch });
+  if (profile?.owners?.length) return command;
+  const scopes = knownOwnerScopes(nodes);
+  return scopes !== null && scopes.length > 0 ? `${command} — this store knows: ${scopes.join(', ')}` : command;
 }
 
 /** What a join stops advertising relative to the expired profile it replaces.
@@ -276,6 +284,31 @@ function requireOwnerFlag(flags: Map<string, string>, nodes: DriveNodes, verb: s
   }
 }
 
+/** Node ids this store holds — the same single snapshot read knownOwnerScopes
+ * does for scopes, deduped and sorted. null when the store cannot be read, so
+ * a fix never claims ids it could not see. Left nodes are gone from the
+ * record set; expired ones stay, and their ids still rejoin. */
+function knownNodeIds(nodes: DriveNodes): string[] | null {
+  try {
+    return [...new Set(nodes.snapshot().nodes.map(n => n.nodeId))].sort();
+  } catch { return null; }
+}
+
+/** A missing --node on the session verbs (beat, pull, leave, renew, complete,
+ * release) is the first-run dead end missingOwnerFix covers for --owner: a
+ * store that never held a node has no id to pass, so the fix names the join
+ * that prints one; a store that knows node ids names them, the same "this
+ * store knows" hint the scoped verbs print. undefined when the store cannot
+ * be read, leaving the bare flag error. */
+function missingNodeFix(nodes: DriveNodes): string | undefined {
+  const ids = knownNodeIds(nodes);
+  if (ids === null) return undefined;
+  if (ids.length === 0) {
+    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope>. Run: phm node --help';
+  }
+  return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
+}
+
 /** One spec field an enqueue retry conflicts on, both sides rendered for display. */
 interface EnqueueDiff { field: 'owner' | 'requires' | 'pack' | 'secrets' | 'task'; queued: string; requested: string }
 
@@ -316,8 +349,16 @@ function enqueueDiffs(stored: QueueJobV1, requested: JobSpec): EnqueueDiff[] {
 }
 
 export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: DriveNodes, probeAuth: () => NodeAuth,
-  opts: { rejoinWatch?: boolean } = {}): Record<string, unknown> {
-  const session = (): { nodeId: string; session: number } => ({ nodeId: needId(flags, '--node'), session: num(flags, '--session') });
+  opts: { rejoinWatch?: boolean; joinAuth?: NodeAuth } = {}): Record<string, unknown> {
+  /** --node is the first flag every session verb requires; on the standalone
+   * path its missing-flag fix reads the store (the join that creates the
+   * first node, or the ids the store already knows). The thunk runs only
+   * inside need()'s throw path, so the per-beat cost stays zero. It is wired
+   * only here: executeNodeFleet's pool endpoint leaves it unset — workers
+   * learn node ids from the pool join reply, and endpoint refusals are masked
+   * on the wire anyway. */
+  const nodeFix = opts.rejoinWatch === true ? () => missingNodeFix(nodes) : undefined;
+  const session = (): { nodeId: string; session: number } => ({ nodeId: needId(flags, '--node', nodeFix), session: num(flags, '--session') });
   const stale = (nodeId: string, attempted?: number) => {
     const live = liveSession(nodes, nodeId);
     return new UsageError('session-expired',
@@ -353,7 +394,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const caps = optCapList(flags, '--caps');
       const nodeId = needId(flags, '--node');
       const slots = flags.has('--slots') ? boundedNum(flags, '--slots', 64, SLOTS_FIX) : undefined;
-      const profile: NodeProfile = { owners, caps, ...(slots === undefined ? {} : { slots }) };
+      // joinAuth is the gh-login verdict the caller already measured for its
+      // reply; recording it here routes gh work from join instead of leaving
+      // the node unreported until a --probe-auth beat. The SSH endpoint never
+      // sets it — a pool join's auth stays self-reported on worker beats.
+      const profile: NodeProfile = { owners, caps, ...(slots === undefined ? {} : { slots }),
+        ...(opts.joinAuth === undefined ? {} : { auth: opts.joinAuth }) };
       // The profile this join replaces is still readable before join swaps it
       // (a live record makes join refuse below, so `prior` only ever describes
       // an expired predecessor or nothing). The read is advisory like
@@ -415,7 +461,17 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const s = session();
       const beat = nodes.heartbeat(s, { ...(capacity === undefined ? {} : { capacity }), ...(isHostStats(hostStats) ? { hostStats } : {}), ...(flags.has('--slots') ? { slots: boundedNum(flags, '--slots', 64, SLOTS_FIX) } : {}), ...(usage === undefined ? {} : { usage }), ...(auth === undefined ? {} : { auth: auth as NodeAuth }) });
       if (!beat) throw stale(s.nodeId, s.session);
-      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, ...(auth === undefined ? {} : { auth }) };
+      // expiresAt is the session's new deadline (epoch ms, same convention as
+      // renew/complete): a beater outside `beat --watch` learns when its next
+      // beat must land instead of discovering the lapse on the next pull. The
+      // reply also carries the node's admission state the heartbeat just
+      // applied — advertised slots and the measured capacity hold — so a
+      // keep-alive pass can say the node is held instead of only that it is
+      // alive. Both are absent when never reported: unknown stays unknown.
+      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+        ...(beat.slots === undefined ? {} : { slots: beat.slots }),
+        ...(beat.held === undefined ? {} : { held: beat.held }),
+        ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
       const jobId = needId(flags, '--job');
@@ -430,12 +486,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         const digest = need(flags, '--task-sha256');
         if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
           throw new UsageError('bad-task-sha256', 'Invalid embedded node task: --task-sha256 must be sha256: followed by 64 lowercase hex characters.',
-            'Digest the exact --task-part text — sha256sum on Linux or shasum -a 256 on macOS — for example: printf %s "$TASK" | sha256sum. Run: phm node --help');
+            'Digest the exact --task-part text — phm node task-digest --task-part <text> prints the value on every platform, or any sha256 tool (sha256sum, shasum -a 256, Get-FileHash) gives the same hex. Run: phm node --help');
         }
         const sha256 = digest.slice(7);
         if (createHash('sha256').update(text, 'utf8').digest('hex') !== sha256) {
           throw new UsageError('bad-task-sha256', 'Invalid embedded node task: --task-sha256 does not match the --task-part text.',
-            'Recompute the digest over the exact text being sent; the store refuses a mismatch. Run: phm node --help');
+            'Recompute the digest over the exact text being sent — phm node task-digest --task-part <text> prints it — the store refuses a mismatch. Run: phm node --help');
         }
         task = { text, sha256 };
         if (!validNodeTask(task)) {
@@ -495,20 +551,35 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // queue while work this node could do sits elsewhere.
         const open = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
           routable(j, state.observedAt) && jobBlockers(rec, j).length === 0).length;
+        // Claims this session still holds are none of the above: the jobs are
+        // running under this node and session, so they are not routable and
+        // never counted in `open` — yet "no job" would read as an idle node
+        // while it is busy. Report each held claim's id and lease expiry so an
+        // operator (or agent) that lost the pull output can tell "queue empty"
+        // from "finish what you hold". The fencing tokens are never re-issued:
+        // they were delivered once at pull, and an expired claim simply becomes
+        // routable again.
+        const heldClaims = state.jobs
+          .filter(j => j.state === 'running' && j.claim !== undefined &&
+            j.claim.nodeId === s.nodeId && j.claim.session === s.session &&
+            j.claim.expiresAt > state.observedAt)
+          .map(j => ({ jobId: j.id, expiresAt: j.claim!.expiresAt }))
+          .sort((a, b) => a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0);
         const held = state.pool
           ? nodeCapacityView(state, state.observedAt).find(host => host.nodeIds.includes(rec.nodeId))?.held
           : rec.capacity?.held;
         return { pulled: false,
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
-          ...(open > 0 ? { open } : {}) };
+          ...(open > 0 ? { open } : {}),
+          ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;
       return { pulled: true, job, claim: { jobId: claim.jobId, nodeId: claim.nodeId, session: claim.session,
         token: claim.token, leaderToken: claim.leaderToken, expiresAt: claim.expiresAt } };
     }
     case 'renew': {
-      const request = claimOf(flags);
+      const request = claimOf(flags, nodeFix);
       const claim = nodes.renewClaim(request);
       if (!claim) throw claimRefusal(request, new UsageError('lease-lost',
         'The lease is gone: it expired, was reassigned, or the leader changed. Stop work on this job.',
@@ -516,15 +587,24 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       return { jobId: claim.jobId, expiresAt: claim.expiresAt };
     }
     case 'complete': {
-      const request = claimOf(flags);
-      const done = nodes.complete(request, flags.get('--result') ?? '');
+      const request = claimOf(flags, nodeFix);
+      const result = flags.get('--result') ?? '';
+      // --result is the one free-text flag with a store bound; over it the
+      // store's plain 'Invalid drive job result' would surface with the
+      // wrong fix (ids/caps/secrets) and exit 1. Refuse as usage first, the
+      // same rule every other bounded flag follows.
+      if (Buffer.byteLength(result) > NODE_JOB_RESULT_LIMIT) {
+        throw new UsageError('bad-result', `--result is limited to ${NODE_JOB_RESULT_LIMIT} bytes (64 KiB).`,
+          'Shorten the result text, or pass a reference to where the full output is stored. Run: phm node --help');
+      }
+      const done = nodes.complete(request, result);
       if (!done) throw claimRefusal(request, new UsageError('lease-lost',
         'Completion refused: the lease is gone or the job is already complete.',
         'Discard this run\'s result. Another node holds a newer token or the job finished.', 1));
       return { jobId: need(flags, '--job'), completed: true };
     }
     case 'release': {
-      const request = claimOf(flags);
+      const request = claimOf(flags, nodeFix);
       if (!nodes.release(request, flags.has('--decline'))) throw claimRefusal(request, new UsageError('lease-lost',
         'Release refused: the lease is gone or the job is already complete.',
         'Nothing to hand back. Another node holds a newer token or the job finished.', 1));
@@ -540,7 +620,24 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // live state while it is still pending or running. Never a fence.
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'result');
-      return { jobId, ...nodes.jobOutcome(jobId, needId(flags, '--owner')) };
+      const owner = needId(flags, '--owner');
+      const outcome = nodes.jobOutcome(jobId, owner);
+      // A pending job — or a running one whose claim lapsed — is still
+      // routable, so the plan already knows whether a live node can take it.
+      // An unrouted one carries the same fix status and plan print; naming it
+      // here answers "why is this stuck" without a second command. A routed
+      // job keeps the bare state — its node will pull it — and a completed
+      // or absent job is never in the plan. The standalone path's --watch
+      // rule applies to the fix's join command exactly as plan/status apply
+      // it; the pool path leaves rejoinWatch unset like every other verb.
+      if (outcome.state === 'pending' || outcome.state === 'running') {
+        const route = nodes.plan(owner).find(a => a.jobId === jobId);
+        if (route !== undefined && route.nodeId === null && route.fix !== undefined) {
+          return { jobId, ...outcome,
+            fix: opts.rejoinWatch === true ? routeFixWithJoinWatch(route.fix) : route.fix };
+        }
+      }
+      return { jobId, ...outcome };
     }
     case 'list':
     case 'status': {
@@ -551,7 +648,28 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     default: {
       const s = session();
       const left = nodes.leave(s);
-      if (left) return { nodeId: s.nodeId, left };
+      if (left) {
+        // The departure fences every claim this session still holds: those
+        // jobs stay 'running' until each lease expires but no node can act on
+        // them, so the reply names them rather than silently stranding work —
+        // the same fencing a rejoin applies, reported instead of implied.
+        // Advisory like liveSession's read: a failed snapshot keeps the bare
+        // left:true answer. Claims already past expiry were re-routable before
+        // the leave and stay out of the list.
+        let fenced: { jobId: string; expiresAt: number }[] | undefined;
+        try {
+          const state = nodes.snapshot();
+          const held = state.jobs.flatMap(j => {
+            const claim = j.claim;
+            return j.state === 'running' && claim !== undefined &&
+              claim.nodeId === s.nodeId && claim.session === s.session &&
+              claim.expiresAt > state.observedAt
+              ? [{ jobId: j.id, expiresAt: claim.expiresAt }] : [];
+          }).sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
+          if (held.length > 0) fenced = held;
+        } catch { /* the leave already happened; the annotation is best-effort */ }
+        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }) };
+      }
       // A refused leave is silent today: name the live session so the operator
       // can retry with it or replace the node, instead of a bare `left:false`.
       const live = liveSession(nodes, s.nodeId);

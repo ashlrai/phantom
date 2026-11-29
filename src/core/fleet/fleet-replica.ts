@@ -249,11 +249,26 @@ export function readFleetReplica(now = Date.now()): { source: FleetReplicaSource
       : stale ? `leader unreachable since ${cache?.receivedAt ?? 'never reached'}` : null,
   }, replica: stale ? null : replica };
 }
+/** Why `status` has no leader to report. This describes the replica this
+ * computer reads, never whether a leader exists: a pool primary serves the
+ * snapshot to workers instead of reading one, and every other unconfigured
+ * computer learns the `sync --leader` command that saves an alias. */
+function noLeaderReason(): string {
+  try {
+    if (readPoolConfig()?.role === 'primary') {
+      return 'This computer is the pool primary: it serves the fleet snapshot to workers rather than reading a replica.';
+    }
+  } catch { /* an unreadable pool config leaves the generic answer */ }
+  return 'This computer has no fleet leader configured to read a replica from. ' +
+    'Save an approved SSH alias with: phm node replica sync --leader <alias> ' +
+    '(docs/NODE-ROUTER.md#one-fleet-across-enrolled-macs).';
+}
 export function fleetReplicaStatus(now = Date.now()) {
   const leader = configuredFleetLeader();
   const cache = leader ? readCache(leader) : null;
   return { leader, source: readFleetReplica(now)?.source ?? null, receivedAt: cache?.receivedAt ?? null,
-    lastAttemptAt: cache?.lastAttemptAt ?? null, lastError: cache?.lastError ?? null };
+    lastAttemptAt: cache?.lastAttemptAt ?? null, lastError: cache?.lastError ?? null,
+    reason: leader === null ? noLeaderReason() : null };
 }
 
 export function readFleetLiveReplica(now = Date.now()): FleetLiveSnapshotV1 | null {

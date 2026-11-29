@@ -16,10 +16,11 @@ import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } fro
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
 import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { parseSince } from './agent-messages.js';
-import { BUS_INBOX_MAX_READ, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
+import { groupAddressTopicOf } from './bus-group.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
 import {
   BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
-  validateBusEnvelope, type BusPriority, type BusProtocolKind,
+  validateBusEnvelope, type BusEnvelope, type BusPriority, type BusProtocolKind,
 } from './bus-envelope.js';
 
 /** Raw address refs as the caller spelled them; each resolves to a matcher. */
@@ -30,6 +31,10 @@ export interface BusPageAddressRefs {
   from?: string;
   /** Sender routing label excluded under the same identity-label rule. */
   excludeFrom?: string;
+  /** Peer routing label in the `to`↔peer exchange `with` names; resolves
+   * through the same identity registry and requires `to` — the pairwise rule
+   * `fleet bus-follow --with` applies. */
+  with?: string;
 }
 
 /** The scalar and body filters every bus page read shares. */
@@ -50,6 +55,8 @@ export interface BusPageFilters {
   job?: string;
   /** Room filter: keeps only envelopes addressed to `group:<channel>:*`. */
   channel?: string;
+  /** Exact topic component of a well-formed group address. */
+  groupTopic?: string;
   /** Exact body-kind discriminator the body must carry (the shared
    * `busBodyKind` own-field match), case-sensitive. */
   bodyKind?: string;
@@ -68,6 +75,11 @@ export interface BusPageMatchers {
   to?: (value: string) => boolean;
   from?: (value: string) => boolean;
   excludeFrom?: (value: string) => boolean;
+  /** The `to`↔`with` exchange predicate over the whole envelope — present only
+   * when both refs are (`with` requires `to`); keeps a row only when its `to`
+   * matches the `to` ref's labels and its `from` the `with` peer's, the same
+   * pairwise rule `fleet bus-follow --with` applies. */
+  with?: (envelope: BusEnvelope) => boolean;
 }
 
 /**
@@ -79,12 +91,21 @@ export interface BusPageMatchers {
  */
 export function busPageAddressMatchers(refs: BusPageAddressRefs, options: { root?: string } = {}): BusPageMatchers {
   const matchers: BusPageMatchers = {};
-  if (refs.to === undefined && refs.from === undefined && refs.excludeFrom === undefined) return matchers;
+  if (refs.to === undefined && refs.from === undefined && refs.excludeFrom === undefined && refs.with === undefined) return matchers;
   const read = readAgentRegistry({ root: options.root });
   const registry = read.status === 'ok' ? read.registry : undefined;
   if (refs.to !== undefined) matchers.to = agentRefAddressMatcher(refs.to, registry);
   if (refs.from !== undefined) matchers.from = agentRefAddressMatcher(refs.from, registry);
   if (refs.excludeFrom !== undefined) matchers.excludeFrom = agentRefAddressMatcher(refs.excludeFrom, registry);
+  // `with` binds the `to` anchor into the pairwise exchange the way
+  // `fleet bus-follow --with` does: with no `to` there is no exchange for the
+  // peer to pair with, so the ref resolves to no matcher — callers validate
+  // the pair before reaching here.
+  if (refs.with !== undefined && refs.to !== undefined) {
+    const toMatch = agentRefAddressMatcher(refs.to, registry);
+    const peerMatch = agentRefAddressMatcher(refs.with, registry);
+    matchers.with = envelope => toMatch(envelope.to) && peerMatch(envelope.from);
+  }
   return matchers;
 }
 
@@ -96,8 +117,13 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
     (filters.inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, filters.inReplyTo)) &&
     (matchers.to === undefined || matchers.to(envelope.to)) &&
     (channelPrefix === undefined || envelope.to.startsWith(channelPrefix)) &&
+    (filters.groupTopic === undefined || groupAddressTopicOf(envelope.to) === filters.groupTopic) &&
     (matchers.from === undefined || matchers.from(envelope.from)) &&
     (matchers.excludeFrom === undefined || !matchers.excludeFrom(envelope.from)) &&
+    // `with` is the pairwise exchange the `to` anchor and one peer name — a
+    // whole-envelope predicate the matcher builder emits only beside `to`,
+    // the same rule `fleet bus-follow --with` applies.
+    (matchers.with === undefined || matchers.with(envelope)) &&
     (filters.priority === undefined || envelope.priority === filters.priority) &&
     (filters.kind === undefined || protocolOf(envelope.body)?.kind === filters.kind) &&
     (filters.topic === undefined || topicMatches(filters.topic, protocolOf(envelope.body)?.topic ?? '')) &&
@@ -112,7 +138,8 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
 
 function anyFilterSet(filters: BusPageFilters, matchers: BusPageMatchers): boolean {
   return Object.values(filters).some(value => value !== undefined) ||
-    matchers.to !== undefined || matchers.from !== undefined || matchers.excludeFrom !== undefined;
+    matchers.to !== undefined || matchers.from !== undefined || matchers.excludeFrom !== undefined ||
+    matchers.with !== undefined;
 }
 
 /**
@@ -125,9 +152,49 @@ export function filterBusInboxPage(page: BusInboxPage, filters: BusPageFilters, 
   return { ...page, messages: page.messages.filter(row => busPageRowMatch(row, filters, matchers)) };
 }
 
+/** The same page-walk bound `readAgentInbox`'s matched scan applies. */
+const BUS_PAGE_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
+
+export type BusPageMatchCount =
+  | { status: 'ok'; matched: number }
+  | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
+
+/**
+ * The true filtered total the raw page read's `matched` reports: every live
+ * retained receipt after `after` the shared row rule keeps, counted by the
+ * same `listBusInboxAfter` page walk `readAgentInbox --matched` runs — the
+ * injected `list` keeps test and caller stores identical to the page read's
+ * own. Unlike the addressed inbox reads, `matched` here never alters the
+ * page: `limit` still counts scanned live records before filtering and
+ * `nextCursor` still resumes the scan, so the count is a pure addition an
+ * agent reads beside the page, never a different paging contract. A store
+ * read that fails mid-scan answers its own status — the caller reports
+ * `matched` unknown, never an invented count.
+ */
+export function countBusPageMatches(
+  after: number,
+  filters: BusPageFilters,
+  matchers: BusPageMatchers = {},
+  options: { list?: typeof listBusInboxAfter; root?: string; now?: () => number } = {},
+): BusPageMatchCount {
+  const list = options.list ?? listBusInboxAfter;
+  const read = { root: options.root, now: options.now };
+  let cursor = after, matched = 0;
+  for (let index = 0; index < BUS_PAGE_MATCH_SCAN_PAGES; index += 1) {
+    const page = list(cursor, BUS_INBOX_MAX_READ, read);
+    if (page.status !== 'ok') return { status: page.status };
+    for (const row of page.messages) {
+      if (busPageRowMatch(row, filters, matchers)) matched += 1;
+    }
+    if (page.nextCursor <= cursor) break;
+    cursor = page.nextCursor;
+  }
+  return { status: 'ok', matched };
+}
+
 /** The query keys the raw bus page read accepts, in documentation order. */
 export const BUS_PAGE_QUERY_PARAMS = [
-  'after', 'limit', 'to', 'from', 'excludeFrom', 'id', 'inReplyTo',
+  'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo',
   'priority', 'kind', 'topic', 'thread', 'job', 'channel', 'bodyKind',
   'result', 'since', 'before', 'contains',
 ] as const;
@@ -136,9 +203,11 @@ export const BUS_PAGE_QUERY_PARAMS = [
 export interface BusPageQueryInput {
   after?: string;
   limit?: string;
+  matched?: string;
   to?: string;
   from?: string;
   excludeFrom?: string;
+  with?: string;
   id?: string;
   inReplyTo?: string;
   priority?: string;
@@ -155,7 +224,7 @@ export interface BusPageQueryInput {
 }
 
 export type BusPageQueryResult =
-  | { ok: true; after: number; limit: number; refs: BusPageAddressRefs; filters: BusPageFilters }
+  | { ok: true; after: number; limit: number; matched: boolean; refs: BusPageAddressRefs; filters: BusPageFilters }
   | { ok: false; error: string };
 
 /** The bus envelope id grammar every label field shares: printable ASCII, 1..128. */
@@ -191,14 +260,21 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
   if (!Number.isSafeInteger(after) || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) {
     return invalid('Invalid cursor or limit.');
   }
+  // `matched` takes only the literal `true` — the same strictness the
+  // work-feed query's `claims`/`open`/`claimable` flags apply.
+  if (input.matched !== undefined && input.matched !== 'true') return invalid('Invalid matched.');
   const refs: BusPageAddressRefs = {};
   const filters: BusPageFilters = {};
-  for (const key of ['to', 'from', 'excludeFrom'] as const) {
+  for (const key of ['to', 'from', 'excludeFrom', 'with'] as const) {
     const value = input[key];
     if (value === undefined) continue;
     if (!addressLabel(value)) return invalid(`Invalid ${key} address.`);
     refs[key] = value;
   }
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // anchor there is no exchange for it to bind, the same refusal
+  // `fleet bus-follow --with` and `phm messages --with` apply.
+  if (refs.with !== undefined && refs.to === undefined) return invalid('with requires to.');
   for (const key of ['id', 'inReplyTo'] as const) {
     const value = input[key];
     if (value === undefined) continue;
@@ -243,5 +319,5 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
     if (needle === null || needle === undefined) return invalid('Invalid contains.');
     filters.contains = needle;
   }
-  return { ok: true, after, limit, refs, filters };
+  return { ok: true, after, limit, matched: input.matched === 'true', refs, filters };
 }

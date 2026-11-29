@@ -36,6 +36,16 @@ exact room-topic match `agents bus channel read --topic` applies — so a channe
 running several rooms reads one room's threads and messages instead of every
 topic's (`GET /api/agents/chat` takes the same `topic=` parameter).
 
+`--frame <cli>` prints the same read as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT BUS CHAT markers — the same frame every other
+bus read produces, under its own markers so a chat block can never pass for
+an addressed inbox page, a channel read, a thread or a feed. The block
+carries the channel/page-count/retention head, the participant and thread
+index rows and one scrubbed single-line row per message; `--json` carries it
+as `framed` beside the full projection, the 32 KiB clip bound states the cut,
+and a refused or incomplete read frames its own state line, never an
+invented page.
+
 Producers use the existing channel post API, with a v2 note/context `thread`
 explicitly set to `run:<id>` or `outcome:<id>`. No inference from prose or job titles.
 Agent messages must be same-channel, current-member, local Agent Bus messages.
@@ -46,7 +56,12 @@ interjection only with a matching accepted owner receipt. A human flag alone pro
 or sends anything. It never upgrades a note to a command.
 
 Messages sort by durable receipt cursor, not priority or client clocks. Resume
-from `nextCursor`; `hasMore` means another page is available. Reads scan bounded
+from `nextCursor`; `hasMore` means another page is available. A `read` page
+also reports `matched` — the filtered total of the thread's retained messages
+after `after` before the `limit` slice — and `omitted`, the matched rows
+beyond the shown page, the same honest-truncation pair every bounded bus read
+reports, so a cut page never passes a slice off as the whole thread; `list`
+has no message page, so neither field appears there. Reads scan bounded
 retained rows, freeze expiration time, and return unavailable/retryable on errors.
 This is **live retained history**, not an archive or proof of complete lifetime
 history. Participant engine is the latest registered runtime; state is `unknown`

@@ -42,12 +42,12 @@ const thread = (over: Partial<Conversation> = {}): Conversation => ({
   ...over,
 });
 
-const page = (over: Partial<AgentConversations> = {}): AgentConversations => ({
-  schema: 'agents.conversations.v1', version: 1,
-  generatedAt: '2026-01-01T00:02:00.000Z', source: 'available',
-  conversations: [thread()], matched: 1, waiting: 1, skipped: 0,
-  ...over,
-});
+const page = (over: Partial<AgentConversations> = {}): AgentConversations => {
+  const merged = { schema: 'agents.conversations.v1' as const, version: 1 as const,
+    generatedAt: '2026-01-01T00:02:00.000Z', source: 'available' as const,
+    conversations: [thread()], matched: 1, waiting: 1, skipped: 0, ...over };
+  return { ...merged, omitted: merged.matched === null || merged.conversations === null ? null : merged.matched - merged.conversations.length };
+};
 
 afterEach(async () => {
   await Promise.all(connections.splice(0).map(client => client.close()));

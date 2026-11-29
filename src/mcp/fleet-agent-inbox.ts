@@ -168,6 +168,8 @@ export interface FleetAgentInboxResult {
   messages?: InboxMessage[];
   nextCursor?: number;
   matched?: number;
+  /** The matched rows beyond the shown page — present only alongside `matched`. */
+  omitted?: number;
 }
 
 /**
@@ -201,6 +203,6 @@ export async function readFleetAgentInbox(
   return {
     ...base, agent: page.agent, status: 'ok' as const,
     messages: page.messages, nextCursor: busPageResumeCursor(page),
-    ...(page.matched === undefined ? {} : { matched: page.matched }),
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
   };
 }

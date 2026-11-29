@@ -27,7 +27,15 @@
  * `scannedThrough`/`complete`/`sourceFailure` honesty fields still
  * describe the whole chain, so a root whose every member a filter
  * excludes reports `rootFound: true` with an empty `messages`, never a
- * proven miss. The read runs with live evidence: every message carries
+ * proven miss. `total` reports the unfiltered chain size — every live
+ * receipt the `inReplyTo` walk selected — so a filtered read shows its
+ * shown-of-total count (`messages.length` of `total`) and never reads as a
+ * chain that was genuinely small. `limit` pages the filtered members the
+ * way every sibling bus read's page bound does — the first `limit` rows
+ * of cursor order with `matched` the filtered total before the slice and
+ * `omitted` the members beyond the shown page — so a capped read never
+ * passes a truncated slice off as the whole chain; absent, every member
+ * returns and no counts are invented. The read runs with live evidence: every message carries
  * the same `held`/`holder`/`job`/`fromAgent` annotations `fleet_agent_inbox`,
  * `fleet_bus_channel` and `fleet_bus_show` report, through the shared
  * `annotateLiveEvidence` rule, so the chain answers whether its claimable
@@ -43,7 +51,7 @@
  */
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { readBusThread, type BusThreadFilters, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
+import { BUS_THREAD_READ_LIMIT_MAX, readBusThread, type BusThreadFilters, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
@@ -54,7 +62,7 @@ const BUS_ID = /^[\x21-\x7e]{1,128}$/;
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const THREAD_KEYS = new Set(['id', 'to', 'from', 'excludeFrom', 'channel', 'topic', 'job', 'priority',
-  'thread', 'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains']);
+  'thread', 'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains', 'limit']);
 const LABEL_KEYS = ['to', 'from', 'excludeFrom', 'job', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface FleetBusThreadArgs {
@@ -62,6 +70,8 @@ export interface FleetBusThreadArgs {
   id: string;
   /** The shared bus-read filters narrowing the projected chain members — absent keys mean no filter. */
   filters?: BusThreadFilters;
+  /** Page bound on the filtered members — the same `--limit` the CLI flags take; absent means the whole chain. */
+  limit?: number;
 }
 
 /**
@@ -126,6 +136,11 @@ export function parseFleetBusThreadArgs(args: Record<string, unknown>): FleetBus
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) { filters.contains = contains; any = true; }
+  const limit = args.limit;
+  if (limit !== undefined) {
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_THREAD_READ_LIMIT_MAX) return null;
+    return any ? { id, filters, limit } : { id, limit };
+  }
   return any ? { id, filters } : { id };
 }
 
@@ -165,7 +180,7 @@ export async function readFleetBusThread(
   deps: FleetBusThreadDeps = {},
 ): Promise<FleetBusThreadResult> {
   const read = deps.read ?? readBusThread;
-  const thread = read(args.id, { liveEvidence: true, filters: args.filters });
+  const thread = read(args.id, { liveEvidence: true, filters: args.filters, limit: args.limit });
   return {
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const,
     authority: 'none' as const, generatedAt: new Date().toISOString(),

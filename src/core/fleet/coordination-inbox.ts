@@ -9,10 +9,18 @@ import type { FleetAssignment, FleetBoard, FleetMessage } from './coordination.j
 
 const IDENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const CONTAINS_MAX = 512;
+export const COORDINATION_INBOX_KINDS = ['message', 'proposal'] as const;
+type CoordinationInboxKind = (typeof COORDINATION_INBOX_KINDS)[number];
 
 export interface CoordinationInboxFilters {
   /** Exact sender label; proposals carry no sender and never match it. */
   from?: string;
+  /** Drop messages from this exact sender label and retain senderless proposals. */
+  excludeFrom?: string;
+  /** Exact message or proposal ID. */
+  id?: string;
+  /** Keep only messages or only proposals. */
+  kind?: CoordinationInboxKind;
   /** Inclusive lower bound on the record's `at` stamp, epoch ms. */
   since?: number;
   /** Exclusive upper bound on the record's `at` stamp, epoch ms. */
@@ -23,6 +31,9 @@ export interface CoordinationInboxFilters {
 
 export interface CoordinationInboxFilterInput {
   from?: string;
+  excludeFrom?: string;
+  id?: string;
+  kind?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
   since?: string;
   before?: string;
@@ -43,6 +54,19 @@ export function parseCoordinationInboxFilters(input: CoordinationInboxFilterInpu
   if (input.from !== undefined) {
     if (!IDENT.test(input.from)) return { ok: false };
     filters.from = input.from;
+  }
+  if (input.excludeFrom !== undefined) {
+    if (!IDENT.test(input.excludeFrom)) return { ok: false };
+    filters.excludeFrom = input.excludeFrom;
+  }
+  if (input.id !== undefined) {
+    if (!IDENT.test(input.id)) return { ok: false };
+    filters.id = input.id;
+  }
+  if (input.kind !== undefined) {
+    const kind = COORDINATION_INBOX_KINDS.find(value => value === input.kind);
+    if (kind === undefined) return { ok: false };
+    filters.kind = kind;
   }
   if (input.since !== undefined) {
     const since = parseSince(input.since, now);
@@ -77,21 +101,26 @@ const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
  * the bus reads apply. `--contains` keeps messages whose scrubbed body and
  * proposals whose repo and task carry the needle; `--from` keeps only posts
  * the named sender label wrote, so every proposal drops out of a sender
- * read. An unknown board stays unknown with empty lists — filters never
- * fabricate rows.
+ * read. `--exclude-from` drops messages from one sender and retains
+ * senderless proposals. `--id` matches a message or proposal ID exactly.
+ * `--kind` selects one record class. An unknown board stays unknown with
+ * empty lists.
  */
 export function projectCoordinationInbox(board: FleetBoard, agent: string, filters: CoordinationInboxFilters = {}): CoordinationInboxView {
   const windowed = (at: number): boolean =>
     (filters.since === undefined || at >= filters.since) &&
     (filters.before === undefined || at < filters.before);
   const needle = filters.contains;
-  const messages = board.messages.filter(message =>
+  const messages = filters.kind === 'proposal' ? [] : board.messages.filter(message =>
     (message.to === agent || message.to === 'all') &&
     (filters.from === undefined || message.from === filters.from) &&
+    (filters.excludeFrom === undefined || message.from !== filters.excludeFrom) &&
+    (filters.id === undefined || message.id === filters.id) &&
     windowed(message.at) &&
     (needle === undefined || fold(message.body).includes(needle)));
-  const proposals = filters.from !== undefined ? [] : board.proposals.filter(proposal =>
+  const proposals = filters.from !== undefined || filters.kind === 'message' ? [] : board.proposals.filter(proposal =>
     proposal.to === agent &&
+    (filters.id === undefined || proposal.id === filters.id) &&
     windowed(proposal.at) &&
     (needle === undefined || fold(`${proposal.repo} ${proposal.task}`).includes(needle)));
   return { schema: board.schema, state: board.state, messages, proposals };

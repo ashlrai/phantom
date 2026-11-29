@@ -36,7 +36,12 @@ it('uses the injected ledger reader, validates arguments, and registers the verb
   expect(JSON.parse(log.mock.calls[0]![0] as string).hours).toBe(24);
   expect(await cmdFleetTtm(['--hours', '1'], deps)).toBe(0);
   expect(log.mock.lastCall![0]).toContain('Open over 30 minutes: 1');
-  for (const args of [['--hours'], ['--hours', '0'], ['--hours', 'NaN'], ['--json', '--json'], ['bad']]) {
+  // --hours=<N> is the inline spelling of the same flag; it reports the
+  // identical window the separate form does.
+  expect(await cmdFleetTtm(['--hours=1'], deps)).toBe(0);
+  expect(log.mock.lastCall![0]).toContain('Open over 30 minutes: 1');
+  for (const args of [['--hours'], ['--hours', '0'], ['--hours', 'NaN'], ['--json', '--json'], ['bad'],
+    ['--hours='], ['--hours=0'], ['--hours=NaN'], ['--hours=1', '--hours=2'], ['--json=x']]) {
     expect(await cmdFleetTtm(args, deps)).toBe(2);
   }
   expect(await cmdFleetTtm([], { ...deps, read: async () => { throw new Error('private'); } })).toBe(1);

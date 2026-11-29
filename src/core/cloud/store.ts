@@ -99,9 +99,25 @@ export function ashlrHome(): string {
 
 /** `join(ashlrHome(), ...segments)` spelled for operator text: the real home
  * contracted to `~`, so an `$ASHLR_HOME`-relocated install names its true path
- * instead of the default `~/.ashlr` spelling. */
+ * instead of the default `~/.ashlr` spelling. `~` expands only at a path's
+ * start, so the contraction is a leading segment-boundary prefix: a sibling
+ * like `/tmp/foo-ashlr` (home `/tmp/foo`) or a home embedded mid-path keeps
+ * its absolute spelling rather than a `~`-path that names nothing. */
 export function ashlrHomePath(...segments: string[]): string {
-  return join(ashlrHome(), ...segments).replace(homedir(), '~');
+  const path = join(ashlrHome(), ...segments);
+  let home: string;
+  try {
+    home = homedir().replace(/[\\/]+$/, '');
+  } catch {
+    // homedir() can throw when no home is resolvable; spell the absolute path.
+    return path;
+  }
+  // A bare root ("/") or drive root ("C:") cannot prefix-contract a path.
+  if (home.length <= 1 || /^[A-Za-z]:$/.test(home)) return path;
+  if (path === home) return '~';
+  return path.startsWith(`${home}/`) || path.startsWith(`${home}\\`)
+    ? `~${path.slice(home.length)}`
+    : path;
 }
 
 export function cloudHome(): string {

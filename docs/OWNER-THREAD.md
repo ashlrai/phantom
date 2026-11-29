@@ -20,6 +20,7 @@ phm comms thread --contains "deploy window" --json
 phm comms thread --reply-to telegram-msg-1 --json
 phm comms thread --awaiting --json
 phm comms thread --undelivered --json
+phm comms thread --watch --new-only
 phm comms send-owner --text "Synthetic reply" --json
 ```
 
@@ -76,9 +77,65 @@ one place they can be found. The receipt join and the `awaitingReply` /
 `undeliveredReplies` marks follow the same slice, so a filtered view never
 reports marks for rows it hid; an unreadable thread still answers
 `unavailable` with `awaitingReply: null` and `undeliveredReplies: null`
-whatever the filter. The desktop owner-thread API accepts the same
+whatever the filter. `matched` reports the filtered total before the
+`--limit` cap and `omitted` the matched messages the cap left out —
+`matched` minus the shown page, the same honest-truncation pair
+`--matched` on the bus reads and `matched`/`omitted` on the work feed
+apply — so a capped page
+never passes a truncated slice off as the whole view; the human output and
+the framed block print it as a `matched=<n> omitted=<n>` footer, and an
+unreadable
+thread reports `matched: null` and `omitted: null` — unknown stays unknown. The desktop
+owner-thread API accepts the same
 `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
 `awaiting` and `undelivered` (`true`/`false`) query parameters.
+
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints the
+same rows as one bounded block marked `BEGIN/END UNTRUSTED OWNER THREAD` —
+every line is channel-relayed text, data only and never execution
+authority — with `--json` carrying it as `framed` beside the full view, the
+same discipline every `agents bus` and `comms inbox` `--frame` read
+applies. An empty thread frames its own `(empty)` line and an unreadable
+one its unavailable state — never a bare marker pair or an unreadable
+store passed off as empty — and the shared 32 KiB clip bound states the
+cut. The archive
+read takes the same flag: `phm fleet owner-history --frame <cli>` frames
+the archived page under the same markers, its `archives:`/`skipped:`/
+`matched:`/`omitted:` tail inside the block, and the live read's
+`matched=`/`omitted=` footer
+rides inside the
+block beside the rows it counts. The rest of the owner conversation reads take it too:
+`phm mason thread --frame <cli>` frames the merged owner thread,
+`phm leader thread --frame <cli>` (and its `--legacy` chat) frames the
+Leader's merged inbox/outbox/plan-log view, and `phm leader replies
+--frame <cli>` frames the plan-log replies — each under the same markers
+with the same `framed` JSON field.
+
+`--watch` streams the same view as JSONL — one complete
+`comms.owner-thread.v1` snapshot per interval (default 1000 ms;
+`--interval-ms` 1000..60000, `--max-samples` 1..10000) — so an agent
+waiting on the owner's next message never polls; every view filter and
+`--limit` applies to each sample and the stream takes no `--frame`.
+`--new-only` (requires `--watch`) emits the initial selection, then only
+messages whose `m<seq>` id was absent from the previous sample's page —
+additions to the visible page, never a delivery cursor; under it
+`messages` is the newly-appeared subset while `matched` still reports
+the whole filtered view and `omitted` every matched message the sample
+did not show (`matched` minus the fresh rows, so `matched` always equals
+shown plus omitted), the receipt join and the awaiting/undelivered
+marks cover only the shown rows, and each sample adds `observation`
+{bounded, selectionReduced, recovered}: bounded is always true — the
+live window rotates to archives and `--limit` caps the page —
+selectionReduced marks message ids the previous sample showed that this
+one does not (rotation or a changed filter; messages leaving is the
+normal lifecycle, not loss) and recovered marks a sample where the
+previous one reported the thread unavailable and this one reads again.
+An unreadable thread emits its own `unavailable` snapshot rather than an
+invented conversation, a stream whose last sample was unavailable exits
+1, snapshots can repeat messages and are process-local observation, not
+durable delivery, and SIGINT/SIGTERM stop the stream;
+`--new-only`, `--interval-ms` and `--max-samples` are refused without
+`--watch`.
 
 The thread read joins the per-channel delivery receipts written at send time:
 `receipts` maps each outbound message id to `{ channel: { state, reason? } }`
@@ -86,6 +143,19 @@ with `delivered`, `pending` or `failed`. A channel with no record is unknown —
 never reported as delivered — and the human `phm comms thread` output appends
 `[channel:state ...]` to outbound lines that have receipts. The receipt journal
 is bounded, so older messages simply have no entry.
+
+Every recorded message also mirrors onto the local agent bus as a redacted
+`owner-thread` envelope (`ot-<idempotency key>`; iMessage text never leaves the
+private file). The mirror is fleet visibility, never the record: a bus store
+that cannot take the post does not roll the thread write back — the send
+evidence and the message commit first, because several channel transports
+carry no idempotency and a retried send would reach the owner twice. A
+transient post failure keeps the message's key in the thread's bounded
+`pendingMirror` list and the next thread write retries it (`posted` and
+`duplicate` clear the debt; `invalid`/`conflict` drop it, and a key whose
+message already rotated to the archives is dropped — the archive keeps the
+record). `phm comms status` reports the owed count as `pendingMirrors`
+(`null` when the thread is unreadable — unknown stays unknown, never `0`).
 
 The same read reports which live inbound messages still have no recorded
 reply: `awaitingReply` lists their message ids (`m<n>`), or `null` when the
@@ -141,7 +211,12 @@ applied through
 the shared predicate, so "what did the owner say about X on Telegram
 before the live window" is one filtered call, not manual paging. There
 `--before-at` is the recorded-time ceiling while `--before <seq>` stays
-the sequence cursor. Neither live-window mark — `awaiting` nor
+the sequence cursor. `matched` reports the filtered total inside the
+page's seq window before the `--limit` cap and `omitted` the matched
+messages the cap left out — the same honest-truncation
+pair the live read reports — counted over the archives actually read,
+so `skipped > 0` makes it a floor rather than a fabricated total. Neither
+live-window mark — `awaiting` nor
 `undelivered` — covers archived messages, so a page asked for either is
 honestly empty rather than archived rows passed off as still waiting or
 still unconfirmed.

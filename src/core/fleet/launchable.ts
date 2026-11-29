@@ -37,6 +37,20 @@ export interface LaunchablePlan {
   lanes: LaunchableLane[];
   /** Lane-open rows whose prompt file exists — shared supply any lane may take. */
   openRows: number;
+  /**
+   * status.json's `last_tick` as ISO-8601, or null when absent or
+   * unparseable. Every count in this plan is only as current as this
+   * timestamp.
+   */
+  statusAsOf: string | null;
+  /**
+   * Whether the snapshot is fresh enough to describe now: `last_tick`
+   * parses, is not in the future, and is within two minutes of the
+   * evaluation instant — the same rule `phm fleet unfed` applies. Null when
+   * no evaluation clock was supplied: freshness stays unknown rather than
+   * guessed.
+   */
+  statusFresh: boolean | null;
 }
 
 export interface LaunchableInputs {
@@ -55,10 +69,15 @@ export interface LaunchableOptions {
   fillerHold?: boolean;
   /** Prompt path -> whether the file exists; the only IO the plan needs. */
   promptExists: (path: string) => boolean | Promise<boolean>;
+  /** Evaluation clock in ms since epoch; decides `statusFresh`. */
+  now?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Same freshness window `phm fleet unfed` applies to status.json's last_tick. */
+const STATUS_FRESH_MS = 120_000;
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -89,6 +108,12 @@ export async function planLaunchable(
 ): Promise<LaunchablePlan> {
   const data: unknown = JSON.parse(inputs.statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
+  const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
+  const statusAsOf = Number.isFinite(tickMs) ? new Date(tickMs).toISOString() : null;
+  const nowMs = options.now;
+  const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
+    : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs)
+      && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
   const paused = data.paused === true || (typeof data.paused === 'string' && data.paused.trim().length > 0);
   const sharedFree = paused ? 0 : dispatcherAdmissionHeadroom(data.admission, data.last_tick);
   const lanes = new Map<string, LaunchableLane>();
@@ -111,5 +136,21 @@ export async function planLaunchable(
     const entry = lanes.get(row.hint);
     if (entry !== undefined) entry.launchable++;
   }
-  return { lanes: [...lanes.values()].sort((a, b) => a.lane.localeCompare(b.lane)), openRows };
+  return {
+    lanes: [...lanes.values()].sort((a, b) => a.lane.localeCompare(b.lane)),
+    openRows,
+    statusAsOf,
+    statusFresh,
+  };
+}
+
+/**
+ * Exit status for the live verdict: a stale or unproven-fresh snapshot
+ * cannot support one — the same rule `phm fleet unfed` applies. Lane-open
+ * rows are shared supply the market may place on any lane, so a lane is
+ * under-supplied only when even all of them could not fill it.
+ */
+export function launchableExitCode(plan: LaunchablePlan): 0 | 1 | 2 {
+  if (plan.statusFresh !== true) return 2;
+  return plan.lanes.some(l => l.free > l.launchable + plan.openRows) ? 1 : 0;
 }

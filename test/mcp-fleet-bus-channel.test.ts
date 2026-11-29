@@ -152,24 +152,24 @@ describe('fleet_bus_channel reader', () => {
     // store's end — resuming there would skip the unshown matches. The
     // adapter reports the same honest resume point the CLI does.
     const read: typeof readAgentChannel = () => okPage({
-      matched: 3,
+      matched: 3, omitted: 1,
       messages: [message({ cursor: 4 }), message({ cursor: 7 })],
       nextCursor: 9,
     });
     const result = await readFleetBusChannel(
       parseFleetBusChannelArgs({ channel: 'ops', matched: true })!, { read });
-    expect(result).toMatchObject({ status: 'ok', matched: 3, nextCursor: 7 });
+    expect(result).toMatchObject({ status: 'ok', matched: 3, omitted: 1, nextCursor: 7 });
     expect(result.messages).toHaveLength(2);
   });
 
   it('keeps the store-end cursor when every match fits the page', async () => {
     const read: typeof readAgentChannel = () => okPage({
-      matched: 2,
+      matched: 2, omitted: 0,
       messages: [message({ cursor: 4 }), message({ cursor: 7 })],
     });
     const result = await readFleetBusChannel(
       parseFleetBusChannelArgs({ channel: 'ops', matched: true })!, { read });
-    expect(result).toMatchObject({ status: 'ok', matched: 2, nextCursor: 9 });
+    expect(result).toMatchObject({ status: 'ok', matched: 2, omitted: 0, nextCursor: 9 });
   });
 
   it('omits matched when the page did not count the whole store', async () => {
@@ -223,6 +223,7 @@ describe('fleet_bus_channel MCP tool', () => {
       readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
+    expect(tool?.description).toContain('untrusted data the caller interprets');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false, required: ['channel'] });
     expect(tool?.inputSchema.properties?.['limit'])
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 100, default: 50 });
@@ -259,7 +260,7 @@ describe('fleet_bus_channel MCP tool', () => {
       generatedAt: '2026-01-01T00:00:00.000Z', channel: 'ops', status: 'ok',
       messages: [message()], nextCursor: 9, matched: 3,
     };
-    const busChannel = vi.fn(async () => payload);
+    const busChannel = vi.fn(async (_args: FleetBusChannelArgs) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busChannel });
     const { parsed } = await callChannel(client, { channel: 'ops', topic: 'alerts', limit: 10, matched: true });
     expect(busChannel).toHaveBeenCalledWith(expect.objectContaining({ channel: 'ops', limit: 10, matched: true }));

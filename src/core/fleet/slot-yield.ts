@@ -538,7 +538,3 @@ export function jobYield(lines: Iterable<string>, now: number, hours: number): J
   for (const line of lines) tally.add(line);
   return tally.jobYield();
 }
-
-export function unknownYield(hours: number): YieldReport {
-  return { schema: 'fleet.yield.v1', window_hours: hours, known: false, launches: 0, families: [], lanes: [], tiers: [] };
-}

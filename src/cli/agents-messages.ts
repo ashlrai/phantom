@@ -31,7 +31,8 @@ clips the page. from and to are the node ids the map draws
 (leader, lane:<name>, job:<id>); an agent the map does not draw is "unknown".
 --json prints agents.messages.v1 (schema, version, messages[], pairs[] with the
 message count and last 5 summaries per line, matched counting every message
-the filters kept before --limit). Read only.`;
+the filters kept before --limit, omitted the matched messages beyond the
+shown page). Read only.`;
 
 export async function runAgentsMessagesCli(args: string[], out: (text: string) => void = console.log,
   err: (text: string) => void = console.error, options: BusInboxOptions = {}): Promise<number> {

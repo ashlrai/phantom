@@ -92,7 +92,8 @@ is a coordination receipt, not proof a job executed.
 `limit` 1–100 (default 20); the CLI also supports an exact `--rowid` selector.
 `fleet_imessage_tasks` accepts `limit` 1–100 (default 20) and optional exact
 `jobId`, `peer`, `state` and `kind` selectors, all ANDed; selection happens
-before truncation. These tools return local
+before truncation, and the page reports `matched` (the filtered total) and
+`omitted` (the collected rows beyond the shown page). These tools return local
 metadata without message bodies, handles or task correlation tokens.
 Acknowledgement records do not establish delivery, and peer-reported results
 remain unverified. See [iMessage](IMESSAGE.md) and
@@ -150,7 +151,10 @@ the shared `busBodyKind` own-field rule a body carrying no discriminator
 never passes), `channel` (envelopes addressed to
 `group:<name>:*` — one room's whole traffic under every topic, the same raw
 `to`-prefix the `phm comms bus read --channel` and `fleet bus-follow
---channel` flags apply), `since` (a `15m`/`2h`/`1d`, epoch-ms or ISO cutoff),
+--channel` flags apply), `groupTopic` (the exact topic component of a
+well-formed `group:<room>:<topic>` address, as in `--group-topic` for
+`phm comms bus read|watch` and `fleet bus-follow`),
+`since` (a `15m`/`2h`/`1d`, epoch-ms or ISO cutoff),
 `before` (the exclusive upper bound on the same grammar, composing with
 `since` into one `[since, before)` window), `contains` (a
 case-insensitive substring over each envelope's scrubbed

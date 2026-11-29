@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
 import { NODES_DOCTOR_SCHEMA, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
+import { executableFile } from '../src/core/drive/nodes/provider-binary.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -42,14 +43,14 @@ describe('readNodesDoctor', () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy({ gemini: { installed: false, signedIn: false } }) }) }, 'studio-mac');
     expect(report.nodes).toHaveLength(1);
-    expect(report.nodes[0]!.gaps).toEqual(['studio-mac: gemini is not installed. Install it on that Mac.']);
+    expect(report.nodes[0]!.gaps).toEqual(['studio-mac: gemini is not installed. Install it on that computer.']);
     expect(report.nodes[0]!.ready).toBe(false);
   });
 
   it('signed-out lane: names the login command', async () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy({ codex: { installed: true, signedIn: false } }) }) });
-    expect(report.nodes.find(n => n.name === 'studio-mac')!.gaps).toEqual(['studio-mac: codex is not signed in. Run `codex login` on that Mac.']);
+    expect(report.nodes.find(n => n.name === 'studio-mac')!.gaps).toEqual(['studio-mac: codex is not signed in. Run `codex login` on that computer.']);
   });
 
   it('low disk and a missing repo each get one fix line', async () => {
@@ -57,8 +58,8 @@ describe('readNodesDoctor', () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]), probe: fake({ 'home-mac': healthy(), 'studio-mac': low }) });
     const gaps = report.nodes.find(n => n.name === 'studio-mac')!.gaps;
     expect(gaps).toEqual([
-      'studio-mac: only 12.3 GB free; jobs hold under 20 GB. Free space on that Mac.',
-      'studio-mac: missing repo ashlr-md. Clone it under ~/Projects/ashlrai on that Mac.',
+      'studio-mac: only 12.3 GB free; jobs hold under 20 GB. Free space on that computer.',
+      'studio-mac: missing repo ashlr-md. Clone it under ~/Projects/ashlrai on that computer.',
     ]);
   });
 
@@ -136,6 +137,110 @@ describe('readNodesDoctor', () => {
     expect(report.nodes.find(n => n.name === 'node-c')!.lanes.find(l => l.lane === 'local-model')!.status).toBe('unknown');
   });
 
+  it('a node advertising a community agent-CLI cap gets a lane check for it', async () => {
+    // node-d joined with --caps aider,codex: the doctor examines the aider
+    // lane instead of ignoring the cap. Remote probes do not exist, so the
+    // advertised cap is the evidence — the same rule the standard lanes follow.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-d', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['aider', 'codex'], slots: 2 }],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-d', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const d = report.nodes.find(n => n.name === 'node-d')!;
+    expect(d.lanes.map(l => l.lane)).toEqual(['claude', 'codex', 'devin', 'gemini', 'local-model', 'aider']);
+    expect(d.lanes.find(l => l.lane === 'aider')).toMatchObject({ status: 'ready' });
+    expect(d.lanes.find(l => l.lane === 'codex')).toMatchObject({ status: 'ready' });
+  });
+
+  it('non-agent caps add no lane checks; a community cap this computer lacks is a gap', async () => {
+    // node-e advertises build, gh and a runner pack — none are agent CLIs, so
+    // its lane set stays the five standard lanes. This computer joined with
+    // --caps aider and the probe found no aider binary: the advertised lane
+    // is a named gap, the same verdict a standard lane gets.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['aider'], slots: 1 },
+          { nodeId: 'node-e', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['build', 'gh', 'pack:codex-file'], slots: 2 },
+        ],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-e', true]]), readRegistry: () => pool };
+    const reply = healthy();
+    reply.lanes['aider'] = { installed: false, signedIn: false };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': reply }) });
+    const e = report.nodes.find(n => n.name === 'node-e')!;
+    expect(e.lanes.map(l => l.lane)).toEqual(['claude', 'codex', 'devin', 'gemini', 'local-model']);
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.lanes.find(l => l.lane === 'aider')).toMatchObject({ status: 'not-installed' });
+    expect(self.gaps).toContain('home-mac: aider is not installed. Install it on that computer.');
+  });
+
+  it('a gh-advertising computer whose live sessions report no login is a named gap', async () => {
+    // node-f joined with --caps gh and its join probe (or a --probe-auth
+    // beat) stamped auth:'missing': routing refuses gh jobs there, so the
+    // doctor must say so instead of reporting the cap as silently idle.
+    // node-g advertises gh but never reported a verdict: that stays an
+    // unknown, never a guessed gap or a guessed ok.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'node-f', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['gh'], slots: 2, auth: 'missing' },
+          { nodeId: 'node-g', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['gh'], slots: 2 },
+          { nodeId: 'node-h', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['gh'], slots: 2, auth: 'ok' },
+        ],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-f', true], ['node-g', true], ['node-h', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const f = report.nodes.find(n => n.name === 'node-f')!;
+    expect(f.gaps).toContain('node-f: gh is not signed in. Run `gh auth login` on that computer; the next `--probe-auth` beat (or rejoin) reports ok.');
+    expect(f.ready).toBe(false);
+    const g = report.nodes.find(n => n.name === 'node-g')!;
+    expect(g.gaps.filter(line => line.includes('gh'))).toEqual([]);
+    expect(g.unknowns).toContain('node-g: gh login unverified — gh jobs cannot route until a `--probe-auth` beat reports ok');
+    const h = report.nodes.find(n => n.name === 'node-h')!;
+    expect(h.gaps.filter(line => line.includes('gh'))).toEqual([]);
+    expect(h.unknowns.filter(line => line.includes('gh'))).toEqual([]);
+  });
+
+  it('a computer that cannot take work does not get a gh-auth line on top of its own verdict', async () => {
+    // node-i advertises gh with auth 'missing' but its session expired:
+    // "not running" is already the gap, and a stale auth verdict must not
+    // resurrect a second, misleading line.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-i', session: 1, heartbeatAt: NOW - 60_000, expiresAt: NOW - 30_000, caps: ['gh'], slots: 2, auth: 'missing' }],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-i', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const i = report.nodes.find(n => n.name === 'node-i')!;
+    expect(i.gaps.filter(line => line.includes('gh'))).toEqual([]);
+    expect(i.unknowns.filter(line => line.includes('gh'))).toEqual([]);
+  });
+
+  it('a computer with no node records reports an unknown advertisement, not "not advertised"', async () => {
+    // node-c is on the tailnet but never joined this registry, so its lane
+    // advertisement is unknown — distinct from node-b, which joined and
+    // advertises codex only. The two must not share the "not advertised"
+    // wording: that asserts a negative we cannot see for node-c.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-b', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 2 }],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-b', true], ['node-c', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const b = report.nodes.find(n => n.name === 'node-b')!;
+    const c = report.nodes.find(n => n.name === 'node-c')!;
+    expect(b.lanes.find(l => l.lane === 'claude')!.reason).toContain('is not advertised');
+    expect(c.lanes.every(l => l.status === 'unknown' && l.reason?.includes('no node records in this registry'))).toBe(true);
+    expect(c.lanes.every(l => !l.reason?.includes('is not advertised'))).toBe(true);
+  });
+
   it('an expired record never vouches for disk; only a live session does', async () => {
     // node-b's only registry record is an expired session: the nodes view
     // already reports its memory/load as unknown, so the doctor's disk
@@ -173,6 +278,19 @@ describe('readNodesDoctor', () => {
   it('a throwing adapter is unknown, not a crash', async () => {
     const report = await readNodesDoctor({ view: deps([]), probe: async () => { throw new Error('boom'); } });
     expect(report.nodes[0]!.repos).toBe('unknown');
+  });
+
+  it('fix and unknown lines never name an OS the computer may not run', async () => {
+    // A joined computer can be Linux or Windows, so "that Mac"/"this Mac"
+    // would misname it — the same wording bug the cloud seat reason fixed.
+    // The check is on the phrasing, not the word: a computer named "Mac Pro"
+    // legitimately contains it.
+    const low: NodeProbeReply = { ...healthy({ gemini: { installed: false, signedIn: false }, codex: { installed: true, signedIn: false } }, ['phantom']), diskFreeBytes: 12 * GB };
+    const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': low }) });
+    const lines = report.nodes.flatMap(n => [...n.gaps, ...n.unknowns]);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter(line => /\b(?:that|this) Mac\b/.test(line))).toEqual([]);
   });
 
   it('an unknown lane check prints the probe reason when one is given', async () => {
@@ -230,6 +348,32 @@ describe('localProbe lane verdicts', () => {
     expect(reply.lanes['gemini']).toMatchObject({ installed: true, signedIn: 'unknown' });
     expect(reply.lanes['gemini']!.reason).toBeUndefined();
   });
+
+  it('a community agent CLI reports file presence with unknown sign-in', () => {
+    // droid is a --caps community harness, not a standard lane: the probe
+    // covers it by the same file-presence check join pays, and no sign-in
+    // command exists for it, so signedIn stays 'unknown' — never guessed.
+    touch('droid');
+    const reply = localProbe(runFn(() => ({ status: 0 })), home);
+    expect(reply.lanes['droid']).toMatchObject({ installed: true, signedIn: 'unknown' });
+    expect(reply.lanes['droid']!.reason).toBeUndefined();
+  });
+
+  it('a community CLI path that is not an executable file is not installed', () => {
+    // join's installedClis/unverifiedCaps require an executable regular file;
+    // the doctor probe takes the same rule through its `executable` seam, so a
+    // directory or a file without the execute bit at an allowlisted path is
+    // not "installed" — bare existence would have called both installed. The
+    // seam is scoped to the scratch home so no host binary leaks a verdict.
+    const homeOnly = (path: string) => path.startsWith(home) && executableFile(path);
+    mkdirSync(join(home, '.local', 'bin', 'goose'), { recursive: true });
+    writeFileSync(join(home, '.local', 'bin', 'droid'), 'no shebang, no execute bit\n', { mode: 0o644 });
+    touch('aider');
+    const reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['aider']).toMatchObject({ installed: true, signedIn: 'unknown' });
+    expect(reply.lanes['goose']).toMatchObject({ installed: false, signedIn: false });
+    expect(reply.lanes['droid']).toMatchObject({ installed: false, signedIn: false });
+  });
 });
 
 describe('phm nodes doctor', () => {
@@ -246,11 +390,23 @@ describe('phm nodes doctor', () => {
     expect(await cmdNodes(['doctor', '--bogus'], deps([]), undefined, fake({}))).toBe(2);
   });
 
+  it('--node=<name> spells the same flag as --node <name>', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const code = await cmdNodes(['doctor', '--node=studio-mac', '--json'], deps([['studio-mac', true]]), undefined,
+      fake({ 'home-mac': healthy(), 'studio-mac': healthy() }));
+    expect(code).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0]));
+    expect(report.nodes.map((n: { name: string }) => n.name)).toEqual(['studio-mac']);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdNodes(['doctor', '--node='], deps([['studio-mac', true]]), undefined, fake({}))).toBe(2);
+    expect(await cmdNodes(['doctor', '--node=studio-mac', '--node', 'home-mac'], deps([['studio-mac', true]]), undefined, fake({}))).toBe(2);
+  });
+
   it('human output prints a fix line', async () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     await cmdNodes(['doctor'], deps([['studio-mac', true]]), undefined,
       fake({ 'home-mac': healthy(), 'studio-mac': healthy({ codex: { installed: true, signedIn: false } }) }));
-    expect(String(out.mock.calls[0]![0])).toContain('fix: studio-mac: codex is not signed in. Run `codex login` on that Mac.');
+    expect(String(out.mock.calls[0]![0])).toContain('fix: studio-mac: codex is not signed in. Run `codex login` on that computer.');
   });
 
   it('human output prints the view reasons the JSON carries', async () => {

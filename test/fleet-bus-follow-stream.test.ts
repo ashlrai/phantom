@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendBusInbox, listBusInboxAfter, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
@@ -142,6 +142,62 @@ it('rejects an invalid --channel before touching the store', async () => {
   expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
 });
 
+it('delivers only envelopes addressed to group:<room>:<topic> carrying that topic', async () => {
+  post('eng-general', 'group:eng:general');
+  post('ops-general', 'group:ops:general');
+  post('eng-alerts', 'group:eng:alerts');
+  post('direct', 'worker-a');
+  post('eng-bare', 'group:eng');
+  post('bad-room', 'group:Eng:general');
+  post('bad-topic', 'group:eng:General');
+  post('deep', 'group:eng:general:extra');
+  const { records, pending, expire } = follow({ groupTopic: 'general' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  // One topic across every room; agent addresses, bare rooms and malformed
+  // group labels never match.
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['eng-general', 'ops-general']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 8 });
+});
+
+it('composes --group-topic with --channel into one room and one topic', async () => {
+  post('eng-general', 'group:eng:general');
+  post('ops-general', 'group:ops:general');
+  post('eng-alerts', 'group:eng:alerts');
+  const { records, pending, expire } = follow({ channel: 'eng', groupTopic: 'general' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['eng-general']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+});
+
+it('keeps --group-topic distinct from the protocol-v1 --topic', async () => {
+  post('room-mail', 'group:eng:general');
+  post('protocol-mail', 'fleet.deploy', { body: { protocol: { version: 1, kind: 'task', topic: 'fleet.deploy' } } });
+  const { records, pending, expire } = follow({ groupTopic: 'general' });
+  expire();
+  await pending;
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['room-mail']);
+  const protocol = follow({ topic: 'fleet.*' });
+  protocol.expire();
+  await protocol.pending;
+  expect(messages(protocol.records).map(row => row.envelope.id)).toEqual(['protocol-mail']);
+});
+
+it('rejects an invalid --group-topic before touching the store', async () => {
+  const list = vi.fn(listBusInboxAfter);
+  for (const groupTopic of ['Eng', 'has space', 'x'.repeat(33), '-lead', 'group:eng', 'eng:general']) {
+    const { records, pending } = follow({ groupTopic }, { list });
+    const result = await pending;
+    expect(result.status).toBe('invalid');
+    expect(messages(records)).toEqual([]);
+  }
+  expect(list).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
+});
+
 it('keeps channel posts out of the stream when the identity registry is unreadable', async () => {
   expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
   expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a' }, { root }).status).toBe('created');
@@ -153,7 +209,9 @@ it('keeps channel posts out of the stream when the identity registry is unreadab
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['direct']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The channel post may be member mail once the registry reads again, so the
+  // checkpoint holds behind it instead of advancing past cursor 1.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 0 });
 });
 
 it('keeps exact-label matching when the identity registry is unreadable', async () => {
@@ -165,7 +223,39 @@ it('keeps exact-label matching when the identity registry is unreadable', async 
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The alias-addressed row may match once the registry reads again, so the
+  // checkpoint holds at cursor 1 rather than advancing past it.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+});
+
+it('replays alias-addressed mail on resume after a registry outage', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
+  const registryFile = join(root, 'agent-identities', 'registry.json');
+  const saved = readFileSync(registryFile, 'utf8');
+  post('first', 'agent:worker-a');
+  post('alias-work', 'wa-alias');
+  post('last', 'agent:worker-a');
+  writeFileSync(registryFile, '{invalid', { mode: 0o600 });
+  // During the outage the degraded --to match streams only literal
+  // agent:worker-a mail; the alias-addressed row holds the checkpoint at 1
+  // while the exact match after it still emits.
+  const down = follow({ to: 'agent:worker-a' });
+  down.expire();
+  const first = await down.pending;
+  expect(first.status).toBe('expired');
+  expect(messages(down.records).map(row => row.envelope.id)).toEqual(['first', 'last']);
+  expect(down.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+  expect(first.cursor).toBe(1);
+  // After the registry recovers, resuming from that checkpoint replays the
+  // alias-addressed row the outage stream could not classify; 'last' is
+  // delivered again, the documented at-least-once cost of the held span.
+  writeFileSync(registryFile, saved, { mode: 0o600 });
+  const up = follow({ after: first.cursor, to: 'agent:worker-a' });
+  up.expire();
+  const second = await up.pending;
+  expect(second.status).toBe('expired');
+  expect(messages(up.records).map(row => row.envelope.id)).toEqual(['alias-work', 'last']);
+  expect(up.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
 });
 
 it('delivers only envelopes citing --job while checkpoints advance past the rest', async () => {
@@ -311,6 +401,12 @@ it('bus-follow rejects invalid arguments before touching the store', async () =>
     ['--after', '0', '--duration-ms', '100', '--channel', 'x'.repeat(33), '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--channel=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--channel', 'eng', '--channel', 'ops', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'Eng', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'has space', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'x'.repeat(33), '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'group:eng', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic=', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'general', '--group-topic', 'alerts', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job', 'RQ-1', '--job', 'RQ-2', '--root', root, '--json'],
@@ -392,6 +488,21 @@ it('filters the CLI stream by --channel', async () => {
   expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
 });
 
+it('filters the CLI stream by --group-topic', async () => {
+  post('eng-general', 'group:eng:general');
+  post('noise', 'worker-a');
+  post('ops-general', 'group:ops:general');
+  post('eng-alerts', 'group:eng:alerts');
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--group-topic', 'general', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['eng-general', 'ops-general']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+});
+
 it('filters the CLI stream by --before', async () => {
   const edge = Date.now() - 60_000;
   post('old', 'worker-a', {}, edge - 60_000);
@@ -454,7 +565,9 @@ it('keeps exact-label --from matching when the identity registry is unreadable',
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  // The alias- and handle-sent rows may match once the registry reads again,
+  // so the checkpoint holds at cursor 1 rather than advancing past them.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
 });
 
 it('drops envelopes sent under every registered spelling of --exclude-from', async () => {

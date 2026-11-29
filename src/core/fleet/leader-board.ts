@@ -39,7 +39,7 @@ import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import type { FleetBoardV1 } from './leader-journal.js';
 
 export const LEADER_BOARD_SCHEMA = 'fleet.leader-board.v1' as const;
-export const LEADER_BOARD_FILE = 'leader-board.json';
+const LEADER_BOARD_FILE = 'leader-board.json';
 
 const MAX_READY_BYTES = 2 * 1024 * 1024;
 const MAX_BOARD_BYTES = 256 * 1024;

@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
-import { acquireCoordination, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
+import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
 import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
   workClaimBodySchema, workReleaseBodySchema,
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
@@ -107,7 +107,23 @@ export interface BusClaimsListOptions {
    * announced declares no scope a claim could block.
    */
   job?: string;
+  /**
+   * When set, keep only the first `limit` claims of the filtered list in the
+   * store's own order — the same page bound every other bus list read's
+   * `--limit` applies. `matched` then reports the filtered total before the
+   * slice and `omitted` the claims beyond the shown page, so a cut page
+   * never passes a truncated slice off as the whole table. Absent means the
+   * whole filtered list, exactly as before.
+   */
+  limit?: number;
 }
+
+/**
+ * The largest `limit` page `claim list` accepts: the coordination table's own
+ * row bound, so a page can always cover the whole live claim set — the same
+ * "page bound never smaller than the store" rule the other bus reads keep.
+ */
+export const BUS_CLAIMS_LIST_LIMIT_MAX = COORDINATION_MAX_ROWS;
 
 export type BusClaimResult =
   | { v: 2; status: 'acquired'; claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number } }
@@ -155,7 +171,7 @@ function acquire(body: AcquireBody, opId: string, options: BusClaimOptions, now:
 }
 
 function renew(body: RenewBody, options: BusClaimOptions, now: number): BusClaimResult {
-  const gate = renewCoordination({ root: options.root, key: body.claimKey, token: body.token,
+  const gate = renewCoordination({ root: options.root, origin: 'resource', key: body.claimKey, token: body.token,
     leaseUntil: now + body.leaseMs, now });
   if (gate.status === 'renewed' && gate.leaseUntil !== undefined) {
     return { v: 2, status: 'renewed', claim: { claimKey: body.claimKey, leaseUntil: gate.leaseUntil } };
@@ -168,7 +184,7 @@ function renew(body: RenewBody, options: BusClaimOptions, now: number): BusClaim
 }
 
 function release(body: ReleaseBody, options: BusClaimOptions, now: number): BusClaimResult {
-  const gate = settleCoordination({ root: options.root, key: body.claimKey, token: body.token,
+  const gate = settleCoordination({ root: options.root, origin: 'resource', key: body.claimKey, token: body.token,
     outcome: body.outcome, now });
   if (gate.status === 'released' || gate.status === 'completed') {
     return { v: 2, status: gate.status, claimKey: body.claimKey };
@@ -295,11 +311,20 @@ export interface BusClaimsJobMatch {
  * feed read serves both, so `feed` reports its state whenever either was
  * requested, and a feed that cannot complete while claims remain listed
  * answers `unavailable` — the job's declared scope, and so the filtered
- * list, stays unknown rather than guessed.
+ * list, stays unknown rather than guessed. With `limit`, the list keeps
+ * the first claims of the filtered order in the store's own sequence and
+ * reports `matched` (the filtered total before the slice) and `omitted`
+ * (the claims beyond the shown page) — the same honest-truncation pair
+ * the work feed's page bound reports, so a cut never passes a truncated
+ * slice off as the whole table.
  */
 export type BusClaimsListResult =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusClaimsListClaim[]; asOf: string;
       owner?: BusClaimsOwnerMatch; excludeOwner?: BusClaimsOwnerMatch; feed?: BusClaimsFeedState;
+      /** Claims the filters kept before a `limit` page — present only when `limit` was given. */
+      matched?: number;
+      /** Matched claims beyond the shown page — present only when `limit` was given. */
+      omitted?: number;
       /** Present when `job` was given and the feed read completed: how the named job resolved. */
       job?: BusClaimsJobMatch }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState };
@@ -336,6 +361,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
   const before = options.before;
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return { status: 'invalid', asOf };
+  const limit = options.limit;
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX)) {
+    return { status: 'invalid', asOf };
+  }
   const listed = listCoordination(options.root, now);
   if (listed.source === 'unavailable') return { status: 'unavailable', asOf };
   let live = listed.claims.filter(row => row.live);
@@ -416,7 +445,13 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
         .map(busClaimJobRef),
     }));
   }
-  return { status: 'ok', source: listed.source, claims: annotated, asOf,
+  // The page bound applies last, over the fully filtered and joined list, so
+  // `matched`/`omitted` count exactly what the other filters kept — the same
+  // honest-truncation pair the work feed's `sliceBusWorkFeedView` reports.
+  const page = limit === undefined ? { claims: annotated } :
+    { claims: annotated.slice(0, limit), matched: annotated.length, omitted: annotated.length - Math.min(limit, annotated.length) };
+  return { status: 'ok', source: listed.source, claims: page.claims, asOf,
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(feed === undefined ? {} : { feed }),
@@ -587,12 +622,14 @@ export function claimBusWorkJob(options: BusWorkJobClaimOptions): BusWorkJobClai
  * open-plus-claimable pair (a next-claim only ever considers provably
  * claimable open jobs) and `status`/`limit`, which a claim cannot use.
  * `repo` takes the same `owner/name` slug `busWorkFeedRepoKey` normalizes;
- * `to`/`announcer` are routing refs resolved through the same matchers the
- * feed's `--to`/`--owner` flags build; `id` is the retained-envelope
- * citation wire id `busWorkFeedJobCitesEnvelope` matches.
- * `excludeAnnouncer` is the one dim the feed view does not serve — the
- * feed read has no negative announcer filter — so it is applied to the
- * candidate set on the job's `owner` label directly, after the view.
+ * `to`/`announcer`/`excludeAnnouncer` are routing refs resolved through the
+ * same matchers the feed's `--to`/`--owner`/`--exclude-owner` flags build —
+ * `announcer` feeds the view's `ownerMatch` and `excludeAnnouncer` its
+ * `excludeOwnerMatch`, so the negative announcer filter narrows inside the
+ * shared projection exactly like every other feed consumer's exclusion;
+ * `id` is the retained-envelope citation wire id `busWorkFeedJobCitesEnvelope`
+ * matches. Every dim therefore applies through the one `projectBusWorkFeedView`
+ * filter set, never a parallel post-view predicate.
  */
 export interface BusWorkJobNextFilters {
   /** Keep only the job with this exact id — the feed `--job` filter. */
@@ -621,14 +658,14 @@ export interface BusWorkJobNextFilters {
   announcer?: string;
   /**
    * Drop jobs announced by this routing ref — the negative counterpart of
-   * `announcer`, resolved through the same `busWorkFeedOwnerMatcher`
-   * identity-label rule the feed `--owner` filter and every bus read's
-   * `--exclude-from` share, so "claim the next job X did not announce" is
-   * one step instead of a filtered read followed by a manual skip. It
-   * composes with `announcer`: a job whose owner both matches and is
-   * excluded drops out, and an unresolvable ref or unreadable registry
-   * keeps exact-label matching so unknown identity state never widens the
-   * claim.
+   * `announcer`, fed to the view's `excludeOwnerMatch` through the same
+   * `busWorkFeedOwnerMatcher` identity-label rule the feed `--exclude-owner`
+   * filter and every bus read's `--exclude-from` share, so "claim the next
+   * job X did not announce" is one step instead of a filtered read followed
+   * by a manual skip. It composes with `announcer` inside the shared
+   * projection: a job whose owner both matches and is excluded drops out,
+   * and an unresolvable ref or unreadable registry keeps exact-label
+   * matching so unknown identity state never widens the claim.
    */
   excludeAnnouncer?: string;
   /** Keep only jobs announced to `group:<channel>:*` — the feed `--channel` filter. */
@@ -751,22 +788,17 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     channel: options.channel, topic: options.topic, result: options.result, id: options.id,
     toMatch: options.to === undefined ? undefined : busWorkFeedPendingToMatcher(options.to, { root: options.root }),
     ownerMatch: options.announcer === undefined ? undefined : busWorkFeedOwnerMatcher(options.announcer, { root: options.root }),
+    excludeOwnerMatch: options.excludeAnnouncer === undefined ? undefined
+      : busWorkFeedOwnerMatcher(options.excludeAnnouncer, { root: options.root }),
   });
   if (view.status !== 'ok') return { status: 'unavailable', reason: 'work-feed-view', attempted: 0 };
-  // `excludeAnnouncer` narrows the candidate set on the job's `owner` label
-  // through the same identity matcher `announcer` uses — a claim can never
-  // pick a job the matching read's exclusion would hide, and the observed
-  // candidate/held counts below reflect the narrowed set.
-  const excludeOwner = options.excludeAnnouncer === undefined ? undefined
-    : busWorkFeedOwnerMatcher(options.excludeAnnouncer, { root: options.root });
   // The candidate set is every filtered open job with declared claim keys —
   // the feed `--open` rule minus its complete-coverage exclusion, so a job
   // whose every key is provably held still counts as a held candidate the
   // way `work next`'s drained `empty` reports held work rather than a dry
   // well. Non-open jobs and keyless jobs can never be claimed, so they are
   // not candidates at all.
-  const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0 &&
-    (excludeOwner === undefined || !excludeOwner(job.owner)));
+  const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0);
   const opId = newBusClaimOpId();
   let attempted = 0, held = 0;
   for (const job of candidates) {

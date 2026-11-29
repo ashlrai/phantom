@@ -148,6 +148,29 @@ describe('Comms role and triage', () => {
     expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).lane).toBe('grok');
   });
 
+  it('carries the router reason into laneReason and names a pick outside the set', () => {
+    // The router's own rationale reaches the report verbatim — bounded and
+    // scrubbed — instead of the content-free "selected an available lane".
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok', reason: 'bandit picked grok' })))
+      .toEqual({ lane: 'grok', reason: 'bandit picked grok' });
+    // A pick without a reason keeps the generic fallback.
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).reason)
+      .toBe('The router selected an available lane.');
+    // A pick outside the candidate set is still discarded, and the report
+    // names the lane the router actually wanted plus its own reason.
+    const outside = selectCommsLane(['claude'], () => ({ engine: 'grok', reason: 'why grok' }));
+    expect(outside.lane).toBeNull();
+    expect(outside.reason).toBe("The router named 'grok', which is not an available lane. Router reason: why grok");
+    // Secret-shaped text in a reason never reaches the run journal.
+    const dirty = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'picked with xai-abcdefghijklmnopqrst key' }));
+    expect(dirty.reason).not.toContain('xai-abcdefghijklmnopqrst');
+    expect(dirty.reason).toContain('[REDACTED]');
+    // Overlong reasons are capped like every other stored summary.
+    const long = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'r'.repeat(900) }));
+    expect(long.reason.length).toBeLessThanOrEqual(500);
+    expect(long.reason.endsWith('…')).toBe(true);
+  });
+
   it('archives bulk and bot mail, drafts a person reply, and deletes nothing', async () => {
     const runsDir = temp();
     const messages: InboxMessage[] = [

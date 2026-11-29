@@ -58,7 +58,7 @@ describe('conversations from messages', () => {
     expect(c!.participants).toEqual([{ name: 'someone', label: 'unknown agent', known: false, node: null },
       { name: 'claude', label: 'claude', known: true, node: 'lane:claude' }]);
     expect(c!.waiting?.on).toBe('claude');
-    expect(formatAgentConversationsText({ schema: 'agents.conversations.v1', version: 1, generatedAt: '', source: 'available', conversations: [c!], matched: 1, waiting: 1, skipped: 0 }))
+    expect(formatAgentConversationsText({ schema: 'agents.conversations.v1', version: 1, generatedAt: '', source: 'available', conversations: [c!], matched: 1, omitted: 0, waiting: 1, skipped: 0 }))
       .toContain('unknown agent (someone)');
   });
 
@@ -709,8 +709,8 @@ describe('--waiting-on', () => {
 describe('phm agents conversations --json', () => {
   it('has a stable shape and reads the bus', () => {
     const result = readAgentConversations({}, { root: bus(CHAT), now: () => NOW });
-    expect(Object.keys(result)).toEqual(['schema', 'version', 'generatedAt', 'source', 'conversations', 'matched', 'waiting', 'skipped']);
-    expect(result).toMatchObject({ schema: 'agents.conversations.v1', version: 1, source: 'available', matched: 2, waiting: 1, skipped: 0 });
+    expect(Object.keys(result)).toEqual(['schema', 'version', 'generatedAt', 'source', 'conversations', 'matched', 'omitted', 'waiting', 'skipped']);
+    expect(result).toMatchObject({ schema: 'agents.conversations.v1', version: 1, source: 'available', matched: 2, omitted: 0, waiting: 1, skipped: 0 });
     expect(Object.keys(result.conversations![0]!)).toEqual(['id', 'participants', 'subject', 'messageCount', 'lastAt', 'state', 'stateText', 'waiting', 'jobs', 'links', 'messages']);
     expect(result.conversations!.map(c => [c.id, c.state])).toEqual([['m3', 'waiting'], ['m1', 'answered']]);
     // Every member item carries its envelope band; a body `inReplyTo` citation
@@ -727,6 +727,7 @@ describe('phm agents conversations --json', () => {
     // Longest-waiting first is the kept order: the waiting thread shows.
     expect(capped.conversations!.map(c => c.id)).toEqual(['m3']);
     expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
     // The filter and the cap compose: --state narrows, then limit cuts.
     const answered = readAgentConversations({ state: 'answered', limit: 5 }, { root, now: () => NOW });
     expect(answered.matched).toBe(1);
@@ -776,7 +777,7 @@ describe('phm agents conversations --json', () => {
 
   it('an empty bus is source missing with no conversations', () => {
     expect(readAgentConversations({}, { root: bus(), now: () => NOW })).toEqual({ schema: 'agents.conversations.v1', version: 1,
-      generatedAt: '2026-11-18T12:30:00.000Z', source: 'missing', conversations: [], matched: 0, waiting: 0, skipped: 0 });
+      generatedAt: '2026-11-18T12:30:00.000Z', source: 'missing', conversations: [], matched: 0, omitted: 0, waiting: 0, skipped: 0 });
   });
 
   it('matches --agent through the identity registry and stays strict without one', () => {

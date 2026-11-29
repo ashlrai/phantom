@@ -201,17 +201,53 @@ describe('writeDropJob', () => {
 // ---------------------------------------------------------------------------
 
 describe('countQueuedDropJobPrompts', () => {
-  it('counts only RQ-PHX prompt files, tolerating a missing queue', async () => {
+  it('treats a missing ready file as empty even when spent prompts exist', async () => {
     const dir0 = root();
     expect(await countQueuedDropJobPrompts(dir0)).toBe(0);
     const prompts = join(dir0, 'queue', 'prompts');
     mkdirSync(prompts, { recursive: true });
     writeFileSync(join(prompts, `${DROP_JOB_FILE_PREFIX}AAAA.md`), 'x');
-    writeFileSync(join(prompts, `${DROP_JOB_FILE_PREFIX}BBBB.md`), 'x');
-    writeFileSync(join(prompts, 'other.md'), 'x');
-    writeFileSync(join(prompts, 'RQ-OTHER-AAAA.md'), 'x');
-    mkdirSync(join(prompts, `${DROP_JOB_FILE_PREFIX}CCCC.md`)); // a directory is not a file
-    expect(await countQueuedDropJobPrompts(dir0)).toBe(2);
+    expect(await countQueuedDropJobPrompts(dir0)).toBe(0);
+    expect(await dropJobExists(dir0, 'AAAA')).toBe(true);
+  });
+
+  it('counts each line starting with RQ-PHX- just as ingest does', async () => {
+    const dir0 = root();
+    const queue = join(dir0, 'queue');
+    mkdirSync(queue);
+    const phantomRow = 'RQ-PHX-AAAA\tphantom\tclaude\twork\tprompts/RQ-PHX-AAAA.md';
+    writeFileSync(join(queue, 'ready.tsv'), [
+      '# RQ-PHX-ZZZZ',
+      '',
+      'RQ-OTHER-AAAA\tphantom\tclaude\twork\tprompts/RQ-PHX-ZZZZ.md',
+      'READY\tRQ-PHX-ZZZZ',
+      ' RQ-PHX-ZZZZ',
+      phantomRow,
+      phantomRow,
+      'RQ-PHX-partial',
+    ].join('\r\n'));
+    expect(await countQueuedDropJobPrompts(dir0)).toBe(3);
+  });
+
+  it.each(['queue', 'ready.tsv'])('rejects a %s symlink escaping the runs root', async (entry) => {
+    const dir0 = root();
+    const outside = root();
+    const outsideReady = join(outside, 'ready.tsv');
+    writeFileSync(outsideReady, 'RQ-PHX-AAAA\n');
+    const queue = join(dir0, 'queue');
+    if (entry === 'queue') {
+      symlinkSync(outside, queue, 'dir');
+    } else {
+      mkdirSync(queue);
+      symlinkSync(outsideReady, join(queue, entry), 'file');
+    }
+    await expect(countQueuedDropJobPrompts(dir0)).rejects.toBeInstanceOf(DropJobPathError);
+  });
+
+  it('propagates a read failure when ready.tsv is a directory', async () => {
+    const dir0 = root();
+    mkdirSync(join(dir0, 'queue', 'ready.tsv'), { recursive: true });
+    await expect(countQueuedDropJobPrompts(dir0)).rejects.toThrow('ready.tsv is not a readable regular file');
   });
 });
 

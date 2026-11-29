@@ -82,6 +82,7 @@ describe('readBusDeadLetters', () => {
     const result = ok(readBusDeadLetters({ root: options.root, now: options.now }));
     expect(result.source).toBe('available');
     expect(result.matched).toBe(4);
+    expect(result.omitted).toBe(0);
     expect(result.truncated).toBe(false);
     // Claim order: the P0 letter first, then cursor order.
     expect(result.letters.map(item => item.id)).toEqual(['dl-p0', 'dl-alias', 'dl-bare', 'dl-bogus']);
@@ -164,8 +165,17 @@ describe('readBusDeadLetters', () => {
     const result = ok(readBusDeadLetters({ root: options.root, now: options.now, limit: 2 }));
     expect(result.matched).toBe(5);
     expect(result.letters).toHaveLength(2);
+    // `omitted` counts the filtered rows the cap hid — the same
+    // matched-before-slice / omitted-beyond-page pair the claims list and
+    // work feed report, never a partial matched.
+    expect(result.omitted).toBe(3);
     expect(result.truncated).toBe(true);
-    expect(ok(readBusDeadLetters({ root: options.root, now: options.now })).truncated).toBe(false);
+    const whole = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(whole.truncated).toBe(false);
+    expect(whole.omitted).toBe(0);
+    // A filter that matches fewer than the cap still reports an honest zero.
+    expect(ok(readBusDeadLetters({ root: options.root, now: options.now, limit: 2, priority: 'P0' })))
+      .toMatchObject({ matched: 0, omitted: 0, truncated: false, letters: [] });
   });
 
   it('skips expired letters and reports a verified-missing store honestly', () => {
@@ -179,7 +189,7 @@ describe('readBusDeadLetters', () => {
 
     const empty = setup();
     const missing = ok(readBusDeadLetters({ root: empty.root, now: empty.now }));
-    expect(missing).toMatchObject({ source: 'missing', matched: 0, truncated: false, letters: [] });
+    expect(missing).toMatchObject({ source: 'missing', matched: 0, omitted: 0, truncated: false, letters: [] });
   });
 
   it('reports unavailable on an unreadable store and invalid on bad filters', () => {
@@ -218,7 +228,7 @@ describe('agents bus dead-letters (cli)', () => {
 
     const json = await run(['dead-letters'], options.root);
     expect(json.code).toBe(0);
-    expect(json.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, truncated: false });
+    expect(json.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, omitted: 0, truncated: false });
     expect(json.json.letters[0]).toMatchObject({ id: 'dl-1', reasonKind: 'no-route', to: 'agent:atlas' });
 
     const filtered = await run(['dead-letters', '--reason', 'expired'], options.root);
@@ -250,7 +260,7 @@ describe('agents bus dead-letters (cli)', () => {
     const text = out.join('\n');
     expect(text).toContain('dl-1');
     expect(text).toContain('dead letter no-route');
-    expect(text).toContain('matched=1 shown=1');
+    expect(text).toContain('matched=1 shown=1 omitted=0');
 
     const empty = setup();
     const emptyOut: string[] = [];
@@ -258,7 +268,7 @@ describe('agents bus dead-letters (cli)', () => {
       t => emptyOut.push(t), () => {});
     expect(emptyCode).toBe(0);
     expect(emptyOut.join('\n')).toContain('dead-letter store missing');
-    expect(emptyOut.join('\n')).toContain('matched=0 shown=0');
+    expect(emptyOut.join('\n')).toContain('matched=0 shown=0 omitted=0');
 
     const bad = await run(['dead-letters', '--reason', 'bogus'], options.root);
     expect(bad.code).toBe(2);
@@ -277,7 +287,7 @@ describe('agents bus dead-letters (cli)', () => {
     expect(framed.code).toBe(0);
     expect(framed.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS DEAD LETTERS');
     expect(framed.json.framed).toContain('dl-1');
-    expect(framed.json.framed).toContain('matched=1 shown=1');
+    expect(framed.json.framed).toContain('matched=1 shown=1 omitted=0');
     expect(framed.json.framed).toContain('END UNTRUSTED AGENT BUS DEAD LETTERS');
 
     // Human (non-json) output is the bare frame, not a JSON envelope.

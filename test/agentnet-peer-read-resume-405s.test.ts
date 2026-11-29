@@ -66,7 +66,9 @@ it('resumes the CLI across filtered pages without consuming authenticated handof
   };
   now += 12_345;
   const first = await read(0);
-  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 100, workResults: 'missing' });
+  // Page 1 scanned 100 unrelated envelopes and admitted none to agent1 —
+  // `admitted: 0` is the honest page count, distinct from an unreadable read.
+  expect(first).toEqual({ status: 'ok', admitted: 0, messages: [], nextCursor: 100, workResults: 'missing' });
   const second = await read(first.nextCursor);
   expect(second.status).toBe('ok');
   expect(second.nextCursor).toBe(103);

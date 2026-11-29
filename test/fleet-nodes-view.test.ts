@@ -48,7 +48,7 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
         stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
@@ -74,6 +74,25 @@ describe('readNodesView', () => {
     expect(view.nodes[2]).toMatchObject({ freeMemoryBytes: 'unknown', cpuHeadroomPercent: 'unknown', jobsRunning: [] });
     expect(nodesThatCanTake(view, 'claude').map(row => row.name)).toEqual(['node-a']);
     expect(nodesThatCanTake(view, 'gemini')).toEqual([]);
+  });
+
+  it('reports the gh verdict the live sessions stamped: ok wins, missing beats unknown, expired sessions never report', () => {
+    // The gh fence routing applies is per live session. One session that
+    // probed ok keeps the cap honest even when a sibling never probed;
+    // 'missing' means a check ran and refused on every live session; with
+    // nothing live reporting, the row stays unknown — never a guessed ok.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true), peer('node-d', true)]), registry(
+      [node('node-a'),
+       node('node-b', { caps: ['claude', 'gh'], auth: 'ok' }),
+       node('node-c', { session: 2, caps: ['gh'], auth: 'missing' }),
+       node('node-d', { session: 3, caps: ['gh'], auth: 'ok', expiresAt: NOW - 1 })],
+    )));
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ auth: 'ok' });
+    expect(view.nodes.find(row => row.name === 'node-c')).toMatchObject({ auth: 'missing' });
+    // node-d's only record is expired: its stale 'ok' is history, not a live
+    // report, so the row reports unknown.
+    expect(view.nodes.find(row => row.name === 'node-d')).toMatchObject({ auth: 'unknown' });
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ auth: 'unknown' });
   });
 
   it('frees slots for claims no live session can still act on', () => {
@@ -326,6 +345,20 @@ describe('chooseNodeForLane', () => {
     expect(chooseNodeForLane(view, 'local-model')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready' });
   });
 
+  it('local-model ignores omlx-* caps outside the advertised family', () => {
+    // `phm node join --caps` accepts any well-formed cap name, so a typo or a
+    // pack-style name can land in the registry. LOCAL_MODEL_CAPS is the
+    // catalog's whitelist — "anything else named omlx-* is not ours" — and a
+    // node advertising `omlx-typo` must not read as local-model ready.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry([
+      node('node-a'),
+      node('node-b', { caps: ['omlx-typo', 'omlx-chat'] }),
+      node('node-c', { caps: ['omlx-frontier'] }),
+    ])));
+    expect(nodesThatCanTake(view, 'local-model').map(row => row.name)).toEqual(['node-c']);
+    expect(chooseNodeForLane(view, 'local-model')).toMatchObject({ node: 'node-c', target: 'remote', reason: 'remote-ready' });
+  });
+
   it('market lane names resolve to the remote caps the claim bridge requires', () => {
     // `codex-personal`/`claude-max` are queue lanes, not advertised caps: the
     // claim bridge, `phm nodes plan` and the fleet resource plan all resolve
@@ -388,7 +421,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'load', 'cpuHeadroomPercent', 'lanes', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {
@@ -420,10 +453,19 @@ describe('phm nodes', () => {
     expect((await run(['--can-take', 'codex-personal'])).out).toContain('Suggested computer: node-b.');
   });
 
-  it('says "Only this Mac." when no other computer is known', async () => {
+  it('--can-take=<lane> spells the same flag as --can-take <lane>', async () => {
+    const json = JSON.parse((await run(['--can-take=codex', '--json'])).out);
+    expect(json.canTake).toBe('codex');
+    expect(json.nodes.map((row: { name: string }) => row.name)).toEqual(['node-a', 'node-b']);
+    expect(json.placement).toMatchObject({ lane: 'codex', node: 'node-b', target: 'remote' });
+    vi.restoreAllMocks();
+    expect((await run(['--can-take=gemini'])).out).toBe('No computer can take a gemini job now. Run `phm nodes` to see why.');
+  });
+
+  it('says "Only this computer." when no other computer is known', async () => {
     const solo = await run([], deps(tailnet([]), NO_POOL));
-    expect(solo.out.split('\n')).toContain('Only this Mac.');
-    expect((await run([])).out).not.toContain('Only this Mac.');
+    expect(solo.out.split('\n')).toContain('Only this computer.');
+    expect((await run([])).out).not.toContain('Only this computer.');
     expect(JSON.parse((await run(['--json'], deps(tailnet([]), NO_POOL))).out).schema).toBe('phantom.nodes-view.v1');
   });
 
@@ -433,7 +475,14 @@ describe('phm nodes', () => {
       'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | jobs 0',
     ].join('\n'));
     vi.restoreAllMocks();
-    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--json', '--json']]) {
+    // A gh-advertising computer also names the login verdict its live sessions
+    // last reported — the same fence routing applies to gh jobs.
+    const gh = await run([], deps(tailnet([peer('node-b', true)]),
+      registry([node('node-a'), node('node-b', { caps: ['gh'], auth: 'missing' })])));
+    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | jobs 0');
+    vi.restoreAllMocks();
+    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
+      ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
       expect(await run(bad)).toMatchObject({ code: 2, err: 1 });
       vi.restoreAllMocks();
     }

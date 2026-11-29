@@ -123,7 +123,8 @@ classified kind is the value — ask, reply, handoff, status or blocker,
 the same vocabulary phm messages --kind filters the flat timeline on —
 so "which threads carry a blocker" is one filtered read of whole
 threads; --limit caps the threads shown, longest-waiting order kept, while matched
-still reports the full filtered count. --frame <cli> prints the same read
+still reports the full filtered count and omitted the matched threads beyond
+the shown page. --frame <cli> prints the same read
 as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS
 CONVERSATIONS markers — the same frame the agents bus reads produce,
 under its own markers so a conversations block can never pass for an

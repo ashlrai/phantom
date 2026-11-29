@@ -8,7 +8,7 @@
  * subcommands.
  */
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -172,6 +172,56 @@ describe('phm node dispatcher and bridge', () => {
     expect(await cmdNodeBridge(['--json'])).toBe(1);
     expect(lastJson(lines).error.message).toBe('Invalid drive nodes state');
   });
+
+  it('an inert bridge report names its remediation in text and json', async () => {
+    deps.bridge.mockReturnValue({ schema: 'phantom.node-bridge.v1', mode: 'dry-run', owner: null,
+      inert: 'bridge-owner-unset', held: null, nodes: [], rows: [], leases: [],
+      claimed: [], requeued: [], completed: [], lostRace: [] });
+    const lines = capture();
+    expect(await cmdNodeBridge(['--json'])).toBe(0);
+    const out = lastJson(lines);
+    expect(out.inert).toBe('bridge-owner-unset');
+    expect(out.fix).toContain('--owner');
+    expect(out.fix).toContain('node-bridge.json');
+    lines.length = 0;
+    expect(await cmdNodeBridge([])).toBe(0);
+    expect(lines.join('\n')).toContain('inert: bridge-owner-unset');
+    expect(lines.join('\n')).toContain('fix: ');
+  });
+
+  it('an active bridge report carries no fix', async () => {
+    deps.bridge.mockReturnValue({ schema: 'phantom.node-bridge.v1', mode: 'dry-run', owner: 'ashlr',
+      inert: null, held: null, nodes: [], rows: [], leases: [],
+      claimed: [], requeued: [], completed: [], lostRace: [] });
+    const lines = capture();
+    expect(await cmdNodeBridge(['--json'])).toBe(0);
+    expect(lastJson(lines).fix).toBeUndefined();
+    expect(await cmdNodeBridge([])).toBe(0);
+    expect(lines.join('\n')).not.toContain('fix:');
+  });
+
+  it('bridge accepts --owner=<scope> and refuses malformed spellings as usage', async () => {
+    deps.bridge.mockReturnValue({ schema: 'phantom.node-bridge.v1', mode: 'dry-run', owner: 'scope',
+      inert: null, held: null, nodes: [], rows: [], leases: [],
+      claimed: [], requeued: [], completed: [], lostRace: [] });
+    const lines = capture();
+    expect(await cmdNodeBridge(['--owner=scope', '--json'])).toBe(0);
+    expect(deps.bridge).toHaveBeenCalledWith({ apply: false, owner: 'scope' });
+    // Space and = forms name the same flag; a repeat across spellings, an
+    // empty or dangling scope, a boolean with a value and unknown flags all
+    // stay usage refusals that never reach the bridge.
+    for (const args of [
+      ['--owner='], ['--owner', ''], ['--owner=a', '--owner=b'], ['--owner=a', '--owner', 'b'],
+      ['--owner', '--json'], ['--json=x'], ['--apply=x'], ['--bogus=1'],
+    ]) {
+      lines.length = 0;
+      expect(await cmdNodeBridge([...args, '--json'])).toBe(2);
+      expect(lastJson(lines).error.code).toBe('usage');
+    }
+    lines.length = 0;
+    expect(await cmdNodeBridge(['--owner'])).toBe(2);
+    expect(deps.bridge).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('node store path honesty under a relocated ASHLR_HOME', () => {
@@ -208,6 +258,29 @@ describe('node store path honesty under a relocated ASHLR_HOME', () => {
       const out = lastJson(lines);
       expect(out.error.message).toContain('Private storage');
       expect(out.error.message).not.toContain('Universe storage');
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it('fleet names corrupt nodes.json content instead of blaming flags or permissions', async () => {
+    const home = relocatedHome();
+    try {
+      const dir = join(home, 'nodes');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const file = join(dir, 'nodes.json');
+      vi.stubEnv('ASHLR_HOME', home);
+      const lines = capture();
+      // Wrong-schema JSON and unparseable bytes are both a corrupt registry
+      // file: the fix must name it, never the --caps/secret flag checklist.
+      for (const bytes of ['{"version":"drive.nodes.v1","sequence":0}', 'not json{']) {
+        writeFileSync(file, bytes);
+        chmodSync(file, 0o600);
+        expect(await cmdNodeFleet('status', ['--owner', 'scope', '--json'])).toBe(1);
+        const out = lastJson(lines);
+        expect(out.error.message).toBe('Drive nodes state file is corrupt');
+        expect(out.error.fix).toContain(join(dir, 'nodes.json'));
+        expect(out.error.fix).not.toContain('caps');
+        expect(out.error.fix).toContain('lost');
+      }
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 

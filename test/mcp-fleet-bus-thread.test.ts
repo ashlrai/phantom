@@ -35,6 +35,7 @@ const okThread = (over: Record<string, unknown> = {}): BusThreadResult => ({
   requestedId: 'm-1',
   rootFound: true,
   messages: [receipt('m-1', 3), receipt('m-2', 7, 'm-1'), receipt('m-3', 9, 'm-2')],
+  total: 3,
   scannedThrough: 10,
   complete: true,
   sourceFailure: null,
@@ -84,8 +85,22 @@ describe('fleet_bus_thread argument parsing', () => {
     for (const bad of [
       { id: 'm-1', extra: 1 }, { id: 'm-1', root: '/tmp/fake' }, { id: 'm-1', path: '/tmp/x' },
       { id: 'm-1', cwd: '/tmp' }, { id: 'm-1', runsDir: '/tmp' }, { id: 'm-1', home: '/tmp' },
-      { id: 'm-1', limit: 5 }, { id: 'm-1', after: 0 },
+      { id: 'm-1', after: 0 },
     ]) expect(parseFleetBusThreadArgs(bad)).toBeNull();
+  });
+
+  it('accepts a limit page bound beside the id and the filters', () => {
+    expect(parseFleetBusThreadArgs({ id: 'm-1', limit: 5 })).toEqual({ id: 'm-1', limit: 5 });
+    expect(parseFleetBusThreadArgs({ id: 'm-1', limit: 1 })).toEqual({ id: 'm-1', limit: 1 });
+    expect(parseFleetBusThreadArgs({ id: 'm-1', limit: 1000 })).toEqual({ id: 'm-1', limit: 1000 });
+    expect(parseFleetBusThreadArgs({ id: 'm-1', from: 'agent:a', limit: 5 }))
+      .toEqual({ id: 'm-1', filters: { from: 'agent:a' }, limit: 5 });
+  });
+
+  it('rejects a limit outside the shared page bound before any read', () => {
+    for (const bad of [0, -1, 1001, 1.5, '5', null, true, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(parseFleetBusThreadArgs({ id: 'm-1', limit: bad }), JSON.stringify(bad)).toBeNull();
+    }
   });
 
   it('accepts the shared bus-read filters and resolves since/before/contains', () => {
@@ -162,6 +177,18 @@ describe('fleet_bus_thread reader', () => {
     expect(seen).toEqual([{ id: 'm-1', options: { liveEvidence: true, filters: {
       from: 'agent:a', priority: 'P1', since: 1_700_000_000_000, contains: 'hello' } } }]);
   });
+
+  it('forwards the parsed limit to the shared read with live evidence', async () => {
+    const seen: Array<{ id: string; options: unknown }> = [];
+    const read: typeof readBusThread = (id, options) => {
+      seen.push({ id, options });
+      return okThread({ matched: 3, omitted: 0 });
+    };
+    const args = parseFleetBusThreadArgs({ id: 'm-1', limit: 2 })!;
+    const result = await readFleetBusThread(args, { read });
+    expect(seen).toEqual([{ id: 'm-1', options: { liveEvidence: true, filters: undefined, limit: 2 } }]);
+    expect(result).toMatchObject({ matched: 3, omitted: 0 });
+  });
 });
 
 describe('fleet_bus_thread MCP tool', () => {
@@ -178,17 +205,20 @@ describe('fleet_bus_thread MCP tool', () => {
     expect(tool?.inputSchema.properties?.['id'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     for (const key of ['to', 'from', 'excludeFrom', 'channel', 'topic', 'job', 'priority', 'thread',
-      'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains']) {
+      'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains', 'limit']) {
       expect(tool?.inputSchema.properties?.[key], key).toBeDefined();
     }
     expect(tool?.inputSchema.properties?.['priority']).toMatchObject({ enum: ['P0', 'P1', 'P2', 'P3'] });
     expect(tool?.inputSchema.properties?.['result']).toMatchObject({ enum: ['reserved', 'admitted', 'complete', 'failed'] });
+    expect(tool?.inputSchema.properties?.['limit']).toMatchObject({ type: 'integer', minimum: 1, maximum: 1000 });
   });
 
   it.each([
     [{}], [{ id: '' }], [{ id: 'has space' }], [{ id: 'x'.repeat(129) }], [{ id: 5 }], [{ id: null }],
     [{ id: 'm-1', root: '/tmp/fake-root' }], [{ id: 'm-1', path: '/tmp/x' }], [{ id: 'm-1', cwd: '/tmp' }],
-    [{ id: 'm-1', limit: 5 }], [{ id: 'm-1', extra: 1 }],
+    [{ id: 'm-1', extra: 1 }],
+    [{ id: 'm-1', limit: 0 }], [{ id: 'm-1', limit: 1001 }], [{ id: 'm-1', limit: 1.5 }],
+    [{ id: 'm-1', limit: '5' }], [{ id: 'm-1', limit: -1 }], [{ id: 'm-1', limit: null }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busThread = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busThread });
@@ -225,6 +255,17 @@ describe('fleet_bus_thread MCP tool', () => {
     expect(busThread).toHaveBeenCalledWith({ id: 'm-1', filters: {
       from: 'agent:a', channel: 'ops', topic: 'general', priority: 'P1',
       since: 1_700_000_000_000, contains: 'hello' } });
+  });
+
+  it('passes a validated limit through to the injected reader', async () => {
+    const payload = { ...okThread(), matched: 3, omitted: 1,
+      schemaVersion: 1, snapshotKind: 'local-persisted',
+      authority: 'none', generatedAt: '2026-01-01T00:00:00.000Z' };
+    const busThread = vi.fn(async () => payload);
+    const client = await connect({ status: async () => ({}), loop: async () => ({}), busThread });
+    const { parsed } = await callThread(client, { id: 'm-1', limit: 2 });
+    expect(busThread).toHaveBeenCalledWith({ id: 'm-1', limit: 2 });
+    expect(parsed).toMatchObject({ matched: 3, omitted: 1 });
   });
 
   it.each([
