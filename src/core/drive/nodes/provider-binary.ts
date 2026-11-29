@@ -163,25 +163,44 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
   return found;
 }
 
+/** The pack caps the claim bridge generates for provider lanes —
+ * `pack:<cap>-file` / `pack:<cap>-worktree` where the lane resolves to codex
+ * or claude (remotePackFor/remoteLaneCap). The pack runs that provider's own
+ * CLI on the job's files or worktree — `codex-file` spawns `codex exec` — so
+ * its binary is the same file-presence evidence the lane cap's check uses.
+ * Every other `pack:*` name is runner-declared and stays unchecked: file
+ * presence cannot prove what a custom runner executes. */
+const PACK_PROVIDER_CAP = /^pack:(codex|claude)-(?:file|worktree)$/;
+
+/** The provider a provider-suffixed pack cap executes, or null for any other
+ * cap spelling. */
+function packCapProvider(cap: string): NodeProvider | null {
+  const match = PACK_PROVIDER_CAP.exec(cap);
+  return match !== null && isNodeProvider(match[1]) ? match[1] : null;
+}
+
 /**
  * Advertised caps that name a known agent CLI with no executable binary at
  * the allowlisted install locations — the explicit `--caps` honesty check.
  * A bare join's lanes come from sign-in probes that already required the
  * binary, so only a manual advertisement can claim a CLI this machine does
  * not have; codex and claude resolve through providerBinaryCandidates, the
- * community harness caps through the same presence probe as installedAgentClis.
- * Caps naming no agent CLI (build, gh, pack:*, omlx*, phm-*, custom names) are not checked —
- * file presence says nothing about them. A miss means "not at an allowlisted
- * path", never proof the operator cannot serve the lane another way, and a
- * hit still says nothing about sign-in. Sorted, deduped; file presence only.
+ * community harness caps through the same presence probe as installedAgentClis,
+ * and a provider-suffixed pack cap through the provider it executes. Caps
+ * naming no agent CLI and no provider pack (build, gh, pack:shell-check,
+ * omlx*, phm-*, custom names) are not checked — file presence says nothing
+ * about them. A miss means "not at an allowlisted path", never proof the
+ * operator cannot serve the lane another way, and a hit still says nothing
+ * about sign-in. Sorted, deduped; file presence only.
  */
 export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryDeps = {}): string[] {
   const executable = deps.executable ?? executableFile;
   const missing = new Set<string>();
   for (const cap of caps) {
     if (missing.has(cap)) continue;
-    if (isNodeProvider(cap)) {
-      if (!providerBinaryCandidates(cap, deps).some(path => executable(path))) missing.add(cap);
+    const provider = isNodeProvider(cap) ? cap : packCapProvider(cap);
+    if (provider !== null) {
+      if (!providerBinaryCandidates(provider, deps).some(path => executable(path))) missing.add(cap);
       continue;
     }
     const candidate = COMMUNITY_CLI_CANDIDATES.find(c => c.cap === cap);

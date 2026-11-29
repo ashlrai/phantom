@@ -91,7 +91,7 @@ describe('status/list unverified advertised caps', () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
-      expect(await cmdNodeFleet('join', ['--node', 'w', '--owner', 'acme', '--caps', 'build,gh,pack:codex-file,custom-lane', '--json'],
+      expect(await cmdNodeFleet('join', ['--node', 'w', '--owner', 'acme', '--caps', 'build,gh,pack:shell-check,custom-lane', '--json'],
         { store, phmVersion: version, cliBinaryDeps: none, probeAuth: () => 'ok' })).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme'],
