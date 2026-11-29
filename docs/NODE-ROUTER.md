@@ -100,7 +100,9 @@ binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 allowlisted install paths only: no CLI is executed, no sign-in is checked
 and no credential is read. The names are `--caps` candidates, not advertised
 lanes. The mirror check runs on an explicit `--caps`: every advertised cap
-that names a known agent CLI (`codex`, `claude` or a community harness) is
+that names a known agent CLI (`codex`, `claude` or a community harness) — or
+a provider-suffixed pack cap such as `pack:codex-file`, which runs that
+provider's CLI — is
 looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never

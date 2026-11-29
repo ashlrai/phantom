@@ -2817,7 +2817,10 @@ allowlist resolver (no `PATH` lookup), plus `COMMUNITY_CLI_CANDIDATES`,
 installed-community-CLI probe (file presence at the same allowlist only — no
 execution, sign-in check or credential read), and `unverifiedCliCaps(caps,
 deps?) => string[]`, the explicit `--caps` honesty check naming advertised
-caps whose agent CLI has no binary at the allowlist. The allowlist covers macOS and
+caps whose agent CLI — or provider-suffixed pack cap (`pack:codex-file`,
+`pack:claude-worktree`, the `-file`/`-worktree` packs the bridge generates for
+codex/claude lanes) — has no binary at the allowlist; other `pack:*` names are
+runner-declared and unchecked. The allowlist covers macOS and
 user-level locations first, then version-manager shims and Linux system
 locations (`/usr/bin`, `/bin`, `/snap/bin`); appended locations only resolve
 when nothing earlier exists. `provider-binary.ts` also exports

@@ -36,12 +36,27 @@ function capture() {
 describe('unverifiedCliCaps', () => {
   it('names advertised caps whose agent CLI has no binary, sorted and deduped', () => {
     // Presence answers per allowlisted path: aider and cursor-agent exist,
-    // codex and gemini do not. Non-CLI caps are never checked.
+    // codex and gemini do not. Non-CLI caps are never checked — a runner-
+    // declared pack name like pack:shell-check carries no provider CLI claim.
     const missing = unverifiedCliCaps(
-      ['gemini', 'build', 'codex', 'aider', 'cursor', 'gh', 'pack:codex-file', 'phm-9.9.9', 'gemini'],
+      ['gemini', 'build', 'codex', 'aider', 'cursor', 'gh', 'pack:shell-check', 'phm-9.9.9', 'gemini'],
       { home: '/nonexistent-home', execPath: '/nonexistent/node',
         executable: path => ['aider', 'cursor-agent'].includes(basename(path)) });
     expect(missing).toEqual(['codex', 'gemini']);
+  });
+
+  it('checks provider-suffixed pack caps against the provider binary they execute', () => {
+    // pack:codex-file / pack:claude-worktree run the provider's own CLI on the
+    // job, so a missing provider binary leaves the pack cap unverifiable the
+    // same way the lane cap is. Other pack:* names stay runner-declared.
+    const deps = { home: '/nonexistent-home', execPath: '/nonexistent/node',
+      executable: (path: string) => basename(path) === 'codex' };
+    expect(unverifiedCliCaps(
+      ['pack:codex-file', 'pack:codex-worktree', 'pack:claude-file', 'pack:claude-worktree', 'pack:shell-check'], deps))
+      .toEqual(['pack:claude-file', 'pack:claude-worktree']);
+    expect(unverifiedCliCaps(['pack:codex-file'], deps)).toEqual([]);
+    expect(unverifiedCliCaps(['pack:codex-file'], { ...deps, executable: () => false }))
+      .toEqual(['pack:codex-file']);
   });
 
   it('resolves community caps through their candidate bin names', () => {
@@ -109,6 +124,25 @@ describe('standalone join unverified advertised caps', () => {
       // The version cap merges in but is not a CLI claim, so it is never flagged.
       expect(out.caps).toEqual(['build', 'codex', 'gemini', 'phm-9.9.9']);
       expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toEqual(['build', 'codex', 'gemini', 'phm-9.9.9']);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('flags a provider-suffixed pack cap whose provider CLI is missing', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // --caps pack:codex-file claims the codex-file pack, which runs `codex
+      // exec` — with no codex binary the pack cannot execute, so the join
+      // names it beside the lane caps it cannot back.
+      const code = await cmdNodeFleet('join',
+        ['--node', 'laptop', '--owner', 'acme', '--caps', 'codex,pack:codex-file,pack:shell-check', '--json'],
+        { store, phmVersion: () => null,
+          cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => false } });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.unverifiedCaps).toEqual(['codex', 'pack:codex-file']);
+      // pack:shell-check is runner-declared, not a provider pack — never flagged.
+      expect(out.caps).toContain('pack:shell-check');
     } finally { vi.restoreAllMocks(); }
   });
 
