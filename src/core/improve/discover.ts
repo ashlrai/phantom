@@ -1171,6 +1171,37 @@
  *     exception/helper text is scrubbed and capped, and items emit
  *     only for the fleet's own repository since the journal describes
  *     this install's dispatch machinery and carries no repo column;
+ *   - the dispatchd stale-selfheal watchdog journals' recurring
+ *     restart, throttle, blindness, state-loss, backoff and error
+ *     cells: the ops-side ai.ashlr.dispatchd-stale-selfheal
+ *     LaunchAgent (~/.ashlr-runs/bin/dispatchd-stale-selfheal.py,
+ *     every 30 s) reads queue/status.json's last_tick heartbeat and
+ *     kickstarts ai.ashlr.dispatchd when it goes stale — KICK rows per
+ *     dead_stale/alive_wedged verdict with launchctl's rc, SKIP rows
+ *     for its four rate-limit reasons, a one-shot STOPPED marker when
+ *     3 consecutive stale-after-kick evals trip the 6 h backoff, and
+ *     STATE_LOST markers when its rate-limit state file is missing or
+ *     corrupt, all appended to <runs>/watch/dispatchd-stale-selfheal
+ *     .log(+ .1 at 1 MiB), while uncaught script failures land as
+ *     bounded ERROR lines on the plist-captured
+ *     dispatchd-stale-selfheal.launchd.log(+ .1). Until now neither
+ *     journal had a reader — dispatchd-health folds only in-tick
+ *     exception lines, process-snapshot reads the state file,
+ *     self-aware folds incidents.jsonl whose b:exit cells cover
+ *     nonzero launchd exits (an interval job that stops firing or
+ *     hangs exits 0 or never exits), and launchd-runs reads the
+ *     autofix sampler — so a dispatcher the watchdog kept restarting,
+ *     throttled, or gave up on looked like quiet ticks between
+ *     surviving event rows (selfhealWatchdogBacklogItems below).
+ *     Cells key on the verdict kind (restart per recorded reason,
+ *     throttle-hourly, heartbeat-blind, state-lost per status,
+ *     backoff-stopped, watchdog-error) and emit at three evidence
+ *     rows across two distinct UTC days inside the 7-day window; the
+ *     writer's deliberate rate-limit spacing and hold-shadow skips
+ *     tally as context, truncated tails are stated as lower bounds,
+ *     recorded fields are scrubbed and capped, and items emit only
+ *     for the fleet's own repository since the journals describe
+ *     this install's dispatch machinery and carry no repo column;
  *   - the usage-live alert journal's recurring saturation, waste and
  *     session-loss cells: the {ts, level, subject, message, pct,
  *     resetAt} UsageAlert rows runLiveUsageTick
@@ -2979,6 +3010,7 @@ import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
+import { selfhealWatchdogBacklogItems } from './selfheal-watchdog-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -4704,6 +4736,34 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the journal describes this install's
   // dispatch machinery and carries no repo column.
   await feed('dispatchdHealthBacklogItems', () => dispatchdHealthBacklogItems({ repo }));
+
+  // dispatchd stale-selfheal watchdog journals
+  // (<runs>/watch/dispatchd-stale-selfheal.log(+ .1) and
+  // dispatchd-stale-selfheal.launchd.log(+ .1)): the ops-side
+  // ai.ashlr.dispatchd-stale-selfheal LaunchAgent evals dispatchd's
+  // last_tick heartbeat every 30 s and kickstarts ai.ashlr.dispatchd
+  // when it goes stale, rate-limited to 3 kicks/hour with a 6 h
+  // STOPPED backoff after 3 consecutive stale-after-kick evals. Until
+  // now neither journal had a reader: dispatchd-health folds only the
+  // in-tick exception lines of dispatchd.log, process-snapshot reads
+  // the queue state file, self-aware folds the detector's
+  // incidents.jsonl (whose b:exit cells cover nonzero launchd exits —
+  // an interval job that stops firing or hangs exits 0 or never
+  // exits), and launchd-runs reads the autofix sampler's
+  // launchd-runs.jsonl, so a dispatcher the watchdog kept restarting —
+  // including episodes where it hit the hourly cap, lost its
+  // rate-limit state, or gave up for 6 h — looked like quiet ticks
+  // between the surviving event rows. Cells key on the verdict kind
+  // (restart per recorded reason, throttle-hourly, heartbeat-blind,
+  // state-lost per status, backoff-stopped, watchdog-error) and emit
+  // at three evidence rows across two distinct UTC days inside the
+  // 7-day window; the writer's rate-limit spacing and hold-shadow
+  // skips tally as context, truncated tails are stated as lower
+  // bounds, recorded fields are scrubbed and capped, and only the
+  // fleet's own repository inherits the items since the journals
+  // describe this install's dispatch machinery and carry no repo
+  // column.
+  await feed('selfhealWatchdogBacklogItems', () => selfhealWatchdogBacklogItems({ repo }));
 
   // Usage-live alert journal (<runs>/bus/usage-live-alerts.jsonl):
   // runLiveUsageTick appends one UsageAlert row per fired alert on
