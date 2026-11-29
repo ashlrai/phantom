@@ -54,7 +54,10 @@ describe('status/list unverified advertised caps', () => {
       expect(await cmdNodeFleet('join', ['--node', 'a', '--owner', 'acme', '--caps', 'aider,build', '--json'],
         { store, phmVersion: version, cliBinaryDeps: binaries() })).toBe(0);
       expect(await cmdNodeFleet('join', ['--node', 'b', '--owner', 'acme', '--caps', 'codex,custom-lane', '--json'],
-        { store, phmVersion: version, cliBinaryDeps: binaries('codex') })).toBe(0);
+        // --caps codex pays the advertised-provider sign-in check; the empty
+        // probe keeps this suite on file presence only — no real status
+        // command runs against the fake "/codex" path.
+        { store, phmVersion: version, providerStates: () => [], cliBinaryDeps: binaries('codex') })).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme'],
         { store, phmVersion: version, cliBinaryDeps: binaries('codex') })).toBe(0);

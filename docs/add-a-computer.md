@@ -48,9 +48,11 @@ check refuses, `unknown` when the check could not complete) and in a
 plain-words line with the provider's login command — the most common
 first-run gap is a CLI installed but never logged in. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
-yourself — an explicit list replaces the sign-in detection entirely
-(local-model and version caps still merge in), and a `--caps` that names no
-capability is refused: omit the flag to auto-detect or name at least one.
+yourself — an explicit list replaces the sign-in lane detection entirely
+(local-model and version caps still merge in, and an advertised `codex` or
+`claude` still pays the login-status check named below), and a `--caps` that
+names no capability is refused: omit the flag to auto-detect or name at
+least one.
 The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other
@@ -64,7 +66,16 @@ the CLI's binary at the usual install locations (file presence only; nothing
 is executed and no sign-in is checked). The reply names any cap it cannot
 find under `unverifiedCaps` in `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
-is installed, so install it or rejoin without the cap. `phm node status` and
+is installed, so install it or rejoin without the cap. `codex` and `claude`
+are the exception to "presence only": advertising either also runs that
+CLI's own login-status command — the same exit-code-only check the bare
+join's lane probe pays, for the advertised providers only — and the reply
+names a `signed-out` or `unknown` verdict under `providerSignIn` in `--json`
+with the provider's login command in text mode. The cap stays advertised —
+the explicit list is the advertisement — but codex and claude carry no
+sign-in fence the way `gh` does, so jobs requiring the provider will route
+here and cannot run until it is signed in (`codex login` or
+`claude auth login` here). `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and

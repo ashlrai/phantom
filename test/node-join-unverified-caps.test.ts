@@ -109,6 +109,10 @@ describe('standalone join unverified advertised caps', () => {
       const code = await cmdNodeFleet('join',
         ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,codex,aider', '--json'],
         { store, phmVersion: () => null,
+          // --caps codex pays the advertised-provider sign-in check; the empty
+          // probe keeps this suite on file presence only — no real status
+          // command runs against the "executable" fake paths.
+          providerStates: () => [],
           cliBinaryDeps: { home: '/nonexistent-home', execPath: '/nonexistent/node', executable: () => true } });
       expect(code).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('unverifiedCaps');

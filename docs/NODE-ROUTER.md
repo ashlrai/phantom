@@ -93,7 +93,15 @@ in `--json` and records the same verdict on the node (the exit-code-only
 check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
 jobs from the start while `missing` or `unknown` keeps them off until `gh
 auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
-when it is not `ok`. The
+when it is not `ok`. `codex` and `claude` get the same honesty: the reply
+reports each provider whose login check did not pass under `providerSignIn`
+in `--json` (`signed-out` when the CLI's own status command refuses,
+`unknown` when the check could not complete — never a verdict) and names
+the provider's login command in text mode. On a bare join the lane was
+never advertised; on an explicit `--caps` the advertised providers are
+checked and the cap stays — there is no sign-in fence the way `gh` has, so
+text mode warns that jobs requiring the provider will route here and cannot
+run until it is signed in. The
 same bare join reports `installedClis` in `--json` — the community agent CLI
 binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
