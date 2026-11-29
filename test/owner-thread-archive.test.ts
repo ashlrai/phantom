@@ -28,10 +28,13 @@ it('lists regular archives and pages, skipping damaged files and scrubbing text'
   symlinkSync(join(f.dir, 'owner-thread-archive-1-2.json'), join(f.dir, 'owner-thread-archive-8-8.json'));
   expect(listOwnerThreadArchives(f).map(a => a.firstSeq)).toEqual([1, 3, 5, 6]);
   const result = readOwnerThreadHistory(f, { limit: 3 });
-  expect(result).toMatchObject({ archives: 4, skipped: 2 });
+  expect(result).toMatchObject({ archives: 4, skipped: 2, matched: 4 });
   expect(result.messages.map(m => m.seq)).toEqual([2, 3, 4]);
   expect(result.messages[0]!.text).toContain('[REDACTED]');
-  expect(readOwnerThreadHistory(f, { before: 4, limit: 2 }).messages.map(m => m.seq)).toEqual([2, 3]);
+  const older = readOwnerThreadHistory(f, { before: 4, limit: 2 });
+  expect(older.messages.map(m => m.seq)).toEqual([2, 3]);
+  // matched counts the filtered total inside the seq window before the cap.
+  expect(older.matched).toBe(3);
   expect(listOwnerThreadArchives({ runsDir: join(f.runsDir, 'missing') })).toEqual([]);
 });
 it('applies the shared thread view filters to archived pages', () => {
@@ -56,15 +59,19 @@ it('applies the shared thread view filters to archived pages', () => {
   expect(seqs({ contains: 'fix', limit: 1 })).toEqual([3]);
   const filtered = readOwnerThreadHistory(f, { channel: 'slack' });
   expect(filtered.messages).toEqual([]);
-  expect(filtered).toMatchObject({ archives: 1, skipped: 0 });
+  expect(filtered).toMatchObject({ archives: 1, skipped: 0, matched: 0 });
+  // The same slice reports its filtered total before the limit cap.
+  expect(readOwnerThreadHistory(f, { contains: 'fix' })).toMatchObject({ matched: 2 });
+  expect(readOwnerThreadHistory(f, { contains: 'fix', limit: 1 })).toMatchObject({ matched: 2 });
 });
 it('reads archives produced by real rotation', async () => {
   const f = fixture();
   const options: OwnerThreadOptions = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), capacity: { messages: 4, bytes: 1_048_576 },
-    settings: { owners: { desktop: 'local-owner' }, secretHandles: {}, confirmed: true, team: [{ channel: 'bus', id: 'local-owner' }] },
+    settings: { owners: { desktop: 'local-owner' }, secretHandles: {}, imessageBridge: 'off', confirmed: true, team: [{ channel: 'bus', id: 'local-owner' }] },
     mailbox: { async accept() { return { status: 'accepted' }; } } };
   for (let n = 1; n <= 8; n++) {
     expect((await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: `fake message ${n}`, idempotencyKey: `message-${n}`, at: 1_700_000_000_000 }, options)).status).toBe('accepted');
   }
   expect(readOwnerThreadHistory(f).messages.map(m => m.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(readOwnerThreadHistory(f).matched).toBe(6);
 });

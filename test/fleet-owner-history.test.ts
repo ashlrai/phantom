@@ -16,7 +16,7 @@ it('prints paged JSON and text, and validates arguments', async () => {
   expect(await cmdFleetOwnerHistory(['--json', '--before', '2', '--limit', '1'], deps)).toBe(0);
   expect(JSON.parse(lines.pop()!)).toMatchObject({ schema: 'comms.owner-thread-history.v1', messages: [{ seq: 1 }] });
   expect(await cmdFleetOwnerHistory([], deps)).toBe(0);
-  expect(lines).toEqual(['#1 today desktop inbound fake message 1', '#2 today desktop inbound fake message 2', 'archives: 1, skipped: 0']);
+  expect(lines).toEqual(['#1 today desktop inbound fake message 1', '#2 today desktop inbound fake message 2', 'archives: 1, skipped: 0, matched: 2']);
   for (const args of [['--limit', '0'], ['--before', 'no'], ['--json', '--json'], ['extra'], ['--limit']]) expect(await cmdFleetOwnerHistory(args, deps)).toBe(2);
   expect(errors).toHaveLength(5);
   expect(await cmdFleetOwnerHistory(['--help'], deps)).toBe(0);
@@ -37,6 +37,11 @@ it('slices archived pages with the shared thread view flags', async () => {
     expect(await cmdFleetOwnerHistory([...args, '--json'], deps)).toBe(0);
     return (JSON.parse(lines.pop()!) as { messages: Array<{ seq: number }> }).messages.map(m => m.seq);
   };
+  const matched = async (args: string[]) => {
+    lines.length = 0;
+    expect(await cmdFleetOwnerHistory([...args, '--json'], deps)).toBe(0);
+    return (JSON.parse(lines.pop()!) as { matched: number }).matched;
+  };
   expect(await seqs(['--channel', 'telegram'])).toEqual([2]);
   expect(await seqs(['--direction', 'outbound'])).toEqual([2]);
   expect(await seqs(['--since', '2026-01-02T00:00:00Z'])).toEqual([2, 3]);
@@ -46,6 +51,11 @@ it('slices archived pages with the shared thread view flags', async () => {
   expect(await seqs(['--contains', 'the fix'])).toEqual([1, 3]);
   expect(await seqs(['--channel', 'email', '--before', '4'])).toEqual([3]);
   expect(await seqs(['--channel', 'slack'])).toEqual([]);
+  // matched is the filtered total inside the page's seq window before --limit.
+  expect(await matched(['--contains', 'the fix'])).toBe(2);
+  expect(await matched(['--contains', 'the fix', '--limit', '1'])).toBe(2);
+  expect(await matched(['--channel', 'slack'])).toBe(0);
+  expect(await matched(['--contains', 'the fix', '--before', '3'])).toBe(1);
   // --reply-to keeps the exchange: the citing outbound plus the inbound whose key it names.
   expect(await seqs(['--reply-to', 'key-one-0001'])).toEqual([1, 2]);
   expect(await seqs(['--reply-to', 'key-three-0003'])).toEqual([3]);
@@ -74,7 +84,7 @@ it('frames the archived page as bounded untrusted data under --frame', async () 
   expect(framed.startsWith(OWNER_THREAD_FRAME_BEGIN)).toBe(true);
   expect(framed.endsWith(OWNER_THREAD_FRAME_END)).toBe(true);
   expect(framed).toContain('#1 2026-01-01T00:00:00.000Z desktop inbound deploy the fix');
-  expect(framed).toContain('archives: 1, skipped: 0');
+  expect(framed).toContain('archives: 1, skipped: 0, matched: 2');
   lines.length = 0;
   expect(await cmdFleetOwnerHistory(['--frame', 'codex', '--json'], deps)).toBe(0);
   const page = JSON.parse(lines[0]!) as { schema: string; framed?: string };

@@ -875,7 +875,7 @@ export function frameSessionTranscript(cli: BusCli, lines: readonly string[]): s
  * `seq at channel direction text` row per message with its
  * `[awaiting reply]`/`[undelivered]`/receipt annotations on
  * `phm comms thread`, the `#seq` history row plus the honest
- * `archives: …, skipped: …` tail on `phm fleet owner-history`, the
+ * `archives: …, skipped: …, matched: …` tail on `phm fleet owner-history`, the
  * `Mason via <channel>`/`Leader to <channel>` item rows on
  * `phm mason thread`, the `at Who (channel)` header plus indented text
  * rows on `phm leader thread` and its legacy chat, or the
