@@ -2052,6 +2052,26 @@
  *     audit line, truncated tails are stated as lower bounds and
  *     items emit only for the fleet's own repository since the
  *     journal describes this install's lane configuration;
+ *   - the queued-job reassignment audit journal's recurring
+ *     placement evidence: the `<iso>\t<job>\t<fromLane>\t<toLane>\t
+ *     <by>\t<reason>` lines reassignQueuedJobs appends to
+ *     queue/reassign.log — one per CONFIRMED move after the verified
+ *     re-read, skipped and 'unverified' rows never journaling and an
+ *     apply:false plan writing nothing — until now written by
+ *     repo-owned code and read by no improvement feed, so a lane
+ *     that kept needing manual rescues or one job kept being moved
+ *     between lanes never became work (reassignBacklogItems below).
+ *     Rows count only under the writer's contract — six fields,
+ *     canonical ISO timestamp, dispatchd job-id shape, lane tokens,
+ *     non-empty printable actor, empty-or-printable reason bounded
+ *     at the writer's 200 chars — a lane-rescue cell emits per
+ *     fromLane at three confirmed moves across two distinct UTC
+ *     days inside the 7-day window, a job-churn cell emits per job
+ *     at three moves or a lane revisit at two, single corrections
+ *     count as context, dispatchd's own reroutes leave no line,
+ *     truncated tails are stated as lower bounds, and only the
+ *     fleet's own repository inherits the items since the journal
+ *     describes this install's queue;
  *   - the Comms role's own run journal's recurring non-delivery
  *     evidence: the comms-agent.run.v1 records `phm comms-agent
  *     run` appends to comms-agent/runs.jsonl under the runs root —
@@ -3302,6 +3322,7 @@ import { readStandingRevertKeys } from './revert-ledger.js';
 import { reviewBlocksBacklogItems } from './review-blocks-backlog.js';
 import { capacityHistoryBacklogItems } from './capacity-history-backlog.js';
 import { laneTargetChangesBacklogItems } from './lane-target-changes-backlog.js';
+import { reassignBacklogItems } from './reassign-backlog.js';
 import { amplifyBacklogItems } from './amplify-backlog.js';
 import { fleetHopSpoolBacklogItems } from './fleet-hop-spool-backlog.js';
 import { botHandoffBacklogItems } from './bot-handoff-backlog.js';
@@ -6126,6 +6147,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // describes this install's lane configuration and carries no repo
   // column.
   await feed('laneTargetChangesBacklogItems', () => laneTargetChangesBacklogItems({ repo }));
+
+  // Queued-job reassignment audit journal (<runs>/queue/reassign.log):
+  // the guarded append-only audit trail reassignQueuedJobs writes —
+  // one `<iso>\t<job>\t<fromLane>\t<toLane>\t<by>\t<reason>` line per
+  // CONFIRMED move after the verified re-read (skipped and
+  // 'unverified' rows never journal; an apply:false plan writes
+  // nothing). Callers are `phm job` control moves, the MCP fleet
+  // job tool, telegram job commands and the verse/desktop fleet-runs
+  // surface — every row is a deliberate placement correction, and
+  // dispatchd's own reroutes leave no line. Until now the log's only
+  // readers were tests: the queue state lives in ready.tsv/slots.json
+  // and every surface renders current state, so a lane that kept
+  // needing manual rescues or one job kept being moved between lanes
+  // never became work. A lane-rescue cell emits per fromLane at
+  // three confirmed moves across two distinct UTC days inside the
+  // 7-day window; a job-churn cell emits per job at three moves or a
+  // lane revisit at two (the spec-pin-vs-column loop the verb
+  // documents), single corrections count as context, malformed lines
+  // are counted never guessed, truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since the journal describes this install's queue and carries no
+  // repo column.
+  await feed('reassignBacklogItems', () => reassignBacklogItems({ repo }));
 
   // Comms-agent run journal (comms-agent/runs.jsonl under the runs
   // root): the comms-agent.run.v1 records runCommsAgent appends per
