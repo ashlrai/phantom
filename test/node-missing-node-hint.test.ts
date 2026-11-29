@@ -128,6 +128,17 @@ describe('missing --node on session verbs names the join or the known ids', () =
     expect(err.fix).not.toContain('live as session');
   });
 
+  it('a node id with no record gets the plain join fix — with --watch standalone', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    // 'ghost' never joined: the refusal names the missing record and a first
+    // join, and the standalone keep-alive flag rides it exactly as the
+    // recorded rejoin does.
+    const err = failure(() => standalone('pull', ['--node', 'ghost', '--session', '1'], nodes));
+    expect(err).toMatchObject({ code: 'session-expired', exit: 1 });
+    expect(err.message).toContain('no record');
+    expect(err.fix).toBe('Join with: phm node join --node ghost --owner <scope> --watch; then use the new session.');
+  });
+
   it('keeps the --json error envelope and text Fix line through cmdNodeFleet', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });

@@ -250,6 +250,16 @@ function liveSession(nodes: DriveNodes, nodeId: string): number | null {
   } catch { return null; }
 }
 
+/** Whether the store still holds this node id's record — live or expired.
+ * nodeProfile answers null only when the id never joined or leave() removed
+ * the record, so false means the "expired, left, or was replaced" wording
+ * would claim a history the store cannot prove. A failed read answers true:
+ * the generic wording covers every case, so an unreadable store never earns
+ * the stronger "no record" claim. */
+function nodeRecorded(nodes: DriveNodes, nodeId: string): boolean {
+  try { return nodes.nodeProfile(nodeId) !== null; } catch { return true; }
+}
+
 /** The owner scopes a store already knows — node profiles and job owners —
  * deduped and sorted, for the missing --owner refusal and the empty-scope
  * status/list hint. null when the store cannot be read, so a fix never
@@ -393,14 +403,23 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
   };
   const stale = (nodeId: string, attempted?: number) => {
     const live = liveSession(nodes, nodeId);
+    // No live session and no record: the id never joined this store or its
+    // node already left — leave() removes the record outright and a rejoin
+    // keeps one record under the new session, which liveSession above would
+    // have named. "Expired, left, or was replaced" and "Rejoin" presume a
+    // membership the store cannot prove, so the unrecorded case — the common
+    // first-run pull/beat — gets its own wording and a plain join.
+    const unrecorded = live === null && !nodeRecorded(nodes, nodeId);
     return new UsageError('session-expired',
-      `Node '${nodeId}' has no live session (it expired, left, or was replaced).`,
+      unrecorded
+        ? `Node '${nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed).`
+        : `Node '${nodeId}' has no live session (it expired, left, or was replaced).`,
       live !== null && live !== attempted
         ? `Node '${nodeId}' is live as session ${live}: retry with --session ${live}, or run phm node leave --node ${nodeId} --session ${live} and rejoin.`
         // rejoinWatch is set only on the standalone path (cmdNodeFleet): there
         // `join --watch` both creates the session and holds it live. The SSH
         // endpoint leaves it off — pool joins release their probe session.
-        : `Rejoin with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
+        : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
   };
   /** A claim verb refused while its session is dead is a session failure, not
    * a lease failure: the session's death fenced the claim, so "pull again"
@@ -409,15 +428,20 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
    * same condition; the claim verbs name it too. Unlike stale()'s fix — which
    * has beat/pull reuse the new session — the claim's tokens died with the
    * old one, so this fix ends at re-pull: rejoin (or name the session already
-   * live) and pull the job again. */
+   * live) and pull the job again. A node id with no record never had a live
+   * session to fence the claim, so it gets stale()'s unrecorded wording and a
+   * plain join — and no "tokens died" tail, since none ever lived. */
   const claimRefusal = (claim: JobClaim, leaseLost: UsageError): UsageError => {
     if (nodes.sessionLive(claim)) return leaseLost;
     const live = liveSession(nodes, claim.nodeId);
+    const unrecorded = live === null && !nodeRecorded(nodes, claim.nodeId);
     return new UsageError('session-expired',
-      `Node '${claim.nodeId}' has no live session (it expired, left, or was replaced), so its claim is fenced.`,
+      unrecorded
+        ? `Node '${claim.nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed), so the claim is fenced.`
+        : `Node '${claim.nodeId}' has no live session (it expired, left, or was replaced), so its claim is fenced.`,
       live !== null
         ? `Node '${claim.nodeId}' is live as session ${live}: the claim died with session ${claim.session} — pull the job again under session ${live}.`
-        : `Rejoin with: ${joinHint(nodes, claim.nodeId, opts.rejoinWatch === true)}; then pull the job again — the claim's tokens died with the session.`, 1);
+        : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, claim.nodeId, opts.rejoinWatch === true)}; then pull the job again${unrecorded ? '.' : ' — the claim\'s tokens died with the session.'}`, 1);
   };
   switch (verb) {
     case 'join': {

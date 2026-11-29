@@ -583,18 +583,23 @@ describe('session-expired rejoin hint', () => {
     const worker = f.a.join('laptop', { owners: ['acme'], caps: ['build'] })!;
     expect(f.a.leave(worker)).toBe(true);
     const err = failure(() => executeNodeFleet('pull', args('laptop', worker.session), f.a));
-    expect(err.fix).toBe('Rejoin with: phm node join --node laptop --owner <scope>; then use the new session.');
+    // leave() removed the record, so the refusal cannot claim the session
+    // "expired" — it names the missing record and a plain join, not a rejoin.
+    expect(err.message).toContain('no record');
+    expect(err.fix).toBe('Join with: phm node join --node laptop --owner <scope>; then use the new session.');
   });
   it('names the scopes the store knows when the node id never joined', () => {
     const f = fixture();
     f.a.join('other', { owners: ['acme', 'ops'] });
     // 'laptop' has no record, so the hint keeps --owner <scope> — but names the
     // scopes this store already holds, the same hint the missing-flag fix gives,
-    // so the rejoin does not invent a scope label that splits the registry.
+    // so the join does not invent a scope label that splits the registry.
     const err = failure(() => executeNodeFleet('pull', args('laptop', 1), f.a));
     expect(err.code).toBe('session-expired');
-    expect(err.fix).toContain('phm node join --node laptop --owner <scope>');
+    expect(err.message).toContain('never joined');
+    expect(err.fix).toContain('Join with: phm node join --node laptop --owner <scope>');
     expect(err.fix).toContain('this store knows: acme, ops');
+    expect(err.fix).not.toContain('Rejoin');
   });
   it('names known scopes after leave, including scopes only jobs still carry', () => {
     const f = fixture();
@@ -603,9 +608,10 @@ describe('session-expired rejoin hint', () => {
     f.a.enqueue('job1', { owner: 'acme' });
     expect(f.a.leave(worker)).toBe(true);
     // 'acme' survives only as the enqueued job's owner — still a scope this
-    // store knows, so the rejoin hint names it alongside 'beta'.
+    // store knows, so the join hint names it alongside 'beta'.
     const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
     expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('Join with:');
     expect(err.fix).toContain('--owner <scope>');
     expect(err.fix).toContain('this store knows: acme, beta');
   });
@@ -624,6 +630,20 @@ describe('session-expired rejoin hint', () => {
     const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
     expect(err.code).toBe('session-expired');
     expect(err.fix).toContain('phm node join --node laptop --owner acme --caps build');
+  });
+  it('a node id with no record hears join, not rejoin — it never joined or already left', () => {
+    const f = fixture();
+    // 'ghost' has no record at all: it never joined this store, or it left
+    // (leave removes the record). "Expired, left, or was replaced" and
+    // "Rejoin" presume a membership the store cannot prove — the first-run
+    // pull/beat dead end names the missing record and a plain join.
+    for (const verb of ['beat', 'pull'] as const) {
+      const err = failure(() => executeNodeFleet(verb, args('ghost', 1), f.a));
+      expect(err.code, verb).toBe('session-expired');
+      expect(err.message, verb).toContain('no record');
+      expect(err.message, verb).toContain('never joined');
+      expect(err.fix, verb).toBe('Join with: phm node join --node ghost --owner <scope>; then use the new session.');
+    }
   });
 });
 
@@ -740,6 +760,19 @@ describe('claim verbs on a lapsed session', () => {
       expect(err.fix).toContain('pull the job again');
       expect(err.fix).not.toContain('live as session');
     }
+  });
+  it('a claim under a node id with no record hears join and a bare re-pull', () => {
+    const f = fixture();
+    // 'ghost' never joined (or already left — leave removes the record), so
+    // there was never a live session to fence the supplied claim tokens. The
+    // refusal names the missing record, a plain join, and drops the "tokens
+    // died with the session" tail — none ever lived.
+    const err = failure(() => executeNodeFleet('complete',
+      ['--job', 'j1', '--node', 'ghost', '--session', '1', '--token', '1',
+        '--leader-token', '1', '--result', 'done'], f.a));
+    expect(err).toMatchObject({ code: 'session-expired', exit: 1 });
+    expect(err.message).toContain('no record');
+    expect(err.fix).toBe('Join with: phm node join --node ghost --owner <scope>; then pull the job again.');
   });
   it('names the newer live session for the re-pull, and the job pulls fresh under it', () => {
     const f = fixture();
