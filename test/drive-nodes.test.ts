@@ -460,6 +460,30 @@ describe('session-expired rejoin hint', () => {
     const err = failure(() => executeNodeFleet('pull', args('laptop', worker.session), f.a));
     expect(err.fix).toBe('Rejoin with: phm node join --node laptop --owner <scope>; then use the new session.');
   });
+  it('names the scopes the store knows when the node id never joined', () => {
+    const f = fixture();
+    f.a.join('other', { owners: ['acme', 'ops'] });
+    // 'laptop' has no record, so the hint keeps --owner <scope> — but names the
+    // scopes this store already holds, the same hint the missing-flag fix gives,
+    // so the rejoin does not invent a scope label that splits the registry.
+    const err = failure(() => executeNodeFleet('pull', args('laptop', 1), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('phm node join --node laptop --owner <scope>');
+    expect(err.fix).toContain('this store knows: acme, ops');
+  });
+  it('names known scopes after leave, including scopes only jobs still carry', () => {
+    const f = fixture();
+    f.a.join('other', { owners: ['beta'] });
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    f.a.enqueue('job1', { owner: 'acme' });
+    expect(f.a.leave(worker)).toBe(true);
+    // 'acme' survives only as the enqueued job's owner — still a scope this
+    // store knows, so the rejoin hint names it alongside 'beta'.
+    const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('--owner <scope>');
+    expect(err.fix).toContain('this store knows: acme, beta');
+  });
   it('refuses an id-invalid node id as usage before any session lookup', () => {
     const f = fixture();
     // An id-invalid --node can never name a session (join refuses it), so the

@@ -186,9 +186,17 @@ export function joinHintCommand(nodeId: string, profile: { owners?: string[]; ca
     ...watch].join(' ');
 }
 
-/** Rejoin command for a dead session's fix text. */
+/** Rejoin command for a dead session's fix text. When the store holds no
+ * profile for the id — the node never joined or left — joinHintCommand can
+ * only print `--owner <scope>`; name the scopes the store does know, the same
+ * "this store knows" hint missingOwnerFix prints, so the rejoin does not
+ * invent a scope label that splits the registry. */
 function joinHint(nodes: DriveNodes, nodeId: string, watch = false): string {
-  return joinHintCommand(nodeId, nodes.nodeProfile(nodeId), { watch });
+  const profile = nodes.nodeProfile(nodeId);
+  const command = joinHintCommand(nodeId, profile, { watch });
+  if (profile?.owners?.length) return command;
+  const scopes = knownOwnerScopes(nodes);
+  return scopes !== null && scopes.length > 0 ? `${command} — this store knows: ${scopes.join(', ')}` : command;
 }
 
 /** What a join stops advertising relative to the expired profile it replaces.
