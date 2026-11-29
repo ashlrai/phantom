@@ -870,16 +870,24 @@ export function foldMarketOverrides(jsonl: string | null, nowMs: number, windowH
  * combined session makes after each member's own decision. The synthetic
  * RQ-BATCH-* session claim is excluded because members have their own events.
  * A launch-dedupe reservation counts only after a matching launch receipt.
- * Each re-launched job attempt counts again. Timestamps are
- * the ledger's ISO strings (parseLedgerTs handles dispatchd's %z offset);
- * rows outside the window, malformed fields and non-claim events are skipped.
- * A `launch` receipt no claim record can pair with still counts, as
- * `unclaimedLaunches`: every dispatcher version writes `launch`, but only
+ * A `batch_claim` naming an RQ-BATCH-* session is the same kind of
+ * reservation: dispatchd journals it before the route lock and spawn, so it
+ * counts only when that session's own `launch` receipt confirms the attempt;
+ * a `launch_terminal` receipt — or a release that journals no receipt at all,
+ * like a busy route lock — leaves the member uncounted, and the member's next
+ * claim (solo or under a new batch id) is what counts. Member rows keyed by
+ * job keep only the newest claim per session, so a re-batched attempt cannot
+ * double-count one launch. Each re-launched job attempt counts again.
+ * Timestamps are the ledger's ISO strings (parseLedgerTs handles dispatchd's
+ * %z offset); rows outside the window, malformed fields and non-claim events
+ * are skipped. A `launch` receipt no claim record can pair with still counts,
+ * as `unclaimedLaunches`: every dispatcher version writes `launch`, but only
  * the dedupe protocol writes `claim`, so a ledger from an older pinned
  * dispatcher shows real launch activity here while `claimed` stays zero —
- * override accounting unknown, never "nothing launched". Null text means
- * the file was absent or unreadable. Counts and lane/reason codes only; no
- * job ids, task text or credentials.
+ * override accounting unknown, never "nothing launched". An RQ-BATCH-*
+ * `launch` receipt with no pending member claims stays excluded like the
+ * session claim itself. Null text means the file was absent or unreadable.
+ * Counts and lane/reason codes only; no job ids, task text or credentials.
  */
 export function foldClaimOverrides(
   jsonl: string | null, nowMs: number, windowHours: number, truncated = false,
@@ -894,6 +902,28 @@ export function foldClaimOverrides(
   const since = nowMs - windowHours * 3_600_000;
   const pairs = new Map<string, UnfedClaimLane>();
   const reservations = new Map<string, { row: Record<string, unknown>; at: number }>();
+  // Member batch_claims waiting on their session's launch receipt, keyed by
+  // batch id then member job so a re-batched attempt supersedes the stale one.
+  const batchClaims = new Map<string, Map<string, { row: Record<string, unknown>; lane: string }>>();
+  const recordClaim = (claim: Record<string, unknown>, lane: string): void => {
+    tally.claimed++;
+    const reason = claim.lane_override;
+    if (typeof reason !== 'string' || !CODE.test(reason)) return;
+    // lane_override is only meaningful with its recorded origin: absent or
+    // malformed lane_hint means the pair cannot be named honestly.
+    const hint = claim.lane_hint;
+    if (hint !== null && (typeof hint !== 'string' || !LANE.test(hint))) return;
+    if (hint === lane) return;
+    tally.overridden++;
+    if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
+      tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
+    }
+    const from = typeof hint === 'string' ? hint : null;
+    const key = `${from ?? ''}\t${lane}\t${reason}`;
+    const entry = pairs.get(key) ?? { from, to: lane, reason, claims: 0 };
+    entry.claims++;
+    pairs.set(key, entry);
+  };
   for (const line of jsonl.split('\n')) {
     if (!line.includes('claim') && !line.includes('launch')) continue;
     let row: unknown;
@@ -902,9 +932,21 @@ export function foldClaimOverrides(
     const { event } = row;
     if (event !== 'claim' && event !== 'batch_claim' && event !== 'launch' && event !== 'launch_terminal') continue;
     const job = row.job;
-    if (typeof job !== 'string' || job.length === 0 || job.length > 200 || job.startsWith('RQ-BATCH-')) continue;
+    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
+    const batchJob = job.startsWith('RQ-BATCH-');
+    // A batch session's own rows stay excluded except its launch receipts,
+    // which settle the member batch_claims pending under the same id.
+    if (batchJob && event !== 'launch' && event !== 'launch_terminal') continue;
     const at = parseLedgerTs(row.ts);
     if (at === null || at > nowMs) continue;
+    if (batchJob) {
+      const members = batchClaims.get(job);
+      batchClaims.delete(job);
+      if (event === 'launch' && row.launched !== false && at >= since && members !== undefined) {
+        for (const member of members.values()) recordClaim(member.row, member.lane);
+      }
+      continue;
+    }
     const pending = reservations.get(job);
     const supersedes = pending === undefined || at >= pending.at;
     if (supersedes) reservations.delete(job);
@@ -915,6 +957,19 @@ export function foldClaimOverrides(
       if (supersedes) reservations.set(job, { row, at });
       continue;
     }
+    if (event === 'batch_claim') {
+      const batch = row.batch;
+      if (typeof batch === 'string' && batch.startsWith('RQ-BATCH-') && batch.length <= 200) {
+        // Same reservation rule as launch_dedupe: the claim is journaled
+        // before the route lock and spawn, so it counts only when the batch
+        // session's own launch receipt confirms the attempt. A batch_claim
+        // without a session id cannot be confirmed and counts as before.
+        const members = batchClaims.get(batch) ?? new Map<string, { row: Record<string, unknown>; lane: string }>();
+        members.set(job, { row, lane });
+        batchClaims.set(batch, members);
+        continue;
+      }
+    }
     if (at < since || (event === 'launch' && !supersedes)) continue;
     const claim = event === 'launch' ? pending?.row : row;
     if (!claim || claim.lane !== lane) {
@@ -924,23 +979,7 @@ export function foldClaimOverrides(
       if (event === 'launch') tally.unclaimedLaunches++;
       continue;
     }
-    tally.claimed++;
-    const reason = claim.lane_override;
-    if (typeof reason !== 'string' || !CODE.test(reason)) continue;
-    // lane_override is only meaningful with its recorded origin: absent or
-    // malformed lane_hint means the pair cannot be named honestly.
-    const hint = claim.lane_hint;
-    if (hint !== null && (typeof hint !== 'string' || !LANE.test(hint))) continue;
-    if (hint === lane) continue;
-    tally.overridden++;
-    if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
-      tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
-    }
-    const from = typeof hint === 'string' ? hint : null;
-    const key = `${from ?? ''}\t${lane}\t${reason}`;
-    const entry = pairs.get(key) ?? { from, to: lane, reason, claims: 0 };
-    entry.claims++;
-    pairs.set(key, entry);
+    recordClaim(claim, lane);
   }
   tally.lanes = [...pairs.values()]
     .sort((a, b) => b.claims - a.claims || (a.from ?? '').localeCompare(b.from ?? '')

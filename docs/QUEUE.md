@@ -568,7 +568,14 @@ combined session makes after each member's own decision appear here and
 nowhere in `overrides`, and a decision overridden on paper but deferred
 before launch never counts. Batch members count through their own
 `batch_claim` events, and the synthetic `RQ-BATCH-*` session claim is excluded
-from the total. A `claim` marked `launch_dedupe: true` is a reservation.
+from the total. A `batch_claim` naming an `RQ-BATCH-*` session is a
+reservation like `launch_dedupe`: dispatchd journals it before the route
+lock and spawn, so it counts only when the session's own `launch` receipt
+confirms the attempt; a `launch_terminal` receipt, or a release that
+journals no receipt (a busy route lock), leaves the member uncounted and
+the member's next claim is what counts. Member rows under one session id
+keep only the newest claim, and a `batch_claim` without a session id counts
+as before. A `claim` marked `launch_dedupe: true` is a reservation.
 It supplies the override only when a subsequent `launch` receipt for the
 same job and lane confirms the attempt, with no intervening terminal
 launch receipt or replacement claim. The launch timestamp determines the
