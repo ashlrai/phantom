@@ -7,11 +7,11 @@
  * (journaled `requestId`), UNCERTAIN when that key is only `attempted` or its
  * stored evidence is inconsistent, UNANSWERED when no send exists for the key,
  * and BUS-FAILED when the bus append failed (reply evidence is still kept).
- * Rows with no reply identity (legacy rows, the peer path, owner requests not
- * routed to the Leader) are UNCERTAIN with `evidence: 'unverified'`: they are
- * never claimed answered and never certified unanswered, and no timestamp
- * fallback is used. A matching key is correlation evidence, not proof that the
- * content answered the request. Unknown ingress never reports a replyTs.
+ * Rows without reply identity or with invalid ingress evidence are UNCERTAIN
+ * with `evidence: 'unverified'`. A recorded bus failure keeps its BUS-FAILED
+ * outcome and carries the same unverified marker when ingress is ineligible.
+ * A matching key establishes correlation only. Unknown ingress never reports
+ * a replyTs.
  * Message text, author ids, request ids and paths are never read or repeated;
  * the output is ids and timestamps only.
  */
@@ -34,7 +34,7 @@ export interface SlackTraceRow {
   outcome: SlackTraceOutcome;
   /** `sent` receipt ts bound by exact reply key; on bus failure this does not prove execution. */
   replyTs?: string;
-  /** `unverified` when the row has no reply identity, so no answer can be proven or ruled out. */
+  /** `unverified` when the row lacks reply identity or eligible ingress evidence. */
   evidence?: 'unverified';
 }
 
@@ -106,15 +106,14 @@ export function traceSlackRequests(input: {
     const { req, ingress } = p;
     const { requestId, ...evidence } = req;
     const row: SlackTraceRow = { ...evidence, ingress, outcome: 'unanswered' };
-    const found = requestId !== undefined && eligible(req)
+    const verified = requestId !== undefined && eligible(req);
+    const found = verified
       ? (ingress === 'failed' ? failedBinding : binding).byRequestId.get(requestId) : undefined;
     if (ingress === 'failed') {
       row.outcome = 'bus-failed';
       if (found?.replyTs !== undefined) row.replyTs = found.replyTs;
-      if (requestId === undefined) row.evidence = 'unverified';
-    } else if (requestId === undefined) {
-      // No reply identity (legacy, peer path, or not Leader-routed): neither
-      // answered nor certified unanswered.
+      if (!verified) row.evidence = 'unverified';
+    } else if (!verified) {
       row.outcome = 'uncertain';
       row.evidence = 'unverified';
     } else if (found?.verdict === 'answered' && (ingress === 'posted' || ingress === 'duplicate')) {
