@@ -17,7 +17,7 @@ const receipt = (cursor: number) => ({ cursor, receivedAt: now().getTime(), enve
 beforeEach(() => {
   vi.mocked(listLeaderFiles).mockResolvedValue([{ name: 'VISION.md', size: 20, modifiedAt: asOf, preview: 'Ship safely' }]);
   vi.mocked(listMemory).mockResolvedValue([{ id: 'fact-1', kind: 'fact', source: 'cli', updated: '2026-11-17T10:00:00Z', text: 'Use plain words' }]);
-  vi.mocked(readHandoffFiles).mockResolvedValue({ state: 'complete', handoffs: [{ folder: 'review', name: 'NOTES.md', size: 10, modifiedAt: asOf, preview: 'Ready for review' }] });
+  vi.mocked(readHandoffFiles).mockResolvedValue({ state: 'complete', handoffs: [{ folder: 'review', name: 'NOTES.md', size: 10, modifiedAt: asOf, preview: 'Ready for review' }], matched: 1, omitted: 0 });
   vi.mocked(listLeaderAttachments).mockResolvedValue({ state: 'ok', items: [{ name: '0123456789abcdef.png', bytes: 16, type: 'image/png', modifiedAt: asOf }] });
   vi.mocked(listBusInboxAfter).mockReturnValue({ status: 'ok', messages: [receipt(4000)], nextCursor: 4000 });
 });
