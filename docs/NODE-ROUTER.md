@@ -306,7 +306,8 @@ future-dated or conflicting sample, or an unattributed live claim — reads
 `pull` or a claim verb (`renew`, `complete`, `release`) — means the node's
 session lapsed: its `fix` prints the rejoin command,
 carrying the node's last advertised owner scopes, caps and slots while the
-registry still holds the record (placeholders when it does not). For `beat`
+registry still holds the record (placeholders when it does not — the
+`--owner` placeholder then names the scopes the store does know, when any). For `beat`
 and `pull`, if the node already rejoined under a newer session the fix names
 that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix
