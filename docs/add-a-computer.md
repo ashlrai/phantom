@@ -172,7 +172,13 @@ GitHub authentication.
 
 The same registry is the queue: a job enqueued on this computer under the
 same owner scope is routed to a live node that advertises the job's
-capabilities. Run the whole loop here — enqueue, plan, pull:
+capabilities. A join into a scope that already holds such work names it in
+the reply: `routedJobs` under `--json` counts the jobs the router assigns to
+the new node — the same read `pull` makes, so the number is what successive
+pulls hand out — and text mode prints the count with the `phm node pull`
+command that takes the next one. Jobs in an owner the node did not join, or
+whose required caps it does not advertise, never count; an empty scope
+leaves the field absent. Run the whole loop here — enqueue, plan, pull:
 
 ```sh
 phm node enqueue --job hello-1 --owner acme --json
