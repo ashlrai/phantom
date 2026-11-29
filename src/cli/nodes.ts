@@ -45,8 +45,10 @@ cap last reported ("ok" routes gh jobs; anything else is a fix or an unknown
 line), which ashlrai repo clones exist and free disk. Fix lines and the
 "ready for jobs" verdict cover advertised lanes only — a lane the computer
 never advertised is listed but never counted as a gap; caveat lines name
-unverified sign-ins and ready lanes left unadvertised. Other computers show
-unknown where they cannot be checked yet.
+unverified sign-ins and ready lanes left unadvertised. A computer that never
+joined this pool gets the enrollment command as its one fix line (or one
+unknown line when this computer has no pool) instead of per-check unknowns.
+Other computers show unknown where they cannot be checked yet.
 offload: opt-in, off by default. When this computer would hold a launch (over load
 or memory held) and another computer is ready for the lane — a live heartbeat,
 the advertised cap and no known doctor gap — a ready job the node router could

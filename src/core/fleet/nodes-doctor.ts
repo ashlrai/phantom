@@ -12,6 +12,13 @@
  * so for a remote computer the doctor falls back to what that computer
  * advertised in its heartbeat and says "unknown" (with a reason) for the rest.
  *
+ * A computer with no node records never joined this pool, so every probe fact
+ * is unknown for the same reason — non-membership, not a failed check. The
+ * doctor says that once: the enrollment command the nodes view already
+ * computes (`joinCommand`) as the fix line, or — when this computer has no
+ * pool to enroll it into — one unknown line, instead of a per-lane battery of
+ * "unknown until remote checks exist" lines that never name the actual step.
+ *
  * The checked lane set is per node: the fleet's five standard lanes plus every
  * community agent-CLI cap the node advertises (`--caps aider`, `goose`, ...),
  * so a community node's lanes are examined instead of ignored. The verdict is
@@ -71,7 +78,8 @@ export interface DoctorNode {
   repos: string[] | Unknown;
   missingRepos: string[] | Unknown;
   diskFreeGb: number | Unknown;
-  /** One plain fix line per known gap on an advertised lane. */
+  /** One plain fix line per known gap on an advertised lane, plus the
+   * enrollment step for a computer that never joined this pool. */
   gaps: string[];
   /** Why a fact bearing on advertised work is unknown. */
   unknowns: string[];
@@ -227,9 +235,30 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     const probe = row.reachable === false ? null : row.isSelf ? selfProbe : await safeProbe(row);
     if (row.reachable === false) note(gaps, `${row.name}: not reachable. Wake it and check it is on Tailscale.`);
     else if (row.reachable === UNKNOWN) note(unknowns, `${row.name}: reachability unknown (${view.reasons[0] ?? 'no network read'})`);
+    // A computer with no node records never joined this pool: every lane, disk
+    // and repo check below can only answer unknown, all for the same reason.
+    // Report membership once — the enrollment command the view computed, or
+    // the missing pool — instead of a per-check battery that never names the
+    // step that would change the answer. An offline computer is the exception:
+    // reachability, not membership, is what explains its unknowns, so they
+    // keep the shared 'computer is offline' wording (the join line still
+    // prints when a pool offers one — enrollment is true either way). The
+    // per-check unknowns are suppressed only when no probe answered at all
+    // (`opaque`): a probe that did answer still reports what it saw, and the
+    // membership line stands either way — a non-member cannot take jobs.
+    const unjoined = !row.joined;
+    const memberless = unjoined && row.reachable !== false;
+    const opaque = memberless && probe === null;
+    if (unjoined && row.joinCommand !== null) {
+      note(gaps, `${row.name}: not joined to this pool. On that computer run \`${row.joinCommand}\`.`);
+    } else if (memberless) {
+      note(unknowns, `${row.name}: not joined; this computer has no node pool to join it`);
+    }
     // No live Phantom session means the computer cannot take jobs whatever its
     // lanes advertise; `state` already names the rejoin command when one exists.
-    if (row.stateCode === 'not-running') note(gaps, `${row.name}: ${row.state}`);
+    // For an unjoined computer that state line is the same enrollment command
+    // the membership line above prints, so the generic form would only repeat it.
+    if (row.stateCode === 'not-running' && row.joined) note(gaps, `${row.name}: ${row.state}`);
     const lanes = doctorLanesFor(row).map(lane => laneStatus(lane, probe, row.reachable === false ? UNKNOWN : row.lanes));
     for (const c of lanes) {
       const login = LOGIN[c.lane];
@@ -243,7 +272,9 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
         if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
         else note(caveats, `${row.name}: ${c.lane} is installed but signed out and not advertised — sign in, then advertise it at join to serve ${c.lane} jobs`);
       } else if (c.status === 'unknown') {
-        if (c.advertised && c.reason) note(unknowns, `${row.name}: ${c.reason}`);
+        // opaque: the no-records advertisement reason is the membership
+        // line above, not a per-lane finding — the lane row still carries it.
+        if (c.advertised && c.reason && !opaque) note(unknowns, `${row.name}: ${c.reason}`);
       } else if (c.unverifiedSignIn === true) {
         note(caveats, `${row.name}: ${c.lane} is installed and advertised, but Phantom has no sign-in check for it — sign-in is unverified`);
       } else if (!c.advertised) {
@@ -266,11 +297,11 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     }
     const diskBytes = probe?.diskFreeBytes ?? registryDiskFree(registry, row, nowMs);
     const diskFreeGb = diskBytes === null ? UNKNOWN : gb(diskBytes);
-    if (diskFreeGb === UNKNOWN) note(unknowns, `${row.name}: free disk unknown (no measurement from that computer)`);
+    if (diskFreeGb === UNKNOWN) { if (!opaque) note(unknowns, `${row.name}: free disk unknown (no measurement from that computer)`); }
     else if (diskFreeGb < DOCTOR_MIN_DISK_GB) note(gaps, `${row.name}: only ${diskFreeGb} GB free; jobs hold under ${DOCTOR_MIN_DISK_GB} GB. Free space on that computer.`);
     const repos = probe ? probe.repos : UNKNOWN;
     const missing = repos !== UNKNOWN && wanted ? wanted.filter(r => !repos.includes(r)) : UNKNOWN;
-    if (repos === UNKNOWN) note(unknowns, `${row.name}: repo clones unknown (${row.reachable === false ? 'computer is offline' : 'remote checks do not exist yet'})`);
+    if (repos === UNKNOWN) { if (!opaque) note(unknowns, `${row.name}: repo clones unknown (${row.reachable === false ? 'computer is offline' : 'remote checks do not exist yet'})`); }
     else if (missing === UNKNOWN) note(unknowns, `${row.name}: repo list for comparison unavailable from this computer`);
     else if (missing.length) note(gaps, `${row.name}: missing repo ${missing.join(', ')}. Clone ${missing.length === 1 ? 'it' : 'them'} under ~/Projects/ashlrai on that computer.`);
     nodes.push({ name: row.name, isSelf: row.isSelf, reachable: row.reachable, lanes, repos, missingRepos: missing, diskFreeGb, gaps, unknowns, caveats,
