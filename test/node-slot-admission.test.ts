@@ -154,4 +154,47 @@ describe('node slot admission', () => {
     expect(again['slots']).toBe(0);
     expect(again['held']).toBe('memory-pressure');
   });
+
+  it('lets an explicit --slots bound win over a fresh capacity sample', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason'], nodes);
+    const session = String(joined['session']);
+    // `beat --watch --slots 4` re-measures --capacity every pass; the operator's
+    // bound must survive the measured sample's own slots count.
+    const beat = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--slots', '4', '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 8, held: null, sampledAtMs: 1000 })], nodes);
+    expect(beat['slots']).toBe(4);
+    const view = nodes.view(['mason']).nodes[0]!;
+    expect(view.slots).toBe(4);
+    // The sample itself is still stored: host grouping keeps the measured evidence.
+    expect(view.capacity?.slots).toBe(8);
+    // A later capacity-only beat returns to the measured bound.
+    const measured = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 8, held: null, sampledAtMs: 1000 })], nodes);
+    expect(measured['slots']).toBe(8);
+  });
+
+  it('still advertises zero when a fresh capacity hold meets an explicit --slots', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason', '--slots', '4'], nodes);
+    const session = String(joined['session']);
+    const beat = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--slots', '4', '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 0, held: 'memory-pressure', sampledAtMs: 1000 })], nodes);
+    expect(beat['slots']).toBe(0);
+    expect(beat['held']).toBe('memory-pressure');
+    expect(nodes.view(['mason']).nodes[0]?.slots).toBe(0);
+  });
+
+  it('applies an explicit --slots even when the capacity sample is rejected', () => {
+    const { nodes } = fixture();
+    const joined = executeNodeFleet('join', ['--node', 'air', '--owner', 'mason'], nodes);
+    const session = String(joined['session']);
+    // A future-dated sample is refused as evidence (now is pinned at 1000) but
+    // must not silently discard the beat's own advertised bound.
+    const beat = executeNodeFleet('beat', ['--node', 'air', '--session', session, '--slots', '3', '--capacity',
+      JSON.stringify({ hostId: 'air', ramBytes: 17179869184, slots: 8, held: null, sampledAtMs: 2000 })], nodes);
+    expect(beat['slots']).toBe(3);
+    expect(nodes.view(['mason']).nodes[0]?.capacity).toBeUndefined();
+    expect(nodes.view(['mason']).nodes[0]?.slots).toBe(3);
+  });
 });
