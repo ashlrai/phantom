@@ -432,15 +432,6 @@ export function parseCodexSessionLine(line: string, state: CodexSessionParseStat
   }
 }
 
-/** Fold a batch of rollout lines into usage fields. Pure. */
-export function parseCodexSessionLines(lines: readonly string[]): CodexSessionParseState {
-  const state: CodexSessionParseState = {
-    observedAt: null, limits: null, model: null, originator: null, cliVersion: null,
-  };
-  for (const line of lines) parseCodexSessionLine(line, state);
-  return state;
-}
-
 // ---------------------------------------------------------------------------
 // Account homes
 // ---------------------------------------------------------------------------
