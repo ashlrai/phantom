@@ -42,14 +42,14 @@ describe('readNodesDoctor', () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy({ gemini: { installed: false, signedIn: false } }) }) }, 'studio-mac');
     expect(report.nodes).toHaveLength(1);
-    expect(report.nodes[0]!.gaps).toEqual(['studio-mac: gemini is not installed. Install it on that Mac.']);
+    expect(report.nodes[0]!.gaps).toEqual(['studio-mac: gemini is not installed. Install it on that computer.']);
     expect(report.nodes[0]!.ready).toBe(false);
   });
 
   it('signed-out lane: names the login command', async () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy({ codex: { installed: true, signedIn: false } }) }) });
-    expect(report.nodes.find(n => n.name === 'studio-mac')!.gaps).toEqual(['studio-mac: codex is not signed in. Run `codex login` on that Mac.']);
+    expect(report.nodes.find(n => n.name === 'studio-mac')!.gaps).toEqual(['studio-mac: codex is not signed in. Run `codex login` on that computer.']);
   });
 
   it('low disk and a missing repo each get one fix line', async () => {
@@ -57,8 +57,8 @@ describe('readNodesDoctor', () => {
     const report = await readNodesDoctor({ view: deps([['studio-mac', true]]), probe: fake({ 'home-mac': healthy(), 'studio-mac': low }) });
     const gaps = report.nodes.find(n => n.name === 'studio-mac')!.gaps;
     expect(gaps).toEqual([
-      'studio-mac: only 12.3 GB free; jobs hold under 20 GB. Free space on that Mac.',
-      'studio-mac: missing repo ashlr-md. Clone it under ~/Projects/ashlrai on that Mac.',
+      'studio-mac: only 12.3 GB free; jobs hold under 20 GB. Free space on that computer.',
+      'studio-mac: missing repo ashlr-md. Clone it under ~/Projects/ashlrai on that computer.',
     ]);
   });
 
@@ -174,7 +174,7 @@ describe('readNodesDoctor', () => {
     expect(e.lanes.map(l => l.lane)).toEqual(['claude', 'codex', 'devin', 'gemini', 'local-model']);
     const self = report.nodes.find(n => n.name === 'home-mac')!;
     expect(self.lanes.find(l => l.lane === 'aider')).toMatchObject({ status: 'not-installed' });
-    expect(self.gaps).toContain('home-mac: aider is not installed. Install it on that Mac.');
+    expect(self.gaps).toContain('home-mac: aider is not installed. Install it on that computer.');
   });
 
   it('a computer with no node records reports an unknown advertisement, not "not advertised"', async () => {
@@ -233,6 +233,19 @@ describe('readNodesDoctor', () => {
   it('a throwing adapter is unknown, not a crash', async () => {
     const report = await readNodesDoctor({ view: deps([]), probe: async () => { throw new Error('boom'); } });
     expect(report.nodes[0]!.repos).toBe('unknown');
+  });
+
+  it('fix and unknown lines never name an OS the computer may not run', async () => {
+    // A joined computer can be Linux or Windows, so "that Mac"/"this Mac"
+    // would misname it — the same wording bug the cloud seat reason fixed.
+    // The check is on the phrasing, not the word: a computer named "Mac Pro"
+    // legitimately contains it.
+    const low: NodeProbeReply = { ...healthy({ gemini: { installed: false, signedIn: false }, codex: { installed: true, signedIn: false } }, ['phantom']), diskFreeBytes: 12 * GB };
+    const report = await readNodesDoctor({ view: deps([['studio-mac', true]]),
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': low }) });
+    const lines = report.nodes.flatMap(n => [...n.gaps, ...n.unknowns]);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.filter(line => /\b(?:that|this) Mac\b/.test(line))).toEqual([]);
   });
 
   it('an unknown lane check prints the probe reason when one is given', async () => {
@@ -332,7 +345,7 @@ describe('phm nodes doctor', () => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     await cmdNodes(['doctor'], deps([['studio-mac', true]]), undefined,
       fake({ 'home-mac': healthy(), 'studio-mac': healthy({ codex: { installed: true, signedIn: false } }) }));
-    expect(String(out.mock.calls[0]![0])).toContain('fix: studio-mac: codex is not signed in. Run `codex login` on that Mac.');
+    expect(String(out.mock.calls[0]![0])).toContain('fix: studio-mac: codex is not signed in. Run `codex login` on that computer.');
   });
 
   it('human output prints the view reasons the JSON carries', async () => {

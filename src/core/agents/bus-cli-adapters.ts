@@ -431,6 +431,25 @@ export function frameBusMailbox(cli: BusCli, messages: readonly BusEnvelope[]): 
 }
 
 /**
+ * The same bounded untrusted-data block `frameCommsBusRead` produces,
+ * rendered for one `phm fleet job <id> --bus` page: every retained envelope
+ * addressed to or from the job label (plus broadcasts to all) is untrusted
+ * routing data, so each line leads with the page's own direct/broadcast
+ * category — the distinction the flat inbox frames never carry — then the
+ * raw `from`/`to` labels the wire recorded. Same markers, scrub and clip
+ * bound, so a job's bus context fed to a next turn is marked untrusted
+ * exactly like the comms bus read of the same store it complements.
+ * Identical for every CLI.
+ */
+export function frameFleetJobBus(cli: BusCli,
+  messages: readonly (BusInboxReceipt & { category: 'direct' | 'broadcast' })[]): string {
+  return frameRows(cli, BUS_INBOX_FRAME_BEGIN, BUS_INBOX_FRAME_END, messages, receipt => {
+    const envelope = receipt.envelope;
+    return clean(`[${receipt.category} ${envelope.priority} id=${envelope.id} from ${envelope.from} to ${envelope.to}] ${summary(envelope.body)}`);
+  }, omitted => `(${omitted} more messages not shown; read the job bus again)`);
+}
+
+/**
  * The `agent:<handle>` or `label <label>` a wake line's `from` takes — the
  * same resolved-handle/label distinction `frameBusInbox` applies. A resolved
  * `bus.send` referent reports its sender's registered handle; a claim-holder

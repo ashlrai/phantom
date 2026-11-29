@@ -126,7 +126,7 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   return { lanes, repos, diskFreeBytes };
 }
 
-/** Default adapter: this Mac is probed directly. Other Macs are not probed yet (stub, see file header). */
+/** Default adapter: this computer is probed directly. Other computers are not probed yet (stub, see file header). */
 export const defaultNodeProbe: NodeProbe = async (_node, isSelf) => (isSelf ? localProbe() : null);
 
 const gb = (bytes: number) => Math.round(bytes / 1e8) / 10;
@@ -188,19 +188,19 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     for (const c of lanes) {
       const login = LOGIN[c.lane];
       if (row.reachable === false) c.reason = 'computer is offline';
-      if (c.status === 'not-installed') note(gaps, `${row.name}: ${c.lane} is not installed. Install it on that Mac${login ? `, then run \`${login}\`` : ''}.`);
-      else if (c.status === 'signed-out') note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that Mac.`);
+      if (c.status === 'not-installed') note(gaps, `${row.name}: ${c.lane} is not installed. Install it on that computer${login ? `, then run \`${login}\`` : ''}.`);
+      else if (c.status === 'signed-out') note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
       else if (c.status === 'unknown' && c.reason) note(unknowns, `${row.name}: ${c.reason}`);
     }
     const diskBytes = probe?.diskFreeBytes ?? registryDiskFree(registry, row, nowMs);
     const diskFreeGb = diskBytes === null ? UNKNOWN : gb(diskBytes);
     if (diskFreeGb === UNKNOWN) note(unknowns, `${row.name}: free disk unknown (no measurement from that computer)`);
-    else if (diskFreeGb < DOCTOR_MIN_DISK_GB) note(gaps, `${row.name}: only ${diskFreeGb} GB free; jobs hold under ${DOCTOR_MIN_DISK_GB} GB. Free space on that Mac.`);
+    else if (diskFreeGb < DOCTOR_MIN_DISK_GB) note(gaps, `${row.name}: only ${diskFreeGb} GB free; jobs hold under ${DOCTOR_MIN_DISK_GB} GB. Free space on that computer.`);
     const repos = probe ? probe.repos : UNKNOWN;
     const missing = repos !== UNKNOWN && wanted ? wanted.filter(r => !repos.includes(r)) : UNKNOWN;
     if (repos === UNKNOWN) note(unknowns, `${row.name}: repo clones unknown (${row.reachable === false ? 'computer is offline' : 'remote checks do not exist yet'})`);
-    else if (missing === UNKNOWN) note(unknowns, `${row.name}: repo list for comparison unavailable from this Mac`);
-    else if (missing.length) note(gaps, `${row.name}: missing repo ${missing.join(', ')}. Clone ${missing.length === 1 ? 'it' : 'them'} under ~/Projects/ashlrai on that Mac.`);
+    else if (missing === UNKNOWN) note(unknowns, `${row.name}: repo list for comparison unavailable from this computer`);
+    else if (missing.length) note(gaps, `${row.name}: missing repo ${missing.join(', ')}. Clone ${missing.length === 1 ? 'it' : 'them'} under ~/Projects/ashlrai on that computer.`);
     nodes.push({ name: row.name, isSelf: row.isSelf, reachable: row.reachable, lanes, repos, missingRepos: missing, diskFreeGb, gaps, unknowns,
       ready: gaps.length === 0 && unknowns.length === 0 });
   }
