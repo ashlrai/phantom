@@ -115,6 +115,25 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('names the router-queue.md paste target and writes nothing in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      const queueFile = join(root, 'queue', 'router-queue.md');
+      writeFileSync(queueFile, queuedTitle);
+      const before = readFileSync(queueFile, 'utf8');
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], supplyDeps(root))).toBe(0);
+      const text = out.join('\n');
+      expect(text).toContain('Brand new work');
+      expect(text).toContain('Requested 5; found 1; gap 4.');
+      expect(text).toContain(queueFile);
+      expect(text).toContain('nothing was written');
+      expect(readFileSync(queueFile, 'utf8')).toBe(before);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('parses --flag=value spellings the same as the space form', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
