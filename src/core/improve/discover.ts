@@ -2755,6 +2755,7 @@ import { outsidePrCiBacklogItems } from './outside-pr-ci-backlog.js';
 import { outsidePrReviewBacklogItems } from './outside-pr-review-backlog.js';
 import { outsidePrHeldBacklogItems } from './outside-pr-held-backlog.js';
 import { outsidePrDiffBacklogItems } from './outside-pr-diff-backlog.js';
+import { outsidePrClosedBacklogItems } from './outside-pr-closed-backlog.js';
 import { repoShareBacklogItems } from './repo-share-backlog.js';
 import { reasoningInsightBacklogItems } from './reasoning-insight-backlog.js';
 import { fleetGapBacklogItems } from './fleet-gap-backlog.js';
@@ -4832,6 +4833,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository — the PR-size/review-path fix lives where the merges
   // land.
   await feed('outsidePrDiffBacklogItems', () => outsidePrDiffBacklogItems());
+
+  // Outside-PR closures journal: the same
+  // metrics/outside-pr-outcomes.jsonl file's fleet.outside-pr-closed.v1
+  // rows — outside PRs closed WITHOUT merging, journaled by the same
+  // sync's `gh pr list --state closed` pass. Every sibling feed above
+  // folds only merged outcomes, so a community contribution that never
+  // landed — no merge, no revert, no fleet-ledger row — was invisible
+  // to the whole loop. Until now the row kind had no reader, so a repo
+  // whose outside PRs keep being closed unmerged never became work. A
+  // repo cell emits only at the recurring bar of closures inside the
+  // window (closures superseded by a same-key merge drop first — the
+  // merge is the later truth), merged outcome rows quote as the landed
+  // denominator, degraded scan coverage is quoted, truncated tails are
+  // stated as lower bounds, and items self-target the outside PRs' own
+  // repository — the fix lives where the PRs were closed.
+  await feed('outsidePrClosedBacklogItems', () => outsidePrClosedBacklogItems());
 
   // Work-market share journal: the same journal's change-triggered
   // `repo_share` rows folded per (repo, code) cell for the three adverse

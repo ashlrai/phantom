@@ -1538,7 +1538,8 @@ the proposals. Nothing here routes, weights or applies anything.
 `OutsidePrCommunitySeatsRead`/`CommunitySeatOutcome`/
 `CommunitySeatsCoverage`/`CommunitySeatsState` types. It reads
 `<runsDir>/metrics/outside-pr-outcomes.jsonl` — the
-`fleet.outside-pr-outcome.v1`/`fleet.outside-pr-scan.v1` journal
+`fleet.outside-pr-outcome.v1`/`fleet.outside-pr-closed.v1`/
+`fleet.outside-pr-scan.v1` journal
 `outside-outcome-sync` writes — through `readLedgerTail`'s bounded
 no-follow tail read and `parseOutsidePrOutcomeJournal`, resolving
 `runsDir` like `readRouterOutcomes` (ASHLR_RUNS_DIR, then

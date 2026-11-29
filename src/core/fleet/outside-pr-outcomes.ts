@@ -46,6 +46,14 @@
  * read as held work (reverted + kept + unknown === prs). Never throws;
  * malformed gh rows are
  * dropped, not defaulted.
+ *
+ * listOutsidePrClosures is the sibling read for the outcome the merged
+ * scan cannot see: outside PRs closed WITHOUT merging (`gh pr list
+ * --state closed`, windowed on closedAt). A contribution that never
+ * landed leaves no merge, no revert and no fleet-ledger row, so a repo
+ * whose outside PRs keep being closed unmerged was invisible to every
+ * consumer. gh records no who-or-why on a close, so rows are honest
+ * "closed without merging" evidence — never a rejection verdict.
  */
 import { credentialExecFile as execFile } from '../integrations/secrets.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -68,6 +76,13 @@ const MAX_REPOS = 10;
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_WINDOW_DAYS = 365;
 const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
+/**
+ * The `gh pr list --state closed` field set for the closures read — the
+ * merged list's fields with `closedAt` standing in for `mergedAt` (gh's
+ * `closed` state is closed-without-merge; `merged` stays a separate
+ * state, so the two scans never see the same PR).
+ */
+const CLOSED_PR_FIELDS = 'number,title,author,closedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
 /** The `gh pr view --json` field the bounded per-PR CI read asks for. */
 const CI_PR_FIELDS = 'statusCheckRollup';
 /**
@@ -548,4 +563,153 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
 /** Read-only entry point; every call computes live so injected seams never see a stale cache. */
 export function listOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions = {}): Promise<OutsidePrOutcomesV1> {
   return computeOutsidePrOutcomes(opts);
+}
+
+/**
+ * One outside PR closed without merging inside the window. Same evidence
+ * fields the merged rows carry — open/close timestamps, gh's review
+ * evidence, the bounded check-rollup verdict and recorded diff size —
+ * minus the merge-only fields (mergedAt, reverted): a PR that never
+ * landed has no merge stamp and nothing to revert. `closedAt` is gh's
+ * recorded close time; gh never records WHO closed the PR or why, so a
+ * row is honest "closed without merging" evidence — author-withdrawn,
+ * duplicate, superseded and maintainer-closed all read the same, and no
+ * consumer may call it a rejection.
+ */
+export interface OutsidePrClosureV1 {
+  repo: string; number: number; title: string;
+  /** gh author login, or null when gh recorded none (ghost author). */
+  author: string | null; head: string; closedAt: string;
+  /** When the PR opened (ISO), or null when gh recorded none — open→close latency needs both stamps. */
+  createdAt: string | null;
+  /** gh's review evidence at close; null when gh returned no parseable review fields. */
+  reviews: OutsidePrReviewEvidence | null;
+  /** CI verdict on the closed head checks; null when gh returned no parseable rollup. */
+  ci: OutsidePrCiVerdict | null;
+  /** gh's recorded diff size; null when any of the three fields was missing or malformed. */
+  diff: OutsidePrDiffEvidence | null;
+  /** Agent product attributed by recorded branch/login convention; null = no known convention matched. */
+  agent: string | null;
+  /** gh never records which model produced a change — always null. */
+  model: null;
+}
+
+export interface OutsidePrClosuresRepoV1 {
+  repo: string; state: 'healthy' | 'degraded';
+  /** Closed PR rows gh returned before window/author filtering — coverage honesty. */
+  listed: number;
+  /** True when gh's --limit may have cut the closed list short. */
+  hitLimit: boolean;
+  prs: OutsidePrClosureV1[];
+}
+
+export interface OutsidePrClosuresV1 {
+  v: 1; generatedAt: string;
+  sourceState: 'healthy' | 'missing' | 'degraded';
+  windowDays: number; since: string;
+  repos: OutsidePrClosuresRepoV1[];
+}
+
+export interface ListOutsidePrClosuresOptions extends FleetRepoDiscoveryOptions {
+  gh?: OutsidePrsGhRunner;
+  /** Outcome window in days (default 30, clamped to 1..365) — same window the merged read applies. */
+  days?: number;
+  /** gh --limit per repo (default 100, capped at MAX_MERGED_PER_REPO). */
+  limit?: number;
+  now?: () => Date;
+}
+
+interface RawClosedPr { number: number; title: string; author: string | null; head: string; closedAt: string; createdAt: string | null; reviews: OutsidePrReviewEvidence | null; diff: OutsidePrDiffEvidence | null }
+
+/** Parse `gh pr list --state closed --json <CLOSED_PR_FIELDS>`; malformed entries are dropped. */
+function parseClosedList(parsed: unknown): RawClosedPr[] {
+  if (!Array.isArray(parsed)) return [];
+  const out: RawClosedPr[] = [];
+  for (const raw of parsed) {
+    if (!isRecord(raw)) continue;
+    const n = typeof raw['number'] === 'number' && Number.isSafeInteger(raw['number']) && raw['number'] > 0 ? raw['number'] : null;
+    const title = text(raw['title']);
+    const head = text(raw['headRefName']);
+    const closedAt = isoTime(raw['closedAt']);
+    if (n === null || title === null || head === null || closedAt === null) continue;
+    out.push({
+      number: n, title, author: authorLogin(raw['author']), head, closedAt,
+      createdAt: isoTime(raw['createdAt']), reviews: parseReviewEvidence(raw), diff: parseDiffEvidence(raw),
+    });
+  }
+  return out;
+}
+
+/**
+ * Outside PRs closed without merging on the repos fleet work touches —
+ * the outcome evidence the merged-only read cannot see: a community
+ * contribution that never landed leaves no merge, no revert and no
+ * jobs-ledger row, so a repo whose outside PRs keep being closed
+ * unmerged was invisible to every consumer. Same repo set, outside
+ * filter, attribution convention and bounded per-PR CI read as the
+ * merged pass; never throws and emits no path, URL, token or hostname.
+ */
+async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Promise<OutsidePrClosuresV1> {
+  const gh = opts.gh ?? realGh;
+  const now = opts.now ?? (() => new Date());
+  const generatedAt = now();
+  const days = Math.min(MAX_WINDOW_DAYS, Math.max(1, Math.floor(opts.days ?? DEFAULT_WINDOW_DAYS) || DEFAULT_WINDOW_DAYS));
+  const sinceMs = generatedAt.getTime() - days * 86_400_000;
+  const limit = Math.min(MAX_MERGED_PER_REPO, Math.max(1, Math.floor(opts.limit ?? 100) || 100));
+  const workspaceDir = opts.workspaceDir ?? process.cwd();
+  const result: OutsidePrClosuresV1 = {
+    v: 1, generatedAt: generatedAt.toISOString(), sourceState: 'healthy',
+    windowDays: days, since: new Date(sinceMs).toISOString(), repos: [],
+  };
+  const degrade = () => { if (result.sourceState === 'healthy') result.sourceState = 'degraded'; };
+
+  // `gh --version` needs no auth and no network: a null answer means the
+  // binary itself is absent, and the whole read is honestly 'missing'.
+  if ((await gh(workspaceDir, ['--version'])) === null) {
+    result.sourceState = 'missing';
+    return result;
+  }
+
+  const discovery = await discoverFleetRepos({
+    runsDir: opts.runsDir, homeDir: opts.homeDir, workspaceDir,
+    runningJobs: opts.runningJobs, jobWorktree: opts.jobWorktree, repoIdentity: opts.repoIdentity,
+  });
+  if (discovery.degraded) degrade();
+
+  result.repos = await mapConcurrent([...discovery.repoCwds.entries()].slice(0, MAX_REPOS), 4, async ([repo, cwd]) => {
+    const listed = safeJson(await gh(cwd, ['pr', 'list', '--state', 'closed', '--limit', String(limit), '--json', CLOSED_PR_FIELDS]));
+    if (!Array.isArray(listed)) return { repo, state: 'degraded' as const, listed: 0, hitLimit: false, prs: [] };
+    const rows = parseClosedList(listed);
+    const outside = rows.filter(
+      (pr) => !pr.head.startsWith(FLEET_BRANCH_PREFIX) && !FLEET_BOT_LOGINS.has((pr.author ?? '').toLowerCase()));
+    const prs: OutsidePrClosureV1[] = outside
+      .filter((pr) => Date.parse(pr.closedAt) >= sinceMs)
+      .sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt) || b.number - a.number)
+      .map((pr) => ({
+        repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, closedAt: pr.closedAt,
+        createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff,
+        agent: outsidePrAgentAttribution(pr.head, pr.author), model: null,
+      }));
+    return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, prs };
+  });
+  if (result.repos.some((repo) => repo.state === 'degraded')) degrade();
+
+  // Bounded per-PR CI evidence, the same cap the merged pass applies —
+  // a closed PR's head-check verdict at close is the same rollup read;
+  // PRs past the cap keep ci:null, the honest unknown.
+  const ciTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1 }> = [];
+  for (const repoRow of result.repos) {
+    const cwd = discovery.repoCwds.get(repoRow.repo);
+    if (cwd === undefined) continue;
+    for (const pr of repoRow.prs) ciTargets.push({ cwd, repo: repoRow.repo, pr });
+  }
+  await mapConcurrent(ciTargets.slice(0, MAX_CI_READS), 6, async (target) => {
+    target.pr.ci = await readPrCi(gh, target.cwd, target.repo, target.pr.number);
+  });
+  return result;
+}
+
+/** Read-only entry point; every call computes live so injected seams never see a stale cache. */
+export function listOutsidePrClosures(opts: ListOutsidePrClosuresOptions = {}): Promise<OutsidePrClosuresV1> {
+  return computeOutsidePrClosures(opts);
 }

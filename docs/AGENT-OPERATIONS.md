@@ -1259,7 +1259,7 @@ only; see
 [core/fleet/outside-pr-outcomes.ts](../src/core/fleet/outside-pr-outcomes.ts).
 The cloud scheduler's hourly improve tick also journals each read into
 `metrics/outside-pr-outcomes.jsonl` (`fleet.outside-pr-outcome.v1` /
-`fleet.outside-pr-scan.v1` rows via
+`fleet.outside-pr-closed.v1` / `fleet.outside-pr-scan.v1` rows via
 [core/fleet/outside-outcome-sync.ts](../src/core/fleet/outside-outcome-sync.ts);
 the sync re-journals a PR only when its recorded evidence — verdict, open
 timestamp, review evidence, CI verdict or merge-size triple — changes,
@@ -1301,6 +1301,26 @@ the repo's diff-evidenced merges — the share bar a raw adverse count
 does not need, since a large diff is a pattern only when outside merges
 are routinely oversized; see
 [core/improve/outside-pr-diff-backlog.ts](../src/core/improve/outside-pr-diff-backlog.ts).
+The same sync also runs the sibling closures read
+(`listOutsidePrClosures` in
+[core/fleet/outside-pr-outcomes.ts](../src/core/fleet/outside-pr-outcomes.ts) —
+`gh pr list --state closed`, windowed on `closedAt`) and journals each
+outside PR closed WITHOUT merging as a `fleet.outside-pr-closed.v1` row:
+the outcome the merged scan cannot see, since a contribution that never
+landed leaves no merge, no revert and no fleet-ledger row. gh records
+no who-or-why on a close, so the rows are honest "closed without
+merging" evidence — author-withdrawn, duplicate, superseded and
+maintainer-closed all read the same — and carry the same open/close
+timestamps, review evidence, bounded CI verdict and diff-size triple as
+the merged rows (no `mergedAt`, no `reverted`). The closures pass is
+best-effort beside the merged rows: a failed or `missing` closures read
+appends nothing and never costs merged evidence, and an unchanged
+evidence tuple appends nothing so steady state still costs one scan
+row. `phm improve discover` folds repos whose outside PRs keep being
+closed unmerged — at least three inside the window, with closures
+superseded by a same-key merge dropped first — into self-targeted
+backlog items quoting the landed merges as the denominator; see
+[core/improve/outside-pr-closed-backlog.ts](../src/core/improve/outside-pr-closed-backlog.ts).
 
 `phm fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]`
 audits one repo's open PRs and emits the `fleet.pr-hygiene.v1` triage report
