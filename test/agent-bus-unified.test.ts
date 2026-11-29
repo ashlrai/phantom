@@ -1702,12 +1702,12 @@ describe('envelope lookup by id', () => {
     const options = setup();
     register(options, 'atlas', 'nova');
     // A never-posted store is a verified miss, not an error.
-    expect(readBusEnvelopeById('lk-none', options)).toEqual({ status: 'not-found', id: 'lk-none' });
+    expect(readBusEnvelopeById('lk-none', options)).toEqual({ status: 'not-found', id: 'lk-none', skipped: 0 });
     await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'short lived', id: 'lk-ttl', ttl: 1_000 }, options);
     expect(readBusEnvelopeById('lk-ttl', options).status).toBe('ok');
     options.clock.now = 3_000;
     // The expired receipt no longer resolves: live rows only, never a stale body.
-    expect(readBusEnvelopeById('lk-ttl', options)).toEqual({ status: 'not-found', id: 'lk-ttl' });
+    expect(readBusEnvelopeById('lk-ttl', options)).toEqual({ status: 'not-found', id: 'lk-ttl', skipped: 0 });
     expect(readBusEnvelopeById('', options).status).toBe('invalid');
     expect(readBusEnvelopeById('has space', options).status).toBe('invalid');
     expect(readBusEnvelopeById('x'.repeat(129), options).status).toBe('invalid');
@@ -3940,6 +3940,67 @@ describe('fleet-wide wakes read', () => {
       expect(readAllWakes(undefined, options, { before }))
         .toMatchObject({ status: 'invalid' });
     }
+  });
+});
+
+describe('damaged retained rows', () => {
+  function damageFirstRow(options: UnifiedBusOptions): void {
+    const file = join(options.root!, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  }
+
+  it('reads the inbox, channel transcript and envelope show past one damaged row', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova'] }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'first dm', id: 'dm-1' }, options);
+    await postChannelMessage({ from: 'atlas', channel: 'release', text: 'channel post', id: 'ch-1' }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'second dm', id: 'dm-2' }, options);
+
+    // A clean scan reports the verified zero, never an absent field.
+    const cleanInbox = readAgentInbox('nova', {}, options);
+    if (cleanInbox.status !== 'ok') throw new Error('unreadable');
+    expect(cleanInbox.skipped).toBe(0);
+
+    // The first retained row (dm-1) is now unreadable: the strict page walk
+    // answered unavailable for the whole read; the tolerant scan skips and
+    // counts it while every provably-arrived message still reads.
+    damageFirstRow(options);
+
+    const inbox = readAgentInbox('nova', {}, options);
+    if (inbox.status !== 'ok') throw new Error(`unexpected ${inbox.status}`);
+    expect(inbox.skipped).toBe(1);
+    expect(inbox.messages.map(m => m.envelope.id).sort()).toEqual(['ch-1', 'dm-2']);
+    // The resume cursor still settles on the store's high-water mark.
+    expect(inbox.nextCursor).toBe(cleanInbox.nextCursor);
+
+    const channel = readAgentChannel('release', {}, options);
+    if (channel.status !== 'ok') throw new Error(`unexpected ${channel.status}`);
+    expect(channel.skipped).toBe(1);
+    expect(channel.messages.map(m => m.envelope.id)).toEqual(['ch-1']);
+
+    const shown = readBusEnvelopeById('dm-2', options);
+    expect(shown).toMatchObject({ status: 'ok', id: 'dm-2', skipped: 1 });
+    // A proven miss carries the same coverage qualifier.
+    expect(readBusEnvelopeById('never-posted', options))
+      .toEqual({ status: 'not-found', id: 'never-posted', skipped: 1 });
+  });
+
+  it('still fails unavailable when the store file itself is damaged', async () => {
+    const options = setup();
+    register(options, 'atlas', 'nova');
+    createAgentChannel({ name: 'release', createdBy: 'atlas', members: ['nova'] }, options);
+    await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'dm', id: 'dm-1' }, options);
+    await postChannelMessage({ from: 'atlas', channel: 'release', text: 'post', id: 'ch-1' }, options);
+
+    // Tolerance is per retained row, never per file: a damaged header or
+    // unparseable snapshot still fails every read closed.
+    writeFileSync(join(options.root!, 'bus-inbox', 'messages.json'), 'not json', { mode: 0o600 });
+    expect(readAgentInbox('nova', {}, options).status).toBe('unavailable');
+    expect(readAgentChannel('release', {}, options).status).toBe('unavailable');
+    expect(readBusEnvelopeById('dm-1', options).status).toBe('unavailable');
   });
 });
 

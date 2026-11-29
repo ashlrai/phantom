@@ -163,6 +163,9 @@ export interface FleetBusChannelResult {
   matched?: number;
   /** The matched posts beyond the shown page — present only alongside `matched`. */
   omitted?: number;
+  /** Damaged retained rows the tolerant scan skipped while reading — the
+   * same coverage qualifier the core page carries. */
+  skipped?: number;
 }
 
 /**
@@ -198,5 +201,6 @@ export async function readFleetBusChannel(
     ...base, channel: page.channel, status: 'ok' as const,
     messages: page.messages, nextCursor: busPageResumeCursor(page),
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
   };
 }
