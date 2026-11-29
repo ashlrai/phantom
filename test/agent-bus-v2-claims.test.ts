@@ -1153,6 +1153,50 @@ describe('claimNextBusWorkJob', () => {
       .toMatchObject({ status: 'acquired', job: { id: 'RQ-FILTER-D' } });
   });
 
+  it('keeps only the two-way exchange the agent and one peer name', () => {
+    const root = tempDir('v2jobnext-');
+    for (const handle of ['atlas', 'bee', 'cat']) {
+      expect(registerAgentIdentity({ handle }, { root }).status).toBe('created');
+    }
+    // The atlas<->bee exchange in both directions — bee's post to atlas is
+    // the newer leg — beside announcements that share only one endpoint or
+    // none: a third-party post to atlas, a room-addressed post and the
+    // agent's own self-addressed post. Mixed ref spellings on the posted
+    // labels prove the pairwise resolves through the registry like every
+    // other bus --with read.
+    postWork(root, 'RQ-W-OUT', ['queue:RQ-W-OUT'], 'c/d', 'agent:bee', NOW - 4_000, 'atlas');
+    postWork(root, 'RQ-W-EXCH', ['queue:RQ-W-EXCH'], 'a/b', 'agent:atlas', NOW - 3_000, 'agent:bee');
+    postWork(root, 'RQ-W-3PTY', ['queue:RQ-W-3PTY'], 'e/f', 'agent:atlas', NOW - 2_000, 'cat');
+    postWork(root, 'RQ-W-ROOM', ['queue:RQ-W-ROOM'], 'g/h', 'group:eng:alerts', NOW - 1_500, 'bee');
+    postWork(root, 'RQ-W-SELF', ['queue:RQ-W-SELF'], 'i/j', 'agent:atlas', NOW - 1_000, 'atlas');
+    // Both legs of the exchange are candidates, newest first: the peer's
+    // post to the agent claims even though a newer third-party post to the
+    // same agent and the agent's own self-post sit ahead of it in the feed.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
+      to: 'agent:atlas', with: 'bee' }))
+      .toMatchObject({ status: 'acquired', attempted: 1, job: { id: 'RQ-W-EXCH' } });
+    // The agent's own outbound leg pairs too — pinned by --job it claims
+    // where the addressed-to filter alone never would.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
+      to: 'agent:atlas', with: 'bee', jobId: 'RQ-W-OUT' }))
+      .toMatchObject({ status: 'acquired', job: { id: 'RQ-W-OUT' } });
+    // A third-party announcement to the agent, a room address and a peer
+    // nothing pairs with are honest empty scans, never widened claims.
+    for (const filters of [
+      { jobId: 'RQ-W-3PTY' }, { jobId: 'RQ-W-ROOM' }, { jobId: 'RQ-W-SELF' },
+    ]) {
+      expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
+        to: 'agent:atlas', with: 'bee', ...filters }))
+        .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+    }
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
+      to: 'agent:atlas', with: 'ghost' }))
+      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+    // With no addressed agent there is no exchange for the peer to bind.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, with: 'bee' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-with', attempted: 0 });
+  });
+
   it('drops jobs the excluded announcer posted under the same identity rule', () => {
     const root = tempDir('v2jobnext-');
     // agent-1 announces the newest job; agent-2 and agent-10 announce the two
@@ -1191,6 +1235,8 @@ describe('claimNextBusWorkJob', () => {
       { owner: 'w', leaseMs: 1_000, to: 'bad to' },
       { owner: 'w', leaseMs: 1_000, announcer: 'bad announcer' },
       { owner: 'w', leaseMs: 1_000, excludeAnnouncer: 'bad announcer' },
+      { owner: 'w', leaseMs: 1_000, to: 'agent:atlas', with: 'bad peer' },
+      { owner: 'w', leaseMs: 1_000, with: 'agent:bee' },
       { owner: 'w', leaseMs: 1_000, id: 'bad id' },
       { owner: 'w', leaseMs: 1_000, channel: 'Bad Channel' },
       { owner: 'w', leaseMs: 1_000, topic: 'Bad Topic' },

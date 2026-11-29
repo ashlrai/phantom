@@ -2172,6 +2172,53 @@ describe('phm agents bus (unified)', () => {
     expect(byAnnouncer.json).toMatchObject({ status: 'acquired', job: { id: 'RQ-X-NEW' } });
   });
 
+  it('keeps only the agent-peer exchange on work claim-next --with', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'bee'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'cat'])).json).toMatchObject({ status: 'created' });
+    // The atlas<->bee exchange in both directions — bee's post to atlas is
+    // the newer leg — beside a third-party post to atlas that shares the
+    // recipient but not the peer and posts last, so it would win any scan
+    // that dropped the exchange filter.
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-W-OUT', '--title', 'Atlas to bee',
+      '--repo', 'ashlrai/phantom', '--provider', 'devin', '--claim', 'queue:RQ-W-OUT',
+      '--to', 'agent:bee', '--id', 'wx-out'])).json).toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'bee', '--job', 'RQ-W-IN', '--title', 'Bee to atlas',
+      '--repo', 'ashlrai/phantom', '--provider', 'devin', '--claim', 'queue:RQ-W-IN',
+      '--to', 'agent:atlas', '--id', 'wx-in'])).json).toMatchObject({ status: 'posted' });
+    expect((await run(['work', 'post', '--from', 'cat', '--job', 'RQ-W-3P', '--title', 'Cat to atlas',
+      '--repo', 'ashlrai/phantom', '--provider', 'devin', '--claim', 'queue:RQ-W-3P',
+      '--to', 'agent:atlas', '--id', 'wx-3p'])).json).toMatchObject({ status: 'posted' });
+
+    // --with keeps only the atlas<->bee exchange: the unpinned scan claims
+    // one of the two exchange legs and never the third-party post to atlas
+    // that is the newest job addressed to the agent.
+    const claimed = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '600000',
+      '--owner', 'worker-1', '--with', 'bee'], { PHM_AGENT_ID: 'atlas' });
+    expect(claimed.code).toBe(0);
+    expect(claimed.json.status).toBe('acquired');
+    expect(['RQ-W-IN', 'RQ-W-OUT']).toContain(claimed.json.job.id);
+    // Both legs pair: the peer's post to the agent and the agent's own post
+    // to the peer — the addressed-to filter alone never lists that outbound
+    // leg, so each is claimed pinned by --job.
+    const firstLeg = claimed.json.job.id === 'RQ-W-IN' ? 'RQ-W-OUT' : 'RQ-W-IN';
+    const second = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '600000',
+      '--owner', 'worker-2', '--with', 'bee', '--job', firstLeg], { PHM_AGENT_ID: 'atlas' });
+    expect(second.code).toBe(0);
+    expect(second.json).toMatchObject({ status: 'acquired', job: { id: firstLeg } });
+
+    // A peer nothing pairs with and the third-party leg pinned by --job are
+    // honest empty scans; a malformed peer ref is a usage error.
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--with', 'ghost'], { PHM_AGENT_ID: 'atlas' }))
+      .toMatchObject({ code: 0, json: { status: 'empty', candidates: 0, held: 0 } });
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--with', 'bee', '--job', 'RQ-W-3P'], { PHM_AGENT_ID: 'atlas' }))
+      .toMatchObject({ code: 0, json: { status: 'empty', candidates: 0, held: 0 } });
+    expect(await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--with', 'bad peer'])).toMatchObject({ code: 2 });
+  });
+
   it('claims the next pending work envelope addressed to an agent', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });

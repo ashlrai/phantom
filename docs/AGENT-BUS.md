@@ -1427,7 +1427,7 @@ never permits a merge, a push, or spending.
 **Next-job claim.** `phm agents bus work claim-next [<agent>] --lease-ms
 <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>]
 [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>]
-[--exclude-announcer <agent>]
+[--exclude-announcer <agent>] [--with <peer>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>]
 [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
 [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]` is the job-level companion to `work next`: where `work
@@ -1439,7 +1439,7 @@ calls. The candidate set is one claims-joined feed read narrowed by the
 same filters `work feed` accepts — `--job`, `--repo`, `--provider`,
 `--tier`, `--channel`, `--topic`, `--result`, `--id` (the retained-envelope
 citation, never an operation id: each call mints its own), `--since`,
-`--before` and `--contains` — plus the pending-work address rule the
+`--before`, `--contains` and `--with` — plus the pending-work address rule the
 positional `<agent>` applies (default `PHM_AGENT_ID`), `--announcer`,
 the feed `--owner` job-announcer filter under a name that cannot collide
 with the lease `--owner`, and `--exclude-announcer`, its negative
@@ -1448,7 +1448,17 @@ identity-label rule `--announcer` resolves through, so "claim the next job
 X did not announce" is one step the way `--exclude-from` narrows every
 envelope-level bus read — composing with `--announcer` (a job both
 matching and excluded drops out) and never widening on an unresolvable ref
-or unreadable registry. Candidates are the filtered open jobs
+or unreadable registry. `--with` is the feed's pairwise exchange filter
+bound to that positional agent — the role `--to` plays on the feed reads:
+it keeps only jobs whose announcement `to` address and `owner` (the
+work.post sender) label pair the agent's labels with the named peer's in
+either direction through `agentRefAddressMatcher` on both refs — the same
+rule `work feed --to <agent> --with <peer>` and every other bus `--with`
+read applies — replacing the addressed-to narrowing so both legs of the
+exchange are claim candidates; a `group:` room address or a third-party
+announcement never pairs, an unresolvable ref or unreadable registry keeps
+exact-label matching, and `with` without the agent answers `invalid-with`,
+the same missing-addressed-agent refusal every bus `--with` surface gives. Candidates are the filtered open jobs
 (`queued`/`rescheduled`) with declared claim keys in the feed view's
 newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held

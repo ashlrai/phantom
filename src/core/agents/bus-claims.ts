@@ -16,7 +16,7 @@ import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   BUS_WORK_FEED_CONTAINS_MAX, projectBusWorkFeedView, readBusWorkFeed,
   type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 
@@ -672,6 +672,20 @@ export interface BusWorkJobNextFilters {
   channel?: string;
   /** Keep only jobs announced to a `group:<room>:<topic>` address carrying this topic — the feed `--topic` filter. */
   topic?: string;
+  /**
+   * Keep only the two-way exchange the `to` agent and one peer name — the
+   * feed `--with` filter through the same `busWorkFeedExchangeMatcher`
+   * pairwise rule every bus read's `--with` applies: the announcement's
+   * `to` address and `owner` (the work.post sender) label must pair one
+   * agent identity's labels with the peer's, in either direction, so both
+   * legs of the exchange are claim candidates exactly like the filtered
+   * feed read shows them. It replaces the `to` addressed-to narrowing the
+   * way the feed view's `withMatch` does, requires `to` — with no
+   * addressed agent there is no exchange for the peer to bind — and an
+   * unresolvable ref or unreadable registry keeps exact-label matching,
+   * never widening on unknown state.
+   */
+  with?: string;
   /** Keep only jobs whose newest retained `work.result` citation carries this outcome — the feed `--result` filter. */
   result?: WorkResultOutcome;
   /**
@@ -764,9 +778,13 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   if (options.tier !== undefined && !(WORK_TIERS as readonly string[]).includes(options.tier)) return invalid('invalid-tier');
   if (options.result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(options.result)) return invalid('invalid-result');
   for (const [flag, value] of [['job', options.jobId], ['to', options.to], ['announcer', options.announcer],
-    ['excludeAnnouncer', options.excludeAnnouncer], ['id', options.id]] as const) {
+    ['excludeAnnouncer', options.excludeAnnouncer], ['with', options.with], ['id', options.id]] as const) {
     if (value !== undefined && !JOB_LABEL.test(value)) return invalid(`invalid-${flag}`);
   }
+  // `with` pairs the exchange with the addressed agent: with no `to` there
+  // is no exchange for the peer to bind — the same rule the feed query
+  // parser and every bus `--with` surface enforces.
+  if (options.with !== undefined && options.to === undefined) return invalid('invalid-with');
   if (options.channel !== undefined && !agentChannelNameSchema.safeParse(options.channel).success) return invalid('invalid-channel');
   if (options.topic !== undefined && !agentChannelNameSchema.safeParse(options.topic).success) return invalid('invalid-topic');
   if (options.since !== undefined && (!Number.isSafeInteger(options.since) || options.since < 0)) return invalid('invalid-since');
@@ -787,6 +805,12 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     since: options.since, before: options.before, contains: options.contains,
     channel: options.channel, topic: options.topic, result: options.result, id: options.id,
     toMatch: options.to === undefined ? undefined : busWorkFeedPendingToMatcher(options.to, { root: options.root }),
+    // `with` swaps the addressed-to predicate for the pairwise exchange the
+    // feed `--with` filter builds — the same withMatch the feed CLIs and
+    // the work-feed query parser pass, so claim-next draws candidates from
+    // exactly the exchange `work feed --to <agent> --with <peer>` lists.
+    withMatch: options.with === undefined || options.to === undefined ? undefined
+      : busWorkFeedExchangeMatcher(options.to, options.with, { root: options.root }),
     ownerMatch: options.announcer === undefined ? undefined : busWorkFeedOwnerMatcher(options.announcer, { root: options.root }),
     excludeOwnerMatch: options.excludeAnnouncer === undefined ? undefined
       : busWorkFeedOwnerMatcher(options.excludeAnnouncer, { root: options.root }),
