@@ -39,8 +39,9 @@ absent.
 
 `agentnet/peer-inbox.ts` owns `PeerInboxMessage`, `PEER_MESSAGE_KINDS`,
 `PeerInboxFilterInput`, `PeerInboxFilters`, `parsePeerInboxFilters(input, now?)`
-and `peerInboxMessageMatches(message, filters)`. `phm agentnet peers read`
-accepts the optional filters `--from`, `--exclude-from`, `--to`, `--since`,
+and `peerInboxMessageMatches(message, filters, self?)`. `phm agentnet peers read`
+accepts the optional filters `--from`, `--exclude-from`, `--to`, `--with`,
+`--since`,
 `--before`, `--contains`, `--id`, `--kind`, `--body-kind`, `--priority`,
 `--peer-kind`, `--thread` (the
 same flag `send` uses to stamp a thread), `--job` and `--result`; they parse
@@ -50,7 +51,13 @@ time grammar, `busReadContains` needle, `BUS_PRIORITIES` band and
 other bus read applies — and narrow only the admitted page
 `peerInboxMessageMatches` returns. `from`/`excludeFrom`/`to` compare the
 envelope's own callsign/topic labels verbatim and never resolve through the
-agent registry; `kind` is the exact `busBodyKind` discriminator — `--body-kind`
+agent registry; `with` keeps only the pairwise exchange between the session's
+own authenticated callsign (the `self` the ok page reports) and the named
+peer — either direction on the envelope's own `from`/`to` labels, so
+channel-addressed mail whose `to` is a mapped topic never matches, the same
+exclusion the local bus reads' `--with` applies to room-addressed mail; an
+absent `self` proves no exchange and matches nothing; `kind` is the exact
+`busBodyKind` discriminator — `--body-kind`
 is the shared bus reads' spelling of the same filter and the two flags must
 agree when both appear — `priority` the exact P0..P3 envelope band,
 `peerKind`

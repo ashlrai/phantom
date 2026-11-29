@@ -52,10 +52,17 @@ describe('parsePeerInboxFilters', () => {
     expect(parsePeerInboxFilters({ kind: 'peer.message', bodyKind: 'work.post' }, 0))
       .toEqual({ ok: false });
   });
+  it('parses --with as a peer callsign label', () => {
+    expect(parsePeerInboxFilters({ with: 'agent0' }, 0))
+      .toEqual({ ok: true, filters: { with: 'agent0' } });
+    expect(parsePeerInboxFilters({ with: 'two words' }, 0)).toEqual({ ok: false });
+    expect(parsePeerInboxFilters({ with: 'x'.repeat(129) }, 0)).toEqual({ ok: false });
+  });
   it.each([
     [{ from: 'has space' }], [{ to: 'tab\there' }], [{ id: '' }], [{ kind: 'a'.repeat(129) }],
     [{ bodyKind: 'two words' }], [{ priority: 'P4' }], [{ priority: 'p2' }], [{ priority: '' }],
     [{ thread: 'two words' }], [{ job: 'x'.repeat(129) }], [{ peerKind: 'dm' }], [{ result: 'merged' }],
+    [{ with: 'has space' }], [{ with: '' }],
     [{ since: 'soon' }], [{ before: '1x' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
   ])('refuses malformed input %j', input => {
     expect(parsePeerInboxFilters(input)).toEqual({ ok: false });
@@ -113,6 +120,21 @@ describe('peerInboxMessageMatches', () => {
     expect(peerInboxMessageMatches(workPost, filters({ result: 'complete' }))).toBe(false);
     expect(peerInboxMessageMatches(review, filters({ peerKind: 'review' }))).toBe(true);
     expect(peerInboxMessageMatches(review, filters({ peerKind: 'task' }))).toBe(false);
+  });
+  it('keeps only the pairwise exchange --with names between self and the peer', () => {
+    // Fixtures are agent0 -> agent1 mail: the exchange self=agent1 with
+    // agent0 matches; any other pairing, a missing self, or channel/topic
+    // addressing (to is a topic, never the callsign) matches nothing.
+    const withAgent0 = filters({ with: 'agent0' });
+    expect(peerInboxMessageMatches(task, withAgent0, 'agent1')).toBe(true);
+    expect(peerInboxMessageMatches(task, withAgent0, 'agent0')).toBe(false);
+    expect(peerInboxMessageMatches(task, withAgent0)).toBe(false);
+    expect(peerInboxMessageMatches(task, filters({ with: 'agent2' }), 'agent1')).toBe(false);
+    const channelMail = { ...task, envelope: { ...task.envelope, to: 'mesh-topic' } };
+    expect(peerInboxMessageMatches(channelMail, withAgent0, 'agent1')).toBe(false);
+    const reverse = { ...task, envelope: { ...task.envelope, from: 'agent1', to: 'agent0' } };
+    expect(peerInboxMessageMatches(reverse, withAgent0, 'agent1')).toBe(true);
+    expect(peerInboxMessageMatches(reverse, withAgent0, 'agent0')).toBe(false);
   });
 });
 

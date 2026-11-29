@@ -530,7 +530,8 @@ phm agentnet identity register reviewer --json
 ```
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
-`--to`, `--since`, `--before`, `--contains`, `--id`, `--kind`, `--body-kind`,
+`--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
+`--body-kind`,
 `--priority`, `--peer-kind`, `--thread`, `--job`, `--result`) applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
 still advances over every scanned row. `--body-kind` is the shared bus reads'

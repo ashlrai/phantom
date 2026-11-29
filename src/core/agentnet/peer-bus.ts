@@ -212,5 +212,8 @@ export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusO
       row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex')) ||
       admittedWorkResult(original, peer.callsign, dispatched));
   }).map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
-  return { ...page, messages, workResults: journal.status };
+  // `self` is the callsign this session authenticated as — the same identity
+  // the admission ledger scoped the page to — so a post-admission filter like
+  // `--with` can prove the pairwise exchange without a second auth read.
+  return { ...page, messages, workResults: journal.status, self: peer.callsign };
 }

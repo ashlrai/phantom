@@ -35,6 +35,10 @@ export interface PeerInboxFilterInput {
   from?: string;
   excludeFrom?: string;
   to?: string;
+  /** The peer callsign whose two-way exchange with the session's own
+   * callsign the read keeps — the same `--with` rule every bus read's
+   * pairwise exchange filter applies. */
+  with?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
   since?: string;
   before?: string;
@@ -55,6 +59,12 @@ export interface PeerInboxFilters {
   from?: string;
   excludeFrom?: string;
   to?: string;
+  /** Keep only the two-way exchange between the session's own callsign and
+   * this peer callsign: admitted mail always runs peer→self or self→peer on
+   * the envelope's own `from`/`to` labels, so a channel-addressed row (whose
+   * `to` is a mapped topic, never a callsign) cannot match — the same
+   * exclusion the local bus reads' `--with` applies to room-addressed mail. */
+  with?: string;
   /** Inclusive lower bound on `receivedAt`, epoch ms. */
   since?: number;
   /** Exclusive upper bound on `receivedAt`, epoch ms. */
@@ -87,7 +97,7 @@ function label(value: string | undefined): string | null | undefined {
 /** Shared validation for the CLI flags; `now` anchors the relative time grammar once per read. */
 export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.now()): PeerInboxQuery {
   const filters: PeerInboxFilters = {};
-  for (const key of ['from', 'excludeFrom', 'to', 'id', 'kind', 'thread', 'job'] as const) {
+  for (const key of ['from', 'excludeFrom', 'to', 'with', 'id', 'kind', 'thread', 'job'] as const) {
     const value = label(input[key]);
     if (value === null) return { ok: false };
     if (value !== undefined) filters[key] = value;
@@ -178,11 +188,21 @@ function peerMessageKind(body: unknown): string | null {
  * `result` and the reply/thread citations read the same body fields every
  * other bus read's filters do.
  */
-export function peerInboxMessageMatches(message: PeerInboxMessage, filters: PeerInboxFilters): boolean {
+export function peerInboxMessageMatches(message: PeerInboxMessage, filters: PeerInboxFilters,
+  self?: string): boolean {
   const { envelope } = message;
   if (filters.from !== undefined && envelope.from !== filters.from) return false;
   if (filters.excludeFrom !== undefined && envelope.from === filters.excludeFrom) return false;
   if (filters.to !== undefined && envelope.to !== filters.to) return false;
+  // --with keeps the pairwise exchange the session's own callsign and one
+  // peer name: either direction on the envelope's own labels. `self` is the
+  // authenticated callsign `readPeerInbox` proved for this read; without it
+  // the exchange cannot be proven and nothing matches — unknown stays out,
+  // never a widened read.
+  if (filters.with !== undefined &&
+      (self === undefined ||
+        (envelope.from !== filters.with || envelope.to !== self) &&
+        (envelope.from !== self || envelope.to !== filters.with))) return false;
   if (filters.id !== undefined && envelope.id !== filters.id) return false;
   if (filters.priority !== undefined && envelope.priority !== filters.priority) return false;
   if (filters.since !== undefined && message.receivedAt < filters.since) return false;
