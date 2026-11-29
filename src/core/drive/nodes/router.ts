@@ -1,4 +1,5 @@
 import { scrubSecrets } from '../../util/scrub.js';
+import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
 
@@ -30,20 +31,21 @@ export function liveNodes(state: NodesState, now: number): NodeRecord[] {
   return state.nodes.filter(n => nodeCanAcceptWork(n, now));
 }
 
-/** True while a running job's claim can still be acted on: the claim is
- * unexpired and an unexpired node record carries the same id and session.
- * A lapsed claim is re-routable, and a claim fenced by a rejoin or departure
- * frees the node's capacity at once even though the job stays fenced until
- * the claim expires. */
+/** A claim holds capacity while its lease, worker session and issuing leader
+ * session are live and the leader token still matches. The leader's own lease
+ * can lapse during same-session renewal. Pull retries only after claim expiry. */
 export function actionableClaim(state: NodesState, job: QueueJobV1, now: number): boolean {
   const claim = job.claim;
-  return job.state === 'running' && claim !== undefined && claim.expiresAt > now &&
-    state.nodes.some(n => n.expiresAt > now && n.nodeId === claim.nodeId && n.session === claim.session);
+  const leader = state.leader;
+  if (job.state !== 'running' || !claim || claim.expiresAt <= now || !leader || leader.token !== claim.leaderToken) return false;
+  const live = (session: Pick<NodeRecord, 'nodeId' | 'session'>) => state.nodes.some(n =>
+    n.expiresAt > now && n.nodeId === session.nodeId && n.session === session.session);
+  return live(leader) && live(claim);
 }
 
-function activeClaims(state: NodesState, node: NodeRecord, now: number): number {
-  return state.jobs.filter(j => j.state === 'running' && j.claim && j.claim.expiresAt > now &&
-    j.claim.nodeId === node.nodeId && j.claim.session === node.session).length;
+export function activeClaims(state: NodesState, node: NodeRecord, now: number): number {
+  return state.jobs.filter(j => j.claim?.nodeId === node.nodeId &&
+    j.claim.session === node.session && actionableClaim(state, j, now)).length;
 }
 
 /** Capability fences every assignment path honors: a session that released the
@@ -59,23 +61,96 @@ export function jobBlockers(node: NodeRecord, job: QueueJobV1): string[] {
   return reasons;
 }
 
+/** The parenthetical plan/status note for a job still awaiting a taker that
+ * declares secret NAMES, or null when it declares none. Every shipped
+ * automated runner — the pool worker, the reference runner and the light
+ * recipe — refuses a job that carries them, so the job completes only through
+ * a manual `phm node pull` on its routed node, whose operator resolves each
+ * name from that machine's own custody (jobs carry names, never values).
+ * Routing still assigns the job — the pull is the point — but plan and status
+ * annotate it so a secrets job never reads as work the node's automation will
+ * pick up. Names are shown, never values. */
+export function manualSecretsNote(secretNames: readonly string[] | undefined): string | null {
+  return secretNames !== undefined && secretNames.length > 0
+    ? `secrets ${secretNames.join(',')} — manual pull; automated runners decline secret jobs`
+    : null;
+}
+
 function shortfall(node: NodeRecord, job: QueueJobV1): string | null {
   if (!node.owners?.includes(job.owner!)) return 'owner';
   return jobBlockers(node, job)[0] ?? null;
 }
 
+/** Required `phm-<version>` caps name a build, not a --caps choice: join
+ * re-derives the marker from the running build, so no advertised list can
+ * deliver it — the node must run that version. Every fix that suggests a join
+ * or rejoin for such a job carries this caveat, naming the caps it cannot
+ * serve. */
+function versionCapNote(versioned: string[]): string {
+  return versioned.length === 0 ? '' :
+    ` ${versioned.join(',')} names a phm build, not a --caps choice — join cannot advertise it; the node must run that version (phm node self-update).`;
+}
+
+/** The caps fix names one concrete rejoin instead of "a node": the in-scope
+ * candidate missing the fewest required caps (candidates arrive in router
+ * order — lowest node id first — and ties keep it), rejoining with its whole
+ * advertised profile plus the job's caps, the same rule joinHintCommand
+ * applies to expired-session fixes. "Every required cap" is the honest claim:
+ * this branch runs only when no in-scope node advertises all of them, though
+ * one may already cover a subset. Version-report caps stay out of the hint —
+ * join re-derives the build marker itself — and a required `phm-<version>`
+ * cap is called out separately, because no `--caps` list can advertise a build
+ * the node does not run. Every inlined value comes from a parseState-validated
+ * record, so the command is paste-safe. The fix ends in the join command, so
+ * the standalone path's routesWithJoinWatch adds --watch exactly as it does
+ * for the owner fix. */
+function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
+  const requires = job.requires ?? [];
+  const missing = (n: NodeRecord) => requires.filter(c => !(n.caps ?? []).includes(c)).length;
+  const best = candidates.reduce((a, b) => (missing(b) < missing(a) ? b : a));
+  const versioned = requires.filter(isVersionCap);
+  const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
+    ...requires.filter(c => !isVersionCap(c))])];
+  const owners = best.owners?.join(',') ?? job.owner!;
+  const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
+  const slots = best.slots === undefined ? '' : ` --slots ${best.slots}`;
+  const rejoin = `phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
+  // The caveat precedes the command so the fix still ends in the join — the
+  // shape routesWithJoinWatch rewrites with --watch on the standalone path.
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)} On ${best.nodeId}, rejoin with: ${rejoin}`;
+}
+
+/** The fix when no live node belongs to the job's owner scope at all: a first
+ * join on a new machine. It advertises exactly the job's requirements — minus
+ * version-report caps, which join re-derives from the running build and can
+ * never be passed through --caps (the same rule capsRejoinFix follows, with
+ * the caveat carried here too). With nothing left to advertise the bare join
+ * is the command: it auto-detects this machine's sign-in lanes. The caveat
+ * precedes the command so the fix still ends in the join — the shape
+ * routesWithJoinWatch rewrites with --watch on the standalone path. */
+function firstJoinFix(job: QueueJobV1, requires: string[]): string {
+  const caps = requires.filter(c => !isVersionCap(c));
+  const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
+  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))} Run: phm node join --owner ${job.owner}${capsArg}`;
+}
+
+/** An observation timestamp is evidence only inside two heartbeat intervals:
+ * a missing, future-dated or older sample is unknown, never a measured zero. */
+const fresh = (at: number, now: number, interval: number): boolean => at > 0 && at <= now && now - at <= 2 * interval;
+
 /** Shared capacity slice of fleet.awareness.v1. Pool dispatch recomputes it inside the
  * witness transaction; file mirrors can never grant claims. No IO or state mutation. */
 export function nodeCapacityView(state: NodesState | null, now: number) {
-  const fresh = (at: number, now: number, interval: number) => at > 0 && at <= now && now - at <= 2 * interval;
   const safe = (s: string) => scrubSecrets(s) === s;
   const groups = new Map<string, NonNullable<NodesState>['nodes']>();
-  for (const node of state?.nodes ?? []) {
+  const nodeRecords = state?.nodes ?? [];
+  for (const node of nodeRecords) {
     const id = isNodeCapacity(node.capacity) ? node.capacity.hostId : node.nodeId;
     const members = groups.get(id) ?? []; members.push(node); groups.set(id, members);
   }
-  const unplacedClaims = state !== null && state.jobs.some(j => actionableClaim(state, j, now) &&
-    !j.executionHostId && !state.nodes.some(n => n.nodeId === j.claim!.nodeId && isNodeCapacity(n.capacity)));
+  const runningClaims = state?.jobs.filter(j => actionableClaim(state, j, now)) ?? [];
+  const unplacedClaims = runningClaims.some(j => !j.executionHostId &&
+    !nodeRecords.some(n => n.nodeId === j.claim!.nodeId && isNodeCapacity(n.capacity)));
   const hosts = [...groups].filter(([id, nodes]) => safe(id) && nodes.every(n => safe(n.nodeId))).map(([hostId, nodes]) => {
     const nodeIds = nodes.map(n => n.nodeId).sort();
     const onHost = (j: NodesState['jobs'][number]) => j.executionHostId ? j.executionHostId === hostId : !!j.claim && nodeIds.includes(j.claim.nodeId);
@@ -85,10 +160,11 @@ export function nodeCapacityView(state: NodesState | null, now: number) {
     // Stale workers' old grants are not capacity. Live claims still occupy the physical host.
     const known = !unplacedClaims && measured.length > 0 && measured.length === live.length;
     const slots = held ? 0 : known ? Math.min(...measured.map(n => n.capacity!.slots)) : null;
-    const running = state === null ? 0 : state.jobs.filter(j => actionableClaim(state, j, now) && onHost(j)).length;
+    const running = runningClaims.filter(onHost).length;
     // A producer withdrawal completes without executing: its startedAt→completedAt
     // span is claim-hold plus detection lag, not runner time, so it is no latency evidence.
-    const durations = (state?.jobs ?? []).filter(j => j.state === 'completed' && j.claim && j.producerWithdrawn !== true && onHost(j) &&
+    // A worker ID can move between machines, so historical samples need a recorded execution host.
+    const durations = (state?.jobs ?? []).filter(j => j.state === 'completed' && j.claim && j.producerWithdrawn !== true && j.executionHostId === hostId &&
       j.startedAt !== undefined && j.completedAt !== undefined && j.startedAt <= j.completedAt &&
       j.completedAt <= now && now - j.completedAt <= 86_400_000).map(j => j.completedAt! - j.startedAt!).sort((a, b) => a - b);
     const median = durations.length ? (durations[Math.floor((durations.length - 1) / 2)]! + durations[Math.floor(durations.length / 2)]!) / 2 : null;
@@ -101,8 +177,65 @@ export function nodeCapacityView(state: NodesState | null, now: number) {
   return hosts;
 }
 
+/** Why a node's capacity refuses work: 'full' is a measured bound with no
+ * room left, 'held' is a measured capacity hold, 'zero' is an advertised
+ * bound of zero with nothing running — a declared --slots 0 or a hold the
+ * capacity sample cannot express, never an exhausted count — and 'unknown'
+ * is capacity evidence the router cannot see — a missing, stale,
+ * future-dated or conflicting sample, or an unattributed live claim that
+ * makes every host's load uncertain. Unknown is never reported as full. */
+type CapacityBlock = 'full' | 'held' | 'unknown' | 'zero';
+
+/** Plain words for the measured holds a capacity sample can carry (isNodeCapacity). */
+const HELD_WORDS: Record<string, string> = {
+  'memory-unmeasured': 'memory not measured',
+  'memory-pressure': 'memory pressure',
+  'disk-unmeasured': 'disk not measured',
+  'disk-pressure': 'disk pressure',
+};
+
+/** The capacity fix names what actually blocks. A measured-full host keeps
+ * the original sentence; a measured hold names the hold; a zero advertised
+ * bound with nothing running names the bound itself — no running work can
+ * free a slot that was never opened — and unmeasured capacity says the free
+ * slots are unknown — not zero — and names the beat that re-measures them,
+ * instead of claiming the slots are gone. */
+function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: ReadonlySet<string>): string {
+  if (!blocks.has('held') && !blocks.has('unknown') && !blocks.has('zero')) {
+    return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or memory headroom to recover.`;
+  }
+  const heldList = [...held].sort().map(h => HELD_WORDS[h] ?? h).join(', ') || 'a measured hold';
+  const clauses: string[] = [];
+  if (blocks.has('full')) clauses.push('have no free job slots');
+  if (blocks.has('zero')) clauses.push('advertise zero job slots');
+  if (blocks.has('held')) clauses.push(`are held by measured capacity (${heldList})`);
+  if (blocks.has('unknown')) clauses.push('have not reported fresh measured capacity — free slots are unknown, not zero');
+  const remedies: string[] = [];
+  if (blocks.has('full') || blocks.has('held')) remedies.push('Wait for running work to finish or the measured hold to clear.');
+  if (blocks.has('zero')) remedies.push('Raise the advertised bound — pass --slots on join or beat — or wait for the node\'s own capacity measurement to report free slots again.');
+  if (blocks.has('unknown')) remedies.push('Keep \'phm node beat --watch\' running — it re-measures capacity each pass — or pass --capacity "$(phm node measure)" on each beat so free slots are measured.');
+  return `Nodes owned by '${owner}' ${clauses.join('; ')}. ${remedies.join(' ')}`;
+}
+
+/** The gh-auth fix must be runnable: `phm node beat --probe-auth` alone is a
+ * missing-flag error without --node/--session. On the standalone registry —
+ * a single host — the first node whose only blocker is auth supplies the full
+ * command, and one --probe-auth beat sticks (later beats only overwrite auth
+ * when they carry it). A pool worker's auth is self-reported on its own beats,
+ * and --probe-auth run from any other machine would read that machine's gh
+ * login, not the node's, so the pool fix stays guidance without a command. */
+function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): string {
+  const blocked = state.pool === undefined ? nodes.find(n =>
+    n.owners?.includes(job.owner!) === true &&
+    jobBlockers(n, job).length === 1 && jobBlockers(n, job)[0] === 'auth') : undefined;
+  return blocked === undefined
+    ? `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
+    : `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
+}
+
 /** Deterministic plan: pools rank measured free host slots per observed execution millisecond;
- * standalone legacy queues retain their load policy. Ties break by node ID.
+ * workers on the same host prefer fewer active and planned claims. Standalone
+ * legacy queues retain their load policy. Remaining ties break by node ID.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed, so a legacy job cannot leak across scopes.
  */
@@ -113,25 +246,58 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
   const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
   const reserved = new Map<string, number>();
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
-  const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
   const claims = new Map(nodes.map(n => [n.nodeId, activeClaims(state, n, now)]));
+  const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * claims.get(n.nodeId)!]));
   const plan: RouteAssignment[] = [];
   for (const job of state.jobs) {
     if (!job.owner || (owner !== undefined && job.owner !== owner) || !routable(job, now)) continue;
     const reasons = new Map<string, number>();
+    const capacityBlocks = new Set<CapacityBlock>();
+    const heldWhys = new Set<string>();
     let best: NodeRecord | null = null;
     for (const node of nodes) {
       const why = shortfall(node, job);
       if (why) { reasons.set(why.split(':')[0]!, 1); continue; }
-      if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) { reasons.set('capacity', 1); continue; }
+      if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) {
+        reasons.set('capacity', 1);
+        // A zero bound a fresh measured hold produced is a hold, not an
+        // exhausted count; a positive bound with live claims — or a zero bound
+        // still holding claims — is genuinely full. A zero bound with no
+        // claims at all is neither: the advertised admission bound itself is
+        // zero (a declared --slots 0, or a hold the sample cannot express),
+        // so no running work will free a slot.
+        const held = node.slots === 0 && node.capacity !== undefined &&
+          fresh(node.capacity.sampledAtMs, now, NODE_HEARTBEAT_MS) ? node.capacity.held : undefined;
+        if (held) { capacityBlocks.add('held'); heldWhys.add(held); }
+        else if (claims.get(node.nodeId) === 0) capacityBlocks.add('zero');
+        else capacityBlocks.add('full');
+        continue;
+      }
       const host = hosts.get(node.nodeId);
       if (state.pool && (!host || !host.eligibleNodeIds.includes(node.nodeId) ||
-          (host.freeSlots ?? 0) <= (reserved.get(host.hostId) ?? 0))) { reasons.set('capacity', 1); continue; }
+          (host.freeSlots ?? 0) <= (reserved.get(host.hostId) ?? 0))) {
+        reasons.set('capacity', 1);
+        // freeSlots null means the host's slot budget is unmeasured, stale,
+        // future-dated or conflicted — or an unattributed live claim makes
+        // every host's load uncertain. That is unknown capacity, not a full
+        // host; the fix must name the missing evidence, not claim slots are
+        // gone. A measured hold on the host names the hold instead. Reaching
+        // here with measured room left means this node itself reported no
+        // fresh capacity — still unknown. Only a measured budget with no room
+        // left is genuinely full.
+        if (host?.held) { capacityBlocks.add('held'); heldWhys.add(host.held); }
+        else if (host === undefined || host.freeSlots === null ||
+            host.freeSlots > (reserved.get(host.hostId) ?? 0)) capacityBlocks.add('unknown');
+        else capacityBlocks.add('full');
+        continue;
+      }
       const score = (n: NodeRecord) => {
         const h = hosts.get(n.nodeId)!;
         return state.pool ? ((h.freeSlots ?? 0) - (reserved.get(h.hostId) ?? 0)) / Math.max(1, h.latency.medianMs ?? neutralLatency) : -load.get(n.nodeId)!;
       };
-      if (!best || score(node) > score(best)) best = node;
+      if (!best || score(node) > score(best) ||
+          (state.pool && host === hosts.get(best.nodeId) &&
+            claims.get(node.nodeId)! < claims.get(best.nodeId)!)) best = node;
     }
     if (best) {
       const host = hosts.get(best.nodeId);
@@ -142,15 +308,22 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       continue;
     }
     const requires = job.requires ?? [];
-    const fix = !nodes.some(n => n.owners?.includes(job.owner!))
-      ? `No live node belongs to owner '${job.owner}'. Run: phm node join --owner ${job.owner}${requires.length ? ` --caps ${requires.join(',')}` : ''}`
+    const inScope = nodes.filter(n => n.owners?.includes(job.owner!));
+    // The "no node advertises" claim needs the literal check: a node blocked on
+    // declined, auth or capacity still advertises its caps, and `reasons` records
+    // only each node's first fence, so blocker reasons alone cannot prove it.
+    const capsReady = inScope.filter(n => !jobBlockers(n, job).some(b => b.startsWith('caps:')));
+    const fix = inScope.length === 0
+      ? firstJoinFix(job, requires)
       : reasons.has('capacity')
-        ? `Nodes owned by '${job.owner}' have no free job slots. Wait for work to finish or memory headroom to recover.`
-      : reasons.has('declined') && !reasons.has('caps')
-        ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Re-enqueue it with --requires naming a lane a node advertises.`
-      : reasons.has('caps')
-        ? `No node owned by '${job.owner}' advertises ${(job.requires ?? []).join(',')}. Rejoin a node with --caps including them.`
-        : `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on one, then: phm node beat --probe-auth`;
+        ? capacityFix(job.owner, capacityBlocks, heldWhys)
+        : capsReady.length === 0
+          ? capsRejoinFix(job, inScope)
+          : reasons.has('auth')
+            ? authFix(job, nodes, state)
+            : reasons.has('declined')
+              ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Enqueue a new job id with --requires naming a cap an eligible node advertises.`
+              : authFix(job, nodes, state);
     plan.push({ jobId: job.id, owner: job.owner, nodeId: null, fix });
   }
   return plan;

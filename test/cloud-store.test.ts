@@ -12,6 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
+  ashlrHomePath,
   cloudBudgetPath,
   cloudHome,
   cloudTasksDir,
@@ -63,6 +64,42 @@ describe('paths', () => {
     // A relative ASHLR_HOME is not a home: fall back rather than write relative to the cwd.
     process.env['ASHLR_HOME'] = 'relative/dir';
     expect(cloudHome()).toBe(path.join(home, '.ashlr', 'cloud'));
+  });
+
+  it('spells operator paths with ~ only at a leading segment boundary', () => {
+    // Default install: ~/.ashlr/...
+    expect(ashlrHomePath('cloud', 'budget.json'))
+      .toBe(path.join('~', '.ashlr', 'cloud', 'budget.json'));
+    // $ASHLR_HOME under the home still contracts.
+    process.env['ASHLR_HOME'] = path.join(home, 'relocated');
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join('~', 'relocated', 'local-lanes.json'));
+    // A sibling sharing the home string is NOT under it: contracting would
+    // print `~-ashlr/...`, a `~`-path that expands nowhere (this is the
+    // `phm node lanes` spelling an $ASHLR_HOME=<home>-suffix install showed).
+    process.env['ASHLR_HOME'] = `${home}-ashlr`;
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join(`${home}-ashlr`, 'local-lanes.json'));
+    // A home embedded mid-path is not a leading prefix either.
+    process.env['ASHLR_HOME'] = path.join('/opt', home, 'proj');
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join('/opt', home, 'proj', 'local-lanes.json'));
+    // Outside the home entirely: the absolute spelling, unchanged.
+    process.env['ASHLR_HOME'] = path.join(path.dirname(home), 'elsewhere');
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join(path.dirname(home), 'elsewhere', 'local-lanes.json'));
+  });
+
+  it('still spells the absolute path when no home resolves', () => {
+    const relocated = path.join(home, 'relocated');
+    process.env['ASHLR_HOME'] = relocated;
+    process.env['HOME'] = '';
+    try {
+      expect(ashlrHomePath('local-lanes.json'))
+        .toBe(path.join(relocated, 'local-lanes.json'));
+    } finally {
+      process.env['HOME'] = home;
+    }
   });
 });
 

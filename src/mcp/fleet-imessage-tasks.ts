@@ -92,8 +92,10 @@ export interface FleetImessageTasksReport {
   peer?: TeammateTaskPeer;
   state?: TeammateTaskState;
   kind?: TeammateTaskKind;
-  /** Selector outcome on a healthy read; null when unfiltered or unavailable. */
-  matched: boolean | null;
+  /** True filtered total on a healthy read — the same count every other bus read's
+   * `matched` reports, so a page capped by `limit` still names how many rows the
+   * selectors admit; null when unfiltered or unavailable, never an invented 0. */
+  matched: number | null;
   /** 'ok' only for a healthy collector report; otherwise 'unavailable'. */
   sourceState: FleetImessageSourceState;
   /** Filesystem presence of teammate-tasks.json at the server-owned root. */
@@ -246,7 +248,7 @@ export async function readFleetImessageTasks(
     sourceState: 'ok',
     ledgerState,
     queueState,
-    matched: filtered ? matchedTasks.length > 0 : null,
+    matched: filtered ? matchedTasks.length : null,
     tasks: matchedTasks.slice(-input.limit).map(task => projectTask(task, jobs, identities)),
   };
 }

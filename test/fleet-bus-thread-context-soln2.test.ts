@@ -129,6 +129,10 @@ it('applies the shared bus-read filters to the projected chain members only', as
   const all = await runArgs([]);
   expect(all.code).toBe(0);
   expect(ids(all.result)).toEqual(['root', 'mid', 'deep', 'chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep', 'other']);
+  // `total` is the unfiltered chain size: the 9 live members the inReplyTo
+  // walk selected, equal to messages.length only when nothing was filtered.
+  expect(all.result.total).toBe(9);
+  expect(all.result.total).toBe(all.result.messages.length);
   // Sender include/exclude through exact labels (no registry in this root).
   expect(ids((await runArgs(['--from', 'fake-a'])).result)).toEqual(['root', 'deep', 'other']);
   expect(ids((await runArgs(['--exclude-from', 'fake-a'])).result))
@@ -170,6 +174,13 @@ it('applies the shared bus-read filters to the projected chain members only', as
   const none = await runArgs(['--priority', 'P3']);
   expect(none.code).toBe(0);
   expect(none.result).toMatchObject({ rootFound: true, messages: [], complete: true, scannedThrough: 10 });
+  // `total` still reports the 9-member chain the filter hid every member of —
+  // the no-match is honest about a real chain, not an empty one.
+  expect(none.result.total).toBe(9);
+  // A partial filter narrows messages but leaves total at the chain size.
+  const partial = await runArgs(['--from', 'fake-a']);
+  expect(partial.result.messages).toHaveLength(3);
+  expect(partial.result.total).toBe(9);
   // --since/--before take the shared grammar; epoch-ms bounds work the same.
   expect(ids((await runArgs(['--since', '4000'])).result))
     .toEqual(['chan', 'g-alerts', 'g-dev', 'g-bare', 'g-deep', 'other']);
@@ -184,6 +195,52 @@ it('applies the shared bus-read filters to the projected chain members only', as
     const refused = await runArgs(bad);
     expect(refused.code, JSON.stringify(bad)).toBe(2);
     expect(refused.result).toBeNull();
+  }
+}, 60000);
+
+it('frames the reply chain as one bounded untrusted block', async () => {
+  const h = setup();
+  h.post('tf-root', { text: 'root question' });
+  h.post('tf-reply', { inReplyTo: 'tf-root', text: 'classified answer' });
+  h.post('tf-kid', { inReplyTo: 'tf-reply', text: 'kindless follow-up' });
+  // --json --frame carries the bounded block on `framed` beside the full projection.
+  const framedOut = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'tf-root', '--json', '--frame', 'claude'],
+    { root: h.root, now: () => 150 }, { output: framedOut })).toBe(0);
+  const result = JSON.parse(framedOut.mock.lastCall![0]);
+  expect(result.framed).toContain('BEGIN UNTRUSTED AGENT BUS THREAD');
+  expect(result.framed).toContain('tf-root');
+  expect(result.framed).toContain('tf-reply');
+  expect(result.framed).toContain('tf-kid');
+  expect(result.framed).toContain('root question');
+  expect(result.framed).toContain('classified answer');
+  expect(result.framed).toContain('kindless follow-up');
+  expect(result.framed).toContain('END UNTRUSTED AGENT BUS THREAD');
+  // A thread block can never pass for an inbox page, a digest or a feed.
+  expect(result.framed).not.toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(result.framed).not.toContain('WORK DIGEST');
+  expect(result.framed).not.toContain('WORK FEED');
+  // Human (non-json) output is the bare frame — one bounded block, not the
+  // per-line envelope dump the unframed read prints.
+  const framedText = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'tf-root', '--frame', 'grok'],
+    { root: h.root, now: () => 150 }, { output: framedText })).toBe(0);
+  expect(framedText).toHaveBeenCalledTimes(1);
+  expect(framedText.mock.calls[0]![0]).toContain('BEGIN UNTRUSTED AGENT BUS THREAD');
+  expect(framedText.mock.calls[0]![0]).toContain('kindless follow-up');
+  // A proven miss frames its own not-found verdict, never an invented chain.
+  const miss = vi.fn();
+  expect(await cmdFleetBusThread(['--id', 'tf-404', '--json', '--frame', 'claude'],
+    { root: h.root, now: () => 150 }, { output: miss })).toBe(1);
+  const missResult = JSON.parse(miss.mock.lastCall![0]);
+  expect(missResult.framed).toContain('not found');
+  expect(missResult.framed).toContain('BEGIN UNTRUSTED AGENT BUS THREAD');
+  // --frame takes one of the five session CLIs; anything else is a usage error.
+  for (const bad of [['--frame'], ['--frame', 'gemini'], ['--frame', '--json'],
+    ['--frame='], ['--id', 'tf-root', '--frame', 'claude', '--frame', 'codex']]) {
+    const refused = vi.fn(), refusedError = vi.fn();
+    expect(await cmdFleetBusThread(bad, { root: h.root }, { output: refused, error: refusedError }),
+      JSON.stringify(bad)).toBe(2);
   }
 }, 60000);
 

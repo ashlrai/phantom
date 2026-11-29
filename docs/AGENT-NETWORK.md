@@ -46,7 +46,9 @@ the worker or wait about 30 seconds for the session to expire, then retry.
 Usage refusals during enrollment name the flag at fault — a missing `--owner`
 or `--node`, one alias reused for `--primary` and `--backup`, or a repeat join
 that changes a saved identity flag — as exit-2 errors instead of one generic
-identity refusal.
+identity refusal. Enrollment flags cannot be combined with the explicit
+join's `--caps`/`--slots`: that mix is refused by name, since enrollment probes
+this machine's lanes and capacity itself.
 When the pool cannot be reached at all, join prints per-host approval steps
 instead: the host-check and `ssh-copy-id` commands to run on this computer, and
 a reminder that each pool Mac needs Phantom installed with `phm` on its SSH PATH.
@@ -63,7 +65,10 @@ is running there, free memory, CPU headroom, lanes, running jobs and a
 plain-words state such as `ready for work` or `offline since 10:42`.
 `--can-take <lane>` lists only the computers that can take a job for that lane
 now and recommends one: ready remote computers first, most free slots first,
-then name to break ties. If none qualifies, it falls back to this computer only
+then name to break ties. A queue lane name such as `codex-personal` resolves
+to the provider caps its jobs need, the same mapping `phm nodes plan` and the
+claim bridge use; lanes that only run on this host or on an API key keep the
+direct advertised-cap match. If none qualifies, it falls back to this computer only
 when ready. JSON adds `placement` with `lane`, `node` (null when none is ready),
 `target` (`remote`, `local`, `none`), `reason` (`remote-ready`, `local-only`,
 `local-fallback`, `no-ready-node`) and a plain explanation. Unknown reachability
@@ -81,6 +86,16 @@ Tailscale.app install counts without a PATH entry — and the node list already
 on this computer, and changes nothing. A fact it cannot confirm (Tailscale
 missing, the node list on another computer) is `unknown` with the reason. The
 desktop Computers pane shows the same rows as cards.
+
+`phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]` hands one
+queued job to another computer. The job must be one `phm nodes plan` assigns
+to that computer; the `queue/nodes-dispatch.off` file or `ORCH_OFF` in the
+runs directory refuses first, this computer's own jobs stay with the local
+launcher, and an unreachable computer, a missing lane CLI or a signed-out
+lane never starts. No remote runner is connected yet, so a dispatch that
+passes the plan checks answers `dry-run` with the steps it would run and
+starts nothing; `--dry-run` asks for that plan even when a runner is
+connected. Exit 0 for dry-run or started, 1 for refused, 2 for bad usage.
 
 Then run one bounded worker batch:
 
@@ -232,10 +247,10 @@ and continues to report observed jobs and dispatcher state. No profile means no
 prepopulated lane roster. A declaration cannot install an executor, change its
 capacity, or grant dispatch or billing authority.
 
-The optional `nodes` array declares the host profiles shown by the Fleet Nodes
-CLI and desktop. A declaration can describe a host that is still offline; only
-the live registry marks a host ready. Without configured profiles, only observed
-hosts are listed.
+The optional `nodes` array declares the host profiles shown by `phm fleet
+nodes` and the desktop. A declaration can describe a host that is still
+offline; only the live registry marks a host ready. Without configured
+profiles, only observed hosts are listed.
 
 Open **Company overview** from the Fleet hub, choose **Company** in the pane
 menu, or open `/verse/?pane=company`. The read-only view combines the recorded
@@ -428,9 +443,12 @@ failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each
 member's contributed limits. With no `org.toml`, the command succeeds with
-`org.plan.v1` and `state: "not-configured"`; the leader skips team planning and
-does not interpret null plan fields as zero capacity or empty work. An invalid
-or unreadable org file is still rejected. Solo fleet planning is independent.
+`org.plan.v1` and `state: "not-configured"` — `file` names the org.toml path
+probed, and text mode adds the same guidance `org join` and `org show` give for
+a missing file (where a copy comes from, or `phm org init` to start one); the
+leader skips team planning and does not interpret null plan fields as zero
+capacity or empty work. An invalid or unreadable org file is still rejected.
+Solo fleet planning is independent.
 Known spare slots from `phm resources plan` cap
 new proposals across all members on the same lane. An unknown target does
 not grant extra capacity or change an existing contributed budget. Private
@@ -521,7 +539,16 @@ the shared work-feed query instead —
 `--since`, `--before`, `--contains` and `--limit` — the same
 `parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
 HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated
-read. `peers mesh` takes no filters.
+read. `peers mesh` takes no filters. `peers read --frame <cli>` and
+`peers work-feed --frame <cli>` attach the same bounded untrusted-data
+block every bus read's `--frame` produces as `framed` on the JSON page —
+peer mail under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers, one
+`[priority id=… from … to …]` bracket and scrubbed summary per admitted
+envelope (the wire callsign/topic labels are routing labels the admission
+ledger proved were sent, never authenticated identity), the feed under the
+shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
+peer content as marked-untrusted data in a single block. `peers mesh` and
+every other verb refuse `--frame`.
 
 Channel proposals preview by default; `--apply` and identity registration record
 local drafts. Actual bot/channel provisioning needs a reviewed provisioner and

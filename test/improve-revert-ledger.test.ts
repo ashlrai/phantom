@@ -11,6 +11,8 @@ import {
   validateRevertOutcomeRecord,
 } from '../src/core/improve/revert-ledger.js';
 import { revertedPrKeys, type RevertOutcomeRecord } from '../src/core/improve/reverted.js';
+import type { LedgerEvent, LedgerRecord, MetricSpec } from '../src/core/improve/outcomes.js';
+import type { PostMergeObservation, PostMergeObservationReadResult } from '../src/core/fleet/post-merge-observations.js';
 import { cmdFleetReverts } from '../src/cli/fleet-reverts.js';
 import type { ObserveExec } from '../src/core/improve/observe.js';
 import type { CloudTaskV1 } from '../src/core/cloud/types.js';
@@ -179,6 +181,62 @@ describe('revertedPrKeys task claims vs the scan journal', () => {
   it('keeps the task claim when the ledger is not intact', () => {
     const scan = { records: [rec({ relandedBy: RELAND })], intact: false, reasons: ['unreadable-line-1'], state: 'unreadable' as const };
     expect(revertedPrKeys([taskWithRevert(5)], [], scan).has('ashlrai/phantom#5')).toBe(true);
+  });
+});
+
+describe('revertedPrKeys post-merge observation evidence', () => {
+  const M_A = '1'.repeat(40);
+  const M_B = '2'.repeat(40);
+  const metric: MetricSpec = { name: 'gate-ms', direction: 'decrease', runner: { kind: 'npm', script: 'bench:gate' } };
+  const ledgerRec = (e: LedgerEvent): LedgerRecord =>
+    ({ v: 1, at: '2026-11-01T00:00:00.000Z', prev: '', digest: '', ...e }) as LedgerRecord;
+  const proposalRecords = (proposalId: string, pr: number, mergeSha: string): LedgerRecord[] => [
+    ledgerRec({ type: 'registered', proposalId, title: `Proposal ${proposalId}`, proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null }),
+    ledgerRec({ type: 'pr', proposalId, repository: 'ashlrai/phantom', number: pr }),
+    ledgerRec({ type: 'observed', proposalId, observation: 'merged', sha: mergeSha }),
+  ];
+  const obs = (over: Partial<PostMergeObservation> = {}): PostMergeObservation => ({
+    schemaVersion: 1, eventId: 'evt-1', observedAt: '2026-11-02T00:00:00.000Z',
+    authority: 'observation-only', outcome: 'reverted', basis: 'git-revert-reference',
+    confidence: 'deterministic', repo: 'ashlrai/phantom', proposalId: 'p1',
+    mergeCommit: M_A, observedHead: '3'.repeat(40), labelBasis: 'post-merge-regression',
+    attestation: 'attested', ...over,
+  });
+  const pmRead = (
+    rows: PostMergeObservation[],
+    state: PostMergeObservationReadResult['sourceState'] = 'healthy',
+  ): PostMergeObservationReadResult => ({
+    observations: rows, sourceState: state, sourcePresent: state !== 'missing', complete: true,
+    stopReasons: [], filesRead: 1, bytesRead: 0, physicalRows: rows.length, invalidRows: 0,
+    conflictingEvents: 0, duplicateRows: 0, supersededRows: 0, limitExceeded: false,
+  });
+  const emptyScan = { records: [], intact: true, reasons: [], state: 'read' as const };
+
+  it('marks the carrier PR whose merge commit a reverted observation names', () => {
+    const records = [
+      ...proposalRecords('p1', 5, M_A),
+      ...proposalRecords('p2', 6, M_B),
+    ];
+    const keys = revertedPrKeys([], records, emptyScan, () => pmRead([obs()]));
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#6')).toBe(false);
+  });
+
+  it('ignores regressed and followed-up observations and unmatched commits', () => {
+    const records = proposalRecords('p1', 5, M_A);
+    const keys = revertedPrKeys([], records, emptyScan, () => pmRead([
+      obs({ outcome: 'regressed', basis: 'bisect-first-bad' }),
+      obs({ outcome: 'followed-up', basis: 'overlapping-fix', mergeCommit: '4'.repeat(40) }),
+      obs({ mergeCommit: '9'.repeat(40) }),
+    ]));
+    expect(keys.size).toBe(0);
+  });
+
+  it('contributes nothing on a degraded or missing ledger or a throwing read', () => {
+    const records = proposalRecords('p1', 5, M_A);
+    expect(revertedPrKeys([], records, emptyScan, () => pmRead([obs()], 'degraded')).size).toBe(0);
+    expect(revertedPrKeys([], records, emptyScan, () => pmRead([], 'missing')).size).toBe(0);
+    expect(revertedPrKeys([], records, emptyScan, () => { throw new Error('io'); }).size).toBe(0);
   });
 });
 

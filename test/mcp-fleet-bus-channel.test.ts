@@ -223,6 +223,7 @@ describe('fleet_bus_channel MCP tool', () => {
       readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false,
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
+    expect(tool?.description).toContain('untrusted data the caller interprets');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false, required: ['channel'] });
     expect(tool?.inputSchema.properties?.['limit'])
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 100, default: 50 });
@@ -259,7 +260,7 @@ describe('fleet_bus_channel MCP tool', () => {
       generatedAt: '2026-01-01T00:00:00.000Z', channel: 'ops', status: 'ok',
       messages: [message()], nextCursor: 9, matched: 3,
     };
-    const busChannel = vi.fn(async () => payload);
+    const busChannel = vi.fn(async (_args: FleetBusChannelArgs) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busChannel });
     const { parsed } = await callChannel(client, { channel: 'ops', topic: 'alerts', limit: 10, matched: true });
     expect(busChannel).toHaveBeenCalledWith(expect.objectContaining({ channel: 'ops', limit: 10, matched: true }));

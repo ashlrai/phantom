@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendBusInbox, listBusInboxAfter, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
@@ -153,7 +153,9 @@ it('keeps channel posts out of the stream when the identity registry is unreadab
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['direct']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The channel post may be member mail once the registry reads again, so the
+  // checkpoint holds behind it instead of advancing past cursor 1.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 0 });
 });
 
 it('keeps exact-label matching when the identity registry is unreadable', async () => {
@@ -165,7 +167,39 @@ it('keeps exact-label matching when the identity registry is unreadable', async 
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The alias-addressed row may match once the registry reads again, so the
+  // checkpoint holds at cursor 1 rather than advancing past it.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+});
+
+it('replays alias-addressed mail on resume after a registry outage', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
+  const registryFile = join(root, 'agent-identities', 'registry.json');
+  const saved = readFileSync(registryFile, 'utf8');
+  post('first', 'agent:worker-a');
+  post('alias-work', 'wa-alias');
+  post('last', 'agent:worker-a');
+  writeFileSync(registryFile, '{invalid', { mode: 0o600 });
+  // During the outage the degraded --to match streams only literal
+  // agent:worker-a mail; the alias-addressed row holds the checkpoint at 1
+  // while the exact match after it still emits.
+  const down = follow({ to: 'agent:worker-a' });
+  down.expire();
+  const first = await down.pending;
+  expect(first.status).toBe('expired');
+  expect(messages(down.records).map(row => row.envelope.id)).toEqual(['first', 'last']);
+  expect(down.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+  expect(first.cursor).toBe(1);
+  // After the registry recovers, resuming from that checkpoint replays the
+  // alias-addressed row the outage stream could not classify; 'last' is
+  // delivered again, the documented at-least-once cost of the held span.
+  writeFileSync(registryFile, saved, { mode: 0o600 });
+  const up = follow({ after: first.cursor, to: 'agent:worker-a' });
+  up.expire();
+  const second = await up.pending;
+  expect(second.status).toBe('expired');
+  expect(messages(up.records).map(row => row.envelope.id)).toEqual(['alias-work', 'last']);
+  expect(up.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
 });
 
 it('delivers only envelopes citing --job while checkpoints advance past the rest', async () => {
@@ -316,6 +350,9 @@ it('bus-follow rejects invalid arguments before touching the store', async () =>
     ['--after', '0', '--duration-ms', '100', '--job', 'RQ-1', '--job', 'RQ-2', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--from', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from', 'bad label', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--to', 'worker-a', '--with', 'bad label', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--with', 'worker-b', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--to', 'worker-a', '--with', 'worker-b', '--with', 'worker-c', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from', 'worker-a', '--exclude-from', 'worker-b', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--priority', 'P9', '--root', root, '--json'],
@@ -451,7 +488,9 @@ it('keeps exact-label --from matching when the identity registry is unreadable',
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  // The alias- and handle-sent rows may match once the registry reads again,
+  // so the checkpoint holds at cursor 1 rather than advancing past them.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
 });
 
 it('drops envelopes sent under every registered spelling of --exclude-from', async () => {
@@ -499,6 +538,66 @@ it('composes --exclude-from with --to', async () => {
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['kept']);
   expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+});
+
+it('delivers only the --to/--with pairwise exchange while checkpoints advance', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker-b', aliases: ['wb-alias'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker-c' }, { root }).status).toBe('created');
+  expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a', members: ['worker-b'] }, { root }).status).toBe('created');
+  post('b-direct', 'worker-a', { from: 'agent:worker-b' });
+  post('b-address', 'agent:worker-a', { from: 'wb-alias' });
+  post('c-direct', 'worker-a', { from: 'agent:worker-c' });
+  // A member-channel post the peer sent still streams under --to worker-a,
+  // but --with keeps only the identity-addressed exchange, so it drops out.
+  post('b-channel', 'group:eng:general', { from: 'agent:worker-b' });
+  post('b-bare', 'worker-a', { from: 'worker-b' });
+  post('b-reverse', 'worker-b', { from: 'agent:worker-a' });
+  const { records, pending, expire } = follow({ to: 'worker-a', with: 'worker-b' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['b-direct', 'b-address', 'b-bare']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6 });
+});
+
+it('rejects --with without --to as an invalid request', async () => {
+  const list = vi.fn(listBusInboxAfter);
+  for (const request of [{ with: 'worker-b' }, { with: 'worker-b', from: 'worker-a' }]) {
+    const { pending } = follow(request, { list });
+    const result = await pending;
+    expect(result.status).toBe('invalid');
+  }
+  expect(list).not.toHaveBeenCalled();
+});
+
+it('keeps exact-label --with matching when the peer resolves to no identity', async () => {
+  post('hit', 'worker-a', { from: 'worker-b' });
+  post('miss-sender', 'worker-a', { from: 'agent:worker-b' });
+  post('miss-recipient', 'worker-b', { from: 'worker-b' });
+  post('noise', 'worker-c', { from: 'worker-b' });
+  const { records, pending, expire } = follow({ to: 'worker-a', with: 'worker-b' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+});
+
+it('filters the CLI stream by --with', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker-b' }, { root }).status).toBe('created');
+  post('peer-dm', 'worker-a', { from: 'agent:worker-b' });
+  post('noise', 'worker-a');
+  post('peer-other', 'worker-b', { from: 'agent:worker-b' });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--to', 'worker-a', '--with', 'worker-b', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['peer-dm']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
 });
 
 it('filters the CLI stream by --exclude-from', async () => {

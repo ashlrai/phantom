@@ -182,6 +182,16 @@ export interface BusThreadResult {
   requestedId: string;
   rootFound: boolean;
   messages: BusThreadMessage[];
+  /**
+   * The reply-chain member count before `filters` narrowed `messages` —
+   * every live receipt the `inReplyTo` walk selected, including the members
+   * a read filter excluded. Equals `messages.length` on an unfiltered read;
+   * larger when filters hid chain members, so a consumer can tell an
+   * honest no-match (`rootFound` with `messages: []`) from a chain that was
+   * genuinely small. Never fabricated: it is `projected.length`, the same
+   * live set `messages` is drawn from.
+   */
+  total: number;
   scannedThrough: number;
   complete: boolean;
   sourceFailure: string | null;
@@ -292,5 +302,5 @@ export function readBusThread(id: string, options: BusThreadOptions = {}, list =
     annotateThreadSenders(messages, busOptions);
   }
   return { schema: 'fleet.bus-thread.v1', requestedId: id, rootFound,
-    messages, scannedThrough: cursor, complete, sourceFailure: failure };
+    messages, total: projected.length, scannedThrough: cursor, complete, sourceFailure: failure };
 }

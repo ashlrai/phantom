@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { appendBusInbox, listBusInboxAfter, scanBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ,
   type BusInboxOptions, type BusInboxPost, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, isClaimableWork, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
-import { groupAddress, isGroupPresenceBody } from '../fleet/bus-group.js';
+import { groupAddress, groupAddressTopicOf, isGroupPresenceBody } from '../fleet/bus-group.js';
 import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { createBusWakeHook, type BusWakeResult } from '../fleet/bus-wake.js';
@@ -1178,7 +1178,13 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
  * reported kind, so `--channel` composes with `--kind` to read just one
  * room's direct mail or just its assignments; DMs and label-addressed mail
  * never match, and a channel the agent is not a member of simply has no
- * mail to show. `contains` keeps only mail whose scrubbed one-line
+ * mail to show. `topic` keeps only mail addressed under that exact topic
+ * component of a well-formed `group:<room>:<topic>` address — the same
+ * `groupAddressTopicOf` verdict `phm messages --topic`, `channel read
+ * --topic`, the work feed and the wakes reads apply, decided on the row's
+ * own `to` label rather than the room name — so it composes with `channel`
+ * into one room AND one topic, and a DM, legacy label or deeper `group:`
+ * label parses to no topic and never matches. `contains` keeps only mail whose scrubbed one-line
  * summary — the same text the frame renders per row — carries the needle
  * as a case-insensitive substring, so "did anyone send me mail about X"
  * is one filtered read instead of a page through the backlog; matching
@@ -1242,13 +1248,14 @@ export function busBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean
  */
 export function readAgentInbox(ref: string, page: { after?: number; limit?: number; thread?: string; from?: string;
     excludeFrom?: string; with?: string; matched?: boolean; priority?: BusPriority; kind?: InboxKind; job?: string; since?: number;
-    before?: number; channel?: string; contains?: string; inReplyTo?: string; id?: string; bodyKind?: string;
+    before?: number; channel?: string; topic?: string; contains?: string; inReplyTo?: string; id?: string; bodyKind?: string;
     result?: WorkResultOutcome } = {},
   options: UnifiedBusOptions = {}): InboxPage {
   const after = page.after ?? 0, limit = page.limit ?? 50, thread = page.thread, priority = page.priority;
   const countMatched = page.matched === true;
   const kindFilter = page.kind, jobFilter = page.job, since = page.since, before = page.before, channelFilter = page.channel;
   const inReplyTo = page.inReplyTo, idFilter = page.id, bodyKindFilter = page.bodyKind, resultOutcome = page.result;
+  const topicFilter = page.topic;
   if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) {
     return { status: 'invalid', reason: 'after must be >= 0 and limit 1-100.' };
   }
@@ -1295,6 +1302,9 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   }
   if (channelFilter !== undefined && (typeof channelFilter !== 'string' || !agentChannelNameSchema.safeParse(channelFilter).success)) {
     return { status: 'invalid', reason: 'Invalid channel name.' };
+  }
+  if (topicFilter !== undefined && (typeof topicFilter !== 'string' || !agentChannelNameSchema.safeParse(topicFilter).success)) {
+    return { status: 'invalid', reason: 'Invalid channel topic.' };
   }
   const containsNeedle = busReadContains(page.contains);
   if (containsNeedle === null) {
@@ -1367,6 +1377,7 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
         (since === undefined || row.receivedAt >= since) &&
         (before === undefined || row.receivedAt < before) &&
         (channelFilter === undefined || channel === channelFilter) &&
+        (topicFilter === undefined || groupAddressTopicOf(envelope.to) === topicFilter) &&
         (bodyKindFilter === undefined || busBodyKind(envelope.body) === bodyKindFilter) &&
         (resultOutcome === undefined || busBodyResultOutcome(envelope.body) === resultOutcome) &&
         (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) ? kind : null;
@@ -1639,10 +1650,10 @@ export type AllWakesPage =
   | { status: 'ok'; scope: 'fleet'; wakes: AgentWakeRow[]; matched: number; truncated: boolean }
   | { status: 'unavailable' | 'invalid'; reason: string };
 
-/** The filter set every wake read shares: one job id, sender include/exclude, one channel, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound and one exact hint id. */
-interface WakeFilter { job?: string; from?: string; excludeFrom?: string; channel?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
+/** The filter set every wake read shares: one job id, sender include/exclude, one channel, one group topic, one priority band, contains text, one v2 thread label, one reply citation, one body-kind discriminator, one work-result outcome, the exclusive upper time bound and one exact hint id. */
+interface WakeFilter { job?: string; from?: string; excludeFrom?: string; with?: string; channel?: string; topic?: string; contains?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
 
-type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; channel?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
+type ParsedWakeFilter = { ok: true; job?: string; from?: string; excludeFrom?: string; with?: string; channel?: string; topic?: string; containsNeedle?: string; priority?: BusPriority; before?: number; id?: string; thread?: string; inReplyTo?: string; bodyKind?: string; result?: WorkResultOutcome }
   | { ok: false; reason: string };
 
 /** Validate the shared wakes filter set before any store is touched. */
@@ -1684,9 +1695,18 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
       (typeof excludeFrom !== 'string' || excludeFrom.length === 0 || excludeFrom.length > 128)) {
     return { ok: false, reason: 'Invalid sender-exclusion filter.' };
   }
+  const withPeer = filter.with;
+  if (withPeer !== undefined &&
+      (typeof withPeer !== 'string' || withPeer.length === 0 || withPeer.length > 128)) {
+    return { ok: false, reason: 'Invalid exchange-peer filter.' };
+  }
   const channel = filter.channel;
   if (channel !== undefined && (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success)) {
     return { ok: false, reason: 'Invalid channel name.' };
+  }
+  const topic = filter.topic;
+  if (topic !== undefined && (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success)) {
+    return { ok: false, reason: 'Invalid channel topic.' };
   }
   const before = filter.before;
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) {
@@ -1696,7 +1716,9 @@ function parseWakeFilter(filter: WakeFilter): ParsedWakeFilter {
   if (containsNeedle === null) return { ok: false, reason: 'Invalid contains filter.' };
   return { ok: true, ...(job === undefined ? {} : { job }),
     ...(from === undefined ? {} : { from }), ...(excludeFrom === undefined ? {} : { excludeFrom }),
+    ...(withPeer === undefined ? {} : { with: withPeer }),
     ...(channel === undefined ? {} : { channel }),
+    ...(topic === undefined ? {} : { topic }),
     ...(priority === undefined ? {} : { priority }),
     ...(before === undefined ? {} : { before }),
     ...(id === undefined ? {} : { id }),
@@ -1862,7 +1884,16 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
  * for that agent — a channel the agent does not belong to simply has no
  * hints to show) and with every other filter, `matched` counting it with
  * the rest of the queue-tail match; a name no hint addresses matches
- * nothing rather than erroring. `filter.contains` keeps only hints whose
+ * nothing rather than erroring. `filter.topic` keeps only hints whose own
+ * `to` label parses to that exact topic component of a well-formed
+ * `group:<room>:<topic>` address — the same `groupAddressTopicOf` verdict
+ * `inbox --topic`, `channel read --topic` and `phm messages --topic`
+ * apply, decided on the hint's address alone like `channel` so it needs
+ * no referent resolution and composes with `channel` into one room AND
+ * one topic — "which wake was about `group:eng:alerts`" is one filtered
+ * read, `matched` counting it with the rest of the queue-tail match, a
+ * label that parses to no topic (a DM or bare claim-owner address) never
+ * matching, and a malformed value answering `invalid`. `filter.contains` keeps only hints whose
  * resolved referent text carries the needle — a `bus.send` hint's live
  * message summary or a claim-holder hint's citing `work.status` detail,
  * the same scrubbed one-line text the row reports — so "which wake was
@@ -1932,6 +1963,20 @@ function readWakeRows(sinceAt: number | undefined, options: UnifiedBusOptions, r
  * counts inside the queue-tail match like `channel`/`from`/`excludeFrom`
  * and an unreadable bus store never fails it closed, with a bound outside
  * epoch-ms answering `invalid`.
+ * `filter.with` keeps only the two-way exchange the addressee and one
+ * peer name — the same pairwise rule `inbox --with`, `agents
+ * conversations --with` and `phm messages --with` apply, decided on the
+ * hint row's own `to`/`from` endpoints: the `to` must be an
+ * agent-identity label (a member-channel `group:` address is a room,
+ * never the peer — the inbox's `toLabel` rule, so a channel-addressed
+ * hint never matches) and the `from` must match the peer's registered
+ * labels through the same `agentRefAddressMatcher` identity-label rule
+ * `from`/`excludeFrom` use, an unresolvable peer ref keeping
+ * exact-label matching and unknown identity state never widening. The
+ * verdict needs only the queue row, so it counts inside the queue-tail
+ * match like `channel`/`from`/`excludeFrom` — `matched` stays exact on a
+ * complete tail read — an unreadable bus store never fails it closed,
+ * and a malformed peer answering `invalid`.
  */
 export function readAgentWakes(ref: string, sinceAt: number | undefined, options: UnifiedBusOptions = {},
   filter: WakeFilter = {}): WakePage {
@@ -1948,12 +1993,27 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
     : agentRefAddressMatcher(parsed.from, read.registry, identityOf);
   const excludeFromMatch = parsed.excludeFrom === undefined ? undefined
     : agentRefAddressMatcher(parsed.excludeFrom, read.registry, identityOf);
+  const withMatch = parsed.with === undefined ? undefined
+    : agentRefAddressMatcher(parsed.with, read.registry, identityOf);
   const channelPrefix = parsed.channel === undefined ? undefined : `group:${parsed.channel}:`;
+  // `with` keeps only the exchange the addressee and one peer name — the
+  // same pairwise rule `inbox --with`, `agents conversations --with` and
+  // `phm messages --with` apply, decided on the hint row's own endpoints:
+  // the hint's `to` must be an agent-identity label (a member-channel
+  // `group:` address is a room, never the peer — the inbox's `toLabel`
+  // rule) and its `from` must match the peer's registered labels. The
+  // verdict needs only the queue row, so it counts inside the queue-tail
+  // match like `from`/`channel` and never fails closed on the store.
+  const withExchange = withMatch === undefined ? undefined : (wake: BusWakeRow) =>
+    (target === undefined ? wake.to === ref : identityOf(wake.to) === target.identity.id) &&
+    withMatch(wake.from);
   const page = readWakeRows(sinceAt, options, read.registry, wake =>
     (parsed.id === undefined || wake.id === parsed.id) &&
     (channelPrefix === undefined || wake.to.startsWith(channelPrefix)) &&
+    (parsed.topic === undefined || groupAddressTopicOf(wake.to) === parsed.topic) &&
     (fromMatch === undefined || fromMatch(wake.from)) &&
     (excludeFromMatch === undefined || !excludeFromMatch(wake.from)) &&
+    (withExchange === undefined || withExchange(wake)) &&
     // The addressee label folds to its identity exactly as the inbox read
     // and every other addressed-to match does; the channel self-exclusion
     // stays on the exact stored labels like `agentPendingAddressMatcher`.
@@ -1974,12 +2034,17 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * claim-holder fan-out writes, which no identity ref can name). Rows
  * carry the same `claimHolder`/`message` resolution `readAgentWakes`
  * annotates, so fleet triage costs the same zero extra reads; the
- * `since`/`job`/`from`/`excludeFrom`/`channel`/`contains`/`priority`/`before`/
+ * `since`/`job`/`from`/`excludeFrom`/`channel`/`topic`/`contains`/`priority`/`before`/
  * `thread`/`inReplyTo`/`bodyKind`/`result`
  * filters behave identically — `channel` keeps only hints whose own `to`
  * label sits under `group:<name>:*`, the room prefix every other bus read's
- * channel filter matches, decided on the address alone inside the
- * queue-tail match so `matched` counts it with the rest, `before` keeps
+ * channel filter matches, and `topic` keeps only hints whose own `to`
+ * label parses to that exact topic component of a well-formed
+ * `group:<room>:<topic>` address — the same `groupAddressTopicOf` verdict
+ * every bus read's shared group-topic filter applies, composing with
+ * `channel` into one room AND one topic — both decided on the address
+ * alone inside the queue-tail match so `matched` counts them with the
+ * rest, `before` keeps
  * only hints recorded strictly before its epoch-ms cutoff — the same
  * exclusive upper bound `readAgentWakes`' `filter.before` applies on the
  * hint's queue time — including the fail-closed
@@ -1993,7 +2058,12 @@ export function readAgentWakes(ref: string, sinceAt: number | undefined, options
  * wire id on a `bus.send` hint, the `wh-…` claim-holder id on those — the
  * same exact-id match `agents bus inbox`/`channel read`'s `id` apply,
  * decided on the queue row alone inside the queue-tail match so it
- * counts in `matched` and needs no referent resolution.
+ * counts in `matched` and needs no referent resolution. `filter.with`
+ * is the pairwise exchange filter `readAgentWakes` applies — but the
+ * fleet read names no addressee, so the agent side of the pair can never
+ * be proven and every hint fails the match: an honest empty page
+ * (`matched: 0`), never a widened one, the same rule `agents
+ * conversations --with` without `--agent` reports.
  */
 export function readAllWakes(sinceAt: number | undefined, options: UnifiedBusOptions = {},
   filter: WakeFilter = {}): AllWakesPage {
@@ -2009,8 +2079,15 @@ export function readAllWakes(sinceAt: number | undefined, options: UnifiedBusOpt
   const page = readWakeRows(sinceAt, options, read.registry, wake =>
     (parsed.id === undefined || wake.id === parsed.id) &&
     (channelPrefix === undefined || wake.to.startsWith(channelPrefix)) &&
+    (parsed.topic === undefined || groupAddressTopicOf(wake.to) === parsed.topic) &&
     (fromMatch === undefined || fromMatch(wake.from)) &&
-    (excludeFromMatch === undefined || !excludeFromMatch(wake.from)), parsed);
+    (excludeFromMatch === undefined || !excludeFromMatch(wake.from)) &&
+    // The pairwise exchange rule needs the addressee the per-agent read
+    // supplies; a fleet-wide read names no agent side, so `with` proves
+    // nothing here and matches nothing — the same honest empty
+    // `conversations --with` without `--agent` reports, never a widened
+    // page.
+    parsed.with === undefined, parsed);
   if (page.status !== 'ok') return page;
   return { status: 'ok', scope: 'fleet', wakes: page.wakes, matched: page.matched, truncated: page.truncated };
 }

@@ -68,14 +68,16 @@ describe('fleet coordination-claims api', () => {
 
   it('passes an unknown board through as unknown', async () => {
     const r = await call(createFleetCoordinationClaimsApi({ read: () => board([], { state: 'unknown', expiredClaims: null }), now: () => NOW }));
-    expect(r.body).toMatchObject({ state: 'unknown', claims: [], expiredClaims: null });
+    expect(r.body).toMatchObject({ state: 'unknown', claims: [], expiredClaims: null,
+      coverage: { matched: null, omitted: null }, reason: 'coordination ledger: reader failed' });
   });
 
-  it('caps claims at 50, newest first', async () => {
+  it('caps claims at 50, newest first, with coverage reporting the truncation', async () => {
     const many = Array.from({ length: 60 }, (_, i) => claim(i));
     const r = await call(createFleetCoordinationClaimsApi({ read: () => board(many), now: () => NOW }));
     expect(r.body.claims).toHaveLength(50);
     expect(r.body.claims[0].id).toBe('claim-59');
+    expect(r.body.coverage).toEqual({ matched: 60, omitted: 10 });
   });
 
   it('rejects non-GET with 405 and ignores other paths', async () => {

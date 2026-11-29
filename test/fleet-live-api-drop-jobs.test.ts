@@ -5,7 +5,7 @@
  *
  *   POST {id, lane, tier, body} → 201 {v:1, status:'written', file, bytes, at}
  *   invalid input → 400 {status:'invalid', reasons}; used id → 409
- *   {status:'exists'}; 40+ queued prompts → 507 {status:'full'}; write
+ *   {status:'exists'}; 40+ RQ-PHX ready rows → 507 {status:'full'}; write
  *   failure → 503. GET → {v:1, items:[…]} ({v:1, items:[]} when empty).
  *   No read session → 401 on the GET; dispatch off → 404 on the POST.
  */
@@ -109,7 +109,7 @@ describe('POST /api/verse/fleet/live/drop-jobs', () => {
     expect(fs.readFileSync(dropFile(GOOD.id), 'utf8')).toBe(first);
   });
 
-  it('answers 409 when the id is already queued or launched', async () => {
+  it('answers 409 when the id has a spent or launched prompt', async () => {
     const { port, mutate } = await boot();
     fs.mkdirSync(path.join(runsRoot, 'queue', 'prompts'), { recursive: true });
     fs.writeFileSync(path.join(runsRoot, 'queue', 'prompts', `${DROP_JOB_FILE_PREFIX}${GOOD.id}.md`), 'x');
@@ -143,12 +143,25 @@ describe('POST /api/verse/fleet/live/drop-jobs', () => {
     expect((await request(port, 'POST', ROUTE, mutate, fat)).status).toBe(413);
   });
 
-  it('answers 507 when the prompt queue already holds forty jobs', async () => {
+  it('accepts a new job with many spent prompts and few ready rows', async () => {
     const { port, mutate } = await boot();
-    const prompts = path.join(runsRoot, 'queue', 'prompts');
+    const queue = path.join(runsRoot, 'queue');
+    const prompts = path.join(queue, 'prompts');
     fs.mkdirSync(prompts, { recursive: true });
-    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(prompts, `${DROP_JOB_FILE_PREFIX}FILL${String(i).padStart(3, '0')}.md`), 'x');
-    fs.writeFileSync(path.join(prompts, 'not-a-job.md'), 'x'); // ignored by the count
+    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(prompts, `RQ-PHX-OLD${i}.md`), 'spent');
+    fs.writeFileSync(path.join(queue, 'ready.tsv'), 'RQ-PHX-NEW\tphantom\tclaude\twork\tprompts/RQ-PHX-NEW.md\n');
+    const res = await request(port, 'POST', ROUTE, mutate, JSON.stringify(GOOD));
+    expect(res.status).toBe(201);
+    expect(res.json).toMatchObject({ status: 'written' });
+    expect(fs.existsSync(dropFile(GOOD.id))).toBe(true);
+  });
+
+  it('answers 507 when ready.tsv holds forty RQ-PHX rows', async () => {
+    const { port, mutate } = await boot();
+    const queue = path.join(runsRoot, 'queue');
+    fs.mkdirSync(queue);
+    const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-FILL${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-FILL${i}.md`);
+    fs.writeFileSync(path.join(queue, 'ready.tsv'), rows.join('\n'));
     const res = await request(port, 'POST', ROUTE, mutate, JSON.stringify(GOOD));
     expect(res.status).toBe(507);
     expect(res.json).toMatchObject({ status: 'full' });

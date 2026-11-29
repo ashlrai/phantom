@@ -34,6 +34,7 @@ it('projects real numeric observations, offline nodes, per-source failures and e
 it('binds local identity only through explicit pool config; merges freshest registry/mirror and live fenced claims', async () => {
   const f = await fixture();
   const mirror = structuredClone(f.state); mirror.nodes[0]!.heartbeatAt = now; mirror.nodes[0]!.expiresAt = now + 1000;
+  mirror.leader = { nodeId: 'muse', session: 1, token: 1, expiresAt: now + 250 };
   mirror.jobs = [{ id: 'RQ-REMOTE', owner: 'team', state: 'running', claim: { nodeId: 'muse', session: 1, token: 1, leaderToken: 1, jobId: 'RQ-REMOTE', expiresAt: now + 500 } }];
   await writeFile(join(f.root, 'node-pool', 'primary-mirror.json'), JSON.stringify(mirror));
   let view = await readFleetCompute(f.options);
@@ -48,10 +49,29 @@ it('binds local identity only through explicit pool config; merges freshest regi
   expect(view.sources.witness).toBe('loaded');
   expect(view.nodes[0]!.jobs).toEqual([]); // a newer witness completion wins a tied heartbeat
 });
+it('keeps a claim during leader renewal and drops it when the issuing session expires', async () => {
+  const f = await fixture();
+  f.state.sequence = 3;
+  Object.assign(f.state.nodes[0]!, { heartbeatAt: now, expiresAt: now + 1000 });
+  f.state.nodes.push({ nodeId: 'coordinator', session: 2, heartbeatAt: now, expiresAt: now + 300 });
+  f.state.leader = { nodeId: 'coordinator', session: 2, token: 3, expiresAt: now + 250 };
+  f.state.jobs = [{ id: 'RQ-REMOTE', owner: 'team', state: 'running',
+    claim: { nodeId: 'muse', session: 1, token: 1, leaderToken: 3, jobId: 'RQ-REMOTE', expiresAt: now + 500 } }];
+  await writeFile(join(f.root, 'nodes', 'nodes.json'), JSON.stringify(f.state));
+
+  const renewing = await readFleetCompute({ ...f.options, now: now + 250 });
+  expect(renewing.nodes.find(n => n.id === 'muse')).toMatchObject({ state: 'ready', jobs: [{ job: 'RQ-REMOTE' }] });
+  const fenced = await readFleetCompute({ ...f.options, now: now + 300 });
+  expect(fenced.nodes.find(n => n.id === 'muse')).toMatchObject({ state: 'ready', jobs: [] });
+  expect(fenced.pool?.claims).toBe(0);
+});
 it('frees claims fenced by an expired node record, matching the router\'s actionableClaim', async () => {
   const f = await fixture();
   // The fixture record is already expired; its claim is not. The router frees
   // that claim's capacity at once, so the projection must not show it held.
+  f.state.sequence = 2;
+  f.state.nodes.push({ nodeId: 'coordinator', session: 2, heartbeatAt: now, expiresAt: now + 1000 });
+  f.state.leader = { nodeId: 'coordinator', session: 2, token: 1, expiresAt: now + 250 };
   f.state.jobs = [{ id: 'RQ-FENCED', owner: 'team', state: 'running',
     claim: { nodeId: 'muse', session: 1, token: 1, leaderToken: 1, jobId: 'RQ-FENCED', expiresAt: now + 500 } }];
   await writeFile(join(f.root, 'nodes', 'nodes.json'), JSON.stringify(f.state));

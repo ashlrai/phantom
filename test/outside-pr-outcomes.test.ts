@@ -8,7 +8,9 @@
  *     against the standing revert ledger (`owner/name#N` keys).
  *   - gh absent → sourceState 'missing'; an unreadable revert ledger marks
  *     every verdict 'unknown', never "not reverted"; a missing ledger is an
- *     honest empty evidence set.
+ *     honest empty evidence set. The author/agent rollups split every merge
+ *     into reverted/kept/unknown so unsupported verdicts never read as held
+ *     work (reverted + kept + unknown === prs).
  *   - agent is convention attribution only (recorded branch/login
  *     convention, null when unmatched); model is always null — gh records
  *     no model.
@@ -24,8 +26,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  listOutsidePrClosures,
   listOutsidePrOutcomes,
   outsidePrAgentAttribution,
+  type ListOutsidePrClosuresOptions,
   type ListOutsidePrOutcomesOptions,
 } from '../src/core/fleet/outside-pr-outcomes.js';
 import { recordRevertOutcomes } from '../src/core/improve/revert-ledger.js';
@@ -57,7 +61,7 @@ const MERGED_ROWS = [
     number: 7, title: 'outside fix', author: { login: 'ext-dev' }, headRefName: 'fix/thing',
     mergedAt: '2026-11-15T00:00:00Z', createdAt: '2026-11-14T00:00:00Z',
     latestReviews: [{ author: { login: 'rev-a' } }, { author: { login: 'rev-b' } }],
-    reviewDecision: 'APPROVED',
+    reviewDecision: 'APPROVED', additions: 42, deletions: 7, changedFiles: 3,
   },
   { number: 8, title: 'fleet bridge', author: { login: 'ext-dev' }, headRefName: 'codex-bridge/RQ-FAKE-1', mergedAt: '2026-11-16T00:00:00Z' },
   { number: 9, title: 'fleet bot', author: { login: 'ashlr-fleet[bot]' }, headRefName: 'fix/bot', mergedAt: '2026-11-16T00:00:00Z' },
@@ -118,6 +122,7 @@ describe('listOutsidePrOutcomes', () => {
     expect(byNumber.get(7)).toMatchObject({
       author: 'ext-dev', agent: null, model: null, reverted: 'no', mergedAt: '2026-11-15T00:00:00.000Z',
       createdAt: '2026-11-14T00:00:00.000Z', reviews: { decision: 'APPROVED', latest: 2 },
+      diff: { additions: 42, deletions: 7, changedFiles: 3 },
     });
     expect(byNumber.get(11)).toMatchObject({ author: 'other-dev', reverted: 'yes' });
     // gh's empty latestReviews is a real "merged unreviewed" signal, not missing evidence.
@@ -127,19 +132,19 @@ describe('listOutsidePrOutcomes', () => {
       author: 'other-dev', reverted: 'no',
       reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
     });
-    // No recorded open/review fields → honest nulls, never a guessed zero.
-    expect(byNumber.get(13)).toMatchObject({ author: null, reverted: 'no', createdAt: null, reviews: null });
+    // No recorded open/review/diff fields → honest nulls, never guessed zeros.
+    expect(byNumber.get(13)).toMatchObject({ author: null, reverted: 'no', createdAt: null, reviews: null, diff: null });
     // Author rollup stays per-login: agent/model are always null there —
     // one login pushes work for many agents.
     expect(result.authors).toEqual([
-      { author: 'other-dev', agent: null, model: null, prs: 2, reverted: 1 },
-      { author: null, agent: null, model: null, prs: 1, reverted: 0 },
-      { author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0 },
+      { author: 'other-dev', agent: null, model: null, prs: 2, reverted: 1, kept: 1, unknown: 0 },
+      { author: null, agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+      { author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
     ]);
     // Agent rollup: none of these heads/logins match a known convention,
     // so every PR lands in the honest unattributed bucket.
     expect(result.agents).toEqual([
-      { agent: null, model: null, prs: 4, reverted: 1 },
+      { agent: null, model: null, prs: 4, reverted: 1, kept: 3, unknown: 0 },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/scratch|\/Users\/|github\.com|ghp_|token/i);
   });
@@ -157,13 +162,19 @@ describe('listOutsidePrOutcomes', () => {
     const result = await listOutsidePrOutcomes(await fixtureOpts({ revertLedgerPath: bad }));
     expect(result.revertLedger).toBe('unreadable');
     expect(result.repos[0]!.prs.every((pr) => pr.reverted === 'unknown')).toBe(true);
-    expect(result.authors.every((a) => a.reverted === 0)).toBe(true);
+    // Rollups keep the three verdicts distinct: an unreadable ledger marks
+    // every merge 'unknown', never a kept ('no') record.
+    expect(result.authors.every((a) => a.reverted === 0 && a.kept === 0 && a.unknown === a.prs)).toBe(true);
+    expect(result.agents.every((a) => a.reverted === 0 && a.kept === 0 && a.unknown === a.prs)).toBe(true);
   });
 
   it('treats a missing revert ledger as honest empty evidence', async () => {
     const result = await listOutsidePrOutcomes(await fixtureOpts({ revertLedgerPath: join(scratch, 'nope.jsonl') }));
     expect(result.revertLedger).toBe('missing');
     expect(result.repos[0]!.prs.every((pr) => pr.reverted === 'no')).toBe(true);
+    // 'no' verdicts tally as kept, never unknown — the ledger read cleanly, it is just empty.
+    expect(result.authors.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
+    expect(result.agents.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
   });
 
   it('degrades per-repo when gh returns an unparseable list', async () => {
@@ -215,6 +226,92 @@ describe('listOutsidePrOutcomes', () => {
     expect(byNumber.get(34)).toMatchObject({ createdAt: null, reviews: { decision: null, latest: 1 } });
   });
 
+  it('parses gh\'s recorded diff size and drops partial or malformed triples', async () => {
+    const rows = [
+      {
+        number: 50, title: 'sized', author: { login: 'ext-dev' }, headRefName: 'fix/a',
+        mergedAt: '2026-11-15T00:00:00Z', additions: 100, deletions: 25, changedFiles: 6,
+      },
+      // An empty diff is still recorded evidence — real zeros, not missing.
+      {
+        number: 51, title: 'empty diff', author: { login: 'ext-dev' }, headRefName: 'fix/b',
+        mergedAt: '2026-11-15T00:00:00Z', additions: 0, deletions: 0, changedFiles: 0,
+      },
+      // A partial triple never counts — the whole record reads null.
+      {
+        number: 52, title: 'partial', author: { login: 'ext-dev' }, headRefName: 'fix/c',
+        mergedAt: '2026-11-15T00:00:00Z', additions: 10, deletions: 2,
+      },
+      {
+        number: 53, title: 'negative', author: { login: 'ext-dev' }, headRefName: 'fix/d',
+        mergedAt: '2026-11-15T00:00:00Z', additions: -1, deletions: 2, changedFiles: 1,
+      },
+      {
+        number: 54, title: 'float', author: { login: 'ext-dev' }, headRefName: 'fix/e',
+        mergedAt: '2026-11-15T00:00:00Z', additions: 1.5, deletions: 2, changedFiles: 1,
+      },
+      // No diff fields at all → honest null, never a guessed zero.
+      {
+        number: 55, title: 'no fields', author: { login: 'ext-dev' }, headRefName: 'fix/f',
+        mergedAt: '2026-11-15T00:00:00Z',
+      },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh: fakeGh(rows) }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(50)?.diff).toEqual({ additions: 100, deletions: 25, changedFiles: 6 });
+    expect(byNumber.get(51)?.diff).toEqual({ additions: 0, deletions: 0, changedFiles: 0 });
+    expect(byNumber.get(52)?.diff).toBeNull();
+    expect(byNumber.get(53)?.diff).toBeNull();
+    expect(byNumber.get(54)?.diff).toBeNull();
+    expect(byNumber.get(55)?.diff).toBeNull();
+  });
+
+  it('reads bounded per-PR check-rollup CI verdicts for surviving outside PRs only', async () => {
+    const rows = [
+      { number: 40, title: 'green', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z' },
+      { number: 41, title: 'red', author: { login: 'ext-dev' }, headRefName: 'fix/b', mergedAt: '2026-11-14T00:00:00Z' },
+      { number: 42, title: 'pending', author: { login: 'ext-dev' }, headRefName: 'fix/c', mergedAt: '2026-11-13T00:00:00Z' },
+      { number: 43, title: 'no checks', author: { login: 'ext-dev' }, headRefName: 'fix/d', mergedAt: '2026-11-12T00:00:00Z' },
+      { number: 44, title: 'non-array rollup', author: { login: 'ext-dev' }, headRefName: 'fix/e', mergedAt: '2026-11-11T00:00:00Z' },
+      { number: 45, title: 'fleet bridge', author: { login: 'ext-dev' }, headRefName: 'codex-bridge/RQ-X', mergedAt: '2026-11-10T00:00:00Z' },
+      { number: 46, title: 'missing field', author: { login: 'ext-dev' }, headRefName: 'fix/f', mergedAt: '2026-11-09T00:00:00Z' },
+    ];
+    const views: string[] = [];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('pr view')) {
+        const n = args[2]!;
+        views.push(n);
+        if (n === '44') return JSON.stringify({ statusCheckRollup: 'oops' });
+        if (n === '46') return '{}';
+        const rollups: Record<string, unknown> = {
+          '40': [{ name: 'Merge Gate', conclusion: 'SUCCESS', status: 'COMPLETED' }],
+          '41': [
+            { name: 'Merge Gate', conclusion: 'FAILURE', status: 'COMPLETED' },
+            { name: 'test', conclusion: 'SUCCESS', status: 'COMPLETED' },
+          ],
+          '42': [{ name: 'test', status: 'IN_PROGRESS' }],
+          '43': [],
+        };
+        return JSON.stringify({ statusCheckRollup: rollups[n] });
+      }
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(40)?.ci).toBe('success');
+    expect(byNumber.get(41)?.ci).toBe('failure');
+    expect(byNumber.get(42)?.ci).toBe('pending');
+    // An empty rollup is the real "no CI ran" signal, distinct from unreadable evidence.
+    expect(byNumber.get(43)?.ci).toBe('none');
+    expect(byNumber.get(44)?.ci).toBeNull();
+    expect(byNumber.get(46)?.ci).toBeNull();
+    // Fleet-branch rows are filtered before the CI pass — they never cost a pr view call.
+    expect(views.sort()).toEqual(['40', '41', '42', '43', '44', '46']);
+  });
+
   it('honours --days window and drops malformed rows', async () => {
     const rows = [
       ...MERGED_ROWS,
@@ -253,10 +350,146 @@ describe('listOutsidePrOutcomes', () => {
     // Sort: prs desc, then agent name with the unattributed (null) bucket
     // first on ties — the same convention the authors rollup applies.
     expect(result.agents).toEqual([
-      { agent: 'devin', model: null, prs: 3, reverted: 0 },
-      { agent: null, model: null, prs: 1, reverted: 0 },
-      { agent: 'cursor', model: null, prs: 1, reverted: 1 },
+      { agent: 'devin', model: null, prs: 3, reverted: 0, kept: 3, unknown: 0 },
+      { agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 },
+      { agent: 'cursor', model: null, prs: 1, reverted: 1, kept: 0, unknown: 0 },
     ]);
+  });
+});
+
+const CLOSED_ROWS = [
+  {
+    number: 30, title: 'closed outside fix', author: { login: 'ext-dev' }, headRefName: 'fix/thing',
+    closedAt: '2026-11-16T00:00:00Z', createdAt: '2026-11-10T00:00:00Z',
+    latestReviews: [{ author: { login: 'rev-a' } }], reviewDecision: 'CHANGES_REQUESTED',
+    additions: 10, deletions: 3, changedFiles: 2,
+  },
+  { number: 31, title: 'fleet bridge', author: { login: 'ext-dev' }, headRefName: 'codex-bridge/RQ-FAKE-2', closedAt: '2026-11-15T00:00:00Z' },
+  { number: 32, title: 'fleet bot', author: { login: 'ashlr-fleet[bot]' }, headRefName: 'fix/bot', closedAt: '2026-11-15T00:00:00Z' },
+  { number: 33, title: 'old close', author: { login: 'ext-dev' }, headRefName: 'old/branch', closedAt: '2026-08-01T00:00:00Z' },
+  // #34 carries no open/review/diff fields — honest nulls, never guessed zeros.
+  { number: 34, title: 'ghost close', author: null, headRefName: 'feat/z', closedAt: '2026-11-14T00:00:00Z' },
+];
+
+function fakeClosedGh(rows: unknown = CLOSED_ROWS): NonNullable<ListOutsidePrClosuresOptions['gh']> {
+  return async (_cwd, args) => {
+    const key = args.join(' ');
+    if (key === '--version') return 'gh version 2.99.0';
+    if (key.startsWith('pr list')) return JSON.stringify(rows);
+    return null;
+  };
+}
+
+async function closureOpts(extra: Partial<ListOutsidePrClosuresOptions> = {}): Promise<ListOutsidePrClosuresOptions> {
+  return {
+    runsDir: join(scratch, 'runs-empty'),
+    homeDir: scratch,
+    workspaceDir: scratch,
+    gh: fakeClosedGh(),
+    runningJobs: () => [],
+    repoIdentity: () => 'acme/widgets',
+    now: () => NOW,
+    ...extra,
+  };
+}
+
+describe('listOutsidePrClosures', () => {
+  it('lists closed-without-merge outside PRs in-window with the same evidence fields', async () => {
+    const result = await listOutsidePrClosures(await closureOpts());
+    expect(result.v).toBe(1);
+    expect(result.sourceState).toBe('healthy');
+    expect(result.windowDays).toBe(30);
+    expect(result.repos).toHaveLength(1);
+    const repo = result.repos[0]!;
+    // Fleet-branch, fleet-bot and out-of-window rows are excluded; closedAt desc.
+    expect(repo.listed).toBe(5);
+    expect(repo.prs.map((pr) => pr.number)).toEqual([30, 34]);
+    const byNumber = new Map(repo.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(30)).toMatchObject({
+      author: 'ext-dev', agent: null, model: null, closedAt: '2026-11-16T00:00:00.000Z',
+      createdAt: '2026-11-10T00:00:00.000Z',
+      reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
+      diff: { additions: 10, deletions: 3, changedFiles: 2 },
+    });
+    // gh's recorded close evidence rides the row; a close carries no
+    // merge-only fields at all — no mergedAt member, no reverted verdict.
+    expect(byNumber.get(30)).not.toHaveProperty('mergedAt');
+    expect(byNumber.get(30)).not.toHaveProperty('reverted');
+    expect(byNumber.get(34)).toMatchObject({ author: null, createdAt: null, reviews: null, diff: null });
+    expect(JSON.stringify(result)).not.toMatch(/scratch|\/Users\/|github\.com|ghp_|token/i);
+  });
+
+  it('asks gh for --state closed and never --state merged', async () => {
+    const calls: string[] = [];
+    const gh: NonNullable<ListOutsidePrClosuresOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(CLOSED_ROWS);
+      if (key.startsWith('pr view')) return JSON.stringify({ statusCheckRollup: [] });
+      return null;
+    };
+    const result = await listOutsidePrClosures(await closureOpts({ gh }));
+    expect(result.repos[0]!.prs.length).toBeGreaterThan(0);
+    const listCalls = calls.filter((c) => c.startsWith('pr list'));
+    expect(listCalls).toHaveLength(1);
+    expect(listCalls[0]).toContain('--state closed');
+    expect(listCalls[0]).not.toContain('--state merged');
+  });
+
+  it('reads bounded per-PR CI verdicts for surviving closures only', async () => {
+    const rows = [
+      { number: 50, title: 'green', author: { login: 'ext-dev' }, headRefName: 'fix/a', closedAt: '2026-11-15T00:00:00Z' },
+      { number: 51, title: 'red', author: { login: 'ext-dev' }, headRefName: 'fix/b', closedAt: '2026-11-14T00:00:00Z' },
+      { number: 52, title: 'fleet bridge', author: { login: 'ext-dev' }, headRefName: 'codex-bridge/RQ-X', closedAt: '2026-11-13T00:00:00Z' },
+      { number: 53, title: 'no rollup', author: { login: 'ext-dev' }, headRefName: 'fix/d', closedAt: '2026-11-12T00:00:00Z' },
+    ];
+    const views: string[] = [];
+    const gh: NonNullable<ListOutsidePrClosuresOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('pr view')) {
+        const n = args[2]!;
+        views.push(n);
+        if (n === '53') return JSON.stringify({});
+        const rollups: Record<string, unknown> = {
+          '50': [{ name: 'Merge Gate', conclusion: 'SUCCESS', status: 'COMPLETED' }],
+          '51': [{ name: 'test', conclusion: 'FAILURE', status: 'COMPLETED' }],
+        };
+        return JSON.stringify({ statusCheckRollup: rollups[n] });
+      }
+      return null;
+    };
+    const result = await listOutsidePrClosures(await closureOpts({ gh }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(50)?.ci).toBe('success');
+    expect(byNumber.get(51)?.ci).toBe('failure');
+    expect(byNumber.get(53)?.ci).toBeNull();
+    // Fleet-branch rows are filtered before the CI pass — no pr view call for #52.
+    expect(views.sort()).toEqual(['50', '51', '53']);
+  });
+
+  it('returns missing when gh cannot run at all and degrades on unparseable lists', async () => {
+    const missing = await listOutsidePrClosures(await closureOpts({ gh: async () => null }));
+    expect(missing).toMatchObject({ sourceState: 'missing', repos: [] });
+
+    const gh: NonNullable<ListOutsidePrClosuresOptions['gh']> = async (_cwd, args) =>
+      args.join(' ') === '--version' ? 'gh version 2.99.0' : 'garbage';
+    const degraded = await listOutsidePrClosures(await closureOpts({ gh }));
+    expect(degraded.sourceState).toBe('degraded');
+    expect(degraded.repos[0]).toMatchObject({ state: 'degraded', prs: [] });
+  });
+
+  it('attributes agent by the same branch/login convention as the merged read', async () => {
+    const rows = [
+      { number: 60, title: 'devin session', author: { login: 'ext-dev' }, headRefName: 'devin/1700000000-fix-thing', closedAt: '2026-11-15T00:00:00Z' },
+      { number: 61, title: 'human branch', author: { login: 'ext-dev' }, headRefName: 'feat/plain', closedAt: '2026-11-14T00:00:00Z' },
+    ];
+    const result = await listOutsidePrClosures(await closureOpts({ gh: fakeClosedGh(rows) }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(60)).toMatchObject({ agent: 'devin', model: null });
+    expect(byNumber.get(61)).toMatchObject({ agent: null, model: null });
   });
 });
 

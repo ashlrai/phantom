@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { planFleetShed } from '../src/core/fleet/shed-plan.js';
 import { cmdFleetShedPlan } from '../src/cli/fleet-shed-plan.js';
@@ -29,6 +31,23 @@ describe('fleet shed plan', () => {
     expect(planFleetShed({ ...fixture, mem_free_pct: 31 }, now).lanes[0]?.recommendation).toBe('keep');
   });
   it.each([
+    { held: true, target: 9, effective_target: 9 },
+    { held: false, target: 9, effective_target: 0 },
+    { held: false, target: 0 },
+  ])('skips an active lane with admission already stopped (%j)', restriction => {
+    const local = { running: 9, ...restriction };
+    const plan = planFleetShed({
+      ...fixture, lanes: { 'codex-local': local, claude: { running: 3, target: 5, effective_target: 3, held: false } },
+    }, now);
+    expect(plan.lanes).toMatchObject([
+      { lane: 'codex-local', running: 9, recommendation: 'keep' },
+      { lane: 'claude', recommendation: 'shed' },
+    ]);
+    expect(plan.nextAction).toBe('Reduce claude admission first, then check memory again.');
+    expect(planFleetShed({ ...fixture, lanes: { 'codex-local': local } }, now).nextAction)
+      .toBe('Check running lanes and memory before changing admission.');
+  });
+  it.each([
     undefined,
     'invalid',
     new Date(now + 1).toISOString(),
@@ -56,7 +75,9 @@ describe('fleet shed plan', () => {
       expect(await cmdFleetShedPlan([], async () => JSON.stringify(current))).toBe(0);
       expect(String(log.mock.calls[1]?.[0])).toContain('Reduce codex-local admission first');
       expect(await cmdFleetShedPlan(['--json'], async () => 'bad secret')).toBe(2);
-      expect(String(log.mock.calls[2]?.[0])).not.toContain('bad secret');
+      const statusPath = join(homedir(), '.ashlr-runs', 'queue', 'status.json');
+      expect(String(log.mock.calls[2]?.[0])).toBe(
+        JSON.stringify({ schema: 'fleet.shed-plan.v1', readOnly: true, error: `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.` }));
     } finally { log.mockRestore(); }
   });
 });

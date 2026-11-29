@@ -53,7 +53,7 @@ export function projectTeammateTasks(raw: Raw, nowIso: string, filter?: Teammate
   });
   const filtered = filter !== undefined && Object.keys(filter).length > 0;
   return { schema: raw.schema, asOf: nowIso, counts, rows, truncated: sorted.length > MAX_ROWS,
-    ...(filtered ? { selection: filter, matched: selected.length > 0 } : {}) };
+    ...(filtered ? { selection: filter, matched: selected.length } : {}) };
 }
 
 /** Default binding read: the MCP reader joined by exact selectors over the same snapshot; unreadable evidence is 'unavailable'. */

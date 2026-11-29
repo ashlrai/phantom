@@ -109,6 +109,53 @@ describe('claims', () => {
     expect(nextBacklogItem([newerFailed, newerRunning], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
   });
 
+  it('a second consecutive unmerged ending doubles the wait; the streak orders by creation, not end time', () => {
+    // Two unmerged endings in a row: the newest ended 4 days ago — past the
+    // 3-day first-ending window but inside the doubled 6-day second one.
+    const older = task(FIRST, 'failed', 10 * DAY, 11 * DAY);
+    const newer = task(FIRST, 'closed', 4 * DAY, 5 * DAY);
+    expect(nextBacklogItem([older, newer], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    // Same pair with the newest ending 7 days ago clears the 6-day window.
+    const olderLate = task(FIRST, 'failed', 20 * DAY, 21 * DAY);
+    const newerLate = task(FIRST, 'closed', 7 * DAY, 8 * DAY);
+    expect(nextBacklogItem([olderLate, newerLate], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
+    // The newest task is picked by creation like every other claim rule: an
+    // older-created task that ended more recently does not become "newest".
+    // olderCreated ended 2 days ago but was created first; newerCreated
+    // ended 8 days ago. Streak 2 → 6-day wait measured from newerCreated's
+    // ending → released (an end-time ordering would still be inside it).
+    const olderCreated = task(FIRST, 'failed', 2 * DAY, 20 * DAY);
+    const newerCreated = task(FIRST, 'failed', 8 * DAY, 10 * DAY);
+    expect(nextBacklogItem([olderCreated, newerCreated], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
+  });
+
+  it('each further consecutive unmerged ending doubles again, up to the 30-day cap', () => {
+    const tail = [
+      task(FIRST, 'failed', 70 * DAY, 71 * DAY),
+      task(FIRST, 'expired', 60 * DAY, 61 * DAY),
+      task(FIRST, 'closed', 50 * DAY, 51 * DAY),
+      task(FIRST, 'failed', 46 * DAY, 47 * DAY),
+    ];
+    // Five consecutive unmerged endings: the uncapped doubling asks 48 days,
+    // the cap holds the wait at 30 — so 26 days is still claimed.
+    const claimed = [...tail, task(FIRST, 'closed', 26 * DAY, 27 * DAY)];
+    expect(nextBacklogItem(claimed, 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    // 31 days clears the cap — and would still sit inside an uncapped 48-day wait.
+    const released = [...tail, task(FIRST, 'closed', 31 * DAY, 32 * DAY)];
+    expect(nextBacklogItem(released, 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
+  });
+
+  it('a merged, no-change or still-running older task breaks the consecutive-ending streak', () => {
+    const noChange = { ...task(FIRST, 'closed', 30 * DAY, 31 * DAY), report: { status: 'no-change' as const, summary: 'Already fixed.', testsRun: [], risks: [] } };
+    const failed = task(FIRST, 'failed', 4 * DAY, 5 * DAY);
+    // The failed newest is the FIRST unmerged ending in a row: 3-day window, not 6.
+    expect(nextBacklogItem([noChange, failed], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
+    const merged = task(FIRST, 'merged', 30 * DAY, 31 * DAY);
+    expect(nextBacklogItem([merged, failed], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
+    const running = task(FIRST, 'running', 0, 40 * DAY);
+    expect(nextBacklogItem([running, failed], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
+  });
+
   it('returns null when everything is claimed', () => {
     const tasks = BUILTIN_IMPROVEMENT_BACKLOG.map((i) => task(i.id, 'running'));
     expect(nextBacklogItem(tasks, 'ashlrai/ashlr-hub', NOW)).toBeNull();
@@ -226,5 +273,57 @@ describe('re-assertion', () => {
     const running = task('ev-4', 'running', 0, DAY);
     appendUserBacklogItems([item('ev-4', { priority: 1 })], T_AGAIN);
     expect(readCloudBacklog([merged, running], NOW).items.find((i) => i.id === 'ev-4')).toMatchObject({ claimedBy: running.id, lastState: 'running' });
+  });
+});
+
+describe('area merge outcomes', () => {
+  const MERGE_SHA = 'a'.repeat(40);
+  const mergedTask = (itemId: string, prNumber: number): CloudTaskV1 => ({
+    ...task(itemId, 'merged', DAY, 2 * DAY),
+    pr: { number: prNumber, url: `https://github.com/ashlrai/phantom/pull/${prNumber}`, state: 'merged', draft: false, title: 't' },
+    outcome: { observedAt: NOW.toISOString(), headSha: null, mergeSha: MERGE_SHA, ci: 'success', failedChecks: [], reviewDecision: null, changesRequested: 0 },
+  });
+
+  it('orders unmeasured areas by merge/revert evidence: held first, revert-dominated last', () => {
+    appendUserBacklogItems([
+      item('ao-held', { priority: 2, area: 'alpha-zone' }),
+      item('ao-none', { priority: 2, area: 'beta-zone' }),
+      item('ao-bad', { priority: 2, area: 'gamma-zone' }),
+    ]);
+    const pinned = new Map([
+      ['alpha-zone', { held: 3, reverted: 0 }],
+      ['gamma-zone', { held: 0, reverted: 3 }],
+    ]);
+    const ids = readCloudBacklog([], NOW, pinned).items.map((i) => i.id);
+    expect(ids.indexOf('ao-held')).toBeLessThan(ids.indexOf('ao-none'));
+    expect(ids.indexOf('ao-none')).toBeLessThan(ids.indexOf('ao-bad'));
+    // With every built-in claimed, the held area is the next pick.
+    const claimAll = BUILTIN_IMPROVEMENT_BACKLOG.map((i) => task(i.id, 'running'));
+    expect(nextBacklogItem(claimAll, 'ashlrai/ashlr-hub', NOW, new Set(), pinned)?.id).toBe('ao-held');
+  });
+
+  it('a single standing revert does not demote an area, and held merges alone never promote past measured leverage', () => {
+    appendUserBacklogItems([
+      item('ao-one', { priority: 2, area: 'one-revert' }),
+      item('ao-two', { priority: 2, area: 'two-reverts' }),
+    ]);
+    const pinned = new Map([
+      ['one-revert', { held: 0, reverted: 1 }],
+      ['two-reverts', { held: 1, reverted: 2 }],
+    ]);
+    const ids = readCloudBacklog([], NOW, pinned).items.map((i) => i.id);
+    // one-revert stays in the unmeasured tier (file order keeps it ahead);
+    // two-reverts is revert-dominated and drops behind it.
+    expect(ids.indexOf('ao-one')).toBeLessThan(ids.indexOf('ao-two'));
+  });
+
+  it('folds the tasks\' own merge evidence when no pinned map is given', () => {
+    appendUserBacklogItems([
+      item('ao-real-held', { priority: 2, area: 'real-zone' }),
+      item('ao-real-none', { priority: 2, area: 'plain-zone' }),
+    ]);
+    const t = mergedTask('ao-real-held', 42);
+    const ids = readCloudBacklog([t], NOW).items.map((i) => i.id);
+    expect(ids.indexOf('ao-real-held')).toBeLessThan(ids.indexOf('ao-real-none'));
   });
 });

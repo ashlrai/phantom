@@ -33,7 +33,7 @@ test('pool dispatch prefers measured free slots and shares one host budget acros
   f.add('mbp-w1', { hostId: 'mbp', slots: 3 }); f.add('mbp-w2', { hostId: 'mbp', slots: 3 });
   f.add('air', { slots: 1 }); f.add('held', { slots: 0, held: 'memory-pressure' });
   for (let i = 0; i < 6; i++) f.enqueue(`j${i}`);
-  expect(f.plan().map(r => r.nodeId)).toEqual(['mbp-w1', 'mbp-w1', 'air', 'mbp-w1', null, null]);
+  expect(f.plan().map(r => r.nodeId)).toEqual(['mbp-w1', 'mbp-w2', 'air', 'mbp-w1', null, null]);
   const node = f.state.nodes[0]!;
   expect(f.run('pull', ['--node', node.nodeId, '--session', String(node.session)]).pulled).toBe(true);
   const report = projectFleetAwareness(f.state, f.now(), { schema: 'dispatchd.status.v1', last_tick: new Date(f.now()).toISOString(), paused: null,
@@ -42,6 +42,11 @@ test('pool dispatch prefers measured free slots and shares one host budget acros
   expect(report.lanes[0]).toMatchObject({ running: 2, target: 5, effectiveTarget: 4, floor: 1, queued: 6, available: 2 });
   expect(report.queue).toEqual({ nodePending: 5, laneQueued: 6 });
   expect(f.plan().filter(r => r.nodeId)).toHaveLength(3);
+  expect(f.plan()[0]).toMatchObject({ nodeId: 'mbp-w2', jobId: 'j1' });
+  const sibling = f.state.nodes.find(n => n.nodeId === 'mbp-w2')!;
+  expect(f.run('pull', ['--node', sibling.nodeId, '--session', String(sibling.session)])).toMatchObject({
+    pulled: true, job: { id: 'j1' },
+  });
 });
 
 test('unknown, stale, future and expired reports never become pool capacity; exact two-interval boundary is fresh', () => {
@@ -56,6 +61,40 @@ test('unknown, stale, future and expired reports never become pool capacity; exa
   const legacy = fixture(); legacy.run('join', ['--node', 'legacy', '--slots', '64']); legacy.enqueue();
   expect(legacy.plan()[0]?.nodeId).toBeNull();
   expect(projectFleetAwareness(legacy.state, legacy.now()).hosts[0]?.freeSlots).toBeNull();
+});
+
+test('late capacity reports cannot undo a host hold or hide its recovery', () => {
+  const f = fixture();
+  const worker = f.add('worker', { slots: 2 });
+  f.enqueue();
+  f.advance(1000);
+  f.beat('worker', { slots: 0, held: 'memory-pressure' });
+  f.advance(1000);
+  f.run('beat', ['--node', worker.nodeId, '--session', String(worker.session), '--slots', '2',
+    '--capacity', JSON.stringify({ ...worker.capacity, sampledAtMs: f.now() - 2000, held: null, slots: 2 })]);
+  expect(worker.heartbeatAt).toBe(f.now());
+  expect(worker.slots).toBe(0);
+  expect(f.plan()[0]?.nodeId).toBeNull();
+  const pull = () => f.run('pull', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  expect(pull().pulled).toBe(false);
+
+  f.beat('worker', { slots: 2 });
+  f.beat('worker', { sampledAtMs: f.now() - 1000, slots: 0, held: 'memory-pressure' });
+  f.beat('worker', { sampledAtMs: f.now() + 1, slots: 0, held: 'disk-pressure' });
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]).toMatchObject({ freeSlots: 2, held: null });
+  expect(pull().pulled).toBe(true);
+});
+
+test('a pool worker advertising a zero bound names the bound, not exhausted slots', () => {
+  const f = fixture();
+  f.run('join', ['--node', 'parked', '--caps', 'codex', '--slots', '0']);
+  f.enqueue();
+  const [route] = f.plan();
+  expect(route?.nodeId).toBeNull();
+  expect(route?.fix).toContain('advertise zero job slots');
+  expect(route?.fix).not.toContain('no free job slots');
+  expect(route?.fix).not.toContain('Wait for work to finish');
+  expect(route?.fix).toContain('--slots');
 });
 
 test.each([
@@ -121,6 +160,38 @@ test('a claim fenced by a rejoined session frees its host slots at once', () => 
   expect(report.hosts[0]).toMatchObject({ hostId: 'mac', slots: 2, running: 0, freeSlots: 2 });
 });
 
+test.each(['pull', 'claim'] as const)('leader failover frees slots for %s while the fenced job waits for lease expiry', method => {
+  const f = fixture();
+  const leader = f.add('leader', { hostId: 'mac', slots: 1 });
+  const worker = f.add('worker', { hostId: 'mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('fenced');
+  const claim = nodes.claim(f.state.leader!, worker, 'fenced')!;
+  f.enqueue('next');
+
+  f.advance(6_000);
+  f.beat(leader.nodeId, { hostId: 'mac', slots: 1 });
+  f.beat(worker.nodeId, { hostId: 'mac', slots: 1 });
+  f.advance(6_000);
+  f.beat(worker.nodeId, { hostId: 'mac', slots: 1 });
+  f.advance(4_000);
+  expect(f.state.leader?.expiresAt).toBe(f.now());
+  expect(nodes.jobOutcome('fenced', 'mason')).toEqual({ state: 'running', claimedBy: 'worker' });
+  expect(f.plan()).toEqual([expect.objectContaining({ jobId: 'next', nodeId: null })]);
+  expect(nodes.withdraw('fenced', 'mason')).toEqual({ state: 'held' });
+
+  f.beat(worker.nodeId, { hostId: 'mac', slots: 1 });
+  expect(f.state.leader?.token).not.toBe(claim.leaderToken);
+  expect(nodes.renewClaim(claim)).toBeNull();
+  expect(nodes.complete(claim, 'late')).toBe(false);
+  expect(nodes.jobOutcome('fenced', 'mason')).toEqual({ state: 'running' });
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'mac'))
+    .toMatchObject({ running: 0, freeSlots: 1 });
+  expect(f.plan()).toEqual([expect.objectContaining({ jobId: 'next', nodeId: 'worker' })]);
+  const next = method === 'pull' ? nodes.pull(worker)?.claim : nodes.claim(f.state.leader!, worker, 'next');
+  expect(next?.jobId).toBe('next');
+});
+
 test.each(['memory-pressure', 'disk-pressure', 'memory-unmeasured', 'disk-unmeasured'] as const)('hold %s blocks siblings and direct claims', held => {
   const f = fixture(); const a = f.add('a', { hostId: 'mac' }); f.add('b', { hostId: 'mac', slots: 0, held }); f.enqueue();
   expect(f.plan()[0]?.nodeId).toBeNull();
@@ -129,6 +200,42 @@ test.each(['memory-pressure', 'disk-pressure', 'memory-unmeasured', 'disk-unmeas
   f.advance(6001); f.beat('a');
   expect(f.plan()[0]?.nodeId).toBe('a'); // stale held sibling is unknown, cannot itself be assigned
   expect(nodes.claim(f.state.leader!, f.state.nodes[1]!, 'job')).toBeNull();
+});
+
+test('an unplaced job names unmeasured capacity as unknown, never "no free job slots"', () => {
+  const f = fixture();
+  const n = f.add('node');
+  f.enqueue();
+  // The session stays live on plain beats but the capacity sample ages out:
+  // the host's free slots are unknown, not zero.
+  f.advance(2 * 3000 + 1);
+  f.run('beat', ['--node', 'node', '--session', String(n.session)]);
+  const [route] = f.plan();
+  expect(route?.nodeId).toBeNull();
+  expect(route?.fix).toContain('unknown, not zero');
+  expect(route?.fix).not.toContain('no free job slots');
+  expect(route?.fix).toContain('phm node beat --watch');
+});
+
+test('an unplaced job names a measured capacity hold instead of exhausted slots', () => {
+  const f = fixture();
+  f.add('node', { slots: 0, held: 'memory-pressure' });
+  f.enqueue();
+  const [route] = f.plan();
+  expect(route?.nodeId).toBeNull();
+  expect(route?.fix).toContain('memory pressure');
+  expect(route?.fix).not.toContain('no free job slots');
+});
+
+test('a genuinely full host keeps the measured-full fix, including the shared host budget', () => {
+  const f = fixture();
+  f.add('w1', { hostId: 'mac', slots: 1 });
+  f.add('w2', { hostId: 'mac', slots: 1 });
+  f.enqueue('j1'); f.enqueue('j2');
+  // j1 reserves the host's only slot; j2 sees every in-scope node full.
+  const routes = f.plan();
+  expect(routes.map(r => r.nodeId)).toEqual(['w1', null]);
+  expect(routes[1]?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or memory headroom to recover.");
 });
 
 test('accepted witness boundaries weight observed latency and discard expired or incomplete samples', () => {
@@ -144,6 +251,21 @@ test('accepted witness boundaries weight observed latency and discard expired or
   expect(projectFleetAwareness(f.state, f.now()).hosts.map(h => h.latency.medianMs)).toEqual([4000, 1000]);
   delete f.state.jobs[1]!.startedAt; expect(projectFleetAwareness(f.state, f.now()).hosts[1]!.latency.medianMs).toBeNull();
   f.advance(86_400_001); expect(projectFleetAwareness(f.state, f.now()).hosts.every(h => h.latency.samples === 0)).toBe(true);
+});
+
+test('legacy completions without a recorded execution host do not affect host ranking', () => {
+  const f = fixture();
+  const worker = f.add('a-worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const { claim } = nodes.pull(worker)!;
+  f.advance(1000);
+  expect(nodes.complete(claim, 'result:legacy')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+  expect(nodes.leave(worker)).toBe(true);
+  f.add('a-worker', { hostId: 'new-mac', slots: 1 });
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]?.latency)
+    .toMatchObject({ samples: 0, medianMs: null });
 });
 
 test('a producer withdrawal is a fence, not latency evidence; accepted completions still count', () => {

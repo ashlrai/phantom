@@ -8,10 +8,11 @@ import {
   BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter,
 } from '../core/fleet/bus-inbox.js';
 import { BUS_PRIORITIES, validateBusEnvelope, type BusPriority, type BusProtocolKind } from '../core/fleet/bus-envelope.js';
-import { BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches } from '../core/fleet/bus-protocol.js';
-import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../core/agents/bus-identity.js';
-import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
-import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../core/agents/bus-unified.js';
+import { BUS_PROTOCOL_KINDS, isTopicPattern } from '../core/fleet/bus-protocol.js';
+import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
+import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
+import { busReadContains } from '../core/agents/bus-unified.js';
+import { busPageAddressMatchers, countBusPageMatches, filterBusInboxPage, type BusPageFilters } from '../core/fleet/bus-page-filters.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 
 export const MAX_FLEET_BUS_INBOX_READ = BUS_INBOX_MAX_READ;
@@ -19,58 +20,15 @@ export const DEFAULT_FLEET_BUS_INBOX_READ = 50;
 
 /**
  * The `phm comms bus read` filter set resolved for one page — every field
- * narrows the scanned page, none fabricates: the same predicates the CLI's
- * `filterPage` applies, so an MCP read and a CLI read can never disagree
- * about what a filter keeps.
+ * narrows the scanned page, none fabricates. The scalar and body fields are
+ * the shared `BusPageFilters` the CLI and the verse raw page apply through
+ * `filterBusInboxPage`; `excludeFrom` stays an address ref resolved through
+ * `busPageAddressMatchers` beside `to`/`from`, so an MCP read, a CLI read
+ * and an HTTP read can never disagree about what a filter keeps.
  */
-export interface FleetBusInboxFilters {
-  /** Exact envelope id. */
-  id?: string;
-  /** Exact `inReplyTo` field on object bodies. */
-  inReplyTo?: string;
+export interface FleetBusInboxFilters extends BusPageFilters {
   /** Sender routing label excluded under every label of one registered identity. */
   excludeFrom?: string;
-  /** Exact P0..P3 priority band. */
-  priority?: BusPriority;
-  /** Protocol-v1 body kind (task, result, review, status, question). */
-  kind?: BusProtocolKind;
-  /** Topic name or namespace prefix the body's protocol topic must match. */
-  topic?: string;
-  /** v2 thread label — matches `note`/`context` bodies only. */
-  thread?: string;
-  /** Room filter: keeps only envelopes addressed to `group:<channel>:*` —
-   * the same raw `to`-prefix rule `phm comms bus read --channel`,
-   * `fleet bus-follow --channel`, `phm messages --channel`,
-   * `agents bus wakes --channel` and the work feed's `--channel` apply; the
-   * strict channel-name grammar, decided on the `to` label with no registry
-   * dependence — the addressed `agents bus inbox --channel` resolves the
-   * same prefix only across channels the agent belongs to. */
-  channel?: string;
-  /** One job id the body must name (the shared `busBodyJobMatch` rule). */
-  job?: string;
-  /** Exact body-kind discriminator the body must carry (the shared
-   * `busBodyKind` own-field match): the v2 `kind` field, else a
-   * bus-transport v1 `protocol.kind`, else the `type`/`schema` a kindless
-   * notice keys on — matched exactly and case-sensitively, so a body
-   * carrying no discriminator never matches and an unrecognized but
-   * printable value is an honest empty page, never an error and never a
-   * widened one. */
-  bodyKind?: string;
-  /** `work.result` outcome code the `busBodyResultOutcome` own-field match
-   * reads — the same `WORK_RESULT_OUTCOMES` vocabulary every bus read's
-   * `result` filter validates, so a `work.release` body's own
-   * released/completed outcome, every other body kind and a `work.result`
-   * carrying no outcome never match. */
-  result?: WorkResultOutcome;
-  /** Epoch-ms cutoff resolved at parse time; keeps `receivedAt >= since`. */
-  since?: number;
-  /** Epoch-ms cutoff resolved at parse time; keeps `receivedAt < before` —
-   * the exclusive upper bound composing with `since` into one
-   * `[since, before)` window, the same rule `phm comms bus read|watch
-   * --before` and `fleet bus-follow --before` apply. */
-  before?: number;
-  /** Normalized `--contains` needle over the scrubbed one-line summary. */
-  contains?: string;
 }
 
 export interface FleetBusInboxArgs {
@@ -82,8 +40,14 @@ export interface FleetBusInboxArgs {
   to?: string;
   /** Sender routing label; matches any label of the same registered agent identity. */
   from?: string;
+  /** Peer routing label in the `to`↔peer exchange; requires `to` — the same
+   * pairwise rule `fleet bus-follow --with` and `phm comms bus read --with` apply. */
+  with?: string;
   /** Optional read filters — the same dimensions `phm comms bus read` applies. */
   filters?: FleetBusInboxFilters;
+  /** Also report `matched` — the true filtered total across the whole retained
+   * store after `after`; the scanned page and `nextCursor` stay unchanged. */
+  matched?: boolean;
 }
 
 export interface FleetBusInboxDeps {
@@ -91,7 +55,7 @@ export interface FleetBusInboxDeps {
   list?: typeof listBusInboxAfter;
 }
 
-const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from',
+const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from', 'with', 'matched',
   'id', 'inReplyTo', 'excludeFrom', 'priority', 'kind', 'topic', 'thread', 'job', 'bodyKind', 'result', 'channel', 'since', 'before', 'contains']);
 /** The printable-label rule `--thread`, `--job` and the address fields share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -117,12 +81,16 @@ function addressLabel(value: unknown): value is string {
  */
 export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusInboxArgs | null {
   const after = args['after'] ?? 0, limit = args['limit'] ?? DEFAULT_FLEET_BUS_INBOX_READ;
-  const to = args['to'], from = args['from'];
+  const to = args['to'], from = args['from'], withPeer = args['with'];
   if (Object.keys(args).some(key => !INBOX_KEYS.has(key)) ||
     args['after'] === null || args['limit'] === null ||
     typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0 ||
     typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_FLEET_BUS_INBOX_READ ||
-    to !== undefined && !addressLabel(to) || from !== undefined && !addressLabel(from)) return null;
+    to !== undefined && !addressLabel(to) || from !== undefined && !addressLabel(from) ||
+    // `with` names the peer half of the `to`↔peer exchange; with no `to`
+    // anchor there is no exchange for it to bind — the same refusal
+    // `fleet bus-follow --with` and `phm comms bus read --with` apply.
+    withPeer !== undefined && (!addressLabel(withPeer) || to === undefined)) return null;
 
   const filters: FleetBusInboxFilters = {};
   for (const key of ['id', 'inReplyTo', 'excludeFrom'] as const) {
@@ -179,8 +147,12 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
   const contains = busReadContains(args['contains']);
   if (contains === null) return null;
   if (contains !== undefined) filters.contains = contains;
+  const matched = args['matched'];
+  if (matched !== undefined && typeof matched !== 'boolean') return null;
 
   return { after, limit, to: to as string | undefined, from: from as string | undefined,
+    ...(withPeer === undefined ? {} : { with: withPeer as string }),
+    ...(matched === undefined ? {} : { matched }),
     ...(Object.keys(filters).length === 0 ? {} : { filters }) };
 }
 
@@ -193,10 +165,13 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
  * unknown identity state never widens a page. The limit counts scanned live
  * records before filtering (the CLI's contract), so an unmatched page still
  * advances nextCursor without replay; expired records advance it unseen and
- * never count. `sourceState` stays honest: missing, unavailable and retryable
- * stores surface as themselves, never as an invented successful empty page.
- * Envelope ttl is the remaining lifetime measured from the original receipt —
- * reading never renews it.
+ * never count. `matched` additionally reports the true filtered total across
+ * every live retained receipt after `after` — the same count the addressed
+ * inbox reads report — without touching the page or its resume cursor, and
+ * stays null when the count cannot be proven. `sourceState` stays honest:
+ * missing, unavailable and retryable stores surface as themselves, never as
+ * an invented successful empty page. Envelope ttl is the remaining lifetime
+ * measured from the original receipt — reading never renews it.
  */
 export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBusInboxDeps = {}) {
   const inspect = deps.inspect ?? inspectBusInbox, list = deps.list ?? listBusInboxAfter;
@@ -213,37 +188,27 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
     filters: filters ?? null,
   };
   if (inspection.source !== 'available') {
-    return { ...base, sourceState: inspection.source, messages: null, returnedMessages: null, nextCursor: null };
+    return { ...base, sourceState: inspection.source, messages: null, returnedMessages: null, nextCursor: null,
+      ...(input.matched ? { matched: null } : {}) };
   }
   const page = list(input.after, input.limit);
   if (page.status !== 'ok') {
-    return { ...base, sourceState: page.status, messages: null, returnedMessages: null, nextCursor: null };
+    return { ...base, sourceState: page.status, messages: null, returnedMessages: null, nextCursor: null,
+      ...(input.matched ? { matched: null } : {}) };
   }
-  const registryRead = input.to === undefined && input.from === undefined && filters?.excludeFrom === undefined
-    ? undefined : readAgentRegistry();
-  const registry = registryRead?.status === 'ok' ? registryRead.registry : undefined;
-  const to = input.to === undefined ? undefined : agentRefAddressMatcher(input.to, registry);
-  const from = input.from === undefined ? undefined : agentRefAddressMatcher(input.from, registry);
-  const excludeFrom = filters?.excludeFrom === undefined ? undefined : agentRefAddressMatcher(filters.excludeFrom, registry);
-  const messages = page.messages.filter(({ envelope, receivedAt }) =>
-    (to === undefined || to(envelope.to)) &&
-    (from === undefined || from(envelope.from)) &&
-    (excludeFrom === undefined || !excludeFrom(envelope.from)) &&
-    (filters?.id === undefined || envelope.id === filters.id) &&
-    (filters?.inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, filters.inReplyTo)) &&
-    (filters?.priority === undefined || envelope.priority === filters.priority) &&
-    (filters?.kind === undefined || protocolOf(envelope.body)?.kind === filters.kind) &&
-    (filters?.topic === undefined || topicMatches(filters.topic, protocolOf(envelope.body)?.topic ?? '')) &&
-    (filters?.thread === undefined || busBodyThread(envelope.body) === filters.thread) &&
-    (filters?.job === undefined || busBodyJobMatch(envelope.body, filters.job)) &&
-    (filters?.bodyKind === undefined || busBodyKind(envelope.body) === filters.bodyKind) &&
-    (filters?.result === undefined || busBodyResultOutcome(envelope.body) === filters.result) &&
-    (filters?.channel === undefined || envelope.to.startsWith(`group:${filters.channel}:`)) &&
-    (filters?.since === undefined || receivedAt >= filters.since) &&
-    (filters?.before === undefined || receivedAt < filters.before) &&
-    (filters?.contains === undefined || busReadContainsMatch(envelope.body, filters.contains)));
+  const matchers = busPageAddressMatchers({ to: input.to, from: input.from, excludeFrom: filters?.excludeFrom, with: input.with });
+  const filtered = filterBusInboxPage(page, filters ?? {}, matchers);
+  const messages = filtered.status === 'ok' ? filtered.messages : [];
+  // `matched` counts every filter-kept live receipt after `after` through the
+  // same page walk the addressed inbox reads run; the shown page and its
+  // nextCursor are untouched, so resuming never skips an unshown match. A
+  // count the store cannot prove reports null — unknown, never an invented 0.
+  const count = input.matched
+    ? countBusPageMatches(input.after, filters ?? {}, matchers, { list })
+    : undefined;
   return {
     ...base, sourceState: 'ok' as const, messages,
     returnedMessages: messages.length, nextCursor: page.nextCursor,
+    ...(input.matched ? { matched: count?.status === 'ok' ? count.matched : null } : {}),
   };
 }

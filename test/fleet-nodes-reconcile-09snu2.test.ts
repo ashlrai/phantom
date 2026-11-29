@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdFleetNodes } from '../src/cli/fleet-nodes.js';
+import { cmdFleet } from '../src/cli/fleet-entry.js';
+import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
+import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 const now = Date.parse('2026-11-02T12:00:30Z');
 const oldHome = process.env['ASHLR_HOME'];
@@ -11,16 +14,44 @@ function setup() {
   const home = mkdtempSync(join(tmpdir(), 'fleet-nodes-'));
   process.env['ASHLR_HOME'] = home;
   mkdirSync(join(home, 'nodes'));
+  // The declared-but-absent mbp8 host only appears when the profile file the
+  // join docs describe exists; without it the roster correctly lists registry
+  // nodes alone, so the fixture writes the same declaration examples/ ships.
+  writeFileSync(join(home, 'fleet-profile.json'), JSON.stringify({
+    schema: 'fleet.profile.v1',
+    nodes: [{
+      id: 'mbp8', label: 'MacBook Pro (8 GB)', hostname: 'worker.example', tailnetIp: '100.64.0.9',
+      owners: ['example-owner'], ramBytes: 8589934592, maxCliAgents: 2, localModels: false,
+      memoryFloorPercent: 15, maxSwapGb: 2,
+    }],
+  }));
   return join(home, 'nodes', 'nodes.json');
 }
-function run(args: string[]) {
+async function run(args: string[]) {
   const lines: string[] = [];
   const log = vi.spyOn(console, 'log').mockImplementation((s: string) => { lines.push(s); });
-  const code = cmdFleetNodes(args);
+  const code = await cmdFleetNodes(args);
   log.mockRestore();
   return { code, output: lines.join('\n') };
 }
-it('reads deterministic inventory and reports heartbeat evidence in JSON and text', () => {
+it('is registered as the fleet nodes subcommand and dispatches to the handler', async () => {
+  // The verb was written sync, which the registry generator's async-only rule
+  // silently skipped: `phm fleet nodes` answered "unknown fleet subcommand"
+  // while docs already named the Fleet Nodes CLI. Pin the wiring so a return
+  // to a non-async export fails here instead of going dark again.
+  expect(resolveFleetSubcommand('nodes')).toEqual({ module: './fleet-nodes.js', exportName: 'cmdFleetNodes' });
+  expect(FLEET_SUBCOMMAND_LOADERS['nodes']).toBeTypeOf('function');
+  setup();
+  const lines: string[] = [];
+  const log = vi.spyOn(console, 'log').mockImplementation((s: string) => { lines.push(s); });
+  const code = await cmdFleet(['nodes', '--json']);
+  log.mockRestore();
+  // inventory missing is the handler's honest error (exit 1); an unregistered
+  // verb would exit 2 with "unknown fleet subcommand" instead.
+  expect(code).toBe(1);
+  expect(JSON.parse(lines.join('\n')).error).toBe('inventory missing');
+});
+it('reads deterministic inventory and reports heartbeat evidence in JSON and text', async () => {
   const file = setup();
   const nodes = [
     { nodeId: 'fresh', session: 1, heartbeatAt: now - 30_000, expiresAt: now + 100_000, caps: ['codex'], owners: ['team'] },
@@ -30,22 +61,22 @@ it('reads deterministic inventory and reports heartbeat evidence in JSON and tex
   ];
   writeFileSync(file, JSON.stringify({ version: 'drive.nodes.v1', sequence: 4, observedAt: now, nodes, leader: null, jobs: [] }));
   const args = ['--json', '--now', new Date(now).toISOString()];
-  const first = run(args);
+  const first = await run(args);
   expect(first.code).toBe(0);
-  expect(run(args)).toEqual(first);
+  expect(await run(args)).toEqual(first);
   const result = JSON.parse(first.output);
   expect(result.sourcePath).toBe(file);
   expect(result.observedAt).toBe(new Date(now).toISOString());
   expect(result.nodes.map((n: { id: string; status: string }) => [n.id, n.status])).toEqual([['fresh', 'ready'], ['mbp8', 'offline'], ['offline', 'down'], ['stale', 'stale'], ['unknown', 'unknown']]);
-  expect(run(['--now', new Date(now).toISOString()]).output).toContain('stale  worker  stale  heartbeat 2m');
+  expect((await run(['--now', new Date(now).toISOString()])).output).toContain('stale  worker  stale  heartbeat 2m');
   expect(readFileSync(file, 'utf8')).toContain('fresh');
 });
-it('distinguishes missing, malformed and empty inventory without writing', () => {
+it('distinguishes missing, malformed and empty inventory without writing', async () => {
   const file = setup();
-  expect(run(['--json']).code).toBe(1);
+  expect((await run(['--json'])).code).toBe(1);
   expect(readdirSync(join(file, '..'))).toEqual([]);
   writeFileSync(file, '{');
-  expect(JSON.parse(run(['--json']).output).error).toBe('inventory is not valid JSON');
+  expect(JSON.parse((await run(['--json'])).output).error).toBe('inventory is not valid JSON');
   writeFileSync(file, JSON.stringify({ version: 'drive.nodes.v1', sequence: 0, observedAt: 0, nodes: [], leader: null, jobs: [] }));
-  expect(run(['--json']).code).toBe(0);
+  expect((await run(['--json'])).code).toBe(0);
 });

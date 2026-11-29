@@ -63,6 +63,43 @@ describe('node slot admission', () => {
     expect(nodes.pull(session)?.job.id).toBe('job');
   });
 
+  it('names a zero advertised bound instead of exhausted slots when nothing runs', () => {
+    const { nodes } = fixture();
+    nodes.join('parked', { owners: ['mason'], slots: 0 });
+    nodes.enqueue('job', { owner: 'mason' });
+    const [route] = nodes.plan();
+    expect(route?.nodeId).toBeNull();
+    expect(route?.fix).toContain('advertise zero job slots');
+    expect(route?.fix).not.toContain('no free job slots');
+    expect(route?.fix).not.toContain('Wait for work to finish');
+    expect(route?.fix).toContain('--slots');
+  });
+
+  it('keeps the exhausted-slots fix when running claims fill a zeroed bound', () => {
+    const { nodes } = fixture();
+    const session = nodes.join('busy', { owners: ['mason'], slots: 1 })!;
+    nodes.enqueue('job', { owner: 'mason' });
+    nodes.enqueue('job2', { owner: 'mason' });
+    expect(nodes.pull(session)?.job.id).toBe('job');
+    nodes.heartbeat(session, { slots: 0 });
+    const route = nodes.plan().find(r => r.jobId === 'job2');
+    expect(route?.nodeId).toBeNull();
+    expect(route?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or memory headroom to recover.");
+  });
+
+  it('names a zero bound and exhausted slots together when nodes block differently', () => {
+    const { nodes } = fixture();
+    nodes.join('parked', { owners: ['mason'], slots: 0 });
+    const busy = nodes.join('busy', { owners: ['mason'], slots: 1 })!;
+    nodes.enqueue('job', { owner: 'mason' });
+    nodes.enqueue('job2', { owner: 'mason' });
+    expect(nodes.pull(busy)?.job.id).toBe('job');
+    const route = nodes.plan().find(r => r.jobId === 'job2');
+    expect(route?.nodeId).toBeNull();
+    expect(route?.fix).toContain('advertise zero job slots');
+    expect(route?.fix).toContain('no free job slots');
+  });
+
   it('also enforces slots on the direct queue claim API', () => {
     const { nodes } = fixture();
     const session = nodes.join('pro', { owners: ['mason'], slots: 0 })!;

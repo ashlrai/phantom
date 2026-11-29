@@ -1045,10 +1045,10 @@ export function publishCodexFleetUsage(opts?: {
         lastPublishAttemptMs = nowMs;
         return { state: 'empty', path: file, report: report(usages, []) };
       }
-      const seen = new Set(stored.map((s) => `${s.account} ${s.window} ${s.at} ${s.usedPct} ${s.resetsAt}`));
+      const seen = new Set(stored.map((s) => `${s.account}\x00${s.window}\x00${s.at}\x00${s.usedPct}\x00${s.resetsAt}`));
       const merged = [...stored];
       for (const sample of codexUsageSamples(usages)) {
-        const key = `${sample.account} ${sample.window} ${sample.at} ${sample.usedPct} ${sample.resetsAt}`;
+        const key = `${sample.account}\x00${sample.window}\x00${sample.at}\x00${sample.usedPct}\x00${sample.resetsAt}`;
         if (!seen.has(key)) {
           seen.add(key);
           merged.push(sample);

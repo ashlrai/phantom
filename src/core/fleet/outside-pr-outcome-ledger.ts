@@ -15,11 +15,19 @@
  * gh, secrets or ledger-write imports, so the read side stays a light
  * closure.
  *
- * Two row kinds, both `v: 1`:
+ * Three row kinds, all `v: 1`:
  *  - `fleet.outside-pr-outcome.v1` — one row per (repo, PR) per recorded
  *    verdict. The sync appends a row when a PR is first seen or its
  *    revert verdict changes; later lines win, so the file's last row
  *    for a key is the current verdict.
+ *  - `fleet.outside-pr-closed.v1` — one row per (repo, PR) closed
+ *    without merging per recorded evidence tuple, from the sync's
+ *    `gh pr list --state closed` pass (listOutsidePrClosures). Same
+ *    last-line-wins dedup; carries `closedAt` where the outcome row
+ *    carries `mergedAt`, and no `reverted` — a PR that never landed
+ *    has nothing to revert. gh records no who-or-why on a close, so a
+ *    row is honest "closed without merging" evidence, never a
+ *    rejection verdict.
  *  - `fleet.outside-pr-scan.v1` — one coverage receipt per sync pass:
  *    the gh source state, the outcome window and per-repo read health,
  *    so the fold can say when evidence may be partial instead of
@@ -36,13 +44,22 @@
  * count plus the closed-vocabulary `decision`, or null when the row
  * carries none (pre-fields rows read as null until the sync's next pass
  * rewrites them; the dedup treats a changed evidence tuple as a new
- * verdict).
+ * verdict). `ci` is the check-rollup verdict the outcomes read's bounded
+ * per-PR `gh pr view` pass recorded — the same closed vocabulary
+ * cloud/tracker.ts reports — or null when the row carries none
+ * (pre-fields rows, a failed or capped read); 'none' inside that
+ * vocabulary is a real empty-rollup signal, never missing evidence.
+ * `diff` is gh's recorded merge size — the `additions`/`deletions`/
+ * `changedFiles` triple the same merged-list read returns, frozen at
+ * merge — or null when the row carries none (pre-fields rows) or the
+ * record is malformed; a partial triple never counts as real zeros.
  */
 import { join } from 'node:path';
 
-import type { OutsidePrReviewDecision, OutsidePrReviewEvidence, OutsidePrRevertVerdict } from './outside-pr-outcomes.js';
+import type { OutsidePrCiVerdict, OutsidePrDiffEvidence, OutsidePrReviewDecision, OutsidePrReviewEvidence, OutsidePrRevertVerdict } from './outside-pr-outcomes.js';
 
 export const OUTSIDE_PR_OUTCOME_SCHEMA = 'fleet.outside-pr-outcome.v1';
+export const OUTSIDE_PR_CLOSED_SCHEMA = 'fleet.outside-pr-closed.v1';
 export const OUTSIDE_PR_SCAN_SCHEMA = 'fleet.outside-pr-scan.v1';
 export const OUTSIDE_PR_OUTCOME_JOURNAL_NAME = 'outside-pr-outcomes.jsonl';
 
@@ -82,7 +99,46 @@ export interface OutsidePrOutcomeJournalRow {
   createdAt: string | null;
   /** gh's review evidence for the merge; null when the row carries none. */
   reviews: OutsidePrReviewEvidence | null;
+  /** CI verdict on the merge's head checks; null when the row carries none. */
+  ci: OutsidePrCiVerdict | null;
+  /** gh's recorded diff size for the merge; null when the row carries none or the record is malformed. */
+  diff: OutsidePrDiffEvidence | null;
   reverted: OutsidePrRevertVerdict;
+}
+
+/**
+ * One outside PR closed without merging. Same recorded-evidence fields
+ * the outcome row carries minus the merge-only ones: `closedAt` is gh's
+ * close stamp (the evidence clock), `createdAt` the open stamp for
+ * open→close latency, `reviews`/`ci`/`diff` the same honest-null
+ * evidence triple, `agent` the same convention attribution and `model`
+ * always null. No `reverted`: a PR that never landed cannot be
+ * reverted, and gh records no who-or-why on the close.
+ */
+export interface OutsidePrClosedJournalRow {
+  v: 1;
+  kind: typeof OUTSIDE_PR_CLOSED_SCHEMA;
+  /** ISO time the sync recorded this evidence tuple. */
+  at: string;
+  repo: string;
+  number: number;
+  title: string;
+  /** gh author login, or null for a ghost author. */
+  author: string | null;
+  /** Agent product the recorded branch/login convention attributes; null = unattributed. */
+  agent: string | null;
+  /** gh never records which model produced the change — always null. */
+  model: null;
+  /** When the PR closed without merging (ISO) — gh's recorded close stamp. */
+  closedAt: string;
+  /** When the PR opened, or null when gh recorded none. */
+  createdAt: string | null;
+  /** gh's review evidence; null when the row carries none. */
+  reviews: OutsidePrReviewEvidence | null;
+  /** CI verdict on the closed head checks; null when the row carries none. */
+  ci: OutsidePrCiVerdict | null;
+  /** gh's recorded diff size; null when the row carries none or the record is malformed. */
+  diff: OutsidePrDiffEvidence | null;
 }
 
 export interface OutsidePrScanRepoRow {
@@ -116,6 +172,8 @@ const REPO_STATES: ReadonlySet<string> = new Set(['healthy', 'degraded']);
 const REVERT_LEDGER_STATES: ReadonlySet<string> = new Set(['read', 'missing', 'unreadable']);
 /** gh's reviewDecision vocabulary (same closed set cloud/tracker.ts validates). */
 const REVIEW_DECISIONS: ReadonlySet<string> = new Set(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']);
+/** The check-rollup verdict vocabulary outside-pr-outcomes.ts reports (same closed set cloud/tracker.ts uses). */
+const CI_VERDICTS: ReadonlySet<string> = new Set(['success', 'failure', 'pending', 'none']);
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -139,6 +197,23 @@ function parseReviewEvidenceRow(raw: unknown): OutsidePrReviewEvidence | null {
   return { decision, latest };
 }
 
+/**
+ * The journaled diff-size evidence, or null when the row carries none or
+ * the record is malformed — a partial triple never counts as real zeros.
+ * All three counts must be nonnegative safe integers; anything else
+ * (pre-fields rows, corrupt rows) reads as no evidence, matching the
+ * reviews/ci rule.
+ */
+function parseDiffRow(raw: unknown): OutsidePrDiffEvidence | null {
+  if (!isRecord(raw)) return null;
+  const additions = int(raw['additions']);
+  const deletions = int(raw['deletions']);
+  const changedFiles = int(raw['changedFiles']);
+  if (additions === null || additions < 0 || deletions === null || deletions < 0 ||
+      changedFiles === null || changedFiles < 0) return null;
+  return { additions, deletions, changedFiles };
+}
+
 function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalRow | null {
   const repo = str(row['repo']);
   const number = int(row['number']);
@@ -154,6 +229,9 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
   const agent = row['agent'];
   const createdAt = str(row['createdAt']);
   const reviews = row['reviews'] === undefined || row['reviews'] === null ? null : parseReviewEvidenceRow(row['reviews']);
+  const ciRaw = row['ci'];
+  const ci = typeof ciRaw === 'string' && CI_VERDICTS.has(ciRaw) ? ciRaw as OutsidePrCiVerdict : null;
+  const diff = row['diff'] === undefined || row['diff'] === null ? null : parseDiffRow(row['diff']);
   return {
     v: 1,
     kind: OUTSIDE_PR_OUTCOME_SCHEMA,
@@ -167,7 +245,48 @@ function parseOutcomeRow(row: Record<string, unknown>): OutsidePrOutcomeJournalR
     mergedAt,
     createdAt,
     reviews,
+    ci,
+    diff,
     reverted: reverted as OutsidePrRevertVerdict,
+  };
+}
+
+/**
+ * The closed-row twin of parseOutcomeRow: same field validation with
+ * `closedAt` standing where `mergedAt` stood and no `reverted` member —
+ * a foreign or partial record reads null, never a guessed close.
+ */
+function parseClosedRow(row: Record<string, unknown>): OutsidePrClosedJournalRow | null {
+  const repo = str(row['repo']);
+  const number = int(row['number']);
+  const closedAt = str(row['closedAt']);
+  const at = str(row['at']);
+  if (repo === null || repo === '' || repo.length > 200) return null;
+  if (number === null || number <= 0) return null;
+  if (closedAt === null || at === null) return null;
+  const title = str(row['title']);
+  const author = row['author'];
+  const agent = row['agent'];
+  const createdAt = str(row['createdAt']);
+  const reviews = row['reviews'] === undefined || row['reviews'] === null ? null : parseReviewEvidenceRow(row['reviews']);
+  const ciRaw = row['ci'];
+  const ci = typeof ciRaw === 'string' && CI_VERDICTS.has(ciRaw) ? ciRaw as OutsidePrCiVerdict : null;
+  const diff = row['diff'] === undefined || row['diff'] === null ? null : parseDiffRow(row['diff']);
+  return {
+    v: 1,
+    kind: OUTSIDE_PR_CLOSED_SCHEMA,
+    at,
+    repo,
+    number,
+    title: title ?? '',
+    author: typeof author === 'string' ? author : null,
+    agent: typeof agent === 'string' && AGENT_SLUG.test(agent) ? agent : null,
+    model: null,
+    closedAt,
+    createdAt,
+    reviews,
+    ci,
+    diff,
   };
 }
 
@@ -223,6 +342,13 @@ export interface OutsidePrJournalParse {
    * first-seen key order — the fold's per-PR evidence.
    */
   outcomes: OutsidePrOutcomeJournalRow[];
+  /**
+   * The newest closed-without-merge row per PR (same last-line-wins
+   * rule), in first-seen key order — the fold's closure evidence. A key
+   * may appear in both `outcomes` and `closures` only across a
+   * close→reopen→merge lifecycle; consumers join on the event stamps.
+   */
+  closures: OutsidePrClosedJournalRow[];
   /** The last well-formed scan row in the file, or null when none parsed. */
   scan: OutsidePrScanJournalRow | null;
   /** Lines that were not one complete JSON row of a known kind. */
@@ -240,6 +366,7 @@ export interface OutsidePrJournalParse {
 export function parseOutsidePrOutcomeJournal(text: string, throughMs?: number): OutsidePrJournalParse {
   const verdicts = new Map<string, OutsidePrRevertVerdict>();
   const byKey = new Map<string, OutsidePrOutcomeJournalRow>();
+  const closedByKey = new Map<string, OutsidePrClosedJournalRow>();
   let scan: OutsidePrScanJournalRow | null = null;
   let ignored = 0;
   for (const line of text.split('\n')) {
@@ -257,6 +384,7 @@ export function parseOutsidePrOutcomeJournal(text: string, throughMs?: number): 
     }
     const kind = raw['kind'];
     const row = kind === OUTSIDE_PR_OUTCOME_SCHEMA ? parseOutcomeRow(raw)
+      : kind === OUTSIDE_PR_CLOSED_SCHEMA ? parseClosedRow(raw)
       : kind === OUTSIDE_PR_SCAN_SCHEMA ? parseScanRow(raw) : null;
     if (row === null) {
       ignored += 1;
@@ -274,9 +402,11 @@ export function parseOutsidePrOutcomeJournal(text: string, throughMs?: number): 
       const key = outsidePrJournalKey(row.repo, row.number);
       verdicts.set(key, row.reverted);
       byKey.set(key, row);
+    } else if (row.kind === OUTSIDE_PR_CLOSED_SCHEMA) {
+      closedByKey.set(outsidePrJournalKey(row.repo, row.number), row);
     } else {
       scan = row;
     }
   }
-  return { verdicts, outcomes: [...byKey.values()], scan, ignored };
+  return { verdicts, outcomes: [...byKey.values()], closures: [...closedByKey.values()], scan, ignored };
 }

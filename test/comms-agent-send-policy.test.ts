@@ -148,6 +148,29 @@ describe('Comms role and triage', () => {
     expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).lane).toBe('grok');
   });
 
+  it('carries the router reason into laneReason and names a pick outside the set', () => {
+    // The router's own rationale reaches the report verbatim — bounded and
+    // scrubbed — instead of the content-free "selected an available lane".
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok', reason: 'bandit picked grok' })))
+      .toEqual({ lane: 'grok', reason: 'bandit picked grok' });
+    // A pick without a reason keeps the generic fallback.
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).reason)
+      .toBe('The router selected an available lane.');
+    // A pick outside the candidate set is still discarded, and the report
+    // names the lane the router actually wanted plus its own reason.
+    const outside = selectCommsLane(['claude'], () => ({ engine: 'grok', reason: 'why grok' }));
+    expect(outside.lane).toBeNull();
+    expect(outside.reason).toBe("The router named 'grok', which is not an available lane. Router reason: why grok");
+    // Secret-shaped text in a reason never reaches the run journal.
+    const dirty = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'picked with xai-abcdefghijklmnopqrst key' }));
+    expect(dirty.reason).not.toContain('xai-abcdefghijklmnopqrst');
+    expect(dirty.reason).toContain('[REDACTED]');
+    // Overlong reasons are capped like every other stored summary.
+    const long = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'r'.repeat(900) }));
+    expect(long.reason.length).toBeLessThanOrEqual(500);
+    expect(long.reason.endsWith('…')).toBe(true);
+  });
+
   it('archives bulk and bot mail, drafts a person reply, and deletes nothing', async () => {
     const runsDir = temp();
     const messages: InboxMessage[] = [
@@ -177,6 +200,44 @@ describe('Comms role and triage', () => {
     const triage = triageInbox(messages, []);
     expect(preservedIds(messages, triage.kept, triage.archived)).toBe(true);
     expect(triage.deleted).toBe(0);
+  });
+
+  it('keeps the internal mail class out of the deliverable reply text', async () => {
+    const runsDir = temp();
+    const messages: InboxMessage[] = [
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+      { id: 'owner-1', transport: 'email', from: 'boss@example.com', subject: 'Directive', body: 'Do the thing' },
+    ];
+    await writeInbox(runsDir, messages);
+    const sentTexts: string[] = [];
+    const report = await runCommsAgent({
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      ...quiet,
+      approvals: [
+        { transport: 'email', recipient: 'ada@example.com' },
+        { transport: 'email', recipient: 'boss@example.com' },
+      ],
+      owners: ['boss@example.com'],
+      deliver: async attempt => { sentTexts.push(attempt.text); return { status: 'sent', reason: 'ok' }; },
+    });
+    expect(report.sends.every(send => send.status === 'sent')).toBe(true);
+    expect(sentTexts).toHaveLength(2);
+    // The mail class is owner-facing triage metadata: it stays in `summaries`
+    // but must never reach the text a recipient is sent — the stub names the
+    // subject being answered, nothing else.
+    for (const text of sentTexts) {
+      expect(text).not.toMatch(/^(person|owner|bulk|bot|unknown):/m);
+      expect(text).not.toContain('person:');
+      expect(text).not.toContain('owner:');
+    }
+    expect(sentTexts.some(text => text.includes('Question'))).toBe(true);
+    expect(sentTexts.some(text => text.includes('Directive'))).toBe(true);
+    expect(report.summaries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ class: 'person', summary: 'person: Question' }),
+      expect.objectContaining({ class: 'owner', summary: 'owner: Directive' }),
+    ]));
   });
 
   it('reports and journals each inbox message\'s triage decision', async () => {

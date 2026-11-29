@@ -294,14 +294,14 @@ it('seat reads and dry-run handoff do not initialize a missing node store on a f
 it('posts a real bus note to leaders for each handed-off record by default', async () => {
   const o = await fixture();
   const fleetRoot = join(o.home, '.ashlr', 'fleet');
-  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#6', owner: 'helper', sourceId: 'bus-note-claim', leaseMs: 3600000, leaseUntil: Date.now() + 3600000, now: Date.now() });
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#6', owner: 'helper', sourceId: 'bus-note-claim', leaseMs: 3600000, leaseUntil: now + 3600000, now });
   await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
   const ownerNotice = vi.fn(async () => ({ status: 'accepted' }));
   const opts: SeatOptions = { ...o, readQuota: async () => exhausted, ownerNotice };
   const result = await applySeatHandoff('helper', opts);
   expect(result.handoffs).toHaveLength(1);
   expect(result.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
-  const page = listBusInboxAfter(0, 100, { root: fleetRoot });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(page.status).toBe('ok');
   const rows = page.status === 'ok' ? page.messages : [];
   expect(rows).toHaveLength(1);
@@ -315,7 +315,7 @@ it('posts a real bus note to leaders for each handed-off record by default', asy
   expect(envelope.body).toEqual({ kind: 'note', text: 'Seat helper handed off bus-claim pr:o/r#6. Done: unknown; left: unknown.' });
   // A replayed apply neither re-appends nor re-notifies.
   expect((await applySeatHandoff('helper', opts)).handoffs).toEqual([]);
-  const again = listBusInboxAfter(0, 100, { root: fleetRoot });
+  const again = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(again.status === 'ok' ? again.messages : []).toHaveLength(1);
 });
 it('cites a node-job handoff notice under its job thread and leaves claim keys uncited', async () => {
@@ -335,7 +335,7 @@ it('cites a node-job handoff notice under its job thread and leaves claim keys u
   const result = await applySeatHandoff('helper', opts);
   expect(result.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).sort())
     .toEqual([`bus-claim:pr:o/r#9`, 'node-job:node-job-7', `node-job:${'x'.repeat(130)}`].sort());
-  const page = listBusInboxAfter(0, 100, { root: fleetRoot });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(page.status).toBe('ok');
   const rows = page.status === 'ok' ? page.messages : [];
   expect(rows).toHaveLength(3);
@@ -402,6 +402,27 @@ it('CLI message routes seat DMs by seat id and owner notices through the configu
   expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false });
   expect(await runBotsCli(['message', '--from', 'helper', '--to', 'nobody', '--text', 'hi', '--json'], emit, o.home)).toBe(1);
   expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false, error: 'Unknown seat.' });
+});
+it('exits nonzero when a seat message send is refused or unavailable', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'seat-reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  // Neither participantId is a registered bus identity: the DM refuses before
+  // any envelope posts, and the verb must not report that refusal as success.
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'hello', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unknown-sender' });
+  expect(registerAgentIdentity({ handle: 'helper' }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'hello', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unknown-recipient' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  expect(page.status === 'ok' ? page.messages : []).toHaveLength(0);
+  // An owner notice whose thread store cannot be written reports unavailable;
+  // that is a failed send too, not a silent success. The CLI builds owner
+  // options from --home alone, so the thread runs dir is <home>/.ashlr-runs.
+  await writeFile(join(o.home, '.ashlr-runs'), 'not a directory');
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'owner', '--text', 'seat check-in', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unavailable' });
 });
 it('counts claims held under any label of the seat identity as open work', async () => {
   const o = await fixture();

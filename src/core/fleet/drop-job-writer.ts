@@ -54,7 +54,7 @@ export const DROP_JOB_FILE = /^RQ-PHX-([A-Z0-9]{3,40})\.md$/;
 export const DROP_JOB_FILE_PREFIX = 'RQ-PHX-';
 /** Whole file, header included — the ingest's hard ceiling. */
 export const DROP_JOB_MAX_FILE_BYTES = 8000;
-/** Above this many queued RQ-PHX prompts the writer sheds load (507). */
+/** At this many ready RQ-PHX rows, drop intake sheds load (507). */
 export const DROP_JOB_QUEUE_LIMIT = 40;
 const TITLE_CHARS = 120;
 /** Listing reads at most this much of a job file for its header and title. */
@@ -300,23 +300,22 @@ export async function dropJobExists(root: string, id: string): Promise<boolean> 
   return false;
 }
 
-/** RQ-PHX prompt files waiting in `queue/prompts` — the 507 backpressure signal. */
+/** Count lines starting with RQ-PHX- in `queue/ready.tsv`, as the ingest does. */
 export async function countQueuedDropJobPrompts(root: string): Promise<number> {
-  let dir: string;
   try {
-    dir = await realInside(root, 'queue', 'prompts');
+    const path = await realInside(root, 'queue', 'ready.tsv');
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error('ready.tsv is not a readable regular file');
+      const text = await handle.readFile('utf8');
+      return text.split(/\r\n?|\n/).filter((line) => line.startsWith(DROP_JOB_FILE_PREFIX)).length;
+    } finally {
+      await handle.close();
+    }
   } catch (e) {
     if (enoent(e)) return 0;
     throw e;
   }
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (e) {
-    if (enoent(e)) return 0;
-    throw e;
-  }
-  return entries.filter((entry) => entry.isFile() && DROP_JOB_FILE.test(entry.name)).length;
 }
 
 // ---------------------------------------------------------------------------

@@ -23,6 +23,11 @@
  *     overlapping-fix evidence.
  *   - the signed post-merge observation ledger rows (already resolved by the
  *     caller): adverse outcomes keyed by mergeCommit.
+ *   - an optional caller-supplied community-seat read of the outside-PR
+ *     outcome journal (<runs>/metrics/outside-pr-outcomes.jsonl, folded by
+ *     router/community-seats.ts): merged non-fleet PRs per attributed agent.
+ *     Advisory context only — outside PRs carry no lane/work_class, so they
+ *     never enter the merged cohort, the group rollups or the rankings.
  *
  * Honesty rules (same stance as one-ask-reward and job-latency):
  *   - 'stable' requires the 72h observation window elapsed AND an evidence
@@ -39,6 +44,14 @@
 
 import { wilsonInterval } from '../eval/router-eval.js';
 import { ONE_ASK_REWARD_WINDOW_MS } from './one-ask-reward.js';
+// Type-only: the caller supplies the already-folded read, so this leaf pulls
+// in no router/outcomes runtime closure for every eval-report importer.
+import type {
+  CommunitySeatOutcome,
+  CommunitySeatsCoverage,
+  CommunitySeatsState,
+  OutsidePrCommunitySeatsRead,
+} from '../router/community-seats.js';
 
 export const FLEET_EVAL_REPORT_SCHEMA = 'fleet.eval-report.v1' as const;
 /** Adverse post-merge observation window; shared with the one-ask reward. */
@@ -71,6 +84,13 @@ export interface FleetEvalReportInput {
   prsTexts?: readonly string[];
   /** Observation ledger rows and source health, or null to skip the channel. */
   observations?: { sourceState: 'healthy' | 'missing' | 'degraded'; rows: readonly EvalObservationRow[] } | null;
+  /**
+   * Outside-PR community-seat read — the readOutsidePrCommunitySeats result
+   * for the outside-PR outcome journal, windowed on the same look-back.
+   * Advisory context: outside PRs carry no lane/work_class and never enter
+   * the cohort or group rollups. Null/undefined reports 'unreported'.
+   */
+  communitySeats?: OutsidePrCommunitySeatsRead | null;
   /** Report timestamp. */
   nowMs: number;
   /** Look-back length for the merged cohort and activity counters. */
@@ -148,6 +168,14 @@ export interface FleetEvalReport {
     jobs: { state: 'healthy' | 'missing' | 'degraded'; truncated: boolean; rows: number; events: number; ignored: number };
     pullRequests: { state: 'absent' | 'healthy' | 'degraded'; files: number; rows: number; mergedRows: number; ignored: number };
     observations: { state: 'disabled' | 'healthy' | 'missing' | 'degraded'; rows: number };
+    /**
+     * Health of the outside-PR outcome journal behind `communitySeats`
+     * (<runs>/metrics/outside-pr-outcomes.jsonl). 'unreported' means the
+     * caller supplied no read — distinct from 'missing' (no journal yet)
+     * and the degraded states. `truncated` marks a cut tail; `ignored`
+     * counts rejected journal lines (null unless state==='read').
+     */
+    communitySeats: { state: CommunitySeatsState | 'unreported'; truncated: boolean; ignored: number | null };
   };
   jobs: {
     launched: number;
@@ -190,6 +218,20 @@ export interface FleetEvalReport {
   /** Groups with resolved merges, ranked by Wilson lower bound (most durable first). */
   ranked: { kind: 'lane' | 'tier' | 'lane+tier' | 'repo'; name: string; resolved: number; durabilityRate: number; lowerBound: number }[];
   pullRequests: EvalPullRequest[];
+  /**
+   * Community-seat outcome tallies from the outside-PR outcome journal —
+   * merged non-fleet PRs per attributed agent inside the report window,
+   * with kept/reverted/unknown verdicts and honest ttm/review/CI/diff
+   * denominators ('unknown' never counts as kept or reverted). Null unless
+   * the community-seats read state is 'read'; `seats: []` then means no
+   * outside merges were journaled inside the window, a real measurement.
+   */
+  communitySeats: {
+    windowDays: number;
+    since: string;
+    seats: CommunitySeatOutcome[];
+    coverage: CommunitySeatsCoverage | null;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -938,6 +980,9 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
   const prsState = (input.prsTexts ?? []).length === 0 ? 'absent'
     : ghIgnored > 0 ? 'degraded' : 'healthy';
   const obsSource = input.observations == null ? 'disabled' : input.observations.sourceState;
+  const seatsRead = input.communitySeats ?? null;
+  const seatsSource: FleetEvalReport['sources']['communitySeats']['state'] =
+    seatsRead === null ? 'unreported' : seatsRead.state;
 
   return {
     schema: FLEET_EVAL_REPORT_SCHEMA,
@@ -954,6 +999,11 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
         rows: ghRows.length, mergedRows: ghMerged.length, ignored: ghIgnored,
       },
       observations: { state: obsSource, rows: input.observations?.rows.length ?? 0 },
+      communitySeats: {
+        state: seatsSource,
+        truncated: seatsRead?.truncated ?? false,
+        ignored: seatsRead?.ignored_rows ?? null,
+      },
     },
     jobs: jobsCounts,
     merges: {
@@ -978,6 +1028,17 @@ export function buildFleetEvalReport(input: FleetEvalReportInput): FleetEvalRepo
     byRepo: sortedGroups('repo'),
     ranked,
     pullRequests: entries.map((e) => e.pr).sort((a, b) => a.url.localeCompare(b.url)),
+    // The section reports only a 'read' journal: 'missing'/'unreadable'/
+    // 'not-file' carry no tallies, and 'unreported' means the caller never
+    // supplied a read — sources.communitySeats.state keeps the distinction.
+    communitySeats: seatsRead !== null && seatsRead.state === 'read'
+      ? {
+          windowDays: seatsRead.window_days,
+          since: seatsRead.since,
+          seats: seatsRead.seats,
+          coverage: seatsRead.coverage,
+        }
+      : null,
   };
 }
 
@@ -1012,6 +1073,44 @@ export function formatFleetEvalReport(report: FleetEvalReport): string {
     lines.push('Most durable (Wilson lower bound): ' +
       report.ranked.slice(0, 5).map((r) => `${r.name} ${pct(r.durabilityRate)} n=${r.resolved}`).join(', '));
   }
-  lines.push(`Sources: jobs ${report.sources.jobs.state}${report.sources.jobs.truncated ? ' (truncated)' : ''}, gh export ${report.sources.pullRequests.state}, observations ${report.sources.observations.state}`);
+  const seats = report.communitySeats;
+  if (seats !== null) {
+    lines.push(`Community seats (outside-PR outcome journal, ${seats.windowDays}d — non-fleet merges per recorded agent convention; 'unknown' never counts as kept or reverted):`);
+    if (seats.seats.length === 0) {
+      lines.push('  no outside merges journaled inside the window');
+    } else {
+      for (const s of seats.seats) {
+        const ttm = s.ttm_known === 0 ? 'unknown' : `${s.ttm_minutes_mean}m mean over ${s.ttm_known}`;
+        const reviews = s.reviews_known === 0 ? 'unknown'
+          : `${s.reviewed} reviewed/${s.unreviewed} unreviewed/${s.approved} approved/${s.changes_requested} changes-requested/${s.review_required} review-required over ${s.reviews_known}`;
+        const seatCi = s.ci_known === 0 ? 'unknown'
+          : `${s.ci_passed} green/${s.ci_failed} red/${s.ci_pending} pending/${s.ci_none} no-checks over ${s.ci_known}`;
+        const diff = s.diff_known === 0 ? 'unknown'
+          : `${s.diff_lines_mean} lines/${s.diff_files_mean} files mean over ${s.diff_known}`;
+        lines.push(`  ${s.agent ?? 'unattributed'}: ${s.prs} merged (${s.kept} kept/${s.reverted} reverted/${s.unknown} unknown), ` +
+          `${s.repos} repos, ttm ${ttm}, reviews ${reviews}, ci ${seatCi}, diff ${diff}`);
+      }
+    }
+    const seatSrc = report.sources.communitySeats;
+    if (seatSrc.truncated) {
+      lines.push('  community-seat coverage: retained tail only; seat counts cover the newest bytes');
+    }
+    if ((seatSrc.ignored ?? 0) > 0) {
+      lines.push(`  community-seat coverage: ${seatSrc.ignored} journal lines failed validation and were not joined`);
+    }
+    const coverage = seats.coverage;
+    if (coverage !== null) {
+      if (coverage.source_state !== 'healthy') {
+        lines.push(`  community-seat coverage: newest scan row reports sourceState '${coverage.source_state}'`);
+      }
+      if (coverage.revert_ledger !== 'read') {
+        lines.push(`  community-seat coverage: the standing revert ledger read as '${coverage.revert_ledger}' — 'unknown' verdicts never count toward kept or reverted`);
+      }
+      if (coverage.degraded_repos.length > 0) {
+        lines.push(`  community-seat coverage: partial repo reads: ${coverage.degraded_repos.join(', ')}`);
+      }
+    }
+  }
+  lines.push(`Sources: jobs ${report.sources.jobs.state}${report.sources.jobs.truncated ? ' (truncated)' : ''}, gh export ${report.sources.pullRequests.state}, observations ${report.sources.observations.state}, community-seats ${report.sources.communitySeats.state}${report.sources.communitySeats.truncated ? ' (truncated)' : ''}`);
   return lines.join('\n');
 }
