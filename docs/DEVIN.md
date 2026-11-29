@@ -33,6 +33,11 @@ closed and unknown classes. Findings from `devin-ai-integration[bot]` are
 untrusted advisory evidence: they never change merge classification or gates,
 never merge or dismiss anything, and only supplement red-required fixup tasks.
 Fleet dry runs show a planned signal without network or journal writes.
+Each applied fleet review observation — `triggered` or `refused`, with the
+findings count on the verified head and the merge-state producer attribution —
+is appended to the private `review-signals.jsonl` in the Devin home (soft
+size bound; finding bodies are never journaled), accumulating the
+per-producer review-load evidence the self-improvement loop folds.
 
 ## Headless ACP seat client
 

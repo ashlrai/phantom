@@ -2727,6 +2727,15 @@ Config `devin.review.maxPerDay` defaults to 5; 0 disables review requests.
 `MergeAutopilotPr.devinReview?: DevinReviewSignal | null` and injectable
 `MergeAutopilotDeps.devinReview` expose advisory evidence only: classification
 and merge gates are unchanged. Dry runs neither contact Devin nor journal.
+`src/core/devin/review-signal.ts` exports `recordDevinReviewSignal`,
+`reviewSignalJournalPath`, `DevinReviewSignalRecord`, `DevinReviewSignalInput`
+and `DevinReviewSignalOptions`: each applied merge-autopilot `fleetDevinReview`
+observation appends one bounded `review-signals.jsonl` row under the Devin home —
+the gate outcome, the devin-bot findings count on the verified head (bodies
+never journaled) and the merge-state producer attribution — accumulating the
+per-producer review-load evidence the self-improvement loop folds. 'planned'
+predictions and off-contract identities journal nothing; every failure returns
+false rather than breaking the sweep.
 
 ## Devin weekly capacity
 
