@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -73,6 +73,29 @@ describe('agent chat', () => {
     add(options, envelope('last'));
     const result = readAgentChat({ channel: 'engineering', thread: 'run:one' }, options);
     expect(result.status === 'ok' && result.messages.map(m => m.id)).toEqual(['last']);
+  });
+  it('skips a damaged retained row and counts it instead of failing the whole transcript', () => {
+    const options = setup();
+    add(options, envelope('a'));
+    add(options, envelope('b'));
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const result = readAgentChat({ channel: 'engineering', thread: 'run:one' }, options);
+    expect(result).toMatchObject({ status: 'ok', skipped: 1 });
+    if (result.status !== 'ok') return;
+    expect(result.messages.map(m => m.id)).toEqual(['b']);
+    expect(result.threads[0]).toMatchObject({ messageCount: 1 });
+    expect(formatAgentChatText(result)).toContain('Skipped 1 damaged bus record.');
+    const clean = readAgentChat({ channel: 'engineering' }, setup());
+    expect(clean.status === 'ok' && clean.skipped).toBe(0);
+  });
+  it('still answers unavailable on a damaged store header', () => {
+    const options = setup();
+    add(options, envelope('a'));
+    writeFileSync(join(options.root, 'bus-inbox', 'messages.json'), 'not json');
+    expect(readAgentChat({ channel: 'engineering', thread: 'run:one' }, options)).toEqual({ status: 'unavailable' });
   });
   it.each([
     { channel: 'imessage' }, { external: true }, { origin_bridge: 'other' },
@@ -263,7 +286,7 @@ describe('agent chat', () => {
   });
   it('CLI and HTTP accept the topic filter and reject a bad value', () => {
     let seen: Parameters<typeof readAgentChat>[0] | undefined;
-    const read = (q: Parameters<typeof readAgentChat>[0]) => { seen = q; return { status: 'ok' as const, schema: 'agent-chat.v1' as const, channel: 'engineering', asOf: 0, participants: [], threads: [], messages: [], nextCursor: 0, hasMore: false, retention: 'live-retained-only' as const }; };
+    const read = (q: Parameters<typeof readAgentChat>[0]) => { seen = q; return { status: 'ok' as const, schema: 'agent-chat.v1' as const, channel: 'engineering', asOf: 0, participants: [], threads: [], messages: [], nextCursor: 0, hasMore: false, skipped: 0, retention: 'live-retained-only' as const }; };
     const output: string[] = [];
     expect(runAgentsChat(['list', '--channel', 'engineering', '--topic', 'standup', '--json'], s => output.push(s), () => {}, read)).toBe(0);
     expect(seen).toMatchObject({ channel: 'engineering', topic: 'standup' });
@@ -273,7 +296,7 @@ describe('agent chat', () => {
   });
   it('CLI and HTTP accept the shared filters and reject bad values', () => {
     let seen: Parameters<typeof readAgentChat>[0] | undefined;
-    const read = (q: Parameters<typeof readAgentChat>[0]) => { seen = q; return { status: 'ok' as const, schema: 'agent-chat.v1' as const, channel: 'engineering', asOf: 0, participants: [], threads: [], messages: [], nextCursor: 0, hasMore: false, retention: 'live-retained-only' as const }; };
+    const read = (q: Parameters<typeof readAgentChat>[0]) => { seen = q; return { status: 'ok' as const, schema: 'agent-chat.v1' as const, channel: 'engineering', asOf: 0, participants: [], threads: [], messages: [], nextCursor: 0, hasMore: false, skipped: 0, retention: 'live-retained-only' as const }; };
     const output: string[] = [];
     expect(runAgentsChat(['read', 'run:one', '--channel', 'engineering', '--from', 'bob',
       '--exclude-from', 'carol', '--with', 'dave', '--contains', 'deploy', '--since', '15m', '--before', '2026-01-01T00:00:00Z',

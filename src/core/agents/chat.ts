@@ -1,7 +1,7 @@
 import { readOwnerChatReceipts, ownerChatRoot, verifiedOwnerChat, ownerChatReceiptState } from './chat-owner-receipts.js';
 /** Read-only channel projection. Routing labels and human flags are not authority. */
 import { createHash } from 'node:crypto';
-import { listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, type BusInboxOptions } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxOptions } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { busBodySchema } from './bus-v2-schema.js';
@@ -27,6 +27,10 @@ export type ChatResult = {
   status: 'ok'; schema: typeof CHAT_SCHEMA; channel: string; asOf: number;
   participants: ChatParticipant[]; threads: ChatThread[]; messages: ChatMessage[];
   nextCursor: number; hasMore: boolean; retention: 'live-retained-only';
+  /** Damaged retained rows the tolerant scan skipped while reading — the
+   * verified count, 0 on a clean or verified-missing store, so a partial
+   * transcript never passes as complete. */
+  skipped: number;
   /** `read` pages only: `matched` is the filtered total of the thread's
    * retained messages after `after` before the `limit` slice, and `omitted`
    * the matched rows beyond the shown page — the same honest-truncation pair
@@ -145,67 +149,71 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
   try { ownerReceipts = readOwnerChatReceipts(ownerChatRoot(options.root)); } catch { return { status: 'unavailable' }; }
   const messages: ChatMessage[] = [];
   const threads = new Map<string, ChatThread>();
-  let cursor = 0, complete = false;
-  // One bounded retained-store scan, including a final exhaustion probe at capacity.
-  for (let pageIndex = 0; pageIndex <= Math.ceil(BUS_INBOX_MAX_MESSAGES / 100); pageIndex++) {
-    const page = listBusInboxAfter(cursor, 100, { ...fixed, includeOriginalEnvelope: true });
-    if (page.status !== 'ok') return { status: page.status === 'retryable' ? 'retryable' : 'unavailable' };
-    try { ownerReceipts = readOwnerChatReceipts(ownerChatRoot(options.root)); } catch { return { status: 'unavailable' }; }
-    for (const row of page.messages) {
-      const e = row.originalEnvelope ?? row.envelope;
-      // Collect the peer's authored-envelope ids ahead of each row, over every
-      // scanned envelope regardless of address or the row filters, so a later
-      // reply's own `inReplyTo` citation resolves against the peer's earlier
-      // posts even outside the shown slice or another topic.
-      if (withMatch !== undefined && withMatch(e.from)) peerAuthoredIds.add(e.id);
-      if (e.channel !== 'bus' || e.external !== false || !['agent-bus', 'agent-chat-owner'].includes(e.origin_bridge ?? '') ||
-          e.channel_ref !== e.to || !e.to.startsWith(`group:${channel.name}:`) ||
-          !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(e.to.slice(`group:${channel.name}:`.length))) continue;
-      const sender = resolveAgent(registry.registry, e.from);
-      if (e.origin_bridge === 'agent-chat-owner' && ownerChatReceiptState(e, row.cursor, ownerReceipts) === 'pending') return { status: 'retryable' };
-      const owner = e.origin_bridge === 'agent-chat-owner' && e.from === 'owner:local' &&
-        e.sender?.agent_id === 'owner:local' && verifiedOwnerChat(e, row.cursor, ownerReceipts);
-      if (!owner && (e.origin_bridge !== 'agent-bus' || !sender || !members.has(sender.id) || e.sender?.agent_id !== sender.id)) continue;
-      const body = busBodySchema.safeParse(e.body);
-      if (!body.success || !('thread' in body.data) || !body.data.thread || !THREAD.test(body.data.thread) ||
-          !('text' in body.data)) continue;
-      // The shared read filters scope every admitted row — the thread index's
-      // counts and the message page alike — so a filtered `list` names only
-      // the threads the filter selects and a filtered `read` never shows a
-      // row the filter rejects. `with` keeps the peer's side of an exchange:
-      // rows the peer authored plus rows citing a retained peer-authored
-      // envelope through their own `inReplyTo`.
-      const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(e.body);
-      if ((exact !== undefined && e.to !== exact) ||
-          (fromMatch !== undefined && !fromMatch(e.from)) ||
-          (excludeFromMatch !== undefined && excludeFromMatch(e.from)) ||
-          (withMatch !== undefined && !withMatch(e.from) &&
-            (replyCitation === undefined || !peerAuthoredIds.has(replyCitation))) ||
-          (query.priority !== undefined && e.priority !== query.priority) ||
-          (containsNeedle !== undefined && !busReadContainsMatch(e.body, containsNeedle)) ||
-          (query.since !== undefined && row.receivedAt < query.since) ||
-          (query.before !== undefined && row.receivedAt >= query.before) ||
-          (query.id !== undefined && e.id !== query.id) ||
-          (query.inReplyTo !== undefined && !busBodyInReplyToMatch(e.body, query.inReplyTo))) continue;
-      if (owner && !participants.some(p => p.agentId === 'owner:local')) participants.push({
-        agentId: 'owner:local', handle: 'owner', displayName: 'Owner', engine: null, avatarColor: '#475569', state: 'unknown' });
-      const thread = body.data.thread;
-      const summary = threads.get(thread) ?? { id: thread, messageCount: 0, lastCursor: 0 };
-      summary.messageCount++; summary.lastCursor = row.cursor; threads.set(thread, summary);
-      if (query.thread === thread && row.cursor > after) messages.push({ id: e.id, cursor: row.cursor,
-        receivedAt: row.receivedAt, thread, agentId: owner ? 'owner:local' : sender!.id,
-        kind: owner ? 'interjection' : 'message', text: scrubSecrets(body.data.text) });
-    }
-    if (page.nextCursor <= cursor) { complete = true; break; }
-    cursor = page.nextCursor;
+  // The tolerant retained-store scan every sibling bus read applies: a
+  // damaged row is skipped and counted in `skipped` rather than failing the
+  // whole transcript the way the strict page walk did, while a damaged file
+  // header, unsafe path or invalid clock still answers `unavailable`. The
+  // scan's envelopes are the stored originals — the same receipts
+  // `includeOriginalEnvelope` produced — with TTL unrewritten, which this
+  // read never consults.
+  const scan = scanBusInbox(fixed);
+  if (scan.source === 'unavailable') return { status: 'unavailable' };
+  try { ownerReceipts = readOwnerChatReceipts(ownerChatRoot(options.root)); } catch { return { status: 'unavailable' }; }
+  for (const row of scan.rows) {
+    const e = row.envelope;
+    // Collect the peer's authored-envelope ids ahead of each row, over every
+    // scanned envelope regardless of address or the row filters, so a later
+    // reply's own `inReplyTo` citation resolves against the peer's earlier
+    // posts even outside the shown slice or another topic.
+    if (withMatch !== undefined && withMatch(e.from)) peerAuthoredIds.add(e.id);
+    if (e.channel !== 'bus' || e.external !== false || !['agent-bus', 'agent-chat-owner'].includes(e.origin_bridge ?? '') ||
+        e.channel_ref !== e.to || !e.to.startsWith(`group:${channel.name}:`) ||
+        !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(e.to.slice(`group:${channel.name}:`.length))) continue;
+    const sender = resolveAgent(registry.registry, e.from);
+    if (e.origin_bridge === 'agent-chat-owner' && ownerChatReceiptState(e, row.cursor, ownerReceipts) === 'pending') return { status: 'retryable' };
+    const owner = e.origin_bridge === 'agent-chat-owner' && e.from === 'owner:local' &&
+      e.sender?.agent_id === 'owner:local' && verifiedOwnerChat(e, row.cursor, ownerReceipts);
+    if (!owner && (e.origin_bridge !== 'agent-bus' || !sender || !members.has(sender.id) || e.sender?.agent_id !== sender.id)) continue;
+    const body = busBodySchema.safeParse(e.body);
+    if (!body.success || !('thread' in body.data) || !body.data.thread || !THREAD.test(body.data.thread) ||
+        !('text' in body.data)) continue;
+    // The shared read filters scope every admitted row — the thread index's
+    // counts and the message page alike — so a filtered `list` names only
+    // the threads the filter selects and a filtered `read` never shows a
+    // row the filter rejects. `with` keeps the peer's side of an exchange:
+    // rows the peer authored plus rows citing a retained peer-authored
+    // envelope through their own `inReplyTo`.
+    const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(e.body);
+    if ((exact !== undefined && e.to !== exact) ||
+        (fromMatch !== undefined && !fromMatch(e.from)) ||
+        (excludeFromMatch !== undefined && excludeFromMatch(e.from)) ||
+        (withMatch !== undefined && !withMatch(e.from) &&
+          (replyCitation === undefined || !peerAuthoredIds.has(replyCitation))) ||
+        (query.priority !== undefined && e.priority !== query.priority) ||
+        (containsNeedle !== undefined && !busReadContainsMatch(e.body, containsNeedle)) ||
+        (query.since !== undefined && row.receivedAt < query.since) ||
+        (query.before !== undefined && row.receivedAt >= query.before) ||
+        (query.id !== undefined && e.id !== query.id) ||
+        (query.inReplyTo !== undefined && !busBodyInReplyToMatch(e.body, query.inReplyTo))) continue;
+    if (owner && !participants.some(p => p.agentId === 'owner:local')) participants.push({
+      agentId: 'owner:local', handle: 'owner', displayName: 'Owner', engine: null, avatarColor: '#475569', state: 'unknown' });
+    const thread = body.data.thread;
+    const summary = threads.get(thread) ?? { id: thread, messageCount: 0, lastCursor: 0 };
+    summary.messageCount++; summary.lastCursor = row.cursor; threads.set(thread, summary);
+    if (query.thread === thread && row.cursor > after) messages.push({ id: e.id, cursor: row.cursor,
+      receivedAt: row.receivedAt, thread, agentId: owner ? 'owner:local' : sender!.id,
+      kind: owner ? 'interjection' : 'message', text: scrubSecrets(body.data.text) });
   }
-  if (!complete) return { status: 'retryable' };
-  if (after > cursor) return { status: 'invalid' };
+  // The scan's high-water mark is the same ceiling the completed page walk's
+  // final cursor reached, so a future `after` still refuses rather than
+  // skipping messages that arrive later; a verified-missing store's 0 keeps
+  // the same refusal for any positive cursor.
+  if (after > (scan.highWater ?? 0)) return { status: 'invalid' };
   messages.sort((a, b) => a.cursor - b.cursor);
   const selected = messages.slice(0, limit), hasMore = messages.length > limit;
   return { status: 'ok', schema: CHAT_SCHEMA, channel: channel.name, asOf, participants,
     threads: [...threads.values()].sort((a, b) => b.lastCursor - a.lastCursor), messages: selected,
-    nextCursor: hasMore ? selected.at(-1)!.cursor : Math.max(after, cursor), hasMore,
+    nextCursor: hasMore ? selected.at(-1)!.cursor : Math.max(after, scan.highWater ?? 0), hasMore, skipped: scan.skipped,
     // The scan already collects every filter-matched thread row after `after`,
     // so the honest-truncation pair costs nothing extra: `matched` the
     // filtered total before the slice, `omitted` the rows beyond the page.
@@ -235,6 +243,10 @@ export function formatAgentChatText(result: ChatResult): string {
   const head = `Agent chat ${result.channel}: ${plural(result.threads.length, 'thread')}, ` +
     `${plural(result.messages.length, 'message')}${result.matched === undefined ? '' : ` of ${result.matched} matched`} this page, live retained only, ` +
     `as of ${new Date(result.asOf).toISOString()}${result.hasMore ? ' · more available' : ''}.`;
+  // The same damaged-row tail every tolerant bus read prints: nonzero means
+  // the scan dropped retained rows it could not verify, so the transcript
+  // covers only the rows it kept.
+  const tail = result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [];
   return [head,
     ...(result.participants.length ? ['  participants:'] : []),
     ...result.participants.map(p => `  participant ${p.agentId} handle=${p.handle} "${p.displayName}" engine=${p.engine ?? 'unknown'}`),
@@ -242,5 +254,6 @@ export function formatAgentChatText(result: ChatResult): string {
     ...result.threads.map(t => `  thread ${t.id} · ${plural(t.messageCount, 'message')} · last cursor ${t.lastCursor}`),
     ...(result.messages.length ? ['  messages:'] : []),
     ...result.messages.map(m => `  #${m.cursor} ${new Date(m.receivedAt).toISOString()} ${m.agentId} [${m.kind}] ${m.thread} ${m.text}`),
+    ...tail,
   ].join('\n');
 }
