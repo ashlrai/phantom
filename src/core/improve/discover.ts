@@ -2888,6 +2888,26 @@
  *     malformed lines are counted never folded, truncated tails are
  *     stated as lower bounds, and each cell self-targets the
  *     repository its rows measured;
+ *   - the merge-bisect pipeline's two metrics journals: the
+ *     {et, pr, seconds} gate-time rows and the
+ *     {detected_et, culprit_sha, culprit_pr, fix_pr, fixed_et,
+ *     minutes_to_fix} red-master incident rows gateTimeRow and
+ *     redMasterRow (src/core/fleet/merge-bisect.ts) append to
+ *     metrics/gate-times.jsonl and metrics/red-master.jsonl under the
+ *     runs dir (mergeBisectBacklogItems below). Until now neither
+ *     journal had a reader anywhere in src/, so recurring red-master
+ *     incidents, unresolved incident rows past the grace window,
+ *     gates repeatedly over the slow bar and gate p95 latency that
+ *     keeps rising never became work; the fold keeps each journal's
+ *     last row per incident inside the 30-day window, emits a
+ *     recurring item at three incidents across two UTC days and an
+ *     unresolved item for detections older than the 24h grace, the
+ *     slow bar is a recorded hour, the regression bar needs five
+ *     samples per window half with a doubled p95 past a 15-minute
+ *     floor, malformed lines are counted never folded, truncated
+ *     tails are stated as recorded floors, and items emit only for
+ *     the fleet's own repository since neither journal carries a
+ *     repo column;
  *   - the caps-sweep journal's recurring per-lane starvation verdicts:
  *     the status 'event' EMPTY_READY <lane> rows the pinned
  *     dispatcher's adaptive-lane path appends to
@@ -3390,6 +3410,7 @@ import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
+import { mergeBisectBacklogItems } from './merge-bisect-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
@@ -7119,6 +7140,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // truncated tails are stated as recorded floors, and each cell
   // self-targets the repository its rows measured.
   await feed('mergedPerDayBacklogItems', () => mergedPerDayBacklogItems());
+
+  // Merge-bisect pipeline journals: the RQ-MERGE-THROUGHPUT-2 pipeline's
+  // gateTimeRow/redMasterRow writers append one {et, pr, seconds} row per
+  // measured merge gate to metrics/gate-times.jsonl and one
+  // {detected_et, culprit_sha, culprit_pr, fix_pr, fixed_et,
+  // minutes_to_fix} row per red-default-branch incident to
+  // metrics/red-master.jsonl under the runs dir. Until now neither
+  // journal had a reader anywhere in src/, so recurring red-master
+  // incidents, unresolved incident rows past the grace window, gates
+  // repeatedly over the slow bar and gate p95 latency that keeps
+  // rising never became work. mergeBisectBacklogItems folds each
+  // journal through a bounded tail inside the 30-day window: incident
+  // rows group by culprit identity plus detection stamp with the last
+  // row standing, recurrence needs three incidents across two UTC
+  // days, an unresolved item needs a detection older than the 24h
+  // grace, the slow bar is a recorded hour, the regression bar needs
+  // five samples per window half with a doubled p95 past a 15-minute
+  // floor, malformed lines are counted never folded, truncated tails
+  // are stated as recorded floors, and items emit only for the fleet's
+  // own repository since neither journal carries a repo column.
+  await feed('mergeBisectBacklogItems', () => mergeBisectBacklogItems({ repo }));
 
   // Caps-sweep journal EMPTY_READY starvation: the pinned dispatcher's
   // dynamic-caps sweep appends one status 'event' row per transition
