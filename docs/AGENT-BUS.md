@@ -2819,7 +2819,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -2868,6 +2868,14 @@ reverse of `work feed --claims`, with the same retained receipt citations
 so a blocked job names its `agents bus show` handles),
 and the JSON `feed` field reports the feed read state; a non-`ok` feed leaves
 `jobs` absent so blocked work stays unknown, never an empty list.
+`--limit <1..1024>` pages the filtered list in the store's own order — the
+same page bound every other bus list read's `--limit` applies, its maximum
+the coordination table's own row bound so a page can always cover the whole
+live set — and the result then reports `matched`, the filtered total before
+the slice, and `omitted`, the claims beyond the shown page: the same
+honest-truncation pair `work feed --limit` reports, so a cut never passes a
+truncated slice off as the whole table; without `--limit` the whole filtered
+list returns exactly as before.
 `--frame <cli>` prints the same list — every claim row, its `--jobs`
 blocked-job labels when asked and the `claims=… source=… as-of=…`
 summary — as one bounded block marked untrusted under BEGIN/END
@@ -2879,13 +2887,14 @@ projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
-`origin`, `since`, `before`, `job` and `jobs` as its only
+`origin`, `since`, `before`, `job`, `jobs` and `limit` as its only
 arguments — the same `parseClaimKey` grammar, printable-label owner bound,
 shared `--contains` bound, `COORDINATION_ORIGINS` class filter, feed
 `--job` printable-label grammar, shared
 `--since`/`--before` grammar resolved through `parseSince` onto the claim's
 recorded `started`, the job feed-scope filter and feed join
-the CLI flags share, under
+the CLI flags share, `limit` the same 1..1024 page bound
+`--limit` validates, under
 the identical validation — so an MCP-connected agent reads the claim table's
 own projection without shelling out. Every coordination and feed root stays
 server-owned, `source` keeps `missing` verified-empty and `unavailable` an

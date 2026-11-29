@@ -1759,6 +1759,51 @@ describe('phm agents bus (unified)', () => {
     }
   });
 
+  it('pages claim list with --limit and reports matched/omitted honestly', async () => {
+    for (const [key, owner, id] of [
+      ['queue:RQ-P1', 'seat-a', 'cp-1'],
+      ['queue:RQ-P2', 'seat-b', 'cp-2'],
+      ['queue:RQ-P3', 'seat-c', 'cp-3'],
+    ] as const) {
+      expect((await run(['claim', 'acquire', '--key', key, '--lease-ms', '600000',
+        '--owner', owner, '--id', id])).json).toMatchObject({ status: 'acquired' });
+    }
+
+    // No --limit: the whole filtered list and no page fields.
+    const all = await run(['claim', 'list']);
+    expect(all.code).toBe(0);
+    expect(all.json.claims).toHaveLength(3);
+    expect(all.json.matched).toBeUndefined();
+    expect(all.json.omitted).toBeUndefined();
+
+    // --limit keeps the store's own order prefix and reports the honest cut.
+    const page = await run(['claim', 'list', '--limit', '2']);
+    expect(page.code).toBe(0);
+    expect(page.json).toMatchObject({ status: 'ok', matched: 3, omitted: 1 });
+    expect(page.json.claims.map((row: { key: string }) => row.key))
+      .toEqual(all.json.claims.slice(0, 2).map((row: { key: string }) => row.key));
+    // A limit covering the filtered total reports omitted 0, never a guess.
+    expect((await run(['claim', 'list', '--limit', '3'])).json)
+      .toMatchObject({ matched: 3, omitted: 0 });
+    // matched counts the filtered total: one owner keeps one claim.
+    expect((await run(['claim', 'list', '--limit', '1', '--owner', 'seat-a'])).json)
+      .toMatchObject({ matched: 1, omitted: 0, claims: [{ owner: 'seat-a' }] });
+
+    // Human output carries the same page note on the summary line, and the
+    // framed block shows it too.
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['claim', 'list', '--limit', '2', '--root', root],
+      t => text.push(t), () => {}, {})).toBe(0);
+    expect(text.join('\n')).toContain('claims=2 source=available matched=3 omitted=1');
+    const framed = await run(['claim', 'list', '--limit', '2', '--frame', 'claude']);
+    expect(framed.json.framed).toContain('claims=2 source=available matched=3 omitted=1');
+
+    // Out-of-range or non-integer limits are usage errors, never a silent widen.
+    for (const bad of ['0', '-1', '1.5', 'bogus', '1025']) {
+      expect(await run(['claim', 'list', '--limit', bad])).toMatchObject({ code: 2 });
+    }
+  });
+
   it('filters the work feed by --channel on the announcement room address', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-ROOM', '--title', 'room job',
