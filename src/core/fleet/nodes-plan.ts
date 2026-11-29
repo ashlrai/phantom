@@ -19,7 +19,10 @@
  * shipped, and a read-only row needs the node to advertise its
  * `pack:<cap>-file` cap. Spec-level constraints (`needs`, `data_class`,
  * `exclusive`) are not in the queue-order view; the bridge enforces them at
- * claim time.
+ * claim time. A ready row whose job already executes on a computer — a live
+ * claim in the node view — is placed work, not queued supply: it is neither
+ * assigned again nor counted unassigned, and the plan says how many it left
+ * out.
  */
 import { remoteLaneCap } from './unfed-market.js';
 import { NODE_BRIDGE_HOST_BOUND, NODE_BRIDGE_WORKTREE_PACK_ENABLED, remotePackFor } from '../drive/nodes/ready-bridge.js';
@@ -153,7 +156,19 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
     unassigned = 0;
     const jobs: QueueOrderJob[] = queue.jobs.slice(0, PLAN_JOB_LIMIT);
     if (queue.jobs.length > PLAN_JOB_LIMIT) reasons.push(`only the first ${PLAN_JOB_LIMIT} of ${queue.jobs.length} queued jobs were planned`);
+    // jobsRunning holds node job ids, which are not ready-row ids: the claim
+    // bridge runs a ready row as `ready:<job>:<attempt>` (routerJobId in
+    // drive/nodes/ready-bridge.ts), so both the router id and the embedded
+    // ready id count as running — the same set planOffload builds. A row
+    // whose job already executes on a computer is placed work: replanning it
+    // would suggest a second computer take work that is already running.
+    const running = new Set(view.nodes.flatMap(n => (n.jobsRunning === UNKNOWN ? [] : n.jobsRunning.flatMap(id => {
+      const embedded = /^ready:(.+):\d+$/.exec(id)?.[1];
+      return embedded === undefined ? [id] : [id, embedded];
+    }))));
+    let alreadyRunning = 0;
     for (const job of jobs) {
+      if (running.has(job.id)) { alreadyRunning++; continue; }
       // job.lane is a market lane; a computer advertises provider caps. The
       // claim bridge resolves the lane to the cap a remote node needs
       // (remoteLaneCap): codex-* lanes need `codex`, claude-* need `claude`,
@@ -198,6 +213,7 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
       if (typeof left === 'number') remaining.set(placement.node, left - 1);
       assignable.push({ job: job.id, node: placement.node, lane: job.lane, why: `${job.lane} lane: ${placement.explanation}` });
     }
+    if (alreadyRunning > 0) reasons.push(`${alreadyRunning} ${alreadyRunning === 1 ? 'job is' : 'jobs are'} already running on a computer and ${alreadyRunning === 1 ? 'is' : 'are'} not replanned`);
   }
   return { schema: NODES_PLAN_SCHEMA, as_of: view.asOf, nodes, assignable, unassigned, unassigned_reasons: [...starved.values()], reasons };
 }

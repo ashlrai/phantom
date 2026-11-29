@@ -656,7 +656,13 @@ see: a host-bound row (`RQ-FIX-MAIN-`, `RQ-REL-`, `RQ-DESK-`, `RQ-BATCH-`) and
 every code-writing row while `NODE_BRIDGE_WORKTREE_PACK_ENABLED` is false are
 planned only for this computer, and a read-only row counts a remote computer
 only when it advertises the row's `pack:<cap>-file` cap — a lane computer
-without the pack is named as the gap, not counted as a taker.
+without the pack is named as the gap, not counted as a taker. Both planners
+also leave out a ready row whose job already runs on a computer — a live
+claim in the node view, matched on the embedded `ready:<job>:<attempt>`
+router id the claim bridge assigns — because placed work is not queued
+supply: `phm nodes offload` names it in `stays` as already running, and
+`phm nodes plan` neither assigns it again nor counts it unassigned, saying
+in `reasons` how many rows it skipped.
 
 ## Measured capacity and (node, provider, model) routing
 
