@@ -41,31 +41,43 @@ function hasFlag(args: string[], name: string): boolean {
   return args.some(a => a === name || a.startsWith(`${name}=`));
 }
 
-/** One beat's arguments: the caller's flags plus a freshly measured capacity sample
- * and host stats, each only when the caller did not supply that flag. */
-function beatArgs(base: string[], deps: NodeBeatWatchDeps): string[] {
-  const args = [...base];
-  if (!hasFlag(base, '--capacity')) {
+/** The fresh machine samples one beat reports, as [flag, value] pairs, each only
+ * when the caller did not supply that flag (`has`). Capacity and host stats are
+ * measured on this machine — never invented, never read off another node — so a
+ * paced (non-watch) beater reports the same honest samples the watch loop sends
+ * each pass. A measurement that throws or cannot be expressed stays absent:
+ * unknown, never a guess; an unreportable hold still advertises --slots 0, the
+ * same zero bound the pool worker sends, unless the caller set --slots. */
+export function beatMeasurementFlags(has: (name: string) => boolean, deps: NodeBeatWatchDeps): [string, string][] {
+  const out: [string, string][] = [];
+  if (!has('--capacity')) {
     try {
       const report = nodeBeatCapacity((deps.measure ?? readNodeCapacity)(),
         { ...(deps.now ? { now: deps.now } : {}), ...(deps.host ? { host: deps.host } : {}) });
-      if (report.sample) args.push('--capacity', JSON.stringify(report.sample));
+      if (report.sample) out.push(['--capacity', JSON.stringify(report.sample)]);
       // The pool worker zeroes its advertised slots on every hold
       // (routerSlots in worker.ts); a standalone keep-alive must do the same for
       // the holds the sample cannot carry, or the node keeps its last bound —
       // or none — and the router keeps assigning it work it measured as held.
       // An explicit --slots still wins, and a measurement that throws stays
       // unknown rather than held.
-      else if (report.omit === 'unreportable-held' && !hasFlag(base, '--slots')) args.push('--slots', '0');
+      else if (report.omit === 'unreportable-held' && !has('--slots')) out.push(['--slots', '0']);
     } catch { /* unmeasured capacity stays absent: the node reads unknown, never a guess */ }
   }
-  if (!hasFlag(base, '--host-stats')) {
+  if (!has('--host-stats')) {
     try {
       const stats = (deps.hostStats ?? sampleHostStats)();
       const encoded = JSON.stringify(stats);
-      if (isHostStats(stats) && encoded.length <= HOST_STATS_MAX_BYTES) args.push('--host-stats', encoded);
+      if (isHostStats(stats) && encoded.length <= HOST_STATS_MAX_BYTES) out.push(['--host-stats', encoded]);
     } catch { /* host stats are advisory; a failed sample is simply not sent */ }
   }
+  return out;
+}
+
+/** One beat's arguments: the caller's flags plus the fresh samples above. */
+function beatArgs(base: string[], deps: NodeBeatWatchDeps): string[] {
+  const args = [...base];
+  for (const [name, value] of beatMeasurementFlags(flag => hasFlag(base, flag), deps)) args.push(name, value);
   return args;
 }
 

@@ -229,9 +229,13 @@ Exit codes: 0 ok, 1 lease or session lost or store unavailable, 2 bad usage.
 
 `phm node beat --capacity '<json>'` carries one self-measured host sample —
 `{"hostId","ramBytes","slots","held","sampledAtMs"}` — which the router uses for
-slot-aware admission and host grouping. Do not hand-write it: `phm node measure`
+slot-aware admission and host grouping. A beat measures this machine and attaches
+that sample — plus a host-stats sample — by itself unless you pass the flags, so
+`--capacity` pins an explicit sample rather than being required. To pin one, do
+not hand-write it: `phm node measure`
 prints the exact object to paste (`--capacity "$(phm node measure)"`), measured
-on this machine under the same rules the pool worker applies, so manual and
+on this machine under the same rules the pool worker applies — the same
+measurement the beat already runs for itself — so manual and
 worker samples cannot drift apart. The memory reading is measured on this
 machine — macOS kernel telemetry or Linux /proc — and a platform with no reader
 reports `memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
@@ -260,7 +264,9 @@ beat's error. The watch flags are consumed by the dispatcher and never reach the
 beat parser, so older stores and pool primaries see only the usual beat
 arguments. Every beat's `--json` reply reports the session's new `expiresAt`
 (epoch ms) — the deadline its next beat must land before — so a beater that is
-not running the watch loop can pace itself instead of meeting `session-expired`.
+not running the watch loop can pace itself instead of meeting `session-expired`,
+and each paced beat still carries the measured capacity and host stats a watch
+pass sends.
 
 `phm node join --watch [--every <seconds>]` is the one-command first run on
 the standalone registry: it performs the ordinary join — same flags, same

@@ -19,6 +19,19 @@ class MemoryStore implements NodesStore {
   }
 }
 
+// A bare `phm node beat` now measures this machine's capacity and host stats
+// the way `beat --watch` does each pass. These suites assert routing and
+// envelopes, not the measured sample, so the beatSample seam returns one fixed
+// honest sample — deterministic, and it keeps the real sysctl/vm_stat/df
+// probes out of the suite.
+const BEAT_SAMPLE = {
+  measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+  hostStats: () => ({ sampledAtMs: 1_000, uptimeSeconds: 1, load: [1, 1, 1],
+    ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }),
+  now: () => 1_000_000,
+  host: () => 'test-host',
+};
+
 function fixture() {
   let now = 1_000;
   const store = new MemoryStore();
@@ -376,7 +389,7 @@ describe('phm node CLI', () => {
   async function cli(...args: string[]) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNode(args);
+    const code = await cmdNode(args, { beatSample: BEAT_SAMPLE });
     const out = log.mock.calls.map(c => String(c[0])).join('\n');
     const err = error.mock.calls.map(c => String(c[0])).join('\n');
     log.mockRestore(); error.mockRestore();
@@ -414,7 +427,7 @@ describe('phm node CLI', () => {
     let now = 1_000_000;
     const fleet = async (verb: string, args: string[]) => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      const code = await cmdNodeFleet(verb, args, { store, now: () => now });
+      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE });
       const out = log.mock.calls.map(c => String(c[0])).join('\n');
       log.mockRestore();
       return { code, out };
