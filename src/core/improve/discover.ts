@@ -3197,6 +3197,7 @@ import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
+import { emptyStopBacklogItems } from './empty-stop-backlog.js';
 import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { leaderTickBacklogItems } from './leader-tick-backlog.js';
 import { orderNoticeBacklogItems } from './order-notice-backlog.js';
@@ -4415,6 +4416,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journal describes this
   // install's machinery and carries no repository column.
   await feed('selfTickBacklogItems', () => selfTickBacklogItems({ repo }));
+
+  // Empty-stop apply stage: the empty-stop stage inside the planner-tick
+  // step commits queue/empty-family-actions.json (jobs.empty.actions.v1)
+  // at most once an hour and never fails the tick — its ran/reason is
+  // not journaled, so a stage that stopped committing (unreadable
+  // by-family report or queue file, a state record that fails
+  // parseState, or a file that never got created) looked exactly like a
+  // healthy quiet fleet, and last_run_ms had no reader but --undo.
+  // Same bounded reads: the action record whole-file and the
+  // self-tick journal's apply-mode records as the corroboration that
+  // the stage should be committing now; the empty_stop.off kill
+  // switch suppresses every cell, dry-run ticks never count, a
+  // truncated journal tail folds lower-bound flagged, and only the
+  // fleet's own repository inherits the items.
+  await feed('emptyStopBacklogItems', () => emptyStopBacklogItems({ repo }));
 
   // Selfrun tick journal: the selfrun/selfrun.log lines the pinned
   // ai.ashlr.selfrun LaunchAgent's selfrun.sh appends once per step per

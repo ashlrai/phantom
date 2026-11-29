@@ -1065,6 +1065,36 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   emit only for the fleet's own repository since the journal
   describes this install's machinery and carries no repository
   column,
+  and the empty-stop apply stage's commit health, the
+  `queue/empty-family-actions.json` action record
+  (jobs.empty.actions.v1 — last_run_ms plus the stop/reroute
+  entries still nominally in force) that applyEmptyFamilies in
+  `src/core/fleet/empty-family-apply.ts` commits at most once an
+  hour inside the planner-tick step of every `ashlr fleet
+  self-tick` — a stage that never fails the tick and whose
+  ran/reason is merged into the step's --json output but never
+  journaled, so a stage that stopped committing looked exactly
+  like a healthy quiet fleet and last_run_ms had no reader but
+  `phm jobs empty --by-family --undo`. Three cells — a stalled
+  last_run_ms older than three times the stage's hourly gate
+  with at least two apply-mode self-tick records stamped at or
+  past the gate boundary, a record that fails the writer's own
+  parseState contract (runEmptyApplyTick then skips 'action
+  record unknown' on every tick forever), and a record never
+  created while apply-mode records prove the stage attempts
+  every tick — become items only while at least one apply-mode
+  record sits inside the recent window (dry-run ticks never
+  count, since they cannot commit by design), the corrupt and
+  missing cells additionally need two such records, the
+  empty_stop.off kill switch suppresses every cell while a
+  degraded config read leaves the evidence standing with the
+  uncertainty named, a missing or unreadable self-tick journal
+  yields nothing since the stage's health is then
+  unverifiable, item ids key on the cell kind so a refresh
+  re-adds nothing and a resumed stage simply stops re-adding,
+  a truncated journal tail is stated as a lower bound, and
+  items emit only for the fleet's own repository since the
+  evidence describes this install's machinery,
   and the autonomous-action audit journal's recurring adverse
   outcomes, the per-action {ts, action, repo, sandboxId, summary,
   result} rows audit() in `src/core/sandbox/audit.ts` appends to
