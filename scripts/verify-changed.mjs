@@ -511,6 +511,37 @@ export function selectShebangScripts(changedPaths, existingPaths, readLine) {
   return buckets;
 }
 
+const GITHUB_SCRIPT_FILE = /^\.github\/scripts\/([^/]+)\.mjs$/;
+const GITHUB_NODE_TEST_FILE = /^\.github\/tests\/([^/]+)\.test\.mjs$/;
+const GITHUB_NODE_TEST_DIR = '.github/tests/';
+
+/**
+ * The node:test contract suites covering the changed `.github/` files,
+ * mirroring the stem rule Merge Gate's fast gate applies in
+ * .github/scripts/ci-fast-select.mjs `domainTests`: a changed
+ * `.github/scripts/<stem>.mjs` selects `.github/tests/<stem>.test.mjs`
+ * when that suite exists, and a changed top-level suite selects itself.
+ * verify-changed linted the script but never ran the suite, so a contract
+ * break surfaced only after push on the hosted gate — an outside agent's
+ * local loop had no verdict for the exact check Merge Gate enforces. The
+ * `fileExists` predicate is injected so the selection stays pure; a
+ * missing suite selects nothing and a deleted suite or script still maps
+ * (the surviving side's suite is exactly what CI would run).
+ */
+export function githubContractSuites(changedPaths, fileExists) {
+  const suites = new Set();
+  for (const path of [...new Set(changedPaths)].filter(Boolean).sort()) {
+    const script = GITHUB_SCRIPT_FILE.exec(path);
+    if (script) {
+      const suite = `${GITHUB_NODE_TEST_DIR}${script[1]}.test.mjs`;
+      if (fileExists(suite)) suites.add(suite);
+    } else if (GITHUB_NODE_TEST_FILE.test(path) && fileExists(path)) {
+      suites.add(path);
+    }
+  }
+  return [...suites].sort();
+}
+
 /**
  * Merge Gate runs the drift tests on the queue tree (master plus every PR ahead), not on a PR
  * head. A branch that is green alone can still drift once it meets what landed on master since
@@ -3639,6 +3670,7 @@ async function main() {
   let perlFiles = [];
   let powershellFiles = [];
   let nodeFiles = [];
+  let githubContractTests = [];
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -3665,6 +3697,14 @@ async function main() {
     perlFiles = [...new Set([...selection.perlFiles, ...shebangScripts.perl])];
     powershellFiles = selection.powershellFiles;
     nodeFiles = shebangScripts.node;
+    githubContractTests = githubContractSuites(changed, (path) => {
+      try {
+        return statSync(resolve(root, path)).isFile();
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+        throw error;
+      }
+    });
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -3693,7 +3733,7 @@ async function main() {
       killSignal: timeoutSeconds ? 'SIGKILL' : undefined,
     });
     const passed = !result.error && result.status === 0;
-    if (result.error?.code === 'ETIMEDOUT') console.log(`FAIL tsc timed out after ${timeoutSeconds}s`);
+    if (result.error?.code === 'ETIMEDOUT') console.log(`FAIL ${name} timed out after ${timeoutSeconds}s`);
     else console.log(`${passed ? 'PASS' : 'FAIL'} ${name}`);
     if (result.error && result.error.code !== 'ETIMEDOUT') console.error(result.error.message);
     if (!passed) process.exitCode = 1;
@@ -3761,6 +3801,11 @@ async function main() {
     run('version sync check', 'scripts/sync-candidate-version.mjs', ['--check']);
   } else {
     console.log('PASS version sync check skipped: no version metadata or checker change');
+  }
+  if (githubContractTests.length === 0) {
+    console.log('PASS github contract tests skipped: no .github script or contract-suite change');
+  } else if (!run('github contract tests', '--test', githubContractTests, 600)) {
+    console.error('A .github contract suite failed — the same node --test job Merge Gate selects for this diff.');
   }
   const preflight = eslintPreflight(root);
   if (!preflight.ok) {
