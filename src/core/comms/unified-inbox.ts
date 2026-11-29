@@ -953,7 +953,7 @@ import { listDrafts, type Draft } from '../cos/drafts.js';
 import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
@@ -1382,8 +1382,9 @@ export interface PeerInboxPending {
  * full admitted set, 'unavailable' any input the admission proofs cannot
  * read — an unreadable journal leaves work.result mail unprovable, so the
  * total is unknown rather than a ledger-only undercount. `truncated` marks
- * a bounded bus scan that could not cover every retained receipt: `messages`
- * is then a floor, never a complete list passed off as fact. */
+ * a bus scan that could not cover every retained receipt — the tolerated
+ * scan's skipped damaged rows leave the admitted set a floor, never a
+ * complete list passed off as fact. */
 export interface PeerInboxRead {
   state: 'missing' | 'available' | 'unavailable';
   messages: readonly PeerInboxPending[];
@@ -3217,8 +3218,10 @@ function peerInboxBindingsPath(override: string | undefined): string | undefined
  * `phm agentnet peers read` would return for this host's live-enrolled
  * callsigns. Same inputs, same proofs, same states: the bindings file's
  * live callsigns, the coordination ledger's admission rows and the dispatch
- * journal's published work.result receipts, paged through the same bounded
- * live-receipt scan. A `work.*`/`wake` body is admitted too but the bus and
+ * journal's published work.result receipts, scanned through the same
+ * tolerant `scanBusInbox` live-receipt read `probePeerInbox` and every
+ * sibling bus view share — a damaged retained row is skipped and counted
+ * rather than failing the whole read. A `work.*`/`wake` body is admitted too but the bus and
  * wakes sources already own those pending things, so the read returns every
  * admitted envelope and the item builder drops the covered kinds — one
  * pending thing one item. Never throws: any unreadable input reports
@@ -3258,9 +3261,19 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
     if (callsigns.size === 0) {
       return { state: enrolled === 'missing' ? 'missing' : 'available', messages: [], truncated: false };
     }
-    const store = inspectBusInbox({ root: busRoot, now });
-    if (store.source === 'missing') return { state: 'missing', messages: [], truncated: false };
-    if (store.source !== 'available') return unavailable;
+    // The tolerant whole-store scan every sibling bus view shares — the same
+    // `scanBusInbox` `probePeerInbox` counts with and `busItems` lists from:
+    // one damaged retained row is skipped and counted in `skipped` rather
+    // than failing the whole peer-inbox read the way the strict paged read —
+    // gated by `inspectBusInbox`, itself a strict load — did, so admitted
+    // mail that provably arrived still lists while `truncated` marks the
+    // result a floor. A damaged file header, unsafe path or invalid clock
+    // still answers unavailable. The frozen instant drives the scan's TTL
+    // liveness and the ledger window alike, so the read describes one
+    // snapshot.
+    const scan = scanBusInbox({ root: busRoot, now: () => nowMs });
+    if (scan.source === 'missing') return { state: 'missing', messages: [], truncated: false };
+    if (scan.source !== 'available') return unavailable;
     const ledgerFile = join(busRoot, 'agentnet', 'coordination.json');
     let ledgerRows: PeerInboxLedgerRow[] = [];
     if (existsSync(ledgerFile)) {
@@ -3288,38 +3301,26 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
         JSON.stringify(original.body) === JSON.stringify(peerInboxResultBody(receipt));
     };
     const admitted = new Map<string, PeerInboxPending>();
-    let after = 0, truncated = false;
-    const maxPages = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ);
-    for (let page = 0; page < maxPages; page++) {
-      const result = listBusInboxAfter(after, BUS_INBOX_MAX_READ,
-        { root: busRoot, now, includeOriginalEnvelope: true });
-      if (result.status !== 'ok') {
-        if (page === 0) return unavailable;
-        truncated = true; break;
-      }
-      for (const receipt of result.messages) {
-        const original = receipt.originalEnvelope;
-        if (original === undefined) continue;
-        const digest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
-        const ledgerMatches = (admittedRows.get(original.id) ?? [])
-          .filter(row => receipt.receivedAt === row.at && row.digest === digest);
-        const resultAdmitted = workResultAdmitted(original);
-        if (ledgerMatches.length === 0 && !resultAdmitted) continue;
-        const prior = admitted.get(original.id);
-        const admittedFor = new Set(prior?.admittedFor ?? []);
-        for (const row of ledgerMatches) admittedFor.add(row.target);
-        if (resultAdmitted) admittedFor.add(original.to);
-        admitted.set(original.id, {
-          id: original.id, from: original.from, to: original.to, priority: original.priority,
-          receivedAt: receipt.receivedAt, ttl: original.ttl, body: original.body,
-          admittedFor: [...admittedFor].sort(),
-        });
-      }
-      after = result.nextCursor;
-      if (result.messages.length < BUS_INBOX_MAX_READ) break;
-      if (page === maxPages - 1) truncated = true;
+    for (const row of scan.rows) {
+      const original = row.envelope;
+      const digest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
+      const ledgerMatches = (admittedRows.get(original.id) ?? [])
+        .filter(ledgerRow => row.receivedAt === ledgerRow.at && ledgerRow.digest === digest);
+      const resultAdmitted = workResultAdmitted(original);
+      if (ledgerMatches.length === 0 && !resultAdmitted) continue;
+      const prior = admitted.get(original.id);
+      const admittedFor = new Set(prior?.admittedFor ?? []);
+      for (const ledgerRow of ledgerMatches) admittedFor.add(ledgerRow.target);
+      if (resultAdmitted) admittedFor.add(original.to);
+      admitted.set(original.id, {
+        id: original.id, from: original.from, to: original.to, priority: original.priority,
+        receivedAt: row.receivedAt, ttl: original.ttl, body: original.body,
+        admittedFor: [...admittedFor].sort(),
+      });
     }
-    return { state: 'available', messages: [...admitted.values()], truncated };
+    // Skipped damaged rows leave the admitted list a floor, the same report
+    // `probePeerInbox` gives its count — `peerInboxItems` degrades on it.
+    return { state: 'available', messages: [...admitted.values()], truncated: scan.skipped > 0 };
   } catch { return unavailable; }
 }
 

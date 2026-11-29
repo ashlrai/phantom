@@ -3623,9 +3623,14 @@ every retained envelope the ledger rows or journal receipts prove this host's
 live-enrolled callsigns may read, minus the claimable-work, handoff and
 `work.post`/`work.status`/`work.claim`/`work.release`/`wake` bodies the `bus`
 and `wakes` sources already own (a published `work.result` reply stays — the
-feed reads it as job evidence, never a pending item) — each `peer-message`
-item naming the
-enrolled callsigns whose session admits it and deep-linking
+feed reads it as job evidence, never a pending item). The retained-store scan
+is the tolerant `scanBusInbox` every sibling bus view shares — the same read
+`peerInbox`'s count probe applies — so a damaged retained row is skipped and
+degrades the source to a stated floor rather than failing the whole read
+`unavailable` the way the strict paged read did, while a damaged file header,
+unsafe path or invalid clock still reports `unavailable`; each `peer-message`
+item names the
+enrolled callsigns whose session admits it and deep-links
 `phm agentnet peers read --id`; `phm agents bus status`'s `peerInbox` probe
 counts the same set without listing it.
 Comms-disabled or revoked peers receive no sends. Results stay on the local bus;

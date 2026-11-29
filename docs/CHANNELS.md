@@ -504,9 +504,13 @@ admits it, a scrubbed body summary, `since` the store receipt time and
 `phm agentnet peers read` acts; an absent bindings file or bus store is
 `missing`, an unreadable bindings, ledger, journal or bus store
 `unavailable` — an unreadable journal leaves work.result mail unprovable, so
-the total is unknown rather than a ledger-only undercount — and a bounded
-scan that could not cover every retained receipt degrades the source,
-pending a stated floor, never a complete count passed off as fact) — plus
+the total is unknown rather than a ledger-only undercount — and the bus
+store is read through the same tolerant `scanBusInbox` snapshot every
+sibling bus view uses: a damaged retained row is skipped and counted,
+degrading the source so pending stays a stated floor over the admitted
+items found rather than failing the whole source `unavailable` the way the
+strict paged read did, while a damaged file header, unsafe path or invalid
+clock still reports `unavailable`) — plus
 open session-handoff checkpoints (the same
 `listSessionHandoffs` bounded journal scan `phm checkpoint handoff
 list`, `fleet_session_handoffs`, the bus-status probe and `work mine`'s
