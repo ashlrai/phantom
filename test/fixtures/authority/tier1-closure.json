@@ -963,6 +963,7 @@
     "src/core/fleet/metrics-feed.ts",
     "src/core/fleet/mirrors.ts",
     "src/core/fleet/model-docs-verify.ts",
+    "src/core/fleet/model-race-sync.ts",
     "src/core/fleet/model-racing.ts",
     "src/core/fleet/model-stats.ts",
     "src/core/fleet/model-verify.ts",

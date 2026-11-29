@@ -220,6 +220,7 @@ import {
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
+  TICK_PHASE_MODEL_RACE_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4812,6 +4813,22 @@ export async function tick(
         const { syncSwapoutSamples } = await import('../fleet/swapout-sync.js');
         await syncSwapoutSamples({ signal });
       }, { deadlineMs: TICK_PHASE_SWAPOUT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+    }
+    // M166 model racing: foundry.modelRacing.enabled opts the daemon into a
+    // SAMPLED local-vs-frontier race — one queued autonomy item per interval,
+    // capped per day and deduped by taskId inside the sync — so the
+    // distillation journal (~/.ashlr/racing/) accumulates real evidence
+    // instead of staying empty. Independent of selfImprove: the flag is its
+    // own opt-in. launchOffTickJob keeps it single-flight.
+    if (
+      offTickMaintenance && !stopRequested() &&
+      liveCfg.foundry?.modelRacing?.enabled === true &&
+      state.ticks.length % 20 === 0
+    ) {
+      launchOffTickJob('model-race', async signal => {
+        const { syncModelRaceSample } = await import('../fleet/model-race-sync.js');
+        await syncModelRaceSample(liveCfg, { signal });
+      }, { deadlineMs: TICK_PHASE_MODEL_RACE_MS, parentSignal: opts.signal, log: phaseLog });
     }
     if (
       stopRequested() ||

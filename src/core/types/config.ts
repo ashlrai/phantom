@@ -616,11 +616,14 @@ export interface AshlrConfig {
      * M166: model-racing + distillation dataset. DEFAULT DISABLED (doubles
      * inference cost per raced task - opt-in only for a sampled subset).
      *
-     * When enabled, raceTask() runs the SAME work item through both the local
-     * engine (qwen3-coder / any api-model) AND a frontier engine (claude/codex),
-     * scores each via the frontier judge, determines the winner, and persists
-     * the race record to ~/.ashlr/racing/<date>.jsonl - a distillation dataset
-     * where the frontier diff is the teacher target for local model improvement.
+     * When enabled, the resident daemon's sampled sync (fleet/model-race-sync)
+     * picks one queued autonomy item per interval — capped per day, deduped by
+     * taskId, both engines probed first — and raceTask() runs it through BOTH
+     * the local engine (qwen3-coder / any api-model) AND a frontier engine
+     * (claude/codex), scores each via the frontier judge, determines the
+     * winner, and persists the race record to ~/.ashlr/racing/<date>.jsonl -
+     * a distillation dataset where the frontier diff is the teacher target
+     * for local model improvement.
      *
      * Use racingStats() to observe how far local lags frontier and track closure.
      */
