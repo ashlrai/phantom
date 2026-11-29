@@ -90,7 +90,42 @@ describe('missing --node on session verbs names the join or the known ids', () =
     expect(bad).toMatchObject({ code: 'bad-node' });
     const noSession = failure(() => standalone('beat', ['--node', 'box'], nodes));
     expect(noSession).toMatchObject({ code: 'missing-flag', message: '--session is required.' });
-    expect(noSession.fix).toBe('Add --session <value>. Run: phm node --help');
+    // The standalone fix names the live session the store proves — the same
+    // recovery a session-expired refusal prints — not the bare pointer.
+    expect(noSession.fix).toContain('live as session');
+    expect(noSession.fix).toContain('--session');
+  });
+
+  it('a missing --session names the live session on every session verb', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    const joined = executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes) as { session: number };
+    for (const verb of SESSION_VERBS) {
+      const err = failure(() => standalone(verb, ['--node', 'box'], nodes));
+      expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--session is required.', exit: 2 });
+      expect(err.fix, verb).toContain(`Node 'box' is live as session ${joined.session}`);
+      expect(err.fix, verb).toContain(`pass --session ${joined.session}`);
+    }
+  });
+
+  it('the pool endpoint keeps the bare --session fix even with a live node', () => {
+    const nodes = new DriveNodes(new MemoryStore());
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    for (const verb of SESSION_VERBS) {
+      const err = failure(() => executeNodeFleet(verb, ['--node', 'box'], nodes));
+      expect(err, verb).toMatchObject({ code: 'missing-flag', message: '--session is required.' });
+      expect(err.fix, verb).toBe('Add --session <value>. Run: phm node --help');
+    }
+  });
+
+  it('a node with no live session keeps the generic --session fix — leave still needs the expired number', () => {
+    let t = 1_000_000;
+    const nodes = new DriveNodes(new MemoryStore(), { now: () => t });
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    t += 120_000; // past the 30 s node ttl; the record stays until leave
+    const err = failure(() => standalone('beat', ['--node', 'box'], nodes));
+    expect(err).toMatchObject({ code: 'missing-flag', message: '--session is required.' });
+    expect(err.fix).toBe('Add --session <value>. Run: phm node --help');
+    expect(err.fix).not.toContain('live as session');
   });
 
   it('keeps the --json error envelope and text Fix line through cmdNodeFleet', async () => {
