@@ -277,7 +277,14 @@ the agent identity registry (exact-label fallback, never a widened page),
 `--result`, the `[since, before)` `receivedAt` window and `--contains`
 over the scrubbed summary — each narrowing inside the job scope, so
 `--limit` counts filtered matches while `scannedThrough` still resumes
-the retained-row scan. `--with` keeps only the two-way exchange the job
+the retained-row scan. The page reads the same tolerant `scanBusInbox`
+snapshot every sibling bus view uses: a damaged retained row is skipped
+and counted in `skipped` (0 on a clean or verified-missing scan, absent
+when the store is unreadable) rather than failing the whole audit, and
+`--after` resumes on the store's cursor high-water mark — the same bound
+`listBusInboxAfter` enforces — so cursors left sparse by pruned expired
+rows stay valid and the newest retained rows can never fall outside the
+scan. `--with` keeps only the two-way exchange the job
 label and one peer name run, in either direction — broadcasts and
 third-party mail drop — the job-label analogue of the `to`↔peer
 exchange the addressed reads bind, and `--to` stays a plain endpoint

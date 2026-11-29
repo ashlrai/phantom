@@ -4,8 +4,21 @@
  * keeps the rows a job label is a party to: envelopes `to` or `from` the
  * exact job id, plus broadcasts `to` `all`. `--after` is a scan cursor over
  * retained rows and `--limit` counts matching messages, so `hasMore`/
- * `truncated` report unscanned retained rows, never an invented match count;
- * resume with `scannedThrough`.
+ * `truncated` report live retained rows left unscanned — a resume can still
+ * find more — never an invented match count; resume with `scannedThrough`.
+ *
+ * The store is read through the same tolerant `scanBusInbox` every sibling
+ * bus view uses: a damaged retained row is skipped and counted in `skipped`
+ * rather than failing the whole job audit the way the strict paged read did,
+ * while a damaged file header, unsafe path or invalid clock still answers
+ * `unavailable`. Because the scan keeps the stored `ttl` unrewritten, each
+ * row's `envelope.ttl` is rewritten to what remains at the read's frozen
+ * instant — the same remaining-ttl rule the page read applied. The scan is
+ * also what keeps the audit honest about cursor space: retained rows keep
+ * their original cursors after expired rows are pruned, so the resume
+ * ceiling is the store's high-water mark (`--after` past it is a usage
+ * error, matching `listBusInboxAfter`'s own bound) — never the retained-row
+ * count, which sparse post-pruning cursors routinely exceed.
  *
  * The read layers the shared bus page filter set (`bus-page-filters.ts`)
  * over that job scope, so a job audit answers "only P0 failures", "only what
@@ -33,10 +46,7 @@ import {
   busPageRowMatch, parseBusPageQuery,
   type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers, type BusPageQueryInput,
 } from './bus-page-filters.js';
-import {
-  BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter,
-  type BusInboxOptions, type BusInboxReceipt,
-} from './bus-inbox.js';
+import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt, type BusInboxScan } from './bus-inbox.js';
 
 /**
  * The string-valued filter input `parseJobBusFilters` accepts — every
@@ -95,12 +105,16 @@ export interface FleetJobBusResult {
   hasMore: boolean;
   truncated: boolean;
   messages: FleetJobBusMessage[];
+  /** Damaged retained rows the tolerant scan skipped while reading — 0 on a
+   * clean scan or a verified-absent store, the verified count otherwise, so
+   * a partial audit never passes as complete. Absent when the store itself
+   * is unreadable: an unproven coverage stays unknown, never an invented 0. */
+  skipped?: number;
 }
 
 export interface JobBusReadOptions extends BusInboxOptions {
-  /** Test/caller store overrides — the same injection `countBusPageMatches` takes. */
-  inspect?: typeof inspectBusInbox;
-  list?: typeof listBusInboxAfter;
+  /** Test/caller store override — the same injection the sibling bus reads take. */
+  scan?: typeof scanBusInbox;
 }
 
 export type JobBusRead = { code: 0 | 1 | 2; result: FleetJobBusResult };
@@ -149,6 +163,9 @@ function jobBusRowFilter(
  * not matches. The job scope is applied first and the shared filters narrow
  * inside it, so `--limit` keeps counting filtered matches exactly as it
  * counted scope matches before — a filtered-out row never consumes the page.
+ * The snapshot arrives in ascending cursor order, so the walk visits every
+ * live retained row once and `scannedThrough`/`hasMore` stay honest across
+ * sparse post-pruning cursors.
  */
 export function readJobBus(
   job: string,
@@ -157,39 +174,53 @@ export function readJobBus(
   filters: JobBusFilters | undefined,
   options: JobBusReadOptions = {},
 ): JobBusRead {
-  const inspect = options.inspect ?? inspectBusInbox;
-  const list = options.list ?? listBusInboxAfter;
-  const inspection = inspect({ root: options.root, now: options.now });
+  // One frozen instant drives the scan's TTL liveness and the per-row
+  // remaining-ttl rewrite, so the page describes a single snapshot. A bad
+  // clock reaches the scan as NaN and still answers `unavailable`.
+  let nowMs = Number.NaN;
+  try { nowMs = (options.now ?? Date.now)(); } catch { /* the scan reports it */ }
+  const scan: BusInboxScan = (options.scan ?? scanBusInbox)({ root: options.root, now: () => nowMs });
   const base: FleetJobBusResult = {
-    schema: 'fleet.job.bus.v1', job, source: inspection.source,
+    schema: 'fleet.job.bus.v1', job, source: scan.source,
     scannedThrough: after, hasMore: false, truncated: false, messages: [],
+    ...(scan.source === 'unavailable' ? {} : { skipped: scan.skipped }),
   };
-  if (inspection.source === 'unavailable') return { code: 1, result: base };
-  const end = inspection.retainedCount ?? 0;
-  if (after > end) return { code: 2, result: base };
-  const filter = jobBusRowFilter(job, filters, options);
-  let cursor = after;
-  while (cursor < end) {
-    const page = list(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: options.now });
-    if (page.status !== 'ok' || page.nextCursor <= cursor) {
-      return { code: 1, result: { ...base, source: 'unavailable' as const, messages: [] } };
-    }
-    for (const row of page.messages) {
-      if (row.cursor > end) break;
-      const { envelope } = row;
-      if (envelope.to !== job && envelope.from !== job && envelope.to !== 'all') continue;
-      if (filter !== undefined && !filter(row)) continue;
-      base.messages.push({ ...row, category: envelope.to === 'all' ? 'broadcast' : 'direct' });
-      if (base.messages.length === limit) {
-        cursor = row.cursor;
-        break;
-      }
-    }
-    if (base.messages.length === limit) break;
-    cursor = Math.min(page.nextCursor, end);
+  if (scan.source === 'unavailable') return { code: 1, result: base };
+  // `after` resumes inside the store's own cursor space — the same
+  // high-water bound `listBusInboxAfter` enforces — so a cursor past the end
+  // is a usage error, never an empty page, and cursors sparse after pruning
+  // stay valid where a retained-row count would have rejected them.
+  if (!Number.isSafeInteger(after) || after < 0 || after > (scan.highWater ?? 0)) {
+    return { code: 2, result: base };
   }
-  base.scannedThrough = cursor;
-  base.hasMore = cursor < end;
+  const filter = jobBusRowFilter(job, filters, options);
+  const rows = scan.rows;
+  let index = 0;
+  for (; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row.cursor <= after) continue;
+    const { envelope } = row;
+    if (envelope.to !== job && envelope.from !== job && envelope.to !== 'all') continue;
+    if (filter !== undefined && !filter(row)) continue;
+    // The paged read rewrote ttl to what remains; the tolerant scan keeps the
+    // stored value, so the same remaining-ttl rule is applied per row.
+    const elapsed = Math.max(0, nowMs - row.receivedAt);
+    base.messages.push({ ...row, envelope: { ...envelope, ttl: envelope.ttl - elapsed },
+      category: envelope.to === 'all' ? 'broadcast' : 'direct' });
+    if (base.messages.length === limit) {
+      base.scannedThrough = row.cursor;
+      // Live retained rows beyond the stop cursor are exactly the rows a
+      // resume would still scan — the honest hasMore/truncated pair.
+      base.hasMore = index + 1 < rows.length;
+      break;
+    }
+  }
+  if (base.messages.length !== limit) {
+    // The whole post-`after` window was scanned: resume on the store's
+    // high-water mark, the same settle point the paged read reported.
+    base.scannedThrough = scan.highWater ?? after;
+    base.hasMore = false;
+  }
   base.truncated = base.hasMore;
   return { code: 0, result: base };
 }
