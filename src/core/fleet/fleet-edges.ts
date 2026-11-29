@@ -31,6 +31,16 @@ export interface FleetEdgeAddressFilter {
   from?: (value: string) => boolean;
   /** Keep only receipts whose `to` label the predicate accepts. */
   to?: (value: string) => boolean;
+  /**
+   * The `--with` peer side of the named exchange: the predicate matches the
+   * receipt's `from` label against the peer's registered labels, and a
+   * receipt lists under it only when its `to` label also satisfies the `to`
+   * predicate — `with` requires `to`, so the shared parsers refuse the bare
+   * form and a direct caller passing this without `to` gets an honest empty
+   * match, never a widened one. The peer→`to` direction is the same pairwise
+   * rule `fleet bus-follow --with` and `fleet bus-hops --with` apply.
+   */
+  withPeer?: (value: string) => boolean;
 }
 
 /**
@@ -115,6 +125,19 @@ export interface FleetEdgesOptions extends BusInboxOptions {
    */
   to?: string;
   /**
+   * Peer ref (`--with`) binding the `--to` recipient's exchange — requires
+   * `to`, the same pairwise rule `fleet bus-follow --with` and
+   * `fleet bus-hops --with` apply: a receipt lists only when its `to` label
+   * satisfies the `to` ref's identity labels and its `from` label the peer's
+   * registered labels, either endpoint resolved through the same
+   * `agentRefAddressMatcher` rule with exact-label fallback on an
+   * unresolvable ref or unreadable registry, so unknown identity state never
+   * widens. With no `to` there is no addressed recipient for the pairwise
+   * rule to bind — the parsers refuse the bare form and `readFleetEdges`
+   * throws rather than silently widening or emptying the read.
+   */
+  with?: string;
+  /**
    * Bus channel name (`--channel`) keeping only receipts addressed to
    * `group:<channel>:*` — the same strict channel-name grammar and raw
    * `to`-prefix rule every other bus read's `--channel` applies.
@@ -181,7 +204,9 @@ export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.n
   if (addressFilter !== undefined) {
     rows = rows.filter(({ envelope }) =>
       (addressFilter.from === undefined || addressFilter.from(envelope.from)) &&
-      (addressFilter.to === undefined || addressFilter.to(envelope.to)));
+      (addressFilter.to === undefined || addressFilter.to(envelope.to)) &&
+      (addressFilter.withPeer === undefined ||
+        (addressFilter.to !== undefined && addressFilter.to(envelope.to) && addressFilter.withPeer(envelope.from))));
   }
   // The room filter is the same row-level bound on the raw `to` label: a
   // channel keeps the room's traffic under every topic, a topic keeps one
@@ -247,16 +272,17 @@ export function projectFleetEdges(rows: BusInboxReceipt[], now = Date.now(), win
  * applies, so a ref naming one identity also matches the handle, `agent:`
  * address, stable id and aliases its other labels prove. An unreadable
  * registry or a ref resolving to no identity keeps exact-label matching:
- * unknown identity state never widens the filter. Undefined when neither ref
- * is set, so an unfiltered read never touches the registry.
+ * unknown identity state never widens the filter. Undefined when no ref is
+ * set, so an unfiltered read never touches the registry.
  */
 function fleetEdgeAddressFilter(options: FleetEdgesOptions): FleetEdgeAddressFilter | undefined {
-  if (options.from === undefined && options.to === undefined) return undefined;
+  if (options.from === undefined && options.to === undefined && options.with === undefined) return undefined;
   const read = readAgentRegistry({ root: options.root });
   const registry = read.status === 'ok' ? read.registry : undefined;
   return {
     ...(options.from === undefined ? {} : { from: agentRefAddressMatcher(options.from, registry) }),
     ...(options.to === undefined ? {} : { to: agentRefAddressMatcher(options.to, registry) }),
+    ...(options.with === undefined ? {} : { withPeer: agentRefAddressMatcher(options.with, registry) }),
   };
 }
 
@@ -265,7 +291,7 @@ function fleetEdgeAddressFilter(options: FleetEdgesOptions): FleetEdgeAddressFil
  * the window, the endpoint and room narrows, and the shared row-slice
  * vocabulary (`since`/`before`/`priority`/`kind`/`job`/`contains`) every
  * other bus read applies before its projection. */
-export const FLEET_EDGES_QUERY_PARAMS = ['windowMinutes', 'from', 'to', 'channel', 'topic',
+export const FLEET_EDGES_QUERY_PARAMS = ['windowMinutes', 'from', 'to', 'with', 'channel', 'topic',
   'since', 'before', 'priority', 'kind', 'job', 'contains'] as const;
 
 /** String-valued query input — one entry per `FLEET_EDGES_QUERY_PARAMS` key. */
@@ -273,6 +299,7 @@ export interface FleetEdgesQueryInput {
   windowMinutes?: string;
   from?: string;
   to?: string;
+  with?: string;
   channel?: string;
   topic?: string;
   /** `15m`, `2h`, `1d`, epoch ms or an ISO time — the shared parseSince grammar. */
@@ -295,8 +322,10 @@ const EDGE_QUERY_LABEL = /^[\x21-\x7e]{1,128}(?![\s\S])/;
  * Validate one edges query into the `FleetEdgesOptions` the read applies —
  * the same value rules `phm fleet edges` enforces on its flags and
  * `fleet_agent_edges` re-validates on every call: `windowMinutes` is a whole
- * number of minutes inside the projection's own 1..1440 bound, `from` and
- * `to` stay printable routing labels, `channel`/`topic` take the strict
+ * number of minutes inside the projection's own 1..1440 bound, `from`,
+ * `to` and `with` stay printable routing labels (`with` additionally
+ * requires `to`, the pairwise exchange rule's addressed recipient),
+ * `channel`/`topic` take the strict
  * channel-name grammar every other bus read's room filters enforce, and the
  * row-slice fields take the same rules their bus-read siblings apply —
  * `since`/`before` resolve through the shared `parseSince` grammar (anchored
@@ -317,13 +346,21 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
     }
     options.windowMinutes = minutes;
   }
-  for (const key of ['from', 'to'] as const) {
+  for (const key of ['from', 'to', 'with'] as const) {
     const value = input[key];
     if (value === undefined) continue;
     if (!EDGE_QUERY_LABEL.test(value)) {
       return { ok: false, error: `${key} takes a printable routing label of 1-128 characters.` };
     }
     options[key] = value;
+  }
+  // `with` binds the `to` recipient's links to one peer's exchange — the same
+  // pairwise rule `fleet bus-follow --with` and `fleet bus-hops --with`
+  // apply; with no `to` there is no addressed recipient for the pairwise
+  // rule to name, so the combination is refused, never a widened or
+  // silently emptied read.
+  if (options.with !== undefined && options.to === undefined) {
+    return { ok: false, error: 'with requires to: without an addressed recipient there is no exchange for the pairwise rule to bind.' };
   }
   for (const key of ['channel', 'topic'] as const) {
     const value = input[key];
@@ -372,6 +409,12 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
 }
 
 export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
+  // parseFleetEdgesQuery refuses `with` without `to` before any store is
+  // touched; a direct caller gets the same refusal here rather than a read
+  // that silently widened or emptied.
+  if (options.with !== undefined && options.to === undefined) {
+    throw new RangeError('Fleet edges --with requires --to: without an addressed recipient there is no exchange for the pairwise rule to bind.');
+  }
   // One frozen clock gates the scan's TTL filter and the projection's windows —
   // the same bound the paged read kept per page, now a single tolerant pass.
   let now = NaN;

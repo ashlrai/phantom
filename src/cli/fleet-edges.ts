@@ -2,11 +2,11 @@ import { isAbsolute } from 'node:path';
 import { parseFleetEdgesQuery, readFleetEdges, type FleetEdgesQueryInput } from '../core/fleet/fleet-edges.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: phm fleet edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--contains <text>] [--root <absolute>] [--json]\nRead live agent bus message links.';
+const usage = 'Usage: phm fleet edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--contains <text>] [--root <absolute>] [--json]\nRead live agent bus message links. --with <peer> keeps only links from that peer to the --to agent and requires --to.';
 
 /** The value-taking filter flags, each mapped to the shared query key it feeds. */
 const VALUE_FLAGS: Record<string, keyof FleetEdgesQueryInput> = {
-  '--window-minutes': 'windowMinutes', '--from': 'from', '--to': 'to',
+  '--window-minutes': 'windowMinutes', '--from': 'from', '--to': 'to', '--with': 'with',
   '--channel': 'channel', '--topic': 'topic', '--since': 'since',
   '--before': 'before', '--priority': 'priority', '--kind': 'kind',
   '--job': 'job', '--contains': 'contains',
