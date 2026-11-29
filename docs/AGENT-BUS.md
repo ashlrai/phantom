@@ -662,7 +662,12 @@ when a candidate is present (an unreadable store degrades the field to
 unknown, never to free or empty). Reading needs
 no identity and no membership; an unknown channel is `unknown-channel`, an
 unreadable registry or store is reported — never an empty page passed off
-as history. `fleet_bus_channel` (the isolated fleet MCP tool) serves the
+as history. Like every other bus read, the transcript scans the retained
+store tolerantly: a damaged row is skipped and counted in `skipped`
+rather than failing the whole room the way the strict paged read did,
+while a damaged file header, unsafe path or invalid clock still answers
+`unavailable` — `skipped` is the verified count, so a partial transcript
+never passes as complete. `fleet_bus_channel` (the isolated fleet MCP tool) serves the
 same read with the same dimensions as arguments — `channel` required,
 every channel-read filter as its MCP counterpart (`topic`, `from`,
 `excludeFrom`, `thread`, `priority`, `job`, `since`, `before`, `contains`,
@@ -845,7 +850,16 @@ row the same filters accept across the whole retained store, the same count
 resumes at the newest shown row's cursor, so paging never skips an unshown
 match. Persist
 `nextCursor` only after handling the
-page. `fleet_agent_inbox` (the isolated fleet MCP tool) serves the same
+page. The store is read through the same tolerant `scanBusInbox` snapshot
+every sibling bus view uses: a damaged retained row is skipped and counted
+in `skipped` rather than failing the whole addressed inbox the way the
+strict paged read did — one bad row must not hide every message that
+provably arrived — while a damaged file header, unsafe path or invalid
+clock still answers `unavailable`, and `skipped` is the verified count
+(0 on a clean scan or verified-absent store), so a partial page never
+passes as complete; `nextCursor` still resumes inside the store's own
+cursor space, so a cursor past the high-water mark is `invalid`, never an
+empty page. `fleet_agent_inbox` (the isolated fleet MCP tool) serves the same
 read with the same dimensions as arguments — `agent` required, every inbox
 filter as its MCP counterpart and `matched` as a JSON boolean — under the
 identical `readAgentInbox` validation, so an MCP-connected agent reads its
@@ -1107,9 +1121,11 @@ rendering, so `fleet_agent_wakes` takes no `frame` argument.
 
 **Lookup.** `phm agents bus show <id>` resolves one retained envelope by the
 wire id wake hints, `work mine` items and claim operations cite — the third
-addressing mode beside labels and cursors. The scan is the same bounded page
-walk the other reads use and sees live rows only: an expired or never-posted
-id reports `not-found`, an unreadable store `unavailable`, and the read needs
+addressing mode beside labels and cursors. The scan is the same tolerant
+retained-store read every other bus view uses — a damaged row skipped and
+counted in `skipped`, never fatal — and sees live rows only: an expired or
+never-posted id reports `not-found` (with `skipped` qualifying the coverage
+behind the miss), an unreadable store `unavailable`, and the read needs
 no identity or addressing scope. The sender's registered handle decorates the
 result as `fromAgent` when the registry resolves it — best-effort, so an
 unreadable registry never hides the envelope itself. Claimable work and

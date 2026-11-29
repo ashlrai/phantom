@@ -18,7 +18,7 @@ import { readOwnerChatReceipts, ownerChatRoot, ownerChatReceiptState, type Owner
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { appendBusInbox, listBusInboxAfter, scanBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ,
+import { appendBusInbox, scanBusInbox, BUS_INBOX_MAX_READ,
   type BusInboxOptions, type BusInboxPost, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, isClaimableWork, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddress, groupAddressTopicOf, isGroupPresenceBody } from '../fleet/bus-group.js';
@@ -49,8 +49,6 @@ export const DEFAULT_WORK_TTL_MS = 7 * 24 * 60 * 60_000;
 export const DEFAULT_WORK_ADDRESS = LEADERS_ADDRESS;
 export const MAX_UNIFIED_TTL_MS = 30 * 24 * 60 * 60_000;
 export const DEFAULT_CHANNEL_TOPIC = 'general';
-/** Bounded scan: the whole retained store, at the reader's page size. */
-const MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const THREAD = /^[\x21-\x7e]{1,128}$/;
 
@@ -591,7 +589,11 @@ export type InboxPage = { status: 'ok'; agent: string; messages: InboxMessage[];
     matched?: number;
     /** The matched rows beyond the shown page — `matched - messages.length`,
      * present only alongside `matched`; 0 when the page shows every match. */
-    omitted?: number } |
+    omitted?: number;
+    /** Damaged retained rows the tolerant scan skipped while reading — 0 on
+     * a clean scan or a verified-absent store, the verified count otherwise,
+     * so a partial page never passes as complete. */
+    skipped?: number } |
   { status: 'invalid' | 'unknown-agent' | 'unavailable' | 'retryable'; reason: string };
 
 const BUS_BODY_SUMMARY_MAX = 200;
@@ -1360,87 +1362,108 @@ export function readAgentInbox(ref: string, page: { after?: number; limit?: numb
   const messages: InboxMessage[] = [];
   let matched = 0;
   let cursor = after;
-  scan: for (let index = 0; index < MAX_PAGES; index += 1) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: options.now, includeOriginalEnvelope: true });
-    if (result.status !== 'ok') {
-      return { status: result.status === 'retryable' ? 'retryable' : result.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' };
-    }
-    let ownerReceipts: OwnerChatReceipt[] | undefined;
-    for (const row of result.messages) {
-      const envelope = row.envelope;
-      // A presence heartbeat is an observation, not mail of any kind.
-      if (isGroupPresenceBody(envelope.body)) continue;
-      let kind: InboxKind | null = null;
-      const channel = channelOf(envelope.to, target.channels);
-      // A handoff reaches the wire two ways: `agents bus handoff` stamps
-      // `channel:'handoff'`, while `fleet handoff-send` posts the same
-      // receivable `worker-handoff` body on a legacy envelope. Either signal
-      // marks the kind, addressed to any of the agent's labels or to a member
-      // channel's group address from anyone else — the same coverage
-      // `work mine` handoffs and `handoff-receive` apply.
-      const isHandoff = envelope.channel === 'handoff' || isWorkerHandoffBody(envelope.body);
-      // "Addressed to this identity" is the same label resolution every other
-      // addressed-to read applies — handle, `agent:` address, stable id or
-      // alias, exact first then lowercase — so a case-folded spelling of a
-      // registered label reaches the same inbox `bus next`, `work mine`,
-      // `handoff-receive` and the conversations reads already count as its
-      // pending work; a spelling that resolves to no identity still reaches
-      // nobody. The channel self-exclusion stays on the exact stored labels,
-      // the same rule `agentPendingAddressMatcher` keeps.
-      const toLabel = identityOf(envelope.to) === target.identity.id;
-      const toChannel = channel !== null && !target.labels.has(envelope.from);
-      if (isHandoff && (toLabel || toChannel)) kind = 'handoff';
-      else if (envelope.to === self) kind = 'dm';
-      else if (toLabel) kind = 'legacy';
-      else if (toChannel) kind = 'channel';
-      const matchedKind = kind !== null &&
-        (kindFilter === undefined || kind === kindFilter) &&
-        (idFilter === undefined || envelope.id === idFilter) &&
-        (thread === undefined || busBodyThread(envelope.body) === thread) &&
-        (jobFilter === undefined || busBodyJobMatch(envelope.body, jobFilter)) &&
-        (inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, inReplyTo)) &&
-        (fromMatch === undefined || fromMatch(envelope.from)) &&
-        (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
-        // --with keeps the pairwise exchange the addressed agent and one
-        // peer name: the peer's labels on `from` against the agent's own
-        // labels on `to`. `toLabel` is exactly that addressed-to-identity
-        // test — channel posts and channel-addressed handoffs carry a
-        // group:<channel>:* room address, never the peer, so they cannot
-        // match; the reverse direction (agent→peer) cannot appear because
-        // the inbox only holds mail addressed to the agent.
-        (withMatch === undefined || (toLabel && withMatch(envelope.from))) &&
-        (priority === undefined || envelope.priority === priority) &&
-        (since === undefined || row.receivedAt >= since) &&
-        (before === undefined || row.receivedAt < before) &&
-        (channelFilter === undefined || channel === channelFilter) &&
-        (topicFilter === undefined || groupAddressTopicOf(envelope.to) === topicFilter) &&
-        (bodyKindFilter === undefined || busBodyKind(envelope.body) === bodyKindFilter) &&
-        (resultOutcome === undefined || busBodyResultOutcome(envelope.body) === resultOutcome) &&
-        (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) ? kind : null;
-      if (matchedKind !== null && envelope.origin_bridge === 'agent-chat-owner') {
-        try { ownerReceipts ??= readOwnerChatReceipts(ownerChatRoot(options.root)); }
-        catch { return { status: 'unavailable', reason: 'Owner share receipts unavailable.' }; }
-        const receiptState = ownerChatReceiptState(row.originalEnvelope ?? envelope, row.cursor, ownerReceipts, target.identity.id);
-        if (receiptState === 'pending') return { status: 'retryable', reason: 'Owner share receipt pending.' };
-        if (receiptState !== 'accepted') continue;
-      }
-      if (matchedKind !== null) {
-        matched += 1;
-        if (!countMatched || messages.length < limit) {
-          messages.push({ cursor: row.cursor, receivedAt: row.receivedAt, kind: matchedKind, priority: envelope.priority,
-            fromAgent: resolveAgent(read.registry, envelope.from)?.handle ?? null,
-            channel: matchedKind === 'channel' ? channel : null, envelope });
-        }
-      }
-      if (!countMatched && messages.length === limit) { cursor = row.cursor; break scan; }
-    }
-    if (result.nextCursor <= cursor) break;
-    cursor = result.nextCursor;
+  // One tolerant snapshot scan replaces the strict page walk: every live
+  // retained receipt in cursor order, a damaged row skipped and counted in
+  // `skipped` rather than failing the whole addressed inbox the way the
+  // paged read did — one bad row must not hide every message that provably
+  // arrived. The frozen instant drives both the scan's TTL liveness and the
+  // per-row remaining-ttl rewrite below, so the page describes one snapshot.
+  let nowMs = Number.NaN;
+  try { nowMs = (options.now ?? Date.now)(); } catch { /* the scan reports it */ }
+  const inbox = scanBusInbox({ root: options.root, now: () => nowMs });
+  if (inbox.source === 'unavailable') {
+    return { status: 'unavailable', reason: 'Bus store is not readable.' };
   }
+  // `after` resumes inside the store's own cursor space — the same
+  // high-water bound `listBusInboxAfter` enforced — so a cursor past the end
+  // is invalid, never an empty page.
+  const highWater = inbox.highWater ?? 0;
+  if (after > highWater) {
+    return { status: 'invalid', reason: 'Bus store is not readable.' };
+  }
+  let ownerReceipts: OwnerChatReceipt[] | undefined;
+  let completed = true;
+  scan: for (const row of inbox.rows) {
+    if (row.cursor <= after) continue;
+    // The paged read rewrote ttl to what remains and kept the stored
+    // envelope for owner-share receipts; the tolerant scan keeps the stored
+    // value, so the same remaining-ttl rule is applied per row.
+    const stored = row.envelope;
+    const elapsed = Math.max(0, nowMs - row.receivedAt);
+    const envelope: BusEnvelope = { ...stored, ttl: stored.ttl - elapsed };
+    // A presence heartbeat is an observation, not mail of any kind.
+    if (isGroupPresenceBody(envelope.body)) continue;
+    let kind: InboxKind | null = null;
+    const channel = channelOf(envelope.to, target.channels);
+    // A handoff reaches the wire two ways: `agents bus handoff` stamps
+    // `channel:'handoff'`, while `fleet handoff-send` posts the same
+    // receivable `worker-handoff` body on a legacy envelope. Either signal
+    // marks the kind, addressed to any of the agent's labels or to a member
+    // channel's group address from anyone else — the same coverage
+    // `work mine` handoffs and `handoff-receive` apply.
+    const isHandoff = envelope.channel === 'handoff' || isWorkerHandoffBody(envelope.body);
+    // "Addressed to this identity" is the same label resolution every other
+    // addressed-to read applies — handle, `agent:` address, stable id or
+    // alias, exact first then lowercase — so a case-folded spelling of a
+    // registered label reaches the same inbox `bus next`, `work mine`,
+    // `handoff-receive` and the conversations reads already count as its
+    // pending work; a spelling that resolves to no identity still reaches
+    // nobody. The channel self-exclusion stays on the exact stored labels,
+    // the same rule `agentPendingAddressMatcher` keeps.
+    const toLabel = identityOf(envelope.to) === target.identity.id;
+    const toChannel = channel !== null && !target.labels.has(envelope.from);
+    if (isHandoff && (toLabel || toChannel)) kind = 'handoff';
+    else if (envelope.to === self) kind = 'dm';
+    else if (toLabel) kind = 'legacy';
+    else if (toChannel) kind = 'channel';
+    const matchedKind = kind !== null &&
+      (kindFilter === undefined || kind === kindFilter) &&
+      (idFilter === undefined || envelope.id === idFilter) &&
+      (thread === undefined || busBodyThread(envelope.body) === thread) &&
+      (jobFilter === undefined || busBodyJobMatch(envelope.body, jobFilter)) &&
+      (inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, inReplyTo)) &&
+      (fromMatch === undefined || fromMatch(envelope.from)) &&
+      (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
+      // --with keeps the pairwise exchange the addressed agent and one
+      // peer name: the peer's labels on `from` against the agent's own
+      // labels on `to`. `toLabel` is exactly that addressed-to-identity
+      // test — channel posts and channel-addressed handoffs carry a
+      // group:<channel>:* room address, never the peer, so they cannot
+      // match; the reverse direction (agent→peer) cannot appear because
+      // the inbox only holds mail addressed to the agent.
+      (withMatch === undefined || (toLabel && withMatch(envelope.from))) &&
+      (priority === undefined || envelope.priority === priority) &&
+      (since === undefined || row.receivedAt >= since) &&
+      (before === undefined || row.receivedAt < before) &&
+      (channelFilter === undefined || channel === channelFilter) &&
+      (topicFilter === undefined || groupAddressTopicOf(envelope.to) === topicFilter) &&
+      (bodyKindFilter === undefined || busBodyKind(envelope.body) === bodyKindFilter) &&
+      (resultOutcome === undefined || busBodyResultOutcome(envelope.body) === resultOutcome) &&
+      (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) ? kind : null;
+    if (matchedKind !== null && envelope.origin_bridge === 'agent-chat-owner') {
+      try { ownerReceipts ??= readOwnerChatReceipts(ownerChatRoot(options.root)); }
+      catch { return { status: 'unavailable', reason: 'Owner share receipts unavailable.' }; }
+      const receiptState = ownerChatReceiptState(stored, row.cursor, ownerReceipts, target.identity.id);
+      if (receiptState === 'pending') return { status: 'retryable', reason: 'Owner share receipt pending.' };
+      if (receiptState !== 'accepted') continue;
+    }
+    if (matchedKind !== null) {
+      matched += 1;
+      if (!countMatched || messages.length < limit) {
+        messages.push({ cursor: row.cursor, receivedAt: row.receivedAt, kind: matchedKind, priority: envelope.priority,
+          fromAgent: resolveAgent(read.registry, envelope.from)?.handle ?? null,
+          channel: matchedKind === 'channel' ? channel : null, envelope });
+      }
+    }
+    if (!countMatched && messages.length === limit) { cursor = row.cursor; completed = false; break scan; }
+  }
+  // A scan that reached the store tail resumes on the high-water mark — the
+  // same settle point the paged read reported; an early page-full stop keeps
+  // the filling row's cursor so the resume never skips or repeats a match.
+  if (completed) cursor = highWater;
   messages.sort((a, b) => a.priority.localeCompare(b.priority) || a.cursor - b.cursor);
   annotateLiveEvidence(messages, options);
-  return { status: 'ok', agent: target.identity.handle, messages, nextCursor: cursor,
+  return { status: 'ok', agent: target.identity.handle, messages, nextCursor: cursor, skipped: inbox.skipped,
     ...(countMatched ? { matched, omitted: matched - messages.length } : {}) };
 }
 
@@ -2354,7 +2377,11 @@ export type ChannelReadPage =
       /** The matched posts beyond the shown page — `matched -
        * messages.length`, present only alongside `matched`; 0 when the page
        * shows every match. */
-      omitted?: number }
+      omitted?: number;
+      /** Damaged retained rows the tolerant scan skipped while reading — 0
+       * on a clean scan or a verified-absent store, the verified count
+       * otherwise, so a partial transcript never passes as complete. */
+      skipped?: number }
   | { status: 'invalid' | 'unknown-channel' | 'unavailable' | 'retryable'; reason: string };
 
 /**
@@ -2508,51 +2535,73 @@ export function readAgentChannel(name: string, page: ChannelReadOptions = {}, op
   const messages: ChannelReadMessage[] = [];
   let matched = 0;
   let cursor = after;
-  scan: for (let index = 0; index < MAX_PAGES; index += 1) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: options.now });
-    if (result.status !== 'ok') {
-      return { status: result.status === 'retryable' ? 'retryable' : result.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' };
-    }
-    for (const row of result.messages) {
-      const envelope = row.envelope, body = envelope.body;
-      // Collect the peer's authored-envelope ids ahead of each row, over every
-      // scanned envelope regardless of address or the row filters, so a later
-      // reply's own `inReplyTo` citation resolves against the peer's earlier
-      // posts even outside the shown slice or another topic.
-      if (withMatch !== undefined && withMatch(envelope.from)) peerAuthoredIds.add(envelope.id);
-      const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(body);
-      const accepted = !isGroupPresenceBody(body) && envelope.to.startsWith(prefix) &&
-        (exact === undefined || envelope.to === exact) &&
-        (idFilter === undefined || envelope.id === idFilter) &&
-        (fromMatch === undefined || fromMatch(envelope.from)) &&
-        (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
-        (withMatch === undefined || withMatch(envelope.from) ||
-          (replyCitation !== undefined && peerAuthoredIds.has(replyCitation))) &&
-        (thread === undefined || busBodyThread(body) === thread) &&
-        (priority === undefined || envelope.priority === priority) &&
-        (job === undefined || busBodyJobMatch(body, job)) &&
-        (inReplyTo === undefined || busBodyInReplyToMatch(body, inReplyTo)) &&
-        (since === undefined || row.receivedAt >= since) &&
-        (before === undefined || row.receivedAt < before) &&
-        (bodyKindFilter === undefined || busBodyKind(body) === bodyKindFilter) &&
-        (resultOutcome === undefined || busBodyResultOutcome(body) === resultOutcome) &&
-        (containsNeedle === undefined || busReadContainsMatch(body, containsNeedle));
-      if (accepted) {
-        matched += 1;
-        if (!countMatched || messages.length < limit) {
-          messages.push({ cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-            topic: envelope.to.slice(prefix.length),
-            fromAgent: resolveAgent(read.registry, envelope.from)?.handle ?? null, envelope });
-        }
-      }
-      if (!countMatched && messages.length === limit) { cursor = row.cursor; break scan; }
-    }
-    if (result.nextCursor <= cursor) break;
-    cursor = result.nextCursor;
+  // One tolerant snapshot scan replaces the strict page walk: every live
+  // retained receipt in cursor order — the same order the page walk visited
+  // them, so `peerAuthoredIds` still resolves a reply's citation only
+  // against the peer's earlier posts — with a damaged row skipped and
+  // counted in `skipped` rather than failing the whole transcript. The
+  // frozen instant drives both the scan's TTL liveness and the per-row
+  // remaining-ttl rewrite, so the page describes one snapshot.
+  let nowMs = Number.NaN;
+  try { nowMs = (options.now ?? Date.now)(); } catch { /* the scan reports it */ }
+  const channelScan = scanBusInbox({ root: options.root, now: () => nowMs });
+  if (channelScan.source === 'unavailable') {
+    return { status: 'unavailable', reason: 'Bus store is not readable.' };
   }
+  // `after` resumes inside the store's own cursor space — the same
+  // high-water bound `listBusInboxAfter` enforced — so a cursor past the end
+  // is invalid, never an empty page.
+  const highWater = channelScan.highWater ?? 0;
+  if (after > highWater) {
+    return { status: 'invalid', reason: 'Bus store is not readable.' };
+  }
+  let completed = true;
+  scan: for (const row of channelScan.rows) {
+    if (row.cursor <= after) continue;
+    // The paged read rewrote ttl to what remains; the tolerant scan keeps the
+    // stored value, so the same remaining-ttl rule is applied per row.
+    const stored = row.envelope;
+    const elapsed = Math.max(0, nowMs - row.receivedAt);
+    const envelope: BusEnvelope = { ...stored, ttl: stored.ttl - elapsed };
+    const body = envelope.body;
+    // Collect the peer's authored-envelope ids ahead of each row, over every
+    // scanned envelope regardless of address or the row filters, so a later
+    // reply's own `inReplyTo` citation resolves against the peer's earlier
+    // posts even outside the shown slice or another topic.
+    if (withMatch !== undefined && withMatch(envelope.from)) peerAuthoredIds.add(envelope.id);
+    const replyCitation = withMatch === undefined ? undefined : busBodyInReplyTo(body);
+    const accepted = !isGroupPresenceBody(body) && envelope.to.startsWith(prefix) &&
+      (exact === undefined || envelope.to === exact) &&
+      (idFilter === undefined || envelope.id === idFilter) &&
+      (fromMatch === undefined || fromMatch(envelope.from)) &&
+      (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
+      (withMatch === undefined || withMatch(envelope.from) ||
+        (replyCitation !== undefined && peerAuthoredIds.has(replyCitation))) &&
+      (thread === undefined || busBodyThread(body) === thread) &&
+      (priority === undefined || envelope.priority === priority) &&
+      (job === undefined || busBodyJobMatch(body, job)) &&
+      (inReplyTo === undefined || busBodyInReplyToMatch(body, inReplyTo)) &&
+      (since === undefined || row.receivedAt >= since) &&
+      (before === undefined || row.receivedAt < before) &&
+      (bodyKindFilter === undefined || busBodyKind(body) === bodyKindFilter) &&
+      (resultOutcome === undefined || busBodyResultOutcome(body) === resultOutcome) &&
+      (containsNeedle === undefined || busReadContainsMatch(body, containsNeedle));
+    if (accepted) {
+      matched += 1;
+      if (!countMatched || messages.length < limit) {
+        messages.push({ cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
+          topic: envelope.to.slice(prefix.length),
+          fromAgent: resolveAgent(read.registry, envelope.from)?.handle ?? null, envelope });
+      }
+    }
+    if (!countMatched && messages.length === limit) { cursor = row.cursor; completed = false; break scan; }
+  }
+  // A scan that reached the store tail resumes on the high-water mark — the
+  // same settle point the paged read reported; an early page-full stop keeps
+  // the filling row's cursor so the resume never skips or repeats a match.
+  if (completed) cursor = highWater;
   annotateLiveEvidence(messages, options);
-  return { status: 'ok', channel: name, messages, nextCursor: cursor,
+  return { status: 'ok', channel: name, messages, nextCursor: cursor, skipped: channelScan.skipped,
     ...(countMatched ? { matched, omitted: matched - messages.length } : {}) };
 }
 
@@ -2613,8 +2662,19 @@ export type BusEnvelopeLookup =
        * terminal status that holder was woken about.
        */
       wakeHint?: { to: string; statusId: string; jobId: string;
-        status: WorkJob['status']; detail?: string } }
-  | { status: 'not-found'; id: string }
+        status: WorkJob['status']; detail?: string };
+      /** Damaged retained rows the tolerant scan skipped while reading — 0
+       * on a clean scan or a verified-absent store, the verified count
+       * otherwise, so a resolved receipt or proven miss never passes as
+       * complete coverage it did not verify. */
+      skipped?: number }
+  | { status: 'not-found'; id: string;
+      /** The same coverage qualifier the `ok` variant carries, present
+       * whenever the envelope-store scan that proved the miss ran — 0 on a
+       * clean scan, the verified count of bypassed damaged rows otherwise;
+       * absent only when no scan ran (a wake-hint miss that never reached
+       * the store). */
+      skipped?: number }
   | { status: 'invalid' | 'unavailable' | 'retryable'; reason: string };
 
 /**
@@ -2816,34 +2876,39 @@ function envelopeWorkJob(body: unknown, options: UnifiedBusOptions): BusEnvelope
 }
 
 /**
- * The bounded page walk behind `readBusEnvelopeById`: one live envelope by
- * wire id, or the honest miss. It never interprets `wh-…` hint ids — the
- * caller decides whether a miss falls through to wake-queue resolution.
+ * The tolerant snapshot scan behind `readBusEnvelopeById`: one live envelope
+ * by wire id, or the honest miss. It never interprets `wh-…` hint ids — the
+ * caller decides whether a miss falls through to wake-queue resolution. A
+ * damaged retained row is skipped and counted in `skipped` rather than
+ * failing the lookup the way the strict page walk did — one bad row must not
+ * hide every envelope that provably arrived — while a damaged file header,
+ * unsafe path or invalid clock still answers `unavailable`.
  */
 function findBusEnvelopeById(id: string, options: UnifiedBusOptions): BusEnvelopeLookup {
   const registry = readAgentRegistry(options);
-  let cursor = 0;
-  for (let index = 0; index < MAX_PAGES; index += 1) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: options.now });
-    if (result.status !== 'ok') {
-      return { status: result.status === 'retryable' ? 'retryable' : result.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' };
-    }
-    for (const row of result.messages) {
-      if (row.envelope.id === id) {
-        const message: BusEnvelopeLookupMessage = { cursor: row.cursor, receivedAt: row.receivedAt,
-          fromAgent: registry.status === 'ok' ? resolveAgent(registry.registry, row.envelope.from)?.handle ?? null : null,
-          envelope: row.envelope };
-        const hold = envelopeHold({ id: row.envelope.id, cursor: row.cursor, receivedAt: row.receivedAt,
-          envelope: row.envelope }, options);
-        const job = envelopeWorkJob(row.envelope.body, options);
-        return { status: 'ok', id, message, ...(hold ?? {}), ...(job === undefined ? {} : { job }) };
-      }
-    }
-    if (result.messages.length < BUS_INBOX_MAX_READ || result.nextCursor <= cursor) break;
-    cursor = result.nextCursor;
+  // One frozen instant drives the scan's TTL liveness and the remaining-ttl
+  // rewrite, so the resolved receipt describes a single snapshot.
+  let nowMs = Number.NaN;
+  try { nowMs = (options.now ?? Date.now)(); } catch { /* the scan reports it */ }
+  const scan = scanBusInbox({ root: options.root, now: () => nowMs });
+  if (scan.source === 'unavailable') {
+    return { status: 'unavailable', reason: 'Bus store is not readable.' };
   }
-  return { status: 'not-found', id };
+  for (const row of scan.rows) {
+    if (row.envelope.id !== id) continue;
+    // The paged read rewrote ttl to what remains; the tolerant scan keeps the
+    // stored value, so the same remaining-ttl rule is applied to the match.
+    const elapsed = Math.max(0, nowMs - row.receivedAt);
+    const envelope: BusEnvelope = { ...row.envelope, ttl: row.envelope.ttl - elapsed };
+    const message: BusEnvelopeLookupMessage = { cursor: row.cursor, receivedAt: row.receivedAt,
+      fromAgent: registry.status === 'ok' ? resolveAgent(registry.registry, row.envelope.from)?.handle ?? null : null,
+      envelope };
+    const hold = envelopeHold({ id: row.envelope.id, cursor: row.cursor, receivedAt: row.receivedAt,
+      envelope }, options);
+    const job = envelopeWorkJob(envelope.body, options);
+    return { status: 'ok', id, message, skipped: scan.skipped, ...(hold ?? {}), ...(job === undefined ? {} : { job }) };
+  }
+  return { status: 'not-found', id, skipped: scan.skipped };
 }
 
 /**
@@ -2866,7 +2931,9 @@ function findClaimHolderWakeHint(id: string, options: UnifiedBusOptions): BusEnv
   if (context === 'unknown') return { status: 'unavailable', reason: 'Bus store is not readable.' };
   if (context === undefined || context === 'unresolved') return { status: 'not-found', id };
   const resolved = findBusEnvelopeById(context.statusId, options);
-  if (resolved.status !== 'ok') return resolved.status === 'not-found' ? { status: 'not-found', id } : resolved;
+  if (resolved.status !== 'ok') return resolved.status === 'not-found'
+    ? { status: 'not-found', id, ...(resolved.skipped === undefined ? {} : { skipped: resolved.skipped }) }
+    : resolved;
   return { ...resolved, id, wakeHint: { to: row.to, statusId: context.statusId, jobId: context.jobId,
     status: context.status, ...(context.detail === undefined ? {} : { detail: context.detail }) } };
 }
@@ -2876,9 +2943,10 @@ function findClaimHolderWakeHint(id: string, options: UnifiedBusOptions): BusEnv
  * operations, `work mine` items and dedupe all cite — or one claim-holder
  * wake-hint id (`wh-…`), which resolves through the wake queue to the
  * terminal `work.status` receipt that cites it. The scan is the same
- * bounded page walk the other reads use and sees only live (unexpired)
- * receipts: an expired or reclaimed-away id reports `not-found`, never a
- * stale row. Reading needs no identity and no addressing scope: like
+ * tolerant retained-store read every other bus view uses — a damaged row
+ * skipped and counted in `skipped`, never fatal — and sees only live
+ * (unexpired) receipts: an expired or reclaimed-away id reports
+ * `not-found`, never a stale row. Reading needs no identity and no addressing scope: like
  * `readAgentChannel`, the store is shared and ids are routing data, not
  * secrets. `fromAgent` decoration is best-effort; an unreadable registry
  * never hides the envelope itself. Claimable work and worker-handoff bodies
