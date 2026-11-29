@@ -36,7 +36,7 @@ const runs: FleetRunsV1 = {
 const laneTargets: LaneTargetsV1 = {
   v: 1, generatedAt, sourceState: 'healthy',
   lanes: [{ lane: 'codex-personal', target: 2, floor: 0, ceiling: 8, held: false,
-    heldReason: null, heldUntil: null, lastChange: null, changedBy: null }],
+    heldReason: null, heldUntil: null, pausedFrom: null, lastChange: null, changedBy: null }],
 };
 const switches: RunsSwitchesV1 = {
   v: 1, sourceState: 'healthy',
@@ -49,11 +49,12 @@ const inbox: FleetInboxReadV1 = {
 };
 const queue: FleetQueueV1 = {
   v: 1, generatedAt, sources: { ready: 'healthy', skips: 'healthy' }, total: 1, ready: 1, parked: 0,
-  malformed: 0, byLane: [{ lane: 'default', ready: 1, parked: 0 }], groups: [], unmetDeps: [], skips: [], skipsLast24h: 0,
+  malformed: 0, unhinted: 0, byLane: [{ lane: 'default', ready: 1, parked: 0 }], groups: [], unmetDeps: [], skips: [], skipsLast24h: 0,
 };
 const bus: FleetBusFeedV1 = {
   v: 1, hops: [{ id: 'hop-1', from: 'agent', to: 'leader', inputTokens: 5, outputTokens: 2 }],
-  hopsDropped: 0, lastHopAt: generatedAt, events: [], sources: { hops: 'healthy', events: 'healthy' },
+  hopsDropped: 0, lastHopAt: generatedAt, events: [], eventsOmitted: 0, eventsWindowed: false,
+  sources: { hops: 'healthy', events: 'healthy' },
 };
 
 class GateError extends Error {
@@ -100,7 +101,7 @@ function recordingGateway(options: { localToken?: string } = {}) {
       forwarded.push(request);
       return payloads[route.path];
     }
-    if (route.stepUp) {
+    if (route.kind === 'write' && route.stepUp) {
       const bound = approved.findIndex((op) => op.method === request.method && op.path === request.path
         && isDeepStrictEqual(op.body, request.body));
       if (bound < 0) throw new GateError(403, 'STEP_UP_REQUIRED');
