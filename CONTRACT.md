@@ -1762,11 +1762,21 @@ codes. Queue/receipt IDs are `peer-work-<32 hex>` / `pw-<32 hex>`.
 Existing work posts remain coordination-only without a dispatch payload.
 
 `agentnet/work-dispatch.ts` exports
-`consumePeerWork(session: PeerSession, input?: {apply?: boolean; after?: number},
-options?: PeerBusOptions)`. The host-owned private `dispatch.json` beside peer
+`consumePeerWork(session: PeerSession, input?: {apply?: boolean; after?: number;
+filters?: PeerInboxFilterInput}, options?: PeerBusOptions)`. The host-owned
+private `dispatch.json` beside peer
 bindings supplies enabled state, peer allowlist, repository allowlist, tier ceilings
 and exact permitted paths. See [Agent Bus dispatch](docs/AGENT-BUS.md#bounded-peer-dispatch).
-Results contain status, dryRun, bounded results, and a cursor on success.
+`filters` is the optional `peers read` filter subset that can match a `work.post`
+proposal (`from`, `excludeFrom`, `to`, `since`, `before`, `contains`, `id`,
+`priority`, `job`), parsed by the same `parsePeerInboxFilters` and applied by the
+same `peerInboxMessageMatches` `peers read` uses; it only narrows which admitted
+proposals are consume candidates — admission stays ledger/journal-proven, journal
+reconciliation and the unpublished-result flush still cover every receipt, and a
+proposal the filters drop stays pending on the bus. A malformed filter refuses the
+whole call before any lock, journal or queue write.
+Results contain status, dryRun, bounded results, `matched` (the `work.post`
+proposals the filters kept in the scanned page), and a cursor on success.
 Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
 `work.result` envelope only when the private journal proves this host published

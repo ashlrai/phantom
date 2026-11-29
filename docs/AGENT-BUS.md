@@ -3318,10 +3318,26 @@ imply it; without a claims parameter the response omits `claims`.
 
 `phm agentnet peers post <to> <work-post-json>` posts a directed work proposal
 through the existing authenticated peer broker. `phm agentnet peers dispatch
-[--after <cursor>] [--apply] [--json]` consumes at most eight proposals per pass;
-omit `--apply` to preview with no queue, journal or bus writes. Advance with the
-returned `nextCursor`. This claims work for existing queue workers; it does not
-launch an executor or change dispatchd.
+[--after <cursor>] [--from <callsign>] [--exclude-from <callsign>]
+[--to <label>] [--since <when>] [--before <when>] [--contains <text>]
+[--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]` consumes at most
+eight proposals per pass; omit `--apply` to preview with no queue, journal or bus
+writes. Advance with the returned `nextCursor`. This claims work for existing
+queue workers; it does not launch an executor or change dispatchd.
+
+The read-filter flags are the `peers read` subset that can match a `work.post`
+proposal — the same `parsePeerInboxFilters`/`peerInboxMessageMatches` rule that
+read applies, so a filtered dispatch never disagrees with it about what a filter
+means. They narrow which admitted proposals are candidates on both the preview
+and `--apply` pass: a proposal the filters drop is never claimed this call and
+stays pending on the bus for a later read, while journal reconciliation and the
+unpublished-result flush still cover every receipt. The result's `matched` count
+reports how many `work.post` proposals the filters kept in the scanned page — the
+same honest filtered-total convention `peers read`'s admitted/messages pair
+reports — so a filtered pass never looks like a dry page it is not. The
+kind/peer-kind/thread/result dimensions a `work.post` never carries, `--frame`
+and `--reply-to`/`--thread` stay refused; a malformed filter refuses the whole
+call before any lock, journal or queue write.
 
 The host must provision a private 0600 `dispatch.json` beside
 `~/.ashlr/agentnet/bindings.json`. Missing or invalid policy refuses dispatch:

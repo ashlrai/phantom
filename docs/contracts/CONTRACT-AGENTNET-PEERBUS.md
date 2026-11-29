@@ -71,7 +71,14 @@ one `[priority id=… from … to …]` bracket and scrubbed summary per admitte
 envelope — because every admitted row was written on another machine by
 another agent; the wire `from`/`to` labels stay unauthenticated routing
 labels, a non-ok page carries no frame, and `--frame` outside the bus CLI
-vocabulary is a usage error. Every other `agentnet` verb refuses the
+vocabulary is a usage error. `peers dispatch` accepts the subset of those
+read-only flags that can match a `work.post` proposal — `--from`,
+`--exclude-from`, `--to`, `--since`, `--before`, `--contains`, `--id`,
+`--priority` and `--job` — and applies them through the same
+`parsePeerInboxFilters`/`peerInboxMessageMatches` pair to narrow which admitted
+proposals `consumePeerWork` consumes; the kind/peer-kind/thread/result
+dimensions a `work.post` never carries, `--frame` and `--reply-to`/`--thread`
+stay refused there. Every other `agentnet` verb refuses the
 read-only flags and `--frame`.
 
 `agentnet/mesh-read.ts` owns `PeerWorkFeedQuery` and
