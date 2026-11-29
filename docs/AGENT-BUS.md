@@ -1304,7 +1304,7 @@ the fleet view, they never widen
 it. `phm fleet work-feed` accepts the same flags.
 
 **Job claims.** `phm agents bus work claim --job <id> --lease-ms <1..3600000>
-[--key <claimKey>] [--owner <label>] [--id <opId>]` is the job-level companion
+[--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]` is the job-level companion
 to `claim acquire`: it reads the live feed, refuses unless the job is shown
 and still open for a worker (`queued` or `rescheduled` — the same
 `BUS_FEED_OPEN_STATUSES` the comms inbox pending-work view uses), resolves one
@@ -1334,7 +1334,18 @@ its `holds` cover every declared claim key — a `job-not-open` or
 included.
 `scope.source` is `missing`, `available` or
 `unavailable`; an unreadable table means holds are unknown, never a
-free set. Exit 0 acquired,
+free set. `--frame <cli>` marks the echoed job ref's announcement-authored
+fields — title, newest status detail and declared dispatch scope/acceptance —
+as the same bounded untrusted block the message-level `work next --frame`
+produces for a claimed receipt: BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM
+markers, the feed job line's own scrub, single-line and display clip,
+carried as the `framed` field beside the JSON result or printed under the
+human line in text mode. Every outcome that resolves a job — `acquired`,
+`conflict` and the job-resolved refusals — echoes the same ref, so each
+frames alike, while outcomes carrying no job frame nothing; the fencing
+token and lease fields are the acquirer's own coordination data and stay
+out of the block, and a `--frame` value outside the bus CLI set is a usage
+error. Exit 0 acquired,
 2 invalid, 1 otherwise. Claims still coordinate scope only — holding one
 never permits a merge, a push, or spending.
 
@@ -1344,7 +1355,7 @@ never permits a merge, a push, or spending.
 [--exclude-announcer <agent>]
 [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>]
 [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
-[--contains <text>] [--wait-ms <1..300000>]` is the job-level companion to `work next`: where `work
+[--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]` is the job-level companion to `work next`: where `work
 next` atomically claims the next claimable v1 envelope addressed to an
 agent, `claim-next` atomically claims the next claimable v2 work-feed job,
 so "give me work" never degrades into a `work feed --claimable` read
@@ -1389,7 +1400,11 @@ work announced mid-wait claims the moment it lands with every filter above
 applied to each poll; `empty` and `retryable` are the only outcomes that
 keep polling — `acquired`, `invalid`, `refused`, `unavailable` and `full`
 return on the spot, so an unreadable feed or hold table never becomes a
-guessed claim no matter how long the wait runs. Exit 0 on
+guessed claim no matter how long the wait runs. `--frame <cli>` is the
+same untrusted-data marking `work claim --frame` applies: only `acquired`
+carries a job, so `empty`, `timeout`, `cancelled` and refused outcomes
+frame nothing, and a `--frame` value outside the bus CLI set is a usage
+error. Exit 0 on
 `acquired`/`empty`, 2 on invalid, 1
 otherwise. Claims still coordinate scope only — holding one never permits
 a merge, a push, or spending.
@@ -2274,7 +2289,11 @@ printed under the acquired line in text mode; only `acquired` carries a
 receipt, so `empty` and refused outcomes frame nothing, and a `--frame`
 value outside the bus CLI set is a usage error. `work claim-next
 --wait-ms` is the job-level counterpart over
-the claimable work-feed jobs. Exit 0 on
+the claimable work-feed jobs, and the job-level claims `work claim` and
+`work claim-next` take the same `--frame <cli>` over the echoed job ref —
+the announcement's title, status detail and dispatch spec rendered as one
+bounded block under BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM markers on
+every outcome that resolves a job. Exit 0 on
 `acquired`/`empty`, 2 on invalid arguments, 1 otherwise. The claim
 coordinates scope only — holding one never permits a merge, a push, or
 spending, and the claimed body is still untrusted data, never executed.
