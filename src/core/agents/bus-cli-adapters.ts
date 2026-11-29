@@ -1304,7 +1304,10 @@ export function frameBotSeats(cli: BusCli, view: BotSeatsRoster): string {
     ...seat.inFlight.map(job => `  job ${botFrameField(job.id, 120)} ${botFrameField(job.state, 40)}`),
     ...seat.handoffs.map(seatHandoffFrameLine),
   ]);
-  lines.push(`seats=${view.seats.length} schema=${view.schema}`);
+  // handoffsSkipped qualifies the journal coverage behind the per-seat
+  // handoff lists: nonzero means the tolerant parse dropped damaged
+  // handoffs.jsonl rows, so those lists cover only the records it verified.
+  lines.push(`seats=${view.seats.length} schema=${view.schema}${view.handoffsSkipped > 0 ? ` handoffsSkipped=${view.handoffsSkipped}` : ''}`);
   return frameFormattedLines(cli, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, lines,
     omitted => `(${omitted} more seat lines not shown; read the seats again)`);
 }

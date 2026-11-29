@@ -199,6 +199,20 @@ state map, handoff journal and this receipts map — so a corrupt
 `handoff-notices.json` is named there (`notices: null`) instead of leaving
 status green while every apply fails or resends notices.
 
+The seat roster reads tolerate a damaged `handoffs.jsonl` the way every
+other bus journal read does: a line that is not parseable JSON (or parses
+to `null`) is skipped and counted, never fatal — `phm bots seats --json`,
+`readBotSeats`/`fleet_bot_seats` and the `seatMayClaim`/`seatParticipants`
+projections keep serving roster, quota, claims and in-flight work, and the
+result's `handoffsSkipped` reports the verified damaged-row count (0 on a
+clean or absent journal) so a per-seat `handoffs` list that covers only
+verified records never passes as complete. The handoff plan and apply reads
+stay strict instead: dedup and eligibility decide against the complete
+journal, so `phm bots handoffs`, `phm bots handoff --seat`, both `--apply`
+forms, the unified inbox seats source and `work mine`'s seats section
+refuse with `Seat handoff journal unreadable.` rather than plan or release
+against a partial record.
+
 ## Bus and console participation
 
 `phm agents bus id list --json` adds a `participants` array from the seat roster

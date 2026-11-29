@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySeatHandoff, applySeatHandoffs, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { createDevinBotAdapter } from '../src/core/bots/devin-bot-adapter.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
@@ -235,7 +235,7 @@ it('CLI emits empty roster and dry-run/apply JSON; refuses active or unknown sea
   expect(JSON.parse(out.pop()!)).toMatchObject({ apply: true });
   await expect(planSeatHandoff('missing', o)).rejects.toThrow('Unknown seat');
   await rm(join(o.root, 'seats.json'));
-  expect(await listSeats(o)).toEqual({ schema: 'phantom-bot-seats.v1', seats: [] });
+  expect(await listSeats(o)).toEqual({ schema: 'phantom-bot-seats.v1', seats: [], handoffsSkipped: 0 });
 });
 it('recovers a crash after the durable journal append without duplicate release or notices', async () => {
   const o = await fixture({ ...seat(), nodeId: 'helper-node' });
@@ -703,4 +703,35 @@ it('keeps exact-label matching when the registry cannot resolve the seat', async
   const row = (await listSeats(o)).seats[0]!;
   expect(row.claimsOwner).toEqual({ ref: 'unregistered-seat', identity: null, registry: 'available' });
   expect(row.claims.map(c => c.sourceId)).toEqual(['exact']);
+});
+it('tolerates damaged handoff journal rows on the seat reads and refuses the plan/apply reads', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#70', owner: 'helper', sourceId: 'journal-damage', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  const record = { schema: 'phantom-bot-handoff.v1', handoffId: 'a'.repeat(64), seatId: 'helper',
+    work: { kind: 'bus-claim', ref: 'pr:o/r#1' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() };
+  // One good record, one unparseable line and one `null` line: the tolerant
+  // parse keeps the record and counts the two damaged rows.
+  await writeFile(join(o.root, 'handoffs.jsonl'), `${JSON.stringify(record)}\n{corrupt\nnull\n`);
+  const view = await listSeats({ ...o, readQuota: async () => measured });
+  expect(view.handoffsSkipped).toBe(2);
+  expect(view.seats[0]!.handoffs.map(h => h.handoffId)).toEqual(['a'.repeat(64)]);
+  expect((await readBotSeats({ ...o, readQuota: async () => measured })).handoffsSkipped).toBe(2);
+  // The claim and participant projections answer instead of throwing.
+  expect(await seatMayClaim('helper', { ...o, readQuota: async () => measured })).toBe(false);
+  expect((await seatParticipants(o)).map(p => p.participantId)).toEqual(['helper']);
+  // Dedup and eligibility need the complete journal: every plan/apply read
+  // refuses with the fixed phrase rather than plan against a partial record.
+  await expect(planSeatHandoffs(o)).rejects.toThrow('Seat handoff journal unreadable.');
+  await expect(planSeatHandoff('helper', o)).rejects.toThrow('Seat handoff journal unreadable.');
+  await expect(applySeatHandoffs(o)).rejects.toThrow('Seat handoff journal unreadable.');
+  await expect(applySeatHandoff('helper', o)).rejects.toThrow('Seat handoff journal unreadable.');
+  // Nothing was journaled, released or notified.
+  expect(listCoordination(fleetRoot, now).claims.filter(c => c.live)).toHaveLength(1);
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['seats', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).handoffsSkipped).toBe(2);
+  expect(await runBotsCli(['handoffs', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!).error).toBe('Seat handoff journal unreadable.');
 });
