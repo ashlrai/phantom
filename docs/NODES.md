@@ -161,9 +161,12 @@ install a runner.
 
 Reserve at least 4 GiB or 30% of RAM, whichever is larger. The advertised
 `codex-file` budget is 1 GiB per slot (11 slots at 16 GiB; 4 at 8 GiB), capped
-at 64; unknown pack RAM estimates remain 4 GiB. Kernel memory pressure must be
-normal, free-memory/swap readings must be measured, and disk must have at least
-20 GB free. Unknown telemetry holds admission; runtime pressure stops the worker.
+at 64; unknown pack RAM estimates remain 4 GiB. A claimed job's pack sets the
+admission floor the same way: an unmeasured pack needs one 4 GiB slot to fit,
+while advertised slots stay in the shared codex-file lease currency. Kernel
+memory pressure must be normal, free-memory/swap readings must be measured,
+and disk must have at least 20 GB free. Unknown telemetry holds admission;
+runtime pressure stops the worker.
 On macOS the kernel reading is vm_stat/sysctl; on Linux it is /proc/meminfo
 (MemAvailable and used swap) plus /proc/pressure/memory PSI `some avg10`, where
 under 10 is normal and 10 or more holds admission as memory pressure. A platform

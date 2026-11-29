@@ -62,11 +62,15 @@ export function nodeRamSlots(bytes: number, pack: string = ADVERTISED_PACK): num
 export function assessNodeCapacity(ramBytes: number, memory: HostHeadroom | null, freeDiskBytes: number | null, light = false, options: CapacityOptions = {}): NodeCapacity {
   let held: NodeCapacity['held'] = null;
   const headroom = assessHostHeadroom(memory);
+  const pack = options.pack ?? ADVERTISED_PACK;
   if (!headroom.reading) held = 'memory-unmeasured';
-  else if (!nodeRamSlots(ramBytes) || !headroom.allowed) held = 'memory-pressure';
+  // The floor is pack-aware so a pack without a measured budget keeps the
+  // conservative 4 GiB estimate (PACK_RAM_BYTES). `slots` stays in the
+  // advertised codex-file currency — the host-slot lease registry has one
+  // budget — so a pack assessment reports remaining advertised capacity.
+  else if (!nodeRamSlots(ramBytes, pack) || !headroom.allowed) held = 'memory-pressure';
   else if (freeDiskBytes === null || !Number.isFinite(freeDiskBytes) || freeDiskBytes < 0) held = 'disk-unmeasured';
   else if (freeDiskBytes < 20_000_000_000) held = 'disk-pressure';
-  const pack = options.pack ?? ADVERTISED_PACK;
   const hint = options.resourceHint ?? (Object.hasOwn(PACK_RESOURCE_HINTS, pack) ? PACK_RESOURCE_HINTS[pack] : 'memory-bound');
   if (!held && hint === 'cpu-bound') {
     let cpu = null;
