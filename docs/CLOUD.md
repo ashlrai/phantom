@@ -2122,9 +2122,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   between parse and network on >=10-call, >=5-failure endpoints,
   dispatch-to-verdict median latency doubled past 4h on >=8-pair
   endpoints, the
-  partial-capture proposal share up >=20 points to >=40%, or per-job
+  partial-capture proposal share up >=20 points to >=40%, per-job
   recorded memory footprint (RSS·hours per memory-accounted job) up
-  >=50% on >=5-job endpoints, or verified skill-card writes
+  >=50% on >=5-job endpoints, or recorded merges per GB·hour of job
+  memory (memory.impactPerGbHour — realized merges among
+  memory-accounted jobs over recorded RSS·hours) down >=33% to <=2/3
+  of the prior on >=5-job endpoints with >=3 prior recorded merges,
+  or verified skill-card writes
   ('skill-library:written' decision rows) stalled at zero against a
   >=1 prior-window baseline; the cost section's own capped flag
   emits when the newest endpoint records the per-proposal join
