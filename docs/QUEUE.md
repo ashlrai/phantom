@@ -1149,13 +1149,20 @@ Each starved lane also reports `diskguarded`, how many of its
 market-evaluated ready rows carry the dispatcher's `.diskguard` mark in
 `queue/run/`: dispatchd writes `<job>.diskguard` when its disk reuse-only
 gate defers a non-reuse job before market selection, and removes it when
-the job launches, so a waiting row that still carries the mark is
-disk-deferred rather than merely market-blocked. The report totals the
+the job launches, so a waiting row that still carries the mark was
+deferred by the disk gate — live evidence only while the runs volume still
+reads below the reuse-only threshold. The report totals the
 marks across every market-evaluated row — lane-open supply included — as
-`disk_guarded_rows`, and the text output adds a per-lane `disk-guarded N`
+`disk_guarded_rows`, and carries the measured runs-volume reading behind
+them as `disk_gate` (`free_gb`, `reuse_only_below_gb`, `reuse_only` — the
+same `statvfs`/`DISK_REUSE_ONLY_GB` verdict `phm fleet unfed` reports as
+`diskGate`; null fields when the volume cannot be measured, null when no
+reading is supplied). On a recovered volume the marks are stale leftovers,
+not a live block, and the text output says so; an unmeasured volume keeps
+marks as evidence. The text output adds a per-lane `disk-guarded N`
 clause plus a footer explaining the mark when any row carries one.
 Tolerant ready.tsv dialects are not dispatcher jobs and never count, and
-both fields stay `null` when `queue/run` cannot be listed.
+the mark counts stay `null` when `queue/run` cannot be listed.
 Lanes with `held: true` in the dispatcher snapshot are excluded.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is

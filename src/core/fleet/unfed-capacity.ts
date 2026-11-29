@@ -7,6 +7,7 @@
  */
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
+import { diskGateReading, type RunsDiskGate } from './disk-gate.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
 import { parsePauseFile } from './pause-state.js';
 import { derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
@@ -251,26 +252,18 @@ export interface UnfedReroutes {
 }
 
 /**
- * The runs-volume disk reading behind the `.diskguard` evidence. dispatchd
- * samples the volume once per process start (`os.statvfs(runsRoot)` in GB,
- * decimal) and writes a job's `queue/run/<job>.diskguard` mark only while
- * its reuse-only gate is active — but the mark persists after the volume
- * recovers until the job launches, so a carried mark is live evidence only
- * while the volume still reads below the reuse-only threshold.
- * `reuseOnly` is that live verdict at read time; `freeGb` and
- * `reuseOnlyBelowGb` carry the measurement it was computed from. All three
- * stay null when the volume could not be measured — an unmeasured gate
- * keeps marks as evidence, the same fail-closed read dispatchd applies to
- * its own statvfs.
+ * The runs-volume disk reading behind the `.diskguard` evidence — the
+ * shared `RunsDiskGate` shape (`src/core/fleet/disk-gate.ts`): dispatchd
+ * samples the volume once per process start and writes a job's
+ * `queue/run/<job>.diskguard` mark only while its reuse-only gate is
+ * active, but the mark persists after the volume recovers until the job
+ * launches, so a carried mark is live evidence only while the volume
+ * still reads below the reuse-only threshold (`reuseOnly` is that live
+ * verdict at read time; all three fields stay null when the volume could
+ * not be measured — an unmeasured gate keeps marks as evidence, the same
+ * fail-closed read dispatchd applies to its own statvfs).
  */
-export interface UnfedDiskGate {
-  /** Runs-volume free space at read time, GB (decimal, dispatchd's unit); null when unmeasured. */
-  freeGb: number | null;
-  /** The reuse-only threshold `freeGb` was compared against, GB; null when unmeasured. */
-  reuseOnlyBelowGb: number | null;
-  /** Whether the volume reads below the reuse-only threshold — dispatchd's `disk_reuse_only` verdict at read time; null when unmeasured. */
-  reuseOnly: boolean | null;
-}
+export type UnfedDiskGate = RunsDiskGate;
 
 export interface UnfedReport {
   schema: typeof FLEET_UNFED_SCHEMA;
@@ -1171,11 +1164,6 @@ const MAX_OVERRIDE_LANES = 16;
 
 const topCodes = (blocked: Record<string, number>): string =>
   Object.entries(blocked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([code, n]) => `${code} ${n}`).join(', ');
-
-/** The measured disk reading for the stale-marks footer; empty when the gate kept no numbers. */
-const diskGateReading = (gate: UnfedDiskGate): string =>
-  gate.freeGb === null || gate.reuseOnlyBelowGb === null ? ''
-    : ` (reads ${gate.freeGb.toFixed(1)} GB free, reuse-only below ${gate.reuseOnlyBelowGb} GB)`;
 
 /** Plain-text rendering; one line per resource, then the window summary. */
 export function renderUnfed(report: UnfedReport): string[] {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,20 +8,30 @@ import { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, isPar
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
+const savedDiskFree = process.env.DISKGUARD_FREE_GB;
 const NOW = Date.parse('2026-11-26T12:00:00Z');
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'lane-starve-'));
   mkdirSync(join(dir, 'queue'));
   process.env.ASHLR_RUNS_DIR = dir;
+  delete process.env.DISKGUARD_FREE_GB;
   vi.spyOn(Date, 'now').mockReturnValue(NOW);
 });
 afterEach(() => {
   vi.restoreAllMocks();
   if (saved === undefined) delete process.env.ASHLR_RUNS_DIR;
   else process.env.ASHLR_RUNS_DIR = saved;
+  if (savedDiskFree === undefined) delete process.env.DISKGUARD_FREE_GB;
+  else process.env.DISKGUARD_FREE_GB = savedDiskFree;
   rmSync(dir, { recursive: true, force: true });
 });
+
+/** Pins the disk-gate reading through dispatchd's own DISKGUARD_TEST seam: `freeGb` stands in for statfs. */
+function diskGuardSeam(freeGb: number): void {
+  writeFileSync(join(dir, 'DISKGUARD_TEST'), '');
+  process.env.DISKGUARD_FREE_GB = String(freeGb);
+}
 
 const STATUS = JSON.stringify({
   last_tick: new Date(NOW).toISOString(),
@@ -40,6 +50,7 @@ const READY = [
 
 async function run(args: string[] = ['--json']) {
   const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  out.mockClear();
   const code = await cmdFleetLaneStarve(args);
   return { code, lines: out.mock.calls.map(c => String(c[0])) };
 }
@@ -435,10 +446,79 @@ describe('cmdFleetLaneStarve', () => {
     writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-D1\tphantom\tclaude\twork\t/prompt');
     mkdirSync(join(dir, 'queue', 'run'), { recursive: true });
     writeFileSync(join(dir, 'queue', 'run', 'RQ-D1.diskguard'), '');
+    // Below the reuse-only threshold the marks are live deferral evidence.
+    diskGuardSeam(5);
     const { code, lines } = await run([]);
     expect(code).toBe(1);
     expect(lines[0]).toContain('disk-guarded 1');
     expect(lines.join('\n')).toContain('Disk guard: 1 waiting row(s) carry queue/run/*.diskguard');
+    expect(lines.join('\n')).not.toContain('stale leftovers');
+  });
+  it('reports the measured disk gate and calls recovered-volume marks stale leftovers', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-D1\tphantom\tclaude\twork\t/prompt');
+    mkdirSync(join(dir, 'queue', 'run'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-D1.diskguard'), '');
+    // Above the reuse-only threshold the carried mark is a stale leftover.
+    diskGuardSeam(5000);
+    const { code, lines } = await run();
+    expect(code).toBe(1);
+    const report = JSON.parse(lines[0]!);
+    expect(report.disk_guarded_rows).toBe(1);
+    expect(report.disk_gate).toEqual({ free_gb: 5000, reuse_only_below_gb: 100, reuse_only: false });
+    const text = (await run([])).lines.join('\n');
+    expect(text).toContain('still carry queue/run/*.diskguard marks (reads 5000.0 GB free, reuse-only below 100 GB)');
+    expect(text).toContain('stale leftovers, not a live block');
+  });
+  it('keeps marks as evidence and disk_gate null when no gate reading is supplied', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-D1\tphantom\tclaude\twork\t/prompt');
+    mkdirSync(join(dir, 'queue', 'run'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-D1.diskguard'), '');
+    const io = {
+      read: async (path: string) => {
+        try { return readFileSync(path, 'utf8'); } catch { return null; }
+      },
+      list: async (dirPath: string) => {
+        try { return readdirSync(dirPath); } catch { return null; }
+      },
+    };
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const code = await cmdFleetLaneStarve(['--json'], io);
+    const report = JSON.parse(String(out.mock.calls[0]![0]));
+    expect(code).toBe(1);
+    expect(report.disk_guarded_rows).toBe(1);
+    expect(report.disk_gate).toBeNull();
+  });
+  it('reports an unmeasured gate as null fields and keeps the fail-closed footer', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 2 } },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-D1\tphantom\tclaude\twork\t/prompt');
+    mkdirSync(join(dir, 'queue', 'run'), { recursive: true });
+    writeFileSync(join(dir, 'queue', 'run', 'RQ-D1.diskguard'), '');
+    const io = {
+      read: async (path: string) => {
+        try { return readFileSync(path, 'utf8'); } catch { return null; }
+      },
+      list: async (dirPath: string) => {
+        try { return readdirSync(dirPath); } catch { return null; }
+      },
+      diskGate: async () => ({ freeGb: null, reuseOnlyBelowGb: null, reuseOnly: null }),
+    };
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const code = await cmdFleetLaneStarve([], io);
+    expect(code).toBe(1);
+    const lines = out.mock.calls.map(c => String(c[0]));
+    expect(lines.join('\n')).toContain('Disk guard: 1 waiting row(s) carry queue/run/*.diskguard');
+    expect(lines.join('\n')).not.toContain('stale leftovers');
   });
   it('keeps disk-guard counts null when queue/run cannot be listed', async () => {
     writeFileSync(join(dir, 'queue', 'status.json'), STATUS);

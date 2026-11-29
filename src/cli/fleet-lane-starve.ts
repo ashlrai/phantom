@@ -1,12 +1,30 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { diskGateReading, readRunsDiskGate, type RunsDiskGate } from '../core/fleet/disk-gate.js';
 import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 export { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
 
 export const FLEET_LANE_STARVE_SCHEMA = 'fleet.lane-starve.v1';
+
+/**
+ * The measured runs-volume reading behind the `.diskguard` marks — the
+ * same verdict `fleet.unfed.v1` reports as `diskGate`, in this schema's
+ * snake_case. A carried mark is live deferral evidence only while
+ * `reuse_only` is not false: on a recovered volume the marks are stale
+ * leftovers, not a live block; an unmeasured volume keeps marks as
+ * evidence rather than guessing the gate state.
+ */
+export interface LaneStarveDiskGate {
+  /** Runs-volume free space at read time, GB (decimal, dispatchd's unit); null when unmeasured. */
+  free_gb: number | null;
+  /** The reuse-only threshold `free_gb` was compared against, GB; null when unmeasured. */
+  reuse_only_below_gb: number | null;
+  /** Whether the volume reads below the reuse-only threshold at read time; null when unmeasured. */
+  reuse_only: boolean | null;
+}
 
 export interface LaneStarveReport {
   schema: typeof FLEET_LANE_STARVE_SCHEMA;
@@ -16,11 +34,13 @@ export interface LaneStarveReport {
   open_rows: number | null;
   /** Market-evaluated ready rows carrying the dispatcher's .diskguard mark; null when queue/run cannot be listed. */
   disk_guarded_rows: number | null;
+  /** The runs-volume reading behind the marks; null when the caller supplies no reading. */
+  disk_gate: LaneStarveDiskGate | null;
   lanes: StarvedLane[];
 }
 
 const USAGE = `Usage: ashlr fleet lane-starve [--json]
-List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. Says when queue/FILLER_HOLD exists. Read-only.
+List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. The report also carries disk_gate, the measured runs-volume reading (free_gb, reuse_only_below_gb, reuse_only) behind the marks — a carried mark is live deferral evidence only while reuse_only holds, so marks on a recovered volume are stale leftovers, not a live block. Says when queue/FILLER_HOLD exists. Read-only.
 Parked rows are not runnable work and are not counted.
 Lane alerts are suppressed when the dispatcher is paused or fleet admission is closed.
 Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved; missing, unreadable, invalid or stale dispatcher status exits 2.`;
@@ -30,6 +50,8 @@ export interface LaneStarveIo {
   read: (path: string, maxBytes?: number) => Promise<string | null>;
   /** Returns directory entry names, or null when the directory cannot be listed. */
   list?: (dir: string) => Promise<string[] | null>;
+  /** The runs-volume disk-gate reading behind the .diskguard marks; absent leaves disk_gate null. */
+  diskGate?: (runsRoot: string) => Promise<RunsDiskGate>;
 }
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -54,6 +76,7 @@ const defaultIo: LaneStarveIo = {
       return null;
     }
   },
+  diskGate: readRunsDiskGate,
 };
 
 /** One plain clause for a lane's disk-guarded ready rows; unknown when queue/run cannot be listed. */
@@ -115,7 +138,7 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   } catch {
     return fail(`Cannot read queue data: ${join(queue, 'FILLER_HOLD')} exists but cannot be read.`);
   }
-  const [ready, routerQueue, slots, models, budget, adaptive, operatorHold, runEntries] = await Promise.all([
+  const [ready, routerQueue, slots, models, budget, adaptive, operatorHold, runEntries, gate] = await Promise.all([
     optional(join(queue, 'ready.tsv')),
     optional(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
     optional(join(queue, 'slots.json')),
@@ -126,6 +149,10 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
     // The .diskguard marks are optional diagnostics like the market
     // inputs: an unlistable queue/run degrades the counts to null.
     io.list ? io.list(join(queue, 'run')).catch(() => null) : Promise.resolve(null),
+    // The runs-volume reading behind the marks is optional evidence too:
+    // a caller without the capability reports disk_gate null, and a failed
+    // read degrades the same way rather than guessing the gate state.
+    io.diskGate ? io.diskGate(root).catch(() => null) : Promise.resolve(null),
   ]);
   let report: LaneStarveReport;
   try {
@@ -138,6 +165,11 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
       filler_hold: hold !== null,
       open_rows: openRows,
       disk_guarded_rows: diskGuardedRows,
+      disk_gate: gate === null ? null : {
+        free_gb: gate.freeGb,
+        reuse_only_below_gb: gate.reuseOnlyBelowGb,
+        reuse_only: gate.reuseOnly,
+      },
       lanes,
     };
   } catch (error) {
@@ -159,7 +191,15 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
       console.log(`${report.open_rows} lane-open row(s) can run on any lane.`);
     }
     if (report.disk_guarded_rows !== null && report.disk_guarded_rows > 0) {
-      console.log(`Disk guard: ${report.disk_guarded_rows} waiting row(s) carry queue/run/*.diskguard — dispatchd's mark for jobs its disk reuse-only gate deferred before market selection; the mark clears when the job launches.`);
+      // A carried mark is live deferral evidence only while the runs volume
+      // still reads below dispatchd's reuse-only threshold: the gate writes
+      // the mark when it defers a job but leaves it in place after the
+      // volume recovers until the job launches, so on a recovered volume
+      // the marks are stale leftovers, not a live block. An unmeasured or
+      // absent gate keeps marks as evidence — dispatchd's fail-closed read.
+      console.log(gate?.reuseOnly === false
+        ? `Disk guard: ${report.disk_guarded_rows} waiting row(s) still carry queue/run/*.diskguard marks${diskGateReading(gate)}, but the runs volume is at/above the reuse-only threshold — the marks are stale leftovers, not a live block; each clears when its job launches.`
+        : `Disk guard: ${report.disk_guarded_rows} waiting row(s) carry queue/run/*.diskguard — dispatchd's mark for jobs its disk reuse-only gate deferred before market selection; the mark clears when the job launches.`);
     }
     if (report.filler_hold) console.log('FILLER_HOLD is set: filler is held.');
   }
