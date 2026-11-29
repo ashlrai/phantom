@@ -2735,7 +2735,8 @@
  *     fleet-history API), so realized merges that kept halving, cost
  *     per merged change that kept climbing, the newest persisted eval
  *     resolve rate that kept sliding, judge calls that kept
- *     failing to verdict, proposals that waited twice as long for
+ *     failing to verdict or stopped recording judgments while
+ *     proposals kept filing, proposals that waited twice as long for
  *     judgment, filed proposals that increasingly carried no usable
  *     diff, and proposal or lesson writers that silently stalled never
  *     became work (scorecardTrendBacklogItems below). A (window, signal)
@@ -2747,8 +2748,10 @@
  *     >=5 baseline, latest eval resolve rate down >=10 points to <=70%
  *     of the prior on >=20-task reports, cost per merged change up
  *     >=50% from a positive baseline, proposals filed or rejection
- *     lessons written stalled at zero against theirs, judge failure
- *     rate up >=15 points to >=25% on >=10-call endpoints,
+ *     lessons written stalled at zero against theirs, judge calls
+ *     stalled at zero while the newest endpoint still filed >=3
+ *     proposals, judge failure rate up >=15 points to >=25% on
+ *     >=10-call endpoints,
  *     dispatch-to-verdict median latency doubled past 4h on >=8-pair
  *     endpoints, the partial-capture share up >=20 points to >=40%,
  *     or per-job recorded memory footprint (RSS·hours per
