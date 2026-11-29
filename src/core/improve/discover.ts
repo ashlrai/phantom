@@ -3015,6 +3015,16 @@
  *     items emit only for the fleet's own repository since the
  *     stream describes this install's swarm history and carries no
  *     repo column;
+ *   - the auto-merge canary store's recurring adverse shadow
+ *     outcomes and unresolved store/epoch health: the signed
+ *     AutoMergeCanaryStateV1 revisions appendShadowObservation
+ *     writes under fleet/automerge-canary while a manually activated
+ *     shadow epoch observes each staged auto-merge proposal —
+ *     recurring 'rejected', 'binding-mismatch' and
+ *     'inspection-error' observations, plus degraded, critical or
+ *     halt-requested reads, become work instead of sitting in a
+ *     state file `phm fleet automerge-canary status` only ever
+ *     shows the last read of (automergeCanaryBacklogItems below);
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3258,6 +3268,7 @@ import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
 import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
+import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6989,6 +7000,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository since the stream describes this install's swarm
   // history and carries no repo column.
   await feed('reflectionReportBacklogItems', () => reflectionReportBacklogItems({ repo }));
+
+  // Auto-merge canary store (fleet/automerge-canary under the state
+  // home): while a manually activated shadow epoch is live, the
+  // observer appends one signed revision per staged auto-merge
+  // proposal recording eligible/rejected/binding-mismatch/
+  // inspection-error — evidence whose only reader was the
+  // point-in-time `phm fleet automerge-canary status` card, so a
+  // canary that kept refusing, mismatching or failing looked healthy
+  // between checks and a degraded or stalled epoch sat unreconciled
+  // (automergeCanaryBacklogItems below). The fold recovers each
+  // observation through the same attempts+1 transition rule the
+  // store's chain check applies, emits an item per adverse outcome
+  // only at the recurring bar inside the 7-day window, and emits one
+  // health item for degraded/critical/halt-requested reads; a
+  // missing store is the never-activated state and stays a clean
+  // empty source, and items emit only for the fleet's own
+  // repository since the canary describes this install's merge path.
+  await feed('automergeCanaryBacklogItems', () => automergeCanaryBacklogItems({ repo }));
   return { items, errors };
 }
 

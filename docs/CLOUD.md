@@ -286,6 +286,23 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   bound, and rows emit only for the fleet's own repository since the
   journal describes this install's daemon and carries no repository
   column —
+  and the auto-merge canary store's recurring adverse shadow outcomes
+  and unresolved store/epoch health, the signed `AutoMergeCanaryStateV1`
+  revisions `appendShadowObservation` writes under
+  `fleet/automerge-canary` in the state home while a manually activated
+  shadow epoch classifies each staged auto-merge proposal (otherwise
+  only visible through the point-in-time `phm fleet automerge-canary
+  status` card — `AUTOMERGE_CANARY_ENFORCE_SUPPORTED` stays false, so
+  the canary never grants merge authority). Each observation appends
+  one revision whose `lastShadowEvidence` records eligible, rejected,
+  binding-mismatch or inspection-error; an outcome cell becomes an
+  item only at three adverse observations inside the 7-day window —
+  'eligible' rows are context, never evidence — and one health item
+  emits while the read is degraded, critical or halt-requested, a
+  missing store stays a clean empty source, terminal summaries'
+  per-observation counters are stated as not retained, and rows emit
+  only for the fleet's own repository since the canary describes this
+  install's merge path —
   and the post-merge credit release funnel's recurring machinery
   failures, the per-reason skip tallies and source-completeness verdicts
   `sweepPostMergeCreditReleases` records on each producer-maintenance
@@ -1675,7 +1692,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   repository since the journals describe this install's host and
   maintenance policy and carry no repo column.
   Fleet, nightly, policy, local-gate, pass^k, friction, tick-health,
-  daemon-activity, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
+  daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
   claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
   source-yield, gateway-shadow, recheck, stuck-job, stray-stop, lesson-trial,
   work-market, dupcheck, improve-outcome, typed-route, branch-gardener,
