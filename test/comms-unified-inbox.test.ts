@@ -6686,7 +6686,8 @@ describe('readUnifiedInbox inbox acks', () => {
     state: 'pending', reason: 'no leader reply after this entry yet', ...over,
   });
   const acksRead = (entries: InboxAckReportRow[], over: Partial<InboxAcksRead> = {}): InboxAcksRead => ({
-    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', entries, malformedLedgerRows: 0, ...over,
+    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', entries, malformedLedgerRows: 0,
+    matched: entries.length, omitted: 0, tailTruncated: false, ...over,
   });
   const readAcks = (result: InboxAcksRead, extra: Partial<UnifiedInboxOptions> = {}) =>
     read({ readInboxAcks: async () => result, ...extra });

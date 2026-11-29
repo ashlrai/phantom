@@ -300,6 +300,10 @@ recorded, nothing owed); an unreadable inbox or ack ledger `unavailable`
 — pending is unknown, never an empty ack state passed off as fact; a
 partially readable reply journal `degraded` — pending rows may include
 entries a leader reply already answered, so the set is an upper bound.
+The shared read states its own window: `matched` counts the tail entries
+before `--limit`, `omitted` the ones beyond the shown page and
+`tailTruncated` whether the 256 KiB tail bound cut older history — each
+null when its store is unreadable, never an invented count.
 Deep links `phm fleet inbox-acks --flush`, `phm fleet inbox-acks` and
 `phm comms inbox read`,
 outbound drafts awaiting approval — `phm drafts` items plus pending
