@@ -599,6 +599,49 @@ describe('CI baseline evidence', () => {
     expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
     expect(calls.some(c => (c[1] ?? '').includes('/runs/60/'))).toBe(false);
   });
+  it('excludes advisory workflow runs that cannot prove the head on pull_request', async () => {
+    // install-smoke.yml and perf-budget.yml check out unpinned; on
+    // pull_request the runner resolves the event merge commit, so those
+    // runs can never verify — counted as evidence they could only mark
+    // freshness unknown, then stale once the head moves past their last
+    // run. They are never fetched; ci.yml's pinned runs still are. The
+    // same workflows' sha-default-event runs still verify and count.
+    const base = github({ count: 1, pass: true });
+    const seen: string[][] = [];
+    const advisory = (event: string, onlyAdvisory = false) => async (args: string[]) => {
+      seen.push(args);
+      const endpoint = args[1] ?? '';
+      if (endpoint.includes('/actions/runs?')) {
+        const params = new URLSearchParams(endpoint.split('?')[1]);
+        if (params.get('branch') !== 'feature') return base.gh(args);
+        const ciRun = { id: 2, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/ci.yml', event: 'pull_request' };
+        const smoke = { id: 3, workflow_id: 2, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/install-smoke.yml', event };
+        const perf = { id: 4, workflow_id: 3, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/perf-budget.yml', event };
+        const runs = onlyAdvisory ? [smoke, perf] : [ciRun, smoke, perf];
+        return { ok: true, stdout: JSON.stringify({ total_count: runs.length, workflow_runs: runs }), stderr: '' };
+      }
+      if (/\/runs\/[34]\/jobs/.test(endpoint)) {
+        return { ok: true, stdout: JSON.stringify({ total_count: 1, jobs: [{ id: 50, conclusion: 'success', head_sha: head }] }), stderr: '' };
+      }
+      if (endpoint.includes('/jobs/50/logs')) {
+        return { ok: true, stdout: '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  persist-credentials: false\n##[endgroup]\n', stderr: '' };
+      }
+      return base.gh(args);
+    };
+    const advisoryFetched = () => seen.some(c => /\/runs\/[34]\//.test(c[1] ?? ''));
+    const pr = await analyzeCiBaseline('owner/repo', advisory('pull_request'));
+    expect(pr.freshness.map(p => p.state)).toEqual(['fresh']);
+    expect(pr.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    expect(advisoryFetched()).toBe(false);
+    seen.length = 0;
+    const pushed = await analyzeCiBaseline('owner/repo', advisory('push'));
+    expect(pushed.freshness.map(p => p.state)).toEqual(['fresh']);
+    expect(seen.some(c => (c[1] ?? '').includes('/runs/3/jobs'))).toBe(true);
+    seen.length = 0;
+    const only = await analyzeCiBaseline('owner/repo', advisory('pull_request', true));
+    expect(only.freshness).toMatchObject([{ pr: 1, head, state: 'unknown', reason: 'no-head-verifiable-runs' }]);
+    expect(advisoryFetched()).toBe(false);
+  });
   it('does not infer independence with unresolved imports', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ imports: "import helper from '#helper';" }).gh);
     expect(report.groups[0]?.classification).toBe('unknown');

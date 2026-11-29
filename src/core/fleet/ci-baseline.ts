@@ -54,6 +54,24 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'publish-canonical-npm.yml',
   'preflight-fixer.yml',
 ]);
+// The PR-side counterpart, scoped by event. install-smoke.yml and
+// perf-budget.yml are advisory (neither is a required check nor part of
+// Merge Gate) and check out with no `ref:` pin, so on `pull_request` —
+// and every other event outside UNPINNED_CHECKOUT_EVENTS — the runner
+// resolves the event merge commit or base ref and checkoutRefsVerify
+// fails every job: counted as freshness evidence their runs could only
+// mark the PR unknown, then stale once the head moves past their last
+// run (perf-budget never re-runs on synchronize; install-smoke re-runs
+// only when a push touches its path filter). The same workflows' push/schedule/
+// dispatch runs still verify through the unpinned-checkout rule and
+// still count, a missing event proves nothing and stays evidence, and a
+// workflow the list has never seen still counts — the same fail-toward-
+// unknown direction as the master list. If either workflow starts
+// pinning `ref:` to the head or gains a binding receipt, remove it here.
+const NON_CHECK_PR_WORKFLOWS = new Set([
+  'install-smoke.yml',
+  'perf-budget.yml',
+]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
 function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, total: number | undefined): rows is T[] {
@@ -2834,8 +2852,19 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
     }
+    // NON_CHECK_PR_WORKFLOWS runs on events where their unpinned
+    // checkout cannot resolve to the head are structurally unverifiable:
+    // they are not head evidence, so they neither verify nor stale the
+    // PR. A missing event stays in — it cannot prove the sha-default
+    // rule either, so the run keeps failing toward unknown in logs().
+    const runs = data.workflow_runs.filter(run =>
+      run.event === undefined || UNPINNED_CHECKOUT_EVENTS.has(run.event) || !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(run.path)));
+    if (runs.length === 0) {
+      freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'no-head-verifiable-runs' });
+      continue;
+    }
     const seen = new Set<number>();
-    const latest = data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    const latest = runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;

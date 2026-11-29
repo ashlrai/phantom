@@ -37,6 +37,23 @@ leave probable-flake and update-branch readiness unreachable. The exclusion is d
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails
 toward unknown, never toward clean.
+PR freshness applies the same fail-closed rule from the other side, to
+advisory workflows whose `pull_request` runs can never prove the head at
+all: `install-smoke.yml` and `perf-budget.yml` (matched by workflow file
+basename) check out with no `ref:` pin and carry no binding receipt, so
+on `pull_request` — and every other event outside the sha-default set —
+the runner resolves the event merge commit or base ref and every job
+stays unverifiable. Counted as evidence those runs could only mark the
+PR `unknown`, then `stale` once the head moves past their last run
+(perf-budget never re-runs on `synchronize`; install-smoke re-runs only
+when a push touches its path filter), so they are skipped before job
+logs are fetched.
+A PR whose only runs are such advisory `pull_request` runs reads
+`unknown` with reason `no-head-verifiable-runs` — never `fresh`. The
+exclusion is event-scoped: the same workflows' `push`, `schedule` and
+`workflow_dispatch` runs verify through the unpinned-checkout rule and
+still count, a missing event stays evidence and keeps failing toward
+unknown, and a workflow the list has never seen still counts.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`
