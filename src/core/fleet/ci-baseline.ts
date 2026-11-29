@@ -53,6 +53,12 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'attest-ci-build.yml',
   'publish-canonical-npm.yml',
   'preflight-fixer.yml',
+  // pr-topology's workflow_dispatch runs land on the default branch but
+  // check out `ref: <default branch>` — a branch name that resolves at
+  // step time — into a trusted-auditor dir, never the analyzed head, so
+  // its logs can only read unverifiable. It is explicitly
+  // non-authoritative shadow observation, not a check of the ref's code.
+  'pr-topology.yml',
 ]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
