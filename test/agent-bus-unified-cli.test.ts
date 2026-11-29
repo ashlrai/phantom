@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -472,6 +472,46 @@ describe('phm agents bus (unified)', () => {
     expect(framedText.join('\n')).toContain('#release:deploy id=rd-2 from agent:nova');
     expect(framedText.join('\n')).not.toContain('"status"');
     expect(await run(['channel', 'read', 'release', '--frame', 'gemini'])).toMatchObject({ code: 2 });
+  });
+
+  it('reports skipped damaged rows on inbox, channel read and show', async () => {
+    await run(['id', 'register', 'atlas']);
+    await run(['id', 'register', 'nova']);
+    await run(['channel', 'create', 'release', '--from', 'atlas', '--member', 'nova']);
+    await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'first', '--id', 'sk-dm-1']);
+    await run(['channel', 'post', 'release', '--from', 'atlas', '--text', 'post', '--id', 'sk-ch']);
+    await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'second', '--id', 'sk-dm-2']);
+
+    // The first retained row is now unreadable: every read still answers,
+    // carrying the verified skip count instead of failing unavailable.
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+
+    const inbox = await run(['inbox', 'nova']);
+    expect(inbox.json).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(inbox.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id).sort())
+      .toEqual(['sk-ch', 'sk-dm-2']);
+    const channel = await run(['channel', 'read', 'release']);
+    expect(channel.json).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(await run(['show', 'sk-dm-2'])).toMatchObject({ code: 0, json: { status: 'ok', skipped: 1 } });
+    // A proven miss qualifies its coverage the same way.
+    expect(await run(['show', 'sk-absent'])).toMatchObject({ code: 1, json: { status: 'not-found', id: 'sk-absent', skipped: 1 } });
+
+    // Human output spells the count out on every read.
+    const inboxText: string[] = [];
+    expect(await runAgentsBusUnified(['inbox', 'nova', '--root', root], t => inboxText.push(t), () => {}, {})).toBe(0);
+    expect(inboxText.join('\n')).toContain('Skipped 1 damaged bus record.');
+    const channelText: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'read', 'release', '--root', root], t => channelText.push(t), () => {}, {})).toBe(0);
+    expect(channelText.join('\n')).toContain('Skipped 1 damaged bus record.');
+    const showText: string[] = [];
+    expect(await runAgentsBusUnified(['show', 'sk-dm-2', '--root', root], t => showText.push(t), () => {}, {})).toBe(0);
+    expect(showText.join('\n')).toContain('Skipped 1 damaged bus record.');
+    const missText: string[] = [];
+    expect(await runAgentsBusUnified(['show', 'sk-absent', '--root', root], t => missText.push(t), () => {}, {})).toBe(1);
+    expect(missText.join('\n')).toContain('skipped 1 damaged bus record');
   });
 
   it('frames the work-mine digest as untrusted data', async () => {

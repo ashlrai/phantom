@@ -1399,6 +1399,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
               (m.holder ? ` holder=${m.holder}` : '')) +
             (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
           ...(result.matched === undefined ? [] : [`matched ${result.matched} shown ${shown.messages.length} omitted ${result.omitted ?? 0}`]),
+          ...((result.skipped ?? 0) > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
           `nextCursor ${nextCursor}`,
         ].join('\n'));
         return 0;
@@ -1447,6 +1448,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             (m.holder ? ` holder=${m.holder}` : '')) +
           (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
         ...(page.matched === undefined ? [] : [`matched ${page.matched} shown ${shown.messages.length} omitted ${page.omitted ?? 0}`]),
+        ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged bus record${page.skipped === 1 ? '' : 's'}.`] : []),
         `nextCursor ${nextCursor}`,
       ].join('\n'));
       return 0;
@@ -1487,7 +1489,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const result = readBusEnvelopeById(sub, options);
       if (result.status !== 'ok') {
         if (result.status === 'not-found') {
-          out(json ? JSON.stringify(result) : `not-found: ${result.id}`);
+          const skipped = (result.skipped ?? 0) > 0
+            ? ` — skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}` : '';
+          out(json ? JSON.stringify(result) : `not-found: ${result.id}${skipped}`);
           return 1;
         }
         return finish(result, '');
@@ -1501,6 +1505,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         ...(result.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${result.id}` +
           ` to=${result.wakeHint.to} job=${result.wakeHint.jobId} status=${result.wakeHint.status}`]),
         ...(result.job === undefined ? [] : [showJobLine(result.job)]),
+        ...((result.skipped ?? 0) > 0 ? [`  Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
       ];
       const framed = frame === undefined ? undefined : frameBusShow(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })

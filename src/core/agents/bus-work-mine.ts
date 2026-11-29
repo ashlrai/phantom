@@ -785,7 +785,11 @@ export type BusWorkMineInbox =
        * retained store; `messages` shows only the oldest cap. */
       matched: number;
       /** True only when mail beyond the shown page provably exists. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the inbox scan skipped while reading — the
+       * same coverage qualifier `agents bus inbox` reports, so a partial
+       * pending-mail page never passes as complete. */
+      skipped?: number }
   | { status: 'unknown-agent' | 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One pending legacy `phm bus` mailbox message addressed to any of the agent's labels. */
@@ -1702,6 +1706,7 @@ function inboxSection(agent: string, options: BusWorkMineOptions, nowMs: number,
     status: 'ok', agent: page.agent, nextCursor, truncated,
     matched: page.matched ?? shown.length,
     messages: shown.map(workMineInboxItem),
+    ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
   };
 }
 
