@@ -72,6 +72,15 @@ const sameHeadFails = (repo = REPO): Row[] => [
   ...rerun(repo, TEST_B, sha(6), 18, 'fail', 3),
 ];
 
+/** A fired rerun whose workflow run never produced a verdict row: attempt plus the ok call receipt. */
+const firedRerun = (repo: string, head: string, runId: number, pr: number, days: number): Row[] => {
+  const at = daysAgo(days);
+  return [
+    { at, repo, head, runId, pr, outcome: 'attempt' },
+    { at, repo, head, runId, pr, outcome: 'ok' },
+  ];
+};
+
 const writeJournal = (rows: Row[] | string): string => {
   const file = path.join(home, 'journal.jsonl');
   fs.writeFileSync(file, typeof rows === 'string' ? rows : journal(rows));
@@ -345,6 +354,88 @@ describe('ciRerunBacklogItems', () => {
       ]),
     });
     expect(stale).toEqual([]);
+  });
+
+  it('turns fired reruns that expire without a verdict into a starvation item', async () => {
+    const rows: Row[] = [
+      // Three fired reruns aged past the 24-hour verdict polling expiry, none ever verdicted.
+      ...firedRerun(REPO, sha(71), 71, 71, 2),
+      ...firedRerun(REPO, sha(72), 72, 72, 3),
+      ...firedRerun(REPO, sha(73), 73, 73, 4),
+      // One same-age fired rerun that did resolve — below the majority bar it stays quiet evidence.
+      ...rerun(REPO, TEST_C, sha(74), 74, 'pass', 3),
+      // Other repositories' expiries never land here.
+      ...firedRerun('ashlrai/lexicon', sha(80), 80, 80, 2),
+      ...firedRerun('ashlrai/lexicon', sha(81), 81, 81, 3),
+      ...firedRerun('ashlrai/lexicon', sha(82), 82, 82, 4),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^ci-rerun-unresolved-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: REPO, area: 'ci-rerun' });
+    expect(item.title).toContain('verdicts');
+    expect(item.prompt).toContain('3 fired rerun(s)');
+    expect(item.prompt).toContain('1 same-age fired rerun(s) that did resolve');
+    expect(item.prompt).toContain('pendingVerdicts');
+    expect(item.prompt).toContain('VERDICT_MAX_AGE_MS');
+    expect(item.prompt).toContain('ci-reruns/status.json');
+    expect(item.prompt).toContain('phm ci reruns');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps verdict starvation quiet below the bar, inside the polling window, or when resolutions dominate', async () => {
+    const discover = (rows: Row[]) => ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    // Two expired-unresolved calls never reach the bar.
+    expect(await discover([...firedRerun(REPO, sha(91), 91, 91, 2), ...firedRerun(REPO, sha(92), 92, 92, 2)])).toEqual([]);
+    // Calls still inside the 24-hour polling window — including the exact expiry
+    // boundary pendingVerdicts still polls — are legitimately pending, never starved.
+    expect(await discover([
+      ...firedRerun(REPO, sha(93), 93, 93, 0.5),
+      ...firedRerun(REPO, sha(94), 94, 94, 1),
+      ...firedRerun(REPO, sha(95), 95, 95, 1),
+    ])).toEqual([]);
+    // Rows older than the recurrence window never reach the fold.
+    expect(await discover([
+      ...firedRerun(REPO, sha(96), 96, 96, 8),
+      ...firedRerun(REPO, sha(97), 97, 97, 9),
+      ...firedRerun(REPO, sha(98), 98, 98, 10),
+    ])).toEqual([]);
+    // Expired-unresolved calls that do not outnumber the same-age resolved runs
+    // stay quiet — a mostly-resolving loop's stragglers are not starvation.
+    expect(await discover([
+      ...firedRerun(REPO, sha(99), 99, 99, 2),
+      ...firedRerun(REPO, sha(100), 100, 100, 3),
+      ...firedRerun(REPO, sha(101), 101, 101, 4),
+      ...rerun(REPO, TEST_C, sha(102), 102, 'pass', 2),
+      ...rerun(REPO, TEST_C, sha(103), 103, 'pass', 3),
+      ...rerun(REPO, TEST_C, sha(104), 104, 'inconclusive', 4),
+      // A recorded verdict row resolves the run even when the observed fold
+      // would withhold it as conflicting — the maintenance pass's own
+      // recordedVerdicts dedup treats any verdict row as landed evidence.
+      ...firedRerun(REPO, sha(105), 105, 105, 2),
+      { at: daysAgo(2), repo: REPO, head: sha(105), runId: 105, pr: 105, outcome: 'verdict', verdict: 'pass' },
+      { at: daysAgo(2), repo: REPO, head: sha(105), runId: 105, pr: 105, outcome: 'verdict', verdict: 'fail' },
+    ])).toEqual([]);
+  });
+
+  it('queues the starvation item between the call item and per-test verdict items', async () => {
+    const rows: Row[] = [
+      // A recurring fail-verdict group whose ok calls sit inside the polling window
+      // (day 1 is the exact expiry boundary pendingVerdicts still polls).
+      ...rerun(REPO, TEST_A, sha(111), 111, 'fail', 1),
+      ...rerun(REPO, TEST_A, sha(112), 112, 'fail', 1),
+      ...rerun(REPO, TEST_A, sha(113), 113, 'fail', 1),
+      // Three expired-unresolved fired reruns — the verdict half is dark.
+      ...firedRerun(REPO, sha(114), 114, 114, 2),
+      ...firedRerun(REPO, sha(115), 115, 115, 2),
+      ...firedRerun(REPO, sha(116), 116, 116, 3),
+      // Eight failed calls against six ok rows (three verdict oks + three starved oks).
+      ...[120, 121, 122, 123, 124, 125, 126, 127].map((n) => ({ at: daysAgo(1), repo: REPO, head: sha(n), runId: n, pr: n, outcome: 'failed' as const })),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items.map((i) => i.id.slice(0, -17))).toEqual(['ci-rerun-calls', 'ci-rerun-unresolved', 'ci-rerun-verdict']);
   });
 
   it('orders verdict items deterministically and honours the limit', async () => {
