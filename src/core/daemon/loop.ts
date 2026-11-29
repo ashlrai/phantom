@@ -220,6 +220,7 @@ import {
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
+  TICK_PHASE_CI_BOUNDARY_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot } from './off-tick-jobs.js';
@@ -4863,6 +4864,14 @@ export async function tick(
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
         await syncQueueVisits({ signal });
       }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // CI boundary producer: poll each published job's PR check suite via
+      // gh and append the real ci_start/ci_complete rows job-latency,
+      // visit-sync and reward-feed already read. Best-effort, deduplicated
+      // by state file plus ledger tail; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('ci-boundary-sync', async signal => {
+        const { syncCiBoundaries } = await import('../fleet/ci-boundary-sync.js');
+        await syncCiBoundaries({ signal });
+      }, { deadlineMs: TICK_PHASE_CI_BOUNDARY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

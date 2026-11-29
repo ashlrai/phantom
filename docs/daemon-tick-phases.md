@@ -115,6 +115,19 @@ MEMORY_GUARD condition would have fired across the samples carrying that
 field — the calibration denominator the constants' tune-from-the-ledger
 note asks for, advisory only and never a routing input; unknown stays
 unknown.
+A `ci-boundary-sync` off-tick job on the same `selfImprove` cadence
+polls each published fleet job's pull request via
+`gh pr view --json statusCheckRollup` and appends the check suite's real
+`startedAt`/`completedAt` envelope into `metrics/jobs.jsonl` as
+`ci_start`/`ci_complete` rows (`src/core/fleet/ci-boundary-sync.ts`) —
+the boundary dialect job-latency's check_wait/ci/merge phases,
+visit-sync's pr-ci and merge-queue stations and reward-feed's ciWallMs
+already read but nothing produced. Stamp time is the check's own
+timestamp, never the sync clock; dedup is the `metrics/ci-boundaries.json`
+state file plus the ledger tail, first stamp wins per job even when the
+PR head moves, gh reads per pass and per-job misses are capped, and an
+unreadable jobs ledger blocks every append. It is best-effort, never
+throws, and writes only under the runs dir.
 A job that ignores
 cancellation remains single-flight until its work settles; shutdown cancels
 running jobs with bounded waiting. Once ticks keep reflection in-tick;
@@ -194,6 +207,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
+| `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |
 | `capacity`       | 30 s             | `TICK_PHASE_CAPACITY_MS`; internally probed             |
