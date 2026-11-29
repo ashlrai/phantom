@@ -457,7 +457,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'leave') {
     const nodeId = String(out['nodeId']);
-    if (out['left'] === true) return `Node ${nodeId} left the registry.`;
+    if (out['left'] === true) {
+      // Claims the departed session still held stay 'running' until their
+      // leases expire but can never be acted on — the reply names them so the
+      // operator knows which jobs are stranded and when they route again.
+      const fenced = out['fenced'] as { jobId: string; expiresAt: number }[] | undefined;
+      if (fenced !== undefined && fenced.length > 0) {
+        const latest = new Date(Math.max(...fenced.map(f => f.expiresAt))).toISOString();
+        return `Node ${nodeId} left the registry. ${fenced.length} running job(s) it held (${fenced.map(f => f.jobId).join(', ')}) stay fenced until their leases expire (${latest}); they route again after.`;
+      }
+      return `Node ${nodeId} left the registry.`;
+    }
     return typeof out['liveSession'] === 'number'
       ? `Node ${nodeId} was not left; it is live as session ${out['liveSession']}. Run: ${String(out['next'])}`
       : `Node ${nodeId} was not left; no live session matches that node and session.`;

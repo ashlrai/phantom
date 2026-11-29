@@ -208,7 +208,9 @@ id;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
 `complete` and `leave` name what happened, a refused `leave` names the
-live session and its command, and `release` says the job is pending again —
+live session and its command, a successful `leave` names the running jobs
+its session still held under `fenced` — they stay fenced until each lease
+expires, then route again — and `release` says the job is pending again —
 with `--decline`, that this session is barred from being offered it.
 
 Add `--json` to any verb for deterministic output:
