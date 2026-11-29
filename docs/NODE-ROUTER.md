@@ -562,6 +562,18 @@ lacks the lease protocol), `router-unavailable`, `not-pool-primary` or
 `--json`) naming the remediation for each code. On a pool primary the bridge
 goes through the witness (`callPool`). A demoted primary never claims.
 
+Every completed pass — the daemon's off-tick job and each manual run —
+also appends one `phantom.node-bridge-pass.v1` row to
+`metrics/node-bridge.jsonl` under the runs dir (`$ASHLR_RUNS_DIR` when
+absolute, else `~/.ashlr-runs`), written by `recordNodeBridgePass` in
+`src/core/drive/nodes/bridge-pass-journal.ts`. The row folds the report
+into counts plus bounded per-code tallies of row-refusal reasons and
+lease reconcile actions, so the `nodeBridgeBacklogItems` feed in
+`src/core/improve/node-bridge-backlog.ts` can turn recurring inert,
+held, refusal or lease-hold evidence into improvement-backlog items.
+The write is best-effort — it never blocks or fails a pass — and the
+file compacts itself near 2 MiB, keeping the newest rows.
+
 A row stays local with one of these reasons: `invalid_row`,
 `invalid_requirements`, `parked_row`, `data_class_invalid`, `needs_invalid`,
 `duplicate_row`, `host_bound_job` (`RQ-FIX-MAIN-`,

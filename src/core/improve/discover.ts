@@ -2978,6 +2978,7 @@ import { diskSweepBacklogItems } from './disk-sweep-backlog.js';
 import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
+import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
@@ -5503,6 +5504,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the items since the
   // journal carries no repo column.
   await feed('nodesOffloadBacklogItems', () => nodesOffloadBacklogItems({ repo }));
+
+  // Node-bridge pass journal (metrics/node-bridge.jsonl under the runs
+  // dir): the phantom.node-bridge-pass.v1 rows recordNodeBridgePass
+  // appends per completed ready.tsv → node-router bridge pass — the
+  // daemon's off-tick `node-bridge` job while node-bridge.json exists
+  // and every manual `phm node bridge` run — folding each
+  // NodeBridgeReport's inert/held codes, per-row refusal reasons and
+  // per-lease reconcile actions into bounded tallies
+  // (nodeBridgeBacklogItems below). Until now the report's only durable
+  // trace was the tick phase record's stdout summary, an operational
+  // view rather than a trend, so a bridge that kept holding passes,
+  // refusing the same rows for the same capability/capacity reason
+  // across days, or sitting on scope-mismatched leases never became
+  // work. Same bounded tail read; a signal cell emits only at the
+  // recurring bars of three carrying passes across two distinct UTC
+  // days inside the 7-day window, deliberate operator states, lifecycle
+  // aborts, queue-hygiene refusals, correct-by-design gates and
+  // routine lease actions never emit, truncated tails are stated as
+  // lower bounds, and only the fleet's own repository inherits the
+  // items since the journal carries no repo column.
+  await feed('nodeBridgeBacklogItems', () => nodeBridgeBacklogItems({ repo }));
   // The nightly retro's review-block journal
   // (~/.ashlr/learn/retro-input/review-blocks.jsonl): the {v:1, id,
   // jobId, repo, kind:'review-block', updatedAt, body} rows
