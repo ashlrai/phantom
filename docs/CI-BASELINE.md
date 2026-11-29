@@ -37,6 +37,23 @@ leave probable-flake and update-branch readiness unreachable. The exclusion is d
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails
 toward unknown, never toward clean.
+The PR side applies the same idea one level down: runs of workflows whose
+`pull_request` checkout can never prove the analyzed head are not
+head-check evidence at all. `perf-budget.yml` and `install-smoke.yml`
+check out `actions/checkout` with no `ref:` key, so on `pull_request` the
+runner's default is the event merge commit — never the head — and every
+their PR run reads unverifiable (`unknown`, or `stale` while the
+advisory workflow's frozen `head_sha` trails the current head, since
+perf-budget fires only on open, reopen and ready_for_review, never on
+synchronize). Both are advisory, non-required checks whose merge-commit
+smoke was never head evidence; their runs are dropped before the
+per-workflow dedup and head comparison, and a branch left with no check
+runs reads the same `missing-or-capped-runs` unknown as an unreadable
+list. Their schedule, dispatch and master-push runs still count as
+master evidence, where an unpinned checkout does resolve to the head.
+Like the master set the exclusion is deliberately narrow: a workflow
+that could prove the head — or one the list has never seen — still
+counts, so an unrecognized advisory workflow fails toward unknown.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`

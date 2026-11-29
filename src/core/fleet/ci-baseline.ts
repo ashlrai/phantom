@@ -54,6 +54,27 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'publish-canonical-npm.yml',
   'preflight-fixer.yml',
 ]);
+// The PR-side analogue of NON_CHECK_MASTER_WORKFLOWS: basenames of
+// workflows whose pull_request checkout can never prove the analyzed
+// head, so their runs on a PR head branch are not head-check evidence.
+// Both members check out actions/checkout with no `ref:` key: on
+// pull_request the runner's default is the event merge commit, never
+// the head, so checkoutRefsVerify can never pass and every one of their
+// PR runs returns null from logs() -- freshness 'unknown' (or 'stale'
+// when the advisory workflow's frozen head_sha trails the current head,
+// since perf-budget fires only on open/reopen/ready_for_review, never on
+// synchronize). Both workflows are advisory and not required checks;
+// their merge-commit smoke was never head evidence and its failures
+// could never be attributed anyway. Their schedule, dispatch and
+// master-push runs still count as master evidence, where an unpinned
+// checkout does resolve to the head. The exclusion is deliberately
+// narrow like the master set: a workflow that could prove the head --
+// or one the list has never seen -- still counts, so an unrecognized
+// advisory workflow fails toward unknown, the safe direction.
+const NON_CHECK_PR_WORKFLOWS = new Set([
+  'perf-budget.yml',
+  'install-smoke.yml',
+]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
 function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, total: number | undefined): rows is T[] {
@@ -2830,12 +2851,22 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const observations: Observation[] = [];
   for (const pr of prs) {
     const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
-    if (!data || !completeActionsPage(data.workflow_runs, data.total_count) || data.workflow_runs.length === 0) {
+    if (!data || !completeActionsPage(data.workflow_runs, data.total_count)) {
+      freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
+      continue;
+    }
+    // Advisory workflows whose pull_request checkout can never prove the
+    // head are not head-check evidence: their unverifiable logs could only
+    // read unknown and their frozen head_sha could only read stale, so
+    // they are dropped before dedup and the head comparison. A branch
+    // left with no check runs reads the same unknown as a missing list.
+    const checkRuns = data.workflow_runs.filter(r => !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(r.path)));
+    if (checkRuns.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
       continue;
     }
     const seen = new Set<number>();
-    const latest = data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    const latest = checkRuns.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;
