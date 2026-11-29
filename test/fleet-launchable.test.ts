@@ -146,6 +146,79 @@ describe('fleet launchable', () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(1);
     expect(report()).toMatchObject({ lanes: [{ lane: 'alpha', free: 5, launchable: 1 }] });
   });
+  it('replays surviving hinted rows through the work market when slots.json is readable', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 2, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'budget-overrides.json'), JSON.stringify({ claude: { weekly_used_pct: 100 } }));
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-ONE', 'claude', prompt), row('RQ-TWO', 'claude', prompt),
+    ].join('\n'));
+    // Quota exhausted: the market rejects both rows on claude, so the lane
+    // reads under-supplied even though two prompt-existing rows hint at it.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ lanes: [{
+      lane: 'claude', free: 2, launchable: 0, scored: 2,
+      blocked: { quota_exhausted: 2 }, openSupply: 0,
+    }] });
+    expect(await cmdFleetLaunchable([])).toBe(1);
+    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n'))
+      .toContain('claude: 0 launchable, 2 free slots (0/2 running); blocked quota_exhausted 2');
+    // The same rows count once the lane has quota headroom again.
+    writeFileSync(join(queue, 'budget-overrides.json'), JSON.stringify({ claude: { weekly_used_pct: 40 } }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes[0]).toMatchObject({ launchable: 2, blocked: {}, openSupply: 0 });
+  });
+  it('counts lane-open supply per lane through the market', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 2, running: 0 }, 'codex-local': { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-CL', 'claude', prompt),
+      // codex-local serves only fast/mid and only on explicit opt-in, so
+      // the work-tier lane-open row cannot reach it.
+      ['RQ-LOC', 'repo', 'codex-local', 'fast', prompt].join('\t'),
+      row('RQ-OPEN', '', prompt),
+    ].join('\n'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'claude', free: 2, launchable: 1, scored: 1, blocked: {}, openSupply: 1 },
+      { lane: 'codex-local', free: 1, launchable: 1, scored: 1, blocked: {}, openSupply: 0 },
+    ] });
+  });
+  it('applies the operator HOLD file before the next status tick', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 2, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(root, 'HOLD'), 'claude\n');
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'claude', prompt));
+    // The lane is held: no free slots and its row rejected 'held', so the
+    // lane is neither supplied nor under-supplied.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes[0]).toMatchObject({
+      lane: 'claude', free: 0, launchable: 0, scored: 1,
+      blocked: { held: 1 }, openSupply: 0,
+    });
+  });
+  it('keeps the prompt-filtered counts when slots.json is absent or unreadable', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'claude', prompt));
+    // budget-overrides.json alone cannot anchor the market view.
+    writeFileSync(join(queue, 'budget-overrides.json'), JSON.stringify({ claude: { weekly_used_pct: 100 } }));
+    for (const slots of [undefined, 'not json']) {
+      if (slots === undefined) rmSync(join(queue, 'slots.json'), { force: true });
+      else writeFileSync(join(queue, 'slots.json'), slots);
+      expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+      expect(report().lanes[0]).toMatchObject({
+        lane: 'claude', free: 1, launchable: 1, blocked: null, scored: null, openSupply: null,
+      });
+    }
+  });
   it('flags a lane only when even all lane-open supply cannot fill its free slots', async () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');
@@ -166,15 +239,15 @@ describe('fleet launchable', () => {
     status({ shed: { target: 4, running: 3, effective_target: 3 }, room: { target: 4, running: 2, effective_target: 3 } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(1);
     expect(report().lanes).toEqual([
-      { lane: 'room', running: 2, target: 3, free: 1, launchable: 0 },
-      { lane: 'shed', running: 3, target: 3, free: 0, launchable: 0 },
+      { lane: 'room', running: 2, target: 3, free: 1, launchable: 0, blocked: null, scored: null, openSupply: null },
+      { lane: 'shed', running: 3, target: 3, free: 0, launchable: 0, blocked: null, scored: null, openSupply: null },
     ]);
   });
   it('reports zero free slots for held lanes and resumes counting them when released', async () => {
     status({ alpha: { target: 4, running: 1, effective_target: 3, held: true } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes).toEqual([
-      { lane: 'alpha', running: 1, target: 3, free: 0, launchable: 0 },
+      { lane: 'alpha', running: 1, target: 3, free: 0, launchable: 0, blocked: null, scored: null, openSupply: null },
     ]);
 
     status({ alpha: { target: 4, running: 1, effective_target: 3, held: false } });
@@ -208,8 +281,8 @@ describe('fleet launchable', () => {
     }));
     expect(await cmdFleetLaunchable(['--json'])).toBe(code);
     expect(report().lanes).toEqual([
-      { lane: 'alpha', free, running: 1, target: 4, launchable: 1 },
-      { lane: 'beta', free, running: 2, target: 5, launchable: 1 },
+      { lane: 'alpha', free, running: 1, target: 4, launchable: 1, blocked: null, scored: null, openSupply: null },
+      { lane: 'beta', free, running: 2, target: 5, launchable: 1, blocked: null, scored: null, openSupply: null },
     ]);
   });
   it('reports snapshot freshness and exits 2 instead of a live verdict on a stale tick', async () => {
