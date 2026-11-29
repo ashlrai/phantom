@@ -1424,6 +1424,30 @@
  *     recorded floors, and items emit only for the fleet's own
  *     repository since the journal describes this install's bridge
  *     and carries no repo column;
+ *   - the claim → Slack-thread bindings store's measured health:
+ *     claim-thread-bindings.jsonl under the runs root — one
+ *     {v: 1, claimId, repo, threadKey, pr?, head?, at} row per bind or
+ *     rebind appended by appendClaimThreadBinding
+ *     (src/core/fleet/claim-thread-binding-write.ts), read by
+ *     runClaimNoticePass through readClaimThreadBindingsState
+ *     (src/core/fleet/claim-notice-send.ts) to route claim notices
+ *     (claimBindingsBacklogItems below). Unlike its sibling
+ *     claim-notice-sent.jsonl, which trims itself to
+ *     CLAIM_NOTICE_SENT_MAX_KEYS on every append, this store is
+ *     append-only with no reaper: ended claims keep their latest row
+ *     and every head rebind appends another, so it only grows toward
+ *     two fail-closed bounds — BINDINGS_MAX_BYTES (4 MiB, the reader
+ *     returns null on the truncated read) and SNAPSHOT_MAX_ROWS
+ *     (5000 distinct claimId+repo pairs) — plus one poisoned row,
+ *     which makes the whole file untrusted the same way while the
+ *     writer keeps appending against it. A store-untrusted cell emits
+ *     the moment the reader's contract would return null, naming
+ *     every detected cause; a capacity cell emits per axis once
+ *     measured utilization reaches
+ *     CLAIM_BINDINGS_CAPACITY_WARN_RATIO of its bound. Until now the
+ *     file's only readers were the notice pass and point-in-time
+ *     surfaces, and the outbound journal's halt cells name only
+ *     'bindings-unavailable' — never which bound or row broke it;
  *   - the selector picks journal's recurring adverse outcome classes:
  *     the {at, rank, id, repo, jobType, score, predictedValue,
  *     mergeRate, minutes, usage, basis, frictionId?} rows `phm select`
@@ -3394,6 +3418,7 @@ import { betAuditBacklogItems } from './bet-audit-backlog.js';
 import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
 import { slackBridgeBacklogItems } from './slack-bridge-backlog.js';
 import { slackOutboundBacklogItems } from './slack-outbound-backlog.js';
+import { claimBindingsBacklogItems } from './claim-bindings-backlog.js';
 import { selectorPicksBacklogItems } from './selector-picks-backlog.js';
 import { pickGradeBacklogItems } from './pick-grade-backlog.js';
 import { pickAccuracyBacklogItems } from './pick-accuracy-backlog.js';
@@ -5554,6 +5579,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journal describes this install's bridge and
   // carries no repo column.
   await feed('slackOutboundBacklogItems', () => slackOutboundBacklogItems({ repo }));
+
+  // Claim → Slack-thread bindings store health: the durable map
+  // runClaimNoticePass reads (readClaimThreadBindingsState in
+  // src/core/fleet/claim-notice-send.ts) to route claim notices, one
+  // {v: 1, claimId, repo, threadKey, pr?, head?, at} row per bind or
+  // rebind appended by appendClaimThreadBinding
+  // (src/core/fleet/claim-thread-binding-write.ts). Unlike its sibling
+  // claim-notice-sent.jsonl — which trims itself to
+  // CLAIM_NOTICE_SENT_MAX_KEYS on every append — this store is
+  // append-only with no reaper: ended claims keep their latest row
+  // forever and every head rebind appends another, so it only grows
+  // toward two fail-closed bounds. Over BINDINGS_MAX_BYTES (4 MiB) the
+  // reader returns null on the truncated read and over SNAPSHOT_MAX_ROWS
+  // (5000) distinct pairs it returns null on the count — either way
+  // EVERY notice pass halts 'bindings-unavailable' — and any single
+  // invalid row (a torn append tail, a hand edit) poisons the whole
+  // file the same way, while the writer keeps "succeeding" against a
+  // store the reader already distrusts. Until now the file's only
+  // readers were the pass itself and point-in-time surfaces, and the
+  // outbound journal's halt cells name only 'bindings-unavailable' —
+  // never which bound or row broke it. A store-untrusted cell emits
+  // the moment the reader's contract would return null, naming every
+  // detected cause; a capacity cell emits per axis once measured
+  // utilization reaches CLAIM_BINDINGS_CAPACITY_WARN_RATIO of its
+  // bound, while a session can still compact to the reader's own
+  // latest-row-per-pair semantics or reap dead claims. The store
+  // describes this install's fleet claim machinery and carries no
+  // repo column, so only the fleet's own repository inherits the
+  // items.
+  await feed('claimBindingsBacklogItems', () => claimBindingsBacklogItems({ repo }));
 
   // Selector pick outcomes: the funded picks `phm select` journals to
   // selector/picks.jsonl — each carrying the predictedValue and
