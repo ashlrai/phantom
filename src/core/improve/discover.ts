@@ -107,9 +107,9 @@
  *     outcome-watcher and post-merge-stability passes record to
  *     fleet/post-merge-observations.jsonl, folded through the same
  *     jobs-ledger join `phm fleet eval-report` prints into per-lane,
- *     per-tier and per-repo durability tallies (postMergeBacklogItems
- *     below), so merges that keep not holding become work instead of
- *     sitting in a report someone had to run;
+ *     per-tier, per-lane+tier and per-repo durability tallies
+ *     (postMergeBacklogItems below), so merges that keep not holding
+ *     become work instead of sitting in a report someone had to run;
  *   - the resident ci-rerun journal's recurring fail verdicts and failed
  *     rerun calls: the probable-flake classifications whose reruns keep
  *     concluding failure and the `gh run rerun` calls that keep erroring,
