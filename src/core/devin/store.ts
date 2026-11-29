@@ -91,6 +91,15 @@ export function devinHome(): string {
  */
 export const PR_REVIEW_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
 
+/**
+ * review-signals.jsonl's soft append bound (src/core/devin/review-signal.ts
+ * recordDevinReviewSignal): past it the writer skips appends rather than
+ * growing an unbounded file, so the retained tail always fits any bounded
+ * read a future evidence fold performs. Kept here — the devin directory's
+ * layout owner — so the writer and its readers share one bound.
+ */
+export const REVIEW_SIGNAL_JOURNAL_MAX_BYTES = 4 * 1024 * 1024;
+
 export function devinTasksDir(): string {
   return join(devinHome(), DEVIN_TASKS_DIR);
 }
