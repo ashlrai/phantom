@@ -2065,8 +2065,10 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   from a positive baseline, proposals filed or rejection lessons
   written stalled at zero against theirs, judge failure rate up >=15
   points to >=25% on >=10-call endpoints, dispatch-to-verdict median
-  latency doubled past 4h on >=8-pair endpoints, or the
-  partial-capture proposal share up >=20 points to >=40%; a frozen
+  latency doubled past 4h on >=8-pair endpoints, the
+  partial-capture proposal share up >=20 points to >=40%, or per-job
+  recorded memory footprint (RSS·hours per memory-accounted job) up
+  >=50% on >=5-job endpoints; a frozen
   journal, degraded endpoints, thin series and improving moves emit
   nothing, degraded reads are stated inside the prompts, and items
   emit only for the fleet's own repository since the journal describes

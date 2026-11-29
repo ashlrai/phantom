@@ -2724,8 +2724,10 @@
  *     baseline, proposals filed or rejection lessons written stalled
  *     at zero against theirs, judge failure rate up >=15 points to
  *     >=25% on >=10-call endpoints, dispatch-to-verdict median latency
- *     doubled past 4h on >=8-pair endpoints, or the partial-capture
- *     share up >=20 points to >=40%; a frozen journal, degraded
+ *     doubled past 4h on >=8-pair endpoints, the partial-capture
+ *     share up >=20 points to >=40%, or per-job recorded memory
+ *     footprint (RSS·hours per memory-accounted job) up >=50% on
+ *     >=5-job endpoints; a frozen journal, degraded
  *     endpoints, thin series and improving moves all emit nothing,
  *     degraded reads are stated inside the prompts, and only the
  *     fleet's own repository inherits the items since the journal

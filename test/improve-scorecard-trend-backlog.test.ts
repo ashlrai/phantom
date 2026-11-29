@@ -59,6 +59,16 @@ interface LatencyInit {
   sq?: Sq;
 }
 
+interface MemoryInit {
+  /** memory.rssGbHours — the compared field (window-total GB·hours). */
+  rssGbHours?: number | null;
+  /** memory.jobs — the per-job normalization sibling. */
+  jobs?: number | null;
+  impact?: number | null;
+  impactPerGbHour?: number | null;
+  sq?: Sq;
+}
+
 /**
  * A minimal FleetScorecard carrying only the sections the fold reads;
  * unspecified sections stay null-valued so they can never fire. Cast
@@ -74,6 +84,7 @@ function scorecard(init: {
   partial?: number | null;
   judge?: JudgeInit;
   latency?: LatencyInit;
+  memory?: MemoryInit;
 } = {}): FleetScorecard {
   const sec = (name: string, init_: SectionInit | undefined, fields: Record<string, unknown>) => ({
     sourceQuality: init_?.sq ?? SQ,
@@ -105,6 +116,13 @@ function scorecard(init: {
     learning: { ...sec('rejectionLessonsWritten', init.learning, {}), skillCardsWritten: null },
     byEngine: [],
     capability: { sourceQuality: SQ, state: 'unavailable' },
+    memory: {
+      sourceQuality: init.memory?.sq ?? SQ,
+      jobs: init.memory?.jobs ?? null,
+      rssGbHours: init.memory?.rssGbHours ?? null,
+      impact: init.memory?.impact ?? null,
+      impactPerGbHour: init.memory?.impactPerGbHour ?? null,
+    },
   } as unknown as FleetScorecard;
 }
 
@@ -435,6 +453,86 @@ describe('scorecardTrendBacklogItems', () => {
     // Improvement emits nothing.
     expect(await scorecardTrendBacklogItems({
       repo: 'ashlrai/phantom', history: mk(10, 0, 10, 4), now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('emits a memory-footprint-rise item when per-job RSS·hours climb ≥50% on ≥5-job endpoints', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        memory: adverse
+          ? { rssGbHours: 35, jobs: 10, impact: 3, impactPerGbHour: 0.0857 }
+          : { rssGbHours: 20, jobs: 10, impact: 3, impactPerGbHour: 0.15 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-memory-footprint-rise']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('2 GB·h/job');
+    expect(item.prompt).toContain('→ 3.5 GB·h/job');
+    expect(item.prompt).toContain('10 job(s)');
+    expect(item.prompt).toContain('20 GB·h total');
+    expect(item.prompt).toContain('35 GB·h total');
+    expect(item.prompt).toContain('jobs.jsonl');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps memory-footprint-rise honest: thin jobs, flat per-job volume growth, sub-bar rises and degraded endpoints stay quiet', async () => {
+    const mk = (newest: MemoryInit, prior: MemoryInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ memory: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    // Prior endpoint under the ≥5-job volume bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ rssGbHours: 35, jobs: 10 }, { rssGbHours: 8, jobs: 4 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Job count doubled while per-job footprint held: 20/10 = 2 → 40/20 = 2.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ rssGbHours: 40, jobs: 20 }, { rssGbHours: 20, jobs: 10 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // 2.0 → 2.8 GB·h/job is +40%, under the ≥50% bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ rssGbHours: 28, jobs: 10 }, { rssGbHours: 20, jobs: 10 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Zero prior footprint is not a baseline the ratio can measure.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ rssGbHours: 30, jobs: 10 }, { rssGbHours: 0, jobs: 10 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ rssGbHours: 10, jobs: 10 }, { rssGbHours: 30, jobs: 10 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // A degraded memory section at the newest endpoint can never fire.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(
+        { rssGbHours: 35, jobs: 10, sq: DEGRADED_SQ },
+        { rssGbHours: 20, jobs: 10 },
+      ),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Null jobs sibling is unknown — the per-job figure cannot be formed.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ rssGbHours: 35, jobs: null }, { rssGbHours: 20, jobs: 10 }),
+      now: new Date(NOW),
     })).toEqual([]);
   });
 

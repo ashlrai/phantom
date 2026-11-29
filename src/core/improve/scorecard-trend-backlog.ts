@@ -14,7 +14,8 @@
  * week, whose cost per merged change kept climbing, whose judge calls
  * kept failing to verdict, whose proposals waited twice as long for
  * judgment, whose filed proposals increasingly carried no usable diff,
- * or whose proposal and lesson writers silently stalled only ever showed
+ * or whose proposal and lesson writers silently stalled, or whose
+ * recorded jobs kept holding more memory·time each only ever showed
  * up inside a chart someone had to open — the self-improvement loop's
  * own north star never became work. scorecardTrendBacklogItems folds
  * each sustained endpoint regression into discoverBacklog.
@@ -65,7 +66,11 @@
  *    SCORECARD_PARTIAL_MIN_FILED proposals, the newest held ≥
  *    SCORECARD_PARTIAL_MIN_COUNT partials, and the partial share jumped
  *    ≥SCORECARD_PARTIAL_SHARE_JUMP to at least
- *    SCORECARD_PARTIAL_SHARE_BAR. Improvements, flat moves and
+ *    SCORECARD_PARTIAL_SHARE_BAR; memory-footprint-rise only when both
+ *    endpoints recorded ≥SCORECARD_MEMORY_MIN_JOBS memory-accounted
+ *    jobs, the prior window's total RSS·hours was positive, and the
+ *    newest per-job RSS·hours reached ≥SCORECARD_MEMORY_RISE_RATIO
+ *    times the prior's. Improvements, flat moves and
  *    recoveries emit nothing.
  *  - Degradation is stated, never hidden. When the bounded read
  *    stopped early, skipped invalid rows or hit unreadable partition
@@ -90,7 +95,7 @@ import {
 } from '../fleet/scorecard-history.js';
 import type { ScorecardWindow } from '../fleet/scorecard.js';
 
-/** Most items one call may emit; seven signals across two windows cap at fourteen. */
+/** Most items one call may emit; eight signals across two windows cap at sixteen. */
 export const SCORECARD_TREND_MAX_ITEMS = 6;
 const SCORECARD_TREND_ITEM_HARD_MAX = 12;
 /**
@@ -138,6 +143,10 @@ const SCORECARD_PARTIAL_MIN_COUNT = 3;
 const SCORECARD_PARTIAL_SHARE_BAR = 0.4;
 /** Week-over-week partial-share jump (fraction) that counts as a regression. */
 const SCORECARD_PARTIAL_SHARE_JUMP = 0.2;
+/** Recorded jobs each endpoint must carry before per-job memory can speak. */
+const SCORECARD_MEMORY_MIN_JOBS = 5;
+/** Per-job RSS·hour rise ratio that counts as a regression. */
+const SCORECARD_MEMORY_RISE_RATIO = 1.5;
 /** Backlog title cap mirrored from validBacklogItem. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: scorecard evidence is this repo's machinery. */
@@ -245,6 +254,11 @@ function pct(value: number): string {
   return `${Math.round(value * 100)}%`;
 }
 
+/** GB·hour magnitudes quoted the way an investigator reads them; NaN stays 'unknown'. */
+function gbHours(value: number): string {
+  return Number.isFinite(value) ? `${Number(value.toPrecision(3))}` : 'unknown';
+}
+
 /**
  * Sibling fields a multi-field signal's bar and evidence line need, read
  * through the same healthy+complete endpoint gate as the compared field.
@@ -260,6 +274,8 @@ const latencySamples = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'latency', 'sampleSize');
 const proposalFiled = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'proposals', 'filed');
+const memoryJobs = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'memory', 'jobs');
 /** Post-fires the guard proved the sibling count defined; 'unknown' can never print. */
 const shown = (value: EndpointValue): string => (value === undefined ? 'unknown' : String(value));
 
@@ -417,6 +433,29 @@ const SIGNALS: readonly SignalSpec[] = [
     },
     body: `proposals.partial counts filed proposals without a complete captured diff — filed minus complete, where complete requires a non-empty diff and isPartial !== true (ScorecardProposals over the inbox proposal store in src/core/fleet/scorecard.ts). A rising share means an increasing fraction of filed work carries no usable diff — either diff capture is degrading (patch/PR capture, isPartial marking in the proposal writers) or producers are minting proposals that never had a diff to capture. Check the proposal store's recent rows for the partial cohort's producers and kinds, and whether a capture path changed. \`phm fleet scorecard\` shows the live window.`,
     title: (window) => `Fleet scorecard ${window}: partial-capture proposal share up ≥20 points week over week`,
+  },
+  {
+    key: 'memory-footprint-rise',
+    section: 'memory',
+    field: 'rssGbHours',
+    sectionName: 'memory',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorJobs = memoryJobs(prior.record);
+      const newestJobs = memoryJobs(newest.record);
+      return priorJobs !== undefined && newestJobs !== undefined &&
+        priorJobs >= SCORECARD_MEMORY_MIN_JOBS && newestJobs >= SCORECARD_MEMORY_MIN_JOBS &&
+        priorValue > 0 &&
+        newestValue / newestJobs >= (priorValue / priorJobs) * SCORECARD_MEMORY_RISE_RATIO;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) => {
+      const priorJobs = memoryJobs(prior.record);
+      const newestJobs = memoryJobs(newest.record);
+      const perPrior = priorJobs === undefined || priorJobs === 0 ? Number.NaN : priorValue / priorJobs;
+      const perNewest = newestJobs === undefined || newestJobs === 0 ? Number.NaN : newestValue / newestJobs;
+      return `- ${window} recorded job memory footprint: ${gbHours(perPrior)} GB·h/job across ${shown(priorJobs)} job(s), ${gbHours(priorValue)} GB·h total (${utcDay(prior.tsMs)}) → ${gbHours(perNewest)} GB·h/job across ${shown(newestJobs)} job(s), ${gbHours(newestValue)} GB·h total (${utcDay(newest.tsMs)}) — per-job RSS·time up ≥${Math.round((SCORECARD_MEMORY_RISE_RATIO - 1) * 100)}% against the ≥${SCORECARD_MEMORY_MIN_JOBS}-job volume bar.`;
+    },
+    body: `memory.rssGbHours is the time-weighted RSS integral across the window's MemoryJobRecords — every recorded job's process tree sampled about once a second and integrated (JobMemoryAccumulator in src/core/memory/job-accounting.ts; the account-job bridge appends records to ~/.ashlr/jobs.jsonl via appendMemoryJobRecord, and computeMemoryImpact in src/core/fleet/scorecard.ts folds them into the scorecard's optional memory section). memory.jobs counts the records, so the compared figure is per-job: a ≥50% week-over-week rise at comparable job volume means each recorded job held more memory·time — check for larger model contexts or bigger diffs, memory leaks in long-running seats, jobs simply running longer (GB·hours integrates time, so duration growth reads the same way), or a sampling-coverage change (a record whose observedMs cannot cover its span degrades the whole section rather than silently shifting the average). The same section's impact and impactPerGbHour show whether the footprint bought realized merges; \`phm fleet scorecard --json\` exposes selfEvaluation.memory live, and the section rides inside each persisted snapshot — the trend points the Growth charts plot do not carry it, so a sustained footprint move only ever showed up inside a JSON blob someone had to open.`,
+    title: (window) => `Fleet scorecard ${window}: recorded job memory footprint up ≥50% per job week over week`,
   },
 ];
 
