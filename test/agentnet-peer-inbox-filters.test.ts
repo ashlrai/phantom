@@ -13,10 +13,11 @@ import type { BusEnvelope, BusPriority } from '../src/core/fleet/bus-envelope.js
 
 vi.mock('../src/core/agents/send-gate.js', () => ({ localWriteGate: vi.fn(() => null) }));
 
-const peerBody = (kind: string, text: string, threadId?: string) => ({
+const peerBody = (kind: string, text: string, threadId?: string, replyTo?: string) => ({
   kind: 'peer.message',
   peer: { fromAgent: 'agent0', toAgent: 'agent1', kind, text, refs: [],
-    ...(threadId === undefined ? {} : { threadId }), origin: 'peer-origin', hopCount: 1 },
+    ...(threadId === undefined ? {} : { threadId }), origin: 'peer-origin', hopCount: 1,
+    ...(replyTo === undefined ? {} : { replyTo }) },
 });
 const envelope = (body: unknown, id: string, priority: BusPriority = 'P2'): BusEnvelope => ({
   id, from: 'agent0', to: 'agent1', priority, ttl: 86_400_000, body: body as BusEnvelope['body'],
@@ -35,11 +36,11 @@ describe('parsePeerInboxFilters', () => {
   it('resolves every filter and anchors relative times once', () => {
     const query = parsePeerInboxFilters({ from: 'agent0', excludeFrom: 'agent2', to: 'mesh',
       since: '15m', before: '2h', contains: '  Deploy   THE fix ', id: 'peer-x', kind: 'peer.message',
-      peerKind: 'task', thread: 'sprint-7', job: 'RQ-1', result: 'complete' }, 10_000_000);
+      peerKind: 'task', thread: 'sprint-7', job: 'RQ-1', result: 'complete', inReplyTo: 'peer-parent' }, 10_000_000);
     expect(query).toEqual({ ok: true, filters: {
       from: 'agent0', excludeFrom: 'agent2', to: 'mesh', since: 9_100_000, before: 2_800_000,
       contains: 'deploy the fix', id: 'peer-x', kind: 'peer.message', peerKind: 'task',
-      thread: 'sprint-7', job: 'RQ-1', result: 'complete' } });
+      thread: 'sprint-7', job: 'RQ-1', result: 'complete', inReplyTo: 'peer-parent' } });
     expect(parsePeerInboxFilters({}, 0)).toEqual({ ok: true, filters: {} });
   });
   it('resolves --priority and --body-kind, and refuses a kind conflict', () => {
@@ -56,6 +57,7 @@ describe('parsePeerInboxFilters', () => {
     [{ from: 'has space' }], [{ to: 'tab\there' }], [{ id: '' }], [{ kind: 'a'.repeat(129) }],
     [{ bodyKind: 'two words' }], [{ priority: 'P4' }], [{ priority: 'p2' }], [{ priority: '' }],
     [{ thread: 'two words' }], [{ job: 'x'.repeat(129) }], [{ peerKind: 'dm' }], [{ result: 'merged' }],
+    [{ inReplyTo: 'has space' }], [{ inReplyTo: 'x'.repeat(129) }],
     [{ since: 'soon' }], [{ before: '1x' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
   ])('refuses malformed input %j', input => {
     expect(parsePeerInboxFilters(input)).toEqual({ ok: false });
@@ -71,6 +73,8 @@ describe('peerInboxMessageMatches', () => {
     outcome: 'complete' });
   const note = message({ kind: 'note', text: 'hello', thread: 'job:RQ-9' });
   const urgent = message(peerBody('task', 'Page the owner'), { priority: 'P0' });
+  const reply = message(peerBody('review', 'Done', 'sprint-7', 'peer-parent-1'));
+  const cited = message({ kind: 'note', text: 'answered', inReplyTo: 'peer-cited-1' });
   it('matches every filter against the admitted row fields', () => {
     expect(peerInboxMessageMatches(task, {})).toBe(true);
     expect(peerInboxMessageMatches(task, filters({ from: 'agent0' }))).toBe(true);
@@ -107,6 +111,14 @@ describe('peerInboxMessageMatches', () => {
     expect(peerInboxMessageMatches(task, filters({ priority: 'P0' }))).toBe(false);
     expect(peerInboxMessageMatches(urgent, filters({ priority: 'P0' }))).toBe(true);
     expect(peerInboxMessageMatches(urgent, filters({ priority: 'P2' }))).toBe(false);
+    // --in-reply-to matches the peer.message payload's own replyTo citation
+    // and any admitted body's top-level inReplyTo — exact id, never a guess.
+    expect(peerInboxMessageMatches(reply, filters({ inReplyTo: 'peer-parent-1' }))).toBe(true);
+    expect(peerInboxMessageMatches(reply, filters({ inReplyTo: 'peer-other' }))).toBe(false);
+    expect(peerInboxMessageMatches(task, filters({ inReplyTo: 'peer-parent-1' }))).toBe(false);
+    expect(peerInboxMessageMatches(cited, filters({ inReplyTo: 'peer-cited-1' }))).toBe(true);
+    expect(peerInboxMessageMatches(cited, filters({ inReplyTo: 'peer-parent-1' }))).toBe(false);
+    expect(peerInboxMessageMatches(workPost, filters({ inReplyTo: 'peer-parent-1' }))).toBe(false);
   });
   it('lets --peer-kind and --result never match foreign body kinds', () => {
     expect(peerInboxMessageMatches(workPost, filters({ peerKind: 'task' }))).toBe(false);
@@ -201,6 +213,12 @@ describe('phm agentnet peers read filters', () => {
     expect((await read(1, ['--priority', 'P2', '--peer-kind', 'task'])).messages.map(m => m.envelope.id)).toEqual([task.id]);
     expect((await read(1, ['--thread', 'sprint-7'])).messages.map(m => m.envelope.id)).toEqual([task.id]);
     expect((await read(0, ['--thread', 'sprint-7'])).messages.map(m => m.envelope.id)).toEqual([review.id]);
+    // --in-reply-to keeps only envelopes citing the parent id: the review's
+    // persisted peer.replyTo names the task, so agent0's inbox answers "who
+    // replied to the task" while agent1's admitted page never saw the reply.
+    expect((await read(0, ['--in-reply-to', task.id!])).messages.map(m => m.envelope.id)).toEqual([review.id]);
+    expect((await read(1, ['--in-reply-to', task.id!])).messages).toEqual([]);
+    expect((await read(0, ['--in-reply-to', 'peer-00000000-0000-0000-0000-000000000000'])).messages).toEqual([]);
     expect((await read(1, ['--from', 'agent0'])).messages).toHaveLength(3);
     expect((await read(1, ['--from', 'agent2'])).messages.map(m => m.envelope.id)).toEqual([query.id]);
     expect((await read(1, ['--exclude-from', 'agent0'])).messages.map(m => m.envelope.id)).toEqual([query.id]);
@@ -257,6 +275,14 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--body-kind', 'peer.message'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--priority', 'P2'], options(0), session(0))).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--body-kind', 'peer.message'], options(0), session(0))).toBe(2);
+    // --in-reply-to is a read-only citation filter: work-feed and dispatch
+    // have no reply dimension to narrow, send/list refuse every read filter.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--in-reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'dispatch', '--in-reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'send', 'agent1', 'query', 'Status?', '--in-reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'list', '--in-reply-to', 'peer-x'], options(0), session(0))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--in-reply-to'], options(1), session(1))).toBe(2);
+    expect(await cmdAgentnet(['peers', 'read', '--in-reply-to', 'has space'], options(1), session(1))).toBe(2);
     // --frame is a read flag: read and work-feed accept a bus CLI, every
     // other verb — mesh included — refuses it, and a value outside the
     // BUS_CLIS vocabulary is a usage error on the reads too.

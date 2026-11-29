@@ -531,9 +531,14 @@ phm agentnet identity register reviewer --json
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
 `--to`, `--since`, `--before`, `--contains`, `--id`, `--kind`, `--body-kind`,
-`--priority`, `--peer-kind`, `--thread`, `--job`, `--result`) applied to the
+`--priority`, `--peer-kind`, `--thread`, `--job`, `--result`, `--in-reply-to`)
+applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
-still advances over every scanned row. `--body-kind` is the shared bus reads'
+still advances over every scanned row. `--in-reply-to` keeps only the admitted
+envelopes whose body cites that id — a `peer.message` payload's own `replyTo`
+(the parent envelope id a `--reply-to` send persists) or any admitted body's
+top-level `inReplyTo` — the same "who answered X" question every local bus
+read's citation filter answers. `--body-kind` is the shared bus reads'
 spelling of the body-kind discriminator `--kind` also selects; both may appear
 but must agree. `--priority` keeps one exact P0..P3 envelope band — the same
 match every other bus read's `--priority` applies. `peers work-feed` accepts

@@ -10,7 +10,7 @@
  * advances over every scanned row, so a filtered read is a view of the page,
  * not a subscription — an unfiltered poll sees everything.
  */
-import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
+import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
 import { busBodyKind, busBodyResultOutcome, busBodyThread,
   WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusEnvelope, type BusPriority } from '../fleet/bus-envelope.js';
@@ -49,6 +49,10 @@ export interface PeerInboxFilterInput {
   thread?: string;
   job?: string;
   result?: string;
+  /** The shared bus reads' reply-citation filter: keep only envelopes whose
+   * body cites this id — a `peer.message` payload's own `replyTo` or any
+   * admitted body's top-level `inReplyTo`. */
+  inReplyTo?: string;
 }
 
 export interface PeerInboxFilters {
@@ -72,6 +76,8 @@ export interface PeerInboxFilters {
   thread?: string;
   job?: string;
   result?: WorkResultOutcome;
+  /** Keep only envelopes whose body cites this id as its reply parent. */
+  inReplyTo?: string;
 }
 
 export type PeerInboxQuery = { ok: true; filters: PeerInboxFilters } | { ok: false };
@@ -87,7 +93,7 @@ function label(value: string | undefined): string | null | undefined {
 /** Shared validation for the CLI flags; `now` anchors the relative time grammar once per read. */
 export function parsePeerInboxFilters(input: PeerInboxFilterInput, now = Date.now()): PeerInboxQuery {
   const filters: PeerInboxFilters = {};
-  for (const key of ['from', 'excludeFrom', 'to', 'id', 'kind', 'thread', 'job'] as const) {
+  for (const key of ['from', 'excludeFrom', 'to', 'id', 'kind', 'thread', 'job', 'inReplyTo'] as const) {
     const value = label(input[key]);
     if (value === null) return { ok: false };
     if (value !== undefined) filters[key] = value;
@@ -153,6 +159,25 @@ function peerBodyThread(body: unknown): string | null {
   return typeof threadId === 'string' && threadId.length > 0 ? threadId : null;
 }
 
+/**
+ * The reply-citation match `--in-reply-to` applies on this read: the shared
+ * `busBodyInReplyToMatch` own-field rule for any admitted body carrying a
+ * top-level `inReplyTo`, plus the `peer.message` payload's own `replyTo` —
+ * the citation `peers send --reply-to` now persists on the message, naming
+ * the parent envelope's wire id exactly. Peer rows written before the field
+ * existed carry no citation and never match; the citation is an application
+ * convention on the body, never an authenticated identity.
+ */
+function peerBodyInReplyToMatch(body: unknown, inReplyTo: string): boolean {
+  if (busBodyInReplyToMatch(body, inReplyTo)) return true;
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return false;
+  const record = body as Record<string, unknown>;
+  if (record['kind'] !== 'peer.message') return false;
+  const peer = record['peer'];
+  if (peer === null || typeof peer !== 'object' || Array.isArray(peer)) return false;
+  return (peer as Record<string, unknown>)['replyTo'] === inReplyTo;
+}
+
 /** The inner kind a `peer.message` body carries (`task`, `review`, …);
  * every other body kind reports null and never matches `--peer-kind`. */
 function peerMessageKind(body: unknown): string | null {
@@ -175,8 +200,8 @@ function peerMessageKind(body: unknown): string | null {
  * applies; `since`/`before` compose one `[since, before)` window on
  * `receivedAt`;
  * `contains` matches the shared scrubbed body summary; `kind`, `job`,
- * `result` and the reply/thread citations read the same body fields every
- * other bus read's filters do.
+ * `result`, `inReplyTo` and the reply/thread citations read the same body
+ * fields every other bus read's filters do.
  */
 export function peerInboxMessageMatches(message: PeerInboxMessage, filters: PeerInboxFilters): boolean {
   const { envelope } = message;
@@ -194,5 +219,6 @@ export function peerInboxMessageMatches(message: PeerInboxMessage, filters: Peer
   if (filters.thread !== undefined && peerBodyThread(body) !== filters.thread) return false;
   if (filters.job !== undefined && !busBodyJobMatch(body, filters.job)) return false;
   if (filters.result !== undefined && busBodyResultOutcome(body) !== filters.result) return false;
+  if (filters.inReplyTo !== undefined && !peerBodyInReplyToMatch(body, filters.inReplyTo)) return false;
   return true;
 }

@@ -145,8 +145,13 @@ export async function sendPeerMessage(input: unknown, session: PeerSession, opti
     if (parent && request.threadId && request.threadId !== parent.threadId) return { status: 'refused', reason: 'thread-mismatch' };
     const slackThread = parseSlackThreadRef(threadId);
     if (threadId.startsWith('slack:') && (!slackThread || slackThread.teamId !== sender.teamId || slackThread.channelId !== mapping.channel)) return { status: 'refused', reason: 'foreign-thread' };
+    // `replyTo` persists the validated parent's envelope id on the message so
+    // `peers read --in-reply-to` can answer "who replied to X" the way every
+    // local bus read's citation filter does; rows written before the field
+    // existed simply carry no citation and never match it.
     const message = { fromAgent: sender.callsign, ...(recipient ? { toAgent: recipient.callsign } : { channel: mapping.channel }),
-      kind: request.kind, text: scrubSecrets(request.text), refs: request.refs, threadId, origin, hopCount };
+      kind: request.kind, text: scrubSecrets(request.text), refs: request.refs, threadId, origin, hopCount,
+      ...(parent === undefined ? {} : { replyTo: parent.id }) };
     const envelope = { id, from: sender.callsign, to: recipient?.callsign ?? mapping.topic, priority: 'P2' as const,
       ttl: 86_400_000, body: request.work ?? { kind: 'peer.message', peer: message } };
     const digest = createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
