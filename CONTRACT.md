@@ -1572,7 +1572,10 @@ must be absolute when given. The read state is `'read'` or the tail
 read's `'missing'`/`'unreadable'`/`'not-file'`. The parser's optional
 `throughMs` argument bounds receipts by their recorded `at` timestamp
 (inclusive) before the last appended outcome per PR and scan are
-selected. With the bound, unparseable receipt stamps count as ignored
+selected; it also retains the newest `OUTSIDE_PR_SCAN_RETAINED` (128)
+scan receipts in append order on `scans` (`scan` stays the newest
+row) so coverage folds can see recurrence, not just the latest pass.
+With the bound, unparseable receipt stamps count as ignored
 rows, and future receipts are skipped. Without the argument the parser
 reads all recognized receipts in append order. Community-seat reads and
 outside-PR improvement discovery pass their report time as the bound.

@@ -144,8 +144,13 @@ function projectStamp(value: unknown): PassStamp | null {
 // Gates — the deliberate-silence checks, evaluated only after staleness
 // ---------------------------------------------------------------------------
 
-/** Default enabled gate: the same budget read autoDiscover applies. Total — an unreadable budget falls back to defaults. */
-function defaultEnabled(): boolean {
+/**
+ * Self-improvement enabled gate, shared by the cadence feeds whose
+ * evidence producers run inside the same scheduler improve job:
+ * the same budget read autoDiscover applies. Total — an unreadable
+ * budget falls back to defaults.
+ */
+export function selfImproveEnabledGate(): boolean {
   try {
     return readCloudBudget().selfImprove.enabled;
   } catch {
@@ -154,13 +159,15 @@ function defaultEnabled(): boolean {
 }
 
 /**
- * Default hold gate, mirroring cloud-api's unattendedHold: the autonomy
- * kill switch or the comms pause holds every unattended self-improvement
- * job, so a stale journal under a hold is expected silence, not a stall.
+ * Unattended-hold gate, shared by the cadence feeds, mirroring
+ * cloud-api's unattendedHold: the autonomy kill switch or the comms
+ * pause holds every unattended self-improvement job — including the
+ * outside-PR outcome sync that runs earlier in the same improve tick —
+ * so a stale journal under a hold is expected silence, not a stall.
  * Unreadable stop state holds — the same fail-closed direction the
  * scheduler takes.
  */
-async function defaultHeld(): Promise<boolean> {
+export async function unattendedHoldGate(): Promise<boolean> {
   try {
     const [{ killSwitchOn }, { isPaused }] = await Promise.all([
       import('../sandbox/policy.js'),
@@ -277,9 +284,9 @@ export async function discoveryCadenceBacklogItems(opts: DiscoveryCadenceItemsOp
     if (newestMs === null) return [];
     const ageMs = nowMs - newestMs;
     if (ageMs <= silenceMs) return [];
-    const enabled = opts.enabled ?? defaultEnabled;
+    const enabled = opts.enabled ?? selfImproveEnabledGate;
     if (!enabled()) return [];
-    const held = opts.held ?? defaultHeld;
+    const held = opts.held ?? unattendedHoldGate;
     if (await held()) return [];
     const limit = Math.max(1, Math.min(opts.limit ?? DISCOVERY_CADENCE_BACKLOG_MAX_ITEMS, DISCOVERY_CADENCE_BACKLOG_MAX_ITEMS));
     const items = [staleItem({ newestMs, newestAdded, ageMs, silenceMs, rows, skippedRows, truncated: tail.truncated, repo })];

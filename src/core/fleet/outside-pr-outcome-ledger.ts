@@ -62,6 +62,13 @@ export const OUTSIDE_PR_OUTCOME_SCHEMA = 'fleet.outside-pr-outcome.v1';
 export const OUTSIDE_PR_CLOSED_SCHEMA = 'fleet.outside-pr-closed.v1';
 export const OUTSIDE_PR_SCAN_SCHEMA = 'fleet.outside-pr-scan.v1';
 export const OUTSIDE_PR_OUTCOME_JOURNAL_NAME = 'outside-pr-outcomes.jsonl';
+/**
+ * Bound on the scan receipts `parseOutsidePrOutcomeJournal` retains per
+ * parse — the newest `OUTSIDE_PR_SCAN_RETAINED` rows in append order.
+ * The sync writes one receipt per hourly pass, so the cap keeps more
+ * than four days of coverage history inside every consumer's parse.
+ */
+export const OUTSIDE_PR_SCAN_RETAINED = 128;
 
 /** <runs>/metrics/outside-pr-outcomes.jsonl — the sync's append target and the fold's read source. */
 export function outsidePrOutcomeJournalPath(runsDir: string): string {
@@ -351,6 +358,15 @@ export interface OutsidePrJournalParse {
   closures: OutsidePrClosedJournalRow[];
   /** The last well-formed scan row in the file, or null when none parsed. */
   scan: OutsidePrScanJournalRow | null;
+  /**
+   * The retained scan receipts in append order (oldest to newest),
+   * capped at the newest OUTSIDE_PR_SCAN_RETAINED — `scan` is always
+   * the last element when both are present. Coverage folds that need
+   * recurrence evidence (a degraded read that keeps repeating, not a
+   * single bad pass) read this tail; consumers that only quote the
+   * newest receipt keep using `scan`.
+   */
+  scans: OutsidePrScanJournalRow[];
   /** Lines that were not one complete JSON row of a known kind. */
   ignored: number;
 }
@@ -361,12 +377,14 @@ export interface OutsidePrJournalParse {
  * evidence; a foreign `kind` is ignored the same way — this file is
  * dedicated, so anything else is corruption, not data.
  * Bounded reads require a parseable receipt timestamp and skip future
- * receipts before selecting the standing verdict and scan.
+ * receipts before selecting the standing verdict, the newest scan and
+ * the retained scan tail.
  */
 export function parseOutsidePrOutcomeJournal(text: string, throughMs?: number): OutsidePrJournalParse {
   const verdicts = new Map<string, OutsidePrRevertVerdict>();
   const byKey = new Map<string, OutsidePrOutcomeJournalRow>();
   const closedByKey = new Map<string, OutsidePrClosedJournalRow>();
+  const scans: OutsidePrScanJournalRow[] = [];
   let scan: OutsidePrScanJournalRow | null = null;
   let ignored = 0;
   for (const line of text.split('\n')) {
@@ -406,7 +424,15 @@ export function parseOutsidePrOutcomeJournal(text: string, throughMs?: number): 
       closedByKey.set(outsidePrJournalKey(row.repo, row.number), row);
     } else {
       scan = row;
+      scans.push(row);
     }
   }
-  return { verdicts, outcomes: [...byKey.values()], closures: [...closedByKey.values()], scan, ignored };
+  return {
+    verdicts,
+    outcomes: [...byKey.values()],
+    closures: [...closedByKey.values()],
+    scan,
+    scans: scans.length > OUTSIDE_PR_SCAN_RETAINED ? scans.slice(-OUTSIDE_PR_SCAN_RETAINED) : scans,
+    ignored,
+  };
 }

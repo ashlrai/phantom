@@ -3232,6 +3232,7 @@ import { outsidePrReviewBacklogItems } from './outside-pr-review-backlog.js';
 import { outsidePrHeldBacklogItems } from './outside-pr-held-backlog.js';
 import { outsidePrDiffBacklogItems } from './outside-pr-diff-backlog.js';
 import { outsidePrClosedBacklogItems } from './outside-pr-closed-backlog.js';
+import { outsidePrScanBacklogItems } from './outside-pr-scan-backlog.js';
 import { repoShareBacklogItems } from './repo-share-backlog.js';
 import { reasoningInsightBacklogItems } from './reasoning-insight-backlog.js';
 import { fleetGapBacklogItems } from './fleet-gap-backlog.js';
@@ -5605,6 +5606,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // stated as lower bounds, and items self-target the outside PRs' own
   // repository — the fix lives where the PRs were closed.
   await feed('outsidePrClosedBacklogItems', () => outsidePrClosedBacklogItems());
+
+  // Outside-PR outcome-scan coverage journal: the same
+  // metrics/outside-pr-outcomes.jsonl file's fleet.outside-pr-scan.v1
+  // receipts — the sync's own per-pass coverage report (sourceState,
+  // revert-ledger state, per-repo read health) — folded one level up
+  // from the sibling feeds, which only quote the newest receipt inside
+  // prompts for cells that already cleared their bars. Until now no
+  // fold read the receipts themselves, so degraded coverage ('unknown'
+  // never counts toward any sibling bar — the evidence goes quiet
+  // rather than wrong) and a stalled sync (an absent gh, an
+  // unreadable journal tail or a stopped improve tick all write no
+  // receipt) produced no work at all. A degraded kind emits only at
+  // the recurring bar across the retained receipt tail with the newest
+  // receipt still adverse; the stale item emits only past the hourly
+  // cadence's silence bound and only when self-improvement is enabled
+  // with no unattended hold (the deliberate-silence gates mirror the
+  // scheduler's own); truncated tails are stated as lower bounds, and
+  // items emit only for the fleet's own repository since the coverage
+  // machinery — the sync, the gh reads, the revert ledger, the fetch
+  // caps — lives in this repository.
+  await feed('outsidePrScanBacklogItems', () => outsidePrScanBacklogItems({ repo }));
 
   // Work-market share journal: the same journal's change-triggered
   // `repo_share` rows folded per (repo, code) cell for the three adverse
