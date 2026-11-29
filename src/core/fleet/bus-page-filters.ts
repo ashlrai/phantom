@@ -157,7 +157,7 @@ export function filterBusInboxPage(page: BusInboxPage, filters: BusPageFilters, 
 const BUS_PAGE_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 
 export type BusPageMatchCount =
-  | { status: 'ok'; matched: number }
+  | { status: 'ok'; matched: number; skipped?: number }
   | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 
 /**
@@ -170,7 +170,12 @@ export type BusPageMatchCount =
  * `nextCursor` still resumes the scan, so the count is a pure addition an
  * agent reads beside the page, never a different paging contract. A store
  * read that fails mid-scan answers its own status — the caller reports
- * `matched` unknown, never an invented count.
+ * `matched` unknown, never an invented count. `skipped` is the damaged-row
+ * count the count's last page scan proved — the same store-wide figure every
+ * `scanBusInboxPage` ok page carries, kept from the freshest scan of the
+ * walk exactly as `groupPresence`'s fold reports it — and stays absent when
+ * the injected lister never proves coverage, so a count never claims a
+ * clean store it did not verify.
  */
 export function countBusPageMatches(
   after: number,
@@ -180,17 +185,18 @@ export function countBusPageMatches(
 ): BusPageMatchCount {
   const list = options.list ?? scanBusInboxPage;
   const read = { root: options.root, now: options.now };
-  let cursor = after, matched = 0;
+  let cursor = after, matched = 0, skipped: number | undefined;
   for (let index = 0; index < BUS_PAGE_MATCH_SCAN_PAGES; index += 1) {
     const page = list(cursor, BUS_INBOX_MAX_READ, read);
     if (page.status !== 'ok') return { status: page.status };
+    skipped = page.skipped ?? skipped;
     for (const row of page.messages) {
       if (busPageRowMatch(row, filters, matchers)) matched += 1;
     }
     if (page.nextCursor <= cursor) break;
     cursor = page.nextCursor;
   }
-  return { status: 'ok', matched };
+  return { status: 'ok', matched, ...(skipped === undefined ? {} : { skipped }) };
 }
 
 /** The query keys the raw bus page read accepts, in documentation order. */

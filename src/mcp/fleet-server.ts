@@ -624,7 +624,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         properties: {
           after: { type: 'integer', minimum: 0, default: 0 },
           limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_BUS_INBOX_READ, default: 50 },
-          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across every live retained receipt after `after`; the scanned page and nextCursor stay unchanged, and matched is null when the count cannot be proven.' },
+          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across every live retained receipt after `after`; the scanned page and nextCursor stay unchanged, matched is null when the count cannot be proven, and matchedSkipped then carries the damaged-row coverage the count\'s own page walk proved (null when unproven).' },
           to: { type: 'string', description: 'Recipient routing label; matches any label of the same registered agent identity.' },
           from: { type: 'string', description: 'Sender routing label; matches any label of the same registered agent identity.' },
           with: { type: 'string', description: 'Peer routing label in the to↔peer exchange; requires `to` — keeps envelopes whose to matches the to ref\'s labels and whose from matches this peer\'s, the same pairwise rule `fleet bus-follow --with` and `phm comms bus read --with` apply.' },

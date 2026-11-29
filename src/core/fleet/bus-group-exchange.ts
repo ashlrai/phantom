@@ -70,7 +70,11 @@ export function subscribeGroupExchange(room: string, topic: string, peer: string
  * walk in cursor order, so a citation resolves against the peer's earlier
  * posts anywhere in the retained scan. A store read that fails mid-scan
  * answers its own status — the caller reports `matched` unknown, never an
- * invented count.
+ * invented count. `skipped` is the damaged-row count the count's last page
+ * scan proved — the same store-wide figure every `scanBusInboxPage` ok page
+ * carries, kept from the freshest scan of the walk exactly as
+ * `groupPresence`'s fold reports it — and stays absent when the injected
+ * lister never proves coverage.
  */
 export function countGroupExchangeMatches(room: string, topic: string, peer: string, after: number,
   match: ((row: BusInboxReceipt) => boolean) | undefined,
@@ -79,10 +83,11 @@ export function countGroupExchangeMatches(room: string, topic: string, peer: str
   try { address = groupAddress(room, topic); } catch { return { status: 'invalid' }; }
   const peerMatch = groupExchangePeerMatcher(peer, options);
   const peerAuthoredIds = new Set<string>();
-  let cursor = after, matched = 0;
+  let cursor = after, matched = 0, skipped: number | undefined;
   for (let index = 0; index < GROUP_MATCH_SCAN_PAGES; index += 1) {
     const page = list(cursor, BUS_INBOX_MAX_READ, options);
     if (page.status !== 'ok') return { status: page.status };
+    skipped = page.skipped ?? skipped;
     for (const row of page.messages) {
       const envelope = row.envelope;
       if (peerMatch(envelope.from)) peerAuthoredIds.add(envelope.id);
@@ -95,5 +100,5 @@ export function countGroupExchangeMatches(room: string, topic: string, peer: str
     if (page.nextCursor <= cursor) break;
     cursor = page.nextCursor;
   }
-  return { status: 'ok', matched };
+  return { status: 'ok', matched, ...(skipped === undefined ? {} : { skipped }) };
 }

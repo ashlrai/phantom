@@ -46,7 +46,9 @@ export interface FleetBusInboxArgs {
   /** Optional read filters — the same dimensions `phm comms bus read` applies. */
   filters?: FleetBusInboxFilters;
   /** Also report `matched` — the true filtered total across the whole retained
-   * store after `after`; the scanned page and `nextCursor` stay unchanged. */
+   * store after `after`; the scanned page and `nextCursor` stay unchanged.
+   * `matchedSkipped` then carries the damaged-row coverage the count's own
+   * page walk proved (null when unproven), beside the page's own `skipped`. */
   matched?: boolean;
 }
 
@@ -213,6 +215,9 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
   // same page walk the addressed inbox reads run; the shown page and its
   // nextCursor are untouched, so resuming never skips an unshown match. A
   // count the store cannot prove reports null — unknown, never an invented 0.
+  // `matchedSkipped` is the damaged-row coverage that count's own page walk
+  // proved — a separate scan from the shown page's, so it can differ from
+  // `skipped` under churn; null when the count cannot prove coverage.
   const count = input.matched
     ? countBusPageMatches(input.after, filters ?? {}, matchers, { list })
     : undefined;
@@ -220,6 +225,7 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
     ...base, sourceState: 'ok' as const, messages,
     returnedMessages: messages.length, nextCursor: page.nextCursor,
     skipped: page.skipped ?? null,
-    ...(input.matched ? { matched: count?.status === 'ok' ? count.matched : null } : {}),
+    ...(input.matched ? { matched: count?.status === 'ok' ? count.matched : null,
+      matchedSkipped: count?.status === 'ok' ? count.skipped ?? null : null } : {}),
   };
 }

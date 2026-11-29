@@ -44,7 +44,8 @@ page's framed field, so a group subscription page fed to a next turn is marked u
 exactly like every other retained-envelope bus read.
 --matched adds a matched field to the read page: the true filtered total across every live
 retained receipt after the page's cursor addressed to this room+topic — the same count
-comms bus read --matched reports, scoped to the subscription's own address. Like read's
+comms bus read --matched reports, scoped to the subscription's own address — plus
+matchedSkipped, the damaged-row coverage the count's own page walk proved. Like read's
 --matched it is a pure addition: it never alters the page, nextCursor still resumes the scan,
 and an unprovable count reports null, never an invented 0. presence, heartbeat and publish
 take no --matched.
@@ -94,7 +95,8 @@ This is an application convention, not an envelope field or authenticated identi
 All supplied filters must match. Limit applies before filtering; it counts scanned live records, not matches.
 --matched adds a matched field to the read page: the true filtered total across every live retained
 receipt after the page's cursor — the same count agents bus inbox --matched, channel read --matched,
-fleet_agent_inbox, fleet_bus_channel and fleet_bus_inbox's matched report. Unlike those addressed
+fleet_agent_inbox, fleet_bus_channel and fleet_bus_inbox's matched report — plus matchedSkipped,
+the damaged-row coverage the count's own page walk proved beside the page's skipped. Unlike those addressed
 reads it never alters the page: limit still counts scanned records and nextCursor still resumes the
 scan, so matched is a pure addition — null when the count could not be proven, never an invented 0.
 Expired records advance the cursor but do not count toward the limit.
@@ -102,7 +104,7 @@ Priority is a routing attribute; it does not establish identity or authority.
 Example: phm comms bus watch --to worker --from coordinator --priority P0
 Request/reply example: a reply body {"inReplyTo":"request-1"} matches phm comms bus read --in-reply-to request-1
 Use --id=<id>, --in-reply-to=<id>, --to=<address>, --from=<address> or --exclude-from=<address> for values that look like command flags.
-Post: {status,id,cursor}; read: {status,messages:[{cursor,receivedAt,envelope}],nextCursor[,matched]}.
+Post: {status,id,cursor}; read: {status,messages:[{cursor,receivedAt,envelope}],nextCursor[,matched,matchedSkipped]}.
 Cursor is a persistent integer, initially 0; resume using nextCursor (also skips expired records).
 --checkpoint stores only version, scan cursor and canonical filters in an existing private directory.
 Missing state starts at zero; corrupt state or changed filters fail. Use one consumer per checkpoint.
@@ -551,7 +553,7 @@ function takeGroupReadOptions(args: string[]): { frame?: BusCli; matched: boolea
 
 async function groupCommand(args: string[], options: BusInboxOptions, deps: CommsBusDependencies): Promise<number> {
   const [verb, room, topic, ...rest] = args;
-  let result: { status: string; framed?: string; matched?: number | null } = { status: 'invalid' };
+  let result: { status: string; framed?: string; matched?: number | null; matchedSkipped?: number | null } = { status: 'invalid' };
   if (room && topic) {
     if (verb === 'read' && rest.length >= 1 && /^(0|[1-9][0-9]*)$/.test(rest[0]!)) {
       const tail = takeGroupReadOptions(rest.slice(1));
@@ -566,12 +568,16 @@ async function groupCommand(args: string[], options: BusInboxOptions, deps: Comm
       // --matched reports the room+topic subscription's true filtered total —
       // the same count comms bus read --matched adds, scoped to this address —
       // without touching the page: nextCursor still resumes the scan and an
-      // unprovable count reports null, never an invented 0.
+      // unprovable count reports null, never an invented 0. matchedSkipped is
+      // the damaged-row coverage the count's own page walk proved — the same
+      // store-wide figure the page's skipped reports, kept honest when the
+      // count scan saw damage the shown page's scan did not.
       if (tail?.matched === true && page.status === 'ok' && parsed !== null) {
         const count = parsed.withPeer === undefined
           ? countGroupMatches(room, topic, Number(rest[0]), parsed.match, options)
           : countGroupExchangeMatches(room, topic, parsed.withPeer, Number(rest[0]), parsed.match, options);
-        result = { ...result, matched: count.status === 'ok' ? count.matched : null };
+        result = { ...result, matched: count.status === 'ok' ? count.matched : null,
+          matchedSkipped: count.status === 'ok' ? count.skipped ?? null : null };
       }
     } else if (verb === 'presence' && rest.length === 0) {
       result = groupPresence(room, topic, options);
@@ -702,7 +708,12 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
       if (verb === 'read' && values.has('--matched') && result.status === 'ok') {
         const count = countBusPageMatches(after, pageFilters, pageMatchers,
           { list: deps.list ?? scanBusInboxPage, root: options.root, now: options.now });
-        result = { ...result, matched: count.status === 'ok' ? count.matched : null };
+        // matchedSkipped is the damaged-row coverage the count's own page
+        // walk proved — a separate scan from the shown page's, so it can
+        // differ from the page's skipped under churn; null when the count
+        // cannot prove coverage, never an invented 0.
+        result = { ...result, matched: count.status === 'ok' ? count.matched : null,
+          matchedSkipped: count.status === 'ok' ? count.skipped ?? null : null };
       }
     }
     if (verb === 'read' && frame !== undefined && result.status === 'ok' && Array.isArray(result.messages)) {

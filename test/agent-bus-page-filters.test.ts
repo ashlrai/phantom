@@ -259,10 +259,28 @@ describe('countBusPageMatches', () => {
     writeFileSync(file, JSON.stringify(snapshot));
     // An injected strict lister still fails closed on the same store.
     expect(countBusPageMatches(0, {}, {}, { list })).toEqual({ status: 'unavailable' });
-    // The default walk is the tolerant scanBusInboxPage: verified rows count.
-    expect(countBusPageMatches(0, {}, {}, { root, now: options.now })).toEqual({ status: 'ok', matched: 2 });
+    // The default walk is the tolerant scanBusInboxPage: verified rows count,
+    // and the count reports the same damaged-row coverage the page's skipped
+    // does — the count's own scan proved it, never an assumed clean store.
+    expect(countBusPageMatches(0, {}, {}, { root, now: options.now }))
+      .toEqual({ status: 'ok', matched: 2, skipped: 1 });
     expect(countBusPageMatches(0, { priority: 'P1' }, {}, { root, now: options.now }))
-      .toEqual({ status: 'ok', matched: 2 });
+      .toEqual({ status: 'ok', matched: 2, skipped: 1 });
+  });
+  it('keeps the freshest page scan\'s skipped — the store-wide figure, never a per-page sum', () => {
+    // Every scanBusInboxPage ok page carries the whole store's damaged count;
+    // a multi-page count reports the last scan's figure once, not summed.
+    const rows = [receipt(1, 1_000, envelope('c-1')), receipt(2, 2_000, envelope('c-2'))];
+    const list = (after = 0): BusInboxPage => after === 0
+      ? { status: 'ok', messages: rows, nextCursor: 2, skipped: 3 }
+      : { status: 'ok', messages: [], nextCursor: 2, skipped: 4 };
+    expect(countBusPageMatches(0, {}, {}, { list })).toEqual({ status: 'ok', matched: 2, skipped: 4 });
+    // A lister that never proves coverage leaves skipped absent — unknown,
+    // never an invented clean-scan 0.
+    const bare = (after = 0): BusInboxPage => after === 0
+      ? { status: 'ok', messages: rows, nextCursor: 2 }
+      : { status: 'ok', messages: [], nextCursor: 2 };
+    expect(countBusPageMatches(0, {}, {}, { list: bare })).toEqual({ status: 'ok', matched: 2 });
   });
 });
 
@@ -372,9 +390,11 @@ describe('GET /api/verse/agent-bus filters', () => {
     seed(envelope('m-2'), 2_000);
     seed(envelope('m-3', { from: 'carol' }), 3_000);
     // limit still counts scanned records: one row shows while matched counts all three.
+    // This setup's strict injected lister proves no skipped coverage, so
+    // matchedSkipped stays null — unknown, never an invented clean-scan 0.
     const page = await get(`${PATH}?limit=1&matched=true`);
     expect(page.status).toBe(200);
-    expect(page.wire).toMatchObject({ status: 'ok', matched: 3, nextCursor: 1 });
+    expect(page.wire).toMatchObject({ status: 'ok', matched: 3, nextCursor: 1, matchedSkipped: null });
     expect(ids(page.wire)).toEqual(['m-1']);
     const filtered = await get(`${PATH}?matched=true&priority=P0`);
     expect(filtered.wire).toMatchObject({ status: 'ok', matched: 1 });
@@ -401,9 +421,10 @@ describe('GET /api/verse/agent-bus filters', () => {
     expect(res.status).toBe(200);
     expect(res.wire).toMatchObject({ status: 'ok', skipped: 1 });
     expect(ids(res.wire)).toEqual(['m-1', 'm-3']);
-    // matched=true counts verified rows through the same tolerant walk.
+    // matched=true counts verified rows through the same tolerant walk, and
+    // matchedSkipped reports the count scan's own damaged-row coverage.
     const counted = await get(`${PATH}?after=0&matched=true`);
-    expect(counted.wire).toMatchObject({ status: 'ok', skipped: 1, matched: 2 });
+    expect(counted.wire).toMatchObject({ status: 'ok', skipped: 1, matched: 2, matchedSkipped: 1 });
   });
   it('rejects malformed filter values and unknown keys before reading', async () => {
     const { seed } = setup();

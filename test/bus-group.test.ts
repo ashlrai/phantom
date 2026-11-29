@@ -101,19 +101,19 @@ describe('group bus', () => {
     publishGroupMessage({ id: 'm4', room: 'ops', topic: 'work', from: 'codex', ttl: 10000, body: { text: 'other room' } }, at);
     // With no predicate the count is every live retained receipt addressed to
     // group:team:work — m1, the p1 heartbeat and m2, never m3 or m4.
-    expect(countGroupMatches('team', 'work', 0, undefined, at)).toEqual({ status: 'ok', matched: 3 });
+    expect(countGroupMatches('team', 'work', 0, undefined, at)).toEqual({ status: 'ok', matched: 3, skipped: 0 });
     // The predicate narrows exactly like subscribeGroup's match hook: only the
     // group.message payloads, the heartbeat's group.presence body excluded.
     const messages = countGroupMatches('team', 'work', 0,
       row => (row.envelope.body as { kind?: string }).kind === 'group.message', at);
-    expect(messages).toEqual({ status: 'ok', matched: 2 });
+    expect(messages).toEqual({ status: 'ok', matched: 2, skipped: 0 });
     // The count starts at the page's own cursor: rows at or below it stay out.
     const page = subscribeGroup('team', 'work', 0, 100, at);
     if (page.status !== 'ok') throw new Error('read failed');
     const first = page.messages[0];
     if (first === undefined) throw new Error('expected a row');
-    expect(countGroupMatches('team', 'work', first.cursor, () => true, at)).toEqual({ status: 'ok', matched: 2 });
-    expect(countGroupMatches('team', 'work', page.nextCursor, () => true, at)).toEqual({ status: 'ok', matched: 0 });
+    expect(countGroupMatches('team', 'work', first.cursor, () => true, at)).toEqual({ status: 'ok', matched: 2, skipped: 0 });
+    expect(countGroupMatches('team', 'work', page.nextCursor, () => true, at)).toEqual({ status: 'ok', matched: 0, skipped: 0 });
     // A malformed room or topic is an argument error; a failed store read
     // answers its own status so the caller reports matched unknown, never 0.
     expect(countGroupMatches('bad room', 'work', 0, undefined, at)).toEqual({ status: 'invalid' });
@@ -154,20 +154,20 @@ describe('group bus', () => {
     if (plain.status !== 'ok') throw new Error('read failed');
     expect(page.nextCursor).toBe(plain.nextCursor);
     // --matched's counterpart counts the same exchange over the whole scan.
-    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at)).toEqual({ status: 'ok', matched: 4 });
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at)).toEqual({ status: 'ok', matched: 4, skipped: 0 });
     // The caller's row predicate still narrows on top: --from claude keeps
     // only claude's citing replies, never the peer's own posts.
     const fromClaude = subscribeGroupExchange('team', 'work', 'codex', 0, 100, at,
       row => row.envelope.from === 'claude');
     expect(ids(fromClaude)).toEqual(['r1', 'r4']);
     expect(countGroupExchangeMatches('team', 'work', 'codex', 0,
-      row => row.envelope.from === 'claude', at)).toEqual({ status: 'ok', matched: 2 });
+      row => row.envelope.from === 'claude', at)).toEqual({ status: 'ok', matched: 2, skipped: 0 });
     // The count starts at the page's own cursor like countGroupMatches — and
     // peer ids collect only forward from it, so r1's citation to m1 (at the
     // cursor) no longer resolves while r4's citation to the later d1 does.
     const first = page.messages[0];
     if (first === undefined) throw new Error('expected a row');
-    expect(countGroupExchangeMatches('team', 'work', 'codex', first.cursor, undefined, at)).toEqual({ status: 'ok', matched: 2 });
+    expect(countGroupExchangeMatches('team', 'work', 'codex', first.cursor, undefined, at)).toEqual({ status: 'ok', matched: 2, skipped: 0 });
     // A peer ref resolving to no identity keeps exact-label matching: 'agent:codex'
     // is a different label than 'codex' without a registry.
     expect(ids(subscribeGroupExchange('team', 'work', 'agent:codex', 0, 100, at))).toEqual([]);
@@ -178,7 +178,7 @@ describe('group bus', () => {
     expect(post('a2', 'agent:codex', { inReplyTo: 'm2', text: 'via agent label' }).status).toBe('posted');
     const resolved = subscribeGroupExchange('team', 'work', 'codex', 0, 100, at);
     expect(ids(resolved)).toEqual(['m1', 'r1', 'r4', 'm-later', 'a1', 'a2']);
-    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at)).toEqual({ status: 'ok', matched: 6 });
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at)).toEqual({ status: 'ok', matched: 6, skipped: 0 });
     // An expired peer post contributes neither a row nor a resolvable citation.
     let tick = 1000;
     const live = { root, now: () => tick };
@@ -208,9 +208,10 @@ describe('group bus', () => {
     const page = subscribeGroup('team', 'work', 0, 100, { root, now: () => 101 });
     expect(page).toMatchObject({ status: 'ok', skipped: 1, nextCursor: 3 });
     expect(ids(page)).toEqual(['g1', 'p1']);
-    expect(countGroupMatches('team', 'work', 0, undefined, { root, now: () => 101 })).toEqual({ status: 'ok', matched: 2 });
+    expect(countGroupMatches('team', 'work', 0, undefined, { root, now: () => 101 }))
+      .toEqual({ status: 'ok', matched: 2, skipped: 1 });
     expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, { root, now: () => 101 }))
-      .toEqual({ status: 'ok', matched: 1 });
+      .toEqual({ status: 'ok', matched: 1, skipped: 1 });
     const exchange = subscribeGroupExchange('team', 'work', 'codex', 0, 100, { root, now: () => 101 });
     expect(exchange).toMatchObject({ status: 'ok', skipped: 1 });
     expect(ids(exchange)).toEqual(['g1']);
@@ -314,18 +315,22 @@ it('reports the room+topic matched total under comms bus group read --matched', 
     return JSON.parse(output.at(-1)!) as Record<string, unknown>;
   };
   // --matched adds the true filtered total across the whole retained scan —
-  // every live receipt addressed to group:team:work — beside the shown page.
+  // every live receipt addressed to group:team:work — beside the shown page,
+  // with matchedSkipped reporting the count walk's own damaged-row coverage.
   const page = await read(['--matched']);
   expect(page.status).toBe('ok');
   expect(page.matched).toBe(3);
+  expect(page.matchedSkipped).toBe(0);
   expect((page.messages as unknown[]).length).toBe(3);
   // The count composes with the same filters the page applies.
   const messages = await read(['--matched', '--body-kind', 'group.message']);
   expect(messages.matched).toBe(2);
+  expect(messages.matchedSkipped).toBe(0);
   expect((messages.messages as { envelope: { id: string } }[]).map(row => row.envelope.id)).toEqual(['m1', 'm2']);
-  // Without the flag the field stays absent — the page shape is unchanged.
+  // Without the flag the fields stay absent — the page shape is unchanged.
   const plain = await read([]);
   expect('matched' in plain).toBe(false);
+  expect('matchedSkipped' in plain).toBe(false);
   // --matched coexists with --frame and never alters nextCursor.
   const framed = await read(['--matched', '--frame', 'codex']);
   expect(framed.matched).toBe(3);
