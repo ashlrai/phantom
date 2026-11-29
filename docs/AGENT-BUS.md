@@ -2512,8 +2512,10 @@ coordination-ledger row proves this host sent it to an enrolled callsign
 (id, target, send instant, 24h window and body digest all matching, the
 same checks `readPeerInbox` runs) or when the private dispatch journal
 proves this host published that work.result outcome to the addressed
-callsign (`source` plus a `pending` count and a `truncated` flag for a
-partial bounded scan; 0 on a verified-empty peer plane or bus store, null
+callsign (`source` plus a `pending` count, a `skipped` count of damaged
+retained rows the tolerant scan dropped and a `truncated` flag marking
+`pending` a floor when coverage was partial; 0 on a verified-empty peer
+plane or bus store, null
 when bindings, ledger, journal or bus store cannot be read — an
 unreadable journal leaves work.result mail unprovable, so the total is
 unknown rather than a ledger-only undercount, never callsigns, digests,
@@ -2530,13 +2532,15 @@ landed ("Dead letters" above), kept in the same bus store under their own
 TTL and surfaced one item at a time by `phm comms bus read --to
 bus.dead-letter`, listed with parsed reports by `ashlr agents bus
 dead-letters`, and itemized by the unified inbox's `bus-dead-letter` kind. The
-probe pages the same bounded live-receipt scan `peerInbox` runs —
-`listBusInboxAfter` already skips expired receipts — and counts envelopes
+probe scans the same bounded live-receipt set `peerInbox` counts —
+`scanBusInbox` already skips expired receipts and tolerates damaged rows,
+counting each skip — and tallies envelopes
 addressed to the sink (`source` plus a `pending` count of live letters
 and a `reasons` tally by the recorded delivery-failure reason —
 `exhausted`, `expired`, `no-route`, or `other` for a letter whose stored
-body the defensive read cannot parse — plus a `truncated` flag for a
-partial bounded scan; 0 on a verified-missing or verified-empty store,
+body the defensive read cannot parse — plus a `skipped` count of damaged
+retained rows and a `truncated` flag marking the tally a floor when
+coverage was partial; 0 on a verified-missing or verified-empty store,
 null when unreadable, never envelope ids, original parties or bodies),
 the session-handoff journal store
 `<runsRoot>/handoffs` that `phm checkpoint handoff list|show` and
