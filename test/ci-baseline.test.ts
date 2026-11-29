@@ -1899,6 +1899,73 @@ describe('CI baseline evidence', () => {
     const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared', touched: '.github/workflows/custody.yml' }).gh);
     expect(caused.groups.find(g => g.testId === 'tools/custody/Package.swift > (custody-test)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
   });
+  it('parses release-flow-metrics step failures under the metrics script', () => {
+    const failures = parseBaselineFailures(fixture('release-metrics-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-release-metrics.mjs', names: '(release-metrics)' });
+    expect(failures[0]?.excerpt).toContain('missing scheduled run list');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('release-metrics-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // env: metadata inside the block does not disturb attribution, and a
+    // step failure with no script output still groups under the marker.
+    const env = [
+      '##[group]Run node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
+      'node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json',
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  GH_TOKEN: ***',
+      '  METRICS_ROLE: scheduled',
+      '##[endgroup]',
+      'window out of range',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(parseBaselineFailures(step(['node .github/scripts/ci-release-metrics.mjs'], [])).map(f => f.testId))
+      .toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    // A step qualifies only when every script line is node --test or the
+    // whitelisted metrics invocation: other commands, non-whitelisted
+    // scripts, uses: actions, cancelled and passing steps stay
+    // unattributed, and a companion `not ok` suppresses the group.
+    for (const bad of [
+      step(['node .github/scripts/ci-release-metrics.mjs', 'npm run build'], ['boom']),
+      step(['node ./.github/scripts/ci-release-metrics.mjs'], ['boom']),
+      step(['node .github/scripts/ci-pack-smoke.mjs'], ['Error: Cannot find module']),
+      step(['actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'], ['with:', '  if-no-files-found: error']),
+      step(['node .github/scripts/ci-release-metrics.mjs'], ['missing release list'], '##[error]The operation was canceled.'),
+      step(['node .github/scripts/ci-release-metrics.mjs'], ['{"schema":"phantom-release-flow-metrics/v1"}'], ''),
+      step(['node --test .github/tests/ci-release-metrics.test.mjs', 'node .github/scripts/ci-release-metrics.mjs'], ['TAP version 13', 'not ok 1 - pass rate']),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups release-flow-metrics failures as master-observed shared-baseline evidence', async () => {
+    // release-flow-metrics.yml runs on the Monday schedule and dispatch
+    // on master tips -- never pull_request -- so its record-step failure
+    // is always master-observed: it queues a master fix instead of
+    // marking masterKnown false and leaving every open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const metrics = report.groups.filter(g => g.testId.includes('release-metrics'));
+    expect(metrics.map(g => g.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);
+    expect(metrics[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(metrics[0]?.brief).toContain('.github/scripts/ci-release-metrics.mjs > (release-metrics)');
+    expect(metrics[0]?.brief).toContain('master run no open pull request reproduced');
+    // The group is master-only evidence: the workflow file, script and
+    // its import closure are documentary inputs, so a PR touching them
+    // still leaves the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared', touched: '.github/workflows/release-flow-metrics.yml' }).gh);
+    expect(caused.groups.find(g => g.testId === '.github/scripts/ci-release-metrics.mjs > (release-metrics)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));
     expect(failures.map(f => f.testId)).toEqual(['scripts/benchmark-memory.ts > (memory-benchmark)']);

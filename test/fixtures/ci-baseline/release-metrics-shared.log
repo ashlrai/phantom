@@ -1,0 +1,35 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+with:
+  node-version: 22.22.3
+##[endgroup]
+##[group]Run node --test .github/tests/ci-release-metrics.test.mjs
+node --test .github/tests/ci-release-metrics.test.mjs
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+TAP version 13
+# Subtest: scheduled full-run pass rate
+ok 1 - scheduled full-run pass rate
+1..1
+# pass 1
+##[group]Run node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json
+node .github/scripts/ci-release-metrics.mjs --write .github/metrics/release-flow.json
+shell: /usr/bin/bash -e {0}
+env:
+  GH_TOKEN: ***
+  METRICS_ROLE: scheduled
+##[endgroup]
+missing scheduled run list
+##[error]Process completed with exit code 1.
+##[group]Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+with:
+  name: release-flow-metrics
+  path: .github/metrics/release-flow.json
+  if-no-files-found: error
+  retention-days: 90
+##[endgroup]
+##[error]Unable to find any files to upload.
+##[error]Process completed with exit code 1.
