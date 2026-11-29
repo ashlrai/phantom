@@ -2755,6 +2755,21 @@
  *     window, truncated tails are stated as lower bounds, and items
  *     emit only for the fleet's own repository since the ledger
  *     describes this install's host and carries no repo column;
+ *   - the restocker's pick-time park ledger: the
+ *     queue/restock-precheck-parked.json document the pinned
+ *     restocker (contrib/mac/restock.py) rewrites each non-dry pass —
+ *     {job: {key, count, retry_at, code, reason}} entries for
+ *     router-queue.md rows its shared precheck refused to admit to
+ *     ready.tsv (exit codes 11/12/13 on the doubling backoff, count
+ *     capped at seven then hourly forever). A restock park precedes
+ *     ready.tsv, so it leaves no jobs.jsonl row, no precheck-skips.tsv
+ *     row and no dispatch-events.log line — the dispatchd-side
+ *     precheck_parked feed never sees these jobs. A job cell emits at
+ *     the ladder cap and a signature cell per (code, reason) pair
+ *     holding two or more distinct jobs at count >= 5
+ *     (restockPrecheckParkBacklogItems below). Until now the file had
+ *     no reader anywhere in src/; items emit only for the fleet's own
+ *     repository since the ledger describes this install's restocker;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2979,6 +2994,7 @@ import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
+import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6359,6 +6375,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the ledger
   // describes this install's host and carries no repo column.
   await feed('nodeCapacityBacklogItems', () => nodeCapacityBacklogItems({ repo }));
+
+  // Restocker pick-time park ledger (queue/restock-precheck-parked.json
+  // under the runs dir): the pinned restocker's own record of
+  // router-queue.md rows its shared precheck refused to admit to
+  // ready.tsv — jobs that never reach dispatchd's claim loop, so the
+  // jobs.jsonl precheck_parked feed never sees them and no other
+  // journal records the stall. restockPrecheckParkBacklogItems emits a
+  // job cell at the writer's attempt cap and a signature cell per
+  // (code, reason) pair holding two or more distinct jobs at count >= 5,
+  // and only the fleet's own repository inherits the items since the
+  // ledger describes this install's restocker.
+  await feed('restockPrecheckParkBacklogItems', () => restockPrecheckParkBacklogItems({ repo }));
   return { items, errors };
 }
 
