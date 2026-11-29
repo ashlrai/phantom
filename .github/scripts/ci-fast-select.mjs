@@ -176,13 +176,17 @@ export function domainTests(paths, existing) {
     const stem = m?.[1] ?? m?.[2];
     if (stem && existing.has(`.github/tests/${stem}.test.mjs`)) node.add(`.github/tests/${stem}.test.mjs`);
   }
-  // scripts/**/*.test.mjs node:test suites guard the repo scripts but have
-  // no .github stem mapping and vitest never collects them, so any scripts/
-  // change selects the whole set — verify-changed applies the same rule
-  // locally (scriptsNodeTestSuites).
-  if (paths.some((p) => p.startsWith('scripts/'))) {
+  // Repo node:test suites that guard the script trees but live outside the
+  // .github stem mapping — scripts/** beside the scripts, tests/** and
+  // test/** (test/contracts/ is the opt-in Secrets lane and stays out).
+  // No stem convention ties a suite to one script and vitest never collects
+  // them, so a change under scripts/ or .github/scripts/, or to a suite
+  // file itself, selects the whole set — verify-changed applies the same
+  // rule locally (repoNodeTestSuites).
+  const repoSuite = /^(?:scripts\/(?:[^/]+\/)*[^/]+|tests\/(?:[^/]+\/)*[^/]+|test\/(?!contracts\/)(?:[^/]+\/)*[^/]+)\.test\.mjs$/;
+  if (paths.some((p) => p.startsWith('scripts/') || p.startsWith('.github/scripts/') || repoSuite.test(p))) {
     for (const p of existing) {
-      if (/^scripts\/(?:[^/]+\/)*[^/]+\.test\.mjs$/.test(p)) node.add(p);
+      if (repoSuite.test(p)) node.add(p);
     }
   }
   return { tests: [...tests], node: [...node] };
@@ -364,7 +368,7 @@ export function selectSmoke({ cwd }) {
 export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = null }) {
   const testFiles = new Set(git(cwd, ['ls-files', '-z', '--', 'test']).split('\0').filter((f) => TEST_FILE.test(f)));
   const webFiles = webTests(cwd);
-  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'scripts']).split('\0'));
+  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0'));
   const alive = paths.filter((p) => existing.has(p) || git(cwd, ['ls-files', '--', p]).trim() !== '');
   const ranked = [];
   const web = [];
@@ -519,7 +523,7 @@ function pinnedWeb(paths, files) {
 // Stride sample plus the pins a precise selection would have kept, and any
 // colocated web test. Used whenever the precise set would be a guess.
 function broaden({ cwd, paths, reason, extraRequired = [] }) {
-  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'scripts']).split('\0').filter(Boolean));
+  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0').filter(Boolean));
   const domain = domainTests(paths, existing);
   const changed = paths.filter((path) => TEST_FILE.test(path) && existing.has(path));
   const picked = selectFallback({ cwd, requiredTests: [...extraRequired, ...changed, ...domain.tests] });

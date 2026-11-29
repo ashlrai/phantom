@@ -543,41 +543,50 @@ export function githubContractSuites(changedPaths, fileExists) {
 }
 
 /**
- * node:test suites that live beside the repo scripts they exercise — the
- * `*.test.mjs` files under scripts/ at any depth (verify-changed-slots
- * guards verify-changed.mjs's tsc-slot helpers; metrics-outcomes drives
- * metrics-outcomes.sh). Vitest collects only test/** and the .github
- * contract mapping covers only .github/, so without this selection the
- * suites are orphans: written and passing, run by nothing — a scripts/
- * regression would reach master with no local or hosted verdict. No stem
- * convention ties a suite to one script, so any change under scripts/
- * selects every suite present on disk; Merge Gate's fast gate applies the
- * same rule in domainTests. `scriptTestSuites` is the caller's snapshot of
- * the scripts-tree `*.test.mjs` paths that exist on disk.
+ * Repo `*.test.mjs` node:test suites that guard the script trees but live
+ * outside the .github/tests stem mapping: scripts/** beside the scripts,
+ * tests/** and test/** (test/contracts/ stays out — it is the opt-in
+ * Secrets contract lane whose integration suite refuses to run without
+ * PHANTOM_CONTRACT_BIN). Vitest collects only test/**, the .github
+ * contract mapping covers only .github/, and no stem convention ties a
+ * suite to one script, so without this selection the suites are orphans:
+ * written and passing, run by nothing — a script regression would reach
+ * master with no local or hosted verdict. Any change under scripts/ or
+ * .github/scripts/, or to a suite file itself, selects every suite present
+ * on disk; Merge Gate's fast gate applies the same rule in domainTests.
+ * `suites` is the caller's snapshot of the eligible `*.test.mjs` paths
+ * that exist on disk.
  */
-export function scriptsNodeTestSuites(changedPaths, scriptTestSuites) {
+const REPO_NODE_SUITE = /^(?:scripts\/(?:[^/]+\/)*[^/]+|tests\/(?:[^/]+\/)*[^/]+|test\/(?!contracts\/)(?:[^/]+\/)*[^/]+)\.test\.mjs$/;
+
+export function repoNodeTestSuites(changedPaths, suites) {
   const changed = new Set(changedPaths.filter(Boolean));
-  if (![...changed].some((path) => path.startsWith('scripts/'))) return [];
-  return [...new Set(scriptTestSuites)]
-    .filter((path) => /^scripts\/(?:[^/]+\/)*[^/]+\.test\.mjs$/.test(path))
-    .sort();
+  const eligible = [...new Set(suites)].filter((path) => REPO_NODE_SUITE.test(path));
+  if (eligible.length === 0) return [];
+  const touched = [...changed].some((path) =>
+    path.startsWith('scripts/') || path.startsWith('.github/scripts/') || REPO_NODE_SUITE.test(path));
+  return touched ? eligible.sort() : [];
 }
 
-/** scripts-tree `*.test.mjs` paths present on disk (posix-separated), for scriptsNodeTestSuites. */
-function listScriptsNodeTestSuites(root) {
-  const dir = join(root, 'scripts');
-  let names;
-  try {
-    names = readdirSync(dir, { recursive: true });
-  } catch {
-    return [];
-  }
+/** Eligible repo `*.test.mjs` paths present on disk (posix-separated), for repoNodeTestSuites. */
+function listRepoNodeTestSuites(root) {
   const suites = [];
-  for (const name of names) {
-    if (!name.endsWith('.test.mjs')) continue;
+  for (const dir of ['scripts', 'tests', 'test']) {
+    const base = join(root, dir);
+    let names;
     try {
-      if (statSync(join(dir, name)).isFile()) suites.push(`scripts/${name.split(sep).join('/')}`);
-    } catch { /* the entry vanished between listing and stat */ }
+      names = readdirSync(base, { recursive: true });
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!name.endsWith('.test.mjs')) continue;
+      const rel = `${dir}/${name.split(sep).join('/')}`;
+      if (!REPO_NODE_SUITE.test(rel)) continue;
+      try {
+        if (statSync(join(base, name)).isFile()) suites.push(rel);
+      } catch { /* the entry vanished between listing and stat */ }
+    }
   }
   return suites.sort();
 }
@@ -3711,7 +3720,7 @@ async function main() {
   let powershellFiles = [];
   let nodeFiles = [];
   let githubContractTests = [];
-  let scriptsNodeTests = [];
+  let repoNodeTests = [];
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -3746,7 +3755,7 @@ async function main() {
         throw error;
       }
     });
-    scriptsNodeTests = scriptsNodeTestSuites(changed, listScriptsNodeTestSuites(root));
+    repoNodeTests = repoNodeTestSuites(changed, listRepoNodeTestSuites(root));
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -3849,10 +3858,10 @@ async function main() {
   } else if (!run('github contract tests', '--test', githubContractTests, 600)) {
     console.error('A .github contract suite failed — the same node --test job Merge Gate selects for this diff.');
   }
-  if (scriptsNodeTests.length === 0) {
-    console.log('PASS scripts node tests skipped: no scripts/ change');
-  } else if (!run('scripts node tests', '--test', scriptsNodeTests, 600)) {
-    console.error('A scripts/*.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
+  if (repoNodeTests.length === 0) {
+    console.log('PASS repo node tests skipped: no script-tree or repo suite change');
+  } else if (!run('repo node tests', '--test', repoNodeTests, 600)) {
+    console.error('A repo *.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
   }
   const preflight = eslintPreflight(root);
   if (!preflight.ok) {
