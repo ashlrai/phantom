@@ -283,9 +283,12 @@ and the fast gate never skips tests silently:
   - `.github/workflows/ci.yml` adds `test/m30.ci.test.ts`.
   - A changed `.github/scripts/<name>.mjs` adds its
     `.github/tests/<name>.test.mjs`.
-  - A changed path under `scripts/` adds every `scripts/**/*.test.mjs`
-    node:test suite — they guard the repo scripts but no stem maps a suite
-    to its script and vitest never collects them, so the whole set runs.
+  - A changed path under `scripts/` or `.github/scripts/`, or a changed
+    repo `*.test.mjs` suite, adds every `scripts/**/*.test.mjs`,
+    `tests/**/*.test.mjs` and `test/**/*.test.mjs` node:test suite outside
+    `test/contracts/` — they guard the repo scripts but no stem maps a
+    suite to its script and vitest never collects them, so the whole set
+    runs.
   A changed `.github/tests/secret-shape/` path is one of the Tier-1 paths
   above, so those two authority suites stay in the selection. The
   secret-shape scan itself is a separate required job and is not selected

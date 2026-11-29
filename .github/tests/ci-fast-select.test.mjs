@@ -256,6 +256,38 @@ test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
   assert.deepEqual(outside.node, []);
 });
 
+test('script-tree and repo suite edits select every repo node:test suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'tests/drain.test.mjs': 'export {};\n',
+    'test/retry.test.mjs': 'export {};\n',
+    'test/sweep.test.mjs': 'export {};\n',
+    'test/contracts/optin.test.mjs': 'export {};\n',
+    'contrib/mac/bridge.test.mjs': 'export {};\n',
+    '.github/scripts/gh-x.mjs': 'export {};\n',
+    '.github/tests/gh-x.test.mjs': 'export {};\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // scripts/**, tests/** and test/** .test.mjs suites guard the script trees
+  // but sit outside the .github stem mapping and vitest's test/** collection;
+  // test/contracts/ is the opt-in Secrets lane and contrib/mac is pinned
+  // host machinery — neither joins the set. A script-tree change or a suite
+  // file change runs all of them, the same rule verify-changed applies.
+  const repoSuites = ['scripts/foo.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs', 'tests/drain.test.mjs'];
+  for (const path of ['scripts/foo.mjs', 'tests/drain.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), repoSuites, path);
+  }
+  const gh = planned(dir, ['.github/scripts/gh-x.mjs']);
+  assert.deepEqual([...gh.node].sort(), [...repoSuites, '.github/tests/gh-x.test.mjs'].sort());
+  for (const path of ['test/contracts/optin.test.mjs', 'contrib/mac/bridge.test.mjs', 'test/unrelated.test.ts']) {
+    const r = planned(dir, [path]);
+    assert.ok(!r.node.some((p) => repoSuites.includes(p)), `${path} selects no repo suite`);
+  }
+});
+
 test('CLI registry edits select the anti-drift suite that reads the dispatch switch as text', (t) => {
   const { dir, commit } = repo(t, {
     'src/cli/index.ts': 'export {};\n',
