@@ -2836,6 +2836,25 @@
  *     counted never guessed, and items emit only for the fleet's own
  *     repository since the snapshot describes this install's
  *     dispatcher and carries no repo column;
+ *   - the staged-push drain tick journal's recurring adverse cells:
+ *     the `<local-ts> STAGED_DRAIN <msg>` lines
+ *     contrib/mac/staged_drain.py's log() appends through launchd's
+ *     StandardOutPath to <runs>/logs/staged-drain.out.log — one
+ *     deterministic tick draining staged-pushes.tsv under the queued
+ *     Actions-runs threshold, marking processed rows done or failed
+ *     in place (terminal, never retried). Until now nothing read the
+ *     journal: failed rows, poll/read/lock/write holds and saturated
+ *     backpressure looked like healthy ticks while staged pushes
+ *     silently never landed (stagedDrainBacklogItems below). Cells
+ *     key on the failure kind, split by drain route for machinery
+ *     failures and by lock state for lock stalls, and emit at three
+ *     adverse rows across two distinct UTC days inside the 7-day
+ *     window; job-subject rows aggregate per cell since staged-push
+ *     names are ephemeral, the closed reason vocabularies are
+ *     enforced, truncated tails are stated as lower bounds, recorded
+ *     text is scrubbed and capped, and items emit only for the
+ *     fleet's own repository since the journal describes this
+ *     install's staged-push pipeline and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3067,6 +3086,7 @@ import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
 import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog.js';
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
+import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6579,6 +6599,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the snapshot describes this install's
   // dispatcher.
   await feed('admissionRankingBacklogItems', () => admissionRankingBacklogItems({ repo }));
+
+  // Staged-push drain tick journal (logs/staged-drain.out.log under the
+  // runs dir): every tick of contrib/mac/staged_drain.py — fired by the
+  // com.ashlr.staged-drain launchd unit or a dispatchd tick — logs one
+  // `<local-ts> STAGED_DRAIN <msg>` line per outcome while draining
+  // staged-pushes.tsv under the queued Actions-runs threshold. Failed
+  // rows are marked `failed` in the TSV — terminal, never retried — and
+  // poll/read/lock/write holds freeze every staged push, yet until now
+  // nothing read the journal: the TSV's statuses are read only by the
+  // drain's own next pass and the handoff diffs by no fold, so a drain
+  // whose publisher, gh poll, lock or TSV rewrite kept failing looked
+  // like a healthy scheduled tick. stagedDrainBacklogItems emits a cell
+  // per adverse kind — row-malformed, row-invalid, row-failed split by
+  // drain route, poll-failed, read-failed, lock-held split by lock
+  // state, queue-saturated and write-failed — at three adverse rows
+  // across two distinct UTC days inside the 7-day window; job-subject
+  // rows aggregate per cell since staged-push names are ephemeral,
+  // truncated tails are stated as lower bounds, recorded text is
+  // scrubbed and capped, the closed reason vocabularies are enforced,
+  // and only the fleet's own repository inherits the items since the
+  // journal describes this install's staged-push pipeline and carries
+  // no repo column.
+  await feed('stagedDrainBacklogItems', () => stagedDrainBacklogItems({ repo }));
   return { items, errors };
 }
 
