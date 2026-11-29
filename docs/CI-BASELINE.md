@@ -611,6 +611,33 @@ closure. Like the other non-test identities these groups can never
 resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
 `unknown` -- never `probable-flake`.
 
+The scheduled unrelated-pr-recover workflow gets the same treatment.
+`.github/workflows/unrelated-pr-recover.yml` runs every twenty minutes
+on master tips (and on dispatch, repo-gated to ashlrai/phantom); its
+"Test and recover" step runs `set -euo pipefail`, the script's
+`node --test` companion and `node
+.github/scripts/ci-unrelated-recover.mjs`, which funnels every verdict
+-- `recover refuse reason=`, `recover abort reason=`, per-action
+`recover result <kind> ... ok= status=` lines and the closing
+`recover done actions=` -- through `console.log` plus the runner's
+step-failure marker. No vitest FAIL, TAP `not ok`, typecheck or report
+shape names the step, and the workflow is not excluded from master
+evidence, so a broken recovery pass used to mark master unknown and
+leave every open PR freshness-unknown with no group. The analyzer
+tracks the same `##[group]Run` step boundaries, but a step qualifies
+only when every script line is a `set` flags builtin, a `node --test`
+companion or the single recover invocation: mixed bash, `uses:`
+actions, other scripts, ambiguous multi-command steps and cancelled
+steps stay unattributed, a companion `not ok`/`FAIL` suppresses (the
+TAP parser owns it), and a runner kill or spawn death with no `recover`
+line stays unknown. Failures group under
+`.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)`; the
+dependency set is the closed input list -- the script, its companion
+test and the workflow step (the `recover-state.json` budget file is a
+cache artifact, not a repo input). Like the other non-test identities
+these groups can never resolve through a vitest pass line:
+`shared-baseline`, `pr-caused` or `unknown` -- never `probable-flake`.
+
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in
 the group but contribute only one head toward that threshold. Test/import

@@ -1,0 +1,40 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+  sparse-checkout: |
+    .github/scripts/ci-unrelated-recover.mjs
+    .github/tests/ci-unrelated-recover.test.mjs
+    .github/workflows/unrelated-pr-recover.yml
+  sparse-checkout-cone-mode: false
+##[endgroup]
+##[group]Run actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+with:
+  path: recover-state.json
+  key: unrelated-pr-recover-29000000001
+  restore-keys: unrelated-pr-recover-
+##[endgroup]
+Cache restored from key: unrelated-pr-recover-29000000000
+##[group]Run set -euo pipefail
+set -euo pipefail
+node --test .github/tests/ci-unrelated-recover.test.mjs
+node .github/scripts/ci-unrelated-recover.mjs
+shell: /usr/bin/bash -e {0}
+env:
+  GH_TOKEN: ***
+  GITHUB_REPOSITORY: ashlrai/phantom
+  RECOVER_STATE: recover-state.json
+##[endgroup]
+TAP version 13
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 418.7
+recover skip pr=4412 reason=protected-check
+recover rerun pr=5199 sha=0123456 run=88123456 attempt=1 check=Merge Gate
+recover result rerun pr=5199 ok=false status=500
+recover done actions=1
+##[error]Process completed with exit code 1.

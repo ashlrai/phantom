@@ -2566,6 +2566,81 @@ describe('CI baseline evidence', () => {
     expect(empty.groups.map(g => g.testId)).toEqual(smoke.map(g => g.testId));
     expect(empty.groups.every(g => g.prs.length === 0 && g.action === 'queue-master-fix')).toBe(true);
   });
+  it('parses unrelated-pr-recover step failures from its verdict lines', () => {
+    // The scheduled recovery workflow's "Test and recover" step runs the
+    // script's node:test companion then the script itself; every verdict
+    // the script can exit non-zero on prints a `recover ` line before the
+    // runner's step-failure marker.
+    const failures = parseBaselineFailures(fixture('unrelated-recover-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-unrelated-recover.mjs', names: '(unrelated-recover)' });
+    expect(failures[0]?.excerpt).toContain('recover result rerun pr=5199 ok=false status=500');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('unrelated-recover-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    // Abort, refuse and done verdicts group the same way.
+    const step = (script: string[], output: string[]) =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, '##[error]Process completed with exit code 1.'].join('\n');
+    const recoverStep = ['set -euo pipefail', 'node --test .github/tests/ci-unrelated-recover.test.mjs', 'node .github/scripts/ci-unrelated-recover.mjs'];
+    for (const verdict of ['recover abort reason=state-unreadable', 'recover refuse reason=not-actions', 'recover done actions=0']) {
+      expect(parseBaselineFailures(step(recoverStep, [verdict])).map(f => f.testId), verdict)
+        .toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    }
+    // A wide scan's skip/rerun lines cannot push the terminal verdict out
+    // of the excerpt: the window keeps the last verdict lines.
+    const noisy = step(recoverStep, [
+      ...Array.from({ length: 12 }, (_, i) => `recover skip pr=${4000 + i} reason=in-progress`),
+      'recover result rerun pr=5199 ok=false status=500',
+      'recover done actions=1',
+    ]);
+    const noisyFailure = parseBaselineFailures(noisy)[0];
+    expect(noisyFailure?.testId).toBe('.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)');
+    expect(noisyFailure?.excerpt).toContain('recover result rerun pr=5199 ok=false status=500');
+    expect(noisyFailure?.excerpt).toContain('recover done actions=1');
+    expect(noisyFailure?.excerpt).not.toContain('recover skip pr=4000 ');
+  });
+  it('keeps unattributable unrelated-pr-recover steps unparsed', () => {
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    const recoverStep = ['set -euo pipefail', 'node --test .github/tests/ci-unrelated-recover.test.mjs', 'node .github/scripts/ci-unrelated-recover.mjs'];
+    // Mixed bash, other scripts, args on the invocation, a companion-only
+    // step, verdict lines outside the qualified step, a companion `not ok`
+    // the TAP parser owns, a spawn death with no verdict line, and
+    // cancelled or passing steps all stay unparsed.
+    for (const bad of [
+      step(['set -euo pipefail', 'npm test'], ['recover abort reason=x']),
+      step(['node .github/scripts/ci-unrelated-recover.mjs && npm test'], ['recover done actions=0']),
+      step([...recoverStep.slice(0, 2), 'node .github/scripts/ci-unrelated-recover.mjs recover'], ['recover done actions=0']),
+      step(recoverStep.slice(0, 2), ['recover done actions=0']),
+      step(['bash -c "echo hi"'], ['recover abort reason=x']),
+      step(recoverStep, ['Error: spawn gh ENOENT']),
+      step(recoverStep, ['TAP version 13', 'not ok 1 - planRecovery', 'recover done actions=0']),
+      step(recoverStep, ['recover abort reason=x'], '##[error]The operation was canceled.'),
+      step(recoverStep, ['recover done actions=0'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups unrelated-pr-recover failures as master-observed evidence', async () => {
+    // The recovery workflow runs only on master schedule/dispatch, so its
+    // verdict lines are master evidence no open PR reproduced: they group
+    // with no PR victims, keep master known (a parsed failure is evidence,
+    // not unknown) and queue a master fix directly.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'unrelated-recover-shared' }).gh);
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const recover = report.groups.filter(g => g.file === '.github/scripts/ci-unrelated-recover.mjs');
+    expect(recover.map(g => g.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    expect(recover[0]).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+    expect(recover[0]?.brief).toContain('master run no open pull request reproduced');
+    expect(recover[0]?.excerpt).toContain('recover result rerun pr=5199 ok=false status=500');
+    // The PR-observed vitest failure keeps its richer evidence group.
+    expect(report.groups.find(g => g.file === 'test/example.test.ts')).toMatchObject({ prs: [1, 2] });
+    // Master-only groups queue like any shared-baseline fix.
+    const dir = mkdtempSync(join(tmpdir(), 'ci-baseline-')); dirs.push(dir);
+    const queued = enqueueBaselineFixes(report, join(dir, 'router-queue.md'));
+    expect(queued).toContain(recover[0]!.jobId);
+  });
   it('keeps TAP indentation on timestamped job-log lines', () => {
     const block = [
       'TAP version 13',

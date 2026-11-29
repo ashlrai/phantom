@@ -2180,6 +2180,113 @@ const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
 };
 
+// The scheduled unrelated-pr-recover workflow's "Test and recover" step
+// runs `set -euo pipefail`, the script's node:test companion and
+// `node .github/scripts/ci-unrelated-recover.mjs` on every master tip
+// (cron */20 plus dispatch, repo-gated to ashlrai/phantom). The script
+// funnels every verdict -- `recover refuse reason=`, `recover abort
+// reason=`, per-action `recover result <kind> ... ok= status=` lines
+// and the closing `recover done actions=` -- through console.log plus
+// the runner's step-failure marker: no vitest FAIL, TAP `not ok`,
+// tsc diagnostic or report shape names the step, and the workflow is
+// not in NON_CHECK_MASTER_WORKFLOWS, so its failed master runs already
+// count as evidence -- without this parser a broken recovery pass
+// marked masterKnown false and left every open PR unknown with no
+// group and no queued fix. The same `##[group]Run` step tracking as
+// the other gate parsers applies, but a step qualifies only when every
+// script line is a `set` flags builtin, a `node --test` companion or
+// the single recover invocation: mixed bash, `uses:` actions, other
+// scripts, ambiguous multi-command steps and cancelled steps stay
+// unattributed. The step fails only on the script's own verdict -- a
+// companion `not ok`/FAIL suppresses (the TAP parser owns it) and a
+// runner kill or spawn death with no `recover` line stays unknown.
+// Failures group under
+// `.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)`;
+// the closed input list is the script, its companion test and the
+// workflow step -- the recover-state.json budget file is a cache
+// artifact, not a repo input. Like the other non-test identities these
+// groups can never resolve through a vitest pass line:
+// shared-baseline, pr-caused or unknown -- never probable-flake.
+const UNRELATED_RECOVER_FILE = '.github/scripts/ci-unrelated-recover.mjs';
+const UNRELATED_RECOVER_NAMES = '(unrelated-recover)';
+const UNRELATED_RECOVER_MAX = 8;
+const UNRELATED_RECOVER_STEP = /^node\s+\.github\/scripts\/ci-unrelated-recover\.mjs$/;
+const UNRELATED_RECOVER_SET = /^set\s+-[a-zA-Z][a-zA-Z ]*$/;
+const UNRELATED_RECOVER_VERDICT = /^recover /;
+const UNRELATED_RECOVER_INPUTS: Record<string, readonly string[]> = {
+  [UNRELATED_RECOVER_NAMES]: [UNRELATED_RECOVER_FILE, '.github/tests/ci-unrelated-recover.test.mjs', '.github/workflows/unrelated-pr-recover.yml'],
+};
+
+function parseUnrelatedRecoverFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the script's own `recover ` verdict lines.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let recoverSeen = false;
+  let recover: string | null = null;
+  let suppressed = false;
+  const verdicts: string[] = [];
+  const reset = () => {
+    phase = 'idle'; disqualified = false; recoverSeen = false; recover = null;
+    suppressed = false; verdicts.length = 0;
+  };
+  const resolveRecover = () => { recover = !disqualified && recoverSeen ? UNRELATED_RECOVER_NAMES : null; };
+  const noteScriptLine = (line: string) => {
+    if (line === '' || CI_STEP_NODE_TEST.test(line) || UNRELATED_RECOVER_SET.test(line)) return;
+    if (UNRELATED_RECOVER_STEP.test(line)) { recoverSeen = true; return; }
+    disqualified = true;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= UNRELATED_RECOVER_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') noteScriptLine(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        resolveRecover();
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        resolveRecover();
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (recover !== null && !suppressed && verdicts.length > 0) {
+          out.push({ file: UNRELATED_RECOVER_FILE, names: UNRELATED_RECOVER_NAMES, testId: `${UNRELATED_RECOVER_FILE} > ${UNRELATED_RECOVER_NAMES}`, excerpt: clean(verdicts.join('\n')) });
+        }
+        reset();
+        continue;
+      }
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line)) suppressed = true;
+      // The terminal verdicts (result/done/abort/refuse) print last, so a
+      // bounded tail keeps the failure evidence when a wide scan prints
+      // many `recover skip`/`rerun` lines first.
+      if (UNRELATED_RECOVER_VERDICT.test(line)) { verdicts.push(line); if (verdicts.length > 8) verdicts.shift(); }
+    }
+  }
+  return out;
+}
+
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
   const result: Failure[] = [];
   const typecheck = new Map<string, Failure>();
@@ -2298,6 +2405,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseCompanionSmokeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseUnrelatedRecoverFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -2748,7 +2859,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? UNRELATED_RECOVER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
