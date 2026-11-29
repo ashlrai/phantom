@@ -14,8 +14,10 @@
  * IncidentStatusLine contract and counts these rows as invalid, the
  * INCIDENT-<key>.md bus files feed `phm autofix`'s per-incident fixers,
  * and ledger/rq-outbox.jsonl plus ledger/incident-lane.jsonl — the same
- * detector's derived outbox and per-lane event journals — have no
- * readers either. So the recurrence PATTERNS never became work: which
+ * detector's derived outbox and per-lane work-lifecycle journals — are
+ * folded separately by self-aware-work-backlog.ts, which reads what
+ * happened to the minted work itself. So the recurrence PATTERNS never
+ * became work: which
  * lanes keep stalling, which launchd jobs keep exiting, how often the
  * host-load detector fires with the CPU outside dispatchd.
  *
@@ -457,7 +459,7 @@ export function foldSelfAwareCells(events: readonly SelfAwareEvent[]): SelfAware
 const NO_CHANGE = 'If the window has rolled forward, the episodes were a one-off burst the fleet recovered from, the opens were the detector correctly flagging conditions that cleared on their own, the causes are owner-only or pinned ops machinery (credentials, billing, host load, Security GATES v3 files under contrib/mac and ~/.ashlr-runs/bin, the self_aware.py producer itself), or the fixes already landed — report no-change and name the evidence.';
 
 /** The evidence pointers every prompt shares; the detector stream's consumers are named so the session can reproduce the fold. */
-const EVIDENCE = 'The evidence is <runs>/ledger/incidents.jsonl — the Eng Ops self_aware.py detector tick\'s append-only event ledger (rows carry detector + event: open/resolved/withdrawn/sample), one bounded tail read — shared with the autofix pass\'s IncidentStatusLine rows, which carry status/reason and no detector field. The same detector\'s derived journals, ledger/rq-outbox.jsonl (per-incident RQ outbox rows) and ledger/incident-lane.jsonl (per-lane lifecycle events), have no readers either. `phm autofix` consumes the INCIDENT-<key>.md bus files for per-incident fixes; this fold is the recurrence view those fixes never aggregate.';
+const EVIDENCE = 'The evidence is <runs>/ledger/incidents.jsonl — the Eng Ops self_aware.py detector tick\'s append-only event ledger (rows carry detector + event: open/resolved/withdrawn/sample), one bounded tail read — shared with the autofix pass\'s IncidentStatusLine rows, which carry status/reason and no detector field. The same detector\'s derived journals, ledger/rq-outbox.jsonl (per-incident RQ outbox rows) and ledger/incident-lane.jsonl (per-key work-lifecycle events), are folded by self-aware-work-backlog.ts for the minted work\'s own outcomes. `phm autofix` consumes the INCIDENT-<key>.md bus files for per-incident fixes; this fold is the recurrence view those fixes never aggregate.';
 
 function numText(n: number | null, unit = ''): string {
   return n === null ? 'unknown' : `${n}${unit}`;
