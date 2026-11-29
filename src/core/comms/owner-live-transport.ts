@@ -3,7 +3,7 @@
  * credential values. Email and Slack re-check the fixed ~/.ashlr owner; env
  * directory overrides are ignored. Tests inject fakes and do not send.
  */
-import { parseSlackThreadRef, isSlackUserId } from '../agents/slack-network.js';
+import { parseSlackThreadRef, isSlackUserId, isSlackBotId, isSlackAuthorId } from '../agents/slack-network.js';
 import { loadConfigAt } from '../config.js';
 import { OWNER_SECRET_HANDLES, fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings, type OwnerChannelTransport, type OwnerThreadSettings } from './owner-channel.js';
 import type { OwnerChannel } from './leader-mailbox.js';
@@ -63,10 +63,13 @@ export async function proveOwnerDirectMessage(call: SlackProbe, channelRef: stri
     const cursor = record(meta) ? meta.next_cursor : '';
     if (typeof cursor === 'string' && cursor.trim() !== '') return false;
     const ids = members.members;
-    if (!Array.isArray(ids) || ids.length !== 2 || ids.some(id => typeof id !== 'string') || !ids.includes(ownerId)) return false;
+    if (!Array.isArray(ids) || ids.length !== 2 || !ids.every(isSlackAuthorId) || ids[0] === ids[1] || !ids.includes(ownerId)) return false;
     const other = ids.find(id => id !== ownerId);
     const auth = await call('auth.test');
-    return other === auth.user_id || other === auth.bot_id;
+    if ((auth.user_id !== undefined && !isSlackUserId(auth.user_id)) ||
+        (auth.bot_id !== undefined && !isSlackBotId(auth.bot_id))) return false;
+    return (isSlackUserId(auth.user_id) && other === auth.user_id) ||
+      (isSlackBotId(auth.bot_id) && other === auth.bot_id);
   } catch {
     return false;
   }
