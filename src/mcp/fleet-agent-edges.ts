@@ -41,7 +41,10 @@
  * The result is the projection untouched plus the MCP envelope
  * metadata: `source` keeps missing/unavailable honest — an unreadable
  * store is never an invented empty edge list and `edges` stays null —
- * provider labels come only from sender metadata observed on the
+ * `messages` reports the agent-to-agent receipts the filters kept (null
+ * when the store could not be read) and `skipped` the damaged retained
+ * rows the tolerant scan dropped instead of failing the whole
+ * projection; provider labels come only from sender metadata observed on the
  * filtered receipts (a provider proven only by excluded traffic, a
  * missing or conflicting one stays null — unknown, never guessed), and
  * routing labels are claims, never authenticated identities; no message
@@ -155,10 +158,11 @@ export type FleetAgentEdgesResult = FleetEdges & {
  * identical projection `phm fleet edges` and `ashlr agents edges` run,
  * so the agent-to-agent filter, window bound, identity-label matching,
  * provider inference and missing/unavailable honesty can never diverge
- * between the CLI and this tool. The projection's `schema`, `source`
- * and `edges` pass through untouched — a missing or unreadable store
- * stays `missing`/`unavailable` with `edges` null, never an invented
- * empty list — under the standard MCP envelope metadata.
+ * between the CLI and this tool. The projection's `schema`, `source`,
+ * `edges`, `messages` and `skipped` pass through untouched — a missing
+ * or unreadable store stays `missing`/`unavailable` with `edges` and
+ * `messages` null, never an invented empty list — under the standard
+ * MCP envelope metadata.
  */
 export async function readFleetAgentEdges(
   args: FleetAgentEdgesArgs,

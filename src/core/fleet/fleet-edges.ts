@@ -1,4 +1,4 @@
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import { groupAddressTopicOf, isGroupPresenceBody } from './bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { AGENT_MESSAGE_KINDS, classify, parseSince, type AgentMessageKind } from './agent-messages.js';
@@ -7,7 +7,18 @@ import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
 
 export interface FleetEdgeEndpoint { address: string; provider: string | null }
 export interface FleetEdge { from: FleetEdgeEndpoint; to: FleetEdgeEndpoint; messages: number; messagesLastHour: number; lastAt: number }
-export interface FleetEdges { schema: 'fleet.edges.v1'; source: 'available' | 'missing' | 'unavailable'; edges: FleetEdge[] | null }
+export interface FleetEdges {
+  schema: 'fleet.edges.v1';
+  source: 'available' | 'missing' | 'unavailable';
+  edges: FleetEdge[] | null;
+  /** Agent-to-agent receipts every filter kept — the traffic the edges
+   * aggregate; null when `edges` is null (the store could not be read —
+   * unknown, never an invented count). */
+  messages: number | null;
+  /** Damaged retained rows the tolerant scan dropped; 0 when the store
+   * could not be read (the read failed wholesale, `source` says so). */
+  skipped: number;
+}
 
 /**
  * Address predicates over one envelope routing label, resolved by the read —
@@ -148,9 +159,18 @@ export const agentToAgent = (envelope: BusInboxReceipt['envelope']): boolean =>
 const edgeBodyRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
+/** The edges aggregate plus the matched-traffic count `fleet.edges.v1`
+ * reports: `messages` counts the agent-to-agent receipts every filter kept —
+ * exactly the rows the edge `messages` fields sum to — so the read can state
+ * how much traffic fed the links instead of implying it. */
+export interface FleetEdgesAggregate {
+  edges: FleetEdge[];
+  messages: number;
+}
+
 /** Routing labels are claims, not authenticated identities. Never expose message bodies. */
-export function projectFleetEdges(rows: BusInboxReceipt[], now = Date.now(), windowMinutes?: number,
-  addressFilter?: FleetEdgeAddressFilter, roomFilter?: FleetEdgeRoomFilter, slice?: FleetEdgeSlice): FleetEdge[] {
+export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.now(), windowMinutes?: number,
+  addressFilter?: FleetEdgeAddressFilter, roomFilter?: FleetEdgeRoomFilter, slice?: FleetEdgeSlice): FleetEdgesAggregate {
   if (windowMinutes !== undefined) {
     if (!Number.isInteger(windowMinutes) || windowMinutes < 1 || windowMinutes > 1440) throw new Error('Minutes must be 1..1440');
     rows = rows.filter(row => row.receivedAt > now - windowMinutes * 60_000 && row.receivedAt <= now);
@@ -200,8 +220,10 @@ export function projectFleetEdges(rows: BusInboxReceipt[], now = Date.now(), win
     names.add(envelope.sender.vendor); providers.set(envelope.from, names);
   }
   const providerFor = (address: string) => { const names = providers.get(address); return names?.size === 1 ? [...names][0]! : null; };
+  let messages = 0;
   for (const { envelope, receivedAt } of rows) {
     if (!agentToAgent(envelope)) continue;
+    messages++;
     const provider = providerFor(envelope.from);
     const key = JSON.stringify([envelope.from, envelope.to, provider]);
     const edge = edges.get(key);
@@ -209,7 +231,14 @@ export function projectFleetEdges(rows: BusInboxReceipt[], now = Date.now(), win
     if (edge) { edge.messages++; if (recent) edge.messagesLastHour++; edge.lastAt = Math.max(edge.lastAt, receivedAt); }
     else edges.set(key, { from: { address: envelope.from, provider }, to: { address: envelope.to, provider: providerFor(envelope.to) }, messages: 1, messagesLastHour: recent ? 1 : 0, lastAt: receivedAt });
   }
-  return [...edges.values()].sort((a, b) => b.lastAt - a.lastAt || a.from.address.localeCompare(b.from.address));
+  return { edges: [...edges.values()].sort((a, b) => b.lastAt - a.lastAt || a.from.address.localeCompare(b.from.address)), messages };
+}
+
+/** The links alone — `projectFleetEdgesAggregate` without the matched count,
+ * for callers (the map panes, the org reads) that want only the edges. */
+export function projectFleetEdges(rows: BusInboxReceipt[], now = Date.now(), windowMinutes?: number,
+  addressFilter?: FleetEdgeAddressFilter, roomFilter?: FleetEdgeRoomFilter, slice?: FleetEdgeSlice): FleetEdge[] {
+  return projectFleetEdgesAggregate(rows, now, windowMinutes, addressFilter, roomFilter, slice).edges;
 }
 
 /**
@@ -343,8 +372,14 @@ export function parseFleetEdgesQuery(input: FleetEdgesQueryInput, now = Date.now
 }
 
 export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
-  const source = inspectBusInbox(options).source;
-  if (source !== 'available') return { schema: 'fleet.edges.v1', source, edges: null };
+  // One frozen clock gates the scan's TTL filter and the projection's windows —
+  // the same bound the paged read kept per page, now a single tolerant pass.
+  let now = NaN;
+  try { now = (options.now ?? Date.now)(); } catch { /* an invalid clock reads unavailable below */ }
+  const scan = scanBusInbox({ root: options.root, now: () => now });
+  if (scan.source !== 'available') {
+    return { schema: 'fleet.edges.v1', source: scan.source, edges: null, messages: null, skipped: scan.skipped };
+  }
   const addressFilter = fleetEdgeAddressFilter(options);
   const roomFilter: FleetEdgeRoomFilter | undefined =
     options.channel === undefined && options.topic === undefined ? undefined
@@ -359,14 +394,6 @@ export function readFleetEdges(options: FleetEdgesOptions = {}): FleetEdges {
           ...(options.kind === undefined ? {} : { kind: options.kind }),
           ...(options.job === undefined ? {} : { job: options.job }),
           ...(options.contains === undefined ? {} : { contains: options.contains }) };
-  const rows: BusInboxReceipt[] = [];
-  let cursor = 0;
-  for (let page = 0; page <= BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ; page++) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, options);
-    if (result.status !== 'ok') return { schema: 'fleet.edges.v1', source: 'unavailable', edges: null };
-    rows.push(...result.messages);
-    if (result.messages.length < BUS_INBOX_MAX_READ || result.nextCursor <= cursor) return { schema: 'fleet.edges.v1', source, edges: projectFleetEdges(rows, options.now?.() ?? Date.now(), options.windowMinutes, addressFilter, roomFilter, slice) };
-    cursor = result.nextCursor;
-  }
-  return { schema: 'fleet.edges.v1', source: 'unavailable', edges: null };
+  const { edges, messages } = projectFleetEdgesAggregate(scan.rows, now, options.windowMinutes, addressFilter, roomFilter, slice);
+  return { schema: 'fleet.edges.v1', source: 'available', edges, messages, skipped: scan.skipped };
 }

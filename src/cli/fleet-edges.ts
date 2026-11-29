@@ -42,6 +42,10 @@ export async function cmdFleetEdges(args: string[]): Promise<number> {
   const parsed = parseFleetEdgesQuery(query);
   if (!parsed.ok) return 2;
   const result = readFleetEdges({ ...parsed.options, ...(root === undefined ? {} : { root }) });
-  console.log(json ? JSON.stringify(sanitizePublicJson(result)) : result.edges === null ? 'Agent message links unknown.' : result.edges.map(edge => `${String(sanitizePublicJson(edge.from.address))} → ${String(sanitizePublicJson(edge.to.address))}: ${edge.messages}`).join('\n') || 'No live agent messages.');
+  console.log(json ? JSON.stringify(sanitizePublicJson(result))
+    : result.edges === null ? 'Agent message links unknown.'
+    : [...result.edges.map(edge => `${String(sanitizePublicJson(edge.from.address))} → ${String(sanitizePublicJson(edge.to.address))}: ${edge.messages}`),
+      ...(result.edges.length === 0 ? ['No live agent messages.'] : []),
+      ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [])].join('\n'));
   return result.source === 'unavailable' ? 1 : 0;
 }
