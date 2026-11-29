@@ -267,6 +267,25 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   item while `state-persistence-failed` or `activation-refused` recurs;
   policy reasons like `budget-exhausted` never do. A missing or unreadable
   state file emits nothing —
+  and the resident daemon's own heartbeat journal, the metadata-only
+  `DaemonActivityRowV1` rows `writeDaemonActivity` appends to
+  `daemon-activity/<UTC-date>.jsonl` under the state home on every
+  lock-heartbeat beat and phase transition (otherwise only visible
+  through `phm fleet status`'s daemon card and the web journal model,
+  both point-in-time freshness views — and the tick ledger only sees
+  exits inside a recorded tick). Each daemon process run mints one
+  `instanceId`, and the loop's cleanup writes a final `stopping` row on
+  every handled exit, so an instance whose heartbeats stop on any other
+  phase provably never ran it — SIGKILL, an OOM kill, a native crash,
+  power loss or an ownership loss that suppressed the heartbeat. The
+  cell — unclean exits — becomes an item only while its count reaches
+  three across two distinct UTC days inside the 7-day window; clean
+  `stopping` exits and the possibly-live instance that owns the
+  journal's newest heartbeat never count, malformed lines drop like the
+  writer's contract, a truncated partition tail is stated as a lower
+  bound, and rows emit only for the fleet's own repository since the
+  journal describes this install's daemon and carries no repository
+  column —
   and the post-merge credit release funnel's recurring machinery
   failures, the per-reason skip tallies and source-completeness verdicts
   `sweepPostMergeCreditReleases` records on each producer-maintenance
@@ -1656,7 +1675,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   repository since the journals describe this install's host and
   maintenance policy and carry no repo column.
   Fleet, nightly, policy, local-gate, pass^k, friction, tick-health,
-  credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
+  daemon-activity, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
   claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
   source-yield, gateway-shadow, recheck, stuck-job, stray-stop, lesson-trial,
   work-market, dupcheck, improve-outcome, typed-route, branch-gardener,
