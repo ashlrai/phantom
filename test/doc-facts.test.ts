@@ -15,7 +15,7 @@
  * No network, no subprocesses.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TOP_LEVEL_COMMANDS, cmdCompletions } from '../src/cli/completions.js';
@@ -259,6 +259,14 @@ function docText(file: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** `node <path>` references that name a file in a companion repo's checkout,
+ * not this one — the doc says so (the Ashlr.AI Plugin's router "started as
+ * its manifest does"). Keyed file:path so a moved line still exempts the
+ * same reference. */
+const CROSS_REPO_NODE_SCRIPTS = new Set([
+  'docs/COMPANIONS.md:scripts/bootstrap.mjs',
+]);
+
 /** Every `--flag` spelled anywhere in src/ (code, help text, comments). */
 function sourceFlags(): Set<string> {
   const flags = new Set<string>();
@@ -341,12 +349,68 @@ function invocations(file: string): Invocation[] {
   return out;
 }
 
+interface NodeScriptRef {
+  file: string;
+  line: number;
+  span: string;
+  path: string;
+}
+
+/** A token that can only name a file inside this checkout: repo-relative,
+ * never a URL, absolute or home path, shell expansion, placeholder or
+ * parent-relative spelling. */
+function isRepoPath(token: string): boolean {
+  return token.includes('/')
+    && !token.startsWith('.')
+    && !token.startsWith('/')
+    && !token.startsWith('~')
+    && !token.includes('..')
+    && !/[<>"'`$*{}[\]|;&\\:]/.test(token)
+    && !token.endsWith('/');
+}
+
+/** Repo files a doc hands to `node` as the script to run
+ * (`node scripts/verify-changed.mjs`). The same spans invocations() walks are
+ * scanned; after each `node` the first non-flag token is the script slot, so
+ * later arguments — which may name files the script is expected to write —
+ * are never checked. `dist/` is build output the docs run only after
+ * `npm run build`, so a fresh checkout legitimately lacks it. */
+function nodeScriptRefs(file: string): NodeScriptRef[] {
+  const out: NodeScriptRef[] = [];
+  const lines = docText(file).split('\n');
+  let fenced = false;
+  lines.forEach((text, i) => {
+    if (/^\s*(```|~~~)/.test(text)) {
+      fenced = !fenced;
+      return;
+    }
+    const pre = text.lastIndexOf(PRE_LINE);
+    const spans = fenced || pre >= 0
+      ? [text.slice(pre + 1).replace(/\s+#.*$/, '').trim()]
+      : [...text.replace(/\\\|/g, '|').matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
+    for (const span of spans) {
+      for (const m of span.matchAll(/\bnode\s+/g)) {
+        const script = span
+          .slice(m.index + m[0].length)
+          .split(/\s+/)
+          .map((t) => t.replace(/^["'`]+|["'`.,;:!?)\]}>]+$/g, ''))
+          .find((t) => t !== '' && !t.startsWith('-'));
+        if (script !== undefined && isRepoPath(script) && !script.startsWith('dist/')) {
+          out.push({ file, line: i + 1, span, path: script });
+        }
+      }
+    }
+  });
+  return out;
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('agent docs name only real CLI commands, verbs and flags', () => {
   const all = [...DOCS, ...SITE_PAGES].flatMap(invocations);
+  const scriptRefs = [...DOCS, ...SITE_PAGES].flatMap(nodeScriptRefs);
 
   it('keeps companion server lists aligned with repo configuration', () => {
     // Read names only: never include server environment or credential values in diagnostics.
@@ -392,6 +456,20 @@ describe('agent docs name only real CLI commands, verbs and flags', () => {
 
   it('finds invocations to check', () => {
     expect(all.length).toBeGreaterThan(50);
+  });
+
+  it('finds node script references to check', () => {
+    // If the node-path pattern stops matching, documented `node <path>`
+    // commands go back to unchecked silently.
+    expect(scriptRefs.length).toBeGreaterThan(50);
+  });
+
+  it('every documented node script path exists', () => {
+    const bad = scriptRefs
+      .filter((ref) => !CROSS_REPO_NODE_SCRIPTS.has(`${ref.file}:${ref.path}`))
+      .filter((ref) => !existsSync(join(ROOT, ref.path)))
+      .map((ref) => `${ref.file}:${ref.line}: \`${ref.span}\` (${ref.path})`);
+    expect(bad, 'script path not found in the checkout; fix the doc line or the file').toEqual([]);
   });
 
   it('covers the source and built launchers contributor docs use', () => {

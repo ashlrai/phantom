@@ -59,7 +59,9 @@ for limits and approval requirements. Server registration does not prove readine
 - `test/doc-facts.test.ts` checks every `phm`/`ashlr` command, verb and flag
   shown in README, the ecosystem map and the agent docs against the CLI. When
   you rename or drop one, fix the doc line it names. It also compares companion
-  server lists with `.mcp.json` and documented npm scripts with `package.json`.
+  server lists with `.mcp.json`, documented npm scripts with `package.json`,
+  and every `node <path>` script the docs name against the checkout
+  (`dist/` build output exempt).
 - When running the CLI by hand, prefer `--help` with HOME set to a scratch
   directory; many commands act on `~/.ashlr`. `--help` and `-h` print usage
   and exit 0 without acting. For parseable output use `--json` where a command
