@@ -133,6 +133,15 @@
  *     by design and the incident gate borrows them for signatures, so
  *     a fleet whose wall protection stays disarmed looked like
  *     ordinary provider churn;
+ *   - the jobs ledger's adaptive-cap backoff receipts: the
+ *     {"event":"concurrency"} rows dispatchd's AIMD fleet-cap
+ *     controller appends per actual adjustment — from/to caps, the
+ *     closed-vocabulary reason and the per-signal danger zones
+ *     (concurrencyCapBacklogItems below). queue/concurrency.json
+ *     carries only the current cap and backoffs at the floor record
+ *     nothing, so a fleet whose cap keeps being driven down by
+ *     recurring host or provider pressure looked like ordinary quiet
+ *     periods;
  *   - the swapout-rate ledger's recurring memory evidence: the per-sample
  *     free_pct/swap_gb/swapouts_per_min rows the daemon's swapout-sync
  *     job folds from memstat.json into metrics/swapout-rate.jsonl —
@@ -2809,6 +2818,7 @@ import { commsRequestsBacklogItems } from './comms-requests-backlog.js';
 import { seatShadowEvidenceBacklogItems } from './seat-shadow-evidence-backlog.js';
 import { queueRerouteBacklogItems } from './queue-reroute-backlog.js';
 import { backoffSkipBacklogItems } from './backoff-skip-backlog.js';
+import { concurrencyCapBacklogItems } from './concurrency-cap-backlog.js';
 import { evalGateBacklogItems } from './eval-gate-backlog.js';
 import { teammateInboxBacklogItems } from './teammate-inbox-backlog.js';
 import { telemetrySpanBacklogItems } from './telemetry-span-backlog.js';
@@ -5075,6 +5085,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since jobs.jsonl describes this install's
   // dispatch machinery.
   await feed('backoffSkipBacklogItems', () => backoffSkipBacklogItems({ repo }));
+
+  // Adaptive-cap backoff receipts: the jobs ledger's
+  // {"event":"concurrency"} rows — dispatchd's AIMD fleet-cap
+  // controller (contrib/mac/concurrency.py, RQ-QUEUE-BATCH-1) records
+  // every actual cap adjustment with its from/to, the closed-vocabulary
+  // reason ('backoff <danger zones>', 'raise headroom', 'bounds') and
+  // the per-signal ok|warn|danger zones. Until now no reader folded
+  // them: queue/concurrency.json carries only the current cap, so a
+  // fleet whose cap keeps being driven down by recurring host or
+  // provider pressure looked like ordinary quiet periods — and once
+  // the cap reaches the floor further backoffs record nothing at all.
+  // A cell emits only at the recurring bars of adjustments across
+  // distinct UTC days inside the window, rows validate under the
+  // producer's contract (a backoff row's reason suffix must equal its
+  // zones map's danger set), truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the items
+  // since jobs.jsonl describes this install's dispatch machinery.
+  await feed('concurrencyCapBacklogItems', () => concurrencyCapBacklogItems({ repo }));
 
   // iMessage teammate inbox: every allowlisted non-Mason iMessage text
   // that is not a fleet task peer lands in
