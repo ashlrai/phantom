@@ -902,7 +902,12 @@ describe('scorecardTrendBacklogItems', () => {
     const items = await scorecardTrendBacklogItems({
       repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
     });
-    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-memory-footprint-rise']);
+    // Same 3 merges over 75% more GB·h also drops merges-per-GB·hour
+    // 0.15 → 0.0857 — the yield-axis sibling fires alongside.
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-memory-footprint-rise',
+      'fleet-scorecard-7d-memory-efficiency-drop',
+    ]);
     const item = items[0]!;
     expect(validBacklogItem(item)).not.toBeNull();
     expect(item.prompt).toContain('2 GB·h/job');
@@ -965,6 +970,134 @@ describe('scorecardTrendBacklogItems', () => {
     expect(await scorecardTrendBacklogItems({
       repo: 'ashlrai/phantom',
       history: mk({ rssGbHours: 35, jobs: null }, { rssGbHours: 20, jobs: 10 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+  });
+
+  it('emits a memory-efficiency-drop item when merges per GB·hour of job memory fall to ≤2/3 on ≥5-job, ≥3-merge endpoints', async () => {
+    const mk = (newest: MemoryInit, prior: MemoryInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ memory: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    // Yield collapse on flat spend: 4 merges / 20 GB·h = 0.2 → 2 / 20 = 0.1.
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(
+        { rssGbHours: 20, jobs: 10, impact: 2, impactPerGbHour: 0.1 },
+        { rssGbHours: 20, jobs: 10, impact: 4, impactPerGbHour: 0.2 },
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-memory-efficiency-drop']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('0.2 → 0.1 merges/GB·h');
+    expect(item.prompt).toContain('4 realized merge(s)');
+    expect(item.prompt).toContain('2 merge(s)');
+    expect(item.prompt).toContain('20 GB·h');
+    expect(item.prompt).toContain('10 job(s)');
+    expect(item.prompt).toContain('jobs.jsonl');
+    expect(item.prompt).toContain('no-change');
+    // Terminal collapse: the recorded cohort bought zero merges at the newest endpoint.
+    const collapsed = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(
+        { rssGbHours: 20, jobs: 10, impact: 0, impactPerGbHour: 0 },
+        { rssGbHours: 20, jobs: 10, impact: 4, impactPerGbHour: 0.2 },
+      ),
+      now: new Date(NOW),
+    });
+    expect(collapsed.map((i) => i.id)).toEqual(['fleet-scorecard-7d-memory-efficiency-drop']);
+  });
+
+  it('co-fires with memory-footprint-rise when RSS·hours growth drives the yield drop', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const adverse = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        memory: adverse
+          // Same 4 merges over doubled spend: 0.2 → 0.1 merges/GB·h while
+          // per-job footprint climbs 2 → 4 GB·h/job.
+          ? { rssGbHours: 40, jobs: 10, impact: 4, impactPerGbHour: 0.1 }
+          : { rssGbHours: 20, jobs: 10, impact: 4, impactPerGbHour: 0.2 },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-memory-footprint-rise',
+      'fleet-scorecard-7d-memory-efficiency-drop',
+    ]);
+  });
+
+  it('keeps memory-efficiency-drop honest: thin jobs, thin prior merges, sub-bar drops, improvements, degraded sections and null siblings stay quiet', async () => {
+    const mk = (newest: MemoryInit, prior: MemoryInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ memory: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    const adverseNewest: MemoryInit = { rssGbHours: 20, jobs: 10, impact: 0, impactPerGbHour: 0 };
+    const healthyPrior: MemoryInit = { rssGbHours: 20, jobs: 10, impact: 4, impactPerGbHour: 0.2 };
+    // Prior endpoint under the ≥5-job volume bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(adverseNewest, { ...healthyPrior, jobs: 4 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Prior endpoint under the ≥3 recorded-merge bar — a one-merge ratio is noise.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(adverseNewest, { rssGbHours: 20, jobs: 10, impact: 2, impactPerGbHour: 0.1 }),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // 0.2 → 0.15 merges/GB·h is a 25% fall, under the ≤2/3 bar.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(
+        { rssGbHours: 20, jobs: 10, impact: 3, impactPerGbHour: 0.15 },
+        healthyPrior,
+      ),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Improvement emits nothing.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(
+        { rssGbHours: 20, jobs: 10, impact: 8, impactPerGbHour: 0.4 },
+        { rssGbHours: 20, jobs: 10, impact: 4, impactPerGbHour: 0.2 },
+      ),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // A degraded memory section at the newest endpoint can never fire.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ ...adverseNewest, sq: DEGRADED_SQ }, healthyPrior),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Null impact or rssGbHours siblings are unknown — the evidence line cannot be formed.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ ...adverseNewest, impact: null }, healthyPrior),
+      now: new Date(NOW),
+    })).toEqual([]);
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk({ ...adverseNewest, rssGbHours: null }, healthyPrior),
+      now: new Date(NOW),
+    })).toEqual([]);
+    // Snapshots predating the impact fields simply never fire.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: mk(
+        { rssGbHours: 20, jobs: 10, impactPerGbHour: 0 },
+        { rssGbHours: 20, jobs: 10, impactPerGbHour: 0.2 },
+      ),
       now: new Date(NOW),
     })).toEqual([]);
   });

@@ -20,8 +20,9 @@
  * judgment or whose verdict waits doubled at the tail while the
  * median held, whose filed proposals increasingly carried no usable diff,
  * or whose proposal, lesson and verified-skill-card writers silently
- * stalled, or whose recorded jobs keep holding more memory·time each,
- * or whose newest persisted eval resolve rate kept sliding, only ever
+ * stalled, or whose recorded jobs keep holding more memory·time each
+ * or keep buying fewer merges per GB·hour of it, or whose newest
+ * persisted eval resolve rate kept sliding, only ever
  * showed up inside a chart someone had to open — the self-improvement
  * loop's own north
  * star never became work. scorecardTrendBacklogItems folds each
@@ -125,7 +126,15 @@
  *    endpoints recorded ≥SCORECARD_MEMORY_MIN_JOBS memory-accounted
  *    jobs, the prior window's total RSS·hours was positive, and the
  *    newest per-job RSS·hours reached ≥SCORECARD_MEMORY_RISE_RATIO
- *    times the prior's; skill-cards-stall fires when the prior
+ *    times the prior's; memory-efficiency-drop only when both
+ *    endpoints recorded ≥SCORECARD_MEMORY_MIN_JOBS memory-accounted
+ *    jobs, the prior endpoint landed ≥SCORECARD_MEMORY_MIN_IMPACT
+ *    realized merges among them, both endpoints' impact, rssGbHours
+ *    and jobs siblings recorded, and the newest impactPerGbHour —
+ *    recorded merges per GB·hour of job memory — fell to at most
+ *    1/SCORECARD_MEMORY_RISE_RATIO of the prior's, the yield-axis
+ *    complement footprint-rise cannot see when job volume grows
+ *    proportionally with spend; skill-cards-stall fires when the prior
  *    endpoint recorded ≥SCORECARD_SKILL_CARDS_BASELINE
  *    'skill-library:written' rows and the newest recorded zero —
  *    verified-skill-card minting is the positive-side twin of
@@ -277,6 +286,13 @@ const SCORECARD_PARTIAL_SHARE_JUMP = 0.2;
 const SCORECARD_MEMORY_MIN_JOBS = 5;
 /** Per-job RSS·hour rise ratio that counts as a regression. */
 const SCORECARD_MEMORY_RISE_RATIO = 1.5;
+/**
+ * Realized merges among memory-accounted jobs the prior endpoint must
+ * record before its merges-per-GB·hour yield can speak — the same
+ * small-volume bar the token and engine merge signals use, since a
+ * ratio built on one recorded merge is that merge's idiosyncrasy.
+ */
+const SCORECARD_MEMORY_MIN_IMPACT = 3;
 /** Realized merges a byEngine cell must record at the prior endpoint before a stall can speak. */
 const ENGINE_MERGE_PRIOR_MIN = 3;
 /** Continued dispatches a stalled byEngine cell must still record at the newest endpoint. */
@@ -417,6 +433,11 @@ function gbHours(value: number): string {
   return Number.isFinite(value) ? `${Number(value.toPrecision(3))}` : 'unknown';
 }
 
+/** Merges-per-GB·hour yield figures quoted the way an investigator reads them; NaN stays 'unknown'. */
+function perGbHour(value: number): string {
+  return Number.isFinite(value) ? `${Number(value.toPrecision(3))}` : 'unknown';
+}
+
 /** Token counts quoted compactly the way an investigator reads them. */
 function tokens(value: number): string {
   if (!Number.isFinite(value)) return 'unknown';
@@ -447,6 +468,10 @@ const proposalFiled = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'proposals', 'filed');
 const memoryJobs = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'memory', 'jobs');
+const memoryRssGbHours = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'memory', 'rssGbHours');
+const memoryImpact = (record: ScorecardSnapshotRecord): EndpointValue =>
+  endpointValue(record, 'memory', 'impact');
 const capabilityTotal = (record: ScorecardSnapshotRecord): EndpointValue =>
   endpointValue(record, 'capability', 'latest.total');
 const capabilityResolved = (record: ScorecardSnapshotRecord): EndpointValue =>
@@ -901,6 +926,39 @@ const SIGNALS: readonly SignalSpec[] = [
     },
     body: `memory.rssGbHours is the time-weighted RSS integral across the window's MemoryJobRecords — every recorded job's process tree sampled about once a second and integrated (JobMemoryAccumulator in src/core/memory/job-accounting.ts; the account-job bridge appends records to ~/.ashlr/jobs.jsonl via appendMemoryJobRecord, and computeMemoryImpact in src/core/fleet/scorecard.ts folds them into the scorecard's optional memory section). memory.jobs counts the records, so the compared figure is per-job: a ≥50% week-over-week rise at comparable job volume means each recorded job held more memory·time — check for larger model contexts or bigger diffs, memory leaks in long-running seats, jobs simply running longer (GB·hours integrates time, so duration growth reads the same way), or a sampling-coverage change (a record whose observedMs cannot cover its span degrades the whole section rather than silently shifting the average). The same section's impact and impactPerGbHour show whether the footprint bought realized merges; \`phm fleet scorecard --json\` exposes selfEvaluation.memory live, and the section rides inside each persisted snapshot — the trend points the Growth charts plot do not carry it, so a sustained footprint move only ever showed up inside a JSON blob someone had to open.`,
     title: (window) => `Fleet scorecard ${window}: recorded job memory footprint up ≥50% per job week over week`,
+  },
+  {
+    key: 'memory-efficiency-drop',
+    section: 'memory',
+    field: 'impactPerGbHour',
+    sectionName: 'memory',
+    fires: ({ prior, newest, priorValue, newestValue }) => {
+      const priorJobs = memoryJobs(prior.record);
+      const newestJobs = memoryJobs(newest.record);
+      const priorImpact = memoryImpact(prior.record);
+      const newestImpact = memoryImpact(newest.record);
+      const priorRss = memoryRssGbHours(prior.record);
+      const newestRss = memoryRssGbHours(newest.record);
+      return priorJobs !== undefined && newestJobs !== undefined &&
+        priorJobs >= SCORECARD_MEMORY_MIN_JOBS && newestJobs >= SCORECARD_MEMORY_MIN_JOBS &&
+        priorImpact !== undefined && newestImpact !== undefined &&
+        priorImpact >= SCORECARD_MEMORY_MIN_IMPACT &&
+        priorRss !== undefined && priorRss > 0 &&
+        newestRss !== undefined && newestRss > 0 &&
+        priorValue > 0 &&
+        newestValue * SCORECARD_MEMORY_RISE_RATIO <= priorValue;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) => {
+      const priorJobs = memoryJobs(prior.record);
+      const newestJobs = memoryJobs(newest.record);
+      const priorImpact = memoryImpact(prior.record);
+      const newestImpact = memoryImpact(newest.record);
+      const priorRss = memoryRssGbHours(prior.record);
+      const newestRss = memoryRssGbHours(newest.record);
+      return `- ${window} recorded merges per GB·hour of job memory: ${perGbHour(priorValue)} → ${perGbHour(newestValue)} merges/GB·h (${utcDay(prior.tsMs)} → ${utcDay(newest.tsMs)}) — ${shown(priorImpact)} realized merge(s) among memory-accounted jobs over ${gbHours(priorRss ?? Number.NaN)} GB·h across ${shown(priorJobs)} job(s) → ${shown(newestImpact)} merge(s) over ${gbHours(newestRss ?? Number.NaN)} GB·h across ${shown(newestJobs)} job(s); at or below ${Math.round((1 / SCORECARD_MEMORY_RISE_RATIO) * 100)}% of the prior against the ≥${SCORECARD_MEMORY_MIN_JOBS}-job and ≥${SCORECARD_MEMORY_MIN_IMPACT}-merge volume bars.`;
+    },
+    body: `memory.impactPerGbHour is computeMemoryImpact's yield ratio (src/core/fleet/scorecard.ts): impact counts this window's authenticated realized merges whose jobId matches a MemoryJobRecord — the account-job bridge's per-job RSS·time records appended to ~/.ashlr/jobs.jsonl — divided by rssGbHours, the summed time-weighted RSS integral across those records; the writer nulls it when the denominator is not positive, so a defined figure always means recorded memory·time bought recorded merges. memory-footprint-rise watches the per-job denominator; this signal watches the yield — merges per GB·hour is the resource-efficiency axis the north star's cost-per-merge-down claim actually measures. A ≥33% week-over-week fall at ≥${SCORECARD_MEMORY_MIN_JOBS} recorded jobs and ≥${SCORECARD_MEMORY_MIN_IMPACT} prior-endpoint merges among them means each recorded GB·hour is converting into fewer merges — separate the causes on the quoted snapshots: rssGbHours up with impact flat is footprint or duration growth (memory-footprint-rise may co-fire — GB·hours integrates time, so longer jobs read the same way); impact down with rssGbHours flat means the memory-recorded cohort stopped landing merges — check whether merges moved onto jobs the account-job bridge does not record (telemetry coverage decoupling — the section stays healthy while describing an unrepresentative cohort) or the cohort's dispatched work stopped shipping (engine-merge-stall names the lanes); both moving means spend grew while yield fell. \`phm fleet scorecard --json\` exposes selfEvaluation.memory live.`,
+    title: (window) => `Fleet scorecard ${window}: merges per GB·hour of recorded job memory down ≥33% week over week`,
   },
   {
     key: 'skill-cards-stall',
