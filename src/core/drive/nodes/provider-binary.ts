@@ -58,6 +58,22 @@ export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): s
         join(home, '.proto', 'shims'), join(home, '.deno', 'bin')]
       : []),
     '/usr/bin', '/bin', '/snap/bin'];
+  // Linux package-manager and OS-profile locations, appended after the
+  // literal so they resolve only when nothing earlier exists: Linuxbrew
+  // keeps Homebrew's prefix under /home/linuxbrew, NixOS exposes system
+  // packages under /run/current-system plus the default nix profile, `nix
+  // profile` installs under the per-user state profile, Guix under
+  // ~/.guix-profile, per-user snaps under ~/snap and Flatpak's exported CLI
+  // symlinks under its exports dirs. On macOS and Windows none of these
+  // paths exist.
+  dirs.push('/home/linuxbrew/.linuxbrew/bin', '/run/current-system/sw/bin',
+    '/nix/var/nix/profiles/default/bin', '/var/lib/flatpak/exports/bin',
+    ...(isAbsolute(home)
+      ? [join(home, '.nix-profile', 'bin'),
+        join(home, '.local', 'state', 'nix', 'profiles', 'profile', 'bin'),
+        join(home, '.guix-profile', 'bin'), join(home, 'snap', 'bin'),
+        join(home, '.local', 'share', 'flatpak', 'exports', 'bin')]
+      : []));
   return [...new Set(dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)))];
 }
 
