@@ -36,8 +36,12 @@ export { readOwnerPairPending, type OwnerPairPendingRead, type OwnerPairPendingS
 
 export const PAIR_TEXT = 'Phantom: reply YES to get fleet updates here.';
 export const PAIR_TTL_MS = 24 * 60 * 60 * 1000;
+/** Automatic invitations that may expire unanswered before the self-tick stops until Mason pairs by hand. */
+export const PAIR_AUTO_MAX_UNANSWERED = 2;
 
-export interface PairState { pending: PairPending | null; lastStartAt: number | null; /** Set by unpair: the self-tick does not pair again until Mason runs pair. */ autoOff: boolean }
+export interface PairState { pending: PairPending | null; lastStartAt: number | null; /** Set by unpair: the self-tick does not pair again until Mason runs pair. */ autoOff: boolean;
+  /** Automatic invitations that expired with no reply; at PAIR_AUTO_MAX_UNANSWERED the self-tick stops. A manual start or a bind resets it. */
+  autoUnanswered: number }
 
 /** `fromMe` is a row Mason's own Apple ID sent, e.g. his YES typed on the phone into the self-chat. */
 export interface PairInbound { rowid: number; text: string; handle: string; fromMe?: boolean }
@@ -65,7 +69,7 @@ export interface OwnerPairStatusV1 {
 
 export type PairStartResult =
   | { status: 'pending'; handles: string[]; since: number }
-  | { status: 'already-paired' | 'already-pending' | 'too-soon' | 'none-found' | 'send-failed' | 'messages-unreadable' | 'bad-handle' };
+  | { status: 'already-paired' | 'already-pending' | 'too-soon' | 'auto-stopped' | 'none-found' | 'send-failed' | 'messages-unreadable' | 'bad-handle' };
 export type PairCheckResult =
   | { status: 'none' | 'waiting' | 'expired' | 'unreadable' }
   | { status: 'bound'; confirmed: boolean; reason?: string };
@@ -77,13 +81,14 @@ const clock = (deps: PairDeps): number => (deps.now ?? Date.now)();
 // State file
 // ---------------------------------------------------------------------------
 
-function emptyState(): PairState { return { pending: null, lastStartAt: null, autoOff: false }; }
+function emptyState(): PairState { return { pending: null, lastStartAt: null, autoOff: false, autoUnanswered: 0 }; }
 
 export function readPairState(configDir: string): PairState {
   try {
     const raw = JSON.parse(readFileSync(join(configDir, 'comms', OWNER_PAIR_STATE_FILE), 'utf8')) as Record<string, unknown>;
     return { pending: parsePendingRecord(raw.pending),
-      lastStartAt: Number.isFinite(raw.lastStartAt) ? raw.lastStartAt as number : null, autoOff: raw.autoOff === true };
+      lastStartAt: Number.isFinite(raw.lastStartAt) ? raw.lastStartAt as number : null, autoOff: raw.autoOff === true,
+      autoUnanswered: Number.isInteger(raw.autoUnanswered) && (raw.autoUnanswered as number) >= 0 ? raw.autoUnanswered as number : 0 };
   } catch { return emptyState(); }
 }
 
@@ -177,9 +182,10 @@ export function readOwnerPairStatus(configDir: string): OwnerPairStatusV1 {
     const confirmed = readCommsLimits(configDir).state === 'confirmed';
     return { schema: 'owner-pair.status.v1', state: 'paired', line: `paired (${mask(bound)})`, confirmed };
   }
-  const pending = readPairState(configDir).pending;
+  const { pending, autoUnanswered } = readPairState(configDir);
   if (pending) return { schema: 'owner-pair.status.v1', state: 'waiting', line: `waiting for YES (sent to ${pending.handles.length})`, since: new Date(pending.startedAt).toISOString(), sent: pending.handles.length };
-  return { schema: 'owner-pair.status.v1', state: 'not-paired', line: 'not paired' };
+  return { schema: 'owner-pair.status.v1', state: 'not-paired',
+    line: autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED ? `not paired (automatic invitations stopped after ${PAIR_AUTO_MAX_UNANSWERED} unanswered; run phm owner pair imessage)` : 'not paired' };
 }
 
 /** Send the one pairing text to each own handle (cap 4) and record one pending pair. `auto` is the self-tick: at most one start per 24 h. */
@@ -191,6 +197,7 @@ export async function startOwnerPair(deps: PairDeps, input: { handle?: string; a
   if (explicit !== undefined && !IMESSAGE_HANDLE_RE.test(explicit)) return { status: 'bad-handle' };
   const live = state.pending && state.pending.expiresAt > now ? state.pending : null;
   if (live && (explicit === undefined || live.handles.some(h => h.toLowerCase() === explicit.toLowerCase()))) return { status: 'already-pending' };
+  if (input.auto && state.autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED) return { status: 'auto-stopped' };
   if (input.auto && (state.autoOff || (state.lastStartAt !== null && now - state.lastStartAt < PAIR_TTL_MS))) return { status: 'too-soon' };
 
   // --handle narrows to one; otherwise every own handle found is Mason's.
@@ -201,7 +208,8 @@ export async function startOwnerPair(deps: PairDeps, input: { handle?: string; a
   const sent: string[] = [];
   for (const handle of targets) if (await deps.bridge.send(handle, PAIR_TEXT)) sent.push(handle);
   if (sent.length === 0) return { status: 'send-failed' };
-  writePairState(deps.configDir, { pending: { handles: sent, startedAt: now, expiresAt: now + PAIR_TTL_MS, afterRowId }, lastStartAt: now, autoOff: false });
+  writePairState(deps.configDir, { pending: { handles: sent, startedAt: now, expiresAt: now + PAIR_TTL_MS, afterRowId }, lastStartAt: now, autoOff: false,
+    autoUnanswered: input.auto ? state.autoUnanswered : 0 });
   return { status: 'pending', handles: sent, since: now };
 }
 
@@ -236,7 +244,7 @@ async function bindOwnerHandle(configDir: string, handle: string, state: PairSta
     const done = writeNetwork(configDir, (text, section) => withIdentity(text, section, handle), ['team', 'mason']);
     if (!done) return { status: 'waiting' };
   }
-  writePairState(configDir, { ...state, pending: null });
+  writePairState(configDir, { ...state, pending: null, autoUnanswered: 0 });
   // A YES from an own handle is the owner's proof. The confirmation goes through the owner-gated
   // route's handler-level function, which stays the only caller of the confirm writer. Loaded on
   // demand: the web layer is heavy and the self-tick needs it only here.
@@ -252,7 +260,7 @@ export function unpairOwner(configDir: string): { status: 'unpaired' | 'not-pair
   const state = readPairState(configDir);
   const wasBound = boundHandle(configDir) !== undefined;
   if (wasBound && !writeNetwork(configDir, (text, section) => withoutIdentity(text, section), ['mason', 'team'])) return { status: 'failed' };
-  writePairState(configDir, { pending: null, lastStartAt: state.lastStartAt, autoOff: true });
+  writePairState(configDir, { pending: null, lastStartAt: state.lastStartAt, autoOff: true, autoUnanswered: state.autoUnanswered });
   return { status: wasBound || state.pending ? 'unpaired' : 'not-paired' };
 }
 
@@ -273,6 +281,8 @@ export async function pairTick(deps: PairDeps): Promise<PairTickReport> {
     if (checked.status === 'unreadable') return { action: 'waiting', detail: 'Messages replies are unreadable; YES cannot currently be checked' };
     if (checked.status !== 'expired') return { action: 'waiting', detail: sentLine(readPairState(deps.configDir).pending?.handles.length ?? 0) };
     expired = true;
+    const after = readPairState(deps.configDir);
+    writePairState(deps.configDir, { ...after, autoUnanswered: after.autoUnanswered + 1 });
   }
   const started = await startOwnerPair(deps, { auto: true });
   if (started.status === 'pending') return { action: 'started', detail: sentLine(started.handles.length) };
