@@ -199,7 +199,7 @@ export function planOffload(input: OffloadInputs): { moves: OffloadMove[]; stays
     // <cap>-worktree pack that is not shipped, and a read-only row needs the
     // node to advertise its <cap>-file pack cap.
     const pack = remotePackFor(job.id, remoteCap);
-    if (pack.writes && !NODE_BRIDGE_WORKTREE_PACK_ENABLED) { stay(`the ${job.lane} lane cannot run code-writing jobs on another computer yet; waiting here`); continue; }
+    if (pack.writes && !NODE_BRIDGE_WORKTREE_PACK_ENABLED) { stay(`the ${job.lane} lane cannot run code-writing jobs on another computer — the ${pack.pack} pack is not shipped yet; waiting here`); continue; }
     const packCap = `pack:${pack.pack}`;
     const laneReady = pool.filter(c => c.slots > 0 && c.lanes.has(remoteCap));
     const open = laneReady.filter(c => c.row.lanes !== UNKNOWN && c.row.lanes.includes(packCap))

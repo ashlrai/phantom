@@ -129,9 +129,9 @@ function noReadyNodeWhy(pool: NodesView, lane: string, match: string, selfOnly: 
  * host-bound row or a code-writing row while the worktree pack is inert.
  * The lane may have remote capacity; this row cannot use it, so the blocker
  * is this computer's own readiness for the lane. */
-function boundJobWhy(pool: NodesView, lane: string, match: string, kind: 'host-bound' | 'code-writing'): string {
+function boundJobWhy(pool: NodesView, lane: string, match: string, kind: 'host-bound' | 'code-writing', packName: string | null = null): string {
   const lead = kind === 'host-bound' ? 'this job is bound to this computer'
-    : `the ${lane} lane cannot run code-writing jobs on another computer yet`;
+    : `the ${lane} lane cannot run code-writing jobs on another computer — the ${packName ?? 'worktree'} pack is not shipped yet`;
   const self = pool.nodes.find(n => n.isSelf);
   if (self === undefined) return `${lead}; this computer is not in the node view`;
   if (self.lanes === UNKNOWN) return `${lead}; this computer's lanes are unknown`;
@@ -189,7 +189,7 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
         const entry = starved.get(job.lane) ?? { lane: job.lane, jobs: 0, why: '' };
         entry.jobs += 1;
         entry.why = selfOnly ? noReadyNodeWhy(all, job.lane, match, true)
-          : hostBound || packInert ? boundJobWhy(all, job.lane, match, hostBound ? 'host-bound' : 'code-writing')
+          : hostBound || packInert ? boundJobWhy(all, job.lane, match, hostBound ? 'host-bound' : 'code-writing', pack?.pack ?? null)
             : noReadyNodeWhy(all, job.lane, match, false, packCap);
         starved.set(job.lane, entry);
         continue;
