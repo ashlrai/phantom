@@ -60,6 +60,15 @@
  *     so the self-improvement loop's own machinery degrading becomes work
  *     instead of sitting in a state file `phm daemon status` only ever
  *     shows the last tick of;
+ *   - the daemon-activity heartbeat journal's recurring unclean exits:
+ *     the per-beat DaemonActivityRowV1 rows writeDaemonActivity appends
+ *     to daemon-activity/<UTC-date>.jsonl — an instance whose heartbeats
+ *     stop on any phase but 'stopping' never ran the loop's cleanup, so
+ *     recurring unclean exits (SIGKILL, OOM, native crash, power loss,
+ *     suppressed ownership-loss heartbeat) become work instead of looking
+ *     like a healthy heartbeat between restarts to the point-in-time
+ *     readers `phm fleet status` and the web journal model
+ *     (daemonActivityBacklogItems below);
  *   - the post-merge credit release funnel's recurring machinery
  *     failures: the per-reason skip tallies and source-completeness
  *     verdicts sweepPostMergeCreditReleases records on each daemon tick's
@@ -3109,6 +3118,7 @@ import { orderNoticeBacklogItems } from './order-notice-backlog.js';
 import { orderResultsBacklogItems } from './order-results-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
+import { daemonActivityBacklogItems } from './daemon-activity-backlog.js';
 import { repairHandoffBacklogItems } from './repair-handoff-backlog.js';
 import { dispatchProductionBacklogItems } from './dispatch-production-backlog.js';
 import { catalogRefreshBacklogItems } from './catalog-refresh-backlog.js';
@@ -3387,6 +3397,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // while its phase or reason recurs inside the 7-day window and only for
   // the fleet's own repository.
   await feed('tickHealthBacklogItems', () => tickHealthBacklogItems({ repo }));
+
+  // Daemon-activity heartbeat journal: the resident daemon's own
+  // liveness ledger — one metadata-only row per lock-heartbeat beat and
+  // phase transition, partitioned per UTC day — becomes backlog items
+  // too. Until now its only readers were point-in-time freshness views
+  // (`phm fleet status`'s daemon card, the web journal model), so a
+  // daemon that kept dying uncleanly looked healthy between restarts;
+  // the tick ledger only sees exits inside a recorded tick. An instance
+  // whose heartbeats stop on any phase but 'stopping' provably never ran
+  // the loop's cleanup — SIGKILL, OOM, native crash, power loss or a
+  // suppressed ownership-loss heartbeat — and recurring unclean exits
+  // become work. Same bounded no-follow partition reads; an item emits
+  // only at the recurring bars inside the 7-day window and only for the
+  // fleet's own repository.
+  await feed('daemonActivityBacklogItems', () => daemonActivityBacklogItems({ repo }));
 
   // Unattended discovery pass journal: the per-source errors autoDiscover's
   // discoverBacklog pass records — feed() isolation catches, GitHub poll
