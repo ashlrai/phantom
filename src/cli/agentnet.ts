@@ -1,5 +1,5 @@
 import { readPeerInbox, sendPeerMessage, type PeerBusOptions } from '../core/agentnet/peer-bus.js';
-import { peerInboxMessageMatches, parsePeerInboxFilters } from '../core/agentnet/peer-inbox.js';
+import { peerInboxMessageMatches, parsePeerInboxFilters, type PeerInboxFilterInput } from '../core/agentnet/peer-inbox.js';
 import { agentnetPaths, listPeers, proposeSlackAction, type PeerSession } from '../core/agentnet/slack-identities.js';
 import { consumePeerWork } from '../core/agentnet/work-dispatch.js';
 import { readEnvironmentCredential } from '../core/integrations/secrets.js';
@@ -15,7 +15,7 @@ phm agentnet peers list [--json]
 phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]
 phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]
 phm agentnet peers post <to> <work-json> [--json]
-phm agentnet peers dispatch [--after <cursor>] [--apply] [--json]
+phm agentnet peers dispatch [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]
 phm agentnet channels propose <name> [--apply] [--json]
 phm agentnet identity register <callsign> [--json]`;
 /** The flags only `peers read` accepts; every other verb refuses them. */
@@ -24,6 +24,9 @@ const READ_FILTER_FLAGS = new Set(['--from', '--exclude-from', '--to', '--since'
 const FEED_VALUE_FLAGS = new Set(['--status', '--repo', '--provider', '--tier', '--owner', '--exclude-owner', '--channel', '--topic', '--limit']);
 /** The read-only filter names `peers work-feed` refuses — its query has no sender, kind or thread dimension. */
 const FEED_READ_ONLY_FLAGS = ['--from', '--exclude-from', '--kind', '--body-kind', '--priority', '--peer-kind'] as const;
+/** The read-filter flags `peers dispatch` accepts — the subset that can match an admitted `work.post`
+ * proposal; the kind/peer-kind/thread/result dimensions a work.post never carries stay refused. */
+const DISPATCH_FILTER_FLAGS = new Set(['--from', '--exclude-from', '--to', '--since', '--before', '--contains', '--id', '--priority', '--job']);
 /** Every flag name `peers work-feed` consumes; each maps to the same-named `parseBusWorkFeedQuery` key. */
 const FEED_QUERY_KEYS = ['status', 'job', 'repo', 'provider', 'tier', 'to', 'owner', 'excludeOwner',
   'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'limit'] as const;
@@ -135,8 +138,24 @@ export async function cmdAgentnet(args: string[], options: PeerBusOptions = {}, 
         ? { ...feed, framed: frameBusWorkFeed(cli, formatBusWorkFeed(feed)) }
         : feed;
     }
+    else if (group === 'peers' && verb === 'dispatch') {
+      // dispatch accepts only the work.post-matchable read-filter subset; feed flags,
+      // --frame, --reply-to/--thread and the kind/peer-kind/result read filters stay refused.
+      if (positional.length !== 2 || replyTo !== undefined || threadId !== undefined ||
+          hasFeedFlags || hasFrame || !Object.keys(readFilters).every(flag => DISPATCH_FILTER_FLAGS.has(flag))) {
+        console.error(usage); return 2;
+      }
+      const filters: PeerInboxFilterInput = {};
+      for (const [flag, key] of [['--from', 'from'], ['--exclude-from', 'excludeFrom'], ['--to', 'to'],
+        ['--since', 'since'], ['--before', 'before'], ['--contains', 'contains'],
+        ['--id', 'id'], ['--priority', 'priority'], ['--job', 'job']] as const) {
+        const value = readFilters[flag];
+        if (value !== undefined) filters[key] = value;
+      }
+      result = await consumePeerWork(session,
+        { apply, after, ...(Object.keys(filters).length ? { filters } : {}) }, options);
+    }
     else if (hasReadFilters || hasFeedFlags || hasFrame) return 2;
-    else if (group === 'peers' && verb === 'dispatch' && positional.length === 2 && !replyTo && !threadId) result = await consumePeerWork(session, { apply, after }, options);
     else if (after !== undefined) return 2;
     else if (group === 'peers' && verb === 'mesh' && positional.length === 2 && !apply && !replyTo && !threadId) {
       result = readPeerFleet('mesh', session, options);
