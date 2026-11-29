@@ -1,16 +1,16 @@
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { parseReadyTsv } from '../core/fleet/lane-console.js';
 import { queueShape } from '../core/fleet/queue-shape.js';
 import { readLaneTargets } from '../core/fleet/runs-lane-targets.js';
+import { runsRoot } from '../core/metrics/loop-collect.js';
 export { queueShape };
 export type { QueueShapeLane, QueueShapeReport, QueueShapeRepo } from '../core/fleet/queue-shape.js';
 
 const MAX_BYTES = 4 * 1024 * 1024;
 /** router-queue.md is append-mostly Markdown history; same 32 MiB bound the other market readers use. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
-const usage = 'Usage: phm fleet queue-shape [--queue-dir <abs>] [--factor <n>] [--json]\nPer-lane ready-queue depth against slot targets, the repos filling it, and how old each lane\'s oldest READY row is (from its at timestamp; rows without one are counted, not aged). READY rows the work market leaves lane-open (no lane hint) are reported as open supply — any capable lane may claim them — never as a lane\'s depth. Reads <queue-dir>/ready.tsv plus the queue\'s slots.json lane targets (default ~/.ashlr-runs/queue). A lane is OVER-DEEP when ready > factor x target (default 3) or the target is 0 with ready rows. Read-only: no writes, no child processes, no network.';
+const usage = 'Usage: phm fleet queue-shape [--queue-dir <abs>] [--factor <n>] [--json]\nPer-lane ready-queue depth against slot targets, the repos filling it, and how old each lane\'s oldest READY row is (from its at timestamp; rows without one are counted, not aged). READY rows the work market leaves lane-open (no lane hint) are reported as open supply — any capable lane may claim them — never as a lane\'s depth. Reads <queue-dir>/ready.tsv plus the queue\'s slots.json lane targets (default <ASHLR_RUNS_DIR or ~/.ashlr-runs>/queue). A lane is OVER-DEEP when ready > factor x target (default 3) or the target is 0 with ready rows. Read-only: no writes, no child processes, no network.';
 
 export async function cmdFleetQueueShape(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
@@ -23,7 +23,7 @@ export async function cmdFleetQueueShape(args: string[]): Promise<number> {
       if (!Number.isFinite(factor) || factor <= 0) { console.error(usage); return 2; }
     } else { console.error(usage); return 2; }
   }
-  const dir = queueDir ?? join(homedir(), '.ashlr-runs', 'queue');
+  const dir = queueDir ?? join(runsRoot(), 'queue');
   let text: string;
   let routerQueue: string | null = null;
   try {
