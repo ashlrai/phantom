@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { binaryCandidates, COMMUNITY_CLI_CANDIDATES } from '../drive/nodes/provider-binary.js';
+import { COMMUNITY_CLI_CANDIDATES, installedBinaryCandidates } from '../drive/nodes/provider-binary.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -86,7 +86,7 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
     // but cannot answer `--version` is installed yet unverifiable — an honest
     // unknown, never "not installed" (that fix would reinstall working software)
     // and never "signed out" (the sign-in check never ran).
-    const present = BINARY[lane].flatMap(name => binaryCandidates(name, { home })).filter(path => existsSync(path));
+    const present = BINARY[lane].flatMap(name => installedBinaryCandidates(name, { home })).filter(path => existsSync(path));
     const binary = present.find(path => probe(path, ['--version']) === 'ok');
     const status = STATUS_ARGS[lane];
     let signedIn: boolean | Unknown = false;
@@ -115,7 +115,7 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   // have standard-lane rows above and keep their --version verdicts.
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
     if (lanes[cap] !== undefined) continue;
-    const present = bins.flatMap(name => binaryCandidates(name, { home })).filter(path => existsSync(path));
+    const present = bins.flatMap(name => installedBinaryCandidates(name, { home })).filter(path => existsSync(path));
     lanes[cap] = { installed: present.length > 0, signedIn: present.length > 0 ? UNKNOWN : false };
   }
   const root = join(home, ...REPO_ROOT);

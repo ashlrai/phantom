@@ -39,7 +39,15 @@ then the version-manager shims (`~/.volta/bin`, `~/.bun/bin`,
 `/usr/bin`, `/bin`, `/snap/bin`
 (`resolveProviderBinary` in `src/core/drive/nodes/provider-binary.ts`). The
 later directories only resolve when nothing earlier exists, so an existing
-installation keeps its precedence. A lane is
+installation keeps its precedence. That exec allowlist is what Phantom can
+spawn with `shell:false`; the file-presence probes (the join's
+`installedClis` field, the community-cap half of `unverifiedCaps`, and
+`phm nodes doctor`) resolve
+through `installedBinaryCandidates`, which adds the Windows install roots
+(`%APPDATA%\npm`, `%LOCALAPPDATA%\pnpm`, WinGet Links, Scoop shims,
+`C:\ProgramData\chocolatey\bin`) and the `.exe`/`.cmd`/`.bat`/`.ps1`
+spellings — presence answers "is the CLI installed", never "can Phantom
+run it". A lane is
 advertised only when that exact path exits 0 for `login status` (Codex) or
 `auth status --json` (Claude); output and auth files are never read. They check the host-local PAUSE and KILL
 sentinels in the runs directory (`ASHLR_RUNS_DIR`, else `~/.ashlr-runs`) and stop the runner process group

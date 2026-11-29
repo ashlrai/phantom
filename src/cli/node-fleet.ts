@@ -769,9 +769,10 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         // "no sign-ins detected" would read as "nothing installed". Name each
         // one with its verdict: 'signed-out' is the CLI's own refusal (its
         // login command fixes it, then join again), 'unknown' is a check that
-        // could not complete — never a verdict. Providers with no allowlisted
-        // binary stay unlisted; the autoCaps/installedClis lines already cover
-        // "nothing installed", and 'ok' providers are the autoCaps themselves.
+        // could not complete — never a verdict. Providers with no binary at
+        // any allowlisted install location stay unlisted; the autoCaps/
+        // installedClis lines already cover "nothing installed", and 'ok'
+        // providers are the autoCaps themselves.
         const signIn = providerProbes?.filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
           .map(p => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown'] as const);
         if (signIn !== undefined && signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);

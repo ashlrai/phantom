@@ -62,6 +62,20 @@ describe('unverifiedCliCaps', () => {
     })).toEqual(['claude']);
   });
 
+  it('counts a Windows npm shim for community caps but still flags provider caps it cannot exec', () => {
+    // A Windows `npm i -g` lands in %APPDATA%\npm as name/name.cmd/name.ps1.
+    // Community caps are routing tags Phantom never spawns, so the .cmd
+    // spelling verifies aider. Provider caps gate lanes Phantom itself
+    // spawns with shell:false — a .cmd shim can never run codex-file jobs —
+    // so codex stays unverified even though the CLI is installed.
+    const deps = { home: '/c/Users/dev', execPath: '/nonexistent/node' };
+    expect(unverifiedCliCaps(['aider'], { ...deps,
+      executable: path => path === '/c/Users/dev/AppData/Roaming/npm/aider.cmd' })).toEqual([]);
+    expect(unverifiedCliCaps(['codex'], { ...deps,
+      executable: path => path === '/c/Users/dev/AppData/Roaming/npm/codex.cmd' })).toEqual(['codex']);
+    expect(unverifiedCliCaps(['codex'], { ...deps, executable: () => false })).toEqual(['codex']);
+  });
+
   it('verifies a cap whose CLI sits at its documented install location', () => {
     // opencode's installer uses ~/.opencode/bin, outside the original
     // allowlist — an installed CLI must not read as unverified.

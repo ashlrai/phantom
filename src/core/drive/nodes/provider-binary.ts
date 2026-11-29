@@ -61,6 +61,45 @@ export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): s
   return [...new Set(dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)))];
 }
 
+/** Executable-name spellings a Windows install adds beside the bare binary:
+ * npm's extensionless shell shim plus its `.cmd`/`.ps1` pair, `.bat` shims and
+ * native `.exe` binaries. The bare name leads, matching every other dir. */
+const WINDOWS_BINARY_SUFFIXES = ['', '.exe', '.cmd', '.bat', '.ps1'] as const;
+
+/** Windows install roots the POSIX list cannot name: npm's default global
+ * prefix (`%APPDATA%\npm`), pnpm's (`%LOCALAPPDATA%\pnpm`), WinGet's portable
+ * links, Scoop's shims and Chocolatey's machine-wide bin. The `C:\` literals
+ * self-filter off Windows through the same isAbsolute check the POSIX dirs
+ * pass, and the home-relative joins emit only for an absolute home, exactly
+ * like binaryCandidates. */
+function windowsInstallDirs(home: string): string[] {
+  return [
+    ...(isAbsolute(home)
+      ? [join(home, 'AppData', 'Roaming', 'npm'), join(home, 'AppData', 'Local', 'pnpm'),
+        join(home, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links'),
+        join(home, 'scoop', 'shims')]
+      : []),
+    'C:\\ProgramData\\chocolatey\\bin',
+  ].filter(dir => isAbsolute(dir));
+}
+
+/** The presence-probe allowlist: every binaryCandidates path plus the Windows
+ * install locations and executable spellings above. It answers only "is the
+ * CLI installed where Phantom looks" — the same file-presence rule
+ * installedAgentClis and the community half of unverifiedCliCaps apply — so a
+ * `.cmd` or `.ps1` shim counts as installed even though a shell:false spawn
+ * could never run it. Execution resolution stays on binaryCandidates: a path
+ * this list adds is evidence of an install, never a binary Phantom executes. */
+export function installedBinaryCandidates(name: string, deps: ProviderBinaryDeps = {}): string[] {
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return [];
+  const home = deps.home ?? homedir();
+  const candidates = [...binaryCandidates(name, deps)];
+  for (const dir of windowsInstallDirs(home)) {
+    for (const suffix of WINDOWS_BINARY_SUFFIXES) candidates.push(join(dir, name + suffix));
+  }
+  return [...new Set(candidates)];
+}
+
 /** Executable regular file at an allowlisted path; the presence check the
  * installed-CLI probe and resolveProviderBinary share. */
 export function executableFile(path: string): boolean {
@@ -113,22 +152,24 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
   const executable = deps.executable ?? executableFile;
   const found: string[] = [];
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
-    if (bins.some(bin => binaryCandidates(bin, deps).some(path => executable(path)))) found.push(cap);
+    if (bins.some(bin => installedBinaryCandidates(bin, deps).some(path => executable(path)))) found.push(cap);
   }
   return found;
 }
 
 /**
- * Advertised caps that name a known agent CLI with no executable binary at
- * the allowlisted install locations — the explicit `--caps` honesty check.
- * A bare join's lanes come from sign-in probes that already required the
- * binary, so only a manual advertisement can claim a CLI this machine does
- * not have; codex and claude resolve through providerBinaryCandidates, the
- * community harness caps through their candidate bin names. Caps naming no
- * agent CLI (build, gh, pack:*, omlx*, phm-*, custom names) are not checked —
- * file presence says nothing about them. A miss means "not at an allowlisted
- * path", never proof the operator cannot serve the lane another way, and a
- * hit still says nothing about sign-in. Sorted, deduped; file presence only.
+ * Advertised caps that name a known agent CLI with no binary Phantom can
+ * back — the explicit `--caps` honesty check. A bare join's lanes come from
+ * sign-in probes that already required the binary, so only a manual
+ * advertisement can claim a CLI this machine cannot serve; codex and claude
+ * resolve through providerBinaryCandidates — the exec allowlist the runner
+ * and pack spawns use — while the community harness caps resolve through
+ * installedBinaryCandidates, the wider presence allowlist, because Phantom
+ * never spawns those CLIs itself. Caps naming no agent CLI (build, gh,
+ * pack:*, omlx*, phm-*, custom names) are not checked — file presence says
+ * nothing about them. A miss means "not at an allowlisted path", never proof
+ * the operator cannot serve the lane another way, and a hit still says
+ * nothing about sign-in. Sorted, deduped; file presence only.
  */
 export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryDeps = {}): string[] {
   const executable = deps.executable ?? executableFile;
@@ -136,12 +177,21 @@ export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryD
   for (const cap of caps) {
     if (missing.has(cap)) continue;
     if (isNodeProvider(cap)) {
+      // Provider caps gate lanes Phantom itself spawns — the sign-in probe,
+      // the runner's providerBinaries receipt and the codex-file pack all go
+      // through resolveProviderBinary with shell:false. "Verified" here means
+      // a binary the exec allowlist can actually run, so a Windows `.cmd`
+      // shim — installed, but unspawnable — still warns: jobs requiring the
+      // cap would route here and cannot run.
       if (!providerBinaryCandidates(cap, deps).some(path => executable(path))) missing.add(cap);
       continue;
     }
     const candidate = COMMUNITY_CLI_CANDIDATES.find(c => c.cap === cap);
+    // Community caps are routing tags Phantom never spawns — the node's own
+    // agent runs the harness — so the honest check is install presence at
+    // the full allowlist, Windows PATHEXT spellings included.
     if (candidate !== undefined &&
-        !candidate.bins.some(bin => binaryCandidates(bin, deps).some(path => executable(path)))) {
+        !candidate.bins.some(bin => installedBinaryCandidates(bin, deps).some(path => executable(path)))) {
       missing.add(cap);
     }
   }

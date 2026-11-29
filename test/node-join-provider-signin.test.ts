@@ -61,15 +61,32 @@ describe('probeProviderStates', () => {
 
   it('reports absent without running the check, and unknown when the check cannot complete', () => {
     const run = vi.fn(() => ({ status: null })) as unknown as typeof spawnSync;
-    // Only claude exists; its status check is killed (status null) — unknown, never a verdict.
-    const executable = (path: string) => path.endsWith('/claude');
+    // Only claude exists, at an execution-allowlist path; its status check is
+    // killed (status null) — unknown, never a verdict. The exact path keeps
+    // the presence-only Windows candidates out of the resolution.
+    const executable = (path: string) => path === '/usr/local/bin/claude';
     const states = probeProviderStates(run, { ...deps, executable });
     expect(states).toEqual([
       { provider: 'codex', binary: null, signIn: 'absent' },
-      { provider: 'claude', binary: expect.stringContaining('/claude'), signIn: 'unknown' },
+      { provider: 'claude', binary: '/usr/local/bin/claude', signIn: 'unknown' },
     ]);
     expect(vi.mocked(run).mock.calls).toHaveLength(1);
     expect(String(vi.mocked(run).mock.calls[0]![0])).toContain('/claude');
+  });
+
+  it('reports unknown — never absent — when the CLI exists only at a presence location', () => {
+    const run = vi.fn(() => ({ status: 0 })) as unknown as typeof spawnSync;
+    // A Windows npm install leaves claude's shims (%APPDATA%\npm\claude[.cmd|.ps1])
+    // that a shell:false exec cannot run: resolveProviderBinary finds no
+    // executable path, but the presence probe still sees the install, so the
+    // verdict is 'unknown' (installed, unverifiable) and no check is spawned.
+    const executable = (path: string) => path.endsWith('/npm/claude.cmd') || path.endsWith('/npm/claude');
+    const states = probeProviderStates(run, { ...deps, executable });
+    expect(states).toEqual([
+      { provider: 'codex', binary: null, signIn: 'absent' },
+      { provider: 'claude', binary: null, signIn: 'unknown' },
+    ]);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('probeProviderBinaries still advertises exactly the ok providers', () => {

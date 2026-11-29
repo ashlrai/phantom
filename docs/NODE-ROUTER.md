@@ -97,14 +97,18 @@ when it is not `ok`. The
 same bare join reports `installedClis` in `--json` — the community agent CLI
 binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
-allowlisted install paths only: no CLI is executed, no sign-in is checked
-and no credential is read. The names are `--caps` candidates, not advertised
-lanes. The mirror check runs on an explicit `--caps`: every advertised cap
-that names a known agent CLI (`codex`, `claude` or a community harness) is
-looked up at the same allowlisted install paths — file presence only — and
-the reply names the ones it cannot find under `unverifiedCaps`, since jobs
-requiring them would route here and could not run; a miss warns, it never
-refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
+allowlisted install paths only — on Windows that adds the npm, pnpm, WinGet,
+Scoop and Chocolatey roots and the `.exe`/`.cmd`/`.bat`/`.ps1` spellings an
+install leaves beside the bare name: no CLI is executed, no sign-in is
+checked and no credential is read. The names are `--caps` candidates, not
+advertised lanes. The mirror check runs on an explicit `--caps`: every
+advertised cap that names a known agent CLI (`codex`, `claude` or a
+community harness) is looked up at the install paths — file presence only —
+and the reply names the ones it cannot find under `unverifiedCaps`, since
+jobs requiring them would route here and could not run; provider caps check
+the runnable-binary allowlist Phantom spawns (a shim-only Windows install
+still warns), community caps check install presence alone. A miss warns, it
+never refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
 caps it needs.
 
 To send real work instead of an empty claim, embed the task text in the job:
