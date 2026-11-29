@@ -48,6 +48,8 @@ interface JudgeInit {
   /** judge.failureRate — the compared field. */
   rate?: number | null;
   calls?: number | null;
+  /** judge.verdicts — calls minus parse/network failures; the starved signal's compared field. */
+  verdicts?: number | null;
   failures?: { parse: number; network: number; total: number } | null;
   sq?: Sq;
 }
@@ -130,7 +132,7 @@ function scorecard(init: {
     judge: {
       sourceQuality: init.judge?.sq ?? SQ,
       calls: init.judge?.calls ?? null,
-      verdicts: null,
+      verdicts: init.judge?.verdicts ?? null,
       failures: init.judge?.failures ?? { parse: null, network: null, total: null },
       failureRate: init.judge?.rate ?? null,
     },
@@ -510,6 +512,75 @@ describe('scorecardTrendBacklogItems', () => {
     expect(await run(mk(judged(0), judged(20), 6, DEGRADED_SQ))).toEqual([]);
     // Improvement emits nothing.
     expect(await run(mk(judged(25), judged(20)))).toEqual([]);
+  });
+
+  it('emits a judge-verdicts-starved item when calls continue but every judged row fails', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const starved = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        judge: starved
+          ? { calls: 14, verdicts: 0, rate: 1, failures: { parse: 9, network: 5, total: 14 } }
+          : { calls: 20, verdicts: 2, rate: 0.9, failures: { parse: 17, network: 1, total: 18 } },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    // The prior's 0.9 → 1.0 climb is a 10-point jump — under
+    // judge-failure-rise's ≥15-point bar — so this cell is the only
+    // signal the terminal state can emit through.
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-judge-verdicts-starved']);
+    const item = items[0]!;
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('judge real verdicts: 2 of 20');
+    expect(item.prompt).toContain('→ 0 of 14');
+    expect(item.prompt).toContain('judge-parse-failure or judge-network-failure fallback');
+    expect(item.prompt).toContain('14 recorded failure(s)');
+    expect(item.prompt).toContain('≥10-call volume bar');
+    expect(item.prompt).toContain('failureRate is exactly 100%');
+    expect(item.prompt).toContain('judge-health');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps judge-verdicts-starved honest: thin calls, landed verdicts, starved priors, unknown verdicts and degraded endpoints stay quiet', async () => {
+    const mk = (newest: JudgeInit, prior: JudgeInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ judge: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    const run = (h: ScorecardHistoryReadResult) => scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: h, now: new Date(NOW),
+    });
+    const working = { calls: 20, verdicts: 18, rate: 0.1, failures: { parse: 1, network: 1, total: 2 } };
+    const starved = { calls: 14, verdicts: 0, rate: 1, failures: { parse: 9, network: 5, total: 14 } };
+    // The prior endpoint never landed a verdict — already starved, nothing new stalled.
+    expect(await run(mk(starved, { calls: 20, verdicts: 0, rate: 1, failures: { parse: 18, network: 2, total: 20 } }))).toEqual([]);
+    // One landed verdict at the newest endpoint is not a starve; the prior's
+    // near-total rate keeps judge-failure-rise's jump bar out of the read.
+    expect(await run(mk(
+      { calls: 14, verdicts: 1, rate: 0.93, failures: { parse: 12, network: 1, total: 13 } },
+      { calls: 20, verdicts: 3, rate: 0.85, failures: { parse: 15, network: 2, total: 17 } },
+    ))).toEqual([]);
+    // Newest under the ≥10-call volume bar — 9 straight failures is thin evidence.
+    expect(await run(mk(
+      { calls: 9, verdicts: 0, rate: 1, failures: { parse: 6, network: 3, total: 9 } },
+      working,
+    ))).toEqual([]);
+    // Prior under the ≥10-call volume bar cannot prove the path worked at baseline.
+    expect(await run(mk(starved, { calls: 9, verdicts: 1, rate: 0.89, failures: { parse: 7, network: 1, total: 8 } }))).toEqual([]);
+    // Null verdicts — a snapshot predating the field — stays unknown, never zero.
+    expect(await run(mk(
+      { calls: 14, rate: 1, failures: { parse: 9, network: 5, total: 14 } },
+      { calls: 20, verdicts: 2, rate: 0.9, failures: { parse: 17, network: 1, total: 18 } },
+    ))).toEqual([]);
+    // A degraded judge section at either endpoint can never fire.
+    expect(await run(mk({ ...starved, sq: DEGRADED_SQ }, working))).toEqual([]);
+    expect(await run(mk(starved, { ...working, sq: DEGRADED_SQ }))).toEqual([]);
   });
 
   it('emits a verdict-latency-rise item when the dispatch-to-verdict median doubles past 4h on ≥8-pair endpoints', async () => {
