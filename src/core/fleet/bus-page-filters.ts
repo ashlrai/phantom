@@ -1,7 +1,8 @@
 /**
  * The shared durable-bus page filter set. `phm comms bus read|watch`, the
  * fleet MCP `fleet_bus_inbox` read and the verse `GET /api/verse/agent-bus`
- * raw page all scan the same `listBusInboxAfter` page; this module owns the
+ * raw page all scan the same retained-store page (`scanBusInboxPage`, the
+ * tolerant sibling of `listBusInboxAfter`); this module owns the
  * one filter shape, the one address-matcher resolution and the one row
  * predicate so those reads can never disagree about what a filter keeps.
  * Routing labels are data resolved through the agent identity registry —
@@ -17,7 +18,7 @@ import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContain
 import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { parseSince } from './agent-messages.js';
 import { groupAddressTopicOf } from './bus-group.js';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
 import {
   BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
   validateBusEnvelope, type BusEnvelope, type BusPriority, type BusProtocolKind,
@@ -162,7 +163,7 @@ export type BusPageMatchCount =
 /**
  * The true filtered total the raw page read's `matched` reports: every live
  * retained receipt after `after` the shared row rule keeps, counted by the
- * same `listBusInboxAfter` page walk `readAgentInbox --matched` runs — the
+ * same `scanBusInboxPage` page walk `readAgentInbox --matched` runs — the
  * injected `list` keeps test and caller stores identical to the page read's
  * own. Unlike the addressed inbox reads, `matched` here never alters the
  * page: `limit` still counts scanned live records before filtering and
@@ -175,9 +176,9 @@ export function countBusPageMatches(
   after: number,
   filters: BusPageFilters,
   matchers: BusPageMatchers = {},
-  options: { list?: typeof listBusInboxAfter; root?: string; now?: () => number } = {},
+  options: { list?: typeof scanBusInboxPage; root?: string; now?: () => number } = {},
 ): BusPageMatchCount {
-  const list = options.list ?? listBusInboxAfter;
+  const list = options.list ?? scanBusInboxPage;
   const read = { root: options.root, now: options.now };
   let cursor = after, matched = 0;
   for (let index = 0; index < BUS_PAGE_MATCH_SCAN_PAGES; index += 1) {

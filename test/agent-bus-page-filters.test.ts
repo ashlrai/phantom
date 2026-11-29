@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { appendBusInbox, inspectBusInbox, listBusInboxAfter, type BusInboxPage, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, scanBusInboxPage, type BusInboxPage, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
 import {
   busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, parseBusPageQuery,
   type BusPageFilters, type BusPageMatchers,
@@ -210,7 +210,7 @@ describe('countBusPageMatches', () => {
     const options = { root, now: () => 1_000 };
     const post = (env: unknown) => appendBusInbox(env, options);
     const list = (after?: number, limit?: number) => listBusInboxAfter(after, limit, options);
-    return { post, list };
+    return { post, list, root, options };
   }
   it('counts every filter-kept live receipt after the cursor across the whole store', () => {
     const { post, list } = setup();
@@ -250,11 +250,25 @@ describe('countBusPageMatches', () => {
     const { list } = setup();
     expect(countBusPageMatches(500, {}, {}, { list })).toEqual({ status: 'invalid' });
   });
+  it('defaults to the tolerant page walk — a damaged row is skipped, not fatal', () => {
+    const { post, list, root, options } = setup();
+    post(envelope('d-1')); post(envelope('d-2')); post(envelope('d-3'));
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    // An injected strict lister still fails closed on the same store.
+    expect(countBusPageMatches(0, {}, {}, { list })).toEqual({ status: 'unavailable' });
+    // The default walk is the tolerant scanBusInboxPage: verified rows count.
+    expect(countBusPageMatches(0, {}, {}, { root, now: options.now })).toEqual({ status: 'ok', matched: 2 });
+    expect(countBusPageMatches(0, { priority: 'P1' }, {}, { root, now: options.now }))
+      .toEqual({ status: 'ok', matched: 2 });
+  });
 });
 
 describe('GET /api/verse/agent-bus filters', () => {
   const token = 'fake-mutation-token';
-  function setup() {
+  function setup(tolerant = false) {
     const root = mkdtempSync(join(tmpdir(), 'fake-bus-page-'));
     roots.push(root);
     let now = 1_000;
@@ -265,11 +279,13 @@ describe('GET /api/verse/agent-bus filters', () => {
     };
     const handler = createAgentBusApi({
       append: (input: unknown) => appendBusInbox(input, options),
-      list: (after?: number, limit?: number) => listBusInboxAfter(after, limit, options),
+      list: (after?: number, limit?: number) => (tolerant
+        ? scanBusInboxPage(after, limit, options)
+        : listBusInboxAfter(after, limit, options)),
       inspect: () => inspectBusInbox(options),
     });
     setWorkbenchApiModulesForTest([{ id: 'agent-bus', load: async () => handler }]);
-    return { seed };
+    return { seed, root };
   }
   async function get(url: string) {
     const req = Readable.from([]) as unknown as IncomingMessage;
@@ -371,6 +387,23 @@ describe('GET /api/verse/agent-bus filters', () => {
     // Without the flag the field stays absent — the page shape is unchanged.
     const plain = await get(`${PATH}?limit=1`);
     expect(plain.wire).not.toHaveProperty('matched');
+  });
+  it('serves the tolerant page — a damaged row is skipped and counted, never fatal', async () => {
+    const { seed, root } = setup(true);
+    seed(envelope('m-1'), 1_000);
+    seed(envelope('m-2'), 2_000);
+    seed(envelope('m-3'), 3_000);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const res = await get(`${PATH}?after=0`);
+    expect(res.status).toBe(200);
+    expect(res.wire).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(ids(res.wire)).toEqual(['m-1', 'm-3']);
+    // matched=true counts verified rows through the same tolerant walk.
+    const counted = await get(`${PATH}?after=0&matched=true`);
+    expect(counted.wire).toMatchObject({ status: 'ok', skipped: 1, matched: 2 });
   });
   it('rejects malformed filter values and unknown keys before reading', async () => {
     const { seed } = setup();

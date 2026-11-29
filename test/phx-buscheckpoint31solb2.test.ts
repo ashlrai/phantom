@@ -38,7 +38,7 @@ it('two real CLI processes resume filtered scan state and retain later matching 
     expect(run(['post', '--file', file]).status).toBe('posted');
   };
   post('unmatched', 'elsewhere');
-  expect(run(['read', '--checkpoint', path, '--to', 'worker', '--limit', '1'])).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(run(['read', '--checkpoint', path, '--to', 'worker', '--limit', '1'])).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   expect(state(path).scanCursor).toBe(1);
   post('later');
   const resumed = run(['watch', '--checkpoint', path, '--to', 'worker', '--max-pages', '1']);

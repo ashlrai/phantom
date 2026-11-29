@@ -22,6 +22,10 @@ resume from `nextCursor`, including after empty pages. Its page limit of 100
 counts scanned live bus records before room filtering, so keep reading until the
 cursor stops advancing. The bus retains messages locally subject to its existing
 TTL and capacity limits; expiry does not free capacity. No event is executed.
+Like every bus read, the subscription scans the retained store tolerantly: a
+damaged row is skipped and counted in the page's `skipped` rather than
+failing the read, and `presence` reports the same `skipped` count beside
+`asOf`.
 
 `group read` also takes the shared bus page filters on top of the room+topic
 address: `--from`/`--exclude-from` (sender labels resolved through the identity

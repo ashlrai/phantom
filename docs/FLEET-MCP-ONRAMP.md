@@ -149,7 +149,12 @@ page; persist it after processing and reuse it to resume. `--to`, `--from` and
 same registered agent identity; an unresolvable label or unreadable registry
 keeps exact matching, and none of them are authenticated identities. The
 limit counts scanned live records before filtering; expired records can
-advance the cursor.
+advance the cursor. The page is the tolerant retained-store scan every bus
+read shares: a damaged row is skipped and counted in `skipped` rather than
+failing the page (`skipped` stays null when the page itself cannot be
+read), while a verified-missing store still reports `sourceState: "missing"`
+and the capacity counts stay null — unknown, never an invented count — on a
+store whose only damage is retained rows.
 
 `fleet_bus_inbox` accepts the same read filters as `phm comms bus read`, so an
 MCP page and a CLI page can never disagree about what a filter keeps:

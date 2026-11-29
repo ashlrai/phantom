@@ -71,6 +71,10 @@ status.
   keep — so a room poll learns its true backlog without paging it.
 - Filtered reads keep the cursor, limit and checkpoint semantics documented in
   `phm comms bus --help`. Checkpoints bind the new filters into their identity.
+- The `read`/`watch` page scans the retained store tolerantly
+  (`scanBusInboxPage`): a damaged row is skipped and counted in `skipped`
+  (0 on a clean scan) rather than failing the whole page the way the strict
+  paged read did; an unreadable store still answers `unavailable`.
 
 ## Claims and leases
 

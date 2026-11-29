@@ -18,7 +18,7 @@ stdout without `--json`; their normal status failures are also on stdout.
 | Operation/result | Exit | stdout JSON |
 | --- | --- | --- |
 | post accepted / same ID and same envelope already retained | 0 | `{status:"posted"\|"duplicate",id,cursor}` |
-| read | 0 | `{status:"ok",messages:[{cursor,receivedAt,envelope}],nextCursor}` |
+| read | 0 | `{status:"ok",messages:[{cursor,receivedAt,envelope}],nextCursor,skipped}` |
 | invalid arguments, cursor, file, stdin or envelope | 2 | `{status:"invalid"}` |
 | contention / unavailable store / capacity / conflicting ID | 1 | `{status:"retryable"\|"unavailable"\|"full"\|"conflict"}` |
 
@@ -57,7 +57,10 @@ since with no addressed agent there is no exchange to bind;
 `--id`, `--in-reply-to` and
 `--priority` stay exact and case-sensitive. All filters combine. A cursor
 beyond the retained end is invalid; do not silently reset it and replay work.
-`read --frame <cli>` adds a `framed` field to the `ok` page: the same bounded
+The page scans the retained store tolerantly: a damaged row is skipped and
+counted in `skipped` (0 on a clean scan) instead of failing the whole page
+the way the strict paged read did; an unreadable store still answers
+`unavailable`. `read --frame <cli>` adds a `framed` field to the `ok` page: the same bounded
 BEGIN/END UNTRUSTED AGENT BUS MESSAGES block every `agents bus` read's
 `--frame` produces, so a retained envelope page is marked untrusted data;
 `watch`, a stream, takes no frame.

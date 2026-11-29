@@ -1,5 +1,5 @@
 /** Group rooms are a convention over the local durable bus, not an identity boundary. */
-import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { appendBusInbox, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import type { BusJsonValue, BusPriority } from './bus-envelope.js';
 
 const NAME = /^[a-z0-9](?:[a-z0-9_-]{0,31})$/;
@@ -70,12 +70,15 @@ export function isGroupPresenceBody(body: unknown): boolean {
  * shared bus page filters without this transport primitive importing the
  * filter module. The room/topic address check always applies first; a row
  * outside the address never reaches `match`, and filters never fabricate rows.
+ * The page comes from the tolerant `scanBusInboxPage`: a damaged retained row
+ * is skipped and counted in the page's `skipped` rather than failing the whole
+ * subscription the way the strict paged read did.
  */
 export function subscribeGroup(room: string, topic: string, after: number, limit: number, options: BusInboxOptions = {},
   match?: (row: BusInboxReceipt) => boolean) {
   let address: string;
   try { address = groupAddress(room, topic); } catch { return { status: 'invalid' as const }; }
-  const page = listBusInboxAfter(after, limit, options);
+  const page = scanBusInboxPage(after, limit, options);
   if (page.status !== 'ok') return page;
   return { ...page, messages: page.messages.filter(row => row.envelope.to === address && (match === undefined || match(row))) };
 }
@@ -99,7 +102,7 @@ export type GroupMatchCount =
  */
 export function countGroupMatches(room: string, topic: string, after: number,
   match: ((row: BusInboxReceipt) => boolean) | undefined,
-  options: BusInboxOptions = {}, list: typeof listBusInboxAfter = listBusInboxAfter): GroupMatchCount {
+  options: BusInboxOptions = {}, list: typeof scanBusInboxPage = scanBusInboxPage): GroupMatchCount {
   let address: string;
   try { address = groupAddress(room, topic); } catch { return { status: 'invalid' }; }
   let cursor = after, matched = 0;
@@ -122,14 +125,19 @@ export function countGroupMatches(room: string, topic: string, after: number,
  * early page cannot expire mid-scan — and the ok result reports `asOf`, the
  * same read-time stamp every other bus read carries, so a consumer can tell
  * how fresh the fold is without guessing from the newest `receivedAt`.
+ * The fold reads through `subscribeGroup`'s tolerant page, so a damaged
+ * retained row never fails the whole fold; `skipped` reports the damaged-row
+ * count the fold's last page scan proved — the same coverage every other bus
+ * read reports.
  */
 export function groupPresence(room: string, topic: string, options: BusInboxOptions = {}) {
   const now = (options.now ?? Date.now)();
   const members = new Map<string, { member: string; state: 'online' | 'offline'; receivedAt: number }>();
-  let cursor = 0;
+  let cursor = 0, skipped = 0;
   for (;;) {
     const page = subscribeGroup(room, topic, cursor, 100, { ...options, now: () => now });
     if (page.status !== 'ok') return { status: page.status };
+    skipped = page.skipped ?? skipped;
     for (const row of page.messages) {
       const body = row.envelope.body;
       if (body && typeof body === 'object' && !Array.isArray(body) && body.kind === 'group.presence' &&
@@ -140,6 +148,6 @@ export function groupPresence(room: string, topic: string, options: BusInboxOpti
     if (page.nextCursor === cursor) break;
     cursor = page.nextCursor;
   }
-  return { status: 'ok' as const, asOf: new Date(now).toISOString(),
+  return { status: 'ok' as const, asOf: new Date(now).toISOString(), skipped,
     members: [...members.values()].filter(member => member.state === 'online') };
 }
