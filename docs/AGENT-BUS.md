@@ -2472,7 +2472,7 @@ home — `PHANTOM_FLEET_LEDGER_PATH` or
 `$ASHLR_HOME/fleet/coordination.jsonl` by default, or the probe's
 `coordination.path` override, never relocated by `root` because the
 consumers resolve the same locator) that `work mine`'s coordination
-section, `phm fleet coordination inbox|board|returns`, the unified inbox
+section, `phm fleet coordination inbox|board|claims|returns`, the unified inbox
 coordination source and the `fleet_coordination_*` MCP tools read through the same
 `readFleetCoordinationPending` pure replay — never the board read's
 reaping mutation path — so a corrupt, unsafe or otherwise unreadable

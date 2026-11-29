@@ -5,12 +5,13 @@ import {
 } from '../core/fleet/coordination.js';
 
 import { returnFleetClaim } from '../core/fleet/coordination-return.js';
+import { parseCoordinationClaimsFilters, projectCoordinationClaims } from '../core/fleet/coordination-claims-view.js';
 import { parseCoordinationInboxFilters, projectCoordinationInbox, type CoordinationInboxFilters } from '../core/fleet/coordination-inbox.js';
 import { parseCoordinationReturnsFilters, projectCoordinationReturns } from '../core/fleet/coordination-returns-view.js';
 import { claimNoticeDir, claimNoticePaths } from '../core/fleet/claim-notice-send.js';
 import { appendClaimThreadBinding, validateClaimThreadKey } from '../core/fleet/claim-thread-binding-write.js';
 
-const USAGE = 'Usage: ashlr fleet coordination <claim|release|return|returns|handoff|board|post|inbox|assign> [options]';
+const USAGE = 'Usage: ashlr fleet coordination <claim|release|return|claims|returns|handoff|board|post|inbox|assign> [options]';
 export const FLEET_COORDINATION_HELP = [
   USAGE,
   '  claim --repo owner/repo --task "work" --agent name [--ttl-seconds 3600] [--thread <slack:T:C:ts | T/C/ts>] [--json] — binds the claim\'s ASSIGNED/RELEASED/BLOCKED/VERIFIED notices to that thread; local state, not authority.',
@@ -18,6 +19,7 @@ export const FLEET_COORDINATION_HELP = [
   '  return <claim-id> --agent name --lease <lease> (--pr n --head sha | --tests text | --artifact text | --blocked dependency) [--ttl-seconds 86400] [--json] — evidence, not authority; does not merge, verify or close anything; agent labels do not authenticate senders (the lease fences only release).',
   '  handoff <claim-id> --agent name --lease <lease> --to name [--ttl-seconds 3600] [--json]',
   '  board [--json]',
+  '  claims [--claim <id>] [--repo owner/name] [--agent name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — live claims, newest first; advisory ownership, not authority. The filters narrow the live set before the newest-50 page, so a filtered read reaches claims the unfiltered cap hides: --claim keeps one claim id, --repo one repo (case-insensitive), --agent one owner label, --since/--before keep claims inside one [since, before) window on their claimedAt stamp, --contains keeps claims whose repo, task or agent text carries the text (case-insensitive).',
   '  returns [--claim <id>] [--repo owner/name] [--result VERIFIED|BLOCKED] [--from name] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — RESULT receipts from coordination return, newest first; evidence, not authority. The filters narrow the parsed set before the newest-50 page, so a filtered read reaches receipts the unfiltered cap hides: --claim keeps one claim id\'s receipts, --repo one repo (case-insensitive), --result one verdict, --from one sender label, --since/--before keep receipts inside one [since, before) window on their at stamp, --contains keeps receipts whose repo, verdict, evidence kind or evidence text carries the text (case-insensitive).',
   '  post --from name --to name --message "text" [--id id] [--ttl-seconds 3600] [--json]',
   '  inbox --agent name [--from sender] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains text] [--json] — filters narrow the addressed read: --from keeps posts one sender label wrote (proposals carry no sender and drop out), --since/--before keep records inside one [since, before) window on their at stamp, --contains keeps messages whose body and proposals whose repo+task carry the text (case-insensitive).',
@@ -29,6 +31,7 @@ const VALUES: Record<string, string[]> = {
   claim: ['--repo', '--task', '--agent', '--ttl-seconds', '--thread'], release: ['--agent', '--lease'],
   return: ['--agent', '--lease', '--pr', '--head', '--tests', '--artifact', '--blocked', '--ttl-seconds'],
   handoff: ['--agent', '--lease', '--to', '--ttl-seconds'], board: [],
+  claims: ['--claim', '--repo', '--agent', '--since', '--before', '--contains'],
   returns: ['--claim', '--repo', '--result', '--from', '--since', '--before', '--contains'],
   post: ['--from', '--to', '--message', '--id', '--ttl-seconds'], inbox: ['--agent', '--from', '--since', '--before', '--contains'],
   assign: ['--repo', '--task', '--to', '--ttl-seconds'],
@@ -62,6 +65,16 @@ export async function cmdFleetCoordination(args: string[], deps: { runsRoot?: st
     // Structured local output makes explicit unknown/error states visible in both modes.
     console.log(JSON.stringify(result, null, json ? undefined : 2));
   };
+  if (sub === 'claims') {
+    const now = (deps.now ?? Date.now)();
+    const parsed = parseCoordinationClaimsFilters({ claim: values['--claim'], repo: values['--repo'],
+      agent: values['--agent'], since: values['--since'], before: values['--before'],
+      contains: values['--contains'] }, now);
+    if (!parsed.ok) return invalid();
+    const result = projectCoordinationClaims(readFleetBoard({ reap: false, now }), now, parsed.filters);
+    output(result);
+    return result.state === 'known' ? 0 : 1;
+  }
   if (sub === 'returns') {
     const now = (deps.now ?? Date.now)();
     const parsed = parseCoordinationReturnsFilters({ claim: values['--claim'], repo: values['--repo'],
