@@ -15,10 +15,11 @@
  * kept failing to verdict or stopped recording judgments while
  * proposals kept filing, whose proposals waited twice as long for
  * judgment, whose filed proposals increasingly carried no usable diff,
- * or whose proposal and lesson writers silently stalled, or whose
- * recorded jobs kept holding more memory·time each, or whose newest
- * persisted eval resolve rate kept sliding, only ever showed up inside
- * a chart someone had to open — the self-improvement loop's own north
+ * or whose proposal, lesson and verified-skill-card writers silently
+ * stalled, or whose recorded jobs keep holding more memory·time each,
+ * or whose newest persisted eval resolve rate kept sliding, only ever
+ * showed up inside a chart someone had to open — the self-improvement
+ * loop's own north
  * star never became work. scorecardTrendBacklogItems folds each
  * sustained endpoint regression into discoverBacklog.
  *
@@ -79,7 +80,11 @@
  *    endpoints recorded ≥SCORECARD_MEMORY_MIN_JOBS memory-accounted
  *    jobs, the prior window's total RSS·hours was positive, and the
  *    newest per-job RSS·hours reached ≥SCORECARD_MEMORY_RISE_RATIO
- *    times the prior's. Improvements, flat moves and
+ *    times the prior's; skill-cards-stall fires when the prior
+ *    endpoint recorded ≥SCORECARD_SKILL_CARDS_BASELINE
+ *    'skill-library:written' rows and the newest recorded zero —
+ *    verified-skill-card minting is the positive-side twin of
+ *    lessons-stall. Improvements, flat moves and
  *    recoveries emit nothing.
  *  - The byEngine split folds per (engine, model) cell under the same
  *    endpoint rules. computeFleetScorecard writes byEngine only when
@@ -153,6 +158,15 @@ const SCORECARD_CAPABILITY_KEEP_RATIO = 0.7;
 const SCORECARD_PROPOSALS_BASELINE = 3;
 /** Rejection-lesson baseline the stall bar is measured against. */
 const SCORECARD_LESSONS_BASELINE = 2;
+/**
+ * Verified-skill-card baseline the stall bar is measured against. Cards
+ * mint at most one per applied proposal that clears the whole post-merge
+ * credit-release chain, so they are far rarer than rejection lessons: a
+ * single recorded 'skill-library:written' row proves minting worked end
+ * to end, and the newest===0 arm keeps the cell a stall question rather
+ * than a verdict.
+ */
+const SCORECARD_SKILL_CARDS_BASELINE = 1;
 /** Cost-per-merge rise ratio that counts as a regression. */
 const SCORECARD_COST_RISE_RATIO = 1.5;
 /** Judge calls each endpoint must record before its failure rate can speak. */
@@ -577,6 +591,18 @@ const SIGNALS: readonly SignalSpec[] = [
     },
     body: `memory.rssGbHours is the time-weighted RSS integral across the window's MemoryJobRecords — every recorded job's process tree sampled about once a second and integrated (JobMemoryAccumulator in src/core/memory/job-accounting.ts; the account-job bridge appends records to ~/.ashlr/jobs.jsonl via appendMemoryJobRecord, and computeMemoryImpact in src/core/fleet/scorecard.ts folds them into the scorecard's optional memory section). memory.jobs counts the records, so the compared figure is per-job: a ≥50% week-over-week rise at comparable job volume means each recorded job held more memory·time — check for larger model contexts or bigger diffs, memory leaks in long-running seats, jobs simply running longer (GB·hours integrates time, so duration growth reads the same way), or a sampling-coverage change (a record whose observedMs cannot cover its span degrades the whole section rather than silently shifting the average). The same section's impact and impactPerGbHour show whether the footprint bought realized merges; \`phm fleet scorecard --json\` exposes selfEvaluation.memory live, and the section rides inside each persisted snapshot — the trend points the Growth charts plot do not carry it, so a sustained footprint move only ever showed up inside a JSON blob someone had to open.`,
     title: (window) => `Fleet scorecard ${window}: recorded job memory footprint up ≥50% per job week over week`,
+  },
+  {
+    key: 'skill-cards-stall',
+    section: 'learning',
+    field: 'skillCardsWritten',
+    sectionName: 'learning',
+    fires: ({ priorValue, newestValue }) =>
+      priorValue >= SCORECARD_SKILL_CARDS_BASELINE && newestValue === 0,
+    evidenceLine: ({ priorValue, newestValue, prior, newest }, window) =>
+      `- ${window} verified skill cards written: ${priorValue} 'skill-library:written' decision row(s) (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — zero minted cards against the ≥${SCORECARD_SKILL_CARDS_BASELINE}-card prior baseline.`,
+    body: `skillCardsWritten counts 'skill-library:written' decision rows — ScorecardLearning over the decisions ledger in src/core/fleet/scorecard.ts, one row per applied proposal learnFromApplied (src/core/fleet/skill-library.ts) distilled into a signed SkillCard. Minting sits at the end of the post-merge credit-release chain — authenticated merge witness, the 14-day observation window, a clean adverse ledger, a manifested stability witness, then attestPostMergeCreditSkillCard signing (evaluatePostMergeCreditRelease and attestPostMergeCreditSkillCard in src/core/fleet/post-merge-credit.ts) — with learnFromApplied invoked from the automerge pass's applied-receipt sweep (src/core/fleet/automerge-pass.ts) and gated on foundry.skillLibrary !== false. Zero after a baseline that minted cards means the learned-skills production line went quiet while its consumers stayed live: verified cards are what selectVerifiedSkills/isEligibleCard surface to routing and dispatch and what skill-use events and trajectory outcome tallies join against, so retrieval keeps serving the old corpus while nothing new distills from merged outcomes. Sibling signals cannot see it: lessons-stall watches the rejection side ('self-improve:written' rows), credit-release-backlog watches the release sweep's recorded per-pass skips (a minting path that never runs records no skip), and skill-evidence-backlog watches corpus and use-ledger degradation plus the deliberate eligibility hold — none counts minted volume. Check whether qualifying merges happened at all (merges.realized on the same snapshots), the automerge pass's applied sweep, verifiedSkillInput's persisted-state read, the credit-release eligibility reasons on recent proposals, and the decisions ledger's 'skill-library:written' rows. Deliberate holds explain a zero — foundry.skillLibrary=false or the POST_MERGE_CREDIT_OPERATIONAL_RELEASE ops gate stops minting by design — but a hold already in place at the prior endpoint leaves that endpoint near zero too, so a firing pair means minting demonstrably worked a week earlier and then stopped; report no-change if the ledgers show an intended hold engaged between the endpoints.`,
+    title: (window) => `Fleet scorecard ${window}: verified skill cards written fell to zero week over week`,
   },
 ];
 

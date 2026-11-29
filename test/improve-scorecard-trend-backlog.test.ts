@@ -94,6 +94,8 @@ function scorecard(init: {
   cost?: SectionInit;
   proposals?: SectionInit;
   learning?: SectionInit;
+  /** learning.skillCardsWritten — the skill-cards-stall signal's compared count. */
+  skillCardsWritten?: number | null;
   /** proposals.partial — the partial-capture signal's compared count. */
   partial?: number | null;
   judge?: JudgeInit;
@@ -129,7 +131,7 @@ function scorecard(init: {
       dispatchToVerdictMsMedian: init.latency?.median ?? null,
       dispatchToVerdictMsMean: init.latency?.mean ?? null,
     },
-    learning: { ...sec('rejectionLessonsWritten', init.learning, {}), skillCardsWritten: null },
+    learning: { ...sec('rejectionLessonsWritten', init.learning, {}), skillCardsWritten: init.skillCardsWritten ?? null },
     byEngine: (init.byEngine ?? []).map((row) => ({
       engine: row.engine,
       model: row.model,
@@ -296,6 +298,55 @@ describe('scorecardTrendBacklogItems', () => {
     expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: mk(0, 2), now: new Date(NOW) })).toEqual([]);
     // newest 1 is not a stall.
     expect(await scorecardTrendBacklogItems({ repo: 'ashlrai/phantom', history: mk(1, 6), now: new Date(NOW) })).toEqual([]);
+  });
+
+  function skillCardsHistory(newest: number | null, prior = 2): ScorecardHistoryReadResult {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      records.push(rec(d * DAY, '7d', scorecard({ skillCardsWritten: d === 1 ? newest : prior })));
+    }
+    return history(records);
+  }
+
+  it('emits a skill-cards-stall item when verified skill-card writes hit zero against a minted baseline', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: skillCardsHistory(0, 2), now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-skill-cards-stall']);
+    const item = items[0]!;
+    expect(item.priority).toBe(3);
+    expect(item.area).toBe('fleet-scorecard');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain("'skill-library:written'");
+    expect(item.prompt).toContain('→ 0');
+    expect(item.prompt).toContain('skill-library');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps skill-cards-stall honest: unminted priors, non-zero or unknown newest and degraded endpoints stay quiet', async () => {
+    // prior 0 means the pipeline was already quiet — nothing stalled.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: skillCardsHistory(0, 0), now: new Date(NOW),
+    })).toEqual([]);
+    // newest 1 is not a stall.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: skillCardsHistory(1, 3), now: new Date(NOW),
+    })).toEqual([]);
+    // null newest is unknown, never zero.
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: skillCardsHistory(null, 3), now: new Date(NOW),
+    })).toEqual([]);
+    // A degraded learning section at the newest endpoint withholds the cell.
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      records.push(rec(d * DAY, '7d', scorecard({
+        learning: { value: 4, sq: d === 1 ? DEGRADED_SQ : SQ },
+        skillCardsWritten: d === 1 ? 0 : 4,
+      })));
+    }
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    })).toEqual([]);
   });
 
   it('emits a judge-failure-rise item when the failure rate jumps ≥15 points to ≥25% on ≥10-call endpoints', async () => {
