@@ -24,6 +24,7 @@ import * as http from 'node:http';
 
 import {
   getFleetLaneSnapshot,
+  launchQuotaSpent,
   parseJobsJsonl,
   parseQueueV1Document,
   parseReadyTsv,
@@ -359,6 +360,27 @@ describe('parseUsageJournals', () => {
     expect(latest.get('terra@cmp')!.pctUsed).toBeNull();
     expect(latest.get('devin')!.pctUsed).toBeNull();
     expect(dropped).toBe(2);
+  });
+});
+
+describe('launchQuotaSpent', () => {
+  it('mirrors the launch gate: min(remaining_pct, credits_remaining) at zero spends the lane', () => {
+    // credits_remaining 0 spends the lane even with most of the week left —
+    // and the gate applies no freshness gate of its own.
+    expect(launchQuotaSpent({ weekly_used_pct: 24, credits_remaining: 0, stale: true })).toBe(true);
+    expect(launchQuotaSpent({ weekly_used_pct: 100 })).toBe(true);
+    expect(launchQuotaSpent({ weekly_used_pct: 150 })).toBe(true);
+    expect(launchQuotaSpent({ credits_remaining: 0 })).toBe(true);
+    expect(launchQuotaSpent({ weekly_used_pct: 24, credits_remaining: 5 })).toBe(false);
+    expect(launchQuotaSpent({ weekly_used_pct: 24 })).toBe(false);
+    expect(launchQuotaSpent({ credits_remaining: 0.5 })).toBe(false);
+  });
+
+  it('keeps unknown unknown: missing or non-numeric readings never spend the lane', () => {
+    expect(launchQuotaSpent(null)).toBe(false);
+    expect(launchQuotaSpent({})).toBe(false);
+    expect(launchQuotaSpent({ weekly_used_pct: '24', credits_remaining: '0' })).toBe(false);
+    expect(launchQuotaSpent({ weekly_used_pct: Number.NaN, credits_remaining: null })).toBe(false);
   });
 });
 

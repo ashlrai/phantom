@@ -1390,7 +1390,11 @@ Each lane in the `fleet.lanes.v1` read also carries one `health` verdict:
 `{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`
 or `drained` and a one-line reason that starts with the state, for example
 `starved: 5 free slots, 0 ready rows for 40 min`. When two apply the order is
-drained, held, starved, wasteful. A lane is wasteful when it started 5 or more jobs
+drained, held, starved, wasteful. A lane is drained when its credit is spent —
+the display percent at zero, or the launch gate's own quota verdict: the
+`status.budget` entry's `weekly_used_pct` remainder or `credits_remaining` at
+zero, the same minimum the market applies without a freshness gate of its own,
+so a stale zero still spends the lane. A lane is wasteful when it started 5 or more jobs
 (distinct `launch` events in `jobs.jsonl`, new `startsInWindow` field) in the merge
 window and fewer than 1 PR per 5 starts merged. The schema id stays `fleet.lanes.v1`:
 `health` and `startsInWindow` are additive. `fleet.live-map.v1` lane nodes carry the

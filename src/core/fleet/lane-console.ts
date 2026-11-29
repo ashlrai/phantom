@@ -795,6 +795,24 @@ function creditFor(
   return usageView ?? budget ?? UNKNOWN_CREDIT;
 }
 
+/**
+ * The launch gate's quota verdict for one status.budget entry: work_market
+ * takes min(remaining_pct, credits_remaining) over the lane's known readings
+ * and refuses it at <= 0 (quota_exhausted). The gate applies no freshness
+ * gate of its own — the budget reader owns staleness — so a stale
+ * credits_remaining of 0 still spends the lane. No finite reading, no verdict.
+ */
+export function launchQuotaSpent(budget: unknown): boolean {
+  const row = record(budget);
+  if (row === null) return false;
+  const readings: number[] = [];
+  const used = row.weekly_used_pct;
+  if (typeof used === 'number' && Number.isFinite(used)) readings.push(Math.max(0, 100 - used));
+  const credits = row.credits_remaining;
+  if (typeof credits === 'number' && Number.isFinite(credits)) readings.push(credits);
+  return readings.length > 0 && Math.min(...readings) <= 0;
+}
+
 // ---------------------------------------------------------------------------
 // Snapshot assembly — never throws.
 // ---------------------------------------------------------------------------
@@ -1089,6 +1107,9 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   });
   for (const lane of heldByLane.keys()) lanes.add(lane);
 
+  const statusBudget = record(status?.budget);
+  const quotaSpentLanes = new Set([...lanes].filter(lane => launchQuotaSpent(statusBudget?.[lane])));
+
   const views: FleetLaneView[] = [...lanes].map(lane => {
     const dispatch = currentDispatch ? record(dispatchLanes.get(lane)) : null;
     const queueDepth = count(dispatch?.queued) ?? (sources.queue.state !== 'missing'
@@ -1113,7 +1134,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       since: row.lastChange,
     } : operatorHeld ? { held: true, reason: 'operator HOLD file', until: null, by: 'manual', since: null }
       : typeof dispatch?.held === 'boolean' ? { held: dispatch.held, reason: null, until: null, by: null, since: null } : null;
-    const budget = record(record(status?.budget)?.[lane]);
+    const budget = record(statusBudget?.[lane]);
     const observedAt = budgetTimestamp(budget?.observed_at) ?? budgetTimestamp(budget?.as_of);
     const resetAt = budgetTimestamp(budget?.reset_at);
     const credit = creditFor(lane, budgets, usage.latest, now.getTime());
@@ -1164,7 +1185,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       running: liveJobs,
       ready: openQueueRows === null ? null : readyCounts.get(view.lane) ?? 0,
       held: view.hold?.held === true,
-      drained: view.credit.remainingPct !== null && view.credit.remainingPct <= 0,
+      drained: (view.credit.remainingPct !== null && view.credit.remainingPct <= 0) || quotaSpentLanes.has(view.lane),
     };
   }), parseStarvedState(stateText).since, now.getTime(), openQueueRows);
 
@@ -1174,6 +1195,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
     view.health = laneHealthFor({
       lane: view.lane,
       remainingPct: view.credit.remainingPct,
+      drained: quotaSpentLanes.has(view.lane),
       held: view.hold?.held === true,
       heldReason: view.hold?.reason ?? null,
       slotTarget: view.slotTarget,
