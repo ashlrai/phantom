@@ -31,6 +31,15 @@ malformed. With no cutoff, all observation times are eligible.
 (`src/core/fleet/lane-supply.ts`) accepts an optional projected launch headroom.
 Zero suppresses idle alarms and null preserves unknown headroom. When the
 argument is omitted, the lane's target and running count supply headroom.
+A lane reads out-of-usage when its badge `health.state` is `drained` or its
+credit percent is spent.
+
+`launchQuotaSpent(budget)` (`src/core/fleet/lane-console.ts`) mirrors the
+launch gate's quota verdict for one `status.budget` entry: the minimum of the
+`weekly_used_pct` remainder and `credits_remaining` over finite readings,
+spent at zero or below — the same readings `work_market` refuses on
+(`quota_exhausted`), with no freshness gate of its own. Missing or
+non-numeric readings keep the lane unjudged.
 
 `readStarved(...)` returns `StarvedRead.waiting_elsewhere` as a count of READY
 rows hinted to held or drained lanes when any lane is starved. An unknown READY

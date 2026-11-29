@@ -18,6 +18,9 @@ export interface LaneHealthInput {
   lane: string;
   /** Credit left, 0..100; null when unknown. */
   remainingPct: number | null;
+  /** The launch gate's quota verdict: a status.budget meter reads spent even
+   * when the display credit does not (work_market quota_exhausted). */
+  drained: boolean;
   held: boolean;
   heldReason: string | null;
   /** The lane's slot target; the slots a held lane keeps from others. */
@@ -61,7 +64,7 @@ export function isWasteful(starts: number | null, merged: number | null): boolea
 }
 
 export function laneHealthFor(input: LaneHealthInput, nowMs: number): LaneHealth {
-  if (input.remainingPct !== null && input.remainingPct <= 0) {
+  if (input.drained || (input.remainingPct !== null && input.remainingPct <= 0)) {
     return { state: 'drained', reason: 'drained: credit is spent, nothing launched here would run', number: 0 };
   }
   if (input.held) {
