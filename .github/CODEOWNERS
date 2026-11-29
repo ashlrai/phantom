@@ -721,6 +721,7 @@
 /test/improve-market-posture-backlog.test.ts @masonwyatt23
 /test/improve-measure-sync.test.ts @masonwyatt23
 /test/improve-memory-backlog.test.ts @masonwyatt23
+/test/improve-merge-bisect-backlog.test.ts @masonwyatt23
 /test/improve-merged-per-day-backlog.test.ts @masonwyatt23
 /test/improve-model-radar-backlog.test.ts @masonwyatt23
 /test/improve-model-radar-run-backlog.test.ts @masonwyatt23
