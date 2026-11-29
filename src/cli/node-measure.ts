@@ -9,7 +9,8 @@ the JSON object to pass as --capacity to 'phm node beat', for example:
   phm node beat --node <id> --session <n> --capacity "$(phm node measure)" --json
 
 Default output is the bare sample, so command substitution pastes it directly; --json
-wraps it in the standard {schemaVersion,command} envelope. Every number is measured on
+wraps it in the standard {schemaVersion,command} envelope, which 'phm node beat --capacity'
+accepts as the same sample. Every number is measured on
 this machine; nothing is invented, nothing leaves it. A node whose measured hold the
 sample schema cannot express (cpu-*, host-slots-*) exits 1: omit --capacity on that
 beat, as the pool worker does, so the node reads unknown rather than wrongly ready.`;

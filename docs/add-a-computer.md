@@ -111,7 +111,8 @@ phm node status --owner acme --json
 ```
 
 To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
+each beat: `--capacity "$(phm node measure)"` (the `measure --json` envelope
+pastes the same way). When `phm node measure` exits 1
 the node is held; omit `--capacity` on that beat. See the
 [node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
 Linux; on a platform with no reader the sample reports `memory-unmeasured`, so

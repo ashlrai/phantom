@@ -447,11 +447,21 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
             'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
         }
-        if (!isNodeCapacity(parsed)) {
-          throw new UsageError('bad-capacity', '--capacity is not a valid node capacity sample.',
-            'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
+        if (isNodeCapacity(parsed)) {
+          capacity = parsed;
+        } else {
+          // `phm node measure --json` wraps the same sample in the standard
+          // {schemaVersion,command} envelope — the paste an agent reaches for
+          // first. Accept that one level of packaging too, but only when the
+          // member is itself a valid sample; anything else stays bad-capacity.
+          const inner = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)['capacity'] : undefined;
+          if (!isNodeCapacity(inner)) {
+            throw new UsageError('bad-capacity', '--capacity is not a valid node capacity sample.',
+              'Pass the object `phm node measure` prints (its --json envelope works too), unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
+          }
+          capacity = inner;
         }
-        capacity = parsed;
       }
       const auth = flags.has('--probe-auth') ? probeAuth() : flags.get('--auth');
       if (auth !== undefined && !['ok', 'missing', 'unknown'].includes(auth)) {
