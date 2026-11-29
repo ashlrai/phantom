@@ -1242,9 +1242,11 @@ the holder (`claimHolder` on the row: `statusId`/`jobId`/`status`/`detail`,
 cannot be read). `--no-wake` opts
 out of this fan-out as well as the message's own hint, and non-terminal
 statuses never fan out. The result's `claimHoldersWoken` counts the hints
-present after the call — absent when the fan-out did not run, `null` when the
-live claim table could not be read (unknown holders are never reported as
-none), and a hint that cannot be written is best-effort, never a failed send.
+present after the call and `claimHolders` the full distinct live-holder total
+before the 32-hint cap, so a bounded fan-out never reads as complete — both
+absent when the fan-out did not run, `null` when the live claim table could
+not be read (unknown holders are never reported as none), and a hint that
+cannot be written is best-effort, never a failed send.
 
 `--open` on `phm fleet work-feed` and `phm agents bus work feed` implies
 `--claims` and keeps queued/rescheduled jobs with declared claim keys. Complete

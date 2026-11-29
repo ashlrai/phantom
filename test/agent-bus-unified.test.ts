@@ -2553,6 +2553,24 @@ describe('terminal work.status wakes live claim holders', () => {
     expect(readAgentWakes('nova', undefined, options)).toMatchObject({ wakes: [] });
   });
 
+  it('reports the full holder count when the wake fan-out caps at 32', async () => {
+    const options = ready();
+    // One path-glob claim key lets 35 holders each take a distinct concrete
+    // path claim that still overlaps the job's declared scope; the unregistered
+    // `agent:holder-N` owners exercise the label fallback so each is a distinct holder.
+    expect(await announceWork({ from: 'atlas', jobId: 'RQ-H-MANY', title: 'many holders',
+      repo: 'ashlrai/phantom', claimKeys: ['path:ashlrai/phantom:src/**'] }, options))
+      .toMatchObject({ status: 'posted' });
+    for (let i = 0; i < 35; i++) {
+      hold(options, `path:ashlrai/phantom:src/holder-${i}.ts`, `agent:holder-${i}`);
+    }
+    const done = await updateWorkStatus({ from: 'atlas', jobId: 'RQ-H-MANY', status: 'done', id: 'w-h-cap' }, options);
+    // The fan-out records at most CLAIM_HOLDER_WAKE_MAX hints, but claimHolders
+    // reports the true distinct-holder total so a bounded fan-out never reads
+    // as a complete one.
+    expect(done).toMatchObject({ status: 'posted', claimHoldersWoken: 32, claimHolders: 35 });
+  });
+
   it('reports claim-holders unknown when the coordination table is unreadable', async () => {
     const options = ready();
     expect(await announceWork({ from: 'atlas', ...announceFor('RQ-H-1') }, options)).toMatchObject({ status: 'posted' });
