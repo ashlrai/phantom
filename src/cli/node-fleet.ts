@@ -10,6 +10,7 @@ import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtim
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
+import { resolveNodeTaskFileArgs } from './node-task-file.js';
 import type { NodeBeatWatchDeps } from './node-beat-watch.js';
 
 export interface NodeFleetDeps {
@@ -614,6 +615,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if ('error' in parsed) throw new UsageError('usage', parsed.error, 'Run: phm node join --help');
       joinWatch = parsed;
       args = parsed.base;
+    }
+    // `--task-file` reads the embedded task from a file and rewrites to the
+    // `--task-part` chunks the parser accepts, here in the CLI layer, so the
+    // fleet parser, the store and the pool wire only ever see `--task-part` —
+    // a pooled enqueue forwards the same values a typed `--task-part` carries.
+    // The required `--task-sha256` digest contract is unchanged.
+    if (verb === 'enqueue') {
+      const resolved = await resolveNodeTaskFileArgs(args);
+      if ('error' in resolved) throw new UsageError('bad-task-file', resolved.error, 'Run: phm node enqueue --help');
+      args = resolved.args;
     }
     const flags = parseNodeFleetFlags(verb, args);
     if (!deps.store) {

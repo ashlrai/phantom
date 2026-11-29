@@ -1,20 +1,24 @@
 /** `phm node task-digest`: print the `phm node enqueue --task-sha256` value for embedded task text. Thin: task.ts owns the task rules. */
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, nodeTaskDigest } from '../core/drive/nodes/task.js';
+import { resolveNodeTaskFileArgs } from './node-task-file.js';
 
-export const NODE_TASK_DIGEST_USAGE = `Usage: phm node task-digest --task-part <text> [--task-part <text>...] [--json]
+export const NODE_TASK_DIGEST_USAGE = `Usage: phm node task-digest --task-part <text> [--task-part <text>...] [--task-file <path>] [--json]
 
 Prints the --task-sha256 value for embedded task text, so 'phm node enqueue
---pack codex-file' never needs a platform sha256 tool:
+--pack codex-file' never needs a platform sha256 tool. --task-file reads the
+text from a file instead of argv — the natural form for a multi-line prompt:
+  phm node task-digest --task-file task.txt
   phm node enqueue --job <id> --owner <scope> --pack codex-file \\
-    --task-part "$TASK" --task-sha256 "$(phm node task-digest --task-part "$TASK")" --json
+    --task-file task.txt --task-sha256 "$(phm node task-digest --task-file task.txt)" --json
 
 Repeat --task-part for long text — the parts join in order under the same
 rules enqueue applies (each at most 4000 characters, 16 KiB joined), so the
-printed digest is always one enqueue accepts. The digest covers the exact
-joined text: pass the same parts to both commands. Default output is the
-bare sha256:<hex> value, so command substitution pastes it directly; --json
-wraps it in the standard {schemaVersion,command} envelope. The text is hashed
-locally and never leaves this machine.`;
+printed digest is always one enqueue accepts. --task-file and --task-part are
+two spellings of the same text source and cannot be combined. The digest
+covers the exact joined text: pass the same source to both commands. Default
+output is the bare sha256:<hex> value, so command substitution pastes it
+directly; --json wraps it in the standard {schemaVersion,command} envelope.
+The text is hashed locally and never leaves this machine.`;
 
 export async function cmdNodeTaskDigest(args: string[]): Promise<number> {
   const json = args.includes('--json');
@@ -23,6 +27,11 @@ export async function cmdNodeTaskDigest(args: string[]): Promise<number> {
     else console.error(`${message} Fix: ${fix}`);
     return 2;
   };
+  // `--task-file` reads the task text from a file and rewrites to the
+  // `--task-part` chunks the loop below joins — same joined text, same digest.
+  const resolved = await resolveNodeTaskFileArgs(args);
+  if ('error' in resolved) return fail(resolved.error, 'Run: phm node task-digest --help', 'usage');
+  args = resolved.args;
   // The same --task-part contract parseNodeFleetFlags applies for enqueue:
   // repeatable, joined in order, each part at most 4000 characters and 16 KiB
   // joined. A separate-arg value starting with -- is refused as ambiguous;

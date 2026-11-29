@@ -111,18 +111,21 @@ To send real work instead of an empty claim, embed the task text in the job:
 
 ```sh
 phm node enqueue --job review-1 --owner acme --requires codex,pack:codex-file \
-  --pack codex-file --task-part "Review this diff: ..." --task-sha256 sha256:<hex> --json
+  --pack codex-file --task-file task.txt --task-sha256 "$(phm node task-digest --task-file task.txt)" --json
 ```
 
-`--task-part` repeats for long text — the parts join in order, each at most
-4000 characters and 16 KiB joined — and `--task-sha256` is `sha256:` plus the
+`--task-file <path>` reads the task text from a file — the form a multi-line
+prompt wants, since it never has to survive argv quoting; `--task-part`
+carries the same text directly and repeats for long input (the parts join in
+order, each at most 4000 characters and 16 KiB joined). The two are spellings
+of one source and cannot be combined. `--task-sha256` is `sha256:` plus the
 lowercase hex sha256 of the exact joined text; `phm node task-digest` prints
-it for the same `--task-part` values on every platform (any sha256 tool —
-`sha256sum`, `shasum -a 256`, `Get-FileHash` — produces the same hex). An
-embedded task requires
+it for the same text on every platform, `--task-file` included (any sha256
+tool — `sha256sum`, `shasum -a 256`, `Get-FileHash` — produces the same hex).
+An embedded task requires
 `--pack codex-file`, `--pack codex-file` requires the embedded task (the pack's
-only input is the task text), and the two flags together or neither — enqueue
-refuses the pair split either way. The claiming
+only input is the task text), and the task text and its digest together or
+neither — enqueue refuses the pair split either way. The claiming
 node's `pull` prints the task text; the `codex-file` pack runs it through
 `codex exec` in a fresh scratch directory, so `codex,pack:codex-file` in
 `--requires` routes only to nodes with codex signed in and the pack

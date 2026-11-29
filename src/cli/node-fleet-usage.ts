@@ -3,7 +3,7 @@ export const NODE_FLEET_VERBS = ['join', 'beat', 'enqueue', 'plan', 'pull', 'ren
 
 export const NODE_FLEET_USAGE = `Usage: phm node join [--node <id>] --owner <scope[,scope]> [--caps <cap[,cap]>] [--slots 0-64] [--watch [--every <seconds>]] [--json]
        phm node beat --node <id> --session <n> [--usage 0-1000] [--slots 0-64] [--capacity <sample-json>] [--auth ok|missing|unknown | --probe-auth] [--watch [--every <seconds>]] [--json]
-       phm node enqueue --job <id> --owner <scope> [--requires <cap[,cap]>] [--pack <id>] [--secrets <NAME[,NAME]>] [--task-part <text>] [--task-sha256 sha256:<hex>] [--json]
+       phm node enqueue --job <id> --owner <scope> [--requires <cap[,cap]>] [--pack <id>] [--secrets <NAME[,NAME]>] [--task-part <text>] [--task-file <path>] [--task-sha256 sha256:<hex>] [--json]
        phm node plan [--owner <scope>] [--json]
        phm node pull --node <id> --session <n> [--json]
        phm node renew --job <id> --node <id> --session <n> --token <n> --leader-token <n> [--watch [--every <seconds>]] [--json]
@@ -46,16 +46,19 @@ anything. State lives in
 ~/.ashlr/nodes (or $ASHLR_HOME/nodes). Each node uses only its own local login; tokens are
 never copied or sent, and jobs carry secret NAMES, never values.
 
-\`--task-part\` and \`--task-sha256\` embed the job's task text — the prompt a
+\`--task-part\` and \`--task-file\` carry the job's task text — the prompt a
 runner executes, which the claiming node's \`pull\` prints. Repeat \`--task-part\`
 for long text (the parts join in order; each at most 4000 characters, 16 KiB
-joined). \`--task-sha256\` is \`sha256:\` plus the lowercase hex sha256 of the
-exact joined text — \`phm node task-digest\` prints it for the same
-\`--task-part\` values on every platform (any sha256 tool gives the same hex:
-\`sha256sum\`, \`shasum -a 256\`, \`Get-FileHash\`). An embedded
-task requires \`--pack codex-file\`, \`--pack codex-file\` requires the embedded
-task (the pack's only input is the task text), and the two flags together or
-neither — enqueue refuses the pair split either way.
+joined), or pass \`--task-file <path>\` to read the same text from a file — the
+form a multi-line prompt wants, since it never has to survive argv quoting.
+\`--task-file\` and \`--task-part\` are two spellings of one text source and
+cannot be combined. \`--task-sha256\` is \`sha256:\` plus the lowercase hex
+sha256 of the exact joined text — \`phm node task-digest\` prints it for the
+same text on every platform (\`--task-file\` works there too; any sha256 tool
+gives the same hex: \`sha256sum\`, \`shasum -a 256\`, \`Get-FileHash\`). An
+embedded task requires \`--pack codex-file\`, \`--pack codex-file\` requires the
+embedded task (the pack's only input is the task text), and the task text and
+its digest together or neither — enqueue refuses the pair split either way.
 
 \`beat --watch\` repeats the beat every --every seconds (default 10, at most 25 — sessions
 expire 30 s after the last beat) until Ctrl-C, re-measuring capacity and host stats on this

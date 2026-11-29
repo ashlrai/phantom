@@ -210,19 +210,22 @@ phm node plan --owner acme
 
 A bare `enqueue` is a connectivity ping: the job carries no instructions.
 To hand the node real work, embed the task text — the prompt `pull` prints
-under `Task:` for the operator (or their agent) to run. `--task-part` carries
-the text (repeat the flag, in order, for long prompts; 16 KiB joined at
-most) and `--task-sha256` proves it arrived intact: `sha256:` plus the
+under `Task:` for the operator (or their agent) to run. `--task-file <path>`
+reads the text from a file — the form a multi-line prompt wants, since it
+never has to survive argv quoting — or `--task-part` carries it directly
+(repeat the flag, in order, for long text; 16 KiB joined at most). `--task-file`
+and `--task-part` are two spellings of one text source and cannot be combined.
+`--task-sha256` proves the text arrived intact: `sha256:` plus the
 lowercase hex digest of the exact joined text. `phm node task-digest` prints
-that digest for the same `--task-part` values on every platform — no shell
-hashing tool needed — and any sha256 tool (`sha256sum`, `shasum -a 256`,
-`Get-FileHash`, Node's own crypto) produces the same hex. An embedded task
-requires `--pack codex-file`, and `codex-file` requires the embedded task —
-enqueue refuses the pair split either way:
+that digest for the same text on every platform — `--task-file` works there
+too, and no shell hashing tool is needed; any sha256 tool (`sha256sum`,
+`shasum -a 256`, `Get-FileHash`, Node's own crypto) produces the same hex. An
+embedded task requires `--pack codex-file`, and `codex-file` requires the
+embedded task — enqueue refuses the pair split either way:
 
 ```sh
-TASK='Reply with exactly: phantom-node-ok'
-phm node enqueue --job demo-1 --owner acme --pack codex-file --task-part "$TASK" --task-sha256 "$(phm node task-digest --task-part "$TASK")" --json
+printf 'Reply with exactly: phantom-node-ok\n' > task.txt
+phm node enqueue --job demo-1 --owner acme --pack codex-file --task-file task.txt --task-sha256 "$(phm node task-digest --task-file task.txt)" --json
 phm node pull --node <nodeId> --session 1
 ```
 
