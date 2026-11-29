@@ -6,12 +6,15 @@ import { MAX_BUS_ENVELOPE_BYTES, parseBusEnvelope } from '../core/fleet/bus-enve
 import { type BusInboxOptions } from '../core/fleet/bus-inbox.js';
 import { requestBusRoundtrip, type RequestDependencies, type RequestResult } from '../core/fleet/bus-request-roundtrip.js';
 import { readBusRequestStdin } from '../core/fleet/bus-request-stdin.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
-const usage = `ashlr fleet bus-request --file <absolute-path|-> --timeout-ms <ms> [--interval-ms <ms>] [--root <absolute-path>]
+const usage = `ashlr fleet bus-request --file <absolute-path|-> --timeout-ms <ms> [--interval-ms <ms>] [--root <absolute-path>] [--frame <cli>]
 Use --file - to read one UTF-8 JSON envelope from stdin (maximum ${MAX_BUS_ENVELOPE_BYTES} bytes). Input and reply share the invocation timeout.
---root selects the local store. Routing labels do not authenticate peers.`;
+--root selects the local store. Routing labels do not authenticate peers.
+--frame <cli> (${BUS_CLIS.join(', ')}) marks the peer-authored reply a replied outcome hands back: the reply receipt renders as the same bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block comms bus read --frame produces — the same scrub and 32 KiB clip bound — carried as the framed field beside the JSON result, so the answer a next turn acts on is marked untrusted data exactly like every bus read; only replied carries a reply, so timeout, cancelled, post-refused, source-unavailable and invalid-input outcomes frame nothing.`;
 
 interface Dependencies extends RequestDependencies { output?: (text: string) => void; input?: Readable }
 
@@ -29,7 +32,13 @@ export async function cmdFleetBusRequest(args: string[], options: BusInboxOption
   const invalid = (): RequestResult => ({ schema: 'fleet.bus-request.v1', correlation: 'untrusted-routing-only', receipt: { status: 'not-attempted' },
     outcome: 'invalid-input', reply: null, cursor: 0, elapsedMs: Math.max(0, Math.floor(performance.now() - start)) });
   const emit = (result: RequestResult): number => {
-    try { (deps.output ?? console.log)(JSON.stringify(sanitizePublicJson(redactFields(result)))); }
+    try {
+      const safe = sanitizePublicJson(redactFields(result)) as RequestResult;
+      const frameArg = values['--frame'];
+      const framed = frameArg !== undefined && safe.reply !== null
+        ? frameCommsBusRead(frameArg as BusCli, [safe.reply]) : undefined;
+      (deps.output ?? console.log)(JSON.stringify(framed === undefined ? safe : { ...safe, framed }));
+    }
     catch { return 1; }
     return result.outcome === 'replied' ? 0 : result.outcome === 'invalid-input' ? 2 : 1;
   };
@@ -39,7 +48,7 @@ export async function cmdFleetBusRequest(args: string[], options: BusInboxOption
   }
   const values: Record<string, string> = {};
   for (let i = 0; i < args.length; i++) {
-    const match = /^(--file|--timeout-ms|--interval-ms|--root)(?:=(.*))?$/.exec(args[i]!);
+    const match = /^(--file|--timeout-ms|--interval-ms|--root|--frame)(?:=(.*))?$/.exec(args[i]!);
     if (!match || Object.hasOwn(values, match[1]!)) return emit(invalid());
     const value = match[2] ?? args[++i];
     if (!value || value.startsWith('--')) return emit(invalid());
@@ -47,10 +56,11 @@ export async function cmdFleetBusRequest(args: string[], options: BusInboxOption
   }
   const number = (value: string | undefined): number => value && /^\d+$/.test(value) ? Number(value) : NaN;
   const timeout = number(values['--timeout-ms']), interval = values['--interval-ms'] === undefined ? 250 : number(values['--interval-ms']);
-  const file = values['--file'], root = values['--root'];
+  const file = values['--file'], root = values['--root'], frameArg = values['--frame'];
   if (!file || (file !== '-' && !isAbsolute(file)) || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 3600000 ||
       !Number.isSafeInteger(interval) || interval < 100 || interval > 60000 ||
-      (root !== undefined && (!isAbsolute(root) || root.includes('\0')))) return emit(invalid());
+      (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) ||
+      (frameArg !== undefined && !(BUS_CLIS as readonly string[]).includes(frameArg))) return emit(invalid());
   const controller = new AbortController(), stop = (): void => controller.abort();
   deps.signal?.addEventListener('abort', stop, { once: true });
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
