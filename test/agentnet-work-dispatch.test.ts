@@ -345,17 +345,21 @@ describe('bounded peer work feed dispatch', () => {
     admit({ ...work(), jobId: 'RQ-TEST', title: 'Add coverage',
       claimKeys: ['queue:RQ-TEST', 'path:ashlrai/phantom:docs/AGENT-BUS.md'],
       dispatch: { tier: 'fast' as const, scope: 'Add coverage.', acceptance: 'Tests pass.' } });
-    // Unfiltered still sees both proposals; `matched` reports the page's candidate total.
-    expect(await consumePeerWork(session(1), {}, options())).toMatchObject({ dryRun: true, matched: 2 });
-    // --job selects exactly the named proposal through the same citation peers read uses.
+    // Unfiltered still sees both proposals; `admitted`/`matched` report the page's
+    // pre-filter and post-filter candidate totals — here they agree.
+    expect(await consumePeerWork(session(1), {}, options())).toMatchObject({ dryRun: true, admitted: 2, matched: 2 });
+    // --job selects exactly the named proposal through the same citation peers read uses;
+    // admitted stays the pre-filter total while matched narrows to the one kept.
     expect(await consumePeerWork(session(1), { filters: { job: 'RQ-DOCS' } }, options()))
-      .toMatchObject({ dryRun: true, matched: 1, results: [{ status: 'proposed' }] });
+      .toMatchObject({ dryRun: true, admitted: 2, matched: 1, results: [{ status: 'proposed' }] });
     // --contains reads the same scrubbed body summary every bus read's filter does.
     expect(await consumePeerWork(session(1), { filters: { contains: 'coverage' } }, options()))
-      .toMatchObject({ matched: 1 });
-    // A sender the admitted page never carried matches nothing, honestly — never a dry-page lie.
+      .toMatchObject({ admitted: 2, matched: 1 });
+    // A --from filter naming a sender the page carried no proposals from matches
+    // nothing yet still reports admitted 2 — "work arrived, your filter held it
+    // back" is never the same lie as a genuinely dry admitted 0 page.
     expect(await consumePeerWork(session(1), { filters: { from: 'agent2' } }, options()))
-      .toMatchObject({ matched: 0, results: [] });
+      .toMatchObject({ admitted: 2, matched: 0, results: [] });
     // A malformed filter refuses the whole call before the lock, journal or queue write.
     expect(await consumePeerWork(session(1), { apply: true, filters: { priority: 'P9' } }, options()))
       .toMatchObject({ status: 'refused', reason: 'invalid-filter' });
