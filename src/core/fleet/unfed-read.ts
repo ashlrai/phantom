@@ -9,15 +9,15 @@
  * unreadable queue/status.json throws, and the caller decides how to
  * report the failure.
  */
-import { existsSync } from 'node:fs';
-import { readdir, readFile, stat, statfs } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
+import { readRunsDiskGate } from './disk-gate.js';
 import { diskGuardedJobIds } from './lane-starve.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
-  foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedDiskGate, type UnfedReport,
+  foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
 } from './unfed-capacity.js';
 
 export const UNFED_DEFAULT_WINDOW_HOURS = 24;
@@ -58,50 +58,6 @@ async function listOptional(dir: string): Promise<string[] | null> {
   } catch {
     return null;
   }
-}
-
-/**
- * dispatchd's reuse-only threshold: `DISK_REUSE_ONLY_GB` env, default 100,
- * unparseable falls back to 100 — the same parse contrib/mac/dispatchd.py
- * applies to its own disk gate.
- */
-function reuseOnlyBelowGb(): number {
-  const raw = process.env.DISK_REUSE_ONLY_GB;
-  if (raw === undefined || raw.trim() === '') return 100;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : 100;
-}
-
-/**
- * Runs-volume free GB for the disk-guard verdict — the same measurement
- * dispatchd makes (`os.statvfs(runsRoot)`, `f_bavail * f_frsize / 1e9`),
- * including its `DISKGUARD_TEST` + `DISKGUARD_FREE_GB` test seam: when the
- * marker file exists under the runs root and the env var is set, the env
- * value stands in for the measurement (an unparseable value fails closed
- * to 0 GB, like dispatchd's except path). Null when the volume cannot be
- * read — the caller then keeps `.diskguard` marks as evidence rather than
- * guessing the gate state.
- */
-async function runsFreeGb(root: string): Promise<number | null> {
-  try {
-    if (existsSync(join(root, 'DISKGUARD_TEST')) && process.env.DISKGUARD_FREE_GB) {
-      const forced = Number(process.env.DISKGUARD_FREE_GB);
-      return Number.isNaN(forced) ? 0 : forced;
-    }
-    const s = await statfs(root);
-    const frsize = s.frsize > 0 ? s.frsize : s.bsize;
-    return (s.bavail * frsize) / 1e9;
-  } catch {
-    return null;
-  }
-}
-
-/** The disk-gate reading `currentUnfed` weighs `.diskguard` marks against; never throws. */
-async function readDiskGate(root: string): Promise<UnfedDiskGate> {
-  const freeGb = await runsFreeGb(root);
-  if (freeGb === null) return { freeGb: null, reuseOnlyBelowGb: null, reuseOnly: null };
-  const reuseOnlyBelowGb_ = reuseOnlyBelowGb();
-  return { freeGb, reuseOnlyBelowGb: reuseOnlyBelowGb_, reuseOnly: freeGb < reuseOnlyBelowGb_ };
 }
 
 export interface UnfedReadOptions {
@@ -163,7 +119,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     // The disk-gate reading is optional evidence like the market inputs: an
     // unmeasurable volume reports reuseOnly null and keeps `.diskguard` marks
     // as evidence rather than guessing the gate state.
-    readDiskGate(root),
+    readRunsDiskGate(root),
   ]);
   const history = marketRead?.text ?? null;
   const jobsText = jobsRead?.text ?? null;

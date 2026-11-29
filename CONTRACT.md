@@ -123,7 +123,17 @@ exposes `diskguarded`, how many of its market-evaluated ready rows carry the
 mark (lane-open supply counts only in the total), the result exposes
 `diskGuardedRows` across all market-evaluated rows, and the
 `fleet.lane-starve.v1` CLI report exposes `disk_guarded_rows`; all stay
-`null` when the `queue/run` listing cannot be read.
+`null` when the `queue/run` listing cannot be read. The CLI report also
+exposes `disk_gate` — the measured runs-volume reading behind the marks
+(`free_gb`, `reuse_only_below_gb`, `reuse_only`, the same `statvfs` /
+`DISK_REUSE_ONLY_GB` / `DISKGUARD_TEST` verdict `fleet.unfed.v1` reports as
+`diskGate`, read through the shared `readRunsDiskGate` in
+`src/core/fleet/disk-gate.ts`), null when the caller supplies no reading
+and null fields when the volume cannot be measured. A carried mark is live
+deferral evidence only while `reuse_only` is not false — on a recovered
+volume the marks are stale leftovers, not a live block, and the text
+footer says so; an unmeasured or absent gate keeps marks as evidence,
+matching dispatchd's fail-closed disk read.
 
 ## Wiki context and ecosystem
 
