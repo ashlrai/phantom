@@ -5805,6 +5805,13 @@ classified kind, `from`/`excludeFrom`/`to` resolve the ORIGINAL sender and
 recipient through `agentRefAddressMatcher` (unreadable registry keeps
 literal-label matching; a report proving no such label never matches, and
 `excludeFrom` drops unprovable senders the same way `work mine` does),
+`with` keeps only the two-way exchange the `to` agent and one peer name —
+the same pairwise rule `work mine --with`'s deadLetters section and the
+reply-thread read's `--with` apply, decided on the report's ORIGINAL
+`to`/`from` in either direction through `agentRefAddressMatcher` on both
+refs, replacing the `to` recipient predicate so both legs list; it
+requires `to` (invalid otherwise) and a report naming no provable
+original endpoint pair never matches,
 `channel` keeps reports whose original recipient carries `group:<name>:`,
 `topic` keeps reports whose original recipient is a well-formed
 `group:<room>:<topic>` address carrying that exact topic component — the

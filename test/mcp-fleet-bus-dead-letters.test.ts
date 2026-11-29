@@ -82,17 +82,23 @@ describe('fleet_bus_dead_letters argument parsing', () => {
   it('maps every shared dead-letter filter onto the read options', () => {
     const parsed = parseFleetBusDeadLettersArgs({
       limit: 10, reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
-      to: 'agent:worker', channel: 'ops', topic: 'alerts', bodyKind: 'task',
+      to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
       priority: 'P0', since: '1800000000000', before: '1700000000000', contains: '  Exhausted   Report ',
     });
     expect(parsed).toMatchObject({
       limit: 10,
       filters: {
         reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
-        to: 'agent:worker', channel: 'ops', topic: 'alerts', bodyKind: 'task',
+        to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
         priority: 'P0', since: 1800000000000, before: 1700000000000, contains: 'exhausted report',
       },
     });
+  });
+
+  it('refuses --with without --to, the same pairing the CLI invalid result enforces', () => {
+    expect(parseFleetBusDeadLettersArgs({ with: 'agent:peer' })).toBeNull();
+    expect(parseFleetBusDeadLettersArgs({ with: 'agent:peer', to: 'agent:worker' }))
+      .toMatchObject({ filters: { to: 'agent:worker', with: 'agent:peer' } });
   });
 
   it('rejects unknown keys, caller roots and malformed filter values', () => {
@@ -102,6 +108,7 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       { reason: 'bogus' }, { reason: 'dead-lettered' }, { reason: '' }, { reason: 5 },
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { from: 5 }, { excludeFrom: null }, { to: 'has space' }, { bodyKind: '' }, { bodyKind: 5 },
+      { with: 'has space', to: 'agent:a' }, { with: 5, to: 'agent:a' }, { with: 'agent:peer' },
       { priority: 'P9' }, { priority: 1 }, { priority: 'p0' },
       { channel: 'Has Space' }, { channel: '' }, { channel: 'UPPER' }, { channel: 'x'.repeat(33) }, { channel: 5 },
       { topic: 'Bad Topic!' }, { topic: '' }, { topic: 5 },
@@ -171,6 +178,8 @@ describe('fleet_bus_dead_letters MCP tool', () => {
     expect(tool?.inputSchema.properties?.['channel'])
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['id'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['with'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
   });

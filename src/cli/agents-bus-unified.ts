@@ -53,7 +53,7 @@ ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>]
-ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
+ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus adapters
@@ -873,7 +873,13 @@ no-route or other for a body the defensive read cannot classify; --from,
 --exclude-from and --to resolve the ORIGINAL sender and recipient through
 the registry exactly like every bus sender filter, an unresolvable ref or
 unreadable registry keeping literal-label matching and a letter whose
-report proves no such label never matching; --channel keeps reports whose
+report proves no such label never matching; --with keeps only the
+two-way exchange the --to agent and one peer name — the same pairwise
+rule work mine --with's deadLetters section and agents bus thread
+--with apply, decided on the report's ORIGINAL to/from endpoints in
+either direction and replacing the --to recipient predicate so both
+legs of the exchange list, requiring --to and never matching a report
+that proves no original endpoint pair; --channel keeps reports whose
 original recipient carries group:<name>: and --topic keeps reports whose
 original recipient is a well-formed group:<room>:<topic> address carrying
 that exact topic component — the same groupAddressTopicOf match every bus
@@ -1547,7 +1553,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const result = readBusDeadLetters({ root: options.root,
         since: sinceArg(), before: beforeArg(), contains: one('--contains'),
         priority: priorityArg(), id: one('--id'), reason: reasonArg(),
-        from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'),
+        from: one('--from'), excludeFrom: one('--exclude-from'), to: one('--to'), with: one('--with'),
         channel: one('--channel'), topic: one('--topic'), bodyKind: one('--body-kind'),
         limit: integer(one('--limit'), '--limit') });
       if (result.status !== 'ok') {
