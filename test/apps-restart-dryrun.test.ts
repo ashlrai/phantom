@@ -66,7 +66,7 @@ describe('phm apps restart, dry-run and safety', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('lists running, closed and unknown apps with typed kind, process name and last action', async () => {
-    const lastActions = () => new Map([['cursor' as const, { action: 'open', outcome: 'done', at: '2026-11-18T10:00:00.000Z' }]]);
+    const lastActions = () => ({ actions: new Map([['cursor' as const, { action: 'open', outcome: 'done', at: '2026-11-18T10:00:00.000Z' }]]), source: 'available' as const, skipped: 0 });
     const report = await readMacApps({ probe, home: '/Users/fixture', lastActions });
     expect(report).toMatchObject({ schema: 'phm.apps/2', version: 2, probe: 'partial' });
     const by = (id: string) => report.apps.find(a => a.id === id)!;
@@ -78,14 +78,24 @@ describe('phm apps restart, dry-run and safety', () => {
 
   it('reads the last action per app from the feed lines, newest wins, reads ignored', () => {
     const row = (receivedAt: number, body: Record<string, unknown>) => ({ cursor: receivedAt, receivedAt, envelope: { id: 'x', from: 'apps-control', to: 'mason', priority: 'P3' as const, ttl: 1, body: { kind: 'apps-control', ...body } } });
-    const actions = readLastAppActions(() => ({ rows: [
+    const read = readLastAppActions(() => ({ source: 'available' as const, skipped: 0, rows: [
       row(2000, { phase: 'result', action: 'focus', app: 'Claude', outcome: 'done' }),
       row(1000, { phase: 'result', action: 'open', app: 'claude', outcome: 'done' }),
       row(3000, { phase: 'result', action: 'status', app: 'claude', outcome: 'done' }),
       row(4000, { phase: 'start', action: 'quit', app: 'safari' }),
       row(5000, { phase: 'result', action: 'open', app: 'Mystery', outcome: 'done' }),
     ] as never }));
-    expect([...actions]).toEqual([['claude', { action: 'focus', outcome: 'done', at: '1970-01-01T00:00:02.000Z' }]]);
+    expect([...read.actions]).toEqual([['claude', { action: 'focus', outcome: 'done', at: '1970-01-01T00:00:02.000Z' }]]);
+    expect(read).toMatchObject({ source: 'available', skipped: 0 });
+  });
+
+  it('carries the feed scan coverage through: an unreadable or damaged feed is reported, never a verified empty', () => {
+    const unavailable = readLastAppActions(() => ({ source: 'unavailable' as const, skipped: 0, rows: [] }));
+    expect(unavailable).toMatchObject({ source: 'unavailable', skipped: 0 });
+    expect(unavailable.actions.size).toBe(0);
+    const damaged = readLastAppActions(() => ({ source: 'available' as const, skipped: 2, rows: [] }));
+    expect(damaged).toMatchObject({ source: 'available', skipped: 2 });
+    expect(damaged.actions.size).toBe(0);
   });
 
   it('opens a closed app and focuses a running one through the launcher, one feed line each', async () => {
