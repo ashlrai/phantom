@@ -59,7 +59,7 @@ export function emptyNoteFor(top: string, count: number, total: number): string 
   return total > 0 && top !== 'unknown' ? `top empty reason: ${top} (${count} of ${plural(total, 'empty job', 'empty jobs')})` : null;
 }
 
-export function isWasteful(starts: number | null, merged: number | null): boolean {
+function isWasteful(starts: number | null, merged: number | null): boolean {
   return starts !== null && merged !== null && starts >= WASTEFUL_MIN_STARTS && merged * WASTEFUL_STARTS_PER_MERGE < starts;
 }
 

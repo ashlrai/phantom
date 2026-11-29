@@ -13,12 +13,12 @@ const LANE_KEY = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 /** Last notice time (ms) per lane. */
 export type HeldNoticeState = Record<string, number>;
 
-export function heldNoticeText(lane: string, held: LaneHeld): string {
+function heldNoticeText(lane: string, held: LaneHeld): string {
   return `The ${lane} lane has held ${held.launches_held_1h} launches in the last hour: ${held.reason}. Next step: ${held.next_step}.`;
 }
 
 /** Pure: lines to post now and the state once they are posted. */
-export function planHeldNotices(lanes: ReadonlyMap<string, LaneHeld>, state: HeldNoticeState, nowMs: number):
+function planHeldNotices(lanes: ReadonlyMap<string, LaneHeld>, state: HeldNoticeState, nowMs: number):
   { posts: { lane: string; text: string }[]; state: HeldNoticeState } {
   const next: HeldNoticeState = { ...state };
   const posts: { lane: string; text: string }[] = [];
@@ -32,7 +32,7 @@ export function planHeldNotices(lanes: ReadonlyMap<string, LaneHeld>, state: Hel
   return { posts, state: next };
 }
 
-export function parseHeldNoticeState(text: string | null): HeldNoticeState {
+function parseHeldNoticeState(text: string | null): HeldNoticeState {
   const out: HeldNoticeState = {};
   if (text === null) return out;
   try {

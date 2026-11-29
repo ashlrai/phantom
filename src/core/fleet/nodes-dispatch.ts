@@ -61,7 +61,7 @@ export interface NodeDispatchDeps {
 export const defaultRunsDir = (): string => process.env['ASHLR_RUNS_DIR']?.trim() || join(homedir(), '.ashlr-runs');
 
 /** The off switch is present, or its state cannot be read (closed on doubt). */
-export function dispatchSwitchedOff(runsDir: string): string | null {
+function dispatchSwitchedOff(runsDir: string): string | null {
   for (const rel of [NODES_DISPATCH_OFF_FILE, 'ORCH_OFF']) {
     const path = join(runsDir, rel);
     try { lstatSync(path); return path; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return path; }
