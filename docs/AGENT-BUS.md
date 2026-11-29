@@ -1136,7 +1136,14 @@ the whole chain, so a root whose every member a filter excludes reports
 the unfiltered chain member count — every live receipt the walk selected —
 so a filtered read's shown-of-total count (`messages.length` of `total`)
 never reads as a chain that was genuinely small, and both CLI verdicts
-print "M of N" when filters hid members. `--channel`
+print "M of N" when filters hid members. `--limit <1..1000>` pages the
+filtered members the way every other bounded bus list does — the first
+rows of the filtered cursor order with `matched` the filtered total before
+the slice and `omitted` the members beyond the shown page, the same
+honest-truncation pair `agents bus claim list --limit` and the `phm bus`
+thread reads report — so a capped read never passes a truncated slice off
+as the whole chain; without it every member returns and no counts are
+invented, and live evidence annotates the shown page only. `--channel`
 keeps members addressed to `group:<channel>:*` under every topic;
 `--topic` keeps only members whose `to` parses to that exact topic
 component of a well-formed `group:<room>:<topic>` address through the

@@ -639,6 +639,21 @@ describe('phm agents bus (unified)', () => {
     const sub = await run(['thread', 'th-2']);
     expect(sub.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id)).toEqual(['th-2', 'th-3']);
 
+    // --limit pages the chain members with the matched/omitted pair every
+    // sibling bus read reports; the unbounded read above invented no counts.
+    expect(thread.json).not.toHaveProperty('matched');
+    expect(thread.json).not.toHaveProperty('omitted');
+    const page = await run(['thread', 'th-1', '--limit', '2']);
+    expect(page.code).toBe(0);
+    expect(page.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id)).toEqual(['th-1', 'th-2']);
+    expect(page.json).toMatchObject({ matched: 3, omitted: 1, total: 3 });
+    const filteredPage = await run(['thread', 'th-1', '--from', 'nova', '--limit', '1']);
+    expect(filteredPage.json.messages.map((m: { envelope: { id: string } }) => m.envelope.id)).toEqual(['th-2']);
+    expect(filteredPage.json).toMatchObject({ matched: 1, omitted: 0 });
+    for (const bad of ['0', '1001', '1.5', 'abc']) {
+      expect(await run(['thread', 'th-1', '--limit', bad])).toMatchObject({ code: 2 });
+    }
+
     // Honest misses: a never-posted id, a wh-… hint id (not an envelope id —
     // hint resolution stays show's alone) and a malformed id.
     const missing = await run(['thread', 'th-404']);
@@ -649,13 +664,18 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['thread'])).toMatchObject({ code: 2 });
     expect(await run(['thread', 'th-1', 'extra'])).toMatchObject({ code: 2 });
 
-    // Human output prints the verdict header then each receipt like show.
+    // Human output prints the verdict header then each receipt like show —
+    // under --limit the matched/omitted page note rides beside the count.
     const text: string[] = [];
     expect(await runAgentsBusUnified(['thread', 'th-1', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
     const human = text.join('\n');
     expect(human).toContain('thread th-1: 3 message(s)');
     expect(human).toContain('th-3');
     expect(human).toContain('kindless follow-up');
+    const paged: string[] = [];
+    expect(await runAgentsBusUnified(['thread', 'th-1', '--limit', '2', '--root', root],
+      t => paged.push(t), () => {}, {})).toBe(0);
+    expect(paged.join('\n')).toContain('thread th-1: 2 of 3 message(s) matched=3 omitted=1');
   });
 
   it('frames the reply chain as untrusted data', async () => {

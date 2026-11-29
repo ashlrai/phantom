@@ -26,7 +26,7 @@ import { readAgentBusThread } from '../core/agents/bus-thread.js';
 import { followAgentBus, type AgentBusFollowRecord, type AgentBusFollowRequest } from '../core/agents/bus-follow.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { redactFields as redactFollowFields } from './fleet-bus-follow.js';
-import type { BusThreadResult } from '../core/fleet/bus-thread-context.js';
+import { BUS_THREAD_READ_LIMIT_MAX, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
 import { claimNextBusWork, type BusNextResult } from '../core/fleet/bus-next-claim.js';
 import { waitClaimBusWork } from '../core/fleet/bus-wait-claim.js';
 import { wireAwaitCancel } from '../core/util/await-support.js';
@@ -55,7 +55,7 @@ ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> 
 ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
-ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--frame <cli>]
+ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus adapters
 ashlr agents bus claim acquire --key <claimKey> --lease-ms <1..3600000> [--owner <label>] [--id <opId>]
 ashlr agents bus claim renew --key <claimKey> --token <64hex> --lease-ms <1..3600000>
@@ -327,7 +327,13 @@ excludes reports rootFound with an empty messages, never a miss. --topic
 keeps only members addressed to a well-formed group:<room>:<topic>
 address carrying that exact topic component — the same
 groupAddressTopicOf match every other bus read's --topic applies,
-composing with --channel into one room AND one topic. --frame <cli>
+composing with --channel into one room AND one topic. --limit
+<1..${BUS_THREAD_READ_LIMIT_MAX}> keeps the first rows of the filtered cursor order and reports
+matched (the filtered total before the slice) and omitted (the members
+beyond the shown page) — the same honest-truncation pair agents bus claim
+list --limit and the phm bus thread reads apply, so a capped read never
+passes a truncated slice off as the whole chain; without it every member
+returns and no counts are invented. --frame <cli>
 prints the same chain — the verdict header and every receipt's summary
 and held/holder/job evidence — as one bounded block marked untrusted
 under BEGIN/END UNTRUSTED AGENT BUS THREAD markers, the same scrub,
@@ -1030,11 +1036,17 @@ function showJobLine(job: BusEnvelopeLookupJob): string {
  */
 function threadHuman(thread: BusThreadResult, id: string): string[] {
   // `total` is the unfiltered chain size: "M of N" when filters hid members,
-  // the plain count otherwise, so a filtered read never reads as a small chain.
+  // the plain count otherwise, so a filtered read never reads as a small
+  // chain. Under --limit the matched/omitted page note names the filtered
+  // total before the slice and the members beyond the shown page — the
+  // same honest-truncation pair claim list and the phm bus thread reads
+  // report, so a capped read never passes a truncated slice off as the
+  // whole chain.
   const count = thread.total > thread.messages.length
     ? `${thread.messages.length} of ${thread.total} message(s)`
     : `${thread.messages.length} message(s)`;
-  const verdict = !thread.complete ? 'incomplete' : thread.rootFound ? count : 'not-found';
+  const pageNote = thread.matched === undefined ? '' : ` matched=${thread.matched} omitted=${thread.omitted ?? 0}`;
+  const verdict = !thread.complete ? 'incomplete' : thread.rootFound ? `${count}${pageNote}` : 'not-found';
   const lines = [`thread ${id}: ${verdict}; scanned through ${thread.scannedThrough}` +
     (thread.sourceFailure === null ? '' : ` sourceFailure=${thread.sourceFailure}`)];
   for (const m of thread.messages) {
@@ -1469,12 +1481,17 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (sub === undefined) throw new UsageError('A message id is required.');
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
+      const limitRaw = one('--limit');
+      const limit = limitRaw === undefined ? undefined : integer(limitRaw, '--limit');
+      if (limit !== undefined && (limit < 1 || limit > BUS_THREAD_READ_LIMIT_MAX)) {
+        throw new UsageError(`--limit must be an integer from 1 to ${BUS_THREAD_READ_LIMIT_MAX}.`);
+      }
       const result = readAgentBusThread(sub, options, {
         to: one('--to'), from: one('--from'), excludeFrom: one('--exclude-from'),
         channel: one('--channel'), topic: one('--topic'), job: one('--job'), thread: one('--thread'),
         inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'), contains: one('--contains'),
         priority: priorityArg(), since: sinceArg(), before: beforeArg(), result: resultArg(),
-      });
+      }, limit);
       if (result.status !== 'ok') return finish(result, '');
       const thread = result.thread;
       const lines = threadHuman(thread, sub);
