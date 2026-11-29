@@ -1819,6 +1819,16 @@ eligibility was never evaluated (unknown waiting-elsewhere, or a lane that
 recorded no blocked codes). `feedableLanes` lists unfed lanes with feedable
 rows and `feedableSlots` is the fleet bound, null when any lane's feedable
 count is unknown or the waiting total cannot bound a positive estimate.
+Each resource's `hintedBlocked` carries the same derived per-row verdict for
+ready rows whose resolved hint names that lane — the codes `blocked` records
+for rows waiting elsewhere, including `deferred_after_selection` for hinted
+rows the lane does not reject and the observed `disk_guarded`/fleet-stop
+codes under the same rules — so a lane's own hinted work that quota, tier or
+capability rules keep from launching is named instead of hiding behind
+`readyHinted`. It is null where the lane's unfed evaluation never ran (a
+published dispatcher verdict, a held/full/zero-target lane, missing
+ready.tsv, or market inputs that leave no lane view) and an empty object
+when the evaluation ran and no ready row hints the lane.
 `currentUnfed`'s optional fourth argument is the set of job ids carrying the
 dispatcher's `.diskguard` mark (`diskGuardedJobIds` over a `queue/run`
 listing, the same evidence `phm fleet lane-starve` reads). When it is a set,

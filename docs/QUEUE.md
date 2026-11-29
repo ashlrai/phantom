@@ -438,7 +438,18 @@ the waiting-elsewhere rows it does not reject — the `deferred_after_selection`
 blocked count, rows eligible on paper that still waited (deferral, batch
 limit, tick end, or a pre-choose gate). `feedableLanes` lists the unfed lanes
 with at least one such row and `feedableSlots` bounds the slots feedable work
-could fill the same way `unfedSlots` bounds unfed headroom. Waiting rows the
+could fill the same way `unfedSlots` bounds unfed headroom. Each lane also
+reports `hintedBlocked` in the derived view: the same per-row verdict for
+ready rows whose hint names that lane, so a lane's own hinted work that
+quota, tier or capability rules keep from launching is named beside its
+`readyHinted` count instead of hiding behind it — `deferred_after_selection`
+for hinted rows the lane does not reject, `disk_guarded` under the same live
+mark rules, and the fleet-stop code stamped for hinted rows exactly as
+`blocked` stamps it for elsewhere rows. `hintedBlocked` is null where the
+lane's unfed evaluation never ran (a published dispatcher verdict, a
+held/full/zero-target lane, missing `ready.tsv`, or market inputs that leave
+no lane view) and an empty object when the evaluation ran and no ready row
+hints the lane. Waiting rows the
 dispatcher's disk reuse-only gate deferred before market selection carry the
 observed `disk_guarded` blocked code instead of `deferred_after_selection` —
 the `queue/run/<job>.diskguard` mark names the gate, the same evidence

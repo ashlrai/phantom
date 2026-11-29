@@ -34,6 +34,19 @@ export interface UnfedResource {
   /** Why those rows did not run here, by reason code. Empty when neither the dispatcher nor derivable market inputs say. */
   blocked: Record<string, number>;
   /**
+   * Why this lane's own hinted ready rows did not run on it, by reason code —
+   * the same derived market verdict `blocked` carries for rows waiting
+   * elsewhere, evaluated over rows whose resolved hint names this lane. A
+   * hinted row the lane does not reject records `deferred_after_selection`
+   * (or `disk_guarded` while the disk gate's mark is live), and a fleet stop
+   * stamps its code for the lane's hinted rows exactly as `blocked` does for
+   * elsewhere rows. Null when the lane's unfed evaluation never ran — a
+   * published dispatcher verdict, a held/full/zero-target lane, missing
+   * ready.tsv, or market inputs that leave no lane view — so "not evaluated"
+   * never reads as "no hinted work was blocked".
+   */
+  hintedBlocked: Record<string, number> | null;
+  /**
    * Waiting-elsewhere rows this lane does not reject — the
    * `deferred_after_selection` blocked count: rows eligible on paper that
    * still waited (deferral, batch limit, tick end, or a pre-choose gate the
@@ -577,6 +590,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     // The live ready file may already differ from the dispatcher's tick.
     let waitingElsewhere: number | null = canBeUnfed && waiting !== 0 ? null : 0;
     let blocked: Record<string, number> = {};
+    let hintedBlocked: Record<string, number> | null = null;
     if (consistentEntry && count(entry.waiting_elsewhere) &&
         (waiting === null || entry.waiting_elsewhere <= waiting)) {
       waitingElsewhere = entry.waiting_elsewhere;
@@ -585,26 +599,31 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
       waitingElsewhere = hints.waiting - readyHinted;
       // A fleet stop outranks every per-lane code: the dispatcher never ran
       // (or never launched past) the market, so eligibility was not the
-      // binding constraint for the rows still waiting.
+      // binding constraint for the rows still waiting. The lane's own hinted
+      // rows carry the same stamp `blocked` gives elsewhere rows.
       if (stop !== null) {
         if (waitingElsewhere > 0) blocked[stop] = waitingElsewhere;
+        hintedBlocked = readyHinted > 0 ? { [stop]: readyHinted } : {};
       } else if (view !== null) {
+        hintedBlocked = {};
         for (const row of hints.rows) {
-          if (row.hint === lane) continue;
           const rowCodes = derivedRowCodes(row, lane, view);
           const guarded = marksLive && diskGuarded != null && diskGuarded.has(row.id);
+          // Rows hinting this lane answer "why did my hinted work not run
+          // here"; every other row keeps feeding `blocked`/`feedable`.
+          const map = row.hint === lane ? hintedBlocked : blocked;
           for (const code of rowCodes) {
             // A disk-guarded row the market would have passed did not wait on
             // a post-selection gate — dispatchd's disk reuse-only mark
             // deferred it before the market ran. Name the observed gate so
             // feedable does not count a row that cannot launch.
             const effective = guarded && code === 'deferred_after_selection' ? 'disk_guarded' : code;
-            blocked[effective] = (blocked[effective] ?? 0) + 1;
+            map[effective] = (map[effective] ?? 0) + 1;
           }
           // The mark is observed evidence independent of the market replay:
           // a guarded row this lane would reject anyway still records it.
           if (guarded && !rowCodes.includes('deferred_after_selection')) {
-            blocked['disk_guarded'] = (blocked['disk_guarded'] ?? 0) + 1;
+            map['disk_guarded'] = (map['disk_guarded'] ?? 0) + 1;
           }
         }
       }
@@ -612,6 +631,7 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     resources.push({
       lane, running: value.running, target, held, utilization: utilization(value.running, target), headroom,
       readyHinted, waitingElsewhere, unfed: canBeUnfed && (waitingElsewhere === null ? null : waitingElsewhere > 0), blocked,
+      hintedBlocked,
       // `deferred_after_selection` is the one blocked code that means "this
       // lane did not reject the row" — every other code is a rejection. A
       // lane with waiting rows elsewhere but no blocked codes at all never
@@ -1173,7 +1193,11 @@ export function renderUnfed(report: UnfedReport): string[] {
     const state = r.held ? '  HELD'
       : r.unfed === null ? `  UNFED?: ${r.headroom} free, elsewhere rows unknown`
       : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}, ${r.feedable === null ? 'feedable unknown' : `${r.feedable} feedable`}` : '';
-    lines.push(`${r.lane}  ${r.running}/${r.target} running (${use}), ${r.readyHinted ?? 'unknown'} hinted here${state}`);
+    // hintedBlocked names why the lane's own hinted rows did not run on it —
+    // the same verdict `blocked` gives rows waiting elsewhere.
+    const hinted = r.hintedBlocked !== null && Object.keys(r.hintedBlocked).length > 0
+      ? ` (${topCodes(r.hintedBlocked)})` : '';
+    lines.push(`${r.lane}  ${r.running}/${r.target} running (${use}), ${r.readyHinted ?? 'unknown'} hinted here${hinted}${state}`);
   }
   for (const lane of report.resourcePlan ?? []) {
     if (lane.target === null) continue;
