@@ -1396,7 +1396,14 @@ to a CLI's next turn as data in a single block; `--json` carries it as
 `framed` beside the full projection, and a refused or unavailable feed
 frames its own state line, never an invented job list. The filters narrow
 the fleet view, they never widen
-it. `phm fleet work-feed` accepts the same flags.
+it. The feed locates its receipts through the same tolerant `scanBusInbox`
+snapshot every other bus view uses: a damaged retained row is skipped and
+counted in `skipped` — the verified count, 0 on a clean or verified-missing
+store, carried on the JSON result and printed on the `jobs=…` summary line
+only when nonzero — instead of one bad row hiding every announced job the
+way the strict paged read did, and a damaged file header, unsafe path or
+invalid clock still answers `unavailable`, never an invented feed.
+`phm fleet work-feed` accepts the same flags.
 
 **Job claims.** `phm agents bus work claim --job <id> --lease-ms <1..3600000>
 [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]` is the job-level companion

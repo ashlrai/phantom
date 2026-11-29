@@ -1,5 +1,5 @@
 /** Read the bounded local work feed. Labels grant no execution authority. */
-import { BUS_INBOX_MAX_MESSAGES, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { coordinationRowBlocks, listCoordination, type CoordinationOrigin } from './claim-store.js';
 import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor, type WorkFeedRefusalReceipt,
@@ -120,8 +120,12 @@ export function busWorkFeedHoldIndex(claims: BusWorkFeedClaims | undefined): {
 }
 
 export type BusWorkFeedReadResult =
-  | { status: 'ok'; jobs: BusWorkFeedJob[]; receipts: number; asOf: string; claims?: BusWorkFeedClaims }
-  | { status: 'refused'; reason: Extract<WorkFeedResult, { status: 'refused' }>['reason']; receipts: number; asOf: string;
+  | { status: 'ok'; jobs: BusWorkFeedJob[]; receipts: number;
+      /** Damaged retained rows the tolerant scan skipped — the verified count, 0 on a clean or verified-missing store, so a partial feed never passes as complete. */
+      skipped: number; asOf: string; claims?: BusWorkFeedClaims }
+  | { status: 'refused'; reason: Extract<WorkFeedResult, { status: 'refused' }>['reason']; receipts: number;
+      /** The same damaged-row coverage the ok variant reports — the scan ran before the projection refused. */
+      skipped: number; asOf: string;
       /** The retained receipt the projection blamed, when it named one. */
       receipt?: WorkFeedRefusalReceipt }
   | { status: 'unavailable' | 'retryable' | 'invalid'; asOf: string };
@@ -213,31 +217,25 @@ function registryHints(root: string | undefined): RegistryHints | undefined {
   };
 }
 
-/** No writes, network, claims or dispatch. Freeze the clock across pages. */
+/** No writes, network, claims or dispatch. Freeze the clock across the scan. */
 export function readBusWorkFeed(options: BusWorkFeedReadOptions = {}): BusWorkFeedReadResult {
   const now = (options.now ?? Date.now)();
   const asOf = new Date(now).toISOString();
-  const receipts: BusInboxReceipt[] = [];
-  let cursor = 0;
-  while (receipts.length < BUS_INBOX_MAX_MESSAGES) {
-    const page = listBusInboxAfter(cursor, 100, { root: options.root, now: () => now, includeOriginalEnvelope: true });
-    if (page.status !== 'ok') {
-      // full/conflict belong to append; conservatively treat them as unavailable.
-      const status = page.status === 'invalid' || page.status === 'retryable' ? page.status : 'unavailable';
-      return { status, asOf };
-    }
-    receipts.push(...page.messages.slice(0, BUS_INBOX_MAX_MESSAGES - receipts.length).map(receipt => ({
-      cursor: receipt.cursor, receivedAt: receipt.receivedAt,
-      envelope: receipt.originalEnvelope ?? receipt.envelope,
-    })));
-    if (page.messages.length < 100 || page.nextCursor <= cursor) break;
-    cursor = page.nextCursor;
-  }
+  // One tolerant snapshot scan replaces the strict page walk: it keeps every
+  // live retained receipt in cursor order with the stored TTL unrewritten —
+  // the original envelope the projection always preferred — skips and counts
+  // damaged rows instead of letting one bad row hide every announced job the
+  // way the paged read did, and applies the same TTL liveness rule. A damaged
+  // file header, unsafe path or invalid clock still answers unavailable; a
+  // verified-missing store scans to the same empty feed the page walk gave.
+  const scan = scanBusInbox({ root: options.root, now: () => now });
+  if (scan.source === 'unavailable') return { status: 'unavailable', asOf };
+  const receipts = scan.rows;
   const hints = registryHints(options.root);
   const result = projectBusWorkFeed(receipts, options.participants ?? [],
     options.providerFor ?? hints?.providerFor, options.ownerKeyFor ?? hints?.ownerKeyFor);
-  if (result.status !== 'ok') return { ...result, receipts: receipts.length, asOf };
-  const ok: BusWorkFeedReadResult = { status: 'ok',
+  if (result.status !== 'ok') return { ...result, receipts: receipts.length, skipped: scan.skipped, asOf };
+  const ok: BusWorkFeedReadResult = { status: 'ok', skipped: scan.skipped,
     jobs: result.feed.jobs.map(job => {
       // The projection records a citation for every job it emits.
       const citation = result.citations.get(job.id)!;
@@ -643,6 +641,10 @@ export function formatBusWorkFeed(result: BusWorkFeedReadResult | BusWorkFeedPag
     ? ` claims=${result.claims.source}${result.claims.truncated ? ':truncated' : ''}` : '';
   const receiptNote = result.status === 'refused' && result.receipt !== undefined ? ` receipt=${result.receipt.id}` : '';
   const pageNote = result.status === 'ok' && 'matched' in result ? ` matched=${result.matched} omitted=${result.omitted}` : '';
-  lines.push(`jobs=${result.status === 'ok' ? result.jobs.length : 'unknown'} receipts=${'receipts' in result ? result.receipts : 'unknown'} feed=${feed}${receiptNote} as-of=${result.asOf}${claimsNote}${pageNote}`);
+  // skipped qualifies the store coverage behind the feed: nonzero means the
+  // tolerant scan dropped damaged retained rows, so the job list — and any
+  // matched/omitted page built on it — covers only the rows it verified.
+  const skippedNote = 'skipped' in result && result.skipped > 0 ? ` skipped=${result.skipped}` : '';
+  lines.push(`jobs=${result.status === 'ok' ? result.jobs.length : 'unknown'} receipts=${'receipts' in result ? result.receipts : 'unknown'} feed=${feed}${receiptNote} as-of=${result.asOf}${claimsNote}${pageNote}${skippedNote}`);
   return lines;
 }

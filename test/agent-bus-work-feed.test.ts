@@ -266,7 +266,7 @@ describe('work-feed view filters', () => {
     postId: 'm-1', statusId: null, ...over,
   });
   const okResult = (jobs: BusWorkFeedJob[], claims?: BusWorkFeedClaims): BusWorkFeedReadResult => ({
-    status: 'ok', jobs, receipts: jobs.length, asOf: 'now',
+    status: 'ok', jobs, receipts: jobs.length, skipped: 0, asOf: 'now',
     ...(claims === undefined ? {} : { claims }),
   });
   const ids = (result: BusWorkFeedReadResult) => result.status === 'ok' ? result.jobs.map(job => job.id) : result.status;
@@ -809,7 +809,7 @@ describe('work-feed view filters', () => {
   });
 
   it('passes non-ok reads through untouched', () => {
-    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, asOf: 'now' };
+    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 0, asOf: 'now' };
     expect(projectBusWorkFeedView(refused, { repo: 'a/b', provider: 'devin', claimable: true, since: 1, before: 2, contains: 'x' })).toBe(refused);
   });
 
@@ -838,7 +838,7 @@ describe('work-feed view filters', () => {
     // A page wider than the match reports zero omitted; non-ok reads pass through.
     const wide = sliceBusWorkFeedView(view, 200);
     expect(wide.status === 'ok' && 'matched' in wide && wide.omitted).toBe(0);
-    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, asOf: 'now' };
+    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 0, asOf: 'now' };
     expect(sliceBusWorkFeedView(refused, 1)).toBe(refused);
     // The human footer names the page when one was taken.
     expect(formatBusWorkFeed(paged).at(-1)).toContain('matched=3 omitted=1');
@@ -857,7 +857,7 @@ describe('work-feed job line rendering', () => {
     const job = feedJob({ dispatch: { tier: 'work', scope: 'the scope', acceptance: 'the check' } });
     expect(formatBusWorkFeedJob(job))
       .toContain('repo=a/b tier=work scope="the scope" acceptance="the check" keys=repo:a/b');
-    expect(formatBusWorkFeed({ status: 'ok', jobs: [job], receipts: 1, asOf: 'now' }).join('\n'))
+    expect(formatBusWorkFeed({ status: 'ok', jobs: [job], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
       .toContain('tier=work scope="the scope" acceptance="the check"');
   });
 
@@ -875,7 +875,7 @@ describe('work-feed job line rendering', () => {
         reason: 'paths-not-allowed', receivedAt: 100 } });
     expect(formatBusWorkFeedJob(job)).toContain(
       'result=complete reason=paths-not-allowed by=agent:worker at=1970-01-01T00:00:00.100Z receipt=m-9');
-    expect(formatBusWorkFeed({ status: 'ok', jobs: [job], receipts: 1, asOf: 'now' }).join('\n'))
+    expect(formatBusWorkFeed({ status: 'ok', jobs: [job], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
       .toContain('receipt=m-9');
     // No retained result: the suffix stays absent entirely, never a placeholder.
     expect(formatBusWorkFeedJob(feedJob())).not.toContain('result=');

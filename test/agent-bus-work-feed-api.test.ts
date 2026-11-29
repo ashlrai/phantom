@@ -69,8 +69,8 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
   it('maps every projection status to its HTTP answer', async () => {
     const asOf = '2026-11-18T00:00:00.000Z';
     const cases: Array<[BusWorkFeedReadResult, number]> = [
-      [{ status: 'ok', jobs: [], receipts: 0, asOf }, 200],
-      [{ status: 'refused', reason: 'duplicate-job', receipts: 2, asOf }, 200],
+      [{ status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf }, 200],
+      [{ status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 0, asOf }, 200],
       [{ status: 'unavailable', asOf }, 503],
       [{ status: 'retryable', asOf }, 503],
       [{ status: 'invalid', asOf }, 503],
@@ -102,7 +102,7 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
 
   it('passes claims=true through to the work-feed reader', async () => {
     const asOf = '2026-11-18T00:00:00.000Z';
-    const result: BusWorkFeedReadResult = { status: 'ok', jobs: [], receipts: 0, asOf,
+    const result: BusWorkFeedReadResult = { status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf,
       claims: { source: 'missing', holds: [], truncated: false } };
     const workFeed = vi.fn(() => result);
     const api = createAgentBusApi({ workFeed });
@@ -164,7 +164,7 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
       repo: 'other/repo', title: 'Fix the flake', status: 'done', updatedAt: 2_000,
       detail: 'retry budget exhausted', postId: 'post-2', statusId: 'status-9' }),
   ];
-  const feedResult: BusWorkFeedReadResult = { status: 'ok', jobs, receipts: 2, asOf };
+  const feedResult: BusWorkFeedReadResult = { status: 'ok', jobs, receipts: 2, skipped: 0, asOf };
 
   async function feedRequest(query: string, result: BusWorkFeedReadResult = feedResult) {
     const workFeed = vi.fn(() => result);
@@ -237,7 +237,7 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
       job({ id: 'third', owner: 'fake-gamma', to: 'fake-agent', updatedAt: 300 }),
       job({ id: 'room', owner: 'fake-peer', to: 'group:eng:alerts', updatedAt: 200 }),
     ];
-    const result: BusWorkFeedReadResult = { status: 'ok', jobs: exchangeJobs, receipts: 4, asOf };
+    const result: BusWorkFeedReadResult = { status: 'ok', jobs: exchangeJobs, receipts: 4, skipped: 0, asOf };
     // Both legs of the fake-agent<->fake-peer exchange list, newest first —
     // the agent's own outbound announcement included, which `--to` alone
     // (the addressed-to predicate the pairwise replaces) never shows.
@@ -286,7 +286,7 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
   });
 
   it('passes non-ok projections through untouched by the view', async () => {
-    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 3, asOf };
+    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 3, skipped: 0, asOf };
     const { status, wire } = await feedRequest('?status=done&contains=anything', refused);
     expect(status).toBe(200);
     expect(wire).toEqual({ v: 1, ...refused });

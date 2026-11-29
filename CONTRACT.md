@@ -3482,8 +3482,13 @@ malformed parameters or values are a 400, and no caller-supplied root or
 path is accepted — the read always uses the server-side fleet root.
 
 `readBusWorkFeed({root?, now?, claims?, participants?, providerFor?, ownerKeyFor?})` in `src/core/agents/bus-work-feed-read.ts`
-pages the bounded bus inbox without writes and returns ok/refused/unavailable/
-retryable/invalid with receipt count and `asOf`; a `refused` result carries
+reads the bounded bus inbox through the same tolerant `scanBusInbox` snapshot
+every sibling bus view uses — no writes — and returns ok/refused/unavailable/
+retryable/invalid with receipt count, `asOf` and `skipped`: the verified count
+of damaged retained rows the scan dropped (0 on a clean or verified-missing
+store, reported on `ok` and `refused` alike) so a partial feed never passes as
+complete; a damaged file header, unsafe path or invalid clock still answers
+`unavailable`, never an invented feed. A `refused` result carries
 the projection's `receipt` (`WorkFeedRefusalReceipt`) when it named one. On `ok` each job is a
 `BusWorkFeedJob` (`WorkJob` plus `postId` — the announcing `work.post`
 envelope's wire id — `statusId` — the newest accepted `work.status`

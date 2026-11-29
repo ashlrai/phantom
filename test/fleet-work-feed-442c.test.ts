@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { busWorkFeedJobHold, projectBusWorkFeedView, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
-import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { cmdFleetWorkFeed } from '../src/cli/fleet-work-feed.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 
@@ -36,7 +36,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   it('reads empty and missing inboxes without creating files, and prints jobs=0', async () => {
     const log = output();
     for (const directory of [root, join(root, 'missing')]) {
-      expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'ok', jobs: [], receipts: 0, asOf: new Date(now).toISOString() });
+      expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf: new Date(now).toISOString() });
       expect(await cmdFleetWorkFeed(['--root', directory])).toBe(0);
       expect(log.mock.calls.at(-1)?.[0]).toBe(`jobs=0 receipts=0 feed=ok as-of=${new Date(now).toISOString()}`);
     }
@@ -244,6 +244,40 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     const log = output();
     expect(await cmdFleetWorkFeed(['--root', root])).toBe(1);
     expect(log.mock.calls[0]?.[0]).toContain('jobs=unknown receipts=unknown feed=unavailable');
+  });
+
+  it('skips and counts a damaged retained row instead of hiding the whole feed', async () => {
+    append(post);
+    append({ kind: 'note', text: 'opaque traffic' }, 2);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ envelope: unknown }> };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    // The strict paged read still fails the whole store; the feed's tolerant
+    // scan skips the damaged row, counts it and still serves the announced job.
+    expect(listBusInboxAfter(0, 50, { root, now: () => now }).status).toBe('unavailable');
+    expect(readBusWorkFeed({ root })).toMatchObject({ status: 'ok', receipts: 1, skipped: 1,
+      jobs: [{ id: post.jobId, owner: 'fake-agent', provider: 'devin', status: 'queued' }] });
+    const log = output();
+    expect(await cmdFleetWorkFeed(['--root', root])).toBe(0);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('skipped=1');
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)?.[0] as string)).toMatchObject({ status: 'ok', skipped: 1 });
+  });
+
+  it('reports the same damaged-row coverage when the projection refuses', () => {
+    const { provider: _provider, ...withoutProvider } = post;
+    append({ ...withoutProvider, jobId: 'fake-refused-job' });
+    append({ kind: 'note', text: 'opaque traffic' }, 2);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ envelope: unknown }> };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    // The scan ran before the projection refused, so the refused result
+    // carries the same verified skipped count — never a hidden partial read.
+    expect(readBusWorkFeed({ root })).toMatchObject({ status: 'refused', reason: 'missing-provider',
+      receipts: 1, skipped: 1 });
   });
 
   it('joins live coordination holds with --claims and keeps hold state honest', async () => {
@@ -628,7 +662,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   it('treats truncated or absent hold joins as unknown candidates for --open', () => {
     const job = (id: string, status: BusWorkFeedJob['status'], claimKeys: string[]): BusWorkFeedJob =>
       ({ id, title: id, to: 'leaders', postId: id, statusId: null, owner: 'fake-agent', provider: 'devin', repo: 'fake/repo', claimKeys, status, updatedAt: now });
-    const base: BusWorkFeedReadResult = { status: 'ok', receipts: 2, asOf: new Date(now).toISOString(),
+    const base: BusWorkFeedReadResult = { status: 'ok', receipts: 2, skipped: 0, asOf: new Date(now).toISOString(),
       jobs: [job('fake-a', 'queued', ['queue:RQ-A']), job('fake-b', 'queued', ['queue:RQ-B'])] };
     const ids = (result: BusWorkFeedReadResult) => result.status === 'ok' ? result.jobs.map(j => j.id) : [];
     // A truncated hold list cannot prove a job closed: both stay candidates.
