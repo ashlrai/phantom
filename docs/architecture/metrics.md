@@ -108,4 +108,13 @@ proposals withhold agent identities and measurements from public PR text.
 
 * Phase 2: auto-ingest from Phantom runs and `gh` (merged PRs, CI, reverts),
   LLM-judge rubric job, DuckDB projection, Verse dashboard, team sharing.
+  The fleet half landed first: the daemon's `telemetry-sync` off-tick job
+  (`src/core/metrics/telemetry-feed.ts`) folds the jobs-ledger tail into
+  `session.*`/`usage`/`pr.*` events — merge, close, revert, empty-finish and
+  member task outcomes become session endings, finish-row token splits
+  become usage rows, and held merges/reverts become `pr.*` rows, deduplicated
+  by `metrics/telemetry-feed.jsonl` markers so replays never double-count.
+  `gh`-side ingest (CI detail, review findings, deployed-to-production
+  proof) remains open; `deployedToProduction` stays unset until a ledger
+  records it.
 * Phase 3: LP allocator wired into dispatch; per-process A/B experiments.

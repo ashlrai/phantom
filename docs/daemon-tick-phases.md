@@ -99,6 +99,19 @@ same cadence folds the same jobs-ledger tail plus the live READY rows of
 --apply` appends by hand, now automatic, so `phm queue stats` and
 `/api/queue/stats` stay fed; it is best-effort, never throws, dedups
 against the journal and skips the append when the journal is unreadable.
+A `telemetry-sync` off-tick job on the
+same cadence folds the same jobs-ledger tail into the agent-quality
+telemetry journal (`src/core/metrics/telemetry-feed.ts`) — the
+`session.started`/`usage`/`session.ended`/`pr.merged`/`pr.reverted` rows
+`scoring.ts`, `phm metrics recommend` and the telemetry-quality backlog
+read but nothing wrote. Emission is first-write-wins per job and event
+signature, deduplicated by markers in `metrics/telemetry-feed.jsonl`
+(the rollup sums usage events, so a replayed pass must never re-emit);
+a changed terminal verdict emits a corrective `session.ended` row.
+Jobs without dispatch evidence or still awaiting a merge verdict emit
+nothing, unrecorded fields stay absent, and `deployedToProduction` is
+never claimed; it is best-effort, never throws, and writes only under
+`~/.ashlr/metrics`.
 A `swapout-sync` off-tick job runs on every resident tick — outside the
 `selfImprove` cadence, since it is host evidence rather than queue work —
 and folds the bridge's latest `memstat.json` sample into
@@ -193,6 +206,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
+| `telemetry-sync` | 1 min            | `TICK_PHASE_TELEMETRY_SYNC_MS`; resident off-tick jobs-ledger → telemetry events feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-rerun`       | 5 min            | `TICK_PHASE_CI_RERUN_MS`; optional resident off-tick flake maintenance |
 | `auto-merge`, `proposal-repair` | 5 min | `TICK_PHASE_MAINTENANCE_MS`                   |

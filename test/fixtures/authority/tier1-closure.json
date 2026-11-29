@@ -1520,6 +1520,7 @@
     "src/core/metrics/reward-feed.ts",
     "src/core/metrics/reward-signal.ts",
     "src/core/metrics/scoring.ts",
+    "src/core/metrics/telemetry-feed.ts",
     "src/core/metrics/telemetry.ts",
     "src/core/needs-you/classify.ts",
     "src/core/nodes/view.ts",
