@@ -53,6 +53,23 @@ export interface InboxAcksRead {
   /** Oldest→newest rows over the last `limit` entries of the bounded tail. */
   entries: InboxAckReportRow[];
   malformedLedgerRows: number;
+  /**
+   * Entries the bounded tail held before the `limit` slice — the same
+   * honest-truncation count the bus reads' `matched` reports, so a capped
+   * page never passes a truncated slice off as the whole recent window.
+   * Null when the inbox tail is unreadable (unknown); a verified-absent
+   * inbox is a real 0 — nothing was recorded, nothing was cut.
+   */
+  matched: number | null;
+  /** Tail entries beyond the shown `entries` page; null with `matched`. */
+  omitted: number | null;
+  /**
+   * The inbox file exceeded the 256 KiB tail window, so older entries may
+   * sit unscanned above it — coverage is the recent window, never claimed
+   * complete, and the unseen count itself stays unknown rather than 0.
+   * Null when the tail state is unknown.
+   */
+  tailTruncated: boolean | null;
 }
 
 export interface InboxAcksReadOptions {
@@ -63,13 +80,17 @@ export interface InboxAcksReadOptions {
 
 /** Bounded, read-only tail; never expose a partial first line. State-honest:
  * absent is 'missing', any read failure 'unavailable' — never an empty
- * inbox passed off as fact. */
-async function readInboxTail(path: string): Promise<{ state: 'healthy' | 'missing' | 'unavailable'; text: string }> {
+ * inbox passed off as fact. `truncated` reports the file exceeding the
+ * tail window (older entries may sit unscanned above it): false on a
+ * verified-absent or fully-read file, null when the state itself is
+ * unknown — the unseen count stays unknown, never an invented 0. */
+async function readInboxTail(path: string): Promise<{ state: 'healthy' | 'missing' | 'unavailable'; text: string; truncated: boolean | null }> {
   let handle: Awaited<ReturnType<typeof open>>;
   try {
     handle = await open(path, 'r');
   } catch (error) {
-    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unavailable', text: '' };
+    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unavailable',
+      text: '', truncated: (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null };
   }
   try {
     const { size } = await handle.stat();
@@ -86,9 +107,9 @@ async function readInboxTail(path: string): Promise<{ state: 'healthy' | 'missin
       const firstNewline = text.indexOf('\n');
       text = firstNewline < 0 ? '' : text.slice(firstNewline + 1);
     }
-    return { state: 'healthy', text };
+    return { state: 'healthy', text, truncated: offset > 0 };
   } catch {
-    return { state: 'unavailable', text: '' };
+    return { state: 'unavailable', text: '', truncated: null };
   } finally {
     await handle.close().catch(() => undefined);
   }
@@ -161,9 +182,15 @@ export async function readInboxAcks(opts: InboxAcksReadOptions = {}): Promise<In
   // identical on a missing or unreadable inbox.
   const ledger = readInboxAckLedger(runsDir);
   if (tail.state !== 'healthy') {
-    return { inbox: tail.state, ledger: ledger.state, replies: 'missing', entries: [], malformedLedgerRows: ledger.malformed };
+    // A verified-absent inbox is a proven empty window — matched 0, nothing
+    // omitted, no tail to cut; an unreadable one leaves every count unknown.
+    const absent = tail.state === 'missing';
+    return { inbox: tail.state, ledger: ledger.state, replies: 'missing', entries: [], malformedLedgerRows: ledger.malformed,
+      matched: absent ? 0 : null, omitted: absent ? 0 : null, tailTruncated: absent ? false : null };
   }
-  const raws = splitInboxAckEntries(tail.text).slice(-limit);
+  const all = splitInboxAckEntries(tail.text);
+  const matched = all.length;
+  const raws = all.slice(-limit);
   const repliesRead = await readOutboxEntries({ runsDir, limit: REPLIES_LIMIT });
   const replies: AckReplyTimed[] = repliesRead.entries.map(reply => ({ ...reply, ms: replyTime(reply.at) }));
   return {
@@ -172,5 +199,8 @@ export async function readInboxAcks(opts: InboxAcksReadOptions = {}): Promise<In
     replies: repliesRead.sourceState,
     entries: reportInboxAckRows(raws, ledger.done, replies),
     malformedLedgerRows: ledger.malformed,
+    matched,
+    omitted: matched - raws.length,
+    tailTruncated: tail.truncated,
   };
 }

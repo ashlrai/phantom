@@ -50,9 +50,12 @@ describe('fleet inbox-acks', () => {
     writeLedger(JSON.stringify({ entryId: 'fake-a', status: 'skipped', reason: 'channel has no sender' }));
     await run(['--json']);
     const json = JSON.parse(out[0]!);
-    expect(Object.keys(json).sort()).toEqual(['entries', 'generatedAt', 'malformedLedgerRows', 'totals', 'v']);
+    expect(Object.keys(json).sort()).toEqual(['entries', 'generatedAt', 'malformedLedgerRows', 'matched', 'omitted', 'tailTruncated', 'totals', 'v']);
     expect(json.v).toBe(1);
     expect(json.totals).toEqual({ acked: 0, skipped: 1, pending: 1, noChannel: 1 });
+    expect(json.matched).toBe(3);
+    expect(json.omitted).toBe(0);
+    expect(json.tailTruncated).toBe(false);
     expect(json.entries[1]).toEqual({ entryId: 'fake-a', channel: 'desktop', state: 'skipped', reason: 'channel has no sender' });
     expect(out[0]).not.toContain('TAILMARKER');
     expect(out[0]).not.toContain('plain legacy');
@@ -78,7 +81,7 @@ describe('fleet inbox-acks', () => {
 
   it('keeps the entry pending when a sender throws', async () => {
     writeInbox(B);
-    const telegram = vi.fn(async (_ack: InboxAck) => { throw new Error('down'); });
+    const telegram = vi.fn(async (_ack: InboxAck): Promise<void> => { throw new Error('down'); });
     expect(await run(['--flush'], { telegram })).toBe(0);
     expect(out.at(-1)).toMatch(/1 pending/);
     telegram.mockImplementation(async () => {});
@@ -101,15 +104,38 @@ describe('fleet inbox-acks', () => {
     expect(out).toEqual(['Totals: 0 acked, 0 skipped, 0 pending, 0 no-channel']);
   });
 
-  it('honors --limit and exits 2 on bad arguments', async () => {
+  it('honors --limit, reports matched/omitted and exits 2 on bad arguments', async () => {
     writeInbox(LEGACY, A, B);
     await run(['--limit', '1', '--json']);
-    expect(JSON.parse(out[0]!).entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-b']);
+    const json = JSON.parse(out[0]!);
+    expect(json.entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-b']);
+    expect(json.matched).toBe(3);
+    expect(json.omitted).toBe(2);
+    expect(json.tailTruncated).toBe(false);
+    out.length = 0;
+    await run(['--limit', '1']);
+    expect(out.at(-1)).toBe('Totals: 0 acked, 0 skipped, 1 pending, 0 no-channel; 2 older entries beyond --limit');
     for (const bad of [['--limit', '0'], ['--limit', '201'], ['--limit'], ['--bogus'], ['--json', '--json']]) {
       err.length = 0;
       expect(await run(bad)).toBe(2);
       expect(err).toHaveLength(1);
     }
     expect(readFileSync(join(runs, 'leader', 'MASON-INBOX.md'), 'utf8')).toContain('fake-a');
+  });
+
+  it('reports tailTruncated and matched only for entries inside the 256 KiB tail window', async () => {
+    // One entry line longer than the whole tail window: its heading sits
+    // beyond the bound, so the read can only ever see the two entries after it.
+    const huge = `2026-11-01T00:00:00.000Z [src:telegram id:old-huge] ${'x'.repeat(300 * 1024)}`;
+    writeInbox(huge, A, B);
+    await run(['--json']);
+    const json = JSON.parse(out[0]!);
+    expect(json.tailTruncated).toBe(true);
+    expect(json.matched).toBe(2);
+    expect(json.omitted).toBe(0);
+    expect(json.entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-a', 'fake-b']);
+    out.length = 0;
+    await run([]);
+    expect(out.at(-1)).toBe('Totals: 0 acked, 0 skipped, 2 pending, 0 no-channel; inbox tail truncated — older entries may be unscanned');
   });
 });
