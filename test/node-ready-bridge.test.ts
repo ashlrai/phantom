@@ -299,10 +299,13 @@ describe('ready.tsv -> node router bridge', () => {
   });
 
   it('reports each live node\'s full advertised caps beside the model-lane subset', async () => {
-    const f = fixture([row('RQ-REVIEW-A')], [{ id: 'worker', caps: [...READ, 'gh', 'build'], slots: 1 }]);
+    // 'aider' is a community harness cap: it is a capability lane in caps but
+    // maps to no remote-offloadable market lane, so the bridge's lanes subset
+    // still names only codex.
+    const f = fixture([row('RQ-REVIEW-A')], [{ id: 'worker', caps: [...READ, 'gh', 'build', 'aider'], slots: 1 }]);
     const report = await f.pass(false);
     expect(report.nodes).toEqual([expect.objectContaining({
-      nodeId: 'worker', lanes: ['codex'], caps: ['build', 'codex', 'gh', 'pack:codex-file'] })]);
+      nodeId: 'worker', lanes: ['codex'], caps: ['aider', 'build', 'codex', 'gh', 'pack:codex-file'] })]);
   });
 
   it('keeps work ready during a shared host hold and resumes within measured headroom', async () => {

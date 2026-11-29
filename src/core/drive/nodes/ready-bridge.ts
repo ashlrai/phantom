@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, readFileSync, readdirSync, renameSync, realpathSync, unlinkSync, writeFileSync, writeSync, openSync, fstatSync, readSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { NODE_TASK_LIMIT, validNodeTask, nodeTaskArgs, type EmbeddedNodeTask } from './task.js';
-import { type DriveNodes, type JobView, type NodeView, type WithdrawOutcome } from './index.js';
+import { nodeModelLaneCaps, type DriveNodes, type JobView, type NodeView, type WithdrawOutcome } from './index.js';
 import { NODE_HEARTBEAT_MS, validCap } from './state.js';
 import { NODE_OFFLINE_MS, type RouteAssignment } from './router.js';
 import { LOCAL_LANES, MARKET_LANE_ID, readyEnvelopeSpec, remoteLaneCap } from '../../fleet/unfed-market.js';
@@ -238,7 +238,10 @@ export function planNodeBridge(input: BridgeRouterView & {
     // Older router views lack assignments. Keep their capability-based estimate.
     for (const job of input.jobs) if (job.state === 'pending' || (job.state === 'running' && !job.claimedBy)) take(job.requires);
   }
-  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: n.lanes, caps: n.caps, slots: n.slots ?? null, running: running(n.nodeId), freeSlots: available(n) }));
+  // BridgeNodeView.lanes stays the codex/claude/omlx model-lane subset the
+  // contract pins — NodeView.lanes now reports every advertised capability
+  // lane (community harnesses included), so the subset is recomputed from caps.
+  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: nodeModelLaneCaps(n.caps), caps: n.caps, slots: n.slots ?? null, running: running(n.nodeId), freeSlots: available(n) }));
   const limit = input.maxPerPass ?? NODE_BRIDGE_MAX_PER_PASS;
   const seen = new Set<string>();
   let planned = 0;

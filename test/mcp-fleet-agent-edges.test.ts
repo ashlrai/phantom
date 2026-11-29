@@ -20,7 +20,7 @@ import { readFleetEdges, type FleetEdges } from '../src/core/fleet/fleet-edges.j
 const connections: Client[] = [];
 
 const availableEdges = (over: Record<string, unknown> = {}): FleetEdges => ({
-  schema: 'fleet.edges.v1', source: 'available',
+  schema: 'fleet.edges.v1', source: 'available', messages: 3, skipped: 0,
   edges: [
     {
       from: { address: 'agent:sender', provider: 'devin' },
@@ -162,7 +162,7 @@ describe('fleet_agent_edges reader', () => {
 
   it('passes missing and unavailable sources through with edges null', async () => {
     for (const source of ['missing', 'unavailable'] as const) {
-      const read: typeof readFleetEdges = () => ({ schema: 'fleet.edges.v1', source, edges: null });
+      const read: typeof readFleetEdges = () => ({ schema: 'fleet.edges.v1', source, edges: null, messages: null, skipped: 0 });
       const result = await readFleetAgentEdges({}, { read });
       expect(result).toMatchObject({ source, edges: null });
     }
@@ -225,7 +225,7 @@ describe('fleet_agent_edges MCP tool', () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
-      schema: 'fleet.edges.v1', source: 'available',
+      schema: 'fleet.edges.v1', source: 'available', messages: 2, skipped: 0,
       edges: [{
         from: { address: 'agent:sender', provider: 'devin' },
         to: { address: 'agent:ops', provider: null },
@@ -243,7 +243,7 @@ describe('fleet_agent_edges MCP tool', () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
-      schema: 'fleet.edges.v1', source: 'missing', edges: null,
+      schema: 'fleet.edges.v1', source: 'missing', edges: null, messages: null, skipped: 0,
     };
     const agentEdges = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentEdges });

@@ -6,6 +6,7 @@
  * from one working session's conversation to the next.
  */
 import { useLayoutEffect, useState, type RefObject } from 'react';
+import { flatTree, type LiveSessionsV1 } from '../../../../core/fleet/live-sessions.js';
 
 /** The narrowest pane that holds the Leader chat and a session side by side. */
 export const BESIDE_MIN_PX = 900;
@@ -26,7 +27,7 @@ export function useBeside(ref: RefObject<HTMLElement | null>): boolean {
     if (!node) return undefined;
     const read = (): void => {
       const width = node.getBoundingClientRect().width;
-      if (width > 0) setBeside(fitsBeside(width));
+      if (Number.isFinite(width) && width > 0) setBeside(fitsBeside(width));
     };
     read();
     if (typeof ResizeObserver === 'undefined') return undefined;
@@ -56,4 +57,9 @@ export function stepWords(working: readonly string[] | null, current: string): s
   const at = working.indexOf(current);
   if (at >= 0) return `${at + 1} of ${working.length} working`;
   return working.length === 0 ? 'Not working now · nobody else is' : `Not working now · ${working.length} working`;
+}
+
+/** A synthetic group cannot be opened as a conversation. */
+export function holdsSession(list: LiveSessionsV1, id: string): boolean {
+  return flatTree(list.tree.roots).some(({ node }) => node.id === id && node.kind !== 'unknown-parent');
 }

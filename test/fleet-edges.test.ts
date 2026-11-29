@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendBusInbox, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
@@ -190,12 +190,44 @@ describe('fleet edges', () => {
       expect(post('two', 'b', 'c', 'anthropic').status).toBe('posted');
       expect(post('three', 'a', 'b', 'openai').status).toBe('posted');
       const result = readFleetEdges(options);
+      expect(result).toMatchObject({ source: 'available', messages: 3, skipped: 0 });
       expect(result.edges).toEqual([
         { from: { address: 'a', provider: 'openai' }, to: { address: 'b', provider: 'anthropic' }, messages: 2, messagesLastHour: 2, lastAt: 1000 },
         { from: { address: 'b', provider: 'anthropic' }, to: { address: 'c', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1000 },
       ]);
       expect(JSON.stringify(result)).not.toContain('private body');
-      expect(readFleetEdges({ root, now: () => 7000 }).edges).toEqual([]);
+      expect(readFleetEdges({ root, now: () => 7000 })).toMatchObject({ source: 'available', edges: [], messages: 0, skipped: 0 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it('reports matched traffic and skipped damage instead of failing the whole read', () => {
+    const root = mkdtempSync(join(tmpdir(), 'fleet-edges-damage-'));
+    const options = { root, now: () => 1000 };
+    const post = (id: string, from: string, to: string) => appendBusInbox(
+      { id, from, to, priority: 'P2', ttl: 9_000_000, body: { text: 'private body' } }, options);
+    try {
+      expect(post('good-1', 'a', 'b').status).toBe('posted');
+      expect(post('good-2', 'b', 'a').status).toBe('posted');
+      // A presence heartbeat is retained but never agent-to-agent traffic.
+      expect(appendBusInbox({ id: 'beat', from: 'a', to: 'group:ops:general', priority: 'P3', ttl: 300_000,
+        body: { kind: 'group.presence', state: 'online' } }, options).status).toBe('posted');
+      const file = join(root, 'bus-inbox', 'messages.json');
+      const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+      snapshot.rows.splice(1, 0, { cursor: 'x', receivedAt: 1000, envelope: { id: 'broken' } });
+      writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+      // The strict writer path still refuses damaged storage; the read skips and counts the row.
+      const result = readFleetEdges(options);
+      expect(result).toMatchObject({ source: 'available', messages: 2, skipped: 1 });
+      expect(result.edges).toHaveLength(2);
+      // `messages` counts only the agent-to-agent receipts the filters kept —
+      // the heartbeat and the damaged row feed no edge and no count.
+      expect(readFleetEdges({ ...options, from: 'a' })).toMatchObject({ source: 'available', messages: 1, skipped: 1 });
+      expect(JSON.stringify(result)).not.toContain('broken');
+      // A missing store reports unknown coverage, never an invented count.
+      const empty = mkdtempSync(join(tmpdir(), 'fleet-edges-empty-'));
+      try {
+        expect(readFleetEdges({ root: empty, now: () => 1000 }))
+          .toEqual({ schema: 'fleet.edges.v1', source: 'missing', edges: null, messages: null, skipped: 0 });
+      } finally { rmSync(empty, { recursive: true, force: true }); }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
   describe('parseFleetEdgesQuery', () => {
@@ -366,6 +398,21 @@ describe('fleet edges', () => {
       expect(dashed.code).toBe(0);
       expect(JSON.parse(dashed.out[0]!).edges).toEqual([]);
       expect(JSON.stringify(since.out)).not.toContain('private body');
+    });
+
+    it('notes damaged bus records in text output instead of failing the read', async () => {
+      const now = Date.now();
+      expect(post('ab', 'a', 'b', now).status).toBe('posted');
+      const file = join(root, 'bus-inbox', 'messages.json');
+      const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+      snapshot.rows.push({ cursor: 'x', receivedAt: now, envelope: { id: 'broken' } });
+      writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+      const text = await run(['--root', root]);
+      expect(text.code).toBe(0);
+      expect(text.out[0]).toContain('a → b: 1');
+      expect(text.out[0]).toContain('Skipped 1 damaged bus record.');
+      const json = await run(['--root', root, '--json']);
+      expect(JSON.parse(json.out[0]!)).toMatchObject({ source: 'available', messages: 1, skipped: 1 });
     });
 
     it('rejects malformed flags before touching the store', async () => {

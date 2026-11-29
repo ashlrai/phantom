@@ -16,6 +16,7 @@ const session = (job: string, lane: string, tier: string, minutes: number) => ({
   elapsedSeconds: minutes * 60, startedAt: ago(minutes), live: 'yes' });
 const lane = (name: string, running: number, target: number, extra: object = {}) => ({ lane: name, running, target, queued: 0, held: false, heldReason: null, ...extra });
 const messages = (edges: { from: string; to: string; minutes: number }[]): FleetEdges => ({ schema: 'fleet.edges.v1', source: 'available',
+  messages: edges.length, skipped: 0,
   edges: edges.map(edge => ({ from: { address: edge.from, provider: null }, to: { address: edge.to, provider: null }, messages: 1, messagesLastHour: 1, lastAt: NOW - edge.minutes * 60_000 })) } as unknown as FleetEdges);
 
 function fleet(input: { sessions: object[]; lanes: Array<{ lane: string }>; events?: object[]; edges?: FleetEdges; snapshot?: FleetLiveSnapshotV1 }): FleetOrgTree {
