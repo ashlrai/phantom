@@ -443,10 +443,10 @@ describe('phm nodes', () => {
     expect((await run(['--can-take=gemini'])).out).toBe('No computer can take a gemini job now. Run `phm nodes` to see why.');
   });
 
-  it('says "Only this Mac." when no other computer is known', async () => {
+  it('says "Only this computer." when no other computer is known', async () => {
     const solo = await run([], deps(tailnet([]), NO_POOL));
-    expect(solo.out.split('\n')).toContain('Only this Mac.');
-    expect((await run([])).out).not.toContain('Only this Mac.');
+    expect(solo.out.split('\n')).toContain('Only this computer.');
+    expect((await run([])).out).not.toContain('Only this computer.');
     expect(JSON.parse((await run(['--json'], deps(tailnet([]), NO_POOL))).out).schema).toBe('phantom.nodes-view.v1');
   });
 
