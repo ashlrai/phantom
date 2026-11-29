@@ -37,8 +37,8 @@ export interface FleetCommsStatusApiDeps {
   sendPolicy?: typeof readLocalSendPolicy;
   /** Slack/iMessage bridge health reader. Default: readChannelHealth() on the request clock. */
   channelHealth?: () => Promise<ChannelHealthReport>;
-  /** Slack request-to-receipt binding seam. Default: buildSlackBridgeStatus().replies on the request clock. */
-  slackReplies?: () => SlackBridgeStatus['replies'];
+  /** Slack request-to-receipt binding seam. Default: buildSlackBridgeStatus() on the request clock. */
+  slackReplies?: () => { replies: SlackBridgeStatus['replies']; journalProjectionOmitted?: boolean };
   /** Clock seam for tests; stamps generatedAt. */
   now?: () => Date;
 }
@@ -215,10 +215,16 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
       unverified: number; uncertainRequests: number; busFailed: number;
       busFailedSample: { channelId: string; threadTs: string; at: string }[];
       sample: { channelId: string; threadTs: string; at: string }[];
+      journalProjectionOmitted?: true;
     } | null = null;
     let slackRepliesSource: 'healthy' | 'degraded' = 'healthy';
     try {
-      const r = (deps.slackReplies ?? (() => buildSlackBridgeStatus({ now: () => generatedAt }).replies))();
+      const read = (deps.slackReplies ?? (() => {
+        const s = buildSlackBridgeStatus({ now: () => generatedAt });
+        return { replies: s.replies, journalProjectionOmitted: s.journal.projectionOmitted === true };
+      }))();
+      const r = read.replies;
+      if (read.journalProjectionOmitted === true) slackRepliesSource = 'degraded';
       slackReplies = {
         state: r.state, answered: r.answered, unanswered: r.unanswered,
         oldestUnansweredAt: r.oldestUnansweredAt, uncertainSends: r.uncertainSends,
@@ -231,6 +237,7 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
           .filter(row => SLACK_CHANNEL_ID.test(row.channelId) && SLACK_TS.test(row.threadTs))
           .slice(0, SLACK_SAMPLE_MAX)
           .map(row => ({ channelId: row.channelId, threadTs: row.threadTs, at: row.at })),
+        ...(read.journalProjectionOmitted === true ? { journalProjectionOmitted: true as const } : {}),
       };
     } catch {
       slackRepliesSource = 'degraded';

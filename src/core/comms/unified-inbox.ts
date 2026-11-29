@@ -3970,8 +3970,11 @@ function proposalItems(read: NonNullable<UnifiedInboxOptions['readInboxProposals
  * never a guessed deadline. Repeated failed ingests of the same Slack
  * message (an outage retrying) collapse to the newest row — one pending
  * thing, one item. Source state is the journal read's own (`ok`, `missing`,
- * `degraded`), never fabricated; a throwing read reports 'unavailable',
- * never an empty list passed off as fact.
+ * `degraded`), never fabricated; an `ok` read whose bounded projection
+ * omitted valid stored rows (`projectionOmitted`) also reports 'degraded' —
+ * the pending count is then a floor over the retained window, not the whole
+ * journal. A throwing read reports 'unavailable', never an empty list
+ * passed off as fact.
  */
 function slackItems(read: NonNullable<UnifiedInboxOptions['readSlackJournal']>,
   options: UnifiedInboxOptions, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -3979,7 +3982,8 @@ function slackItems(read: NonNullable<UnifiedInboxOptions['readSlackJournal']>,
   try {
     journal = read({ ...(options.runsDir !== undefined ? { runsDir: options.runsDir } : {}), limit: 4096 });
   } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
-  const state: UnifiedInboxSourceState = journal.state === 'ok' ? 'healthy'
+  const state: UnifiedInboxSourceState = journal.state === 'ok'
+    ? (journal.projectionOmitted === true ? 'degraded' : 'healthy')
     : journal.state === 'missing' ? 'missing' : 'degraded';
   const nowMs = now();
   const latest = new Map<string, SlackObservation>();
