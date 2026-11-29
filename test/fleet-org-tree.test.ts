@@ -95,7 +95,7 @@ describe('fleetOrgTree', () => {
     const rows = [session('RQ-B', 'zz-custom'), session('RQ-C', 'claude', { startedAt: '2026-11-17T11:40:00Z' }), session('RQ-A', 'claude'), session('RQ-D', 'aa-custom')];
     const laneRows = [lane('zz-custom', 1, 1, 0), lane('claude', 2, 8, 0), lane('aa-custom', 1, 1, 0)];
     const build = (flip: boolean) => JSON.stringify(fleetOrgTree(
-      map(flip ? [...rows].reverse() : rows, { schema: 'fleet.edges.v1', source: 'available', edges: flip ? [...edges].reverse() : edges }),
+      map(flip ? [...rows].reverse() : rows, { schema: 'fleet.edges.v1', source: 'available', messages: 4, skipped: 0, edges: flip ? [...edges].reverse() : edges }),
       { runs: runs(flip ? [...laneRows].reverse() : laneRows) }));
     expect(build(true)).toBe(build(false));
     const tree = JSON.parse(build(false)) as FleetOrgTree;

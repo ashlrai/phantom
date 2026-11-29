@@ -3584,7 +3584,12 @@ unfindable. Every filter narrows the receipt set before it aggregates,
 so counts, `lastAt` and provider inference describe only the matching
 traffic; the per-envelope filters (`--id`, `--in-reply-to`) stay out —
 an edge is an aggregate, never one receipt, and `agents bus show`
-already serves the single-envelope read. `fleet_agent_edges` (the isolated
+already serves the single-envelope read. The read scans the retained store
+tolerantly like every other bus read: a damaged row is skipped and counted in
+`skipped` rather than failing the whole projection the way the strict paged
+read did, and `messages` reports the agent-to-agent receipts the filters kept —
+the traffic the edges aggregate, null when the store could not be read — so the
+links' coverage is stated, never implied. `fleet_agent_edges` (the isolated
 fleet MCP tool) serves the same `readFleetEdges` projection with the same
 `windowMinutes`/`from`/`to`/`channel`/`topic`/`since`/`before`/`priority`/
 `kind`/`job`/`contains` arguments — every other key

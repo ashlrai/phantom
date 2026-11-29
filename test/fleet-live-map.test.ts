@@ -22,7 +22,9 @@ const receipt = (from: string, to: string, receivedAt: number, vendor?: string) 
   envelope: { id: `${from}-${to}-${receivedAt}`, from, to, priority: 'P2' as const, ttl: 3_600_000, body: { text: 'fixture body' },
     ...(vendor ? { sender: { agent_id: from, vendor } } : {}) } });
 function org(sessions: object[], receipts?: ReturnType<typeof receipt>[]) {
-  const messages = receipts ? { schema: 'fleet.edges.v1' as const, source: 'available' as const, edges: projectFleetEdges(receipts as never, NOW, 15) } : undefined;
+  const edges = receipts ? projectFleetEdges(receipts as never, NOW, 15) : undefined;
+  const messages = edges ? { schema: 'fleet.edges.v1' as const, source: 'available' as const, edges,
+    messages: edges.reduce((sum, edge) => sum + edge.messages, 0), skipped: 0 } : undefined;
   const map = fleetOrgMap(null, { now: NOW, minutes: 15, messages,
     sessions: { generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions } as unknown as FleetSessionsV1 });
   const runs = { lanes: [{ lane: 'claude', running: 2, target: 8, queued: 1, held: false }], events: [], lastTick: AT, paused: false,
