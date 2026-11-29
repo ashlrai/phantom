@@ -10,8 +10,6 @@ import type { EmptyJobsReader } from './empty-jobs.js';
 export const EMPTY_FAMILIES_SCHEMA = 'jobs.empty.by-family.v1';
 export const EMPTY_FAMILY_ACTIONS = ['stop', 'recut', 'reroute', 'keep'] as const;
 export type EmptyFamilyAction = typeof EMPTY_FAMILY_ACTIONS[number];
-/** Lane problems (sign-in, missing tool) come first: they fail whatever the family asks for. */
-export type EmptyFamilyReason = 'pool_cap' | 'auth_failed' | 'no_gh' | 'tool_missing' | string;
 
 export interface EmptyFamilyRow {
   family: string; lane: string; launches: number; empty: number; empty_rate: number;
