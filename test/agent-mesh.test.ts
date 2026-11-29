@@ -87,6 +87,7 @@ describe('flat agent mesh', () => {
     const claimed = acquireCoordination({ root, now, origin: 'resource', key: 'queue:RQ-REAL', owner: 'claude',
       leaseMs: 60000, leaseUntil: now + 60000, sourceId: 'RQ-REAL', started: new Date(now).toISOString() });
     expect(claimed.status).toBe('acquired');
+    if (claimed.status !== 'acquired' || claimed.token === undefined) throw new Error('expected an acquired claim token');
     await publishAgentMesh({ ...sources(), claims: undefined, desktop: async () => ({ ok: true, sessions: [] }) });
     expect(readAgentMesh(options()).agents.find(a => a.agent === 'claude')).toMatchObject({ currentTask: 'queue:RQ-REAL', lastSeen: now });
     expect(readFileSync(join(root, 'bus-inbox', 'messages.json'), 'utf8')).not.toContain(claimed.token);
@@ -150,6 +151,36 @@ describe('flat agent mesh', () => {
     expect(await run).toMatchObject({ status: 'partial', sources: { desktop: false }, published: 3 });
     expect(readAgentMesh(options()).agents.find(a => a.agent === 'codex-personal')?.currentTask).toBe('RQ-ONE');
   });
+  it('frames the mesh read as bounded untrusted data and keeps unavailable unframed', async () => {
+    // The CLI read stamps its own clock, so the observation publishes on real
+    // time for its currentTask to stay fresh inside the frame.
+    const realNow = Date.now();
+    expect(publishMeshObservation({ ...observation('claude'), lastSeen: realNow - 1000,
+      currentTask: 'RQ-FRAME-測試', expiresAt: realNow + 60_000 }, { root }).status).toBe('posted');
+    const out = vi.fn(), err = vi.fn();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--frame', 'codex'], out, err)).toBe(0);
+    const framed = out.mock.calls[0]![0] as string;
+    expect(framed).toContain('BEGIN UNTRUSTED AGENT BUS MESH');
+    expect(framed).toContain('END UNTRUSTED AGENT BUS MESH');
+    expect(framed).toContain('RQ-FRAME-測試');
+    expect(framed).toContain('agent:claude');
+    out.mockClear();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--frame', 'devin', '--json'], out, err)).toBe(0);
+    const payload = JSON.parse(out.mock.calls[0]![0]);
+    expect(payload.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESH');
+    expect(payload.agents).toHaveLength(1);
+    // --frame is refused off the mesh read and on an unknown cli.
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--frame', 'nope'], out, err)).toBe(2);
+    expect(await runAgentsCli(['edges', '--frame', 'codex'], out, err)).toBe(2);
+    // An unreadable store answers its own status, never an invented frame.
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{broken');
+    out.mockClear();
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--frame', 'codex'], out, err)).toBe(1);
+    expect(out.mock.calls[0]![0]).not.toContain('BEGIN UNTRUSTED');
+    expect(await runAgentsCli(['mesh', 'status', '--root', root, '--frame', 'codex', '--json'], out, err)).toBe(1);
+    expect(JSON.parse(out.mock.calls[1]![0])).not.toHaveProperty('framed');
+  });
+
   it('keeps concurrent desktop sessions individually addressable', async () => {
     const desktop = await sources().desktop!();
     desktop.sessions = [desktop.sessions[0]!, { ...desktop.sessions[0]!, windowTitle: 'Second task', sessionTitle: 'Second task' }];

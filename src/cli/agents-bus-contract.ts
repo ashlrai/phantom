@@ -2,6 +2,8 @@ import { runAgentsChat } from './agents-chat.js';
 import { isAbsolute } from 'node:path';
 import { cmdAgents } from './agents.js';
 import { busV2ContractSummary } from '../core/agents/bus-v2-schema.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameAgentMesh } from '../core/agents/bus-cli-adapters.js';
 import { listChannelRegistry, probeRegisteredChannel } from '../core/agents/channel-registry.js';
 import { CHANNEL_IDS, type ChannelId } from '../core/agents/channel-policy.js';
 import { readFleetEdges } from '../core/fleet/fleet-edges.js';
@@ -10,7 +12,7 @@ import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified 
 
 const HELP = `ashlr agents list|show <id>|validate <id>|versions <id> [--json]
 ashlr agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]
-ashlr agents mesh status [--root <abs>] [--json]
+ashlr agents mesh status [--root <abs>] [--frame <cli>] [--json]
 ashlr agents edges [--json]
 ashlr agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--limit N] [--json]
 ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]
@@ -26,6 +28,10 @@ Print the Agent Bus v2 contract version, providers, body kinds, work statuses an
 claim key forms. The contract command is read-only. channels list reports which
 adapters are registered. channels test bus and channels test handoff record one
 local probe in the private store. Other channels stay refused. No network.
+agents mesh status --frame <cli> prints the same read as one bounded block
+marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observation
+fields are published data, never execution authority — with --json carrying it
+as framed beside the full read.
 Spec: docs/AGENT-BUS.md ("v2").`;
 
 /** Contract print is read-only. Channel probes write only to the local bus store. */
@@ -47,6 +53,7 @@ export async function runAgentsCli(
     return 2;
   }
   let root: string | undefined;
+  let frame: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -61,7 +68,25 @@ export async function runAgentsCli(
       i += 1;
       continue;
     }
+    if (arg === '--frame') {
+      const value = args[i + 1];
+      if (!value || value.startsWith('--') || frame !== undefined) {
+        err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+        return 2;
+      }
+      frame = value;
+      i += 1;
+      continue;
+    }
     rest.push(arg);
+  }
+  // --frame belongs to the mesh read alone on this dispatcher; every other
+  // verb here takes no frame, so the flag is refused rather than ignored.
+  if (frame !== undefined &&
+      !(rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status' &&
+        (BUS_CLIS as readonly string[]).includes(frame))) {
+    err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+    return 2;
   }
   if (rest.length === 1 && rest[0] === 'edges' && root === undefined) {
     const result = readFleetEdges();
@@ -71,10 +96,23 @@ export async function runAgentsCli(
   if (rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status') {
     const { readAgentMesh } = await import('../core/agents/mesh.js');
     const result = readAgentMesh({ root });
-    out(json ? JSON.stringify(result) : result.status !== 'ok' ? 'Mesh unavailable: ' + result.status : result.agents.map(row =>
+    // A read that cannot complete answers its own status rather than framing,
+    // since it holds no observation fields to mark.
+    if (result.status !== 'ok') {
+      out(json ? JSON.stringify(result) : 'Mesh unavailable: ' + result.status);
+      return 1;
+    }
+    const shown = result.agents.map(row =>
       [row.address, row.lane, row.status, row.lastSeen === null ? 'unknown' : new Date(row.lastSeen).toISOString(),
-        row.currentTask ?? '-'].join('  ')).join('\n') || 'No known agents.');
-    return result.status === 'ok' ? 0 : 1;
+        row.currentTask ?? '-'].join('  '));
+    const lines = shown.length ? shown : ['No known agents.'];
+    if (frame !== undefined) {
+      const framed = frameAgentMesh(frame as BusCli, lines);
+      out(json ? JSON.stringify({ ...result, framed }) : framed);
+      return 0;
+    }
+    out(json ? JSON.stringify(result) : lines.join('\n'));
+    return 0;
   }
   if (rest[0] === 'bus' && rest[1] === 'channels') {
     if (rest.length === 3 && rest[2] === 'list' && root === undefined) {

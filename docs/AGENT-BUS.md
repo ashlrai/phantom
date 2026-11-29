@@ -2659,7 +2659,13 @@ Print it: `ashlr agents bus contract --json` (read-only, no bus access).
 observations without probing apps or writing state. Each row includes a directly
 addressable `agent:<handle>`, lane, last-seen time, current task and source.
 Unknown providers and unobserved timestamps are `null`. These are observations,
-never authentication or execution authority.
+never authentication or execution authority. `phm agents mesh status --frame
+<cli>` prints the same rows as one bounded block marked untrusted under
+BEGIN/END UNTRUSTED AGENT BUS MESH markers — a row's current task is published
+observation text (claim keys, teammate job ids, desktop window titles), data
+only and never execution authority — with `--json` carrying it as `framed`
+beside the full read; an unreadable registry or store answers its own status
+rather than framing, since it holds no observation fields to mark.
 
 The live console publishes local observations once a minute:
 desktop roster-hook windows, CLI job claims, and iMessage teammate loop/task
