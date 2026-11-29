@@ -98,7 +98,7 @@ describe('bus frame UTF-8 byte budget', () => {
     // 199 seat heads plus the seats=/schema= tail make the 200 rows the
     // omission-count assertion below is written against.
     ['bot-seats', BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, (text: string) => frameBotSeats('codex', {
-      schema: 'phantom-bot-seats.v1',
+      schema: 'phantom-bot-seats.v1', handoffsSkipped: 0,
       seats: Array.from({ length: 199 }, (_, i) => botSeatView(i, text)),
     })],
     // 99 plan entries carrying one handoff record each plus one empty entry:

@@ -211,10 +211,15 @@ Exports:
   reset, permits reactivation. Unknown evidence does not change state.
 - `advisorySeatAdapter(seat: BotSeat, usage: () => Promise<QuotaEvidence>): SeatAdapter`
   is inert; local is loopback-only.
-- `listSeats(opts?: SeatOptions)` returns `{schema:'phantom-bot-seats.v1', seats}`.
+- `listSeats(opts?: SeatOptions)` returns `{schema:'phantom-bot-seats.v1', seats,
+  handoffsSkipped}`.
   Each row includes provider, bus-v2 participant, state, acceptsNewWork, quota,
   claims, claimsOwner, inFlight, recent handoffs and advisory adapter status. Only lifecycle
   transitions may persist during listing; missing node stores stay missing.
+  `handoffsSkipped` is the verified count of damaged `handoffs.jsonl` rows the
+  tolerant journal parse dropped — the per-seat `handoffs` lists then cover
+  only the records it verified, 0 on a clean or absent journal, never an
+  estimate.
   Open work counts live coordination claims owned by `participantId` or by any
   other label of the same registered bus identity; an unreadable identity
   registry keeps exact-label matching. `claimsOwner` reports `{ref, identity,
@@ -235,7 +240,10 @@ Exports:
   handoff ids are the same deterministic ids the single-seat plan and apply
   journal. Both plans enforce the same eligibility rule (draining seats always;
   idle seats only while holding work or carrying handoff history). Neither
-  writes state. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
+  writes state. A `handoffs.jsonl` holding rows the tolerant parse skipped
+  refuses both plans and both applies with 'Seat handoff journal unreadable.'
+  — dedup and eligibility decide against the complete journal, so a partial
+  record never proves what is pending. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
   `phantom-bot-handoff.v1` record per work/lease identity before releasing work,
   retries held releases on replay, declines node sessions and releases bus
   claims by source — `origin:'message'` claims first settle through the bus

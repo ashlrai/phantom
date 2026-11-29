@@ -186,9 +186,32 @@ async function openWork(s: BotSeat, o: SeatOptions, owners: SeatClaimOwners) {
   }
   return { claims, jobs, claimsOwner: { ref: s.participantId, identity: ownerKey ?? null, registry: owners.registry } };
 }
+/** The tolerant `handoffs.jsonl` parse the seat views share: blank lines
+ * carry no record; a line that fails `JSON.parse` or parses to `null` — the
+ * one JSON value downstream `.seatId`/`.handoffId` lookups cannot index —
+ * is a damaged row, skipped and counted in `skipped` (the verified count,
+ * 0 on a clean or absent journal) rather than failing every seat surface
+ * the way the strict per-line parse did. Non-record JSON lines stay exactly
+ * as the strict parse left them — inert under the seat/handoff-id filters —
+ * matching `inspectSeatStore`'s retained-line rule. The plan and apply reads
+ * re-check `skipped` and refuse: eligibility and dedup decide against the
+ * complete journal, so a partial record can never prove what is pending. */
+function seatHandoffJournal(text: string | null): { history: SeatHandoff[]; skipped: number } {
+  const history: SeatHandoff[] = [];
+  let skipped = 0;
+  for (const line of (text ?? '').split('\n')) {
+    if (line === '') continue;
+    let record: unknown;
+    try { record = JSON.parse(line); }
+    catch { skipped += 1; continue; }
+    if (record === null) { skipped += 1; continue; }
+    history.push(record as SeatHandoff);
+  }
+  return { history, skipped };
+}
 async function snapshot(o: SeatOptions) {
   const states = JSON.parse(await read(o, 'seat-state.json') ?? '{}') as Record<string, SeatState>;
-  const history = (await read(o, 'handoffs.jsonl') ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line) as SeatHandoff);
+  const journal = seatHandoffJournal(await read(o, 'handoffs.jsonl'));
   const now = new Date((o.now ?? Date.now)()).toISOString();
   const owners = claimOwnerResolver(o);
   const seats = await Promise.all((await roster(o)).map(async seat => {
@@ -196,7 +219,7 @@ async function snapshot(o: SeatOptions) {
     const state = nextSeatState(states[seat.id] ?? { state: 'active', since: now, exhaustedReset: null }, { quota: evidence, openWork: work.claims.length + work.jobs.length, now });
     return { seat, quota: evidence, work, state };
   }));
-  return { seats, states, history, now };
+  return { seats, states, history: journal.history, handoffsSkipped: journal.skipped, now };
 }
 async function persist(states: Record<string, SeatState>, o: SeatOptions) {
   const path = await safe(o, 'seat-state.json');
@@ -212,7 +235,7 @@ async function seatsView(o: SeatOptions, persistProjected: boolean) {
     return { ...seat, provider: provider(seat), participant: participant(seat, state), state: state.state, acceptsNewWork: state.state === 'active' && evidence.status === 'measured', quota: evidence,
       claims: work.claims, claimsOwner: work.claimsOwner, inFlight: work.jobs.map(j => ({ id: j.id, state: j.state })), handoffs: data.history.filter(h => h.seatId === seat.id).slice(-20), adapter: await adapter.status() };
   }));
-  const output = { schema: 'phantom-bot-seats.v1' as const, seats };
+  const output = { schema: 'phantom-bot-seats.v1' as const, seats, handoffsSkipped: data.handoffsSkipped };
   assertMetadata(JSON.stringify({ ...output, seats: output.seats.map(s => ({ ...s, handoffs: s.handoffs.map(({ handoffId: _id, ...h }) => h) })) }));
   if (persistProjected) {
     let changed = false;
@@ -427,8 +450,21 @@ function seatHandoffRecords(seatId: string, work: SeatOpenWork, now: string): Se
   return [...work.claims.map(c => handoff(seatId, 'bus-claim', c.key, `${c.origin}:${c.sourceId}:${c.leaseUntil}`, now, c)),
     ...work.jobs.map(j => handoff(seatId, 'node-job', j.id, `${j.claim!.session}:${j.claim!.token}`, now))];
 }
+/** The refusal the plan/apply reads raise on a journal holding skipped
+ * rows: eligibility and dedup decide against the complete `history`, so a
+ * partial journal can never prove what is pending — the plan refuses rather
+ * than report or release against damaged evidence. Value-free like the
+ * other apply failure phrases, and listed in `APPLY_FIXED_REASONS`. */
+const SEAT_HANDOFF_JOURNAL_UNREADABLE = 'Seat handoff journal unreadable.';
+/** The snapshot the plan/apply reads share: `snapshot()` plus the
+ * complete-journal rule the seat views deliberately relax. */
+async function planSnapshot(o: SeatOptions) {
+  const data = await snapshot(o);
+  if (data.handoffsSkipped > 0) throw new Error(SEAT_HANDOFF_JOURNAL_UNREADABLE);
+  return data;
+}
 async function plan(id: string, o: SeatOptions) {
-  const data = await snapshot(o), row = data.seats.find(s => s.seat.id === id);
+  const data = await planSnapshot(o), row = data.seats.find(s => s.seat.id === id);
   if (!row) throw new Error('Unknown seat.');
   if (!seatHandoffEligible(row.state.state, row.work, data.history, id)) throw new Error('Seat must be draining or idle with open work.');
   const records = seatHandoffRecords(id, row.work, data.now);
@@ -469,7 +505,7 @@ export interface SeatHandoffsPlan {
  * Read-only: no locks, no writes, no releases, no notices.
  */
 export async function planSeatHandoffs(o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
-  const data = await snapshot(o);
+  const data = await planSnapshot(o);
   const seats = data.seats.map(({ seat, state, work }) => {
     const eligible = seatHandoffEligible(state.state, work, data.history, seat.id);
     const handoffs = eligible
@@ -658,6 +694,7 @@ const APPLY_FIXED_REASONS: ReadonlySet<string> = new Set([
   'Unknown seat.',
   'Seat must be draining or idle with open work.',
   'Seat handoff store unavailable or contended.',
+  'Seat handoff journal unreadable.',
   'Node claim release refused.',
   'Bus claim release refused.',
 ]);
