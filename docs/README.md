@@ -41,6 +41,8 @@ A zero exit code is not a merge and not permission to spend. `phm docs --agent -
 | Plan bounded cross-provider child agents | [Subagents](https://github.com/ashlrai/phantom/blob/master/docs/SUBAGENTS.md) |
 | Discover an experimental Phantom peer API and generate a typed client | [Phantom peer discovery](https://github.com/ashlrai/phantom/blob/master/docs/PHANTOM-DISCOVERY.md) |
 | Install, open the console, and make a first turn | [Quickstart](QUICKSTART.md) |
+| Get short answers on cost, supported agents, data, contributing and help | [FAQ](https://github.com/ashlrai/phantom/blob/master/docs/FAQ.md) |
+| Learn the fleet vocabulary: job, lane, tier, worker, bridge PR, Merge Gate | [Glossary](https://github.com/ashlrai/phantom/blob/master/docs/GLOSSARY.md) |
 | Install, connect MCP, upgrade, and uninstall | [Self-hosting](SELF-HOSTING.md) |
 | Install a tool and its project MCP server with one command | [Tool installer](https://github.com/ashlrai/phantom/blob/master/docs/INSTALL-TOOLS.md) |
 | Use the console | [Phantom user guide](VERSE.md) |
