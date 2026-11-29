@@ -65,17 +65,6 @@ export function nodeBridgePassJournalPath(runsRoot: string): string {
   return join(runsRoot, 'metrics', NODE_BRIDGE_PASS_JOURNAL_FILE);
 }
 
-/**
- * The default journal path, resolving $ASHLR_RUNS_DIR exactly like
- * runsRoot() in src/core/metrics/loop-collect.ts (absolute override,
- * else ~/.ashlr-runs) — duplicated here so this module stays a leaf the
- * backlog reader can import for its vocabulary without pulling the
- * metrics collector's dependency tree into the Tier-1 closure.
- */
-export function defaultNodeBridgePassJournalPath(): string {
-  return nodeBridgePassJournalPath(defaultRunsRoot());
-}
-
 /** $ASHLR_RUNS_DIR when absolute, else ~/.ashlr-runs — runsRoot()'s own resolution. */
 function defaultRunsRoot(): string {
   const override = process.env['ASHLR_RUNS_DIR'];
