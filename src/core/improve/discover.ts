@@ -2656,6 +2656,19 @@
  *     but the dispatcher's own persisted starvation verdict never
  *     became work; items emit only for the fleet's own repository
  *     since the journal describes this install's dispatcher;
+ *   - the dispatcher's process-snapshot health state: the
+ *     queue/process-snapshot.json document the pinned dispatcher's
+ *     liveness phase rewrites every tick — known:false means `ps`
+ *     failed or the worker-cwd `lsof` inspection failed, so the tick
+ *     exits 0 early preserving every worker and claim (fail-closed)
+ *     with no ev() row, no journal line and a clean launchd exit —
+ *     a fleet-wide stall every other journal reads as healthy. A
+ *     fresh known:false verdict emits only when queue/status.json's
+ *     last_tick cannot prove a later tick completed
+ *     (processSnapshotBacklogItems below). Until now the file had no
+ *     reader anywhere in src/; items emit only for the fleet's own
+ *     repository since the snapshot describes this install's
+ *     dispatcher;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2873,6 +2886,7 @@ import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
+import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6108,6 +6122,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lower-bound flagged, and only the fleet's own repository inherits
   // the items since the journal describes this install's dispatcher.
   await feed('emptyReadyBacklogItems', () => emptyReadyBacklogItems({ repo }));
+
+  // Dispatcher process-snapshot health state (queue/process-snapshot.json
+  // under the runs dir): the pinned dispatcher's liveness phase rewrites
+  // the {observed_at, known, reason} document every tick, and known:false
+  // means the tick failed closed — `ps` or the worker-cwd `lsof`
+  // inspection failed, so it preserved every worker and claim and exited
+  // 0 before writing status.json, slots.json or any journal row. Until
+  // now the file had no reader anywhere in src/, so a dispatcher whose
+  // process inspection kept failing stalled the fleet while launchd
+  // recorded clean exits and every journal stayed green.
+  // processSnapshotBacklogItems emits only on a fresh known:false verdict
+  // that queue/status.json's last_tick cannot disprove — a later
+  // completed tick means the blindness was transient — and only the
+  // fleet's own repository inherits the item since the snapshot
+  // describes this install's dispatcher.
+  await feed('processSnapshotBacklogItems', () => processSnapshotBacklogItems({ repo }));
   return { items, errors };
 }
 
