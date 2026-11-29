@@ -72,7 +72,7 @@ it('watch retries a retryable poll without emitting it or advancing the cursor',
 it('distinguishes missing inbox evidence, stdin post, and usage errors', async () => {
   const command = createCommsInboxCommand({ runsDir: join(root, 'runs'), stdin: Readable.from(['Fake handoff.']) });
   expect(await command(['read', '--json'])).toBe(0);
-  expect(output()).toEqual({ sourceState: 'missing', entries: [] });
+  expect(output()).toEqual({ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 });
   expect(await command(['post', '--file', '-'])).toBe(0);
   expect(output()).toMatchObject({ ok: true, ack: { channel: 'cli', status: 'accepted' } });
   const ack = output().ack;

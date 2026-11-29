@@ -131,6 +131,7 @@ describe('day-one 3.30.0 channel restart contract (31aj1)', () => {
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
       sourceState: 'healthy',
       entries: [...entries].reverse().map(({ at, source, priority, text }) => ({ at, source, priority, text })),
+      matched: 2, omitted: 0, windowed: false, dropped: 0,
     });
 
     await expect(readdir(home)).resolves.toEqual([]);

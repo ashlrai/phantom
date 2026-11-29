@@ -95,6 +95,7 @@ not durable delivery, and SIGINT/SIGTERM stop the stream; --new-only,
 read and post read and write the owner's local inbox file. Output is JSON; post returns the receiver acknowledgement.
 --receipt-only on post returns only the acknowledgement status, channel and durable deduplication key, or a failure reason; it excludes message text and private paths.
 Read options select the newest matching entries (default limit 50), returned oldest first; source is metadata, not identity.
+Every snapshot reports its coverage: matched counts the filter matches inside the scanned window before the limit slice and omitted the matched entries beyond the shown page — both null when the store read failed, never a guessed 0; windowed is true when the bounded store read (byte tail or entry cap) left older records unobserved so matched and omitted are floors only, false when the read covered the whole store, null on failure; dropped counts stored rows the projection rejected.
 --contains <text> is a literal case-insensitive substring match on message text (not regex) over the same bounded inbox tail, applied before the limit.
 --priority selects entries with exactly that priority; entries without a priority do not match.
 --after and --before select timestamps strictly inside the supplied bounds and report omittedUndated; inbox local times are Eastern.
@@ -211,14 +212,24 @@ interface InboxReadSnapshot {
   sourceState: 'healthy' | 'missing' | 'degraded';
   entries: readonly InboxReadEntry[];
   omittedUndated?: number;
+  /** Filter matches inside the scanned window before the limit slice; null when the store read failed. */
+  matched: number | null;
+  /** Matched entries beyond the shown page; null under the same degraded condition. */
+  omitted: number | null;
+  /** The store read was bounded (byte tail or entry cap cut older records); null when the read failed. */
+  windowed: boolean | null;
+  /** Stored rows the projection rejected (unsafe or malformed); counted inside the scanned window. */
+  dropped: number;
 }
 
 /** The frame's display lines for one read snapshot: an honest state head —
  * `sourceState` names a missing or degraded store inside the block, never an
- * invented empty page — the undated-omitted count when a window applied, then
- * one `[at source priority] text` row per entry. */
+ * invented empty page, and matched/omitted/windowed state the page's coverage —
+ * the undated-omitted count when a window applied, then one
+ * `[at source priority] text` row per entry. */
 function inboxReadFrameLines(result: InboxReadSnapshot): string[] {
-  const lines = [`comms inbox read sourceState=${result.sourceState}${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}`];
+  const count = (value: number | null): string => value === null ? 'unknown' : String(value);
+  const lines = [`comms inbox read sourceState=${result.sourceState} matched=${count(result.matched)} omitted=${count(result.omitted)} windowed=${result.windowed === null ? 'unknown' : result.windowed}${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}`];
   for (const entry of result.entries) {
     lines.push(`[${entry.at} ${entry.source}${entry.priority === null ? '' : ` ${entry.priority}`}] ${entry.text}`);
   }
@@ -500,8 +511,9 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
         if (bounded) for (const entry of result.entries) {
           if (entryInstant(entry.at) === undefined) omittedUndated++;
         }
-        const entries = projectInboxRead(result, query)!.entries;
-        return { ...result, entries, ...(bounded ? { omittedUndated } : {}) };
+        const view = projectInboxRead(result, query)!;
+        return { sourceState: result.sourceState, entries: view.entries, matched: view.matched, omitted: view.omitted,
+          windowed: view.windowed, dropped: view.dropped, ...(bounded ? { omittedUndated } : {}) };
       };
       if (!watch) {
         const result = await readSnapshot();
@@ -543,7 +555,12 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
               seen = counts;
             }
             const recovered = result.sourceState === 'healthy' && previousState !== undefined && previousState !== 'healthy';
-            console.log(JSON.stringify({ ...result, entries, observation: { bounded: true, selectionReduced, recovered } }));
+            // entries is the newly-appeared subset of the page, so omitted
+            // recounts every matched item this sample did not list —
+            // carryover included — the same rule the unified inbox applies.
+            console.log(JSON.stringify({ ...result, entries,
+              omitted: result.matched === null ? null : result.matched - entries.length,
+              observation: { bounded: true, selectionReduced, recovered } }));
             previousState = result.sourceState;
           } else {
             console.log(JSON.stringify(result));

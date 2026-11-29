@@ -14,7 +14,7 @@ async function request(api: ReturnType<typeof createFleetRunsApi>, url: string, 
   const req = Readable.from(method === 'POST' ? [JSON.stringify(body)] : []) as unknown as IncomingMessage;
   req.url = url; req.method = method; req.headers = { 'content-type': 'application/json', 'x-ashlr-token': 'test-token' };
   let status = 0; let wire: unknown;
-  const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
+  const res = { headersSent: false, writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
     end(text: string) { wire = JSON.parse(text); } } as unknown as ServerResponse;
   const ctx = { token: 'test-token', allowDispatch } as VerseApiContext;
   const handled = await api(ctx, req, res, url.split('?')[0]!, method);
@@ -83,6 +83,24 @@ describe('inbox read query and projection', () => {
     ] }, { limit: 50, source: null, contains: 'ONE' });
     expect(result?.entries.map(item => item.text)).toEqual(['one']);
   });
+  it('reports matched, omitted and windowed coverage inside the scanned window', () => {
+    // Newest-first file order; the source filter keeps three of five stored rows.
+    const stored = { sourceState: 'healthy', windowed: true, entries: [
+      entry('five', 'desktop'), entry('four', 'telegram'), entry('three', 'desktop'),
+      entry('two', 'Telegram'), entry('one', 'telegram'),
+    ] };
+    const result = projectInboxRead(stored, { limit: 1, source: 'telegram' });
+    expect(result).toMatchObject({ sourceState: 'healthy', matched: 3, omitted: 2, windowed: true, dropped: 0,
+      entries: [entry('four', 'telegram')] });
+    // An unbounded producer read asserts complete coverage; a degraded read
+    // observed nothing, so its counts stay null rather than inventing 0.
+    expect(projectInboxRead({ sourceState: 'healthy', entries: stored.entries }, { limit: 50, source: null }))
+      .toMatchObject({ matched: 5, omitted: 0, windowed: false });
+    expect(projectInboxRead({ sourceState: 'degraded', entries: [] }, { limit: 50, source: null }))
+      .toMatchObject({ matched: null, omitted: null, windowed: null, dropped: 0, entries: [] });
+    expect(projectInboxRead({ sourceState: 'missing', entries: [] }, { limit: 50, source: null }))
+      .toMatchObject({ matched: 0, omitted: 0, windowed: false, dropped: 0, entries: [] });
+  });
   it('scrubs secrets, rejects paths in all fields and invalid reader envelopes', () => {
     const result = projectInboxRead({ sourceState: 'missing', entries: [
       { ...entry('ok'), text: 'Bearer abcdefghijklmnopqrstuvwxyz0123456789' },
@@ -100,8 +118,10 @@ describe('fleet inbox read route', () => {
   it('reads defaults, limits and source filters without dispatch authority', async () => {
     const readInbox = vi.fn(async (_limit: number) => raw);
     const api = createFleetRunsApi({ readInbox });
-    expect(await request(api, INBOX)).toMatchObject({ handled: true, status: 200, wire: { limit: 50, source: null, entries: [entry('old', 'telegram'), entry('middle', 'desktop'), entry('new')] } });
-    expect((await request(api, INBOX + '?limit=2')).wire).toMatchObject({ entries: [entry('middle', 'desktop'), entry('new')] });
+    expect(await request(api, INBOX)).toMatchObject({ handled: true, status: 200, wire: { limit: 50, source: null, matched: 3, omitted: 0, windowed: false,
+      entries: [entry('old', 'telegram'), entry('middle', 'desktop'), entry('new')] } });
+    expect((await request(api, INBOX + '?limit=2')).wire).toMatchObject({ matched: 3, omitted: 1,
+      entries: [entry('middle', 'desktop'), entry('new')] });
     expect((await request(api, INBOX + '?source=Telegram')).wire).toMatchObject({ entries: [entry('old', 'telegram'), entry('new')] });
     expect(readInbox.mock.calls.map(args => args[0])).toEqual([200, 200, 200]);
   });

@@ -77,13 +77,13 @@ it('combines with the source filter and applies the limit to the newest matches,
 
 it('returns an empty healthy result for no match and preserves missing and degraded health', async () => {
   const { runsDir, run } = await setup();
-  expect(await run('read', '--contains', 'absent needle')).toEqual({ code: 0, body: { sourceState: 'missing', entries: [] } });
+  expect(await run('read', '--contains', 'absent needle')).toEqual({ code: 0, body: { sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 } });
   const now = () => new Date('2026-10-31T04:13:00Z');
   expect((await appendInboxEntry('fake entry', { runsDir, source: 'cli', now })).ok).toBe(true);
-  expect(await run('read', '--contains', 'absent needle')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: [] } });
+  expect(await run('read', '--contains', 'absent needle')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 } });
   await rm(join(runsDir, 'leader'), { recursive: true, force: true });
   await writeFile(join(runsDir, 'leader'), 'fake non-directory');
-  expect(await run('read', '--contains', 'absent needle')).toEqual({ code: 1, body: { sourceState: 'degraded', entries: [] } });
+  expect(await run('read', '--contains', 'absent needle')).toEqual({ code: 1, body: { sourceState: 'degraded', entries: [], matched: null, omitted: null, windowed: null, dropped: 0 } });
 });
 
 it('searches only the bounded read tail, like source queries', async () => {
@@ -97,7 +97,9 @@ it('searches only the bounded read tail, like source queries', async () => {
   await mkdir(join(runsDir, 'leader'), { recursive: true });
   await writeFile(inboxPath, needle + filler);
   expect((await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER })).entries.length).toBeGreaterThan(0);
-  expect(await run('read', '--contains', 'fake ancient order')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: [] } });
+  // The needle sits beyond the 256 KiB tail, so the read proves its window:
+  // windowed is true and the empty match set is a floor, never a total.
+  expect(await run('read', '--contains', 'fake ancient order')).toEqual({ code: 0, body: { sourceState: 'healthy', entries: [], matched: 0, omitted: 0, windowed: true, dropped: 0 } });
   const newest = (await run('read', '--limit', '1')).body.entries;
   expect(newest).toHaveLength(1);
   expect(newest[0].text).toContain('fake filler 69');

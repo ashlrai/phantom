@@ -43,7 +43,7 @@ it('persists a normalized desktop order for the CLI and deduplicates its mobile 
   if (!first.ok) throw new Error('desktop submission was not accepted');
   expect(first.ack).toEqual({ channel: 'desktop', status: 'accepted', dedupeKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(desktopAcks).toEqual([first.ack]);
-  expect(await readInbox()).toEqual({ sourceState: 'healthy', entries: [desktopEntry] });
+  expect(await readInbox()).toEqual({ sourceState: 'healthy', entries: [desktopEntry], matched: 1, omitted: 0, windowed: false, dropped: 0 });
 
   const receiveMobile = createChannelReceiver({
     ...options, acknowledge: async ack => { mobileAcks.push(ack); },
@@ -53,7 +53,7 @@ it('persists a normalized desktop order for the CLI and deduplicates its mobile 
   if (!replay.ok) throw new Error('mobile replay was not acknowledged');
   expect(replay.ack).toEqual({ channel: 'mobile', status: 'duplicate', dedupeKey: first.ack.dedupeKey, entryId: entryId('desktop', normalized) });
   expect(mobileAcks).toEqual([replay.ack]);
-  expect(await readInbox()).toEqual({ sourceState: 'healthy', entries: [desktopEntry] });
+  expect(await readInbox()).toEqual({ sourceState: 'healthy', entries: [desktopEntry], matched: 1, omitted: 0, windowed: false, dropped: 0 });
 
   const next = await receiveMobile({ channel: 'mobile', verifiedSenderId: sender, body: 'Review the next milestone.' });
   expect(next.ok).toBe(true);
@@ -63,6 +63,7 @@ it('persists a normalized desktop order for the CLI and deduplicates its mobile 
   expect(mobileAcks).toEqual([replay.ack, next.ack]);
   expect(await readInbox()).toEqual({
     sourceState: 'healthy',
+    matched: 2, omitted: 0, windowed: false, dropped: 0,
     entries: [
       desktopEntry,
       entry('phone', 'Review the next milestone.'),

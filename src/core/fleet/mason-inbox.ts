@@ -212,7 +212,7 @@ export async function appendInboxEntry(text: string, opts: InboxAppendOptions = 
   }
 }
 
-export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: InboxEntry[] }> {
+export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: InboxEntry[]; windowed?: true }> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
@@ -232,7 +232,17 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
       const firstNewline = markdown.indexOf('\n');
       markdown = firstNewline < 0 ? '' : markdown.slice(firstNewline + 1);
     }
-    return { sourceState: 'healthy', entries: parseInbox(markdown, opts.limit) };
+    // Parse the whole observed tail once so the entry cap's cut is visible:
+    // `windowed` marks a read that left older records unobserved, either
+    // because the byte tail truncated the file or the limit kept only the
+    // newest entries. Absent means the returned entries are the store's
+    // complete contents at read time (the same limit grammar parseInbox
+    // applies: default 20, non-positive or non-finite reads as none).
+    const parsed = parseInbox(markdown, Number.MAX_SAFE_INTEGER);
+    const requested = opts.limit === undefined ? 20 : opts.limit;
+    const keep = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : 0;
+    const windowed = offset > 0 || parsed.length > keep;
+    return { sourceState: 'healthy', entries: parsed.slice(0, keep), ...(windowed ? { windowed: true as const } : {}) };
   } catch (error) {
     const missing = !handle && (error as NodeJS.ErrnoException).code === 'ENOENT';
     return { sourceState: missing ? 'missing' : 'degraded', entries: [] };

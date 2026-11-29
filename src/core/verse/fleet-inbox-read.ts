@@ -69,6 +69,23 @@ type InboxReadQuery = {
 export type FleetInboxReadV1 = {
   v: 1; generatedAt: string; sourceState: 'healthy' | 'degraded' | 'missing';
   limit: number; source: string | null; dropped: number;
+  /**
+   * Entries the filters kept inside the scanned window before the `limit`
+   * slice — the same honest-truncation pair the other bounded fleet reads
+   * report. Null when the source read failed (`sourceState: 'degraded'`):
+   * the store was unobserved, so the match count is unknowable, never a
+   * guessed 0.
+   */
+  matched: number | null;
+  /** Matched entries beyond the shown page; null under the same degraded condition. */
+  omitted: number | null;
+  /**
+   * The store read was bounded — its byte tail or entry cap left older
+   * records unobserved — so `matched`/`omitted` cover only the scanned
+   * window and older matches may exist unseen. False when the read covered
+   * the whole store or the store verified empty; null when the read failed.
+   */
+  windowed: boolean | null;
   /** Selected newest matching entries, in oldest-first file order (including timestamp ties). */
   entries: Array<{ at: string; source: string; priority: string | null; text: string }>;
 };
@@ -135,7 +152,18 @@ export function projectInboxRead(raw: unknown, query: InboxReadQuery): FleetInbo
     entries.push({ at, source, priority, text });
   }
   // The inbox reader supplies newest-first file order; select before reversing
-  // for the oldest-first wire contract used by the phone reader.
+  // for the oldest-first wire contract used by the phone reader. `entries`
+  // still holds every filter match before the slice, so matched/omitted count
+  // inside the scanned window; a degraded read observed nothing, so both stay
+  // null rather than inventing 0. `windowed` honors a producer's bounded-read
+  // claim (`readInboxEntries` sets it when its tail or entry cap cut records);
+  // on a healthy read its absence asserts an unbounded complete read.
+  const degraded = raw.sourceState === 'degraded';
+  const shown = entries.slice(0, query.limit);
   return { v: 1, generatedAt: new Date().toISOString(), sourceState: raw.sourceState as FleetInboxReadV1['sourceState'],
-    limit: query.limit, source: query.source === null ? null : scrubSecrets(query.source), dropped, entries: entries.slice(0, query.limit).reverse() };
+    limit: query.limit, source: query.source === null ? null : scrubSecrets(query.source), dropped,
+    matched: degraded ? null : entries.length,
+    omitted: degraded ? null : entries.length - shown.length,
+    windowed: degraded ? null : raw.sourceState === 'missing' ? false : raw.windowed === true,
+    entries: shown.reverse() };
 }

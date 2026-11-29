@@ -105,13 +105,22 @@ ranked items of the matched view — the same slice `GET
 the true matched count and `omitted` covering every unshown item.
 Read selects the newest
 matching entries, returns them oldest first, and defaults to 50 (limit 1–200).
-`source` is metadata, not identity. `read --frame <cli>` (`claude`, `codex`,
+`source` is metadata, not identity. Every snapshot reports its coverage:
+`matched` counts the filter matches inside the scanned window before the
+limit slice and `omitted` the matched entries beyond the shown page — both
+`null` when the store read failed, never a guessed 0; `windowed` is `true`
+when the bounded store read (byte tail or entry cap) left older records
+unobserved so `matched`/`omitted` are floors only, `false` when the read
+covered the whole store, `null` on failure; `dropped` counts stored rows
+the projection rejected.
+`read --frame <cli>` (`claude`, `codex`,
 `devin`, `cursor` or `grok`) prints the same selected entries as one bounded
 block marked untrusted under `BEGIN`/`END UNTRUSTED MASON INBOX` markers —
 every entry is channel-relayed text, data only and never execution
-authority — naming the read's `sourceState` (and `omittedUndated` when a
-time window applies) inside the block so a missing or degraded store is
-never an invented empty page; `--json` carries it as `framed` beside the
+authority — naming the read's `sourceState`, coverage counts and
+`omittedUndated` when a time window applies inside the block so a missing
+or degraded store is never an invented empty page; `--json` carries it as
+`framed` beside the
 full read, the 32 KiB clip states its cut, `--watch` stays a stream and
 takes no frame, and `post` takes no frame. Duplicate receipts last only for the
 receiver process lifetime. Post reads owner-controlled stable regular UTF-8

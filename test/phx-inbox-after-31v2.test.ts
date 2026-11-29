@@ -38,7 +38,7 @@ it('compares equivalent zoned instants strictly before intersecting source and l
     heading('2026-10-31 00:16', 'MOBILE', 'second matching'),
     heading('2026-10-31 00:16', 'mobile', 'last matching'),
   ].join(''));
-  const expected = { code: 0, body: { sourceState: 'healthy', omittedUndated: 0, entries: [
+  const expected = { code: 0, body: { sourceState: 'healthy', omittedUndated: 0, matched: 3, omitted: 1, windowed: false, dropped: 0, entries: [
     { at: '2026-10-31 00:16', source: 'MOBILE', priority: 'P1', text: 'second matching' },
     { at: '2026-10-31 00:16', source: 'mobile', priority: 'P1', text: 'last matching' },
   ] } };
@@ -62,7 +62,7 @@ it('counts undated entries across sources only with a filter and keeps default b
   expect(plain.body.entries).toHaveLength(5);
   expect(plain.body).not.toHaveProperty('omittedUndated');
   expect(await run('read', '--after', '2026-01-02T05:03:59Z', '--source', 'mobile')).toEqual({
-    code: 0, body: { sourceState: 'healthy', omittedUndated: 4, entries: [
+    code: 0, body: { sourceState: 'healthy', omittedUndated: 4, matched: 1, omitted: 0, windowed: false, dropped: 0, entries: [
       { at: '2026-01-02 00:04', source: 'mobile', priority: 'P1', text: 'winter' },
     ] },
   });
@@ -93,8 +93,8 @@ it('rejects malformed, duplicated, missing and post-only timestamps', async () =
 it('preserves missing and degraded source states and exit codes with the filter', async () => {
   const { runsDir, run } = await setup();
   const args = ['read', '--after', '2026-10-31T04:13:00Z'];
-  expect(await run(...args)).toEqual({ code: 0, body: { sourceState: 'missing', entries: [], omittedUndated: 0 } });
+  expect(await run(...args)).toEqual({ code: 0, body: { sourceState: 'missing', entries: [], omittedUndated: 0, matched: 0, omitted: 0, windowed: false, dropped: 0 } });
   await mkdir(runsDir);
   await writeFile(join(runsDir, 'leader'), 'fake non-directory');
-  expect(await run(...args)).toEqual({ code: 1, body: { sourceState: 'degraded', entries: [], omittedUndated: 0 } });
+  expect(await run(...args)).toEqual({ code: 1, body: { sourceState: 'degraded', entries: [], omittedUndated: 0, matched: null, omitted: null, windowed: null, dropped: 0 } });
 });

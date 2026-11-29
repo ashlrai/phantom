@@ -40,7 +40,7 @@ it.each([
   expect(await command(['post', '--file', '-'])).toBe(1);
   expect(output()).toEqual({ ok: false, reason });
   expect(await command(['read'])).toBe(0);
-  expect(output()).toEqual({ sourceState: 'missing', entries: [] });
+  expect(output()).toEqual({ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 });
 });
 
 it('accepts the exact UTF-8 byte limit', async () => {
@@ -60,7 +60,7 @@ it('rejects a stream error without exposing it or appending partial input', asyn
   expect(await command(['post', '--file', '-'])).toBe(1);
   expect(output()).toEqual({ ok: false, reason: 'stdin-unavailable' });
   expect(await command(['read'])).toBe(0);
-  expect(output()).toEqual({ sourceState: 'missing', entries: [] });
+  expect(output()).toEqual({ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 });
 });
 
 it('retains file handling and validates arguments before consuming stdin', async () => {

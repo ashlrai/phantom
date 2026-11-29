@@ -28,7 +28,7 @@ afterEach(() => { vi.restoreAllMocks(); roots.splice(0).forEach(root => rmSync(r
 it('posts to the shared inbox with cli attribution and returns receiver duplicate acknowledgements', async () => {
   const { runsDir, file, command, output } = setup();
   expect(await command(['read', '--json'])).toBe(0);
-  expect(output()).toEqual({ sourceState: 'missing', entries: [] });
+  expect(output()).toEqual({ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 });
   const body = '{"verifiedSenderId":"fake-other", "text":"fake order"}';
   writeFileSync(file, body, { mode: 0o600 });
   expect(await command(['post', '--file', file, '--json'])).toBe(0);
@@ -41,7 +41,7 @@ it('posts to the shared inbox with cli attribution and returns receiver duplicat
   expect(inbox.entries).toHaveLength(1);
   expect(inbox.entries[0]).toMatchObject({ channel: 'cli', source: expect.stringMatching(/^cli \(cli-[a-f0-9]{16}\)$/), text: body });
   expect(await command(['read', '--json'])).toBe(0);
-  expect(output()).toEqual({ sourceState: inbox.sourceState, entries: inbox.entries.map(({ at, source, priority, text }) => ({ at, source, priority, text })) });
+  expect(output()).toEqual({ sourceState: inbox.sourceState, entries: inbox.entries.map(({ at, source, priority, text }) => ({ at, source, priority, text })), matched: 1, omitted: 0, windowed: false, dropped: 0 });
 });
 
 it('refuses empty, secret-shaped and oversized input without appending', async () => {

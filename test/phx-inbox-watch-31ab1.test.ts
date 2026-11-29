@@ -44,8 +44,8 @@ it('emits sequential full filtered snapshots including a newly appended instruct
   expect(await ctx.command(args)).toBe(0);
   expect(wait).toHaveBeenCalledTimes(1);
   expect(ctx.snapshots()).toEqual([
-    { sourceState: 'healthy', omittedUndated: 0, entries: [expect.objectContaining({ text: 'first instruction' })] },
-    { sourceState: 'healthy', omittedUndated: 0, entries: [expect.objectContaining({ text: 'first instruction' }), expect.objectContaining({ text: 'second instruction' })] },
+    { sourceState: 'healthy', omittedUndated: 0, matched: 1, omitted: 0, windowed: false, dropped: 0, entries: [expect.objectContaining({ text: 'first instruction' })] },
+    { sourceState: 'healthy', omittedUndated: 0, matched: 2, omitted: 0, windowed: false, dropped: 0, entries: [expect.objectContaining({ text: 'first instruction' }), expect.objectContaining({ text: 'second instruction' })] },
   ]);
   expect(ctx.signals.listenerCount('SIGINT')).toBe(0);
   expect(ctx.signals.listenerCount('SIGTERM')).toBe(0);
@@ -56,7 +56,7 @@ it('treats missing as a snapshot and retains one-shot output', async () => {
   const { command, snapshots } = setup(wait);
   expect(await command(['read'])).toBe(0);
   expect(await command(['read', '--watch', '--max-samples', '2'])).toBe(0);
-  expect(snapshots()).toEqual(Array(3).fill({ sourceState: 'missing', entries: [] }));
+  expect(snapshots()).toEqual(Array(3).fill({ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 }));
   expect(wait).toHaveBeenCalledOnce();
   expect(wait.mock.calls[0]?.[0]).toBe(1000);
 });
@@ -72,7 +72,7 @@ it.each(['SIGINT', 'SIGTERM'] as const)('stops on %s while waiting and removes o
   const signals = ctx.signals;
   signals.on(signalName, existing);
   expect(await ctx.command(['read', '--watch'])).toBe(0);
-  expect(ctx.snapshots()).toEqual([{ sourceState: 'missing', entries: [] }]);
+  expect(ctx.snapshots()).toEqual([{ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 }]);
   expect(existing).toHaveBeenCalledOnce();
   expect(signals.listenerCount(signalName)).toBe(1);
   expect(signals.listenerCount(signalName === 'SIGINT' ? 'SIGTERM' : 'SIGINT')).toBe(0);
@@ -97,7 +97,10 @@ it('emits a degraded snapshot and exits without retrying a failed read', async (
   const ctx = setup(wait); root = ctx.root;
   mkdirSync(join(ctx.runsDir, 'leader'), { recursive: true });
   expect(await ctx.command(['read', '--watch'])).toBe(1);
-  expect(ctx.snapshots()).toEqual([{ sourceState: 'missing', entries: [] }, { sourceState: 'degraded', entries: [] }]);
+  expect(ctx.snapshots()).toEqual([
+    { sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 },
+    { sourceState: 'degraded', entries: [], matched: null, omitted: null, windowed: null, dropped: 0 },
+  ]);
   expect(wait).toHaveBeenCalledOnce();
   expect(ctx.signals.listenerCount('SIGINT')).toBe(0);
   expect(ctx.signals.listenerCount('SIGTERM')).toBe(0);
@@ -118,7 +121,7 @@ it('validates watch options before reading and supports their boundary values', 
     expect(snapshots().at(-1)).toEqual({ status: 'invalid' });
   }
   expect(await command(['read', '--interval-ms', '60000', '--max-samples', '1', '--watch'])).toBe(0);
-  expect(snapshots().at(-1)).toEqual({ sourceState: 'missing', entries: [] });
+  expect(snapshots().at(-1)).toEqual({ sourceState: 'missing', entries: [], matched: 0, omitted: 0, windowed: false, dropped: 0 });
   const stop = setup(async (_ms, signal) => { expect(signal.aborted).toBe(false); throw new Error('wait failed'); });
   await expect(stop.command(['read', '--watch', '--interval-ms', '1000', '--max-samples', '10000'])).rejects.toThrow('wait failed');
   expect(stop.signals.listenerCount('SIGINT')).toBe(0);

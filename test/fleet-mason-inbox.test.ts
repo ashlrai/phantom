@@ -96,7 +96,7 @@ describe('Mason inbox', () => {
     await mkdir(join(runsDir, 'leader'));
     const recent = '\n## 2026-01-02 00:04 ET (Mason, terminal) PRIORITY P0\nrecent\n';
     await writeFile(inboxPath(), '## old\n' + 'x'.repeat(256 * 1024) + recent);
-    expect(await readInboxEntries({ runsDir })).toEqual({ sourceState: 'healthy', entries: [
+    expect(await readInboxEntries({ runsDir })).toEqual({ sourceState: 'healthy', windowed: true, entries: [
       { at: '2026-01-02 00:04', source: 'terminal', priority: 'P0', text: 'recent' },
     ] });
   });
