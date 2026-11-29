@@ -27,6 +27,13 @@ export type ChatResult = {
   status: 'ok'; schema: typeof CHAT_SCHEMA; channel: string; asOf: number;
   participants: ChatParticipant[]; threads: ChatThread[]; messages: ChatMessage[];
   nextCursor: number; hasMore: boolean; retention: 'live-retained-only';
+  /** `read` pages only: `matched` is the filtered total of the thread's
+   * retained messages after `after` before the `limit` slice, and `omitted`
+   * the matched rows beyond the shown page — the same honest-truncation pair
+   * every bounded bus read reports, so a cut page never passes a slice off
+   * as the whole thread. `list` has no message page (its threads already
+   * carry per-thread counts), so neither field appears there. */
+  matched?: number; omitted?: number;
 } | { status: 'invalid' | 'unavailable' | 'retryable' | 'unknown-channel' };
 export interface ChatQuery {
   channel: string; thread?: string; after?: number; limit?: number;
@@ -155,7 +162,12 @@ export function readAgentChat(query: ChatQuery, options: BusInboxOptions = {}): 
   const selected = messages.slice(0, limit), hasMore = messages.length > limit;
   return { status: 'ok', schema: CHAT_SCHEMA, channel: channel.name, asOf, participants,
     threads: [...threads.values()].sort((a, b) => b.lastCursor - a.lastCursor), messages: selected,
-    nextCursor: hasMore ? selected.at(-1)!.cursor : Math.max(after, cursor), hasMore, retention: 'live-retained-only' };
+    nextCursor: hasMore ? selected.at(-1)!.cursor : Math.max(after, cursor), hasMore,
+    // The scan already collects every filter-matched thread row after `after`,
+    // so the honest-truncation pair costs nothing extra: `matched` the
+    // filtered total before the slice, `omitted` the rows beyond the page.
+    ...(query.thread === undefined ? {} : { matched: messages.length, omitted: messages.length - selected.length }),
+    retention: 'live-retained-only' };
 }
 
 /**
@@ -178,7 +190,7 @@ export function formatAgentChatText(result: ChatResult): string {
   }
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const head = `Agent chat ${result.channel}: ${plural(result.threads.length, 'thread')}, ` +
-    `${plural(result.messages.length, 'message')} this page, live retained only, ` +
+    `${plural(result.messages.length, 'message')}${result.matched === undefined ? '' : ` of ${result.matched} matched`} this page, live retained only, ` +
     `as of ${new Date(result.asOf).toISOString()}${result.hasMore ? ' · more available' : ''}.`;
   return [head,
     ...(result.participants.length ? ['  participants:'] : []),
