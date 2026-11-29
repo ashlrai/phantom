@@ -177,6 +177,50 @@ describe('readNodesDoctor', () => {
     expect(self.gaps).toContain('home-mac: aider is not installed. Install it on that computer.');
   });
 
+  it('a gh-advertising computer whose live sessions report no login is a named gap', async () => {
+    // node-f joined with --caps gh and its join probe (or a --probe-auth
+    // beat) stamped auth:'missing': routing refuses gh jobs there, so the
+    // doctor must say so instead of reporting the cap as silently idle.
+    // node-g advertises gh but never reported a verdict: that stays an
+    // unknown, never a guessed gap or a guessed ok.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'node-f', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['gh'], slots: 2, auth: 'missing' },
+          { nodeId: 'node-g', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['gh'], slots: 2 },
+          { nodeId: 'node-h', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['gh'], slots: 2, auth: 'ok' },
+        ],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-f', true], ['node-g', true], ['node-h', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const f = report.nodes.find(n => n.name === 'node-f')!;
+    expect(f.gaps).toContain('node-f: gh is not signed in. Run `gh auth login` on that computer; the next `--probe-auth` beat (or rejoin) reports ok.');
+    expect(f.ready).toBe(false);
+    const g = report.nodes.find(n => n.name === 'node-g')!;
+    expect(g.gaps.filter(line => line.includes('gh'))).toEqual([]);
+    expect(g.unknowns).toContain('node-g: gh login unverified — gh jobs cannot route until a `--probe-auth` beat reports ok');
+    const h = report.nodes.find(n => n.name === 'node-h')!;
+    expect(h.gaps.filter(line => line.includes('gh'))).toEqual([]);
+    expect(h.unknowns.filter(line => line.includes('gh'))).toEqual([]);
+  });
+
+  it('a computer that cannot take work does not get a gh-auth line on top of its own verdict', async () => {
+    // node-i advertises gh with auth 'missing' but its session expired:
+    // "not running" is already the gap, and a stale auth verdict must not
+    // resurrect a second, misleading line.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-i', session: 1, heartbeatAt: NOW - 60_000, expiresAt: NOW - 30_000, caps: ['gh'], slots: 2, auth: 'missing' }],
+        leader: null, jobs: [] } };
+    const viewDeps: NodesViewDeps = { ...deps([['node-i', true]]), readRegistry: () => pool };
+    const report = await readNodesDoctor({ view: viewDeps, probe: fake({ 'home-mac': healthy() }) });
+    const i = report.nodes.find(n => n.name === 'node-i')!;
+    expect(i.gaps.filter(line => line.includes('gh'))).toEqual([]);
+    expect(i.unknowns.filter(line => line.includes('gh'))).toEqual([]);
+  });
+
   it('a computer with no node records reports an unknown advertisement, not "not advertised"', async () => {
     // node-c is on the tailnet but never joined this registry, so its lane
     // advertisement is unknown — distinct from node-b, which joined and
