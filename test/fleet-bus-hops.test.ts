@@ -99,6 +99,37 @@ describe('phm fleet bus-hops', () => {
     expect(parsed(await run(['--root', root, '--id', 'hop-', '--json']))).toMatchObject({ matched: 0, hops: [] });
   });
 
+  it('keeps only the peer→to leg of the --with exchange and requires --to', async () => {
+    post(hop('hop-a', 'codex-cmp', 'RQ-EVENTD'));
+    post(hop('hop-b', 'claude', 'RQ-EVENTD'));
+    post(hop('hop-c', 'codex-cmp', 'mason'));
+    post(hop('hop-d', 'grok', 'mason'));
+    // `--to mason --with grok` is the peer→to leg of the mason↔grok
+    // exchange: hop-d lists, hop-c fails the peer half, and the reverse
+    // leg (mason→grok) would need the swapped --to/--with pair.
+    expect(hopIds(await run(['--root', root, '--to', 'mason', '--with', 'grok', '--json']))).toEqual(['hop-d']);
+    expect(hopIds(await run(['--root', root, '--to', 'mason', '--with', 'codex-cmp', '--json']))).toEqual(['hop-c']);
+    // `with` composes with the sender filters like every other bus read:
+    // a sender both named by --with and dropped by --exclude-from matches
+    // nothing, and --from still narrows the kept leg.
+    expect(parsed(await run(['--root', root, '--to', 'mason', '--with', 'grok', '--exclude-from', 'grok', '--json'])))
+      .toMatchObject({ matched: 0, returnedHops: 0, hops: [] });
+    expect(hopIds(await run(['--root', root, '--to', 'mason', '--with', 'codex-cmp', '--from', 'codex-cmp', '--json'])))
+      .toEqual(['hop-c']);
+    expect(parsed(await run(['--root', root, '--to', 'mason', '--with', 'codex-cmp', '--from', 'claude', '--json'])))
+      .toMatchObject({ matched: 0, hops: [] });
+    // A group-addressed hop never stands as either side of an agent
+    // exchange — the same "room address resolves to no identity label"
+    // rule the other bus reads' `with` keeps.
+    post(hop('hop-e', 'grok', 'group:eng:deploy'));
+    expect(parsed(await run(['--root', root, '--to', 'mason', '--with', 'grok', '--json'])))
+      .toMatchObject({ matched: 1 });
+    // A direct core caller passing `with` without `to` gets the same
+    // refusal the shared parser applies — a RangeError like the bad-limit
+    // guard, never a silently widened or emptied read.
+    expect(() => readBusHops({ with: 'grok' }, { root })).toThrow(RangeError);
+  });
+
   it('applies the channel and topic room filters like every other bus read', async () => {
     post(hop('hop-a', 'a', 'group:eng:deploy'));
     post(hop('hop-b', 'b', 'group:eng:general'));
@@ -119,6 +150,20 @@ describe('phm fleet bus-hops', () => {
     // The alias resolves to the identity, so it matches every registered label.
     expect(hopIds(await run(['--root', root, '--from', 'cmp', '--json']))).toEqual(['hop-a', 'hop-b']);
     expect(hopIds(await run(['--root', root, '--exclude-from', 'cmp', '--json']))).toEqual(['hop-c']);
+  });
+
+  it('resolves the --with peer through the identity registry like the other address filters', async () => {
+    expect(registerAgentIdentity({ handle: 'grok', aliases: ['gk'] }, { root }).status).toBe('created');
+    post(hop('hop-a', 'grok', 'mason'));
+    post(hop('hop-b', 'agent:grok', 'mason'));
+    post(hop('hop-c', 'claude', 'mason'));
+    // The peer alias resolves to the identity, so `--with gk` keeps hops
+    // sent under every registered label of that peer — the same
+    // identity-label rule --from/--to/--exclude-from already apply.
+    expect(hopIds(await run(['--root', root, '--to', 'mason', '--with', 'gk', '--json']))).toEqual(['hop-a', 'hop-b']);
+    // An unresolvable peer ref keeps exact-label matching: `claude` is no
+    // registered identity, so only the literal label matches.
+    expect(hopIds(await run(['--root', root, '--to', 'mason', '--with', 'claude', '--json']))).toEqual(['hop-c']);
   });
 
   it('prints the same projection the core read serves', async () => {
@@ -150,7 +195,9 @@ describe('phm fleet bus-hops', () => {
       ['--limit'], ['--limit', '--json'], ['--limit', '0'], ['--limit', '51'],
       ['--limit', '1.5'], ['--limit', 'abc'], ['--limit', '2', '--limit', '3'],
       ['--from'], ['--from', '--json'], ['--from', 'has space'], ['--from', ''],
-      ['--to', 'a b'], ['--exclude-from'], ['--id', 'x'.repeat(129)],
+      ['--to', 'a b'], ['--exclude-from'], ['--with'], ['--with', 'has space'],
+      ['--with', 'grok'], ['--with', 'grok', '--from', 'grok'],
+      ['--id', 'x'.repeat(129)],
       ['--channel', 'Bad Room'], ['--channel', ''], ['--topic', 'UPPER'],
       ['--root'], ['--root', 'relative'], ['--root', root, '--root', root],
       ['--json', '--json'], ['--unknown'], ['hops'], ['--since', '15m'],

@@ -8,8 +8,9 @@
  * provider usage or proof of delivery; unknown samples remain separate.
  *
  * The read scans the bounded tail window once (`BUS_HOPLOG_TAIL_MAX_ROWS`),
- * then applies the optional `from`/`to`/`excludeFrom`/`id`/`channel`/`topic`
- * filters and returns the newest `limit` matches oldest-first. `matched`
+ * then applies the optional `from`/`to`/`excludeFrom`/`with`/`id`/`channel`/
+ * `topic` filters and returns the newest `limit` matches oldest-first.
+ * `matched`
  * counts the filter hits inside that scanned window — a lower bound when
  * `truncated` reports rows beyond it, never a fleet-wide total the bounded
  * read cannot prove.
@@ -46,9 +47,15 @@ export const BUS_HOPS_LIMIT_MAX = 50;
  * `channel` into one room AND one topic exactly as every other bus read's
  * `--channel`/`--topic` pair applies; both take the strict channel-name
  * grammar and a hop addressed to an agent label, a bare `group:<room>` or
- * a malformed group address never matches either. The hop log carries no
- * timestamps, so there is deliberately no `since`/`before`: position in
- * the append order is the only ordering the store proves.
+ * a malformed group address never matches either. `with` keeps only the
+ * peer→`to` leg of the named exchange — the same pairwise rule
+ * `fleet bus-follow --with` and `phm fleet edges --with` apply: the hop's
+ * `to` must satisfy the `to` ref's labels and its `from` the peer's —
+ * and requires `to`, since with no addressed recipient there is no
+ * exchange for the pairwise rule to bind; it composes with `from` and
+ * `excludeFrom` like every other bus read's sender filters. The hop log
+ * carries no timestamps, so there is deliberately no `since`/`before`:
+ * position in the append order is the only ordering the store proves.
  */
 export interface BusHopsArgs {
   /** Newest matching hops to return, oldest first; `matched` keeps the filtered count in the scanned window. */
@@ -59,6 +66,8 @@ export interface BusHopsArgs {
   to?: string;
   /** Sender ref to drop under the same identity-label rule, inverted — it composes with `from` so a sender both included and excluded matches nothing. */
   excludeFrom?: string;
+  /** Peer ref in the `to`↔peer exchange — requires `to`; keeps only hops whose `to` satisfies the `to` ref's labels and whose `from` the peer's, the same pairwise rule `fleet bus-follow --with` and `phm fleet edges --with` apply. */
+  with?: string;
   /** Keep only the hop whose message id is strictly equal to this value — never a substring. */
   id?: string;
   /** Keep only hops addressed to `group:<channel>:*` of this bus channel — the room's whole traffic under every topic; the same raw `to`-prefix rule `fleet bus-follow --channel` and every other bus read's channel filter applies. */
@@ -72,7 +81,7 @@ export interface BusHopsReadOptions {
   root?: string;
 }
 
-const BUS_HOPS_KEYS = new Set(['limit', 'from', 'to', 'excludeFrom', 'id', 'channel', 'topic']);
+const BUS_HOPS_KEYS = new Set(['limit', 'from', 'to', 'excludeFrom', 'with', 'id', 'channel', 'topic']);
 
 /**
  * Routing labels use the bus wire contract: printable ASCII tokens of 1..128
@@ -97,12 +106,18 @@ export function parseBusHopsArgs(args: Record<string, unknown>): BusHopsArgs | n
   const limit = args.limit === undefined ? 20 : args.limit;
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_HOPS_LIMIT_MAX) return null;
   const parsed: BusHopsArgs = { limit };
-  for (const key of ['from', 'to', 'excludeFrom', 'id'] as const) {
+  for (const key of ['from', 'to', 'excludeFrom', 'with', 'id'] as const) {
     const value = args[key];
     if (value === undefined) continue;
     if (!hopsAddressLabel(value)) return null;
     parsed[key] = value;
   }
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // there is no addressed recipient for the pairwise rule to bind, the
+  // same refusal `fleet bus-follow --with` and `phm fleet edges --with`
+  // apply — a malformed combination is a refused argument, never a
+  // silently widened or emptied read.
+  if (parsed.with !== undefined && parsed.to === undefined) return null;
   // `channel`/`topic` take the strict channel-name grammar every bus read's
   // room and topic filters validate — the same bound `fleet bus-follow`,
   // `fleet_bus_inbox` and the addressed reads share — so a malformed room
@@ -129,6 +144,12 @@ export function readBusHops(input: BusHopsArgs = {}, options: BusHopsReadOptions
   if (!Number.isInteger(limit) || limit < 1 || limit > BUS_HOPS_LIMIT_MAX) {
     throw new RangeError('Bus hop limit must be an integer between 1 and 50.');
   }
+  // parseBusHopsArgs refuses `with` without `to` before any store is
+  // touched; a direct caller gets the same refusal here rather than a read
+  // that silently widened or emptied.
+  if (input.with !== undefined && input.to === undefined) {
+    throw new RangeError('Bus hop --with requires --to: without an addressed recipient there is no exchange for the pairwise rule to bind.');
+  }
   const tail = readBusHoplogTail(BUS_HOPLOG_TAIL_MAX_ROWS,
     options.root === undefined ? undefined : join(options.root, 'bus', 'hops.jsonl'));
   const meta = {
@@ -142,12 +163,18 @@ export function readBusHops(input: BusHopsArgs = {}, options: BusHopsReadOptions
       returnedHops: null, skippedRows: null, truncated: null,
     };
   }
-  const registryRead = input.from === undefined && input.to === undefined && input.excludeFrom === undefined
+  const registryRead = input.from === undefined && input.to === undefined && input.excludeFrom === undefined && input.with === undefined
     ? undefined : readAgentRegistry(options.root === undefined ? {} : { root: options.root });
   const registry = registryRead?.status === 'ok' ? registryRead.registry : undefined;
   const from = input.from === undefined ? undefined : agentRefAddressMatcher(input.from, registry);
   const to = input.to === undefined ? undefined : agentRefAddressMatcher(input.to, registry);
   const excludeFrom = input.excludeFrom === undefined ? undefined : agentRefAddressMatcher(input.excludeFrom, registry);
+  // `with` keeps only the peer→`to` leg of the named exchange — the same
+  // pairwise rule `fleet bus-follow --with` and `phm fleet edges --with`
+  // apply: the hop's `to` must satisfy the `to` ref's labels (the `to`
+  // conjunct below, guaranteed defined whenever `with` is by the guard
+  // above) and its `from` the `with` peer's registered labels.
+  const withPeer = input.with === undefined ? undefined : agentRefAddressMatcher(input.with, registry);
   // The room and topic filters decide on the hop's own `to` routing label —
   // the same raw-prefix and groupAddressTopicOf matches every bus read's
   // channel/topic filters apply — so they need no registry and never widen
@@ -158,6 +185,7 @@ export function readBusHops(input: BusHopsArgs = {}, options: BusHopsReadOptions
     (from === undefined || from(hop.from)) &&
     (to === undefined || to(hop.to)) &&
     (excludeFrom === undefined || !excludeFrom(hop.from)) &&
+    (withPeer === undefined || withPeer(hop.from)) &&
     (input.id === undefined || hop.id === input.id) &&
     (channelPrefix === undefined || hop.to.startsWith(channelPrefix)) &&
     (input.topic === undefined || groupAddressTopicOf(hop.to) === input.topic));

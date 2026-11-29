@@ -49,7 +49,9 @@ Each successful call returns an MCP content array containing a text item whose
 text is a JSON object. Parse that text; check `isError` first. `fleet_status`
 takes no arguments. `fleet_loop` accepts only an integer `limit` from 1 through
 50, default 20. `fleet_bus_hops` accepts the same `limit` plus optional
-`from`/`to`/`excludeFrom` sender and recipient routing labels, an exact `id`
+`from`/`to`/`excludeFrom`/`with` sender, recipient and peer routing labels —
+`with` keeps only the peer→`to` direction of the exchange and requires `to`,
+the same pairwise rule `fleet bus-follow --with` applies — an exact `id`
 message filter, and the `channel`/`topic` room filters every other bus read
 shares. They return the newest selected records in oldest-first order.
 Invalid arguments are MCP invalid-params errors.
@@ -64,7 +66,8 @@ Invalid arguments are MCP invalid-params errors.
   contains no message body. The address filters resolve through the same
   identity registry `fleet_bus_inbox` uses — a ref naming one registered
   identity matches every label it answers to, an unresolvable ref keeps
-  exact-label matching — and the hop log carries no timestamps, so there is
+  exact-label matching — `with` binds both ends of the pairwise exchange
+  through that same rule, and the hop log carries no timestamps, so there is
   no time filter. `channel` keeps only hops addressed to `group:<channel>:*`
   and `topic` only hops addressed to a well-formed `group:<room>:<topic>`
   label carrying that topic component — the same raw `to`-label matches
