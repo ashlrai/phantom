@@ -60,6 +60,21 @@ export function jobBlockers(node: NodeRecord, job: QueueJobV1): string[] {
   return reasons;
 }
 
+/** The parenthetical plan/status note for a job still awaiting a taker that
+ * declares secret NAMES, or null when it declares none. Every shipped
+ * automated runner — the pool worker, the reference runner and the light
+ * recipe — refuses a job that carries them, so the job completes only through
+ * a manual `phm node pull` on its routed node, whose operator resolves each
+ * name from that machine's own custody (jobs carry names, never values).
+ * Routing still assigns the job — the pull is the point — but plan and status
+ * annotate it so a secrets job never reads as work the node's automation will
+ * pick up. Names are shown, never values. */
+export function manualSecretsNote(secretNames: readonly string[] | undefined): string | null {
+  return secretNames !== undefined && secretNames.length > 0
+    ? `secrets ${secretNames.join(',')} — manual pull; automated runners decline secret jobs`
+    : null;
+}
+
 function shortfall(node: NodeRecord, job: QueueJobV1): string | null {
   if (!node.owners?.includes(job.owner!)) return 'owner';
   return jobBlockers(node, job)[0] ?? null;

@@ -158,6 +158,13 @@ enqueue line, and a bare `plan` with exactly one known scope prints it as the
 enqueue target instead of `<scope>`. Otherwise the note counts the scope's
 jobs by state (`pending`, `running`, `completed`) — claimed or finished work
 is not routable, and the note says so instead of implying the queue is empty.
+A routed job that declares secret names carries a parenthetical naming them
+and the manual pull it needs: every shipped automated runner — the pool
+worker, the reference runner and the light recipe — refuses a job that
+carries secrets, so the job completes only through a manual `phm node pull`
+on its routed node, whose operator resolves each name from that machine's own
+custody. Routing still assigns the job — the pull is the point — but the
+annotation keeps it from reading as work the node's automation will pick up.
 
 The other verbs print plain-words outcomes too: `join` answers in a sentence
 naming the node, session, owner scopes and caps, states the 30-second session
@@ -187,7 +194,10 @@ live (the same hint a session-expired error prints; the join-managed
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
 when any node drifted, mark producer withdrawals, carry the
-same fix `phm node plan` prints on a job that still has no taker, and an
+same fix `phm node plan` prints on a job that still has no taker, annotate a
+secrets job still awaiting a taker (`pending`, or `running` on a claim no live
+session can act on) with the same manual-pull note `plan` prints — a claimed
+or finished job needs none — and an
 empty scope says so with the join command; `enqueue` says when the job id already
 exists — and when the stored job's spec differs from the request it names the
 job's state, owner and each differing field (`owner`, `requires`, `pack`,
