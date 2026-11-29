@@ -5,7 +5,7 @@
  * are data, never authenticated identity; bodies are untrusted.
  */
 import {
-  BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter,
+  BUS_INBOX_MAX_READ, inspectBusInbox, scanBusInboxPage,
 } from '../core/fleet/bus-inbox.js';
 import { BUS_PRIORITIES, validateBusEnvelope, type BusPriority, type BusProtocolKind } from '../core/fleet/bus-envelope.js';
 import { BUS_PROTOCOL_KINDS, isTopicPattern } from '../core/fleet/bus-protocol.js';
@@ -52,7 +52,7 @@ export interface FleetBusInboxArgs {
 
 export interface FleetBusInboxDeps {
   inspect?: typeof inspectBusInbox;
-  list?: typeof listBusInboxAfter;
+  list?: typeof scanBusInboxPage;
 }
 
 const INBOX_KEYS = new Set(['after', 'limit', 'to', 'from', 'with', 'matched',
@@ -170,12 +170,21 @@ export function parseFleetBusInboxArgs(args: Record<string, unknown>): FleetBusI
  * every live retained receipt after `after` — the same count the addressed
  * inbox reads report — without touching the page or its resume cursor, and
  * stays null when the count cannot be proven. `sourceState` stays honest:
- * missing, unavailable and retryable stores surface as themselves, never as
- * an invented successful empty page. Envelope ttl is the remaining lifetime
- * measured from the original receipt — reading never renews it.
+ * a verified-missing store surfaces as `missing`, and a store the tolerant
+ * page cannot read surfaces the page's own state — never an invented
+ * successful empty page. The strict `inspectBusInbox` capacity read does not
+ * gate the page: a store whose only damage is retained rows still serves its
+ * verified rows with `skipped` reporting the damage and the capacity counts
+ * left null (unknown), the same trade the unified inbox's tolerant scan
+ * makes. Envelope ttl is the remaining lifetime measured from the original
+ * receipt — reading never renews it. The page comes from the tolerant
+ * `scanBusInboxPage`: a damaged retained row is skipped and counted in
+ * `skipped` rather than failing the whole page the way the strict paged
+ * read did, and `skipped` stays null when the page itself could not be
+ * read.
  */
 export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBusInboxDeps = {}) {
-  const inspect = deps.inspect ?? inspectBusInbox, list = deps.list ?? listBusInboxAfter;
+  const inspect = deps.inspect ?? inspectBusInbox, list = deps.list ?? scanBusInboxPage;
   const inspection = inspect();
   const filters = input.filters;
   const base = {
@@ -188,8 +197,8 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
     to: input.to ?? null, from: input.from ?? null,
     filters: filters ?? null,
   };
-  if (inspection.source !== 'available') {
-    return { ...base, sourceState: inspection.source, messages: null, returnedMessages: null, nextCursor: null,
+  if (inspection.source === 'missing') {
+    return { ...base, sourceState: 'missing' as const, messages: null, returnedMessages: null, nextCursor: null,
       ...(input.matched ? { matched: null } : {}) };
   }
   const page = list(input.after, input.limit);
@@ -210,6 +219,7 @@ export async function readFleetBusInbox(input: FleetBusInboxArgs, deps: FleetBus
   return {
     ...base, sourceState: 'ok' as const, messages,
     returnedMessages: messages.length, nextCursor: page.nextCursor,
+    skipped: page.skipped ?? null,
     ...(input.matched ? { matched: count?.status === 'ok' ? count.matched : null } : {}),
   };
 }

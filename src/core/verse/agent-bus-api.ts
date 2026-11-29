@@ -81,7 +81,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { FLEET_EDGES_QUERY_PARAMS, parseFleetEdgesQuery, readFleetEdges, type FleetEdgesQueryInput } from '../fleet/fleet-edges.js';
 import { parseBusEnvelope } from '../fleet/bus-envelope.js';
-import { appendBusInbox, inspectBusInbox, listBusInboxAfter } from '../fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, scanBusInboxPage } from '../fleet/bus-inbox.js';
 import { busPageAddressMatchers, BUS_PAGE_QUERY_PARAMS, countBusPageMatches, filterBusInboxPage, parseBusPageQuery, type BusPageQueryInput } from '../fleet/bus-page-filters.js';
 import { projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../agents/bus-work-feed-read.js';
 import { parseBusWorkFeedQuery, type BusWorkFeedQueryInput } from '../agents/bus-work-feed-query.js';
@@ -283,7 +283,7 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
         }
         const parsed = parseBusPageQuery(query);
         if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
-        const page = (deps.list ?? listBusInboxAfter)(parsed.after, parsed.limit);
+        const page = (deps.list ?? scanBusInboxPage)(parsed.after, parsed.limit);
         const matchers = busPageAddressMatchers(parsed.refs);
         const result = page.status === 'ok'
           ? filterBusInboxPage(page, parsed.filters, matchers)

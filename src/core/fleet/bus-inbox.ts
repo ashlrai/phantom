@@ -39,7 +39,7 @@ export interface BusInboxInspection {
 }
 type Failure = { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 export type BusInboxPost = Failure | { status: 'posted' | 'duplicate'; id: string; cursor: number };
-export type BusInboxPage = Failure | { status: 'ok'; messages: BusInboxReceipt[]; nextCursor: number };
+export type BusInboxPage = Failure | { status: 'ok'; messages: BusInboxReceipt[]; nextCursor: number; skipped?: number };
 function rootPath(options: BusInboxOptions): string { return options.root ?? join(ashlrHome(), 'fleet'); }
 function privatePath(path: string, kind: 'file' | 'directory', anchorPath: string): void {
   const stat = lstatSync(path);
@@ -257,6 +257,47 @@ export function listBusInboxAfter(after = 0, limit = 50, options: BusInboxReadOp
     if (messages.length < limit) nextCursor = Math.max(nextCursor, snapshot.highWater);
     return { status: 'ok', messages, nextCursor };
   } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
+}
+
+/**
+ * The tolerant sibling of {@link listBusInboxAfter} for read-only page views:
+ * the same cursor page, TTL rewrite and `nextCursor` resume contract over the
+ * retained store, except a damaged row is skipped and counted in `skipped`
+ * instead of failing the whole page the way the strict read does. `skipped`
+ * is the whole store's damaged-row count the scan proved — 0 on a clean scan —
+ * and stays absent when the store itself is unreadable, so a page never
+ * reports coverage it did not verify. Because `nextCursor` still lands on the
+ * limit-th live receipt's cursor or the store high-water mark, a resume never
+ * replays or skips a valid receipt across the holes a damaged row leaves.
+ * Writers, claim lookups and transport polls stay on the strict read: a store
+ * they cannot verify is never rewritten, claimed against or drained.
+ */
+export function scanBusInboxPage(after = 0, limit = 50, options: BusInboxReadOptions = {}): BusInboxPage {
+  if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) return { status: 'invalid' };
+  try {
+    const now = (options.now ?? Date.now)();
+    if (!Number.isSafeInteger(now) || now < 0) return { status: 'invalid' };
+    const scan = scanBusInbox({ root: options.root, now: () => now });
+    if (scan.source === 'unavailable') return { status: 'unavailable' };
+    const highWater = scan.highWater ?? 0;
+    if (after > highWater) return { status: 'invalid' };
+    const messages: BusInboxReceipt[] = [];
+    let nextCursor = after;
+    for (const row of scan.rows) {
+      if (row.cursor <= after) continue;
+      nextCursor = row.cursor;
+      const elapsed = Math.max(0, now - row.receivedAt);
+      const receipt: BusInboxReceipt = { cursor: row.cursor, receivedAt: row.receivedAt,
+        envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } };
+      if (options.includeOriginalEnvelope) receipt.originalEnvelope = row.envelope;
+      messages.push(receipt);
+      if (messages.length === limit) break;
+    }
+    // Same end-of-history settle as the strict read: a pruned or expired tail
+    // lands the resume cursor on the high-water mark, never on a dead cursor.
+    if (messages.length < limit) nextCursor = Math.max(nextCursor, highWater);
+    return { status: 'ok', messages, nextCursor, skipped: scan.skipped };
+  } catch { return { status: 'unavailable' }; }
 }
 
 /**

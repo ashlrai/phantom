@@ -34,14 +34,14 @@ it('excludes exact sender labels from scanned pages and composes with all filter
     return JSON.parse(String(log.mock.calls.at(-1)?.[0])) as BusInboxPage;
   };
   expect(await read(['--exclude-from', 'agent', '--limit', '2'])).toEqual({
-    status: 'ok', messages: [receipt(2, rows[1]!)], nextCursor: 2,
+    status: 'ok', messages: [receipt(2, rows[1]!)], nextCursor: 2, skipped: 0,
   });
   expect(await read(['--exclude-from', 'agent', '--to', 'room', '--from', 'remote', '--priority', 'P0', '--id', 'match']))
-    .toEqual({ status: 'ok', messages: [receipt(5, rows[4]!)], nextCursor: 5 });
+    .toEqual({ status: 'ok', messages: [receipt(5, rows[4]!)], nextCursor: 5, skipped: 0 });
   expect(await read(['--exclude-from', 'remote', '--from', 'remote']))
-    .toEqual({ status: 'ok', messages: [], nextCursor: 5 });
+    .toEqual({ status: 'ok', messages: [], nextCursor: 5, skipped: 0 });
   expect(await read(['--exclude-from', 'Agent'])).toEqual({
-    status: 'ok', messages: [receipt(1, rows[0]!), receipt(3, rows[2]!), receipt(4, rows[3]!), receipt(5, rows[4]!)], nextCursor: 5,
+    status: 'ok', messages: [receipt(1, rows[0]!), receipt(3, rows[2]!), receipt(4, rows[3]!), receipt(5, rows[4]!)], nextCursor: 5, skipped: 0,
   });
 });
 
@@ -51,10 +51,10 @@ it('advances an all-excluded page and resumes at the next remote envelope', asyn
   expect(appendBusInbox(self, options).status).toBe('posted');
   expect(await cmdCommsBus(['read', '--exclude-from', 'agent', '--limit', '1'], options)).toBe(0);
   const first = JSON.parse(String(log.mock.calls.at(-1)?.[0])) as BusInboxPage;
-  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   expect(appendBusInbox(remote, options).status).toBe('posted');
   expect(await cmdCommsBus(['read', '--exclude-from', 'agent', '--after', '1', '--limit', '1'], options)).toBe(0);
-  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ status: 'ok', messages: [receipt(2, remote)], nextCursor: 2 });
+  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ status: 'ok', messages: [receipt(2, remote)], nextCursor: 2, skipped: 0 });
 });
 
 it('bounded watch resumes after an excluded page and emits a newly posted remote message', async () => {
@@ -64,7 +64,7 @@ it('bounded watch resumes after an excluded page and emits a newly posted remote
   expect(appendBusInbox(self, options).status).toBe('posted');
   const run = cmdCommsBus(['watch', '--exclude-from', 'agent', '--to', 'room', '--from', 'peer', '--priority', 'P0',
     '--limit', '1', '--interval-ms', '100', '--max-pages', '2'], options,
-  { list, emit: json => pages.push(JSON.parse(json) as BusInboxPage) });
+  { list, emit: json => { pages.push(JSON.parse(json) as BusInboxPage); } });
   expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 1 }]);
   expect(appendBusInbox(remote, options).status).toBe('posted');
   await vi.advanceTimersByTimeAsync(100);
@@ -80,7 +80,7 @@ it('accepts inline option-looking labels and validates labels like envelopes', a
   const self = message('self', '--from'), remote = message('remote', 'peer');
   [self, remote].forEach(row => expect(appendBusInbox(row, options).status).toBe('posted'));
   expect(await cmdCommsBus(['read', '--exclude-from=--from'], options)).toBe(0);
-  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ status: 'ok', messages: [receipt(2, remote)], nextCursor: 2 });
+  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ status: 'ok', messages: [receipt(2, remote)], nextCursor: 2, skipped: 0 });
   for (const label of ['a', '-agent', 'a'.repeat(128), 'a'.repeat(129), 'two words', 'é', 'x\n', '']) {
     const valid = validateBusEnvelope({ id: label, from: label, to: label, priority: 'P3', ttl: 1, body: null }).ok;
     expect(await cmdCommsBus(['read', `--exclude-from=${label}`], options)).toBe(valid ? 0 : 2);

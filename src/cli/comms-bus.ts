@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { BUS_PRIORITIES, parseBusEnvelope, validateBusEnvelope, MAX_BUS_ENVELOPE_BYTES, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { appendBusInbox, inspectBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, type BusInboxOptions, type BusInboxPage, type BusInboxPost, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, scanBusInboxPage, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, type BusInboxOptions, type BusInboxPage, type BusInboxPost, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
 import { openBusCheckpoint } from './comms-bus-checkpoint.js';
 import { busStatusExitCode } from './comms-bus-exit.js';
 import { cmdCommsBusClaim, COMMS_BUS_CLAIM_HELP } from './comms-bus-claim.js';
@@ -289,7 +289,7 @@ function deliver(json: string, deps: CommsBusDependencies, checkpoint?: ReturnTy
 
 async function watch(after: number, limit: number, interval: number, maxPages: number | undefined, timeout: number | undefined, pageFilters: BusPageFilters, pageMatchers: BusPageMatchers, options: BusInboxOptions, deps: CommsBusDependencies, checkpoint: ReturnType<typeof openBusCheckpoint> | undefined, untilReply: boolean): Promise<number> {
   const controller = new AbortController(), stop = (): void => controller.abort();
-  const list = deps.list ?? listBusInboxAfter;
+  const list = deps.list ?? scanBusInboxPage;
   const deliverPage = (json: string): void | Promise<boolean> => {
     const pending = deliver(json, deps, checkpoint);
     if (pending && typeof pending.then === 'function') {
@@ -698,10 +698,10 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
         result = parsed?.ok ? appendBusInbox(parsed.value, options) : { status: 'invalid' };
       }
     } else {
-      result = filterBusInboxPage((deps.list ?? listBusInboxAfter)(after, limit, options), pageFilters, pageMatchers);
+      result = filterBusInboxPage((deps.list ?? scanBusInboxPage)(after, limit, options), pageFilters, pageMatchers);
       if (verb === 'read' && values.has('--matched') && result.status === 'ok') {
         const count = countBusPageMatches(after, pageFilters, pageMatchers,
-          { list: deps.list, root: options.root, now: options.now });
+          { list: deps.list ?? scanBusInboxPage, root: options.root, now: options.now });
         result = { ...result, matched: count.status === 'ok' ? count.matched : null };
       }
     }

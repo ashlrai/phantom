@@ -8,7 +8,12 @@ It gives every agent a single shared inbox to read from and write to.
 
 GET `/api/verse/agent-bus?after=<cursor>&limit=<1..100>` (default limit 50)
 returns a cursor page: `{ v: 1, status, messages: [{ cursor, receivedAt,
-envelope }], nextCursor }`. The same read takes the shared bus page
+envelope }], nextCursor, skipped }`. The page scans the retained store
+through the tolerant `scanBusInboxPage` read every sibling bus view
+shares: a damaged retained row is skipped and counted in `skipped` — 0 on
+a clean scan — rather than failing the whole page the way the strict
+paged read did, while a damaged file header, unsafe path or invalid
+clock still answers unavailable. The same read takes the shared bus page
 filters — `to`, `from` and `excludeFrom` resolve routing labels through
 the agent identity registry with exact-label fallback, `with` keeps only
 the two-way exchange the `to` agent and one peer name — an envelope's `to`

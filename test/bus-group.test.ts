@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -70,8 +70,8 @@ describe('group bus', () => {
     expect(presence('2', 'codex', 'online', 101).status).toBe('posted');
     expect(presence('3', 'devin', 'offline', 102).status).toBe('posted');
     expect(presence('4', 'claude', 'online', 103, 'other').status).toBe('posted');
-    expect(groupPresence('team', 'work', { root, now: () => 104 })).toEqual({ status: 'ok', asOf: new Date(104).toISOString(), members: [{ member: 'codex', state: 'online', receivedAt: 101 }] });
-    expect(groupPresence('team', 'work', { root, now: () => 104 + GROUP_PRESENCE_TTL_MS })).toEqual({ status: 'ok', asOf: new Date(104 + GROUP_PRESENCE_TTL_MS).toISOString(), members: [] });
+    expect(groupPresence('team', 'work', { root, now: () => 104 })).toEqual({ status: 'ok', asOf: new Date(104).toISOString(), skipped: 0, members: [{ member: 'codex', state: 'online', receivedAt: 101 }] });
+    expect(groupPresence('team', 'work', { root, now: () => 104 + GROUP_PRESENCE_TTL_MS })).toEqual({ status: 'ok', asOf: new Date(104 + GROUP_PRESENCE_TTL_MS).toISOString(), skipped: 0, members: [] });
   });
   it('freezes the read clock across the presence fold and stamps asOf', () => {
     const root = setup();
@@ -189,6 +189,35 @@ describe('group bus', () => {
     // Malformed room/topic is an argument error, never a widened page.
     expect(subscribeGroupExchange('bad room', 'work', 'codex', 0, 100, at).status).toBe('invalid');
     expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, at, () => ({ status: 'unavailable' }))).toEqual({ status: 'unavailable' });
+  });
+  it('scans the group reads past a damaged retained row and reports skipped', () => {
+    const root = setup();
+    const at = { root, now: () => 100 };
+    publishGroupMessage({ id: 'g1', room: 'team', topic: 'work', from: 'codex', ttl: 10000, body: { text: 'one' } }, at);
+    publishGroupMessage({ id: 'g2', room: 'team', topic: 'work', from: 'claude', ttl: 10000, body: { text: 'two' } }, at);
+    publishGroupPresence({ id: 'p1', room: 'team', topic: 'work', member: 'devin', state: 'online' }, at);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const ids = (page: { status: string; messages?: { envelope: { id: string } }[] }) =>
+      page.status === 'ok' ? page.messages!.map(row => row.envelope.id) : page.status;
+    // The subscription, its matched total, the exchange read and the presence
+    // fold all serve the verified rows and count the damage — never a
+    // wholesale unavailable the strict paged read gave.
+    const page = subscribeGroup('team', 'work', 0, 100, { root, now: () => 101 });
+    expect(page).toMatchObject({ status: 'ok', skipped: 1, nextCursor: 3 });
+    expect(ids(page)).toEqual(['g1', 'p1']);
+    expect(countGroupMatches('team', 'work', 0, undefined, { root, now: () => 101 })).toEqual({ status: 'ok', matched: 2 });
+    expect(countGroupExchangeMatches('team', 'work', 'codex', 0, undefined, { root, now: () => 101 }))
+      .toEqual({ status: 'ok', matched: 1 });
+    const exchange = subscribeGroupExchange('team', 'work', 'codex', 0, 100, { root, now: () => 101 });
+    expect(exchange).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(ids(exchange)).toEqual(['g1']);
+    const presence = groupPresence('team', 'work', { root, now: () => 101 });
+    expect(presence).toMatchObject({ status: 'ok', skipped: 1 });
+    if (presence.status !== 'ok') throw new Error('presence read failed');
+    expect(presence.members).toEqual([{ member: 'devin', state: 'online', receivedAt: 100 }]);
   });
 });
 

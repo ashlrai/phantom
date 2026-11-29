@@ -64,7 +64,11 @@ also reports `admitted` — the admitted page's own size, the peer-admitted
 messages the bounded scan carried before the filters narrowed `messages` — so
 a filtered read answers how much mail the page held ("N admitted, M shown")
 rather than an empty-looking `messages` alone; the count is page-scoped and
-never the whole-store total this paged read does not scan.
+never the whole-store total this paged read does not scan. The page itself
+comes from the tolerant `scanBusInboxPage` retained-store scan: a damaged
+row is skipped and counted in the page's `skipped` rather than failing the
+whole read the way the strict paged read did, while an unreadable store
+still fails the page.
 `peers read --frame <cli>` adds `framed` to an ok page's JSON — the shared
 bounded untrusted block under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers,
 one `[priority id=… from … to …]` bracket and scrubbed summary per admitted

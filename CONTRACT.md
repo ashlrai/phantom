@@ -5378,7 +5378,18 @@ raw HTTP page takes the identical filter set `comms bus read|watch`,
 `fleet bus-follow` and `fleet_bus_inbox` (`src/mcp/fleet-inbox.ts`, which
 resolves its args into the same `BusPageFilters`/`busPageAddressMatchers`
 pair) do; an unknown, repeated or malformed parameter or value is a 400,
-never a silently ignored filter.
+never a silently ignored filter. Those raw page reads scan the retained
+store through `scanBusInboxPage` (`src/core/fleet/bus-inbox.ts`), the
+tolerant sibling of the strict `listBusInboxAfter`: the same cursor page,
+TTL rewrite and `nextCursor` resume contract, except a damaged retained
+row is skipped and counted in the page's `skipped` (0 on a clean scan)
+rather than failing the whole page — `nextCursor` still lands on the
+limit-th live receipt's cursor or the store high-water mark, so a resume
+never replays or skips a valid receipt across the holes a damaged row
+leaves, and `skipped` stays absent when the store itself is unreadable.
+Writers, claim lookups, `bus-follow` checkpoints and transport polls stay
+on the strict read: a store they cannot verify is never rewritten,
+claimed against, followed or drained.
 Claim tokens and `work.result`
 queueId/receiptId never appear in a summary.
 `parseUnifiedInboxQuery` (`src/core/comms/unified-inbox-query.ts`) is the

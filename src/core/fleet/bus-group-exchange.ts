@@ -16,12 +16,14 @@
  * unknown identity state never widens the page. Like `subscribeGroup`, the
  * caller's `match` predicate narrows the shown rows, never the scan:
  * `nextCursor` still resumes over every scanned record and filters never
- * fabricate rows.
+ * fabricate rows. The page comes from the tolerant `scanBusInboxPage`, so a
+ * damaged retained row is skipped and counted in `skipped` rather than
+ * failing the whole exchange read.
  */
 import { agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyInReplyTo } from '../agents/bus-unified.js';
 import { groupAddress, GROUP_MATCH_SCAN_PAGES, type GroupMatchCount } from './bus-group.js';
-import { BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxOptions, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
+import { BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxOptions, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
 
 /** The peer ref resolved once per read; an unreadable registry keeps exact-label matching. */
 function groupExchangePeerMatcher(peer: string, options: BusInboxOptions): (value: string) => boolean {
@@ -44,7 +46,7 @@ export function subscribeGroupExchange(room: string, topic: string, peer: string
   let address: string;
   try { address = groupAddress(room, topic); } catch { return { status: 'invalid' }; }
   const peerMatch = groupExchangePeerMatcher(peer, options);
-  const page = listBusInboxAfter(after, limit, options);
+  const page = scanBusInboxPage(after, limit, options);
   if (page.status !== 'ok') return page;
   const peerAuthoredIds = new Set<string>();
   const messages: BusInboxReceipt[] = [];
@@ -72,7 +74,7 @@ export function subscribeGroupExchange(room: string, topic: string, peer: string
  */
 export function countGroupExchangeMatches(room: string, topic: string, peer: string, after: number,
   match: ((row: BusInboxReceipt) => boolean) | undefined,
-  options: BusInboxOptions = {}, list: typeof listBusInboxAfter = listBusInboxAfter): GroupMatchCount {
+  options: BusInboxOptions = {}, list: typeof scanBusInboxPage = scanBusInboxPage): GroupMatchCount {
   let address: string;
   try { address = groupAddress(room, topic); } catch { return { status: 'invalid' }; }
   const peerMatch = groupExchangePeerMatcher(peer, options);

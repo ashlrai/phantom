@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -77,6 +77,26 @@ it('reports matched null when the count scan cannot complete', async () => {
   expect(code).toBe(0);
   expect(page).toMatchObject({ status: 'ok', matched: null });
   expect(page.messages).toHaveLength(2);
+});
+
+it('reads past a damaged retained row and reports the skipped count', async () => {
+  const { options } = setup();
+  postAt(options, 1000, 'm-1');
+  postAt(options, 2000, 'm-2');
+  postAt(options, 3000, 'm-3');
+  const file = join(options.root!, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+  snapshot.rows[1]!.envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot));
+  // The tolerant page serves the verified rows and counts the damage; the
+  // strict paged read would have answered unavailable for the whole page.
+  const { code, page } = await readPage(options, []);
+  expect(code).toBe(0);
+  expect(page).toMatchObject({ status: 'ok', skipped: 1, nextCursor: 3 });
+  expect((page.messages as { envelope: { id: string } }[]).map(row => row.envelope.id)).toEqual(['m-1', 'm-3']);
+  // --matched counts only the verified rows through the same tolerant walk.
+  const counted = await readPage(options, ['--matched']);
+  expect(counted.page).toMatchObject({ status: 'ok', matched: 2, skipped: 1 });
 });
 
 it('rejects --matched on the stream and write verbs and as a valued flag', async () => {
