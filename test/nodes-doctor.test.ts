@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
 import { NODES_DOCTOR_SCHEMA, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
+import { executableFile } from '../src/core/drive/nodes/provider-binary.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -356,6 +357,22 @@ describe('localProbe lane verdicts', () => {
     const reply = localProbe(runFn(() => ({ status: 0 })), home);
     expect(reply.lanes['droid']).toMatchObject({ installed: true, signedIn: 'unknown' });
     expect(reply.lanes['droid']!.reason).toBeUndefined();
+  });
+
+  it('a community CLI path that is not an executable file is not installed', () => {
+    // join's installedClis/unverifiedCaps require an executable regular file;
+    // the doctor probe takes the same rule through its `executable` seam, so a
+    // directory or a file without the execute bit at an allowlisted path is
+    // not "installed" — bare existence would have called both installed. The
+    // seam is scoped to the scratch home so no host binary leaks a verdict.
+    const homeOnly = (path: string) => path.startsWith(home) && executableFile(path);
+    mkdirSync(join(home, '.local', 'bin', 'goose'), { recursive: true });
+    writeFileSync(join(home, '.local', 'bin', 'droid'), 'no shebang, no execute bit\n', { mode: 0o644 });
+    touch('aider');
+    const reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['aider']).toMatchObject({ installed: true, signedIn: 'unknown' });
+    expect(reply.lanes['goose']).toMatchObject({ installed: false, signedIn: false });
+    expect(reply.lanes['droid']).toMatchObject({ installed: false, signedIn: false });
   });
 });
 
