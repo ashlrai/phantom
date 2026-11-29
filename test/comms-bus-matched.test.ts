@@ -36,20 +36,21 @@ it('reports the filtered total under --matched without touching the page', async
   // limit counts scanned records: one row shows while matched counts all three.
   const { code, page } = await readPage(options, ['--limit', '1', '--matched']);
   expect(code).toBe(0);
-  expect(page).toMatchObject({ status: 'ok', matched: 3, nextCursor: 1 });
+  expect(page).toMatchObject({ status: 'ok', matched: 3, nextCursor: 1, matchedSkipped: 0 });
   expect(page.messages).toHaveLength(1);
   // The count composes with the same filters the page applies.
   const filtered = await readPage(options, ['--matched', '--priority', 'P0']);
-  expect(filtered.page).toMatchObject({ status: 'ok', matched: 1 });
+  expect(filtered.page).toMatchObject({ status: 'ok', matched: 1, matchedSkipped: 0 });
   expect((filtered.page.messages as { envelope: { id: string } }[]).map(row => row.envelope.id)).toEqual(['m-mid']);
   const none = await readPage(options, ['--matched', '--job', 'RQ-404']);
   expect(none.page).toMatchObject({ status: 'ok', matched: 0, messages: [] });
   // The count starts at the page's own cursor: rows at or below it stay out.
   const rest = await readPage(options, ['--after', '1', '--matched']);
   expect(rest.page).toMatchObject({ status: 'ok', matched: 2 });
-  // Without the flag the field stays absent — the page shape is unchanged.
+  // Without the flag the fields stay absent — the page shape is unchanged.
   const plain = await readPage(options, []);
   expect(plain.page).not.toHaveProperty('matched');
+  expect(plain.page).not.toHaveProperty('matchedSkipped');
 });
 
 it('reports matched 0 on an empty store and coexists with --frame', async () => {
@@ -75,7 +76,8 @@ it('reports matched null when the count scan cannot complete', async () => {
   };
   const { code, page } = await readPage(options, ['--matched'], { list });
   expect(code).toBe(0);
-  expect(page).toMatchObject({ status: 'ok', matched: null });
+  // An unprovable count reports both fields null — coverage stays unknown.
+  expect(page).toMatchObject({ status: 'ok', matched: null, matchedSkipped: null });
   expect(page.messages).toHaveLength(2);
 });
 
@@ -94,9 +96,10 @@ it('reads past a damaged retained row and reports the skipped count', async () =
   expect(code).toBe(0);
   expect(page).toMatchObject({ status: 'ok', skipped: 1, nextCursor: 3 });
   expect((page.messages as { envelope: { id: string } }[]).map(row => row.envelope.id)).toEqual(['m-1', 'm-3']);
-  // --matched counts only the verified rows through the same tolerant walk.
+  // --matched counts only the verified rows through the same tolerant walk,
+  // and matchedSkipped carries the count scan's own damaged-row coverage.
   const counted = await readPage(options, ['--matched']);
-  expect(counted.page).toMatchObject({ status: 'ok', matched: 2, skipped: 1 });
+  expect(counted.page).toMatchObject({ status: 'ok', matched: 2, skipped: 1, matchedSkipped: 1 });
 });
 
 it('rejects --matched on the stream and write verbs and as a valued flag', async () => {

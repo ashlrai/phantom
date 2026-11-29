@@ -37,8 +37,10 @@ total across every live retained receipt after `after`, the same count
 `phm comms bus read --matched`, `fleet_bus_inbox`'s `matched` and the
 addressed inbox reads report — counted by the shared
 `countBusPageMatches` page walk without touching the shown page or its
-resume cursor; it is `null` when the count cannot be proven, never an
-invented 0.  GET `/api/verse/agent-bus/status` returns
+resume cursor, plus `matchedSkipped` — the damaged-row coverage the
+count's own page walk proved, a separate scan from the shown page's so it
+can differ under churn; `matched` is `null` when the count cannot be
+proven, never an invented 0.  GET `/api/verse/agent-bus/status` returns
 `{ v: 1, source, retainedCount, retainedBytes, maxMessages, maxBytes,
 liveCount, expiredCount }`.  Read endpoints need a current read session and
 return 401 if absent or expired; `source` is `missing` when the store has
@@ -3370,7 +3372,9 @@ value into its filter identity the same way. `--matched` is not a
 filter: on `comms bus read` it adds `matched` — the true filtered total
 across every live retained receipt after the page's cursor, counted by
 the same `countBusPageMatches` walk `fleet_bus_inbox`'s `matched` and
-`GET /api/verse/agent-bus?matched=true` share — while `limit` still
+`GET /api/verse/agent-bus?matched=true` share — plus `matchedSkipped`,
+the damaged-row coverage the count's own page walk proved beside the
+page's `skipped`, while `limit` still
 counts scanned records and `nextCursor` still resumes the scan, so the
 count never changes what the page shows or where it resumes. `group
 read` takes the same flag through `countGroupMatches`, the count scoped

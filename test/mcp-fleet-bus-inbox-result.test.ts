@@ -134,8 +134,9 @@ describe('fleet_bus_inbox result filter', () => {
     const page = await callInbox(client, {});
     expect(page.parsed).toMatchObject({ sourceState: 'ok', skipped: 1, returnedMessages: 2, nextCursor: 3 });
     expect(rows(page.parsed).map(row => row.envelope.id)).toEqual(['ok-1', 'ok-3']);
-    // The matched total counts verified rows through the same tolerant walk.
+    // The matched total counts verified rows through the same tolerant walk,
+    // and matchedSkipped carries the count scan's own damaged-row coverage.
     const counted = await callInbox(client, { matched: true });
-    expect(counted.parsed).toMatchObject({ sourceState: 'ok', skipped: 1, matched: 2 });
+    expect(counted.parsed).toMatchObject({ sourceState: 'ok', skipped: 1, matched: 2, matchedSkipped: 1 });
   });
 });
