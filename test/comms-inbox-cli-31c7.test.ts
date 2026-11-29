@@ -9,7 +9,7 @@ import { loadConfig } from '../src/core/config.js';
 import { runCommsCycle } from '../src/core/comms/dispatch.js';
 import * as telegram from '../src/core/integrations/telegram.js';
 import * as files from '../src/core/util/stable-file-read.js';
-import { INBOX_MAX_CHARS, readInboxEntries } from '../src/core/fleet/mason-inbox.js';
+import { INBOX_MAX_CHARS, formatInboxEntry, readInboxEntries } from '../src/core/fleet/mason-inbox.js';
 import { cmdComms } from '../src/cli/comms.js';
 import { createCommsInboxCommand } from '../src/cli/comms-inbox.js';
 
@@ -96,6 +96,27 @@ it('frames the read as one bounded untrusted block and carries it as framed in -
   expect(parsed.sourceState).toBe('healthy');
   expect(parsed.entries).toHaveLength(1);
   expect(parsed.framed).toBe(framed);
+});
+
+it('surfaces bounded-tail and result-limit coverage in the json body and frame head line', async () => {
+  const { runsDir, command, log, output } = setup();
+  const dir = join(runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const when = new Date('2026-10-31T04:13:00Z');
+  const pad = 'x'.repeat(4000);
+  const filler = Array.from({ length: 70 }, (_, i) => formatInboxEntry(`fake filler ${i} ${pad}`, 'mobile', when)).join('');
+  writeFileSync(join(dir, 'MASON-INBOX.md'), formatInboxEntry('fake ancient order', 'cli', when) + filler);
+  const observed = await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER });
+  expect(observed.tailTruncated).toBe(true);
+  expect(await command(['read', '--limit', '1'])).toBe(0);
+  expect(output()).toMatchObject({
+    sourceState: 'healthy', tailTruncated: true,
+    matched: observed.entries.length, omitted: observed.entries.length - 1,
+  });
+  expect(output().entries).toHaveLength(1);
+  log.mockClear();
+  expect(await command(['read', '--frame', 'claude', '--limit', '1'])).toBe(0);
+  const framed = String(log.mock.calls.at(-1)?.[0]);
+  expect(framed).toContain(`comms inbox read sourceState=healthy tailTruncated=true matched=${observed.entries.length} omitted=${observed.entries.length - 1}`);
 });
 
 it('names a missing or degraded store honestly inside the frame', async () => {

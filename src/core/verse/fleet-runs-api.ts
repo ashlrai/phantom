@@ -30,7 +30,7 @@ import { createChannelReceiver, CHANNEL_REQUEST_ID_PATTERN } from '../fleet/chan
 import { createLocalChannelDedupeStore, type ChannelDedupeStore } from '../fleet/channel-dedupe-store.js';
 import type { InboxAppendResult, InboxEntry } from '../fleet/mason-inbox.js';
 import type { OutboxEntry } from '../fleet/mason-outbox.js';
-import { parseInboxReadQuery, projectInboxRead, VERSE_FLEET_RUNS_INBOX_READ_LIMIT_MAX } from './fleet-inbox-read.js';
+import { parseInboxReadQuery, projectInboxRead } from './fleet-inbox-read.js';
 import { loadAppsRecoveryIncident } from '../fleet/apps-recovery-glance.js';
 import { readOperatorGlance } from '../fleet/operator-glance-read.js';
 import { FLEET_RUNS_INBOX_MAX_CHARS, VERSE_FLEET_RUNS_PATH, VERSE_FLEET_RUNS_GLANCE_PATH, VERSE_FLEET_RUNS_INBOX_PATH, type FleetRunsV1 } from './fleet-runs-types.js';
@@ -796,8 +796,11 @@ export function createFleetRunsApi(deps: FleetRunsApiDeps = {}): ApiModule {
       try { query = parseInboxReadQuery(new URL(req.url ?? '/', 'http://localhost').searchParams); }
       catch { sendJson(res, 400, { code: 'VERSE_INVALID', error: 'invalid query string' }); return true; }
       if ('error' in query) { sendJson(res, 400, { code: 'VERSE_INVALID', error: query.error }); return true; }
-      // Filter within the bounded tail before applying the requested result limit.
-      try { sendJson(res, 200, projectInboxWithAcks(await inbox(VERSE_FLEET_RUNS_INBOX_READ_LIMIT_MAX), query)); }
+      // Filter within the whole bounded tail before applying the requested
+      // result limit: a reader-side page cap would hide matches older than
+      // the newest N entries, so the reader scans its full observed window
+      // and the projection's matched/omitted report the true filtered total.
+      try { sendJson(res, 200, projectInboxWithAcks(await inbox(Number.MAX_SAFE_INTEGER), query)); }
       catch { sendJson(res, 503, { code: 'INBOX_UNAVAILABLE' }); }
       return true;
     }

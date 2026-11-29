@@ -206,19 +206,28 @@ interface InboxReadEntry {
 
 /** The `comms inbox read` snapshot the frame renders: the same fields the
  * JSON read prints, nothing more — `omittedUndated` appears only when a
- * time window dropped entries whose `at` never parsed. */
+ * time window dropped entries whose `at` never parsed, and the coverage
+ * pair `tailTruncated`/`matched`/`omitted` only when the bounded tail or
+ * the result limit hid rows. */
 interface InboxReadSnapshot {
   sourceState: 'healthy' | 'missing' | 'degraded';
   entries: readonly InboxReadEntry[];
   omittedUndated?: number;
+  tailTruncated?: true;
+  matched?: number;
+  omitted?: number;
 }
 
 /** The frame's display lines for one read snapshot: an honest state head —
  * `sourceState` names a missing or degraded store inside the block, never an
- * invented empty page — the undated-omitted count when a window applied, then
+ * invented empty page — the undated-omitted count when a window applied and
+ * the coverage fields when the bounded tail or result limit hid rows, then
  * one `[at source priority] text` row per entry. */
 function inboxReadFrameLines(result: InboxReadSnapshot): string[] {
-  const lines = [`comms inbox read sourceState=${result.sourceState}${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}`];
+  const lines = [`comms inbox read sourceState=${result.sourceState}` +
+    `${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}` +
+    `${result.tailTruncated === true ? ' tailTruncated=true' : ''}` +
+    `${result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted}`}`];
   for (const entry of result.entries) {
     lines.push(`[${entry.at} ${entry.source}${entry.priority === null ? '' : ` ${entry.priority}`}] ${entry.text}`);
   }
@@ -500,8 +509,16 @@ export function createCommsInboxCommand(options: CommandOptions = {}): (args: st
         if (bounded) for (const entry of result.entries) {
           if (entryInstant(entry.at) === undefined) omittedUndated++;
         }
-        const entries = projectInboxRead(result, query)!.entries;
-        return { ...result, entries, ...(bounded ? { omittedUndated } : {}) };
+        const projected = projectInboxRead(result, query)!;
+        // The projection's coverage rides beside the page: tailTruncated is
+        // the reader's own bounded-window claim, matched/omitted the rows the
+        // query filters kept beyond the result limit — present only when they
+        // hide something, like omittedUndated.
+        return { ...result, entries: projected.entries,
+          ...(bounded ? { omittedUndated } : {}),
+          ...(projected.tailTruncated === true ? { tailTruncated: true as const } : {}),
+          ...(projected.matched !== undefined && projected.omitted !== undefined
+            ? { matched: projected.matched, omitted: projected.omitted } : {}) };
       };
       if (!watch) {
         const result = await readSnapshot();

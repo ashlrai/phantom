@@ -1058,7 +1058,10 @@ also takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or
 discipline under the read's own markers — with `--json` carrying it as
 `framed`, the cut stated when the 32 KiB bound clips the page, a missing
 or degraded store naming its `sourceState` inside the block rather than
-an invented empty page, `--watch` staying a stream that takes no frame,
+an invented empty page, and the head line carrying the same
+`tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
+the bounded tail or result limit hid rows, `--watch` staying a stream
+that takes no frame,
 and `post` taking none either. `phm fleet inbox-acks` reads the same
 MASON-INBOX.md store for its channel-ack state, so it takes the same
 `--frame <cli>` under the same

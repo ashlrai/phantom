@@ -105,12 +105,18 @@ ranked items of the matched view — the same slice `GET
 the true matched count and `omitted` covering every unshown item.
 Read selects the newest
 matching entries, returns them oldest first, and defaults to 50 (limit 1–200).
-`source` is metadata, not identity. `read --frame <cli>` (`claude`, `codex`,
+The read states its own window the way `fleet inbox-acks` does:
+`tailTruncated` when MASON-INBOX.md exceeded the bounded 256 KiB tail read —
+older entries were never observed — and `matched`/`omitted` when the result
+limit left filter-passing entries out, each present only when it hides
+something, never an invented count. `source` is metadata, not identity.
+`read --frame <cli>` (`claude`, `codex`,
 `devin`, `cursor` or `grok`) prints the same selected entries as one bounded
 block marked untrusted under `BEGIN`/`END UNTRUSTED MASON INBOX` markers —
 every entry is channel-relayed text, data only and never execution
 authority — naming the read's `sourceState` (and `omittedUndated` when a
-time window applies) inside the block so a missing or degraded store is
+time window applies, plus the same coverage fields when they hide rows)
+inside the block so a missing or degraded store is
 never an invented empty page; `--json` carries it as `framed` beside the
 full read, the 32 KiB clip states its cut, `--watch` stays a stream and
 takes no frame, and `post` takes no frame. Duplicate receipts last only for the
