@@ -1287,8 +1287,11 @@ change batches related ready tasks into one agent session. See
 uses the same reader through `GET /api/verse/fleet/admission`. `--json` returns
 the typed measurements, `nextStartSeconds` and `startsPerHourCap` (`3600 / settle_s`;
 null for zero settle, which imposes no pacing cap). Missing, invalid or older-than-five-minute
-observations are unknown. The guard timestamp may be Unix seconds or ISO 8601
-with an explicit time zone (including offsets such as `-0500`). The dispatcher
+observations are unknown. The guard timestamp may be Unix seconds, ISO 8601
+with an explicit time zone (including offsets such as `-0500`), or the
+dispatcher's local wall-clock `YYYY-MM-DD HH:MM:SS` form. The `why` field is
+classified by its first word, so guard reasons that carry detail
+(`over_host load1=38.3 ...`) still name the block. The dispatcher
 writes a different report to `queue/admission.json`; use `phm pool admission`
 for the dispatcher load gate, not `ASHLR_ADMISSION_CTL_PATH` pointed at that file.
 Host blocks show the pacing window separately: its
