@@ -562,6 +562,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // that were never sent. Completing it with any result text is the whole
     // exercise — the lease loop is what is being proven.
     else if (job?.pack === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
+    // A pack with no embedded task still names real work: codex-file is the
+    // only pack that takes task text (enqueue refuses it taskless), so every
+    // other pack's own runner defines what to execute. The pull names the pack
+    // as the work source instead of leaving the operator hunting for task
+    // text that was never sent — the claim line already carried `pack <name>`,
+    // this says what that means for the run.
+    else lines.push('', `This job carries pack ${job.pack} and no embedded task — the pack's runner defines the work, so there is no task text to act on. Complete it with the result that run produced, or release the claim if this node cannot run pack ${job.pack}.`);
     // The third lifecycle verb matters as much as renew/complete here: a manual
     // runner that cannot do the job (missing secret, wrong pack, out of its
     // depth) must hand the claim back at once instead of stranding it until the
