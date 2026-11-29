@@ -106,6 +106,26 @@ describe('shared visibility', () => {
     expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 8, repo: 'ashlrai/phantom' } });
   });
 
+  it('matches an open pull through the same canonical path form claim-vs-claim overlap uses', () => {
+    const createdAt = new Date(NOW).toISOString();
+    const pull = { repo: 'ashlrai/phantom', number: 21, state: 'open' as const, createdAt, files: ['src/core/agents/x.ts'] };
+    // `./`, `//` and `.` segments name the same files on disk; parseClaimKey
+    // accepts them and claimKeysOverlap canonicalizes both sides, so the
+    // open-pull match must canonicalize the claim glob the same way or it
+    // misses a conflict the claim table would catch.
+    for (const glob of ['./src/**', 'src//core/**', 'src/./core/**']) {
+      const key = `path:ashlrai/phantom:${glob}`;
+      expect(pullTouchesKey(pull, key)).toBe(true);
+    }
+    expect(pullTouchesKey(pull, 'path:ashlrai/phantom:./other/**')).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-canon-'));
+    roots.push(root);
+    const blocked = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:./src/**', lane: 'claude', pulls: [pull], root, now: NOW,
+    });
+    expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 21, repo: 'ashlrai/phantom' } });
+  });
+
   it('exports the world snapshot and live claims without tokens', () => {
     const root = mkdtempSync(join(tmpdir(), 'world-export-'));
     roots.push(root);

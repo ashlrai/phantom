@@ -96,7 +96,13 @@ export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {
     // glob against it directly. Routing the path through parseClaimKey
     // dropped every file a claim key cannot spell — over 256 chars or
     // carrying control bytes — letting an open pull miss a claim it touches.
-    return pull.files.some((file) => typeof file === 'string' && globMatches(parsed.glob, canonClaimPath(file)));
+    // The glob side canonicalizes through the same canonClaimPath
+    // pathGlobsOverlap applies to both claim globs, so a key spelled
+    // `./src/**`, `src//core/**` or `src/./core/**` — forms parseClaimKey
+    // accepts and claim-vs-claim overlap already merges — matches the pull
+    // file its canonical scope covers instead of slipping past it.
+    const glob = canonClaimPath(parsed.glob);
+    return pull.files.some((file) => typeof file === 'string' && globMatches(glob, canonClaimPath(file)));
   }
   return false;
 }
