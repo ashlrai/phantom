@@ -133,7 +133,10 @@ CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
 reads ready on its advertised cap with the unverified sign-in kept as a
 caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
 A computer that never joined the pool gets the enrollment command as its one
-fix line instead of per-check unknowns. A join does not start a worker or recurring heartbeat,
+fix line instead of per-check unknowns. This computer before its first join —
+or after `phm node leave` removed its record — is the same: it has advertised
+nothing, so the doctor prints only the `phm node join` line and no per-lane
+install demands, while the lane rows still show what the local probe found. A join does not start a worker or recurring heartbeat,
 so keep one running in the foreground:
 
 ```sh
