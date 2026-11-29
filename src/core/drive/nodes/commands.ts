@@ -250,6 +250,19 @@ function liveSession(nodes: DriveNodes, nodeId: string): number | null {
   } catch { return null; }
 }
 
+/** The session a node id's stored record sits under when that record is dead —
+ * expired, the only way a stored record fails liveSession (one record per node
+ * id: join replaces the whole set). Read-only like liveSession; null when the
+ * store holds no record for the id — never joined or already left — or the
+ * read fails, so a fix never names a session the store cannot prove. */
+function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
+  try {
+    const state = nodes.snapshot();
+    const node = state.nodes.find(n => n.nodeId === nodeId);
+    return node !== undefined && node.expiresAt <= state.observedAt ? node.session : null;
+  } catch { return null; }
+}
+
 /** The owner scopes a store already knows — node profiles and job owners —
  * deduped and sorted, for the missing --owner refusal and the empty-scope
  * status/list hint. null when the store cannot be read, so a fix never
@@ -734,9 +747,19 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // A refused leave is silent today: name the live session so the operator
       // can retry with it or replace the node, instead of a bare `left:false`.
       const live = liveSession(nodes, s.nodeId);
+      if (live !== null && live !== s.session) {
+        return { nodeId: s.nodeId, left, liveSession: live,
+          next: `phm node leave --node ${s.nodeId} --session ${live}` };
+      }
+      // No live session: when the store still holds the node's expired record,
+      // name the session that would leave — leave matches the record without
+      // a liveness check — instead of a bare false that reads like "nothing
+      // to say". A node with no record at all (never joined or already left)
+      // keeps the bare answer: there is no session to name.
+      const expired = live === null ? expiredSession(nodes, s.nodeId) : null;
       return { nodeId: s.nodeId, left,
-        ...(live === null || live === s.session ? {} : { liveSession: live,
-          next: `phm node leave --node ${s.nodeId} --session ${live}` }) };
+        ...(expired === null ? {} : { expiredSession: expired,
+          next: `phm node leave --node ${s.nodeId} --session ${expired}` }) };
     }
   }
 }

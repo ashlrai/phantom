@@ -682,6 +682,30 @@ describe('live-session recovery hints', () => {
     const f = fixture();
     expect(executeNodeFleet('leave', args('ghost', 1), f.a)).toEqual({ nodeId: 'ghost', left: false });
   });
+  it('leave under a wrong session on an expired record names the dead session and its leave', () => {
+    const f = fixture();
+    const first = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    const dead = sessionOf(first);
+    f.advance(200); // past the 100 ms node TTL: the record stays, expired
+    // A wrong session number on a node whose only record is dead used to
+    // answer a bare left:false — the same dead end every sibling verb's
+    // session-expired fix covers. The reply now names the expired session
+    // and the leave command that matches it (leave checks no liveness).
+    const out = executeNodeFleet('leave', args('laptop', dead + 1000), f.a);
+    expect(out).toMatchObject({ nodeId: 'laptop', left: false, expiredSession: dead,
+      next: `phm node leave --node laptop --session ${dead}` });
+    expect(out['liveSession']).toBeUndefined();
+    // The named session is the one leave actually matches.
+    expect(executeNodeFleet('leave', args('laptop', dead), f.a)).toMatchObject({ left: true });
+  });
+  it('leave of a node that already left stays a bare false', () => {
+    const f = fixture();
+    const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    expect(executeNodeFleet('leave', args('laptop', sessionOf(worker)), f.a)).toMatchObject({ left: true });
+    // The record is gone entirely: no live session and nothing expired to name.
+    expect(executeNodeFleet('leave', args('laptop', sessionOf(worker) + 1000), f.a))
+      .toEqual({ nodeId: 'laptop', left: false });
+  });
   it('leave names the running claims it fences, and only the still-leased ones', () => {
     const f = fixture();
     const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
@@ -1485,6 +1509,19 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
+      expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('leave under a wrong session on an expired record names the dead session and its leave', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      advance(31_000); // past the 30 s node TTL: the record stays, expired
+      // Every sibling verb names the rejoin on a dead session; leave names
+      // the dead session itself and the leave command that matches it.
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', '999999'], deps)).toBe(0);
+      expect(last(lines)).toBe(`Node box was not left; its session ${session} expired. Run: phm node leave --node box --session ${session}`);
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry.');
     } finally { vi.restoreAllMocks(); }
   });
