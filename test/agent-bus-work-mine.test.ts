@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -2114,6 +2114,52 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok' || result.claims.status !== 'ok') throw new Error('unreachable');
     const claim = result.claims.claims.find(row => row.key === 'queue:w-blind');
     expect(claim!.message).toEqual({ status: 'unavailable', id: 'w-blind' });
+    // An unreadable scan backs no resolution, so claims carries no skipped
+    // count — coverage stays unknown rather than a verified zero.
+    expect(result.claims).not.toHaveProperty('skipped');
+  });
+
+  it('skips a damaged retained row and counts it across the pending sections and claim resolution', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    // rows[0] — the first post — is the row corrupted below.
+    postClaimable(options, 'w-damaged');
+    postClaimable(options, 'w-keep', { priority: 'P1' });
+    expect(await sendHandoff({ from: 'nova', to: 'atlas', taskId: 'RQ-D-1',
+      prompt: 'damaged-row coverage', id: 'ho-damage' }, options)).toMatchObject({ status: 'posted' });
+    postLetter(options, 'dl-damage', deadLetterBody({ to: 'agent:atlas' }));
+    // atlas holds a live message claim so claims.skipped rides the same scan.
+    takeWork(options, 'w-keep', 'atlas');
+
+    // Clean store: every pending section reports the verified zero.
+    const clean = readBusWorkMine('atlas', options);
+    expect(clean.status).toBe('ok');
+    if (clean.status !== 'ok') throw new Error('unreachable');
+    expect(clean.next).toMatchObject({ status: 'ok', skipped: 0, matched: 2 });
+    expect(clean.handoffs).toMatchObject({ status: 'ok', skipped: 0, matched: 1 });
+    expect(clean.deadLetters).toMatchObject({ status: 'ok', skipped: 0, matched: 1 });
+    expect(clean.claims.status === 'ok' && clean.claims.skipped).toBe(0);
+
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // The damaged row is skipped and counted, never fatal: w-damaged drops
+    // out of `next` while every surviving item still lists.
+    expect(result.next).toMatchObject({ status: 'ok', skipped: 1, matched: 1 });
+    if (result.next.status === 'ok') expect(result.next.items.map(item => item.id)).toEqual(['w-keep']);
+    expect(result.handoffs).toMatchObject({ status: 'ok', skipped: 1, matched: 1 });
+    expect(result.deadLetters).toMatchObject({ status: 'ok', skipped: 1, matched: 1 });
+    // The same scan backs claim-message resolution, so the claims section
+    // reports the same verified count and the claim still resolves.
+    expect(result.claims.status === 'ok' && result.claims.skipped).toBe(1);
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    const claim = result.claims.claims.find(row => row.key === 'queue:w-keep');
+    expect(claim!.message).toMatchObject({ status: 'resolved', id: 'w-keep', pinned: true });
   });
 
   it('filters the digest to one job id across every section', async () => {

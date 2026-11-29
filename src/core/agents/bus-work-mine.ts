@@ -58,7 +58,7 @@ import { agentWakeClaimHolderSuffix, agentWakeMessageSuffix, busBodyFallbackSumm
   busBodySummary, busInboxJobMarker, busReadContains, busReadContainsMatch, jobAnnotationFromFeed, readAgentInbox, readAgentWakes,
   type AgentWakeRow, type BusEnvelopeLookupJob, type InboxKind, type InboxMessage } from './bus-unified.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterContainsText, busDeadLetterReport, busDeadLetterSummary,
   type BusDeadLetterReport } from './bus-dead-letter.js';
 import { BUS_PROTOCOL_KEY, BUS_PRIORITIES, isClaimableWork,
@@ -652,7 +652,7 @@ export interface BusWorkMineAgent {
 /**
  * The live envelope an `origin:'message'` claim's `queue:<id>` key leases —
  * the same resolution `agents bus show` performs, shared across all of a
- * digest's message claims in one bounded store walk. The claim's journal row
+ * digest's message claims over the digest's one shared bus scan. The claim's journal row
  * pins the exact `(id, cursor, receivedAt)` receipt `bus next`/`bus-claim`
  * took, so a same-id receipt that replaced the pinned generation reports
  * `not-found` — the claim does not cover it — never the wrong message.
@@ -704,7 +704,14 @@ export type BusWorkMineClaim = BusClaimsListClaim & {
 
 export type BusWorkMineClaims =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusWorkMineClaim[];
-      owner: BusClaimsOwnerMatch }
+      owner: BusClaimsOwnerMatch;
+      /** Damaged retained rows the shared bus scan skipped while resolving
+       * message leases — present only when at least one `origin:'message'`
+       * claim ran the resolution over a readable scan, so a `not-found`
+       * verdict never passes off partial coverage as proven; absent when no
+       * scan backed the resolution or the store was unreadable (coverage
+       * unknown, never a verified zero). */
+      skipped?: number }
   | { status: 'unavailable' };
 
 export type BusWorkMineJobs =
@@ -900,7 +907,11 @@ export type BusWorkMineNext =
       matched: number;
       items: BusWorkMineNextItem[];
       /** True only when matched items remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the shared bus scan skipped while reading —
+       * the same coverage qualifier `agents bus inbox` reports, so a
+       * partial pending-work page never passes as complete. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One live worker-handoff assignment addressed to the agent. */
@@ -938,7 +949,10 @@ export type BusWorkMineHandoffs =
       matched: number;
       items: BusWorkMineHandoff[];
       /** True only when matched items remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the shared bus scan skipped while reading —
+       * the same coverage qualifier `agents bus inbox` reports. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One live dead-letter report whose original mail was addressed to the agent. */
@@ -977,7 +991,10 @@ export type BusWorkMineDeadLetters =
       matched: number;
       items: BusWorkMineDeadLetter[];
       /** True only when matched items remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the shared bus scan skipped while reading —
+       * the same coverage qualifier `agents bus inbox` reports. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One conversation thread whose latest message still wants this agent's answer. */
@@ -1414,8 +1431,6 @@ const WORK_MINE_ANNOUNCED_MAX = 50;
 const WORK_MINE_THREADS_MAX = 20;
 /** Blocked conversation threads a digest shows, longest-standing first; `matched` keeps the true total. */
 const WORK_MINE_BLOCKED_MAX = 20;
-/** Bounded scan over the retained store, same page bound the inbox reader uses. */
-const WORK_MINE_NEXT_MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 /** Display clip for one mail summary; the digest carries no raw body, so JSON and human output share it. */
 const WORK_MINE_SUMMARY_MAX = 200;
 
@@ -1910,7 +1925,7 @@ interface HandoffCandidate {
   expiresAt: number;
 }
 
-/** One bounded-walk failure shared by the `next`, `handoffs` and `deadLetters` sections — same store, same read. */
+/** One shared-scan failure shared by the `next`, `handoffs` and `deadLetters` sections — same store, same read. */
 type PendingWorkScanFail = { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One live dead-letter letter whose original mail provably addresses the agent. */
@@ -1932,18 +1947,22 @@ interface DeadLetterCandidate {
 
 /**
  * The pending work `fleet bus-next` and `fleet handoff-receive` would find for
- * this agent, from one bounded walk of the retained store: every live envelope
- * whose body is claimable work (`kind:'work'` or a protocol-v1 `task`) or a
+ * this agent, from the digest's one shared tolerant scan of the retained
+ * store (`scanBusInbox`, the same snapshot every sibling bus read takes):
+ * every live envelope whose body is claimable work (`kind:'work'` or a
+ * protocol-v1 `task`) or a
  * receivable `worker-handoff`, and whose `to`/`from` pair satisfies the shared
  * `agentPendingAddressMatcher` rule `bus next` claims by — any label of the
  * resolved identity or a `group:<channel>:<topic>` address of a channel the
  * identity belongs to, minus the agent's own channel posts — ordered the way
- * `claimNextBusWork` claims — priority band, then cursor. The same walk also
+ * `claimNextBusWork` claims — priority band, then cursor. The same scan also
  * collects the transport dead-letter reports (`bus.dead-letter` letters) whose
  * ORIGINAL recipient satisfies that same addressed-to rule on the summary's
  * kept `to`/`from` — mail provably never delivered still wants the addressee's
  * attention even though the conversations, messages and inbox projections
- * exclude the letter as "not agent mail".
+ * exclude the letter as "not agent mail". Damaged retained rows are skipped
+ * and counted in each section's `skipped`, never fatal; an unreadable store
+ * fails all three sections together.
  * Each item reports its hold state against the same two stores the unified
  * inbox consults: a taken message-id claim row (live lease or completed) on
  * the exact receipt, or a live coordination row blocking `queue:<envelope
@@ -1953,9 +1972,13 @@ interface DeadLetterCandidate {
  * no claims, no mutations.
  */
 function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: number,
-  registry: AgentRegistry | undefined, contains?: string):
+  registry: AgentRegistry | undefined, contains: string | undefined,
+  scan: BusInboxScan):
   { next: BusWorkMineNext; handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters } {
   const scanFail = (result: PendingWorkScanFail) => ({ next: result, handoffs: result, deadLetters: result });
+  if (scan.source === 'unavailable') {
+    return scanFail({ status: 'unavailable', reason: 'Bus store is not readable.' });
+  }
   // "Addressed to this agent" is the shared pending-work rule `bus next`
   // claims by: any label of the resolved identity or a member channel's
   // `group:<name>:` address, minus the agent's own channel posts — never
@@ -1996,7 +2019,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   const nextCandidates: NextCandidate[] = [];
   const handoffCandidates: HandoffCandidate[] = [];
   const deadLetterCandidates: DeadLetterCandidate[] = [];
-  // Live reply citations collected across the same walk — a handoff's answer
+  // Live reply citations collected across the same scan — a handoff's answer
   // routes back to its assigner, so it is gathered for every envelope, not
   // only the ones pendingAddress keeps.
   const replyCites: BusReplyCitation[] = [];
@@ -2004,123 +2027,106 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
   const summaryOf = (body: unknown): string =>
     mineField(busBodySummary(body) ?? busBodyFallbackSummary(body), WORK_MINE_SUMMARY_MAX);
-  let cursor = 0, finished = false;
-  // The same bounded walk `bus next` and the unified inbox use: a short page
-  // proves the retained store was scanned to its end, a stalled cursor or an
-  // exhausted bound is retryable — never a silently truncated `matched`.
-  for (let index = 0; index < WORK_MINE_NEXT_MAX_PAGES && !finished; index += 1) {
-    const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: () => nowMs });
-    if (page.status !== 'ok') {
-      return scanFail({ status: page.status === 'retryable' ? 'retryable' : page.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' });
-    }
-    for (const row of page.messages) {
-      const envelope = row.envelope;
-      replyCites.push(...busReplyCitations(envelope));
-      // A dead letter is the router's delivery-failure report, never claimable
-      // work or a handoff itself — but the mail its summary names may be this
-      // agent's lost work. The letter's own `to`/`from` are the sink's
-      // (`bus-router` -> `bus.dead-letter`), so the addressed-to check runs on
-      // the ORIGINAL recipient and sender the summary kept; a letter whose
-      // summary cannot be read, or whose original `to` is absent, names no
-      // provable addressee and never lists.
-      if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
-        const report = busDeadLetterReport(envelope.body);
-        if (report !== null && report.to !== null && pendingAddress(report.to, report.from ?? '')) {
-          deadLetterCandidates.push({
-            cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-            id: envelope.id, expiresAt: nowMs + envelope.ttl, to: report.to,
-            report, summary: busDeadLetterSummary(report),
-            containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
-          });
-        }
-        continue;
-      }
-      if (!pendingAddress(envelope.to, envelope.from)) continue;
-      // A job filter keeps only envelopes whose body names the job — the same
-      // `busBodyJobMatch` citation rule `agents bus inbox --job` applies. It
-      // runs after replyCites so a job-filtered handoff still sees its answer;
-      // claimable work receipts name no job citation, so `next` comes back
-      // empty under `--job` while handoffs keep their `taskId` hits. A
-      // contains filter keeps only envelopes whose scrubbed one-line summary
-      // carries the needle — the same `busReadContainsMatch` rule `agents
-      // bus inbox --contains` applies — for both kinds alike. A since filter
-      // keeps only receipts at or after the cutoff — the same
-      // `receivedAt >= since` rule `agents bus inbox --since` applies — and
-      // runs in the same place so a since-filtered handoff still sees its
-      // answer in replyCites. A priority filter keeps only envelopes of that
-      // band — the same exact P0..P3 match `agents bus inbox --priority`
-      // applies — for both kinds alike. A channel filter keeps only
-      // envelopes addressed under `group:<name>:*` — the same room prefix
-      // every bus read's `--channel` matches — for both kinds alike.
-      if (options.job !== undefined && !busBodyJobMatch(envelope.body, options.job)) continue;
-      if (contains !== undefined && !busReadContainsMatch(envelope.body, contains)) continue;
-      if (options.since !== undefined && row.receivedAt < options.since) continue;
-      if (options.before !== undefined && row.receivedAt >= options.before) continue;
-      if (options.priority !== undefined && envelope.priority !== options.priority) continue;
-      if (channelPrefix !== undefined && !envelope.to.startsWith(channelPrefix)) continue;
-      if (topic !== undefined && groupAddressTopicOf(envelope.to) !== topic) continue;
-      if (fromMatch !== undefined && !fromMatch(envelope.from)) continue;
-      if (excludeFromMatch !== undefined && excludeFromMatch(envelope.from)) continue;
-      // The pairwise exchange rule every bus `--with` read shares: the
-      // envelope's own `to`/`from` must pair an agent-identity label with
-      // the peer's — a `group:` room address on either side is never the
-      // agent or the peer, so channel-addressed work drops here exactly
-      // like it does under `inbox --with`.
-      if (withPeer !== undefined && !withExchange(envelope.to, envelope.from)) continue;
-      // An id filter keeps only the envelope whose own wire id equals the
-      // value — the same exact-envelope match `agents bus inbox --id`
-      // applies — and an in-reply-to filter keeps only envelopes whose
-      // body cites that id through its own `inReplyTo` field, the same
-      // own-property exact match `busBodyInReplyToMatch` gives every bus
-      // read, for both kinds alike. A body-kind filter keeps only
-      // envelopes whose body carries that discriminator — the same
-      // `busBodyKind` match `agents bus inbox --body-kind` applies — so
-      // claimable `work`/`task` receipts and `worker-handoff` bodies
-      // answer under their own kinds and a kindless body never matches.
-      // A result filter keeps only envelopes whose body is a `work.result`
-      // reporting that outcome — the same kind-scoped
-      // `busBodyResultOutcome` match every bus read's `--result` applies —
-      // which no claimable receipt or handoff body ever is, so both
-      // sections come back honestly empty under it. A thread filter keeps
-      // only envelopes whose body carries that v2 thread label — the same
-      // kind-scoped `busBodyThread` match every bus read's `--thread`
-      // applies — which no claimable receipt or handoff body ever
-      // declares, so both sections come back honestly empty under it too.
-      if (options.id !== undefined && envelope.id !== options.id) continue;
-      if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(envelope.body, options.inReplyTo)) continue;
-      if (options.bodyKind !== undefined && busBodyKind(envelope.body) !== options.bodyKind) continue;
-      if (options.result !== undefined && busBodyResultOutcome(envelope.body) !== options.result) continue;
-      if (options.thread !== undefined && busBodyThread(envelope.body) !== options.thread) continue;
-      const kind = claimableKind(envelope.body);
-      if (kind !== null) {
-        nextCandidates.push({
+  // The scan's envelopes are the stored originals — TTL unrewritten, the same
+  // receipts `includeOriginalEnvelope` produced — so an item's expiry is the
+  // receipt time plus the wire ttl the sender set, the live deadline.
+  for (const row of scan.rows) {
+    const envelope = row.envelope;
+    replyCites.push(...busReplyCitations(envelope));
+    // A dead letter is the router's delivery-failure report, never claimable
+    // work or a handoff itself — but the mail its summary names may be this
+    // agent's lost work. The letter's own `to`/`from` are the sink's
+    // (`bus-router` -> `bus.dead-letter`), so the addressed-to check runs on
+    // the ORIGINAL recipient and sender the summary kept; a letter whose
+    // summary cannot be read, or whose original `to` is absent, names no
+    // provable addressee and never lists.
+    if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
+      const report = busDeadLetterReport(envelope.body);
+      if (report !== null && report.to !== null && pendingAddress(report.to, report.from ?? '')) {
+        deadLetterCandidates.push({
           cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-          id: envelope.id, to: envelope.to, kind, from: envelope.from, fromAgent: sender(envelope.from),
-          summary: summaryOf(envelope.body),
-          // The reader decrements ttl to what remains; expiry is a real deadline.
-          expiresAt: nowMs + envelope.ttl,
+          id: envelope.id, expiresAt: row.receivedAt + envelope.ttl, to: report.to,
+          report, summary: busDeadLetterSummary(report),
+          containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
         });
-        continue;
       }
-      // Only bodies the handoff verbs themselves accept count as pending
-      // assignments — the shared contract, never a looser local shape.
-      if (!isWorkerHandoffBody(envelope.body)) continue;
-      handoffCandidates.push({
+      continue;
+    }
+    if (!pendingAddress(envelope.to, envelope.from)) continue;
+    // A job filter keeps only envelopes whose body names the job — the same
+    // `busBodyJobMatch` citation rule `agents bus inbox --job` applies. It
+    // runs after replyCites so a job-filtered handoff still sees its answer;
+    // claimable work receipts name no job citation, so `next` comes back
+    // empty under `--job` while handoffs keep their `taskId` hits. A
+    // contains filter keeps only envelopes whose scrubbed one-line summary
+    // carries the needle — the same `busReadContainsMatch` rule `agents
+    // bus inbox --contains` applies — for both kinds alike. A since filter
+    // keeps only receipts at or after the cutoff — the same
+    // `receivedAt >= since` rule `agents bus inbox --since` applies — and
+    // runs in the same place so a since-filtered handoff still sees its
+    // answer in replyCites. A priority filter keeps only envelopes of that
+    // band — the same exact P0..P3 match `agents bus inbox --priority`
+    // applies — for both kinds alike. A channel filter keeps only
+    // envelopes addressed under `group:<name>:*` — the same room prefix
+    // every bus read's `--channel` matches — for both kinds alike.
+    if (options.job !== undefined && !busBodyJobMatch(envelope.body, options.job)) continue;
+    if (contains !== undefined && !busReadContainsMatch(envelope.body, contains)) continue;
+    if (options.since !== undefined && row.receivedAt < options.since) continue;
+    if (options.before !== undefined && row.receivedAt >= options.before) continue;
+    if (options.priority !== undefined && envelope.priority !== options.priority) continue;
+    if (channelPrefix !== undefined && !envelope.to.startsWith(channelPrefix)) continue;
+    if (topic !== undefined && groupAddressTopicOf(envelope.to) !== topic) continue;
+    if (fromMatch !== undefined && !fromMatch(envelope.from)) continue;
+    if (excludeFromMatch !== undefined && excludeFromMatch(envelope.from)) continue;
+    // The pairwise exchange rule every bus `--with` read shares: the
+    // envelope's own `to`/`from` must pair an agent-identity label with
+    // the peer's — a `group:` room address on either side is never the
+    // agent or the peer, so channel-addressed work drops here exactly
+    // like it does under `inbox --with`.
+    if (withPeer !== undefined && !withExchange(envelope.to, envelope.from)) continue;
+    // An id filter keeps only the envelope whose own wire id equals the
+    // value — the same exact-envelope match `agents bus inbox --id`
+    // applies — and an in-reply-to filter keeps only envelopes whose
+    // body cites that id through its own `inReplyTo` field, the same
+    // own-property exact match `busBodyInReplyToMatch` gives every bus
+    // read, for both kinds alike. A body-kind filter keeps only
+    // envelopes whose body carries that discriminator — the same
+    // `busBodyKind` match `agents bus inbox --body-kind` applies — so
+    // claimable `work`/`task` receipts and `worker-handoff` bodies
+    // answer under their own kinds and a kindless body never matches.
+    // A result filter keeps only envelopes whose body is a `work.result`
+    // reporting that outcome — the same kind-scoped
+    // `busBodyResultOutcome` match every bus read's `--result` applies —
+    // which no claimable receipt or handoff body ever is, so both
+    // sections come back honestly empty under it. A thread filter keeps
+    // only envelopes whose body carries that v2 thread label — the same
+    // kind-scoped `busBodyThread` match every bus read's `--thread`
+    // applies — which no claimable receipt or handoff body ever
+    // declares, so both sections come back honestly empty under it too.
+    if (options.id !== undefined && envelope.id !== options.id) continue;
+    if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(envelope.body, options.inReplyTo)) continue;
+    if (options.bodyKind !== undefined && busBodyKind(envelope.body) !== options.bodyKind) continue;
+    if (options.result !== undefined && busBodyResultOutcome(envelope.body) !== options.result) continue;
+    if (options.thread !== undefined && busBodyThread(envelope.body) !== options.thread) continue;
+    const kind = claimableKind(envelope.body);
+    if (kind !== null) {
+      nextCandidates.push({
         cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-        id: envelope.id, to: envelope.to, taskId: envelope.body.taskId, from: envelope.from,
-        fromAgent: sender(envelope.from), summary: summaryOf(envelope.body),
-        expiresAt: nowMs + envelope.ttl,
+        id: envelope.id, to: envelope.to, kind, from: envelope.from, fromAgent: sender(envelope.from),
+        summary: summaryOf(envelope.body),
+        expiresAt: row.receivedAt + envelope.ttl,
       });
+      continue;
     }
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= cursor) {
-      return scanFail({ status: 'retryable', reason: 'Bus store cursor did not advance.' });
-    }
-    cursor = page.nextCursor;
-  }
-  if (!finished) {
-    return scanFail({ status: 'retryable', reason: 'Bus store scan exceeded the bounded read.' });
+    // Only bodies the handoff verbs themselves accept count as pending
+    // assignments — the shared contract, never a looser local shape.
+    if (!isWorkerHandoffBody(envelope.body)) continue;
+    handoffCandidates.push({
+      cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
+      id: envelope.id, to: envelope.to, taskId: envelope.body.taskId, from: envelope.from,
+      fromAgent: sender(envelope.from), summary: summaryOf(envelope.body),
+      expiresAt: row.receivedAt + envelope.ttl,
+    });
   }
 
   // A handoff the addressee already answered is not pending work: a live reply
@@ -2170,6 +2176,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
       };
     }),
     truncated: nextCandidates.length > WORK_MINE_NEXT_MAX,
+    skipped: scan.skipped,
   };
 
   openHandoffs.sort(claimOrder);
@@ -2187,6 +2194,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
       };
     }),
     truncated: openHandoffs.length > WORK_MINE_HANDOFFS_MAX,
+    skipped: scan.skipped,
   };
 
   // Dead letters answer the same filters on the evidence the letter and its
@@ -2238,6 +2246,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
       summary: candidate.summary,
     })),
     truncated: deadLetterFiltered.length > WORK_MINE_DEAD_LETTERS_MAX,
+    skipped: scan.skipped,
   };
   return { next, handoffs, deadLetters };
 }
@@ -2248,29 +2257,18 @@ function claimMessageId(key: string): string | undefined {
   return parsed?.kind === 'queue' ? parsed.queue : undefined;
 }
 
-/** Every live receipt the bounded store walk serves, grouped by envelope id — the join behind claim-message resolution. */
-function claimMessageReceipts(options: BusWorkMineOptions, nowMs: number):
-  | { status: 'ok'; byId: Map<string, BusInboxReceipt[]> }
-  | { status: 'unavailable' | 'retryable' | 'invalid' } {
+/** Every live receipt the digest's shared bus scan serves, grouped by envelope id — the join behind claim-message resolution. The scan's rows carry the wire TTL unrewritten, the same originals the old `includeOriginalEnvelope` page read produced, so `resolveClaimMessage`'s expiry math is unchanged; damaged rows the scan skipped are counted in `skipped`, never fatal. */
+function claimMessageReceipts(scan: BusInboxScan):
+  | { status: 'ok'; byId: Map<string, BusInboxReceipt[]>; skipped: number }
+  | { status: 'unavailable' } {
+  if (scan.source === 'unavailable') return { status: 'unavailable' };
   const byId = new Map<string, BusInboxReceipt[]>();
-  let cursor = 0, finished = false;
-  for (let index = 0; index < WORK_MINE_NEXT_MAX_PAGES && !finished; index += 1) {
-    const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ,
-      { root: options.root, now: () => nowMs, includeOriginalEnvelope: true });
-    if (page.status !== 'ok') {
-      return { status: page.status === 'retryable' ? 'retryable' : page.status === 'invalid' ? 'invalid' : 'unavailable' };
-    }
-    for (const row of page.messages) {
-      const list = byId.get(row.envelope.id);
-      if (list === undefined) byId.set(row.envelope.id, [row]);
-      else list.push(row);
-    }
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= cursor) return { status: 'retryable' };
-    cursor = page.nextCursor;
+  for (const row of scan.rows) {
+    const list = byId.get(row.envelope.id);
+    if (list === undefined) byId.set(row.envelope.id, [row]);
+    else list.push(row);
   }
-  if (!finished) return { status: 'retryable' };
-  return { status: 'ok', byId };
+  return { status: 'ok', byId, skipped: scan.skipped };
 }
 
 /**
@@ -2287,10 +2285,10 @@ function claimMessageReceipts(options: BusWorkMineOptions, nowMs: number):
  * decorates `fromAgent` best-effort.
  */
 function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimView[] | null,
-  scan: ReturnType<typeof claimMessageReceipts>, nowMs: number,
+  receipts: ReturnType<typeof claimMessageReceipts>, nowMs: number,
   feed: BusWorkFeedReadResult, registry: AgentRegistry | undefined): BusWorkMineClaimMessage {
-  if (scan.status !== 'ok') return { status: scan.status, id };
-  const candidates = scan.byId.get(id) ?? [];
+  if (receipts.status !== 'ok') return { status: receipts.status, id };
+  const candidates = receipts.byId.get(id) ?? [];
   // The unpinned fallbacks take the newest same-id receipt — the scan walks
   // cursor order, so the last entry is the latest generation the id carried.
   let receipt: BusInboxReceipt | undefined;
@@ -2341,8 +2339,9 @@ function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimVie
   // `--result` applies — absent when the body is not a `work.result` or
   // carries no outcome, so it never matches a result filter.
   const resultOutcome = busBodyResultOutcome(body);
-  // The page receipt's ttl is elapsed-adjusted; the original envelope keeps
-  // the wire ttl, so expiry is receipt time plus the ttl the sender set.
+  // The shared scan leaves the wire ttl unrewritten, so expiry is receipt
+  // time plus the ttl the sender set; `originalEnvelope` is the page read's
+  // shape, kept as the fallback should a strict receipt ever arrive here.
   const ttl = receipt.originalEnvelope?.ttl ?? receipt.envelope.ttl;
   return { status: 'resolved', id, cursor: receipt.cursor,
     ts: new Date(receipt.receivedAt).toISOString(),
@@ -2362,24 +2361,30 @@ function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimVie
 /**
  * Annotate every `origin:'message'` claim with the live envelope its
  * `queue:<id>` key leases — the resolution `agents bus show` performs per
- * id, shared across all of a digest's message claims in one bounded store
- * walk and one journal read, so N claims never cost N scans. Claims of
+ * id, shared across all of a digest's message claims over the digest's one
+ * bus scan and one journal read, so N claims never cost N scans. Claims of
  * every other origin cover scope keys, not mail, and stay unannotated. A
  * store or journal that cannot be read degrades only the annotation — the
- * claim rows themselves still list, the same rule `held` follows.
+ * claim rows themselves still list, the same rule `held` follows. Returns
+ * the scan's skipped-row count when a readable scan backed the resolution —
+ * the claims section's coverage qualifier — and undefined when no scan ran
+ * or the store was unreadable, so coverage stays unknown rather than a
+ * verified zero.
  */
 function annotateClaimMessages(claims: BusWorkMineClaim[], options: BusWorkMineOptions,
-  nowMs: number, feed: BusWorkFeedReadResult, registry: AgentRegistry | undefined): void {
+  nowMs: number, feed: BusWorkFeedReadResult, registry: AgentRegistry | undefined,
+  scan: BusInboxScan): number | undefined {
   const targets = claims
     .map(claim => ({ claim, id: claim.origin === 'message' ? claimMessageId(claim.key) : undefined }))
     .filter((entry): entry is { claim: BusWorkMineClaim; id: string } => entry.id !== undefined);
-  if (targets.length === 0) return;
+  if (targets.length === 0) return undefined;
   const journalRead = inspectBusWorkClaims(options.root);
   const journal = journalRead.source === 'unavailable' ? null : journalRead.claims;
-  const scan = claimMessageReceipts(options, nowMs);
+  const receipts = claimMessageReceipts(scan);
   for (const { claim, id } of targets) {
-    claim.message = resolveClaimMessage(id, claim.owner, journal, scan, nowMs, feed, registry);
+    claim.message = resolveClaimMessage(id, claim.owner, journal, receipts, nowMs, feed, registry);
   }
+  return receipts.status === 'ok' ? receipts.skipped : undefined;
 }
 
 /**
@@ -2596,7 +2601,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * per-store timestamps `since` keys on: claims match the lease's recorded
  * `started` strictly below the cutoff (a null start never matches),
  * `jobs`/`announced` match `updatedAt`, `next`/`handoffs` match the
- * envelope receipt inside the shared pending-work walk (a before-filtered
+ * envelope receipt inside the shared pending-work scan (a before-filtered
  * handoff still sees its answer in the reply scan), `threads`/`awaiting`/
  * `blocked` pass `before` into the one shared conversations read (thread
  * `lastAt`, the same query `agents conversations --before` serves),
@@ -2809,7 +2814,12 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
-  const { next, handoffs, deadLetters } = pendingWorkSections(agent, options, nowMs, registry, contains);
+  // The digest's one tolerant bus scan backs both the pending-work sections
+  // and claim-message resolution: damaged retained rows are skipped and
+  // counted as `skipped` coverage, never fatal; an unreadable store fails
+  // the pending sections and degrades claim annotations to `unavailable`.
+  const busScan = scanBusInbox({ root: options.root, now: () => nowMs });
+  const { next, handoffs, deadLetters } = pendingWorkSections(agent, options, nowMs, registry, contains, busScan);
   // One conversations read backs all three thread views: waits the agent
   // owes, its own unanswered asks and blocked threads it is a party to.
   // A job filter narrows the shared projection to threads naming the job —
@@ -2852,7 +2862,8 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
           .map(busClaimJobRef);
       }
     }
-    annotateClaimMessages(claims.claims, options, nowMs, feed, registry);
+    const messageSkipped = annotateClaimMessages(claims.claims, options, nowMs, feed, registry, busScan);
+    if (messageSkipped !== undefined) claims.skipped = messageSkipped;
     const job = options.job;
     if (job !== undefined) {
       // A claim lists under a job filter only when it provably relates to the

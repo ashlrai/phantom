@@ -3850,14 +3850,20 @@ unfiltered read. `agent` echoes `ref`, resolved
 `handle`/`identity` (null when unregistered) and the `registry` state.
 `claims` reuses
 `listBusClaims({owner})` — identity-aware owner matching with exact-label
-fallback — as `{status:'ok', source, claims, owner}` or `{status:'unavailable'}`;
+fallback — as `{status:'ok', source, claims, owner, skipped?}` or
+`{status:'unavailable'}` (`skipped` the verified count of damaged retained
+rows the shared bus scan dropped while resolving message leases — present
+only when at least one `origin:'message'` claim ran that resolution over a
+readable scan, absent when none did or the store was unreadable, so a
+`not-found` verdict never passes partial coverage off as proven);
 each claim row is a `BusClaimsListClaim` that gains `jobs` (the announced jobs
 its keys block, `{id, owner, status, title, detail?}`) only when the feed read is `ok`,
 absent otherwise. A claim row is a `BusWorkMineClaim`: on `origin:'message'`
 claims (`queue:<envelope-id>` keys) it also carries `message`, a
 `BusWorkMineClaimMessage` naming the retained envelope the lease covers —
-resolved across all message claims in one bounded inbox walk plus one
-`inspectBusWorkClaims` journal read, never one scan per claim. `resolved`
+resolved across all message claims over the digest's one shared tolerant
+`scanBusInbox` snapshot plus one `inspectBusWorkClaims` journal read, never
+one scan per claim. `resolved`
 carries `id`, `cursor`, ISO `ts`/`expiresAt`, `priority`, raw `to`/`from`
 labels, resolved `fromAgent` (null unregistered), `bodyKind` (the
 `busBodyKind` discriminator — the body's own `kind`, else
@@ -3876,8 +3882,9 @@ a `worker-handoff` `taskId`, the `job:<id>` thread label), sorted and
 deduplicated, absent when the body names none — the set a `--job`
 claims filter matches against. A journal-pinned triple no live receipt reproduces reports
 `{status:'not-found'}` — a same-id replacement is a different generation —
-and an inbox read that is not `ok` reports `{status:'unavailable'|
-'retryable'|'invalid'}` while the claim row itself still lists. Every other
+and a bus store the shared scan cannot read reports
+`{status:'unavailable'}` on the claim's `message` while the claim row
+itself still lists. Every other
 origin covers a scope key, not mail, and carries no `message`. `jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
@@ -3940,8 +3947,8 @@ channels, so matching never widens) — in `claimNextBusWork` claim order
 cursor), capped at the first 10 shown with `matched` the true total and
 `truncated` definitive. Each `BusWorkMineNextItem` carries `cursor`,
 envelope `id`, the raw `to` routing label, `priority`, `ts`, `expiresAt`
-(read time plus the receipt's
-remaining TTL — the reader decrements `ttl`, so this is the live deadline),
+(receipt time plus the wire TTL the sender set — the shared scan leaves
+`ttl` unrewritten, so this is the live deadline),
 `kind` (`'work'`|`'task'`), raw `from`, resolved `fromAgent`, a
 `summary` through `busBodySummary`/`busBodyFallbackSummary` scrubbed,
 single-lined and clipped like the inbox section, and tri-state `held`:
@@ -3949,12 +3956,17 @@ single-lined and clipped like the inbox section, and tri-state `held`:
 rule the unified inbox applies) or a live coordination row blocking
 `queue:<envelope id>` provably covers it, `false` when provably free,
 `null` when hold coverage is unknown — the `holder` label rides along only
-when `held` is `true`. Section-level `holds` is `complete` or `unknown`:
+when `held` is `true`. The ok section reports
+`{status:'ok', holds, matched, items, truncated, skipped}` — `skipped` the
+verified count of damaged retained rows the shared `scanBusInbox` snapshot
+dropped, 0 on a clean or verified-missing store, never fatal the way the
+strict paged walk it replaced failed the whole section on one bad row.
+Section-level `holds` is `complete` or `unknown`:
 a store that cannot be read (claims journal or coordination table) keeps
 `held` null and `holds` unknown rather than fabricating `false`, matching
 the unified inbox's degraded rule; an unreadable bus store reports the
 section's `unavailable`/`retryable`/`invalid` status with `reason`.
-`handoffs` is collected in the same bounded store walk as `next` and lists
+`handoffs` is collected in the same shared bus scan as `next` and lists
 the live `worker-handoff` envelopes addressed to the agent under the same
 label-or-member-channel rule — only bodies the
 shared `isWorkerHandoffBody` contract (`src/core/fleet/handoff-body.ts`)
@@ -3983,10 +3995,10 @@ body's `taskId`, `priority`, `ts`, `expiresAt`, raw `from`, resolved
 `fromAgent`, the same scrubbed single-line `summary`, and the same tri-state
 `held`/`holder`: a taken claim or coordination hold is reported as evidence,
 never a gate, because receiving a handoff checks no claims. Section-level
-`holds` follows the same `complete`/`unknown` rule as `next`, and a failed
-walk reports the same `unavailable`/`retryable`/`invalid` status on both
-sections.
-`deadLetters` rides the same bounded store walk and lists the transport
+`holds` follows the same `complete`/`unknown` rule as `next`, the ok
+section carries the same `skipped` count, and a failed scan reports the
+same `unavailable`/`retryable`/`invalid` status on all three sections.
+`deadLetters` rides the same shared bus scan and lists the transport
 dead-letter reports whose ORIGINAL recipient is the agent — mail the bus
 router proved undeliverable (`exhausted`, `expired` or `no-route`), each
 report addressed to `bus.dead-letter` from `bus-router` with a protocol-v1
@@ -4015,7 +4027,8 @@ kind <k> · original <id> · payload dropped?`) through the same
 `busBodySummary`/`mineField` clipping every section applies — never the
 letter's body. Sorted in the same `claimNextBusWork` order (priority band,
 then cursor), capped at the first 20 shown with `matched` the true total
-and `truncated` definitive; a failed walk reports the same
+and `truncated` definitive; the ok section carries the same `skipped`
+count and a failed scan reports the same
 `unavailable`/`retryable`/`invalid` status as `next`/`handoffs`.
 `threads` lists the conversation threads whose latest message still wants
 the agent's answer — the same `state:'waiting'` threads
