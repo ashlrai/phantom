@@ -31,7 +31,7 @@
  */
 import { COORDINATION_ORIGINS, type CoordinationOrigin } from '../core/agents/claim-store.js';
 import {
-  listBusClaims,
+  BUS_CLAIMS_LIST_LIMIT_MAX, listBusClaims,
   type BusClaimsListOptions, type BusClaimsListResult,
 } from '../core/agents/bus-claims.js';
 import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
@@ -41,7 +41,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'since', 'before', 'job', 'jobs']);
+const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'since', 'before', 'job', 'jobs', 'limit']);
 
 /** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -65,6 +65,8 @@ export interface FleetBusClaimsArgs {
   job?: string;
   /** Also join each claim with the announced feed jobs its keys block and report the feed read state. */
   jobs?: boolean;
+  /** Keep only the first `limit` claims of the filtered list in the store's own order; the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page) — the same page bound `phm agents bus claim list --limit` applies. */
+  limit?: number;
 }
 
 /**
@@ -77,8 +79,8 @@ export interface FleetBusClaimsArgs {
  * COORDINATION_ORIGINS enum, `job` the feed `--job` printable-label
  * grammar, `since`/`before` the shared bus time grammar
  * resolved through `parseSince` — `since` inclusive and `before` exclusive
- * on the claim's recorded `started`, one [since, before) window — and
- * `jobs` a JSON boolean.
+ * on the claim's recorded `started`, one [since, before) window — `jobs` a
+ * JSON boolean and `limit` an integer page bound of 1..BUS_CLAIMS_LIST_LIMIT_MAX.
  * Unknown keys, wrong types, caller roots and malformed values are all
  * refused before the store is touched.
  */
@@ -134,6 +136,11 @@ export function parseFleetBusClaimsArgs(args: Record<string, unknown>): FleetBus
     if (typeof jobs !== 'boolean') return null;
     parsed.jobs = jobs;
   }
+  const limit = args.limit;
+  if (limit !== undefined) {
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX) return null;
+    parsed.limit = limit;
+  }
   return parsed;
 }
 
@@ -179,6 +186,7 @@ export async function readFleetBusClaims(
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.jobs === undefined ? {} : { jobs: args.jobs }),
+    ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const,

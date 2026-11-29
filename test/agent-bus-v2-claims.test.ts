@@ -759,6 +759,52 @@ describe('listBusClaims', () => {
       expect(listBusClaims({ root, now: NOW, before: bad })).toMatchObject({ status: 'invalid' });
     }
   });
+
+  it('pages the filtered list with limit and reports matched/omitted honestly', () => {
+    const root = tempDir('v2claim-list-');
+    acquire('queue:RQ-L1', 'seat-a', 600_000, 'op-l1', root);
+    acquire('queue:RQ-L2', 'seat-b', 600_000, 'op-l2', root);
+    acquire('queue:RQ-L3', 'seat-c', 600_000, 'op-l3', root);
+
+    // No limit: the whole filtered list returns with no page fields at all.
+    const all = listBusClaims({ root, now: NOW });
+    expect(all).toMatchObject({ status: 'ok', source: 'available' });
+    if (all.status !== 'ok') throw new Error('expected ok');
+    expect(all.claims).toHaveLength(3);
+    expect(all).not.toHaveProperty('matched');
+    expect(all).not.toHaveProperty('omitted');
+
+    // A page keeps the store's own order prefix and reports the honest cut:
+    // matched is the filtered total before the slice, omitted the claims
+    // beyond the shown page — the same pair work feed --limit reports.
+    const page = listBusClaims({ root, now: NOW, limit: 2 });
+    expect(page).toMatchObject({ status: 'ok', matched: 3, omitted: 1 });
+    if (page.status !== 'ok') throw new Error('expected ok');
+    expect(page.claims.map(row => row.key)).toEqual(all.claims.slice(0, 2).map(row => row.key));
+
+    // A limit at or beyond the filtered total shows everything, omitted 0 —
+    // and the table's own row bound always covers the whole live set.
+    expect(listBusClaims({ root, now: NOW, limit: 3 }))
+      .toMatchObject({ status: 'ok', matched: 3, omitted: 0, claims: all.claims });
+    expect(listBusClaims({ root, now: NOW, limit: 1024 }))
+      .toMatchObject({ status: 'ok', matched: 3, omitted: 0 });
+
+    // matched counts the filtered total, not the table total: one owner keeps
+    // one claim, so a page of one is the whole filtered set.
+    expect(listBusClaims({ root, now: NOW, limit: 1, owner: 'seat-a' }))
+      .toMatchObject({ status: 'ok', matched: 1, omitted: 0, claims: [{ owner: 'seat-a' }] });
+    // The page applies after the other filters in store order.
+    expect(listBusClaims({ root, now: NOW, limit: 1, owner: 'seat-b' }))
+      .toMatchObject({ status: 'ok', matched: 1, omitted: 0, claims: [{ key: 'queue:RQ-L2' }] });
+    expect(listBusClaims({ root, now: NOW, limit: 2, contains: 'rq-l' }))
+      .toMatchObject({ status: 'ok', matched: 3, omitted: 1 });
+
+    // Out-of-range or non-integer limits are invalid, never a silent widen
+    // or an invented empty page.
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1025]) {
+      expect(listBusClaims({ root, now: NOW, limit: bad })).toMatchObject({ status: 'invalid' });
+    }
+  });
 });
 
 describe('claimBusWorkJob', () => {

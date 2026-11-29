@@ -3536,12 +3536,12 @@ undefined for non-claim bodies so opaque mail still appends),
 `BusClaimJobRef` claim views share — id, announcer, status, title, newest
 detail and the `postId`/`statusId` receipt citations.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `job?`, `jobs?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `job?`, `jobs?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
 not free), plus `asOf`. A malformed `key`, `owner`, `excludeOwner`,
-`contains`, `origin`, `job`, `since` or `before` answers
+`contains`, `origin`, `job`, `since`, `before` or `limit` answers
 `invalid`; a set
 `key` narrows the list through the same `coordinationRowBlocks` overlap rule
 an acquire applies, previewing the claims that would block it. A set `owner`
@@ -3585,8 +3585,17 @@ whenever either is given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
 listed answers `unavailable` with `feed` carrying the feed's own state
 (never an unfiltered or invented-empty list), and a claim table already
-empty keeps its proven-empty list under the reported `feed` state.
-`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs]`
+empty keeps its proven-empty list under the reported `feed` state. A set
+`limit` keeps only the first `limit` claims of the fully filtered and
+joined list in the store's own order — a safe integer 1..1024, the
+coordination table's own row bound `BUS_CLAIMS_LIST_LIMIT_MAX`, so a page
+can always cover the whole live set — and the result then reports
+`matched`, the filtered total before the slice, and `omitted`, the claims
+beyond the shown page: the same honest-truncation pair `work feed
+--limit` reports, so a cut page never passes a truncated slice off as the
+whole table. `matched`/`omitted` are present only when `limit` was given;
+absent `limit` returns the whole filtered list exactly as before.
+`phm agents bus claim list [--key] [--owner] [--exclude-owner] [--origin] [--contains] [--since] [--before] [--job] [--jobs] [--limit]`
 prints it.
 `claimBusWorkJob(BusWorkJobClaimOptions)` (`job`, `owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and optional `key?`/`id?`) is the job-level

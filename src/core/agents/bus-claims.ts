@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { z } from 'zod';
-import { acquireCoordination, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
+import { acquireCoordination, COORDINATION_MAX_ROWS, COORDINATION_ORIGINS, coordinationRowBlocks, listCoordination, renewCoordination, settleCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
 import { CLAIM_MAX_LEASE_MS, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_TIERS,
   workClaimBodySchema, workReleaseBodySchema,
   type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
@@ -107,7 +107,23 @@ export interface BusClaimsListOptions {
    * announced declares no scope a claim could block.
    */
   job?: string;
+  /**
+   * When set, keep only the first `limit` claims of the filtered list in the
+   * store's own order — the same page bound every other bus list read's
+   * `--limit` applies. `matched` then reports the filtered total before the
+   * slice and `omitted` the claims beyond the shown page, so a cut page
+   * never passes a truncated slice off as the whole table. Absent means the
+   * whole filtered list, exactly as before.
+   */
+  limit?: number;
 }
+
+/**
+ * The largest `limit` page `claim list` accepts: the coordination table's own
+ * row bound, so a page can always cover the whole live claim set — the same
+ * "page bound never smaller than the store" rule the other bus reads keep.
+ */
+export const BUS_CLAIMS_LIST_LIMIT_MAX = COORDINATION_MAX_ROWS;
 
 export type BusClaimResult =
   | { v: 2; status: 'acquired'; claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number } }
@@ -295,11 +311,20 @@ export interface BusClaimsJobMatch {
  * feed read serves both, so `feed` reports its state whenever either was
  * requested, and a feed that cannot complete while claims remain listed
  * answers `unavailable` — the job's declared scope, and so the filtered
- * list, stays unknown rather than guessed.
+ * list, stays unknown rather than guessed. With `limit`, the list keeps
+ * the first claims of the filtered order in the store's own sequence and
+ * reports `matched` (the filtered total before the slice) and `omitted`
+ * (the claims beyond the shown page) — the same honest-truncation pair
+ * the work feed's page bound reports, so a cut never passes a truncated
+ * slice off as the whole table.
  */
 export type BusClaimsListResult =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusClaimsListClaim[]; asOf: string;
       owner?: BusClaimsOwnerMatch; excludeOwner?: BusClaimsOwnerMatch; feed?: BusClaimsFeedState;
+      /** Claims the filters kept before a `limit` page — present only when `limit` was given. */
+      matched?: number;
+      /** Matched claims beyond the shown page — present only when `limit` was given. */
+      omitted?: number;
       /** Present when `job` was given and the feed read completed: how the named job resolved. */
       job?: BusClaimsJobMatch }
   | { status: 'invalid' | 'unavailable'; asOf: string; feed?: BusClaimsFeedState };
@@ -336,6 +361,10 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (since !== undefined && (!Number.isSafeInteger(since) || since < 0)) return { status: 'invalid', asOf };
   const before = options.before;
   if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return { status: 'invalid', asOf };
+  const limit = options.limit;
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX)) {
+    return { status: 'invalid', asOf };
+  }
   const listed = listCoordination(options.root, now);
   if (listed.source === 'unavailable') return { status: 'unavailable', asOf };
   let live = listed.claims.filter(row => row.live);
@@ -416,7 +445,13 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
         .map(busClaimJobRef),
     }));
   }
-  return { status: 'ok', source: listed.source, claims: annotated, asOf,
+  // The page bound applies last, over the fully filtered and joined list, so
+  // `matched`/`omitted` count exactly what the other filters kept — the same
+  // honest-truncation pair the work feed's `sliceBusWorkFeedView` reports.
+  const page = limit === undefined ? { claims: annotated } :
+    { claims: annotated.slice(0, limit), matched: annotated.length, omitted: annotated.length - Math.min(limit, annotated.length) };
+  return { status: 'ok', source: listed.source, claims: page.claims, asOf,
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(feed === undefined ? {} : { feed }),
