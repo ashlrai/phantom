@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
 import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
+import { readyMarketLine } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
 const saved = process.env.ASHLR_RUNS_DIR;
@@ -69,6 +70,25 @@ describe('readyHints', () => {
     const hints = readyHints(READY + '\nRQ-SHORT\tphantom\tcodex-cmp');
     expect(hints.waiting).toBe(4);
     expect(Object.fromEntries(hints.byLane)).toEqual({ 'codex-personal': 3, 'codex-cmp': 1 });
+  });
+
+  it('skips status-first rows the way countReady does', () => {
+    const hints = readyHints(READY + '\n' + [
+      'READY\tRQ-F\tclaude\twork\tphantom\t/p/f', // status-first, six cells: was counted invalid
+      'DONE\tRQ-G\tclaude\twork\tphantom',        // status-first, five cells: was a phantom valid row
+      'CLAIMED\tRQ-H\tcodex-cmp\twork\tphantom',  // status-first on a hinted lane
+    ].join('\n'));
+    expect(hints.waiting).toBe(4);
+    expect(hints.invalid).toBe(0);
+    expect(Object.fromEntries(hints.byLane)).toEqual({ 'codex-personal': 3, 'codex-cmp': 1 });
+  });
+});
+
+describe('readyMarketLine', () => {
+  it('returns null for status-first rows — they are not dispatcher jobs', () => {
+    expect(readyMarketLine('READY\tRQ-F\tclaude\twork\tphantom\t/p/f')).toBeNull();
+    expect(readyMarketLine('DONE\tRQ-G\tclaude\twork\tphantom')).toBeNull();
+    expect(readyMarketLine('CLAIMED\tRQ-H\tcodex-cmp\twork\tphantom')).toBeNull();
   });
 });
 
