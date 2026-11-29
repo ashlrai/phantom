@@ -76,7 +76,10 @@ export function buildFleetPulseMessage(snap: VisibilitySnapshot, timeZone?: stri
   if (focus) lines.push(`Focus: ${html(leaderDisplayText(scrubSecrets(focus), at, timeZone).replace(/\s+/g, ' ').trim())}`);
   const escalations = snap.director.escalationCount;
   if (escalations !== null && escalations > 0) {
-    lines.push(`${telegramMetric(escalations)} decision${escalations === 1 ? '' : 's'} awaiting your input`);
+    // A windowed request-store read makes the count a proven floor — the
+    // '+' marks "at least", never a complete total passed off as fact.
+    const floor = snap.director.escalationWindowed === true ? '+' : '';
+    lines.push(`${telegramMetric(escalations)}${floor} decision${escalations === 1 ? '' : 's'} awaiting your input`);
   }
   lines.push(postureHeader(snap.director.resourcePosture));
 

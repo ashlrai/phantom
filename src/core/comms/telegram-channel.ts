@@ -920,7 +920,10 @@ export async function buildStatusText(nowMs: number = Date.now(), timeZone?: str
       lines.push('Queue: unreadable (request store could not be read)');
     } else {
       const awaiting = queue.outstanding ? `, awaiting your answer: "${clip(queue.outstanding.text, 80)}"` : '';
-      lines.push(`Queue: ${queue.pending} pending${awaiting}`);
+      // A windowed store read covers only the newest tail — the count is a
+      // proven floor, never the whole queue passed off as complete.
+      const windowed = queue.windowed === true ? ' (newest store tail only)' : '';
+      lines.push(`Queue: ${queue.pending} pending${awaiting}${windowed}`);
     }
   } catch { /* skip */ }
   try {

@@ -232,9 +232,11 @@ vi.mock('../src/core/comms/director-context.js', () => ({
   })),
 }));
 
-const mockReadCommsRequests = vi.fn((..._args: unknown[]) =>
-  ({ status: 'available' as 'available' | 'missing' | 'unavailable',
-    requests: [{ kind: 'decision-needed', id: 'req-001' }] }));
+const mockReadCommsRequests = vi.fn((..._args: unknown[]): {
+  status: 'available' | 'missing' | 'unavailable';
+  requests: { kind: string; id: string }[];
+  windowed?: true;
+} => ({ status: 'available', requests: [{ kind: 'decision-needed', id: 'req-001' }] }));
 vi.mock('../src/core/comms/requests.js', () => ({
   listRequests: vi.fn(() => [
     { kind: 'decision-needed', id: 'req-001' },
@@ -529,6 +531,14 @@ describe('M262 — buildVisibilitySnapshot sections', () => {
     mockReadCommsRequests.mockReturnValueOnce({ status: 'unavailable', requests: [] });
     const vis = await makeVisSnap();
     expect(vis.director.escalationCount).toBeNull();
+    expect(vis.director.escalationWindowed).toBeUndefined();
+  });
+
+  it('director.escalationWindowed flags a tail-windowed store read so the count reads as a floor', async () => {
+    mockReadCommsRequests.mockReturnValueOnce({ status: 'available', requests: [{ kind: 'decision-needed', id: 'req-001' }], windowed: true });
+    const vis = await makeVisSnap();
+    expect(vis.director.escalationCount).toBe(1);
+    expect(vis.director.escalationWindowed).toBe(true);
   });
 
   it('director.directorEnabled is false when cfg.comms.director is not set', async () => {
@@ -665,6 +675,31 @@ describe('M262 — buildFleetPulseMessage', () => {
     const zero = buildFleetPulseMessage({ ...snap, costSavings: { ...snap.costSavings, todaySpendUsd: 0 } });
     expect(zero).toContain('Ledger estimate (24h): $0');
     expect(zero).not.toContain('&lt;$0.01');
+  });
+
+  it('marks a windowed escalation count as a floor in the pulse text', () => {
+    const snap = {
+      generatedAt: FIXED_NOW_ISO,
+      resourceGrid: [],
+      fleetActivity: {
+        totalDispatches: 0, byBackend: [], mergedToday: 0,
+        rejectedToday: 0, proposalsPending: 0, proposalsApplied: 0,
+        queueBacklog: 0, recentMergeTitles: [],
+      },
+      costSavings: {
+        todaySpendUsd: 0, spendByBackend: [],
+        pluginSavingsLifetimeTokens: 0, pluginSavingsLifetimeUsd: 0,
+        routingSavedUsd: 0, cacheHitRate: 0, claudeBudgetPreserved: true,
+      },
+      director: {
+        resourcePosture: 'unknown', latestDigest: null,
+        topGoalObjective: null, escalationCount: 2, escalationWindowed: true as const,
+        directorEnabled: false, lastRunAt: null,
+      },
+    };
+    expect(buildFleetPulseMessage(snap)).toContain('2+ decisions awaiting your input');
+    expect(buildFleetPulseMessage({ ...snap, director: { ...snap.director, escalationWindowed: undefined } }))
+      .toContain('2 decisions awaiting your input');
   });
 
   it('keeps zero recorded work explicit without inventing focus or decisions', () => {

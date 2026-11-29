@@ -91,11 +91,17 @@ export async function cmdCommsDiagnose(json: boolean, deps: CommsDiagnoseDeps = 
   }
   add('delivery', 'unsupported', 'local-evidence-cannot-verify-end-to-end-delivery');
   const result = { schemaVersion: 1, readOnly: true, transport, enabled, configured, credential,
-    requests: { pending, outstanding, availability: 'not-established' }, email, checks };
+    requests: { pending, outstanding, availability: 'not-established',
+      // `windowed` marks a tail-windowed store read: the counts above then
+      // cover only the newest records — a proven floor, never the whole
+      // queue. Absent on a complete read; the store being unreadable already
+      // reports through `availability`/the check row, so it stays absent.
+      ...(requestRead.windowed === true ? { windowed: true } : {}) }, email, checks };
   if (json) console.log(JSON.stringify(result));
   else {
     console.log('Channel diagnostics (local evidence only; delivery unverified)');
     for (const check of checks) console.log(`${check.id}: ${check.state} (${check.reason}); next: ${check.nextStep}`);
+    if (requestRead.windowed === true) console.log('requests-store: read covered the newest tail only — older records unobserved');
     if (email.counts) console.log(`email-outbox-counts: queued=${email.counts.queued} drafted=${email.counts.drafted} sent=${email.counts.sent} stuck=${email.counts.stuck} (local evidence only)`);
     console.log('email: config and counts are local evidence only; not Gmail triage coverage or proof of delivery');
   }

@@ -181,6 +181,23 @@ describe('readCommsRequests', () => {
     const read = readCommsRequests();
     expect(read.status).toBe('available');
     expect(read.requests.map((r) => r.id)).toEqual(['q1', 'r1']);
+    // A complete read carries no windowed flag — absent means the returned
+    // requests are the store's whole contents at read time.
+    expect(read.windowed).toBeUndefined();
+  });
+
+  it('flags windowed when the file is larger than the bounded tail read', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live', options: ['y'], status: 'pending', createdAt: iso(NOW) };
+    // Older history past the 8 MiB tail cap — whitespace padding plus a torn
+    // boundary — then the live request at the tail.
+    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
+    const read = readCommsRequests();
+    expect(read.status).toBe('available');
+    expect(read.windowed).toBe(true);
+    // The torn padding line is dropped; the retained tail still parses.
+    expect(read.requests.map((r) => r.id)).toEqual(['live']);
   });
 
   it('reports unavailable when the store path is not a readable file', () => {
@@ -221,6 +238,22 @@ describe('readCommsQueue', () => {
     // honest read keeps every count unknown.
     expect(listRequests()).toEqual([]);
     expect(readCommsQueue()).toEqual({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+  });
+
+  it('propagates windowed so counts read as a floor over the newest tail', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live', options: ['y'], status: 'pending', createdAt: iso(NOW) };
+    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
+    const queue = readCommsQueue();
+    expect(queue.status).toBe('available');
+    expect(queue.windowed).toBe(true);
+    expect(queue.pending).toBe(1);
+    expect(queue.sent).toBe(0);
+    // A complete read carries no flag — absent means the counts cover the
+    // store's whole contents.
+    seed([{ id: 'q', status: 'sent', sentAt: iso(NOW - HOUR) }]);
+    expect(readCommsQueue().windowed).toBeUndefined();
   });
 });
 

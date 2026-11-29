@@ -140,6 +140,12 @@ export type CommsRequestsRead = {
    * could not be read — never an empty list passed off as fact. */
   status: 'missing' | 'available' | 'unavailable';
   requests: CommsRequest[];
+  /** `true` when the bounded tail read left older records unobserved — the
+   * file held more than STORE_READ_BYTES, so `requests` and every count a
+   * consumer derives cover only the newest window, never the whole store.
+   * Absent means the returned requests are the store's complete contents at
+   * read time (the same `windowed` flag `readInboxEntries` reports). */
+  windowed?: true;
 };
 
 /**
@@ -156,7 +162,11 @@ export function readCommsRequests(): CommsRequestsRead {
     }
     const read = readStore();
     if (read === null) return { status: 'unavailable', requests: [] };
-    return { status: 'available', requests: parseRequests(read.text, read.truncated) };
+    return {
+      status: 'available',
+      requests: parseRequests(read.text, read.truncated),
+      ...(read.truncated ? { windowed: true as const } : {}),
+    };
   } catch {
     return { status: 'unavailable', requests: [] };
   }
@@ -311,6 +321,11 @@ export interface CommsQueueRead {
    * when none is outstanding or the store is unreadable — read `status` to
    * tell an honest empty from unknown. */
   outstanding: CommsRequest | null;
+  /** `true` when the bounded tail read left older records unobserved — the
+   * pending/sent counts then cover only the newest window, a proven floor
+   * rather than the whole queue. Absent on a complete read and on
+   * 'unavailable', where the window itself is unknown. */
+  windowed?: true;
 }
 
 /**
@@ -333,6 +348,7 @@ export function readCommsQueue(): CommsQueueRead {
     pending: requests.filter((r) => r.status === 'pending').length,
     sent: requests.filter((r) => r.status === 'sent').length,
     outstanding: pickOutstanding(requests) ?? null,
+    ...(read.windowed === true ? { windowed: true as const } : {}),
   };
 }
 

@@ -396,7 +396,11 @@
  *               Mason's numbered reply or button tap resolves, a pending
  *               one is queued behind it. Informational reports never await
  *               a reply and never list. `expiresAt` is the real TTL deadline
- *               `expireStaleRequests` applies — never invented.
+ *               `expireStaleRequests` applies — never invented. The store
+ *               read covers only the newest STORE_READ_BYTES tail, so a
+ *               `windowed` read reports 'degraded' with the items it did
+ *               find — pending stays the observed floor, never a complete
+ *               count passed off as fact.
  *   email-outbox  `.reply.eml` artifacts the email send pass marked `stuck`
  *               in the reply outbox (`<runsDir>/queue/email-drop.json` →
  *               `outboxDir`, else the sibling of `inboxDir`) — interrupted
@@ -3832,7 +3836,12 @@ const PROPOSAL_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
  * await a reply and never list, matching the dispatch split. `since` and
  * `expiresAt` come from the same age-start and TTL rule
  * `expireStaleRequests` applies, so a request about to age out ranks as the
- * deadline it really is. An unreadable store reports 'unavailable'; a
+ * deadline it really is. The store read covers only the newest
+ * STORE_READ_BYTES tail: a `windowed` read leaves older records
+ * unobserved, so the source reports 'degraded' — the items found are real
+ * and list while `pending` stays the observed floor, never a complete
+ * count passed off as fact (the same rule the proposals and slack sources
+ * apply to truncated coverage). An unreadable store reports 'unavailable'; a
  * missing one 'missing' — never an empty queue passed off as fact.
  */
 function requestItems(read: typeof readCommsRequests, now: () => number, ttlOverride?: number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -3840,11 +3849,12 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
   try { result = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   if (result.status === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
   if (result.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const state: UnifiedInboxSourceState = result.windowed === true ? 'degraded' : 'healthy';
   // A malformed store row must never take the whole inbox down.
   const candidates = result.requests.filter(r =>
     r !== null && typeof r === 'object' &&
     (r.type === 'question' || r.type === 'approval') && (r.status === 'pending' || r.status === 'sent'));
-  if (candidates.length === 0) return { report: { state: 'healthy', pending: 0 }, items: [] };
+  if (candidates.length === 0) return { report: { state, pending: pendingCount(state, 0) }, items: [] };
   const nowMs = now();
   const ttlMs = ttlOverride ?? requestTtlMs();
   const items = candidates.map((r): Omit<UnifiedInboxItem, 'priority'> => {
@@ -3870,7 +3880,7 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
       act,
     };
   });
-  return { report: { state: 'healthy', pending: items.length }, items };
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
 /**

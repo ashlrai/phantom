@@ -1750,6 +1750,17 @@ describe('readUnifiedInbox comms requests', () => {
     expect(inbox.sources.requests).toEqual({ state: 'healthy', pending: 0 });
   });
 
+  it('reports degraded when the store read was windowed — items found still list', async () => {
+    const inbox = await readReq(() => ({ status: 'available', requests: [req()], windowed: true }));
+    expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'requests').map(i => i.id)).toEqual(['requests:req-1']);
+  });
+
+  it('reports degraded with a zero floor when a windowed read found no live requests', async () => {
+    const inbox = await readReq(() => ({ status: 'available', requests: [], windowed: true }));
+    expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 0 });
+  });
+
   it('scrubs secret-shaped request text and never copies option labels', async () => {
     const r = req({ text: 'Approve key sk-abcdefghijklmnop\nnow', options: ['yes', 'no'] });
     const inbox = await readReq(() => available([r]));

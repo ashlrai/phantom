@@ -560,7 +560,11 @@ the same store `phm comms status` counts — a sent one is the single
 outstanding slot Mason's numbered reply or button tap resolves and lists as a
 blocking warn, a pending one is queued behind it; informational reports never
 await a reply and never list, and `expiresAt` is the real TTL deadline
-`expireStaleRequests` applies) — plus `*.eml` files still sitting in the
+`expireStaleRequests` applies; the store read is a bounded newest tail, so a
+file past the read cap reports `degraded` with the items and pending floor it
+did find — `phm comms status`, `phm comms diagnose`, `ashlr_comms`, the
+Telegram status line and the visibility snapshot all mark the same windowed
+coverage) — plus `*.eml` files still sitting in the
 email-drop inbox dir (the same saved `queue/email-drop.json` config →
 `inboxDir` → `readEmailDropInbox` the drop pass scans: inbound mail no
 recorded-receipt source can see until `runEmailDropOnce` moves it into
