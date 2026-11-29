@@ -3867,18 +3867,21 @@ const PROPOSAL_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
  * `expireStaleRequests` applies, so a request about to age out ranks as the
  * deadline it really is. The store read covers only the newest
  * STORE_READ_BYTES tail: a `windowed` read leaves older records
- * unobserved, so the source reports 'degraded' — the items found are real
- * and list while `pending` stays the observed floor, never a complete
- * count passed off as fact (the same rule the proposals and slack sources
- * apply to truncated coverage). An unreadable store reports 'unavailable'; a
- * missing one 'missing' — never an empty queue passed off as fact.
+ * unobserved, and a read that skipped damaged rows leaves records
+ * unobserved inside the window, so the source reports 'degraded' — the
+ * items found are real and list while `pending` stays the observed floor,
+ * never a complete count passed off as fact (the same rule the proposals
+ * and slack sources apply to truncated coverage). An unreadable store
+ * reports 'unavailable'; a missing one 'missing' — never an empty queue
+ * passed off as fact.
  */
 function requestItems(read: typeof readCommsRequests, now: () => number, ttlOverride?: number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   let result: CommsRequestsRead;
   try { result = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   if (result.status === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
   if (result.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
-  const state: UnifiedInboxSourceState = result.windowed === true ? 'degraded' : 'healthy';
+  const state: UnifiedInboxSourceState =
+    result.windowed === true || (result.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
   // A malformed store row must never take the whole inbox down.
   const candidates = result.requests.filter(r =>
     r !== null && typeof r === 'object' &&

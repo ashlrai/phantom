@@ -102,7 +102,7 @@ function readStore(): { text: string; truncated: boolean } | null {
   }
 }
 
-function parseRequests(raw: string, truncated: boolean): CommsRequest[] {
+function parseRequests(raw: string, truncated: boolean): { requests: CommsRequest[]; skipped: number } {
   let text = raw;
   if (truncated) {
     // The first retained line is torn mid-record — drop it. Live records
@@ -112,23 +112,34 @@ function parseRequests(raw: string, truncated: boolean): CommsRequest[] {
     text = firstBreak < 0 ? '' : text.slice(firstBreak + 1);
   }
   const results: CommsRequest[] = [];
+  let skipped = 0;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) continue;
     try {
-      results.push(JSON.parse(t) as CommsRequest);
+      const row: unknown = JSON.parse(t);
+      // A record is a JSON object. A scalar/null/array line parses but is
+      // not a request — admitting it would crash the .status/.type reads
+      // every consumer makes, so it counts as a damaged row like a line
+      // that fails to parse at all.
+      if (row !== null && typeof row === 'object' && !Array.isArray(row)) {
+        results.push(row as CommsRequest);
+      } else {
+        skipped += 1;
+      }
     } catch {
       // skip malformed lines
+      skipped += 1;
     }
   }
-  return results;
+  return { requests: results, skipped };
 }
 
 function loadAll(): CommsRequest[] {
   try {
     const read = readStore();
     if (read === null) return [];
-    return parseRequests(read.text, read.truncated);
+    return parseRequests(read.text, read.truncated).requests;
   } catch {
     return [];
   }
@@ -146,6 +157,13 @@ export type CommsRequestsRead = {
    * Absent means the returned requests are the store's complete contents at
    * read time (the same `windowed` flag `readInboxEntries` reports). */
   windowed?: true;
+  /** Damaged retained rows the parse skipped and counted — lines that fail
+   * `JSON.parse` or yield a non-object (a scalar/null/array is not a
+   * request record). Present only when at least one row was skipped, so a
+   * consumer can tell a clean read from one that dropped records; the
+   * returned `requests` are then a proven floor, never the whole store.
+   * Absent on 'missing'/'unavailable' reads and on a fully-clean parse. */
+  skipped?: number;
 };
 
 /**
@@ -162,10 +180,12 @@ export function readCommsRequests(): CommsRequestsRead {
     }
     const read = readStore();
     if (read === null) return { status: 'unavailable', requests: [] };
+    const parsed = parseRequests(read.text, read.truncated);
     return {
       status: 'available',
-      requests: parseRequests(read.text, read.truncated),
+      requests: parsed.requests,
       ...(read.truncated ? { windowed: true as const } : {}),
+      ...(parsed.skipped > 0 ? { skipped: parsed.skipped } : {}),
     };
   } catch {
     return { status: 'unavailable', requests: [] };
@@ -326,6 +346,12 @@ export interface CommsQueueRead {
    * rather than the whole queue. Absent on a complete read and on
    * 'unavailable', where the window itself is unknown. */
   windowed?: true;
+  /** Damaged retained rows the store parse skipped and counted — present
+   * only when at least one was dropped, so the pending/sent counts are then
+   * a proven floor rather than the whole queue. Same passthrough
+   * `readCommsRequests` reports; absent on a clean parse and on
+   * 'unavailable'. */
+  skipped?: number;
 }
 
 /**
@@ -349,6 +375,7 @@ export function readCommsQueue(): CommsQueueRead {
     sent: requests.filter((r) => r.status === 'sent').length,
     outstanding: pickOutstanding(requests) ?? null,
     ...(read.windowed === true ? { windowed: true as const } : {}),
+    ...(read.skipped !== undefined ? { skipped: read.skipped } : {}),
   };
 }
 

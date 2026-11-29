@@ -1816,6 +1816,17 @@ describe('readUnifiedInbox comms requests', () => {
     expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 0 });
   });
 
+  it('reports degraded when the store read skipped damaged rows — items found still list', async () => {
+    const inbox = await readReq(() => ({ status: 'available', requests: [req()], skipped: 2 }));
+    expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'requests').map(i => i.id)).toEqual(['requests:req-1']);
+  });
+
+  it('reports degraded with a zero floor when a skipped read found no live requests', async () => {
+    const inbox = await readReq(() => ({ status: 'available', requests: [], skipped: 1 }));
+    expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 0 });
+  });
+
   it('scrubs secret-shaped request text and never copies option labels', async () => {
     const r = req({ text: 'Approve key sk-abcdefghijklmnop\nnow', options: ['yes', 'no'] });
     const inbox = await readReq(() => available([r]));

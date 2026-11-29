@@ -200,6 +200,34 @@ describe('readCommsRequests', () => {
     expect(read.requests.map((r) => r.id)).toEqual(['live']);
   });
 
+  it('counts damaged rows it skips — unparseable lines and non-object values', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live', options: ['y'], status: 'pending', createdAt: iso(NOW) };
+    writeFileSync(join(dir, 'requests.jsonl'), [
+      JSON.stringify(live),
+      '{not json',
+      'null',
+      '42',
+      '[1,2,3]',
+      JSON.stringify({ ...live, id: 'live-2' }),
+    ].join('\n') + '\n', 'utf8');
+    const read = readCommsRequests();
+    expect(read.status).toBe('available');
+    // Only the two object records are admitted; the torn line, the scalar,
+    // the null and the array each count as a damaged row skipped.
+    expect(read.requests.map((r) => r.id)).toEqual(['live', 'live-2']);
+    expect(read.skipped).toBe(4);
+    expect(read.windowed).toBeUndefined();
+  });
+
+  it('omits skipped on a clean parse so a complete read stays flag-free', () => {
+    seed([{ id: 'q', status: 'sent', sentAt: iso(NOW - HOUR) }]);
+    const read = readCommsRequests();
+    expect(read.status).toBe('available');
+    expect(read.skipped).toBeUndefined();
+  });
+
   it('reports unavailable when the store path is not a readable file', () => {
     const dir = join(tmpHome, '.ashlr', 'comms');
     mkdirSync(dir, { recursive: true });
@@ -254,6 +282,21 @@ describe('readCommsQueue', () => {
     // store's whole contents.
     seed([{ id: 'q', status: 'sent', sentAt: iso(NOW - HOUR) }]);
     expect(readCommsQueue().windowed).toBeUndefined();
+  });
+
+  it('propagates skipped so queue counts read as a floor over damaged rows', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'requests.jsonl'), [
+      JSON.stringify({ id: 'q', kind: 'test', type: 'question', text: 'q', options: ['y'], status: 'sent', sentAt: iso(NOW - HOUR), createdAt: iso(NOW - HOUR) }),
+      'not json at all',
+      'null',
+    ].join('\n') + '\n', 'utf8');
+    const queue = readCommsQueue();
+    expect(queue.status).toBe('available');
+    expect(queue.sent).toBe(1);
+    expect(queue.skipped).toBe(2);
+    expect(queue.windowed).toBeUndefined();
   });
 });
 

@@ -99,6 +99,16 @@ it('flags a tail-windowed request store so counts read as a floor', async () => 
   const result = await diagnose();
   expect(result.requests).toMatchObject({ pending: 1, outstanding: 0, windowed: true });
 });
+it('counts damaged request rows the store parse skipped so counts read as a floor', async () => {
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    JSON.stringify({ status: 'pending', type: 'question', text: 'live' }),
+    '{not json',
+    'null',
+  ].join('\n') + '\n');
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 1, outstanding: 0, skipped: 2 });
+  expect(result.requests.windowed).toBeUndefined();
+});
 it('reports unknown, not zero, when the request store is unreadable', async () => {
   rmSync(join(home, '.ashlr/comms/requests.jsonl'), { force: true });
   mkdirSync(join(home, '.ashlr/comms/requests.jsonl'));
