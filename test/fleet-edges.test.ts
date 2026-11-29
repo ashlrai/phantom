@@ -63,6 +63,16 @@ describe('fleet edges', () => {
     // Both filters compose: only the a->b note satisfies from=a and to=b.
     const pair = projectFleetEdges(rows, 2000, undefined, { from: value => value === 'a', to: value => value === 'b' });
     expect(pair).toEqual(fromA);
+    // The --with peer bound keeps only the peer→to direction: withPeer matches
+    // the from label while the to predicate must also hold — the same
+    // pairwise rule fleet bus-follow --with applies. Without a `to` predicate
+    // the bound matches nothing rather than widening.
+    const exchange = projectFleetEdges(rows, 2000, undefined,
+      { to: value => value === 'a', withPeer: value => value === 'b' });
+    expect(exchange).toEqual([
+      { from: { address: 'b', provider: null }, to: { address: 'a', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1001 },
+    ]);
+    expect(projectFleetEdges(rows, 2000, undefined, { withPeer: () => true })).toEqual([]);
     // A filter that matches nothing is an honest empty list, not an error.
     expect(projectFleetEdges(rows, 2000, undefined, { from: () => false })).toEqual([]);
   });
@@ -175,6 +185,46 @@ describe('fleet edges', () => {
       expect(readFleetEdges({ ...options, to: 'atlas' }).edges).toEqual([]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+  it('reads --with as the peer-to---to direction of the named exchange', () => {
+    const root = mkdtempSync(join(tmpdir(), 'fleet-edges-with-'));
+    const options = { root, now: () => 1000 };
+    const post = (id: string, from: string, to: string) => appendBusInbox(
+      { id, from, to, priority: 'P2', ttl: 5000, body: { text: 'private body' },
+        channel: 'bus', channel_ref: id, sender: { agent_id: from, vendor: 'openai', human: false, team: true }, external: false }, options);
+    try {
+      expect(post('ab', 'atlas', 'bob').status).toBe('posted');
+      expect(post('agent-ab', 'agent:atlas', 'bob').status).toBe('posted');
+      expect(post('ba', 'bob', 'atlas').status).toBe('posted');
+      expect(post('cd', 'carol', 'dave').status).toBe('posted');
+      // --to bob --with atlas keeps only atlas→bob links: the reverse bob→atlas
+      // direction and the unrelated carol→dave traffic stay out. With no
+      // registry the peer ref keeps exact-label matching, so agent:atlas —
+      // a different label — does not match yet.
+      const literal = readFleetEdges({ ...options, to: 'bob', with: 'atlas' });
+      expect(literal.edges).toEqual([
+        { from: { address: 'atlas', provider: 'openai' }, to: { address: 'bob', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1000 },
+      ]);
+      expect(literal.messages).toBe(1);
+      // The peer ref resolves through the registry like --from/--to: once
+      // atlas registers an alias, the alias spelling binds every label the
+      // identity answers to — handle, agent: address and alias alike.
+      expect(registerAgentIdentity({ handle: 'atlas', aliases: ['legacy-atlas'] }, options).status).toBe('created');
+      const exchange = readFleetEdges({ ...options, to: 'bob', with: 'legacy-atlas' });
+      expect(exchange.edges).toEqual([
+        { from: { address: 'agent:atlas', provider: 'openai' }, to: { address: 'bob', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1000 },
+        { from: { address: 'atlas', provider: 'openai' }, to: { address: 'bob', provider: null }, messages: 1, messagesLastHour: 1, lastAt: 1000 },
+      ]);
+      expect(exchange.messages).toBe(2);
+      expect(readFleetEdges({ ...options, to: 'bob', with: 'atlas' }).edges).toEqual(exchange.edges);
+      // --with composes with --from under AND: a sender both named and
+      // excluded by the pair matches nothing.
+      expect(readFleetEdges({ ...options, to: 'bob', with: 'atlas', from: 'carol' }).edges).toEqual([]);
+      // A peer nothing carries is an honest empty match, never an error.
+      expect(readFleetEdges({ ...options, to: 'bob', with: 'nobody' })).toMatchObject({ source: 'available', edges: [], messages: 0 });
+      // `with` without `to` is refused for direct callers exactly like the parsers refuse it.
+      expect(() => readFleetEdges({ ...options, with: 'atlas' })).toThrow('--with requires --to');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it('exposes the projection through agents edges', async () => {
     const out: string[] = [];
     expect(await runAgentsCli(['edges', '--json'], line => out.push(line))).toBe(0);
@@ -238,6 +288,10 @@ describe('fleet edges', () => {
       expect(parseFleetEdgesQuery({ windowMinutes: '60', from: 'atlas', to: 'agent:bob',
         channel: 'ops', topic: 'general' })).toEqual({ ok: true, options: {
         windowMinutes: 60, from: 'atlas', to: 'agent:bob', channel: 'ops', topic: 'general' } });
+      // `with` parses as the same printable-label ref and requires `to`.
+      expect(parseFleetEdgesQuery({ to: 'me', with: 'peer' }))
+        .toEqual({ ok: true, options: { to: 'me', with: 'peer' } });
+      expect(parseFleetEdgesQuery({ with: 'peer' }).ok).toBe(false);
       expect(parseFleetEdgesQuery({ windowMinutes: '1' })).toEqual({ ok: true, options: { windowMinutes: 1 } });
       expect(parseFleetEdgesQuery({ windowMinutes: '1440' })).toEqual({ ok: true, options: { windowMinutes: 1440 } });
     });
@@ -257,6 +311,7 @@ describe('fleet edges', () => {
         { windowMinutes: 'x'.repeat(40) }, { windowMinutes: '9'.repeat(40) },
         { from: '' }, { from: 'has space' }, { from: 'x'.repeat(129) },
         { to: 'bad label' }, { to: 'x'.repeat(129) },
+        { with: '' }, { with: 'has space' }, { with: 'x'.repeat(129) },
         { channel: '' }, { channel: 'Bad Room' }, { channel: 'UPPER' }, { channel: 'x'.repeat(33) },
         { topic: 'has space' }, { topic: 'UPPER' }, { topic: 'x'.repeat(33) },
         { since: '' }, { since: 'bogus' }, { since: '-5' }, { since: '0x10' }, { since: '9'.repeat(40) },
@@ -325,6 +380,26 @@ describe('fleet edges', () => {
       expect(JSON.parse(pair.out[0]!).edges).toHaveLength(1);
       const none = await run(['--root', root, '--from', 'nobody', '--json']);
       expect(JSON.parse(none.out[0]!).edges).toEqual([]);
+    });
+
+    it('passes --with through as the peer-to---to direction and requires --to', async () => {
+      const now = Date.now();
+      expect(post('ab', 'a', 'b', now).status).toBe('posted');
+      expect(post('ba', 'b', 'a', now).status).toBe('posted');
+      expect(post('cb', 'c', 'b', now).status).toBe('posted');
+      // --to b --with a keeps only a→b: the reverse b→a direction and the
+      // unrelated c→b traffic stay out.
+      const exchange = await run(['--root', root, '--to', 'b', '--with', 'a', '--json']);
+      expect(exchange.code).toBe(0);
+      expect(JSON.parse(exchange.out[0]!).edges).toEqual([
+        { from: { address: 'a', provider: 'openai' }, to: { address: 'b', provider: null }, messages: 1, messagesLastHour: 1, lastAt: now },
+      ]);
+      // --with without --to is a usage error, never a widened read.
+      const bare = await run(['--root', root, '--with', 'a', '--json']);
+      expect(bare.code).toBe(2);
+      // --with composes with --from under AND.
+      const both = await run(['--root', root, '--to', 'b', '--with', 'a', '--from', 'c', '--json']);
+      expect(JSON.parse(both.out[0]!).edges).toEqual([]);
     });
 
     it('passes --channel and --topic through to the same projection', async () => {
@@ -421,6 +496,8 @@ describe('fleet edges', () => {
         ['--window-minutes', 'abc'], ['--window-minutes', '60', '--window-minutes', '30'],
         ['--from'], ['--from', '--json'], ['--from', 'has space'], ['--from', ''],
         ['--from', 'a', '--from', 'b'], ['--to'], ['--to', '--json'], ['--to', 'a b'],
+        ['--with'], ['--with', '--json'], ['--with', 'a b'], ['--with', 'x'.repeat(129)],
+        ['--with', 'a', '--with', 'b'], ['--with', 'a'],
         ['--channel'], ['--channel', '--json'], ['--channel', 'Bad Room'], ['--channel', ''],
         ['--channel', 'a', '--channel', 'b'], ['--topic'], ['--topic', '--json'],
         ['--topic', 'has space'], ['--topic', 'x'.repeat(33)], ['--topic', 'a', '--topic', 'b'],

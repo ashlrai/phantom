@@ -898,6 +898,29 @@
  *     'duplicate' for that PR head forever) never became work, and the
  *     append-only file's growth past its own 8 MiB read bound — which
  *     makes every trigger refuse 'unavailable' — was invisible;
+ *   - the Devin review-observation journal's recurring gate refusals,
+ *     findings-fetch failures, per-producer findings load and its
+ *     oversize condition: the per-observation {v, at, repo, number,
+ *     headSha, key, state, reason?, findingsCount, findingsSampled,
+ *     engine, model, family, seatId} rows recordDevinReviewSignal
+ *     appends to review-signals.jsonl under the devin directory of the
+ *     Ashlr home on every applied merge-autopilot review — state the
+ *     journaled 'triggered'/'refused' subset (the dry-run 'planned'
+ *     prediction never journals), findingsCount the devin-bot item
+ *     count on the verified head or null when the fetch failed, and
+ *     the merge-state producer attribution, each null when the record
+ *     carried none (devinReviewSignalBacklogItems below). Until now
+ *     the journal had no reader at all — the sibling feed above folds
+ *     the trigger journal's attempt outcomes, while this one folds
+ *     what the gate actually observed — so recurring refusals (the
+ *     DevinPrReviewReason vocabulary minus the designed 'disabled'
+ *     hold; a refused 'duplicate' means an earlier 'requested' never
+ *     reached 'triggered' and the dedupe refuses that head forever),
+ *     recurring null findingsCount fetches, and devin-bot findings
+ *     recurring on one producer's PRs never became work, and the
+ *     file's growth past the writer's own 4 MiB append bound — which
+ *     silently stops capture while the reviews continue — was
+ *     invisible;
  *   - the fleet custody spawns ledger's recurring unwrapped reasons:
  *     the {schema, at, wrapped, engine, preflight_exit, reason?} rows
  *     appendCustodyRecord (src/core/run/custody-ledger.ts) appends to
@@ -3098,6 +3121,7 @@ import { rateLimitBacklogItems } from './rate-limit-backlog.js';
 import { asksLedgerBacklogItems } from './asks-backlog.js';
 import { queueVisitBacklogItems } from './queue-visit-backlog.js';
 import { devinReviewBacklogItems } from './devin-review-backlog.js';
+import { devinReviewSignalBacklogItems } from './devin-review-signal-backlog.js';
 import { custodyBacklogItems } from './custody-backlog.js';
 import { launchCostBacklogItems } from './launch-cost-backlog.js';
 import { knowledgeOutcomeBacklogItems } from './knowledge-outcome-backlog.js';
@@ -4724,6 +4748,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the 7-day window, truncated tails are stated as lower bounds, and
   // journal strings are scrubbed before they reach a prompt.
   await feed('devinReviewBacklogItems', () => devinReviewBacklogItems({ repo }));
+
+  // Devin review-observation journal: the per-observation
+  // {v, at, repo, number, headSha, key, state, reason?,
+  // findingsCount, findingsSampled, engine, model, family, seatId}
+  // rows recordDevinReviewSignal appends to review-signals.jsonl under
+  // the devin directory of the Ashlr home on every applied
+  // merge-autopilot review — state 'triggered'/'refused', the devin-bot
+  // findings count on the verified head (null when the fetch failed)
+  // and the merge-state producer attribution — become backlog items
+  // too (devinReviewSignalBacklogItems below). Until now the journal
+  // had no reader at all: it exists so recurring gate refusals (the
+  // DevinPrReviewReason vocabulary minus the designed 'disabled'
+  // hold), recurring findings-fetch failures and per-producer review
+  // findings load accumulate as evidence instead of evaporating after
+  // each sweep, and its growth past the writer's own 4 MiB append
+  // bound — which silently stops capture while reviews continue — was
+  // invisible. Same bounded no-follow tail read at the writer's bound,
+  // cells emit only at the recurring bars of rows across distinct UTC
+  // days AND distinct pull requests inside the 7-day window matched to
+  // rows whose recorded repo names the discovery target
+  // case-insensitively, truncated tails are stated as lower bounds,
+  // producer nulls render 'unknown' never guessed, and journal strings
+  // are scrubbed before they reach a prompt.
+  await feed('devinReviewSignalBacklogItems', () => devinReviewSignalBacklogItems({ repo }));
 
   // Custody spawns ledger: the fleet custody ledger's own audit trail —
   // one {schema, at, wrapped, engine, preflight_exit, reason?} row per

@@ -61,7 +61,7 @@ import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js'
 /** The printable routing-label rule every bus read's `--from`/`--to` filter validates. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const EDGE_KEYS = new Set(['windowMinutes', 'from', 'to', 'channel', 'topic',
+const EDGE_KEYS = new Set(['windowMinutes', 'from', 'to', 'with', 'channel', 'topic',
   'since', 'before', 'priority', 'kind', 'job', 'contains']);
 
 /**
@@ -79,8 +79,10 @@ export type FleetAgentEdgesArgs = FleetEdgesOptions;
  * key is optional — the link read has no required ref — and each takes
  * the same value rule `phm fleet edges` enforces on its flags:
  * `windowMinutes` stays an integer inside 1..1440 (the bound
- * `projectFleetEdges` would throw on is refused here instead), `from`
- * and `to` stay printable routing labels, `channel`/`topic` take
+ * `projectFleetEdges` would throw on is refused here instead), `from`,
+ * `to` and `with` stay printable routing labels (`with` additionally
+ * requires `to`, the pairwise exchange rule's addressed recipient),
+ * `channel`/`topic` take
  * the strict channel-name grammar every other bus read's room filters
  * enforce, and the row-slice fields take the shared bus-read rules —
  * `since`/`before` resolve through `parseSince` to a safe non-negative
@@ -101,11 +103,21 @@ export function parseFleetAgentEdgesArgs(args: Record<string, unknown>): FleetAg
     }
     options.windowMinutes = windowMinutes;
   }
-  const from = args.from, to = args.to;
+  const from = args.from, to = args.to, withPeer = args.with;
   if ((from !== undefined && (typeof from !== 'string' || !BUS_LABEL.test(from))) ||
-    (to !== undefined && (typeof to !== 'string' || !BUS_LABEL.test(to)))) return null;
+    (to !== undefined && (typeof to !== 'string' || !BUS_LABEL.test(to))) ||
+    (withPeer !== undefined && (typeof withPeer !== 'string' || !BUS_LABEL.test(withPeer)))) return null;
   if (from !== undefined) options.from = from as string;
   if (to !== undefined) options.to = to as string;
+  // `with` binds the `to` recipient's links to one peer's exchange — the same
+  // pairwise rule `fleet bus-follow --with` and `fleet bus-hops --with`
+  // apply; with no `to` there is no addressed recipient for the pairwise
+  // rule to name, so the combination is refused, never a widened or
+  // silently emptied read.
+  if (withPeer !== undefined) {
+    if (to === undefined) return null;
+    options.with = withPeer as string;
+  }
   const channel = args.channel, topic = args.topic;
   if ((channel !== undefined && (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success)) ||
     (topic !== undefined && (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success))) return null;
