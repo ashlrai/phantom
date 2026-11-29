@@ -690,9 +690,10 @@ one pending unit — showing a scrubbed snippet with its outbox stamp
 when the read still holds it and saying "reply text not in the current
 outbox read" when it does not, `since` the first recorded attempt and
 `expiresAt` null; source state is the read's own — `missing` a
-verified-absent ledger, `degraded` a tail-truncated read whose pending
-is a stated lower bound, `unavailable` an unreadable store — never an
-empty backlog passed off as fact; deep links `phm imessage replies`,
+verified-absent ledger, `degraded` a tail-truncated read or one that
+skipped damaged ledger rows (both leave pending a stated lower bound),
+`unavailable` an unreadable store — never an empty backlog passed off
+as fact; deep links `phm imessage replies`,
 `phm leader replies` and `phm comms send-owner`) — and the advisory coordination
 ledger's whole pending surface (the `fleet.coordination.v1` ledger at
 `~/.ashlr/fleet/coordination.jsonl`, through `readFleetCoordinationPending`

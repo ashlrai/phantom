@@ -573,9 +573,10 @@
  *               stays null: a failed or orphaned send waits for a pass or
  *               a decision, never a guessed deadline. `missing` is a
  *               verified-absent ledger, `degraded` a tail-truncated read
- *               (older rows unseen — pending is a stated lower bound),
- *               `unavailable` an unreadable store — never an empty backlog
- *               passed off as fact. Act: `phm imessage replies`, `phm
+ *               or one that skipped damaged rows (older or torn rows
+ *               unseen — pending is a stated lower bound), `unavailable`
+ *               an unreadable store — never an empty backlog passed off
+ *               as fact. Act: `phm imessage replies`, `phm
  *               leader replies`, `phm comms send-owner`.
  *   coordination  the advisory coordination ledger's (`fleet.coordination.v1`,
  *               `~/.ashlr/fleet/coordination.jsonl`) whole pending surface
@@ -4313,9 +4314,9 @@ function leaderNetworkItems(read: NonNullable<UnifiedInboxOptions['readLeaderNet
  * holds the text, an honest "not in the current outbox read" when it does
  * not — `since` the first recorded attempt, `expiresAt` null. Agent work —
  * a pass retry or a deliberate re-post — never Mason-blocking. `missing` is
- * a verified-absent ledger, `degraded` a truncated read whose pending is a
- * stated lower bound, `unavailable`/a throwing seam — never an empty list
- * passed off as fact.
+ * a verified-absent ledger, `degraded` a truncated read or one with skipped
+ * damaged rows whose pending is a stated lower bound, `unavailable`/a
+ * throwing seam — never an empty list passed off as fact.
  */
 async function leaderReplyItems(
   read: NonNullable<UnifiedInboxOptions['readLeaderReplies']>,
@@ -4355,7 +4356,11 @@ async function leaderReplyItems(
         : ['phm imessage replies --json', 'phm leader replies --json'],
     };
   });
-  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+  // A seam or ledger read that counted skipped damaged rows degrades the
+  // source even when it still labels itself 'healthy' — partial coverage
+  // never passes as a complete read.
+  const state = result.state === 'healthy' && result.skipped > 0 ? 'degraded' : result.state;
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
 /**

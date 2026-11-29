@@ -5193,7 +5193,7 @@ describe('readUnifiedInbox leader replies', () => {
     ...over,
   });
   const repliesLedger = (over: Partial<LeaderRepliesLedgerRead> = {}): LeaderRepliesLedgerRead => ({
-    state: 'healthy', items: [], ...over,
+    state: 'healthy', items: [], skipped: 0, ...over,
   });
   const readReplies = (r: LeaderRepliesLedgerRead, extra: Partial<UnifiedInboxOptions> = {}) =>
     read({ readLeaderReplies: async () => r, ...extra });
@@ -5281,6 +5281,15 @@ describe('readUnifiedInbox leader replies', () => {
     expect(throwing.items.filter(i => i.source === 'leader-replies')).toHaveLength(0);
   });
 
+  it('degrades a read that counted skipped damaged rows even when it labels itself healthy', async () => {
+    const inbox = await readReplies(repliesLedger({
+      state: 'healthy', skipped: 2,
+      items: [replyPending({ hash: HASH_A, state: 'failed', failedAttempts: 1 })],
+    }));
+    expect(inbox.sources['leader-replies']).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'leader-replies')).toHaveLength(1);
+  });
+
   it('reads the real ledger and resolves reply text through the outbox journals', async () => {
     const imessageDir = join(runsDir, 'imessage');
     mkdirSync(imessageDir, { recursive: true, mode: 0o700 });
@@ -5305,7 +5314,9 @@ describe('readUnifiedInbox leader replies', () => {
     writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'), '## 2026-11-07T09:30:00Z\nstandup moved to 9\n', { mode: 0o600 });
 
     const inbox = await read();
-    expect(inbox.sources['leader-replies']).toEqual({ state: 'healthy', pending: 2 });
+    // The torn line is counted and degrades the read — partial coverage
+    // never passes as a complete ledger.
+    expect(inbox.sources['leader-replies']).toEqual({ state: 'degraded', pending: 2 });
     const items = inbox.items.filter(i => i.source === 'leader-replies');
     expect(items).toHaveLength(2);
 
@@ -5335,8 +5346,9 @@ describe('readUnifiedInbox leader replies', () => {
     writeFileSync(join(imessageDir, 'leader-sent.jsonl'), 'not json at all\n', { mode: 0o600 });
     chmodSync(join(imessageDir, 'leader-sent.jsonl'), 0o600);
     const garbage = await read();
-    // On-contract rows: none — a readable ledger with no valid rows is healthy-empty.
-    expect(garbage.sources['leader-replies']).toEqual({ state: 'healthy', pending: 0 });
+    // On-contract rows: none — but the unreadable line is counted, so the
+    // read degrades rather than pass damaged coverage off as healthy-empty.
+    expect(garbage.sources['leader-replies']).toEqual({ state: 'degraded', pending: 0 });
 
     rmSync(join(imessageDir, 'leader-sent.jsonl'));
     mkdirSync(join(imessageDir, 'leader-sent.jsonl'), { recursive: true });

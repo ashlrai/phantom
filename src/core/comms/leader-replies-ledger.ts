@@ -35,7 +35,9 @@
  *    fabricated total.
  *  - Rows count only under the writer's contract: a parseable ISO `at`, a
  *    'start' marker or 64-hex replyTextHash, and the closed status
- *    vocabulary. A malformed line is skipped, never guessed.
+ *    vocabulary. A malformed line is skipped, never guessed — and counted:
+ *    every skipped row degrades the read, so a ledger with damaged rows
+ *    never reports 'healthy' over partial coverage.
  *  - Hashes are reply-content fingerprints — counted and carried as item
  *    identity, never emitted as text. Reply text resolves only through the
  *    outbox journals the leader already writes for Mason; when the bounded
@@ -102,6 +104,11 @@ export interface LeaderReplyPending {
 export interface LeaderRepliesLedgerRead {
   state: 'healthy' | 'missing' | 'degraded' | 'unavailable';
   items: readonly LeaderReplyPending[];
+  /** Non-blank ledger lines the tolerant fold could not use — unparseable
+   * JSON, a non-object row, or a row failing the writer's `{at, hash,
+   * status}` contract. Any skipped row degrades `state` to 'degraded', so
+   * partial coverage never passes as a complete read; 0 on a clean fold. */
+  skipped: number;
 }
 
 interface HashFold {
@@ -124,27 +131,30 @@ export async function readLeaderRepliesLedger(
 ): Promise<LeaderRepliesLedgerRead> {
   try {
     const file = join(imessageStateDir(options.runsDir), LEADER_REPLIES_LEDGER_FILE);
-    if (!existsSync(file)) return { state: 'missing', items: [] };
+    if (!existsSync(file)) return { state: 'missing', items: [], skipped: 0 };
     const read = readPrivateFileTailCapped(file, LEDGER_MAX_BYTES);
-    if (read === null) return { state: 'unavailable', items: [] };
+    if (read === null) return { state: 'unavailable', items: [], skipped: 0 };
 
     // Last-status-per-hash over every on-contract row, the same fold
     // readClaimed applies — file order is append order, so the last row
-    // seen for a hash is its current claim state.
+    // seen for a hash is its current claim state. Damaged lines are
+    // counted, never folded: a skipped row could be the outcome that
+    // resolves a pending claim, so partial coverage must not read healthy.
     const folds = new Map<string, HashFold>();
+    let skipped = 0;
     for (const line of read.text.split('\n')) {
       const trimmed = line.trim();
       if (trimmed === '') continue;
       let value: unknown;
-      try { value = JSON.parse(trimmed); } catch { continue; }
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+      try { value = JSON.parse(trimmed); } catch { skipped += 1; continue; }
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) { skipped += 1; continue; }
       const row = value as Record<string, unknown>;
       const atMs = typeof row['at'] === 'string' ? Date.parse(row['at']) : NaN;
       const hash = row['hash'];
       const status = row['status'];
       if (!Number.isFinite(atMs) || typeof hash !== 'string' ||
         (hash !== 'start' && !HASH_RE.test(hash)) ||
-        typeof status !== 'string' || !STATUSES.has(status)) continue;
+        typeof status !== 'string' || !STATUSES.has(status)) { skipped += 1; continue; }
       if (hash === 'start') continue;
       const fold = folds.get(hash) ?? {
         lastStatus: status as LedgerStatus, lastAtMs: atMs,
@@ -168,7 +178,7 @@ export async function readLeaderRepliesLedger(
       else if (fold.lastStatus === 'pending' && nowMs - fold.lastAtMs > LEADER_REPLIES_ORPHAN_STALE_MS) pending.set(hash, fold);
     }
     if (pending.size === 0) {
-      return { state: read.truncated ? 'degraded' : 'healthy', items: [] };
+      return { state: read.truncated || skipped > 0 ? 'degraded' : 'healthy', items: [], skipped };
     }
 
     // Resolve each owed hash to the newest outbox entry carrying the same
@@ -204,8 +214,8 @@ export async function readLeaderRepliesLedger(
       const bm = b.since === null ? 0 : Date.parse(b.since);
       return bm - am || a.hash.localeCompare(b.hash);
     });
-    return { state: read.truncated ? 'degraded' : 'healthy', items };
+    return { state: read.truncated || skipped > 0 ? 'degraded' : 'healthy', items, skipped };
   } catch {
-    return { state: 'unavailable', items: [] };
+    return { state: 'unavailable', items: [], skipped: 0 };
   }
 }
