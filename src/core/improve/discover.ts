@@ -3355,6 +3355,7 @@ import { boardNotifyBacklogItems } from './board-notify-backlog.js';
 import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.js';
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
+import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
@@ -6879,6 +6880,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // scorecard and carries no repository column
   // (scorecardTrendBacklogItems below).
   await feed('scorecardTrendBacklogItems', () => scorecardTrendBacklogItems({ repo }));
+
+  // Scorecard history journal health (~/.ashlr/scorecard-history/
+  // <YYYY-MM>.jsonl): snapshotScorecardIfDue self-throttles appends to
+  // a daily cadence but its ONLY caller is the Verse fleet-history
+  // service — runScorecardHistoryMaintenance attempts a pass at most
+  // hourly and only while GET /api/verse/fleet/history trend views are
+  // being served, so journal freshness depends on someone viewing the
+  // console; scorecard.ts names the daemon loop.ts tick as the better
+  // long-term home and it was never wired. The trend fold above goes
+  // deliberately silent once the newest snapshot ages past its own 48h
+  // freshness bound — correct for regression evidence, but it leaves
+  // the journal's own health unwatched: a frozen or dead snapshot
+  // pipeline, a present journal whose every row fails validation, and
+  // a fleet whose console simply went unviewed all read as the same
+  // clean empty source while every scorecard trend signal, the Growth
+  // charts and the fleet-history API go dark together
+  // (scorecardHistoryBacklogItems below). 'journal-stale' needs at
+  // least one valid record whose newest timestamp sits more than four
+  // missed daily write opportunities (96h) behind the fold clock —
+  // past the trend fold's freshness gate and a normal demand-driven
+  // weekend; 'journal-empty' needs a present journal the worker saw
+  // content in (files, rows, invalid rows or unreadable files) yet
+  // produced zero valid records, with io-error and
+  // unsupported-platform stop reasons excluded as read-failure states
+  // that say nothing about contents; missing journals, failed reads
+  // and withheld platforms stay quiet, degraded reads are quoted
+  // inside the prompts, and only the fleet's own repository inherits
+  // the items since the journal describes this install's fleet
+  // scorecard and carries no repository column.
+  await feed('scorecardHistoryBacklogItems', () => scorecardHistoryBacklogItems({ repo }));
 
   // Scheduled disk-maintenance journals (~/.ashlr/logs/
   // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's
