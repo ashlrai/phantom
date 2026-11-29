@@ -4803,7 +4803,9 @@ match and a body with no discriminator never matching, so "only the
 `work.post` announcements" or "only `worker-handoff` assignments" is one
 filtered read; `matched: true` scans the whole retained store
 and returns `matched`, the count of every filter-matched row, while
-`messages` still caps at `limit`; `group.presence` heartbeats are observations
+`messages` still caps at `limit` and `omitted` reports the matched rows
+beyond the shown page — 0 when every match is shown; `group.presence`
+heartbeats are observations
 with their own read and never appear as mail of any kind; claimable work and
 worker-handoff items
 additionally carry `held`/`holder` — the same hold evidence
@@ -5021,7 +5023,9 @@ with no discriminator never matching — so "only the room's `work.result`
 posts" is one filtered read;
 `matched: true` scans the whole retained store and returns `matched`, the
 count of every filter-matched post, while `messages` still caps at
-`limit`; claimable work and worker-handoff posts additionally carry
+`limit` and `omitted` reports the matched posts beyond the shown page —
+0 when every match is shown; claimable work and worker-handoff posts
+additionally carry
 `held`/`holder` — the same hold evidence `readAgentInbox` and
 `readBusEnvelopeById` report, read once per page, `held` null when a hold
 store cannot be read, never proven free — and bodies that declare a

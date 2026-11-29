@@ -152,24 +152,24 @@ describe('fleet_bus_channel reader', () => {
     // store's end — resuming there would skip the unshown matches. The
     // adapter reports the same honest resume point the CLI does.
     const read: typeof readAgentChannel = () => okPage({
-      matched: 3,
+      matched: 3, omitted: 1,
       messages: [message({ cursor: 4 }), message({ cursor: 7 })],
       nextCursor: 9,
     });
     const result = await readFleetBusChannel(
       parseFleetBusChannelArgs({ channel: 'ops', matched: true })!, { read });
-    expect(result).toMatchObject({ status: 'ok', matched: 3, nextCursor: 7 });
+    expect(result).toMatchObject({ status: 'ok', matched: 3, omitted: 1, nextCursor: 7 });
     expect(result.messages).toHaveLength(2);
   });
 
   it('keeps the store-end cursor when every match fits the page', async () => {
     const read: typeof readAgentChannel = () => okPage({
-      matched: 2,
+      matched: 2, omitted: 0,
       messages: [message({ cursor: 4 }), message({ cursor: 7 })],
     });
     const result = await readFleetBusChannel(
       parseFleetBusChannelArgs({ channel: 'ops', matched: true })!, { read });
-    expect(result).toMatchObject({ status: 'ok', matched: 2, nextCursor: 9 });
+    expect(result).toMatchObject({ status: 'ok', matched: 2, omitted: 0, nextCursor: 9 });
   });
 
   it('omits matched when the page did not count the whole store', async () => {
