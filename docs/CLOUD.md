@@ -2081,7 +2081,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   least halved against a >=5 baseline, the newest persisted eval
   resolve rate down >=10 points to <=70% of the prior on >=20-task
   reports, cost per merged change up >=50%
-  from a positive baseline, proposals filed or rejection lessons
+  from a positive baseline or recorded tokens per realized merge
+  (cost.totalTokensIn/totalTokensOut over cost.mergedChanges) up
+  >=50% on >=3-merge endpoints, proposals filed or rejection lessons
   written stalled at zero against theirs, judge calls stalled at zero
   while the newest endpoint still filed >=3 proposals, judge failure
   rate up >=15 points to >=25% on >=10-call endpoints,
@@ -2091,7 +2093,11 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recorded memory footprint (RSS·hours per memory-accounted job) up
   >=50% on >=5-job endpoints, or verified skill-card writes
   ('skill-library:written' decision rows) stalled at zero against a
-  >=1 prior-window baseline; the snapshot's byEngine split folds the
+  >=1 prior-window baseline; the cost section's own capped flag
+  emits when the newest endpoint records the per-proposal join
+  bound was hit — its degraded sourceQuality is the evidence, so
+  the healthy+complete gate that guards the numeric reads cannot
+  apply to the flag itself; the snapshot's byEngine split folds the
   same endpoint comparison per (engine, model) cell — a lane that
   recorded >=3 realized merges at the baseline, kept >=3 dispatches
   coming and recorded zero realized merges at the newest endpoint
