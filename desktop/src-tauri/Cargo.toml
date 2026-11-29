@@ -1,6 +1,6 @@
 [package]
 name = "ashlr-desktop"
-version = "3.30.97"
+version = "3.30.98"
 description = "Phantom — engineering agent workbench"
 authors = ["Mason Wyatt <mason@ashlr.ai>"]
 license = "MIT"
