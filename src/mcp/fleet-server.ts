@@ -1121,7 +1121,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_claims',
-      description: 'Read live advisory claims from the server-owned ledger using the same filters as `phm fleet coordination claims`. Filters apply before the newest-50 page. Tasks are capped at 200 characters. coverage.matched and coverage.omitted report filtered counts, or null when the ledger is unknown. This tool is read-only and returns no messages, proposals or lease material.',
+      description: 'Read live advisory claims from the server-owned ledger using the same filters as `phm fleet coordination claims`. Filters apply before the newest-50 page. Tasks are capped at 200 characters. coverage.parsedTotal counts live claims before filtering, coverage.matched counts matches before pagination, and coverage.omitted counts matches outside the page. All three counts are null when the ledger is unknown. This tool is read-only and returns no messages, proposals or lease material.',
       inputSchema: {
         type: 'object',
         properties: {

@@ -17,7 +17,7 @@ describe('coordination claims projection (376)', () => {
     expect(view.claims.map(c => c.id)).toEqual(Array.from({ length: 50 }, (_, i) => `claim-${54 - i}`));
     expect(input.claims[0]?.id).toBe('claim-0');
     expect(view).toMatchObject({ v: 1, source: 'coordination-ledger', state: 'known', expiredClaims: 3, asOf: new Date(now).toISOString(),
-      coverage: { matched: 55, omitted: 5 } });
+      coverage: { parsedTotal: 55, matched: 55, omitted: 5 } });
   });
 
   it('caps task text and projects ISO timestamps with rounded expiry', () => {
@@ -29,14 +29,14 @@ describe('coordination claims projection (376)', () => {
   it('reports reader failure as unknown ownership', () => {
     expect(projectCoordinationClaims(null, now)).toEqual({ v: 1, source: 'coordination-ledger',
       state: 'unknown', claims: [], expiredClaims: null, asOf: new Date(now).toISOString(),
-      coverage: { matched: null, omitted: null },
+      coverage: { parsedTotal: null, matched: null, omitted: null },
       reason: 'coordination ledger: reader failed' });
   });
 
   it('preserves an unknown board without projecting its rows', () => {
     const view = projectCoordinationClaims({ ...board([claim]), state: 'unknown', expiredClaims: null }, now);
     expect(view).toMatchObject({ state: 'unknown', claims: [], expiredClaims: null,
-      coverage: { matched: null, omitted: null }, reason: 'coordination ledger: reader failed' });
+      coverage: { parsedTotal: null, matched: null, omitted: null }, reason: 'coordination ledger: reader failed' });
   });
 
   it('excludes injected lease material and non-claim sections', () => {
