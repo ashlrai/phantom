@@ -2098,7 +2098,19 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   emits when the newest endpoint records the per-proposal join
   bound was hit — its degraded sourceQuality is the evidence, so
   the healthy+complete gate that guards the numeric reads cannot
-  apply to the flag itself; the snapshot's byEngine split folds the
+  apply to the flag itself; the capability section's own recorded
+  availability flag emits when the newest endpoint records state
+  'unavailable' where the baseline endpoint recorded 'observed' —
+  the eval report store's 'missing' shape (no persisted swe-bench
+  report) or 'degraded' shape (the eval directory read threw,
+  'eval-report-read-error') — quoting both endpoints' state, the
+  newest sourceQuality.sourceState and recorded reason and the
+  prior's last persisted report, read directly off the section
+  body since the unavailable shape's degraded or missing
+  sourceQuality is the evidence the healthy+complete gate cannot
+  apply to, while capability-resolve-drop and every numeric
+  capability read go dark for as long as the section stays down;
+  the snapshot's byEngine split folds the
   same endpoint comparison per (engine, model) cell — a lane that
   recorded >=3 realized merges at the baseline, kept >=3 dispatches
   coming and recorded zero realized merges at the newest endpoint

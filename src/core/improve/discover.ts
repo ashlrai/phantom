@@ -2739,8 +2739,10 @@
  *     every one failed to verdict, proposals that waited twice as long
  *     for judgment or whose verdict waits doubled at the tail while the
  *     median held, filed proposals that increasingly carried no usable
- *     diff, and proposal, lesson and verified-skill-card writers that
- *     silently stalled never became work
+ *     diff, proposal, lesson and verified-skill-card writers that
+ *     silently stalled, and a capability section whose recorded
+ *     availability flipped from observed to unavailable — taking every
+ *     numeric capability read dark while it lasts — never became work
  *     (scorecardTrendBacklogItems below). A (window, signal)
  *     cell emits only when the window's newest snapshot sits inside the
  *     freshness bound, a same-window snapshot at least 7 days older
@@ -2763,8 +2765,13 @@
  *     (RSS·hours per memory-accounted job) up >=50% on >=5-job
  *     endpoints, verified skill-card writes stalled at zero against a
  *     >=1 prior baseline, the cost section's own recorded join-cap
- *     flag, and the byEngine split's per-(engine, model) merge-stall
- *     and cost-rise cells under the same endpoint rules; a frozen
+ *     flag, the capability section's recorded availability flipping
+ *     from 'observed' to 'unavailable' — read directly off the section
+ *     body since the unavailable shape's degraded or missing
+ *     sourceQuality is the evidence the healthy+complete endpoint gate
+ *     cannot apply to — and the byEngine split's per-(engine, model)
+ *     merge-stall and cost-rise cells under the same endpoint rules; a
+ *     frozen
  *     journal, degraded
  *     endpoints, thin series and improving moves all emit nothing,
  *     degraded reads are stated inside the prompts, and only the

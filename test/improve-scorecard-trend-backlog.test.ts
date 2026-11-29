@@ -932,12 +932,14 @@ describe('scorecardTrendBacklogItems', () => {
     expect(await run(mk(observedCapability(12, 40), observedCapability(8, 15)))).toEqual([]);
     // A newest report under the same bar cannot speak either.
     expect(await run(mk(observedCapability(5, 15)))).toEqual([]);
-    // An unavailable section has no observed report to compare.
-    expect(await run(mk({
+    // An unavailable section has no observed report for resolve-drop
+    // to compare — the observed→unavailable transition is
+    // capability-unavailable's claim, the only item this emits.
+    expect((await run(mk({
       sourceQuality: { sourceState: 'missing', complete: true, reasons: [] },
       state: 'unavailable',
       reason: 'no swe-bench report has been persisted',
-    }))).toEqual([]);
+    }))).map((i) => i.id)).toEqual(['fleet-scorecard-7d-capability-unavailable']);
     // An observed state without a latest report records no resolve rate.
     expect(await run(mk({
       sourceQuality: { sourceState: 'healthy', complete: true, reasons: [] },
@@ -945,6 +947,86 @@ describe('scorecardTrendBacklogItems', () => {
     }))).toEqual([]);
     // Improvement emits nothing.
     expect(await run(mk(observedCapability(24, 40), observedCapability(12, 40)))).toEqual([]);
+  });
+
+  const unavailableCapability = (
+    sourceState: 'missing' | 'degraded', reason: string,
+  ): FleetScorecard['capability'] => ({
+    sourceQuality: sourceState === 'missing'
+      ? { sourceState: 'missing', complete: true, reasons: [] }
+      : { sourceState: 'degraded', complete: false, reasons: ['eval-report-read-error'] },
+    state: 'unavailable',
+    reason,
+  });
+
+  it('emits a capability-unavailable item when an observed baseline goes dark at the newest endpoint', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: capabilityHistory(
+        unavailableCapability('missing', 'no swe-bench report has been persisted to ~/.ashlr/eval/ — the harness needs a real dataset'),
+        observedCapability(24, 40, 'engine-a', iso(9 * DAY)),
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-capability-unavailable']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.title).toContain('capability');
+    expect(item.prompt).toContain("'observed'");
+    expect(item.prompt).toContain("'unavailable'");
+    expect(item.prompt).toContain("'missing'");
+    expect(item.prompt).toContain('24/40 tasks via engine-a');
+    expect(item.prompt).toContain('no swe-bench report has been persisted');
+    expect(item.prompt).toContain('.ashlr/eval/');
+    expect(item.prompt).toContain('ashlr eval swe-bench');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('emits capability-unavailable for the degraded read-error shape and quotes its recorded reason', async () => {
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom',
+      history: capabilityHistory(
+        unavailableCapability('degraded', 'failed to read persisted eval reports'),
+        observedCapability(12, 40, 'engine-b', iso(3 * DAY)),
+      ),
+      now: new Date(NOW),
+    });
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-capability-unavailable']);
+    expect(items[0]!.prompt).toContain("'degraded'");
+    expect(items[0]!.prompt).toContain('failed to read persisted eval reports');
+    expect(items[0]!.prompt).toContain('12/40 tasks via engine-b');
+  });
+
+  it('keeps capability-unavailable honest: dark baselines, recoveries, healthy endpoints and malformed sections stay quiet', async () => {
+    const run = (newestCap: FleetScorecard['capability'], priorCap: FleetScorecard['capability']) =>
+      scorecardTrendBacklogItems({
+        repo: 'ashlrai/phantom',
+        history: capabilityHistory(newestCap, priorCap),
+        now: new Date(NOW),
+      });
+    const observed = observedCapability(24, 40);
+    const missing = unavailableCapability('missing', 'no swe-bench report has been persisted');
+    const degraded = unavailableCapability('degraded', 'failed to read persisted eval reports');
+    // Already dark at the baseline endpoint — not a new regression.
+    expect(await run(missing, degraded)).toEqual([]);
+    expect(await run(degraded, missing)).toEqual([]);
+    // Recovery emits nothing — the item simply stops re-adding.
+    expect(await run(observed, missing)).toEqual([]);
+    // Observed at both endpoints is the healthy steady state.
+    expect(await run(observed, observed)).toEqual([]);
+    // A capability section carrying neither recorded state cannot speak.
+    expect(await run(
+      { sourceQuality: SQ, state: 'bogus' } as unknown as FleetScorecard['capability'],
+      observed,
+    )).toEqual([]);
+    // A frozen journal cannot evidence a current transition.
+    const frozen = capabilityHistory(missing, observed);
+    const shifted = history(frozen.records.map((r) => ({
+      ...r, ts: new Date(Date.parse(r.ts) - 3 * DAY).toISOString(),
+    })));
+    expect(await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: shifted, now: new Date(NOW),
+    })).toEqual([]);
   });
 
   it('evaluates the 30d window independently and ids cells by window', async () => {
