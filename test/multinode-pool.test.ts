@@ -224,7 +224,13 @@ describe('SSH routing and device-local provider lanes', () => {
       '/Users/air/.opencode/bin/codex', '/Users/air/bin/codex',
       '/Users/air/.cargo/bin/codex', '/Users/air/go/bin/codex',
       '/Users/air/.proto/shims/codex', '/Users/air/.deno/bin/codex',
-      '/usr/bin/codex', '/bin/codex', '/snap/bin/codex']);
+      '/usr/bin/codex', '/bin/codex', '/snap/bin/codex',
+      '/home/linuxbrew/.linuxbrew/bin/codex', '/run/current-system/sw/bin/codex',
+      '/nix/var/nix/profiles/default/bin/codex', '/var/lib/flatpak/exports/bin/codex',
+      '/Users/air/.nix-profile/bin/codex',
+      '/Users/air/.local/state/nix/profiles/profile/bin/codex',
+      '/Users/air/.guix-profile/bin/codex', '/Users/air/snap/bin/codex',
+      '/Users/air/.local/share/flatpak/exports/bin/codex']);
     expect(resolveProviderBinary('codex', { home: '/Users/air', executable: path => path === '/Users/air/.npm-global/bin/codex' }))
       .toBe('/Users/air/.npm-global/bin/codex');
   });
