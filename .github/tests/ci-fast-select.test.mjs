@@ -237,6 +237,25 @@ test('workflow and script edits select their node and m30 tests', (t) => {
   assert.deepEqual(r.node, ['.github/tests/ci-x.test.mjs']);
 });
 
+test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'scripts/nested/deep.test.mjs': 'export {};\n',
+    'scripts/notes.txt': 'notes\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // No stem convention ties a scripts suite to one script, so any scripts/
+  // change runs the whole set — the same rule verify-changed applies.
+  for (const path of ['scripts/foo.mjs', 'scripts/notes.txt', 'scripts/foo.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), ['scripts/foo.test.mjs', 'scripts/nested/deep.test.mjs'], path);
+  }
+  const outside = planned(dir, ['test/unrelated.test.ts']);
+  assert.deepEqual(outside.node, []);
+});
+
 test('CLI registry edits select the anti-drift suite that reads the dispatch switch as text', (t) => {
   const { dir, commit } = repo(t, {
     'src/cli/index.ts': 'export {};\n',
