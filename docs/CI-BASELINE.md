@@ -68,6 +68,17 @@ freshness unknown even when it contains no recognizable failure or test pass.
 Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
 only when they carry no parseable failure or per-test pass output. The
+ci.yml per-OS gate jobs (Gate (linux), Gate (windows), Gate (macos)) do
+check out, but unpinned, so on `pull_request` they resolve to the event
+merge commit and can never prove the head — the checkout's own
+`git log -1` receipt names the merge sha. They only re-aggregate their
+`needs` verdicts through `.github/scripts/ci-os-gate.mjs` — evidence the
+needed jobs already carry in verified logs — so a log whose every Run
+step is the checkout action or that aggregator, whose only non-head
+receipt is that merge-commit `git log -1`, and which carries no parseable
+failure or per-test pass output is inert: the receipt is excused and the
+job drops from evidence the same way; any other step, binding receipt or
+failure shape keeps the run unknown. The
 default reporter's green-module pass lines are expected from checkout jobs
 that never bound a receipt, so they neither verify nor poison a run; any
 other consumable evidence in an unverifiable log keeps the run unknown.

@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -64,6 +64,32 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
           : '##[group]Run node <<\'NODE\'\nError: Secret scan (diff) concluded failure\n##[error]Process completed with exit code 1.\n';
         return success(gateLog);
       }
+      if (endpoint.includes('/jobs/31/') || endpoint.includes('/jobs/41/') || endpoint.includes('/jobs/141/')) {
+        // ci.yml's per-OS gate jobs check out unpinned and run only
+        // ci-os-gate.mjs; on pull_request the checkout resolves to the
+        // merge commit, so the log can never prove the head.
+        const failed = !endpoint.includes('/jobs/31/');
+        return success([
+          '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+          'with:',
+          '  fetch-depth: 1',
+          '  persist-credentials: false',
+          '##[endgroup]',
+          '##[group]Determining the checkout info',
+          '##[endgroup]',
+          '[command]/usr/bin/git log -1 --format=%H',
+          'e'.repeat(40),
+          '##[group]Run node .github/scripts/ci-os-gate.mjs',
+          'node .github/scripts/ci-os-gate.mjs',
+          'shell: /usr/bin/bash -e {0}',
+          'env:',
+          '  GATE_NEEDS: {"fast-gate":{"result":"failure","outputs":{}}}',
+          '##[endgroup]',
+          failed ? 'fast-gate concluded failure' : 'OS gate passed: fast-gate=skipped, install-smoke-linux=skipped',
+          ...(failed ? ['##[error]Process completed with exit code 1.'] : []),
+          'Post job cleanup.',
+        ].join('\n'));
+      }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
       const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
@@ -98,6 +124,9 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
       } else {
         const jobs: { id: number; name?: string; conclusion: string; head_sha: string }[] = [{ id: isMaster ? 10 : secondPr ? 120 : 20, conclusion: (isMaster ? options.masterJobConclusion : options.prJobConclusion) ?? conclusion, head_sha }];
         if (options.gate) jobs.push({ id: isMaster ? 11 : secondPr ? 121 : 21, name: 'Merge Gate', conclusion: (isMaster ? options.masterJobConclusion : options.prJobConclusion) ?? conclusion, head_sha });
+        // The per-OS gate jobs pass on master (their needs are skipped
+        // there) and fail on PRs, whose fast-gate job fails in fixtures.
+        if (options.osGate) jobs.push({ id: isMaster ? 31 : secondPr ? 141 : 41, name: 'Gate (linux)', conclusion: isMaster ? 'success' : (options.prJobConclusion ?? 'failure'), head_sha });
         if (isMaster && options.extraMasterJob) jobs.push({ id: 30, conclusion: options.extraMasterJob, head_sha });
         if (!isMaster && options.extraPrJob) jobs.push({ id: secondPr ? 140 : 40, conclusion: options.extraPrJob, head_sha });
         value = { total_count: jobs.length, jobs };
@@ -478,6 +507,40 @@ describe('CI baseline evidence', () => {
       const poisoned = await analyzeCiBaseline('owner/repo', github({ gate: true, gateEvidence }).gh);
       expect(poisoned.groups).toEqual([]);
       expect(poisoned.freshness.every(p => p.state === 'unknown')).toBe(true);
+    }
+  });
+  it('drops bare os-gate aggregator logs that cannot prove an unpinned PR checkout', async () => {
+    // ci.yml's gate-* jobs run on every event with an unpinned checkout, so
+    // on pull_request their logs resolve to the merge commit and can never
+    // verify. They only re-aggregate `needs` verdicts the member jobs
+    // already evidence in head-verified logs, so the run must still verify
+    // through them instead of reading unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ osGate: true, prEvent: 'pull_request' }).gh);
+    expect(report.groups[0]).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', prs: [1, 2], master: 'fail' });
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const flake = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, osGate: true, prEvent: 'pull_request' }).gh);
+    expect(flake.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+  });
+  it('keeps os-gate-shaped logs carrying real evidence poisoning the run', async () => {
+    // The drop applies only while the log carries nothing the analyzer
+    // consumes: a parseable failure or any Run step beyond checkout and
+    // ci-os-gate.mjs inside an otherwise bare gate log keeps the whole run
+    // unknown rather than losing unattributed evidence.
+    for (const extra of [
+      'FAIL  |unit| test/example.test.ts > owner status > reports delivery',
+      '##[group]Run npm test\n##[endgroup]',
+    ]) {
+      const { gh } = github({ osGate: true, prEvent: 'pull_request' });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        return /\/jobs\/(41|141)\/logs$/.test(args[1] ?? '')
+          ? { ...result, stdout: `${result.stdout}\n${extra}\n` }
+          : result;
+      });
+      expect(report.freshness.every(p => p.state === 'unknown')).toBe(true);
+      // Verified master evidence still groups on its own; no poisoned PR
+      // run may be attributed to it.
+      expect(report.groups.every(g => g.prs.length === 0)).toBe(true);
     }
   });
   it('accepts the source-binding receipt as checkout proof', async () => {

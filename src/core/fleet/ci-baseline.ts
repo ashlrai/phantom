@@ -1415,6 +1415,34 @@ const CI_STEP_NODE_TEST = /^node\s+--test(?:\s|$)/;
 const CI_STEP_GATE = /^node\s+\.github\/scripts\/([A-Za-z0-9][A-Za-z0-9._-]*\.mjs)(?=\s|$)/;
 const CI_STEP_FAILED = /^##\[error\]Process completed with exit code \d+\.$/;
 
+// ci.yml's per-OS gate jobs (gate-linux, gate-windows, gate-macos) run on
+// every event through `if: always()` but check out unpinned, so on
+// pull_request they resolve to the event merge commit and can never prove
+// the head. They only re-aggregate their `needs` verdicts through
+// ci-os-gate.mjs -- evidence the needed jobs already carry in head-verified
+// logs -- so a log whose every Run step is the checkout action or that
+// aggregator is inert: its merge-commit `git log -1` receipt is excused
+// and the job drops from evidence like a checkout-less aggregator. Any
+// other step (setup-node, a test run, a second script), a bare `Run`
+// group, a binding receipt, or failure/pass output keeps the run unknown.
+const OS_GATE_SCRIPT = 'node .github/scripts/ci-os-gate.mjs';
+const CHECKOUT_USES = /^actions\/checkout@/;
+
+function bareOsGateLog(output: string[]): boolean {
+  let sawRun = false;
+  let sawGate = false;
+  for (const line of output) {
+    const run = CI_STEP_GROUP.exec(line);
+    if (run === null) continue;
+    sawRun = true;
+    const command = run[1]?.trim();
+    if (command === OS_GATE_SCRIPT) { sawGate = true; continue; }
+    if (command !== undefined && CHECKOUT_USES.test(command)) continue;
+    return false;
+  }
+  return sawRun && sawGate;
+}
+
 function parseCiScriptGateFailures(log: string): Failure[] {
   const out: Failure[] = [];
   // idle: no step context. script: collecting a Run block's script lines.
@@ -2350,16 +2378,45 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
         return null;
       }
       const output = lines(r.stdout);
+      // ci.yml's per-OS gate jobs (gate-linux, gate-windows, gate-macos)
+      // run on every event through `if: always()` but check out unpinned,
+      // so on pull_request they resolve to the event merge commit: the
+      // checkout's own `git log -1` receipt names the merge sha, never the
+      // head, and no `ref:` echo or binding receipt can verify them. They
+      // only re-aggregate `needs` verdicts through ci-os-gate.mjs --
+      // evidence the needed jobs already carry in head-verified logs -- so
+      // a log whose every Run step is the checkout action or that
+      // aggregator and which carries no consumable output is inert: its
+      // merge receipt is excused below and the job drops from evidence
+      // like the checkout-free aggregators. Any other step, a binding
+      // receipt, or failure/pass output keeps the run unknown. Evaluated
+      // lazily so only jobs reaching a non-head receipt or the
+      // unverifiable branch pay for the scan.
+      let inertGate: boolean | undefined;
+      const gateInert = () => inertGate ??= bareOsGateLog(output) &&
+        !output.some(line => PASS_LINE.test(line)) &&
+        parseBaselineFailures(r.stdout, repo).length === 0;
       // Every direct checkout receipt must identify the analyzed head,
       // including when a log reports both forms of proof.
       let directProof = false;
+      let excusedMergeReceipt = false;
       for (const [index, line] of output.entries()) {
         const bound = BOUND_LINE.exec(line);
         const gitLog = /(?:^|\/)git log -1 --format=%H$/.test(line);
         if (!bound && !gitLog) continue;
-        if ((bound ? bound[1] : output[index + 1]) !== head) return null;
-        directProof = true;
+        const proven = bound ? bound[1] : output[index + 1];
+        if (proven === head) { directProof = true; continue; }
+        // The one excused mismatch: an inert os-gate log's git-log
+        // receipt of the merge commit its unpinned pull_request checkout
+        // resolved to. A binding receipt or any other non-head proof is
+        // still fatal.
+        if (bound === null && /^[a-f0-9]{40}$/.test(proven ?? '') && gateInert()) {
+          excusedMergeReceipt = true;
+          continue;
+        }
+        return null;
       }
+      if (excusedMergeReceipt && directProof) return null;
       if (directProof) {
         result.push({ conclusion: job.conclusion, text: r.stdout });
         continue;
@@ -2375,12 +2432,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       }
       // Aggregator jobs that never check out the workspace (Merge Gate,
       // release autotag) cannot emit the checkout SHA this check requires.
-      // Their logs are dropped from evidence only when they carry nothing
-      // the analyzer consumes; any recognizable failure or pass output in
-      // an unverifiable log keeps the whole run unknown rather than letting
-      // unattributed evidence pass as head-verified.
-      if (output.some(line => CHECKOUT_GROUP.test(line) || PASS_LINE.test(line)) ||
-          parseBaselineFailures(r.stdout, repo).length > 0) return null;
+      // An inert os-gate log drops the same way; any recognizable failure
+      // or pass output in an unverifiable log keeps the whole run unknown
+      // rather than letting unattributed evidence pass as head-verified.
+      if (!gateInert() &&
+          (output.some(line => CHECKOUT_GROUP.test(line) || PASS_LINE.test(line)) ||
+           parseBaselineFailures(r.stdout, repo).length > 0)) return null;
     }
     return { entries: result, incomplete };
   }
