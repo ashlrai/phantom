@@ -2801,6 +2801,28 @@
  *     (restockPrecheckParkBacklogItems below). Until now the file had
  *     no reader anywhere in src/; items emit only for the fleet's own
  *     repository since the ledger describes this install's restocker;
+ *   - the dispatcher's admission-ranking snapshot: the
+ *     queue/ranking.json document the pinned dispatcher's candidate
+ *     pass rewrites every tick — one admission_rank decision per
+ *     ready.tsv candidate carrying mergeRate, sampled/unknown launch
+ *     counts, score and the reason the 24h yield-group join could or
+ *     could not score it ('observed_merge_rate_24h',
+ *     'unknown_sample', 'unknown_outcomes', or a DONE-NOOP
+ *     retirement) — whose only reader was queue/batches.ts's
+ *     five-minute-fresh live report, so a ranker that kept flying
+ *     blind — most of the ready queue carrying unknown-evidence
+ *     reasons, or whole cohorts flooring at score 0.1 on launches
+ *     that never resolved — never became work
+ *     (admissionRankingBacklogItems below). An unknown-evidence cell
+ *     emits only while distinct unknown-reason jobs reach the bar AND
+ *     hold at least half the ready decisions inside the freshness
+ *     window; an unresolved-outcomes cell emits at its own
+ *     distinct-job bar; DONE-NOOP retirements count as context since
+ *     each wrote its own jobs.jsonl outcome row, a stale or
+ *     future-dated stamp emits nothing, malformed entries are
+ *     counted never guessed, and items emit only for the fleet's own
+ *     repository since the snapshot describes this install's
+ *     dispatcher and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3029,6 +3051,7 @@ import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
 import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog.js';
+import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6484,6 +6507,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // and only the fleet's own repository inherits the items since the
   // ledger describes this install's restocker.
   await feed('restockPrecheckParkBacklogItems', () => restockPrecheckParkBacklogItems({ repo }));
+
+  // Dispatcher admission-ranking snapshot (queue/ranking.json under the
+  // runs dir): the pinned dispatcher's own per-candidate verdict on
+  // whether the 24h yield-group join can score the ready queue — the
+  // mergeRate/score/reason each admission_rank decision records. Until
+  // now the file's only reader was queue/batches.ts's five-minute-fresh
+  // live report, so a ranker flying blind — most ready jobs carrying
+  // unknown_sample/unknown_outcomes reasons, or cohorts flooring at
+  // 0.1 on launches that never resolved — never became work.
+  // admissionRankingBacklogItems emits an unknown-evidence cell at the
+  // distinct-job and dominance bars and an unresolved-outcomes cell at
+  // its own bar, fresh stamps only, and only the fleet's own repository
+  // inherits the items since the snapshot describes this install's
+  // dispatcher.
+  await feed('admissionRankingBacklogItems', () => admissionRankingBacklogItems({ repo }));
   return { items, errors };
 }
 
