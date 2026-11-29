@@ -3502,6 +3502,7 @@ import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
 import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
 import { orchestrationBacklogItems } from './orchestration-backlog.js';
 import { routerQueueBacklogItems } from './router-queue-backlog.js';
+import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7563,6 +7564,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the <runsDir>/queue/router-queue.md dispatch queue the
   // unified-inbox router-queue source already folds.
   await feed('routerQueueBacklogItems', () => routerQueueBacklogItems({ repo }));
+
+  // Resource-live sidecar health (state/resource-live.json plus its
+  // resource-live-history.json and resource-evidence.json siblings
+  // under the runs dir): `phm usage resource-live` — run by hand or by
+  // the daemon capacity publisher — is the only writer, and every
+  // quota consumer reads it through tolerant parsers that turn
+  // missing, oversized, malformed or off-contract files into "no
+  // prior state". Until now none of the three files had a reader in
+  // the improvement backlog, so a stalled refresh (the sidecar's own
+  // next_poll_at passing unmet while readings age past
+  // RESOURCE_LIVE_STALE_MS), a contract drift that silently darkens
+  // every allowance, one allowance's verified evidence stopping while
+  // the loop stays fresh, the 7-day history file losing samples the
+  // sidecar still carries, a codex reset-bank status reporting the
+  // bank unreadable inside the consumer's currency bound, or an
+  // unreadable evidence file freezing every custom source never became
+  // work. resourceLiveBacklogItems emits a schedule cell on the
+  // writer's own committed wake, a contract cell naming every
+  // deviation from the engine's resource-live.v1 shape, per-allowance
+  // cells capped at four on corroborated evidence darkness (never on
+  // a bare unverified reason, never on verified readings, never on
+  // expired catalog entries), a history cell when the 7-day series
+  // loses samples the sidecar records, a reset-status cell inside the
+  // consumer's own staleness bound, and an evidence cell on file-level
+  // problems; items emit only for the fleet's own repository since
+  // the sidecar describes this install's allowances.
+  await feed('resourceLiveBacklogItems', () => resourceLiveBacklogItems({ repo }));
   return { items, errors };
 }
 
