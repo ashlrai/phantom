@@ -64,6 +64,32 @@ describe('readNodesPlan', () => {
     expect(plan.nodes.every(n => n.suggested_slots !== 'unknown')).toBe(true);
   });
 
+  it('does not replan a ready row whose job already runs on a computer', async () => {
+    // The claim bridge runs a ready row as `ready:<job>:<attempt>`; while
+    // that router job lives, the row is placed work — the plan must not
+    // suggest a second computer take it (the same exclusion planOffload
+    // applies). node-b's two live claims also fill its advertised slots, so
+    // the one still-queued row can only land on this computer.
+    const busy: NodesRegistry = {
+      source: 'pool-witness', selfNode: 'node-a',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' },
+      state: { version: 'drive.nodes.v1', sequence: 9, observedAt: NOW - 1_000,
+        nodes: [node('node-a', { slots: 1 }),
+          node('node-b', { caps: ['claude', 'codex', 'pack:claude-file'] })],
+        leader: null,
+        jobs: ['RQ-REVIEW-j1', 'RQ-REVIEW-j2'].map((job, i) => ({
+          id: `ready:${job}:${i + 1}`, state: 'running' as const, owner: 'acme',
+          claim: { nodeId: 'node-b', session: 1, jobId: `ready:${job}:${i + 1}`, token: 5 + i, leaderToken: 4, expiresAt: NOW + 30_000 },
+        })) } satisfies NodesState,
+    };
+    const view = deps(() => tailnet([peer('node-b', true)]), busy);
+    const plan = await readNodesPlan({ view, readQueue: async () => queueOf([
+      job('RQ-REVIEW-j1', 'claude', 1), job('RQ-REVIEW-j2', 'claude', 2), job('RQ-REVIEW-j3', 'claude', 3)]) });
+    expect(plan.assignable.map(a => [a.job, a.node])).toEqual([['RQ-REVIEW-j3', 'node-a']]);
+    expect(plan.unassigned).toBe(0);
+    expect(plan.reasons).toContain('2 jobs are already running on a computer and are not replanned');
+  });
+
   it('keeps unknown unknown: unreadable queue and unmeasured slots', async () => {
     const view = deps(() => tailnet([peer('node-b', true)]), registry([node('node-a'), node('node-b', { slots: undefined })]));
     const plan = await readNodesPlan({ view, readQueue: async () => { throw new Error('no queue'); } });
