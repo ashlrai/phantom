@@ -3129,6 +3129,28 @@
  *     and emits only for the fleet's own repository since guidance
  *     describes this install's operator-to-session channel and
  *     carries no repo column;
+ *   - the release announce pass's milestone observation journal:
+ *     runDefaultReleaseAnnouncement fires on every leader tick and
+ *     is the fleet's only scheduled reader of the release milestones
+ *     — 'published' (the newest GitHub release's desktop assets
+ *     uploaded) and 'feed-ready' (the public updater feed serving
+ *     that version) — but its NOT-live verdicts used to leave no
+ *     trace: planReleaseAnnouncement declined to post, the announce
+ *     state stayed unadvanced, and the sent-notice ledgers record
+ *     only milestones that succeeded, so a release whose updater
+ *     feed never came up or whose publication never confirmed was
+ *     invisible to discovery. appendReleaseLiveObservation now
+ *     writes one bounded row per announce read to
+ *     <leaderRoot>/release-live-observations.jsonl — consecutive
+ *     identical verdicts collapse to a 30-minute heartbeat, any
+ *     status or reason change writes immediately — and
+ *     releaseLiveBacklogItems folds a (kind, version) cell only
+ *     while the journal's newest row still records it dark, at the
+ *     eight-adverse-row / two-UTC-day / six-hour bars inside the
+ *     7-day window with a fresh (<=24h) newest row, truncated tails
+ *     stated as lower bounds, and items emitted only for the
+ *     fleet's own repository since the journal describes this
+ *     install's release pipeline for ashlrai/phantom;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3361,6 +3383,7 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
+import { releaseLiveBacklogItems } from './release-live-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
@@ -6945,6 +6968,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // ledger is indistinguishable from a feature never used
   // (scorecardSourceBacklogItems below).
   await feed('scorecardSourceBacklogItems', () => scorecardSourceBacklogItems({ repo }));
+
+  // Release announce observation journal (<leaderRoot>/
+  // release-live-observations.jsonl): runDefaultReleaseAnnouncement
+  // fires on every leader tick and is the fleet's only scheduled
+  // reader of the release milestones — 'published' (desktop assets
+  // uploaded) and 'feed-ready' (the public updater feed serving the
+  // version). Its NOT-live verdicts used to leave no trace: no
+  // announcement, no error, nothing a fold could count, so a release
+  // whose updater feed never came up was invisible. The announce pass
+  // now journals one bounded row per read (consecutive identical
+  // verdicts collapse to a 30-minute heartbeat) and this feed folds a
+  // (kind, version) cell — 'feed-dark' or 'published-dark' — only
+  // while the journal's newest row still records it dark, with at
+  // least eight adverse rows across two UTC days spanning six hours
+  // inside a seven-day window and a fresh (<=24h) newest row
+  // (releaseLiveBacklogItems below).
+  await feed('releaseLiveBacklogItems', () => releaseLiveBacklogItems({ repo }));
 
   // Scheduled disk-maintenance journals (~/.ashlr/logs/
   // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's
