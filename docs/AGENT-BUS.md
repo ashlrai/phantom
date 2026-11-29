@@ -3523,6 +3523,11 @@ admitted/filtered pair `peers read`'s admitted/messages reports, so a filtered
 pass answers "N work.post admitted, M matched" and never looks like a dry page
 it is not: `admitted` 0 is a genuinely dry page, while `admitted` greater than
 `matched` means the filters (not the bus) held work back for a later pass. The
+result's `skipped` reports the same verified damaged-row coverage `peers read`,
+`fleet_bus_inbox` and `phm agents bus status`'s peer-inbox probe report — the
+tolerant scan's whole-store count, 0 on a clean scan — so a dispatch over a
+partially-readable store never passes its admitted/matched counts off as
+complete coverage it did not verify. The
 kind/peer-kind/thread/result dimensions a `work.post` never carries, `--frame`
 and `--reply-to`/`--thread` stay refused; a malformed filter refuses the whole
 call before any lock, journal or queue write.
