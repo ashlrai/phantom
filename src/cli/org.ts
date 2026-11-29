@@ -333,9 +333,11 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // A first run on a machine with no org.toml must not dead-end: name the
       // probed file and print the same guidance join/show give — where a copy
       // comes from and how to start a new org — instead of a bare skip notice.
+      // --json carries it too: a parsing consumer never sees the text line, so
+      // `message` holds the same remediation `error.message` gives join/show.
       return print({ schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: file ?? orgFile() },
+        file: file ?? orgFile(), message: err.message },
       `Team org not configured; planning skipped. ${err.message}`);
     }
     return orgFailure(json, command, err);
