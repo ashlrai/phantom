@@ -11,7 +11,12 @@
  * plus metrics/jobs.jsonl (ready/parked supply and parked dependency rows
  * via readFleetQueue with depDetail), and queue/slots.json (lane targets,
  * floors, ceilings and holds via readLaneTargets), and HOLD (operator lane
- * holds). An optional --repo pass
+ * holds). When the dispatcher's market inputs are readable — the same
+ * slots.json/models.json/budget-overrides.json/adaptive.json/router-queue.md
+ * set `phm fleet unfed` replays — the planner also scores each lane's hinted
+ * ready rows through the shared work market, so a starved-lane gap counts
+ * only rows the market would not reject there (a quota-exhausted or
+ * capability-less lane is blocked, not starved). An optional --repo pass
  * adds the read-only `gh pr list` rebase-coverage read so uncovered
  * conflicting bridge PRs can outrank local gaps; without --repo that gap
  * class is simply unmeasured, never guessed.
@@ -27,15 +32,25 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { explainFleetAdmission, type FleetAdmissionReport } from '../../cli/fleet-admission.js';
+import { readyHints } from './unfed-capacity.js';
 import { readFleetQueue, readSource, type FleetQueueV1, type Source } from './runs-parked-queue.js';
 import { clampLocalTarget, LOCAL_LANE } from './local-capacity.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
 import { readLaneTargets, type LaneTargetsV1 } from './runs-lane-targets.js';
 import { readRebaseStatus } from './rebase-status.js';
-import { LOCAL_LANES } from './unfed-market.js';
+import {
+  derivedRowCodes, marketContext, marketLaneView, LOCAL_LANES,
+  type ReadyMarketRow, type UnfedMarketInputs,
+} from './unfed-market.js';
 
 const DISPATCHER_MAX_AGE_MS = 60_000; // Two 30-second dispatcher ticks.
 const MAX_HOLD_BYTES = 64 * 1024;
+/** ready.tsv bound — the same window readFleetQueue applies to the file. */
+const MARKET_READY_MAX_BYTES = 2 * 1024 * 1024;
+/** router-queue.md is append-mostly Markdown history; give it a wider bound (as `phm fleet unfed` does). */
+const MARKET_ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
+/** slots/models/budget/adaptive are small dispatcher projections. */
+const MARKET_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
 export const FLEET_AUTOPILOT_SCHEMA = 'fleet.autopilot.v1';
 /** A lane is over-deep (holdable at the cap) when its READY depth exceeds target × this factor. */
@@ -58,12 +73,32 @@ export interface AutopilotRebaseRepo {
   staleHeadOnly: number | null;
 }
 
+/**
+ * Work-market evidence for the launchable replay: the raw input texts the
+ * shared market port parses (`phm fleet unfed` reads the same files) plus the
+ * deduped runnable ready rows. When present and slots.json parses, each lane's
+ * hinted rows are scored through `derivedRowCodes`, so starvation counts only
+ * rows the market would not reject on that lane. Absent or null leaves
+ * starvation on the queue's ready count — market-unmeasured stays the
+ * status-quo approximation, never a guessed zero.
+ */
+export interface FleetAutopilotMarket {
+  /** Raw market inputs and the evaluation instant (epoch ms) for adaptive-signal freshness. */
+  inputs: UnfedMarketInputs;
+  /** Runnable ready rows with resolved market requirements, first row per job id. */
+  rows: ReadyMarketRow[];
+  /** status.json per-lane `healthy` flags — the dispatcher's local-executor verdict (omlx). */
+  healthy?: ReadonlyMap<string, boolean>;
+}
+
 export interface FleetAutopilotState {
   generatedAt: string;
   sources: AutopilotSources;
   admission: FleetAdmissionReport | null;
   queue: FleetQueueV1 | null;
   slots: LaneTargetsV1 | null;
+  /** Market replay inputs; null/absent when the ready read or slots.json was not verifiably readable. */
+  market?: FleetAutopilotMarket | null;
   /** Lane names from a readable operator HOLD file, if available. */
   operatorHolds?: ReadonlySet<string>;
   /** Local workers memory allows right now (phm local capacity); null/absent when unknown, which leaves the lane target alone. */
@@ -95,18 +130,29 @@ export async function readFleetAutopilotState(
 ): Promise<FleetAutopilotState> {
   const runsDir = opts.runsDir ?? join(homedir(), '.ashlr-runs');
   const now = opts.now ?? (() => new Date());
-  const [status, queue, slots, rebase, localWorkers, holds] = await Promise.all([
-    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number }> => {
+  const [status, queue, slots, rebase, localWorkers, holds, marketFiles] = await Promise.all([
+    (async (): Promise<{ source: Source; report: FleetAdmissionReport | null; tick?: number; healthy?: Map<string, boolean> }> => {
       try {
         const text = await (opts.statusText ?? ((path) => readFile(path, 'utf8')))(join(runsDir, 'queue', 'status.json'));
         const snapshot = JSON.parse(text);
         const tick = typeof snapshot?.last_tick === 'string' ? Date.parse(snapshot.last_tick) : NaN;
         const admission = snapshot?.admission;
+        // The dispatcher's per-lane `healthy` flag gates local executors
+        // (omlx) in the market replay; absent or non-boolean stays unknown.
+        const healthy = new Map<string, boolean>();
+        const laneRows = snapshot?.lanes;
+        if (typeof laneRows === 'object' && laneRows !== null) {
+          for (const [name, row] of Object.entries(laneRows)) {
+            const flag = typeof row === 'object' && row !== null
+              ? (row as Record<string, unknown>).healthy : undefined;
+            if (typeof flag === 'boolean') healthy.set(name, flag);
+          }
+        }
         if (!hasAdmissionDecision(admission?.admit, admission?.decision) ||
             (admission.ts !== undefined && admission.ts !== snapshot.last_tick)) {
-          return { source: 'degraded', report: null };
+          return { source: 'degraded', report: null, healthy };
         }
-        return { source: 'healthy', report: explainFleetAdmission(snapshot), tick };
+        return { source: 'healthy', report: explainFleetAdmission(snapshot), tick, healthy };
       } catch (error) {
         return { source: (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'degraded', report: null };
       }
@@ -141,14 +187,44 @@ export async function readFleetAutopilotState(
     })(),
     opts.localWorkers?.().catch(() => null),
     readSource(join(runsDir, 'HOLD'), MAX_HOLD_BYTES, false),
+    // The work-market replay inputs — the same files `phm fleet unfed`
+    // reads. Every one is optional: a missing or over-bound file degrades its
+    // slice (or the whole replay when slots.json will not parse), never to a
+    // wrong eligibility verdict.
+    Promise.all([
+      readSource(join(runsDir, 'queue', 'ready.tsv'), MARKET_READY_MAX_BYTES, false),
+      readSource(join(runsDir, 'queue', 'router-queue.md'), MARKET_ROUTER_QUEUE_MAX_BYTES, false),
+      readSource(join(runsDir, 'queue', 'slots.json'), MARKET_FILE_MAX_BYTES, false),
+      readSource(join(runsDir, 'models.json'), MARKET_FILE_MAX_BYTES, false),
+      readSource(join(runsDir, 'queue', 'budget-overrides.json'), MARKET_FILE_MAX_BYTES, false),
+      readSource(join(runsDir, 'queue', 'adaptive.json'), MARKET_FILE_MAX_BYTES, false),
+    ]),
   ]);
   const generatedAt = now();
+  const [readyMarket, routerQueueMd, slotsMarket, modelsMarket, budgetMarket, adaptiveMarket] = marketFiles;
   const age = generatedAt.getTime() - (status.tick ?? NaN);
   const fresh = age >= 0 && age <= DISPATCHER_MAX_AGE_MS;
+  // The replay runs only on a verified-complete ready.tsv read: a degraded or
+  // missing read would parse as zero supply and could silence real starvation.
+  const market: FleetAutopilotMarket | null = readyMarket.state === 'healthy'
+    ? {
+        inputs: {
+          slots: slotsMarket.text || null,
+          models: modelsMarket.text || null,
+          budget: budgetMarket.text || null,
+          adaptive: adaptiveMarket.text || null,
+          hold: holds.text || null,
+          routerQueue: routerQueueMd.text || null,
+          nowMs: generatedAt.getTime(),
+        },
+        rows: readyHints(readyMarket.text, routerQueueMd.text || null).rows,
+        ...(status.healthy !== undefined && status.healthy.size > 0 ? { healthy: status.healthy } : {}),
+      }
+    : null;
   return {
     generatedAt: generatedAt.toISOString(),
     sources: { status: status.source === 'healthy' && !fresh ? 'degraded' : status.source, queue: queue.source, slots: slots.source, rebase: rebase.source },
-    admission: fresh ? status.report : null, queue: queue.view, slots: slots.view, rebase: rebase.repos,
+    admission: fresh ? status.report : null, queue: queue.view, slots: slots.view, market, rebase: rebase.repos,
     ...(holds.state === 'healthy' ? { operatorHolds: new Set(holds.text.split(/\s+/u).filter(Boolean)) } : {}),
     ...(opts.localWorkers ? { localWorkers: localWorkers ?? null } : {}),
   };
@@ -188,6 +264,13 @@ export interface AutopilotLane {
   queued: number | null;
   /** Launchable READY rows from ready.tsv; null when the queue read is not healthy. */
   ready: number | null;
+  /**
+   * Hinted ready rows the shared work market would not reject on this lane
+   * (no rejection codes from `derivedRowCodes`); null when the market inputs
+   * were not measured or the lane lacks running/target evidence. Counts only
+   * rows whose resolved hint names this lane — lane-open supply stays shared.
+   */
+  launchable: number | null;
   parked: number | null;
   /** Dependency-parked rows still waiting on merges, when measured. */
   depWaiting: number | null;
@@ -224,7 +307,7 @@ function cleanLane(value: string): string {
   }).join('').trim();
 }
 
-/** Lane utilization joined across admission (status.json), the ready queue and slots.json. */
+/** Lane utilization joined across admission (status.json), the ready queue, slots.json and — when measured — the shared work market. */
 export function autopilotLanes(state: FleetAutopilotState): AutopilotLane[] {
   const queueOk = state.queue !== null && state.sources.queue === 'healthy';
   const readyByLane = new Map((state.queue?.byLane ?? []).map((row) => [row.lane, row]));
@@ -234,6 +317,20 @@ export function autopilotLanes(state: FleetAutopilotState): AutopilotLane[] {
     depWaiting.set(lane, (depWaiting.get(lane) ?? 0) + 1);
   }
   const slotsByLane = new Map((state.slots?.lanes ?? []).map((row) => [row.lane, row]));
+  // The market replay scores each lane's hinted rows once per lane view; a
+  // null context (slots.json absent or unparseable) leaves launchable
+  // unmeasured rather than guessing eligibility.
+  const market = state.market ?? null;
+  const marketCtx = market === null ? null : marketContext(market.inputs);
+  const hintedRows = new Map<string, ReadyMarketRow[]>();
+  if (marketCtx !== null && market !== null) {
+    for (const row of market.rows) {
+      if (row.hint === null) continue;
+      const bucket = hintedRows.get(row.hint);
+      if (bucket === undefined) hintedRows.set(row.hint, [row]);
+      else bucket.push(row);
+    }
+  }
   const names = new Set<string>([
     ...(state.admission?.lanes ?? []).map((row) => row.lane),
     ...(state.slots?.lanes ?? []).map((row) => row.lane),
@@ -254,11 +351,24 @@ export function autopilotLanes(state: FleetAutopilotState): AutopilotLane[] {
     const held = state.operatorHolds?.has(lane) === true || admit?.held === true ||
       slot?.held === true || (admit === null && slot?.heldReason != null);
     const free = held || running === null || target === null ? null : Math.max(0, target - running);
+    let launchable: number | null = null;
+    if (marketCtx !== null && market !== null && running !== null && target !== null) {
+      const view = marketLaneView(lane, running, target, admit?.held === true, marketCtx,
+        market.healthy?.get(raw) ?? market.healthy?.get(lane) ?? null);
+      launchable = 0;
+      for (const row of hintedRows.get(lane) ?? []) {
+        const codes = derivedRowCodes(row, lane, view);
+        // `deferred_after_selection` alone means the market passed the row —
+        // it waits on deferral, batch or tick order, not on a rejection.
+        if (codes.length === 1 && codes[0] === 'deferred_after_selection') launchable += 1;
+      }
+    }
     return {
       lane,
       running, target,
       queued: admit?.queued ?? null,
       ready: queuedRow?.ready ?? (queueOk ? 0 : null),
+      launchable,
       parked: queuedRow?.parked ?? (queueOk ? 0 : null),
       depWaiting: depWaiting.get(raw) ?? depWaiting.get(lane) ?? (queueOk ? 0 : null),
       held, freeSlots: free,
@@ -324,14 +434,19 @@ export function planFleetAutopilot(state: FleetAutopilotState): AutopilotReport 
   }
 
   // starved-lane: launchable work queued while running under target (not held).
+  // When the market replay measured the lane, `launchable` — hinted rows with
+  // no market rejection — is the waiting count: a lane whose every hinted row
+  // the market rejects (quota, capability, tier, cost class) is blocked, not
+  // starved, and earns no gap. Unmeasured markets keep the ready count.
   for (const lane of lanes) {
-    const waiting = lane.ready;
-    if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target || !waiting || waiting <= 0) continue;
+    const waiting = lane.launchable ?? lane.ready;
+    if (lane.held || lane.running === null || lane.target === null || lane.running >= lane.target
+        || waiting === null || waiting <= 0) continue;
     gaps.push({
       kind: 'starved-lane', lane: lane.lane,
       severity: 80 + Math.min(waiting, 15) + (lane.running === 0 ? 5 : 0),
       detail: `'${lane.lane}' runs ${lane.running} of target ${lane.target} with ${waiting} launchable job${waiting === 1 ? '' : 's'} waiting${atCap ? ' while the fleet sits at the cap' : ' under the cap'}.`,
-      evidence: { running: lane.running, target: lane.target, waiting, ready: lane.ready, queued: lane.queued, atCap, nonCapClosed },
+      evidence: { running: lane.running, target: lane.target, waiting, ready: lane.ready, launchable: lane.launchable, queued: lane.queued, atCap, nonCapClosed },
     });
   }
 
