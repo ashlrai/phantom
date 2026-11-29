@@ -21,6 +21,13 @@
  * `--root` and the MCP server's fixed roots can never disagree about which
  * log or registry a filtered hop read consults. Omitted, both resolve their
  * own production defaults exactly as the MCP read always has.
+ *
+ * The ok result reports the same honest-truncation pair every bounded bus
+ * read serves: `matched` counts the filter hits inside the bounded scanned
+ * window — a lower bound when `truncated` reports rows beyond it, never a
+ * fleet-wide total the bounded read cannot prove — and `omitted` counts the
+ * matched hops beyond the shown `limit` page, so a capped read never passes
+ * a truncated slice off as the whole match set.
  */
 import { join } from 'node:path';
 import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from './bus-hoplog.js';
@@ -159,7 +166,7 @@ export function readBusHops(input: BusHopsArgs = {}, options: BusHopsReadOptions
   };
   if (tail.state !== 'ok' || tail.hops === null) {
     return {
-      ...meta, hops: null, matched: null, usageSummary: null,
+      ...meta, hops: null, matched: null, omitted: null, usageSummary: null,
       returnedHops: null, skippedRows: null, truncated: null,
     };
   }
@@ -196,6 +203,10 @@ export function readBusHops(input: BusHopsArgs = {}, options: BusHopsReadOptions
   }));
   return {
     ...meta, sourceState: 'ok' as const, hops, matched: matchedHops.length,
+    // `omitted` is the matched hops beyond the shown `limit` page inside the
+    // scanned window — matched = returnedHops + omitted on every read, the
+    // same honest-truncation pair the other bounded bus reads report.
+    omitted: matchedHops.length - hops.length,
     usageSummary: summarizeBusHops(hops), returnedHops: hops.length,
     skippedRows: tail.skippedRows,
     truncated: (tail.truncated ?? false) || matchedHops.length > hops.length,

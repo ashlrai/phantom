@@ -89,7 +89,7 @@ describe('fleet_bus_hops MCP tool', () => {
     expect(missing.parsed).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       sourceState: 'missing', logBytes: null, hops: null,
-      returnedHops: null, skippedRows: null, truncated: null, limit: 20,
+      returnedHops: null, omitted: null, skippedRows: null, truncated: null, limit: 20,
     });
     writeRawLog('');
     const empty = await callBus(client);
@@ -163,13 +163,13 @@ describe('fleet_bus_hops MCP tool', () => {
     const bounded = await callBus(client, { limit: 2 });
     const hops = bounded.parsed['hops'] as Array<Record<string, unknown>>;
     expect(hops.map(hop => hop['id'])).toEqual(['hop-4', 'hop-5']);
-    expect(bounded.parsed).toMatchObject({ returnedHops: 2, truncated: true, limit: 2 });
+    expect(bounded.parsed).toMatchObject({ returnedHops: 2, matched: 5, omitted: 3, truncated: true, limit: 2 });
     for (const hop of hops) {
       expect(Object.keys(hop).sort()).toEqual(['from', 'id', 'inputTokens', 'outputTokens', 'to']);
     }
     expect(hops[1]).toMatchObject({ inputTokens: 5, outputTokens: null });
     const all = await callBus(client);
-    expect(all.parsed).toMatchObject({ returnedHops: 5, truncated: false });
+    expect(all.parsed).toMatchObject({ returnedHops: 5, matched: 5, omitted: 0, truncated: false });
   });
 
   it('skips malformed, invalid and torn rows with explicit skipped evidence', async () => {

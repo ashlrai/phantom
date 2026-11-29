@@ -73,7 +73,9 @@ Invalid arguments are MCP invalid-params errors.
   label carrying that topic component — the same raw `to`-label matches
   every bus read's channel/topic filters apply, composing into one room AND
   one topic. `matched` counts the filter hits inside the bounded tail
-  observation and `truncated` stays honest about rows beyond it.
+  observation, `omitted` the matched hops beyond the shown page —
+  `matched` = `returnedHops` + `omitted` on every read — and `truncated`
+  stays honest about rows beyond it.
 
 The standalone server exposes read-only observation tools only — `tools/list`
 returns the full current inventory — without gateway server discovery,

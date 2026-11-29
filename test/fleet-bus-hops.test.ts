@@ -62,7 +62,7 @@ describe('phm fleet bus-hops', () => {
     expect(missing.code).toBe(0);
     expect(parsed(missing)).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-      sourceState: 'missing', hops: null, matched: null, usageSummary: null,
+      sourceState: 'missing', hops: null, matched: null, omitted: null, usageSummary: null,
       returnedHops: null, skippedRows: null, truncated: null, limit: 20,
     });
     // An existing-but-empty log is verified empty, not missing.
@@ -77,11 +77,11 @@ describe('phm fleet bus-hops', () => {
     const bounded = await run(['--root', root, '--limit', '2', '--json']);
     expect(bounded.code).toBe(0);
     expect(hopIds(bounded)).toEqual(['hop-4', 'hop-5']);
-    expect(parsed(bounded)).toMatchObject({ returnedHops: 2, matched: 5, limit: 2, truncated: true });
+    expect(parsed(bounded)).toMatchObject({ returnedHops: 2, matched: 5, omitted: 3, limit: 2, truncated: true });
     const hops = parsed(bounded)['hops'] as Array<Record<string, unknown>>;
     expect(hops[1]).toEqual({ id: 'hop-5', from: 'codex-cmp', to: 'RQ-EVENTD', inputTokens: 5, outputTokens: null });
     const all = await run(['--root', root, '--json']);
-    expect(parsed(all)).toMatchObject({ returnedHops: 5, truncated: false });
+    expect(parsed(all)).toMatchObject({ returnedHops: 5, matched: 5, omitted: 0, truncated: false });
   });
 
   it('applies the shared from/to/exclude-from/id filters with honest matched counts', async () => {

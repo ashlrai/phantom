@@ -32,7 +32,8 @@ export async function cmdFleetBusHops(args: string[]): Promise<number> {
       'topic — decided on the to label with no registry dependence. The hop log carries no timestamps, so ' +
       'there is deliberately no --since/--before: append order is the only ordering the store proves. ' +
       'matched counts filter hits inside the bounded scanned window — a lower bound when truncated reports ' +
-      'older rows, never a fleet-wide total. Local observation only; routing labels are not authenticated ' +
+      'older rows, never a fleet-wide total — and omitted counts the matched hops beyond the shown page, ' +
+      'so matched = returnedHops + omitted on every read. Local observation only; routing labels are not authenticated ' +
       'identities and a hop is a recorded send attempt, never proof of delivery.');
     return 0;
   }
