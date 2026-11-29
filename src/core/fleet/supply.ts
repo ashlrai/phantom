@@ -63,6 +63,38 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
   return results;
 }
 
+/**
+ * The community starter-queue labels CONTRIBUTING.md names for new contributors.
+ * A maintainer applies them after review; they mark small, well-scoped work a
+ * contributor's agent can pick up through `phm fleet supply --lane`. Matched on
+ * the label name only (trimmed, case-insensitive), never the title — an issue
+ * merely discussing the phrase is not a signal.
+ */
+const COMMUNITY_ISSUE_LABELS: ReadonlySet<string> = new Set(['good first issue', 'help wanted']);
+
+/**
+ * True when an open GitHub issue is fleet-supply work: a TODO marker in the title
+ * or a label name, or one of the project's community starter-queue labels. Pull
+ * requests and malformed rows never match — the issues API returns PRs with a
+ * `pull_request` key and labels as objects carrying `name`.
+ */
+export function isSupplyIssue(issue: unknown): issue is { title: string; number: number } {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return false;
+  const row = issue as Record<string, unknown>;
+  if (row['pull_request']) return false;
+  const title = row['title'];
+  const number = row['number'];
+  const labels = row['labels'];
+  if (typeof title !== 'string' || typeof number !== 'number' || !Array.isArray(labels)) return false;
+  if (/\bTODO\b/i.test(title)) return true;
+  return labels.some((label) => {
+    if (label === null || typeof label !== 'object') return false;
+    const name = (label as Record<string, unknown>)['name'];
+    return typeof name === 'string' &&
+      (/\bTODO\b/i.test(name) || COMMUNITY_ISSUE_LABELS.has(name.trim().toLowerCase()));
+  });
+}
+
 export async function readIssues(): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
   for (let page = 1; page <= 10; page++) {
@@ -71,8 +103,7 @@ export async function readIssues(): Promise<SupplyCandidate[]> {
     const data: unknown = await response.json();
     if (!Array.isArray(data)) throw new Error('Invalid issues response');
     for (const issue of data) {
-      if (!issue || typeof issue !== 'object' || issue.pull_request || typeof issue.title !== 'string' || typeof issue.number !== 'number' || !Array.isArray(issue.labels)) continue;
-      if (/\bTODO\b/i.test(issue.title) || issue.labels.some((label: { name?: unknown }) => typeof label?.name === 'string' && /\bTODO\b/i.test(label.name))) {
+      if (isSupplyIssue(issue)) {
         results.push({ title: issue.title, source: `GitHub issue #${issue.number}` });
       }
     }

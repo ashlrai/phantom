@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { planSupply, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, planSupply, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -33,6 +33,32 @@ describe('fleet supply work', () => {
     expect(await readRoadmap(root)).toEqual([{ title: 'Do the thing', source: 'ROADMAP.md:1' }]);
     expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
+  });
+
+  it('admits TODO-marked and community starter-queue issues, never PRs or noise', () => {
+    const issue = (over: Record<string, unknown> = {}) => ({
+      title: 'A task', number: 7, labels: [] as { name: string }[], ...over,
+    });
+    const labeled = (...names: string[]) => names.map(name => ({ name }));
+    // TODO marker: title or label.
+    expect(isSupplyIssue(issue({ title: 'TODO: fix the flaky test' }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('backend', 'todo') }))).toBe(true);
+    // Community starter-queue labels (CONTRIBUTING.md), matched on the label name.
+    expect(isSupplyIssue(issue({ labels: labeled('good first issue') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('help wanted') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('Bug', 'Good First Issue') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('  help wanted  ') }))).toBe(true);
+    // The phrase in a title alone is not the maintainer-applied label signal.
+    expect(isSupplyIssue(issue({ title: 'is this a good first issue?' }))).toBe(false);
+    expect(isSupplyIssue(issue({ labels: labeled('good first issue someday') }))).toBe(false);
+    // PRs, unrelated issues and malformed rows never match.
+    expect(isSupplyIssue(issue({ pull_request: { url: 'x' }, labels: labeled('good first issue') }))).toBe(false);
+    expect(isSupplyIssue(issue({ labels: labeled('bug', 'enhancement') }))).toBe(false);
+    for (const bad of [null, undefined, 42, 'x', [], {}, { title: 't' }, { title: 't', number: 1 }, { title: 't', number: 1, labels: 'good first issue' }]) {
+      expect(isSupplyIssue(bad)).toBe(false);
+    }
+    // A string label carries no name, so it cannot match on its own.
+    expect(isSupplyIssue(issue({ labels: ['good first issue'] }))).toBe(false);
   });
 
   const supplyDeps = (root: string) => ({
