@@ -499,6 +499,11 @@ describe('phm node CLI', () => {
     // The shared-queue pointer names the doc that carries the join commands,
     // not only the design doc — a first-run node must see how to enroll.
     expect(text.out).toContain('docs/AGENT-NETWORK.md');
+    // The standalone path also points at the guided first-run walkthrough —
+    // add-a-computer.md is the doc this join output was written from and the
+    // one a new contributor needs next; it is the only guide the reply did
+    // not already name.
+    expect(text.out).toContain('docs/add-a-computer.md');
     // The beat keep-alive hint is unchanged; the boundary line follows it.
     expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
   });
