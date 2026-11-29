@@ -2076,7 +2076,26 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   journals and off-vocabulary rows emit nothing, a truncated tail
   read is stated as a lower bound, and items emit only for the
   fleet's own repository since the journal describes this install's
-  learning machinery. They
+  learning machinery — and the nightly retro run journal's recurring
+  adverse outcomes, the learn.nightly-retro.v1 rows
+  recordNightlyRetroRun appends to ~/.ashlr/learn/nightly-retro.jsonl
+  per terminal runNightlyRetro attempt — 'completed' carrying the
+  mined jobs/reviews/proposals counts, 'unavailable' or 'busy'
+  carrying none — whose {status, jobs, reviews, proposals} result
+  otherwise reached only the sweep timer's onNightly observability
+  callback, which production never wires, so a due night that threw
+  inside the state transaction returned 'unavailable' with the same
+  empty counts a quiet night carries and retried silently forever,
+  stalling the priors/lessons/proposals mining
+  (~/.ashlr/learn/retro-proposals.json) with no surface. An
+  adverse-status cell becomes an item while in-window journaled rows
+  carrying it span enough distinct UTC days inside the 7-day window —
+  'completed' is the healthy baseline the prompts quote, never
+  evidence; routine gate outcomes ('disabled', 'not-due') write no
+  row; missing or degraded journals and off-contract rows emit
+  nothing; a truncated tail read is stated as a lower bound; and
+  items emit only for the fleet's own repository since the journal
+  describes this install's learning machinery. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —

@@ -256,6 +256,23 @@ no model and requires no new credentials. Rotating source files is safe after
 a successful run because normalized observations remain in the proposal file.
 Corrupt output fails closed instead of resetting that history.
 
+Every terminal run outcome is also journaled: `recordNightlyRetroRun` appends
+one `learn.nightly-retro.v1` row — `{v, at, status}` plus the mined
+jobs/reviews/proposals counts on `completed` — to
+`~/.ashlr/learn/nightly-retro.jsonl`, fire-and-forget under the same private
+directory inspection the state transaction uses. `completed`, `unavailable`
+and `busy` are recorded; routine gate outcomes (`disabled`, `not-due`) are
+schedule position, not run evidence, and write no row — while a run whose
+clock cannot produce a timestamp still ends `unavailable` and is journaled
+on the wall clock. Until this journal
+the result reached only the sweep timer's `onNightly` observability callback,
+which production never wires, so a due night that threw inside the state
+transaction returned `unavailable` with the same empty counts a quiet night
+carries and retried silently forever. `readNightlyRetroRuns` folds the
+bounded tail back for the improvement backlog's recurring-adverse-outcome
+feed (`improve/nightly-retro-backlog.ts`); the file compacts at 512 KiB
+keeping the newest 2,048 rows.
+
 `phm improve nightly [--json] [--limit <1-200>]` reads that file back
 (read-only, `learn.nightly-report.v1`): the completed UTC night, exact retained
 counts for jobs, reviews, priors, lessons and proposals, and up to `--limit`

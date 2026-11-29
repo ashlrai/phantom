@@ -920,3 +920,182 @@ async function compactRetroSweeps(): Promise<void> {
   const kept = lines.slice(-SWEEPS_KEEP_ROWS);
   await writePrivateAtomic(file, kept.length ? `${kept.join('\n')}\n` : '').catch(() => undefined);
 }
+
+// ---------------------------------------------------------------------------
+// Nightly retro run journal (per-attempt outcome evidence)
+// ---------------------------------------------------------------------------
+//
+// runNightlyRetro (nightly.ts) returns {status, jobs, reviews, proposals} but
+// until now only the sweep timer's onNightly observability callback saw it —
+// and production wires no onNightly, so the result was discarded entirely.
+// A due night whose run threw inside the state transaction — corrupt or
+// unsafe retro-proposals.json, a malformed retro-input line, a conflicting
+// observation, a failed private write — returned 'unavailable' with the same
+// empty counts a quiet night carries, and the next due tick retried silently
+// forever: the priors/lessons/proposals mining could stall with no surface
+// ever turning it into work. This journal appends one journaled row per
+// terminal attempt outcome — 'completed' (with the mined counts),
+// 'unavailable' or 'busy' — under the same fire-and-forget contract
+// recordRetroSweep keeps; the self-improvement backlog folds it
+// (src/core/improve/nightly-retro-backlog.ts). Routine gate outcomes
+// ('disabled' config, 'not-due' before 02:00 or already completed tonight)
+// are schedule position, not run evidence, and write no row.
+
+export const NIGHTLY_RETRO_JOURNAL_SCHEMA = 'learn.nightly-retro.v1' as const;
+
+/** Terminal outcomes the journal records; routine gates ('disabled', 'not-due') never reach it. */
+export const NIGHTLY_RETRO_STATUSES = ['completed', 'unavailable', 'busy'] as const;
+export type NightlyRetroRunStatus = (typeof NIGHTLY_RETRO_STATUSES)[number];
+
+/** One journaled nightly retro attempt: {v:1, at, status} plus counts on 'completed'. */
+export interface NightlyRetroJournalRow {
+  v: 1;
+  /** ISO timestamp of the attempt (the run's own clock). */
+  at: string;
+  /** Terminal outcome the run recorded. */
+  status: NightlyRetroRunStatus;
+  /** Retained job-input rows — present only on 'completed'. */
+  jobs?: number;
+  /** Retained review-input rows — present only on 'completed'. */
+  reviews?: number;
+  /** Mined proposals this night — present only on 'completed'. */
+  proposals?: number;
+}
+
+/** Newest rows kept when the journal compacts; the feed's window is far smaller. */
+const NIGHTLY_RETRO_KEEP_ROWS = 2048;
+/** Compact once the journal passes this size (well under the kept-rows footprint). */
+const NIGHTLY_RETRO_COMPACT_BYTES = 512 * 1024;
+/** Tail bytes a read inspects; older rows are outside every recurrence window. */
+const NIGHTLY_RETRO_READ_BYTES = 1024 * 1024;
+const NIGHTLY_RETRO_MAX_ROWS = 8192;
+
+export function nightlyRetroPath(): string {
+  return join(learnHome(), 'nightly-retro.jsonl');
+}
+
+function isNightlyCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNightlyRetroJournalRow(raw: unknown): raw is NightlyRetroJournalRow {
+  if (!isRecord(raw) || raw['v'] !== 1) return false;
+  if (typeof raw['at'] !== 'string' || !Number.isFinite(Date.parse(raw['at']))) return false;
+  const status = raw['status'];
+  if (typeof status !== 'string' || !(NIGHTLY_RETRO_STATUSES as readonly string[]).includes(status)) return false;
+  const keys = ['jobs', 'reviews', 'proposals'] as const;
+  // 'completed' rows carry the mined counts; every other outcome records
+  // status only — absent means unknown, never a fabricated zero.
+  return status === 'completed'
+    ? keys.every((key) => isNightlyCount(raw[key]))
+    : keys.every((key) => raw[key] === undefined);
+}
+
+/**
+ * Append one terminal nightly-retro outcome row. Fire-and-forget safe:
+ * never rejects; a lost row is lost evidence, never a lost run. The row
+ * mirrors NightlyRetroResult's journaled fields; malformed counts clamp to
+ * 0 defensively and non-completed outcomes carry no counts. The write runs
+ * the same directory safety inspection the state transaction uses, so a
+ * redirected ~/.ashlr or learn directory can never become a journal sink,
+ * and a planted or unsafe journal file is refused rather than appended.
+ */
+export async function recordNightlyRetroRun(outcome: {
+  at: string;
+  status: NightlyRetroRunStatus;
+  jobs?: number;
+  reviews?: number;
+  proposals?: number;
+}): Promise<void> {
+  if (typeof outcome.at !== 'string' || !Number.isFinite(Date.parse(outcome.at))) return;
+  if (!(NIGHTLY_RETRO_STATUSES as readonly string[]).includes(outcome.status)) return;
+  const row: NightlyRetroJournalRow = { v: 1, at: outcome.at, status: outcome.status };
+  if (outcome.status === 'completed') {
+    row.jobs = cleanSweepCount(outcome.jobs);
+    row.reviews = cleanSweepCount(outcome.reviews);
+    row.proposals = cleanSweepCount(outcome.proposals);
+  }
+  try {
+    await inspectNightlyDirectory(false, true);
+    const file = nightlyRetroPath();
+    try {
+      const named = await lstat(file);
+      if (!named.isFile() || named.isSymbolicLink() ||
+        (typeof process.getuid === 'function' && named.uid !== process.getuid()) ||
+        (process.platform !== 'win32' && (named.mode & 0o022) !== 0)) return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+    }
+    await appendFile(file, `${JSON.stringify(row)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const size = (await stat(file)).size;
+    if (size > NIGHTLY_RETRO_COMPACT_BYTES) await compactNightlyRetroRuns();
+  } catch {
+    /* a lost journal row is lost evidence, never a lost run */
+  }
+}
+
+export interface NightlyRetroJournalRead {
+  /** 'missing' = no journaled run yet; 'degraded' = unsafe/unreadable. */
+  state: 'read' | 'missing' | 'degraded';
+  /** Validated rows in file order (oldest → newest). */
+  rows: NightlyRetroJournalRow[];
+  /** The bounded tail read dropped older bytes or hit the row cap. */
+  truncated: boolean;
+  /** Lines that failed the journal contract; skipped, never folded. */
+  invalidRows: number;
+}
+
+/** Bounded tail read of the nightly run journal; malformed lines are counted, never fatal. */
+export async function readNightlyRetroRuns(): Promise<NightlyRetroJournalRead> {
+  const out: NightlyRetroJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
+  const file = nightlyRetroPath();
+  let raw: string;
+  try {
+    const size = (await stat(file)).size;
+    if (size > NIGHTLY_RETRO_READ_BYTES) {
+      out.truncated = true;
+      const handle = await open(file, 'r');
+      try {
+        const buf = Buffer.alloc(NIGHTLY_RETRO_READ_BYTES);
+        const { bytesRead } = await handle.read(buf, 0, NIGHTLY_RETRO_READ_BYTES, size - NIGHTLY_RETRO_READ_BYTES);
+        raw = buf.subarray(0, bytesRead).toString('utf8');
+        const nl = raw.indexOf('\n');
+        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
+      } finally {
+        await handle.close();
+      }
+    } else {
+      raw = await readFile(file, 'utf8');
+    }
+  } catch (error) {
+    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+    return out;
+  }
+  let lines = 0;
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    if (++lines > NIGHTLY_RETRO_MAX_ROWS) { out.truncated = true; break; }
+    try {
+      const row = JSON.parse(line) as unknown;
+      if (!isNightlyRetroJournalRow(row)) { out.invalidRows += 1; continue; }
+      out.rows.push(row);
+    } catch {
+      out.invalidRows += 1;
+    }
+  }
+  return out;
+}
+
+/** Rewrite the nightly run journal as its newest NIGHTLY_RETRO_KEEP_ROWS rows. */
+async function compactNightlyRetroRuns(): Promise<void> {
+  const file = nightlyRetroPath();
+  let raw: string;
+  try {
+    raw = await readFile(file, 'utf8');
+  } catch {
+    return;
+  }
+  const lines = raw.split('\n').filter((line) => line.trim());
+  const kept = lines.slice(-NIGHTLY_RETRO_KEEP_ROWS);
+  await writePrivateAtomic(file, kept.length ? `${kept.join('\n')}\n` : '').catch(() => undefined);
+}
