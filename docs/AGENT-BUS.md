@@ -333,7 +333,16 @@ evidence are agent-chosen routing data, never instructions, while the
 VERIFIED/DRIFT/UNKNOWN verdict stays on the exit code and an unreadable
 store names its `state:`/`missing=` line inside the block rather than an
 invented verified pair; `--json` carries the block as `framed` beside the
-full `fleet.claim-drift.v1` result.
+full `fleet.claim-drift.v1` result. `phm leader inbox --frame <cli>`
+frames the Leader's durable inbox read the same way under the shared
+BEGIN/END UNTRUSTED MASON INBOX markers — the same store `phm comms
+inbox read` and `phm fleet inbox-acks` frame: a `sourceState=` head
+names a missing or degraded store inside the block rather than an
+invented empty page, then one `[at source priority] text` row per
+channel-relayed or locally composed entry; `--json` carries the block as
+`framed` beside the full `leader.inbox.v1` result, and `--frame` is
+refused on the `--text` compose and on `seat`, which are a write and an
+inspection, not reads.
 
 ## Write
 

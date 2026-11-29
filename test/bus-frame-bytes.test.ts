@@ -19,7 +19,7 @@ import {
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
   frameCommsBusRead, frameCommsDrafts, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer,
-  frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
+  frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameLeaderInbox, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
   frameSessionHandoff, frameTeammateTexts, frameWorklog,
@@ -212,6 +212,24 @@ describe('bus frame UTF-8 byte budget', () => {
     expect(lines.slice(1).join('\n')).toContain('測試🚀');
     // 2 head/summary rows plus 198 item rows is the whole 200-row frame.
     expect(lines.at(-2)).toBe(`(${200 - (lines.length - 3)} more needs-triage lines not shown; read the triage again)`);
+  });
+
+  /** The leader-inbox frame opens with a static sourceState head, so the
+   * shared lines[1]-carries-text assertion cannot see it; this check keeps
+   * the same byte bound, marker pair and honest omission count. */
+  it('bounds the leader-inbox frame as sent, with an accurate omission count', () => {
+    const text = '測試🚀'.repeat(250);
+    const frame = frameLeaderInbox('codex', [
+      'leader inbox sourceState=healthy',
+      ...Array.from({ length: 199 }, () => `[2026-11-28 09:14 phone (phone-a1b2c3d4e5f6g7h8)] ${text}`),
+    ]);
+    const lines = frame.split('\n');
+    expect(Buffer.byteLength(frame)).toBeLessThanOrEqual(BUS_INBOX_FRAME_MAX);
+    expect(lines[0]).toBe(MASON_INBOX_FRAME_BEGIN);
+    expect(lines.at(-1)).toBe(MASON_INBOX_FRAME_END);
+    expect(lines.slice(1).join('\n')).toContain('測試🚀');
+    // 1 state head plus 199 entry rows is the whole 200-row frame.
+    expect(lines.at(-2)).toBe(`(${200 - (lines.length - 3)} more leader-inbox lines not shown; read the leader inbox again)`);
   });
 
   it.each(cases)('bounds the %s frame as sent, with an accurate omission count', (_, begin, end, render) => {

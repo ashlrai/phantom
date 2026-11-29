@@ -5513,6 +5513,19 @@ stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
 `fleet.claim-drift.v1` result the same way.
+`frameLeaderInbox(cli, lines)` renders the `phm leader inbox --frame
+<cli>` read — the Leader's durable inbox over the same MASON-INBOX.md
+store `phm comms inbox read` and `phm fleet inbox-acks` frame — through
+the same shared line renderer under the shared BEGIN/END UNTRUSTED
+MASON INBOX markers: an honest `sourceState=` head names a missing or
+degraded store inside the block, never an invented empty page, then one
+`[at source priority] text` row per entry whose channel-relayed or
+locally composed text is scrubbed at projection but never authenticated
+as fleet data; `--json` carries the block as `framed` beside the full
+`leader.inbox.v1` result (outbox and CEO plan-log sections stay
+structured fields, not frame rows), and `--frame` is refused on the
+`--text` compose and on `seat`, which are a write and an inspection,
+not reads.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the

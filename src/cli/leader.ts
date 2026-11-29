@@ -55,7 +55,7 @@ Usage:
   phm leader seat --pick  print only the lane and model to launch the leader on now (exit 3: none)
   phm leader seat [pick] [--json]  where the leader runs now and where it moves next (read-only; exit 3: no seat)
   phm leader seat --tier elite|workhorse|fast|local [--json]  inspect legacy task-tier admission
-  phm leader inbox [--json] [--limit n] [--text "message"] [--request-id <id>]
+  phm leader inbox [--json] [--limit n] [--frame <cli>] [--text "message"] [--request-id <id>]
   phm leader run [--force]
   phm leader run --seat auto --prompt-file <file> --dry-run [--json]  print the exact leader command for the chosen seat (exit 3: no seat)
   phm leader tick [--wait]
@@ -656,6 +656,23 @@ async function runOfficeCli(sub: 'status' | 'ask' | 'org' | 'assign', args: stri
   return officeCode(result.status);
 }
 
+type LeaderInboxRead = Awaited<ReturnType<typeof import('../core/agents/leader-network-runtime.js').readLeaderInbox>>;
+
+/** The frame's display lines for one leader-inbox read: an honest state
+ * head — `sourceState` names a missing or degraded MASON-INBOX.md store
+ * inside the block, never an invented empty page — the `(no entries in
+ * this read)` line on an empty healthy store, then one
+ * `[at source priority] text` row per entry, the same entry fields the
+ * human read prints. */
+function leaderInboxFrameLines(result: LeaderInboxRead): string[] {
+  const lines = [`leader inbox sourceState=${result.inbox.sourceState}`];
+  for (const entry of result.inbox.entries) {
+    lines.push(`[${entry.at} ${entry.source}${entry.priority === null ? '' : ` ${entry.priority}`}] ${entry.text}`);
+  }
+  if (result.inbox.entries.length === 0) lines.push('(no entries in this read)');
+  return lines;
+}
+
 /** Typed CEO inspection and compose verbs; inspection never calls a model. */
 async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number> {
   const json = flag(args, '--json');
@@ -678,9 +695,17 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
   const text = option(args, '--text');
   const tier = option(args, '--tier');
   const requestId = option(args, '--request-id');
-  if (args.length || limit === undefined || text === undefined || tier === undefined || requestId === undefined ||
-      (sub === 'seat' && (limit !== null || text !== null || requestId !== null)) ||
+  const frameOpt = option(args, '--frame');
+  // The same --frame rule `phm comms thread` applies: one of the session
+  // CLIs; a missing or unknown value is a usage error. Only the inbox
+  // read frames — the `--text` compose is a write and `seat` an
+  // inspection, so both refuse the flag.
+  const frame = frameOpt !== null && frameOpt !== undefined && (BUS_CLIS as readonly string[]).includes(frameOpt) ? frameOpt as BusCli : undefined;
+  if (args.length || limit === undefined || text === undefined || tier === undefined || requestId === undefined || frameOpt === undefined ||
+      (sub === 'seat' && (limit !== null || text !== null || requestId !== null || frameOpt !== null)) ||
       (sub === 'inbox' && tier !== null) ||
+      (text !== null && frameOpt !== null) ||
+      (frameOpt !== null && frameOpt !== undefined && frame === undefined) ||
       (limit !== null && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 200)) ||
       (tier !== null && !['elite', 'workhorse', 'fast', 'local'].includes(tier))) {
     console.error(USAGE); return 2;
@@ -705,6 +730,17 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
       return result.ok ? 0 : 1;
     }
     const result = await readLeaderInbox({ limit: limit === null ? 30 : Number(limit) });
+    // --frame prints the same entries as one bounded block marked
+    // untrusted under the shared MASON INBOX markers — every row is
+    // MASON-INBOX.md text a channel or the local compose relayed — with
+    // --json carrying it as `framed` beside the full leader.inbox.v1
+    // result, the same discipline `phm comms inbox read` applies.
+    if (frame !== undefined) {
+      const { frameLeaderInbox } = await import('../core/agents/bus-cli-adapters.js');
+      const framed = frameLeaderInbox(frame, leaderInboxFrameLines(result));
+      console.log(json ? JSON.stringify({ ...result, framed }) : framed);
+      return 0;
+    }
     console.log(json ? JSON.stringify(result, null, 2) : result.inbox.entries.map(entry => `${entry.at} ${entry.text}`).join('\n') || 'No inbox entries yet.');
     return 0;
   } catch {

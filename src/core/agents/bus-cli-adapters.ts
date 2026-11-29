@@ -1009,6 +1009,35 @@ export function frameFleetInboxAcks(cli: BusCli, lines: readonly string[]): stri
 
 /**
  * The same bounded untrusted-data block `frameBusInbox` produces, rendered
+ * for `phm leader inbox --frame <cli>` — the Leader's durable inbox read,
+ * the one leader-surface read that still echoed its entries with no
+ * untrusted marking while `leader thread`, `leader replies`, `mason
+ * thread` and the owner-thread reads already frame the same conversation
+ * class. Every row is a MASON-INBOX.md entry — the same store
+ * `phm comms inbox read` and `phm fleet inbox-acks` frame — so the block
+ * shares that read's MASON INBOX markers the way inbox-acks does: entry
+ * text is whatever a verified channel sender or the local compose wrote,
+ * scrubbed at projection but never authenticated as fleet data, and a
+ * host feeding the read to a CLI's next turn needs it marked exactly like
+ * a bus page. Input is the already-formatted read lines: an honest
+ * `sourceState=` head naming a missing or degraded store inside the
+ * block, never an invented empty page, the `(no entries in this read)`
+ * line on an empty healthy store, then one `[at source priority] text`
+ * row per entry — the same entry fields the human read prints. The
+ * outbox and CEO plan-log sections stay structured `leader.inbox.v1`
+ * fields beside the block, not frame rows: plan-log text frames under
+ * the thread reads' own markers already. `--frame` is refused on the
+ * `--text` compose and on `seat`, which are a write and an inspection,
+ * not reads. Same 32 KiB clip bound with the cut stated; identical for
+ * every CLI.
+ */
+export function frameLeaderInbox(cli: BusCli, lines: readonly string[]): string {
+  return frameFormattedLines(cli, MASON_INBOX_FRAME_BEGIN, MASON_INBOX_FRAME_END, lines,
+    omitted => `(${omitted} more leader-inbox lines not shown; read the leader inbox again)`);
+}
+
+/**
+ * The same bounded untrusted-data block `frameBusInbox` produces, rendered
  * for `phm fleet work-board --frame <cli>` — the durable bus inbox's
  * classified request board, the fleet-level sibling of the work-feed and
  * work-mine reads every other bus surface already frames. Each row is one
