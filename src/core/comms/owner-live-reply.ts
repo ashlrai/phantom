@@ -102,10 +102,12 @@ export async function sendLeaderReplyToPhone(
     const pending = on.filter(channel => !state.delivered[hash]?.includes(channel));
     if (known && pending.length === 0) return done('already-sent');
     if (now - state.lastSentAt < OWNER_LIVE_REPLY_INTERVAL_MS) return done('too-soon');
+    const thread = readOwnerThread(options);
+    if ('unavailable' in thread) return done('not-delivered');
     if (!input.apply) return done('planned', [], pending);
     // Slack needs the DM it last spoke in; every other channel needs only the owner id.
     const refs = new Map<OwnerChannel, string>();
-    for (const m of readOwnerThread(options).messages) if (m.direction === 'inbound' && m.channelRef) refs.set(m.channel, m.channelRef);
+    for (const m of thread.messages) if (m.direction === 'inbound' && m.channelRef) refs.set(m.channel, m.channelRef);
     const sent: PhoneChannel[] = [];
     for (const channel of pending) {
       const transport = options.transports?.[channel];
