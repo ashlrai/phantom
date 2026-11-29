@@ -272,7 +272,13 @@ export interface IntakeMsg {
 
 export type ChatDbState = 'ok' | 'blocked_full_disk_access' | 'missing';
 export type IntakePoll =
-  | { ok: true; messages: IntakeMsg[] }
+  | { ok: true; messages: IntakeMsg[];
+      /** Present when the reader bounded its scan: true when at least one
+       * more intake-matching row sits beyond `messages`, so the batch is a
+       * proven floor of the backlog, never the whole count. Absent means the
+       * reader did not prove truncation — consumers must treat it as unknown,
+       * never as a drained backlog. */
+      hasMore?: boolean }
   | { ok: false; state: 'disabled' | 'unsupported' | Exclude<ChatDbState, 'ok'> | 'error' };
 
 function isPermissionText(text: string): boolean {
@@ -324,7 +330,9 @@ export async function pollInboundSince(afterRowId: number, cfg: AshlrConfig): Pr
     `JOIN handle h ON m.handle_id = h.ROWID ` +
     `WHERE m.is_from_me = 0 AND m.associated_message_type = 0 ` +
     `AND m.ROWID > ${afterRowId} AND m.text IS NOT NULL AND lower(h.id) IN (${list}) ` +
-    `ORDER BY m.ROWID ASC LIMIT ${INTAKE_BATCH_LIMIT};`;
+    // One row past the batch cap is the truncation probe: its presence proves
+    // more intake rows wait beyond this batch without a second query.
+    `ORDER BY m.ROWID ASC LIMIT ${INTAKE_BATCH_LIMIT + 1};`;
   let out = await sqlite(['-readonly', '-json', readOnlyUri(chatDbPath()), sql]);
   // Older schemas may lack provenance columns. Keep ordinary private intake
   // available but attach no identity, so explicit sharing fails closed.
@@ -335,15 +343,20 @@ export async function pollInboundSince(afterRowId: number, cfg: AshlrConfig): Pr
   let rows: unknown;
   try { rows = out.stdout.trim() ? JSON.parse(out.stdout) : []; } catch { return { ok: false, state: 'error' }; }
   if (!Array.isArray(rows)) return { ok: false, state: 'error' };
+  // The batch examines exactly the first INTAKE_BATCH_LIMIT intake rows; the
+  // probe row only proves more wait beyond them, so `hasMore` can never
+  // under-report a backlog the way a bare LIMIT count did.
+  const hasMore = rows.length > INTAKE_BATCH_LIMIT;
+  const batch = (hasMore ? rows.slice(0, INTAKE_BATCH_LIMIT) : rows) as Array<Record<string, unknown>>;
   const messages: IntakeMsg[] = [];
-  for (const row of rows as Array<Record<string, unknown>>) {
+  for (const row of batch) {
     const { rowid, date, handle, text } = row ?? {};
     if (typeof rowid !== 'number' || !Number.isSafeInteger(rowid) || rowid <= afterRowId) continue;
     if (typeof handle !== 'string' || !allow.includes(handle.toLowerCase())) continue;
     if (typeof text !== 'string' || typeof date !== 'number' || !isFinite(date)) continue;
     messages.push({ rowid, text, ts: appleNsToUnixMs(date), handle, identity: nativeIMessageIdentity(row) });
   }
-  return { ok: true, messages };
+  return { ok: true, messages, hasMore };
 }
 
 export interface PairReply { rowid: number; text: string; handle: string; fromMe: boolean }

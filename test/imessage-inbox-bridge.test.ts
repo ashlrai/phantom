@@ -132,6 +132,32 @@ describe('pollInboundSince', () => {
     expect(polled.ok && polled.messages.map((m) => m.rowid)).toEqual([5, 7]);
   });
 
+  it('probes one row past the batch cap so a full batch reports hasMore', async () => {
+    await pollAsDarwin(4, cfg());
+    expect(sqliteCalls()[0]!.args.at(-1)).toContain('LIMIT 201');
+  });
+
+  it('returns at most one batch and flags hasMore when a 201st intake row exists', async () => {
+    const backlog = Array.from({ length: 201 }, (_, i) => row(i + 1, `waiting ${i + 1}`));
+    stdoutFor = () => JSON.stringify(backlog);
+    const polled = await pollAsDarwin(0, cfg());
+    expect(polled.ok).toBe(true);
+    if (!polled.ok) return;
+    expect(polled.messages).toHaveLength(200);
+    expect(polled.messages.at(-1)!.rowid).toBe(200);
+    expect(polled.hasMore).toBe(true);
+  });
+
+  it('reports hasMore false when the backlog fits inside one batch', async () => {
+    stdoutFor = () => JSON.stringify([row(1, 'one'), row(2, 'two')]);
+    const polled = await pollAsDarwin(0, cfg());
+    expect(polled.ok && polled.hasMore).toBe(false);
+    stdoutFor = () => JSON.stringify(Array.from({ length: 200 }, (_, i) => row(i + 1, `m${i}`)));
+    const edge = await pollAsDarwin(0, cfg());
+    expect(edge.ok && edge.messages).toHaveLength(200);
+    expect(edge.ok && edge.hasMore).toBe(false);
+  });
+
   it('keeps newlines and pipes in text inside one record', async () => {
     stdoutFor = () => JSON.stringify([row(9, 'a|b\nc|d')]);
     const polled = await pollAsDarwin(8, cfg());
@@ -256,6 +282,27 @@ describe('ingestIMessages', () => {
     expect(result).toMatchObject({ ok: false, state: 'blocked_full_disk_access', cursor: 7 });
     expect(readCursor(runsDir)).toBe(7);
   });
+
+  it('carries the poll hasMore flag into the result and keeps it null without a poll', async () => {
+    const msg = (rowid: number, text: string) => ({ rowid, text, ts: 1_700_000_000_000, handle: MASON });
+    writeCursor(0, runsDir);
+    const full = await ingestIMessages(cfg(), { ...ingestDeps(), poll: async () => ({ ok: true, hasMore: true, messages: [msg(1, 'one'), msg(2, 'two')] }) });
+    expect(full).toMatchObject({ ok: true, state: 'ingested', hasMore: true, cursor: 2 });
+    writeCursor(2, runsDir);
+    const drained = await ingestIMessages(cfg(), { ...ingestDeps(), poll: async () => ({ ok: true, hasMore: false, messages: [] }) });
+    expect(drained).toMatchObject({ ok: true, state: 'ingested', hasMore: false });
+    const unmeasured = await ingestIMessages(cfg(), { ...ingestDeps(), poll: async () => ({ ok: true, messages: [] }) });
+    expect(unmeasured.hasMore).toBeNull();
+    expect((await ingestIMessages(cfg({ enabled: false }), ingestDeps())).hasMore).toBeNull();
+  });
+
+  it('a real poll past the batch cap ingests one batch and reports hasMore', async () => {
+    writeCursor(0, runsDir);
+    stdoutFor = () => JSON.stringify(Array.from({ length: 201 }, (_, i) => row(i + 1, `backlog ${i + 1}`)));
+    const result = await ingestIMessages(cfg(), ingestDeps());
+    expect(result).toMatchObject({ ok: true, state: 'ingested', scanned: 200, hasMore: true });
+    expect(readCursor(runsDir)).toBe(200);
+  }, 20000);
 });
 
 describe('imessageChannelMessage', () => {

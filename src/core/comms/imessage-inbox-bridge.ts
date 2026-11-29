@@ -139,6 +139,11 @@ export interface IMessageIngestResult {
   /** Stopped early on a transient failure; the rest is retried next poll. */
   deferred: boolean;
   cursor: number | null;
+  /** The intake poll's own truncation flag: true when more allowlisted rows
+   * waited beyond the batch this pass examined, false when the batch covered
+   * the backlog, null when no message poll ran (disabled, baselined, or the
+   * store was unreadable) — unknown stays null, never an invented 0/false. */
+  hasMore: boolean | null;
   inboxHealth?: 'missing' | 'permission-denied';
   /** Findings mirror outcome; null only when the pass ended before the bus stage. */
   findings: FindingsBridgeReport | null;
@@ -240,7 +245,7 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
 }
 
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
-  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
+  const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, hasMore: null, findings: null, patches: null };
   try {
     if (cfg.comms?.enabled !== true || imessageAllowlist(cfg).length === 0) return { ...result, state: 'disabled' };
     if ((deps.platform ?? process.platform) !== 'darwin') return { ...result, state: 'unsupported' };
@@ -274,6 +279,9 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
 
     const polled = await (deps.poll ?? pollInboundSince)(cursor, cfg);
     if (!polled.ok) return { ...result, state: polled.state, cursor, findings: findings(), patches: patches() };
+    // A poll seam that cannot prove truncation leaves the field null rather
+    // than inventing a "drained" verdict.
+    result.hasMore = typeof polled.hasMore === 'boolean' ? polled.hasMore : null;
 
     const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
     let current = 0;

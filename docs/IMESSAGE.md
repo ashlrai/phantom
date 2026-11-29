@@ -338,7 +338,13 @@ phm imessage poll --json            # dry run: counts only, no message text, cur
 phm imessage poll --apply --json    # receipt waiting messages and advance the cursor
 ```
 
-Dry-run output: `{"dryRun":true,"state":"ok","waiting":2,"cursor":4812}`.
+Dry-run output: `{"dryRun":true,"state":"ok","waiting":2,"hasMore":false,"cursor":4812}`.
+`waiting` counts only the first batch of up to 200 intake rows; `hasMore:true`
+proves at least one more allowlisted row waits beyond it, so the count is a
+floor, never a total — keep scheduling `--apply` until `hasMore` is false.
+When no cursor exists yet or chat.db is unreadable, `waiting` and `hasMore`
+are `null`: unmeasured stays unknown, never an invented `0`. `--apply` reports
+the same `hasMore` flag on its result (`null` when no message poll ran).
 
 The cursor is the highest `message.ROWID` handled, kept in
 `~/.ashlr-runs/imessage/cursor.json` (mode 0600). The first `--apply` only
@@ -352,4 +358,5 @@ with your usual cron or launchd job; nothing here listens on a network port.
 - Messages whose body exists only as an attributed blob (some newer macOS
   messages, attachments only) have no plain text and are skipped.
 - Tapbacks are ignored.
-- Up to 200 messages are read per poll.
+- Up to 200 messages are read per poll; the read probes one row further and
+  reports `hasMore` when the backlog continues.

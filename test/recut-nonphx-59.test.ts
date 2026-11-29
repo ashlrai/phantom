@@ -12,13 +12,14 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const osascript = vi.hoisted(() => vi.fn());
+const sqliteJson = vi.hoisted(() => ({ current: '' }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return {
     ...actual,
     execFile: (file: string, args: string[], _opts: unknown, cb: (err: Error | null, out: string, errOut: string) => void) => {
-      osascript(file, args);
-      cb(null, '', '');
+      if (file === 'osascript') osascript(file, args);
+      cb(null, file === 'sqlite3' ? sqliteJson.current : '', '');
       return {} as never;
     },
   };
@@ -26,6 +27,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 const { cmdIMessage } = await import('../src/cli/imessage.js');
 const { sendLeaderReplies } = await import('../src/core/comms/imessage-leader-replies.js');
+const { readCursor, writeCursor } = await import('../src/core/integrations/imessage.js');
 
 const MASON = 'mason-fake@example.invalid';
 const OTHER = 'not-mason-fake@example.invalid';
@@ -64,6 +66,7 @@ beforeEach(() => {
   savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
   osascript.mockClear();
+  sqliteJson.current = '';
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logs.push(String(line)); });
 });
 
@@ -87,6 +90,31 @@ describe('phm imessage poll health', () => {
     chmodSync(path, 0o644);
     await cmdIMessage(['poll', '--json']);
     expect(JSON.parse(logs.at(-1) ?? '{}')).not.toHaveProperty('inboxHealth');
+  });
+
+  it('dry run reports null counts when unmeasured and hasMore past the batch cap', async () => {
+    writeConfig({});
+    // No cursor: nothing was ever measured, so waiting is null — never an
+    // invented 0 that would claim an empty backlog.
+    await cmdIMessage(['poll', '--json']);
+    expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({ dryRun: true, state: 'no-cursor', waiting: null, hasMore: null, cursor: null });
+
+    mkdirSync(join(homedir(), 'Library', 'Messages'), { recursive: true });
+    writeFileSync(join(homedir(), 'Library', 'Messages', 'chat.db'), '');
+    writeCursor(5, runs);
+    await cmdIMessage(['poll', '--json']);
+    expect(JSON.parse(logs.at(-1) ?? '{}')).toMatchObject({ dryRun: true, state: 'ok', waiting: 0, hasMore: false, cursor: 5 });
+
+    sqliteJson.current = JSON.stringify(Array.from({ length: 201 }, (_, i) => ({
+      rowid: i + 10, date: 800000000000000000, handle: MASON, text: `waiting ${i}`,
+    })));
+    await cmdIMessage(['poll', '--json']);
+    const full = JSON.parse(logs.at(-1) ?? '{}') as Record<string, unknown>;
+    expect(full).toMatchObject({ dryRun: true, state: 'ok', waiting: 200, hasMore: true, cursor: 5 });
+    await cmdIMessage(['poll']);
+    expect(logs.at(-1)).toContain('more beyond the batch limit');
+    // A dry run never moves the cursor.
+    expect(readCursor(runs)).toBe(5);
   });
 });
 
