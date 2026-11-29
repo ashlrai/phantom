@@ -2916,6 +2916,25 @@
  *     beside every cell, and items emit only for the fleet's own
  *     repository since the journal describes this install's outcome
  *     reconciliation and carries no repo column;
+ *   - the release tamper check's verdict journal and status artifact:
+ *     the '<local-ts> ok=<True|False> releases=<n> findings=<n>' line
+ *     per invocation the ai.ashlr.release-tamper-check LaunchAgent's
+ *     pinned release-tamper-check.py appends to
+ *     watch/release-tamper-check.launchd.log under the fleet runs
+ *     directory every 900 seconds plus on releases-dir changes, and
+ *     the watch/release-tamper-status.json doc each live run rewrites
+ *     atomically with the per-finding detail immediately before its
+ *     verdict prints (releaseTamperBacklogItems below). Until now
+ *     neither file had a reader anywhere in src/ — the TAMPER
+ *     dispatch-events lines are not parsed by any fold either — so a
+ *     check that kept reporting tamper findings, or one whose status
+ *     writes kept failing while verdicts continued, looked like quiet
+ *     scheduled runs; a check-failed cell emits at three ok=False
+ *     verdicts across two distinct UTC days inside the 7-day window
+ *     enriched by the newest status snapshot's reasons, and a
+ *     status-stale cell emits on the same bars when the status
+ *     artifact is unusable beside a live verdict stream or its
+ *     checked_at stops keeping up with the verdict stamps;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3154,6 +3173,7 @@ import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 import { armGateBacklogItems } from './arm-gate-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
+import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6793,6 +6813,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository inherits the items since the journal describes this
   // install's dirty-landed pipeline and carries no repo column.
   await feed('recutSweepBacklogItems', () => recutSweepBacklogItems({ repo }));
+
+  // Release tamper check journals: the ai.ashlr.release-tamper-check
+  // LaunchAgent's pinned release-tamper-check.py (RELEASE-TAMPER-
+  // CHECK-1-rev4, GATES v3 ops machinery) appends one '<local-ts>
+  // ok=<True|False> releases=<n> findings=<n>' verdict line per run
+  // to watch/release-tamper-check.launchd.log under the fleet runs
+  // directory — every 900 seconds plus on releases-dir WatchPaths
+  // changes — and atomically rewrites watch/release-tamper-status.json
+  // with the per-finding detail immediately before each verdict
+  // prints, plus one TAMPER line to dispatch-events.log on any non-ok
+  // run. Until now nothing read either file: a check that kept
+  // reporting tamper findings, or status writes that kept failing
+  // while verdicts continued, looked like quiet scheduled runs.
+  // releaseTamperBacklogItems emits a check-failed cell at three
+  // ok=False verdicts across two distinct UTC days inside the 7-day
+  // window — enriched by the newest status snapshot's reason
+  // histogram, failed releases and freshness — and a status-stale
+  // cell on the same bars when the status artifact is missing,
+  // unreadable or unparseable beside a live verdict stream, or its
+  // checked_at stops keeping up with the verdict stamps; untimestamped
+  // stderr diagnostics never count, truncated tails are stated as
+  // lower bounds, and only the fleet's own repository inherits the
+  // items since the journals describe this install's pinned release
+  // machinery and carry no repo column.
+  await feed('releaseTamperBacklogItems', () => releaseTamperBacklogItems({ repo }));
   return { items, errors };
 }
 
