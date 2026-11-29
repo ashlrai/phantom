@@ -219,6 +219,7 @@ import {
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
+  TICK_PHASE_TELEMETRY_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
@@ -4863,6 +4864,16 @@ export async function tick(
         const { syncQueueVisits } = await import('../queue/visit-sync.js');
         await syncQueueVisits({ signal });
       }, { deadlineMs: TICK_PHASE_VISIT_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Telemetry producer: fold the same jobs-ledger tail into
+      // metrics/events.jsonl — usage, session.ended and pr.opened/pr.merged
+      // events, the journal rollup(), recommend(), the dashboard and the
+      // telemetry-quality backlog read. Deduped by event fingerprint
+      // against the journal; deployment is never claimed.
+      // launchOffTickJob keeps it single-flight.
+      launchOffTickJob('telemetry-sync', async signal => {
+        const { syncJobsTelemetry } = await import('../metrics/jobs-telemetry-sync.js');
+        await syncJobsTelemetry({ signal });
+      }, { deadlineMs: TICK_PHASE_TELEMETRY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }

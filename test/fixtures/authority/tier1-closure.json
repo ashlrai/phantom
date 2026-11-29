@@ -1484,6 +1484,7 @@
     "src/core/memory/vocabulary.ts",
     "src/core/metrics/bets.ts",
     "src/core/metrics/impact.ts",
+    "src/core/metrics/jobs-telemetry-sync.ts",
     "src/core/metrics/loop-collect.ts",
     "src/core/metrics/loop-stages.ts",
     "src/core/metrics/loop.ts",

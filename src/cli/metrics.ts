@@ -27,7 +27,8 @@ projected unused, waste risk). --hours (1 to 168, default 24) sets the period fo
 metrics.glance.v1. Reads ~/.ashlr-runs/queue/status.json and metrics/jobs.jsonl; missing or stale values print as unknown (null in JSON),
 never zero. Read-only. Exit 1 only when neither file gives a reading. The desktop Metrics view shows the same report.
 
-More reports: phm metrics <impact [--jobs file] [--queue file] [--overrides file]|loop [--since 24h] [--dry-run]|merges|summary|dashboard [--out file] [--prs file]|record <json>|recommend <taskType> <arm...>|idle --status <snapshot.json> --jobs <jobs.jsonl>|ingest --jobs <jobs.jsonl> --status <status.json>|levers [--window <7d|30d>]|leverage [--hours N] [--prs <file>]|leverage-mix [--prs <file>]|prod [--repo OWNER/REPO ...] [--lane NAME] [--bridge-label LABEL]> [--json]
+More reports: phm metrics <impact [--jobs file] [--queue file] [--overrides file]|loop [--since 24h] [--dry-run]|merges|summary|dashboard [--out file] [--prs file]|record <json>|recommend <taskType> <arm...>|sync|idle --status <snapshot.json> --jobs <jobs.jsonl>|ingest --jobs <jobs.jsonl> --status <status.json>|levers [--window <7d|30d>]|leverage [--hours N] [--prs <file>]|leverage-mix [--prs <file>]|prod [--repo OWNER/REPO ...] [--lane NAME] [--bridge-label LABEL]> [--json]
+phm metrics sync folds the fleet jobs ledger into the telemetry journal (the same fold the daemon's telemetry-sync off-tick job runs); --json prints the pass result.
 phm metrics loop [--json] [--since 24h] shows where the loop waits (p50 and p90 per stage, slowest stage in words), then throughput, loop times, cost per merged PR and capacity per node; see phm metrics loop --help.
 phm metrics merges [--json] reads the last 24 hourly buckets from the local jobs ledger.
 phm metrics ingest reads two explicit local files and prints deterministic lane and tier metrics as JSON.
@@ -155,6 +156,14 @@ export function cmdMetrics(argv: string[], io?: CliIo): number | Promise<number>
         });
       }
       case 'record': { if (rest.length !== 1) { io.err(USAGE); return 2; } let input: TelemetryInput; try { input = JSON.parse(rest[0]!) as TelemetryInput; } catch { io.err('phm metrics: invalid JSON event.'); return 2; } const ev = recordEvent(input); io.out(json ? JSON.stringify(ev) : ev.id); return 0; }
+      case 'sync': {
+        if (rest.length) { io.err(USAGE); return 2; }
+        return import('../core/metrics/jobs-telemetry-sync.js').then(({ syncJobsTelemetry }) => syncJobsTelemetry().then(result => {
+          io.out(json ? JSON.stringify(result, null, 2)
+            : `telemetry sync: ${result.recorded} event(s) recorded, ${result.deferred} deferred, ${result.candidates} candidate(s) (${result.state})`);
+          return result.state === 'read' || result.state === 'missing' ? 0 : 1;
+        }));
+      }
       case 'recommend': { const [taskType, ...arms] = rest; if (!taskType || !arms.length) { io.err(USAGE); return 2; } io.out(JSON.stringify(recommend(readTelemetry(), taskType, arms), null, 2)); return 0; }
       default: io.err(USAGE); return 2;
     }

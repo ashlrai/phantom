@@ -49,6 +49,22 @@ columns. Every event carries attribution:
 
 Record with `phm metrics record '<json>'` (or `recordEvent()` in-process).
 
+The fleet's own jobs ledger feeds the journal automatically:
+`src/core/metrics/jobs-telemetry-sync.ts` folds the tail of
+`metrics/jobs.jsonl` into events — `usage` and `session.ended` from finish
+rows (a `usage` event only when the row carries both `tokens_in` and
+`tokens_out`; `session.ended` only with a wall clock), `pr.opened` from
+publish and OPEN outcome receipts carrying a GitHub pull URL, and
+`pr.merged` from MERGED outcome receipts. It runs as the daemon's
+`telemetry-sync` off-tick job on the self-improvement cadence and on
+demand via `phm metrics sync`. Attribution is the ledger's own: the job id
+is the session, the lane is the agent, the launch nearest before the event
+names the model, and a job's single observed PR repository labels its
+session events. The producer never sets `deployedToProduction` — merge
+evidence without deployment proof earns no shipment credit — and dedups
+by event fingerprint against the journal, so a sliding ledger tail or a
+rotated jobs file cannot append a second copy of the same observation.
+
 ## 3. PR scoring (lightweight, non-constraining)
 
 Grading is an explicit caller-driven operation. The adapters support asynchronous,
