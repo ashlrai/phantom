@@ -3321,6 +3321,7 @@ import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
 import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
 import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
+import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6096,6 +6097,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // carries no repo column.
   await feed('commsRunBacklogItems', () => commsRunBacklogItems({ repo }));
+
+  // MASON-INBOX channel-ack owed set (leader/MASON-INBOX.md +
+  // queue/inbox-acks.jsonl + the reply journals, read through
+  // readInboxAcks — the same bounded read `phm fleet inbox-acks` and
+  // the unified inbox's 'inbox-acks' source share):
+  // acknowledgeInboxEntries records {entryId, status} only on a
+  // successful send or a designed skip — a send that throws hits
+  // catch-continue and leaves NO row anywhere, so a channel whose
+  // sender keeps failing produces entries that stay 'pending'
+  // forever with zero journal evidence (inboxAcksBacklogItems below).
+  // Until now the owed set was a point-in-time report an operator had
+  // to open — never a trend — so a reply path that kept failing never
+  // became work. A cell emits only at the recurring bars of three
+  // stale (≥48 h) un-acked entries across two distinct UTC days inside
+  // the read window — 'pending' grouped per channel, 'no-channel' as
+  // one unclassified set; 'acked'/'skipped' are designed outcomes and
+  // never count, entries with unparseable timestamps are never aged,
+  // degraded reply journals make pending an upper bound and a cut
+  // tail an honest lower bound (both quoted), an unreadable inbox or
+  // ack ledger suppresses cells for the source-health item instead,
+  // and only the fleet's own repository inherits the items since the
+  // inbox describes this install's comms with its owner.
+  await feed('inboxAcksBacklogItems', () => inboxAcksBacklogItems({ repo }));
 
   // Amplify advisory journal (metrics/amplify.jsonl under the runs
   // root): the amplify.tick.v1 records amplifyTick appends per
