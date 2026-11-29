@@ -1,6 +1,6 @@
 /**
  * Backlog discovery: the self-improvement loop's input queue, generated from
- * evidence instead of a hand-kept list. One hundred fifty-one sources, all of which Phantom
+ * evidence instead of a hand-kept list. Evidence sources, all of which Phantom
  * already reads elsewhere:
  *
  *   - open issues in the target repo, each done when the issue closes. By
@@ -2603,6 +2603,23 @@
  *     outcome signal; items emit only for the fleet's own repository
  *     since the journal describes this install's owner budgets and
  *     carries no repo column;
+ *   - the merge-day measurement journal's recurring landing anomalies:
+ *     the fleet.merged-per-day.v1 rows `node scripts/merge-queue-loop.mjs
+ *     metrics` appends to <runs>/metrics/merged-per-day.jsonl — merged
+ *     PRs per UTC day from first-parent history, verified only when the
+ *     tip closes the day, dates never increase going back and no PR
+ *     repeats, plus `direct` first-parent commits naming no PR
+ *     (mergedPerDayBacklogItems below). Until now the journal had no
+ *     reader anywhere in src/, so recurring non-PR default-branch
+ *     landings and measurements that keep failing verification never
+ *     became work; the fold keeps the last verified row per (repo, day)
+ *     inside the 30-day window, emits a direct-landing item at two
+ *     distinct verified days with direct > 0 and an
+ *     unverified-measurement item at two distinct unverified days,
+ *     unverified merged/direct numbers never feed the landing bar,
+ *     malformed lines are counted never folded, truncated tails are
+ *     stated as lower bounds, and each cell self-targets the
+ *     repository its rows measured;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -2816,6 +2833,7 @@ import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
+import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -5981,6 +5999,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's agents.
   await feed('telemetryQualityBacklogItems', () => telemetryQualityBacklogItems({ repo }));
+
+  // Merge-day measurement journal: `node scripts/merge-queue-loop.mjs
+  // metrics` appends one fleet.merged-per-day.v1 row per repo per run to
+  // metrics/merged-per-day.jsonl — merged PRs per UTC day from
+  // first-parent history (verified only when the tip closes the day,
+  // dates never increase going back and no PR repeats) plus `direct`,
+  // the first-parent commits naming no PR. Until now the journal had no
+  // reader anywhere in src/, so recurring non-PR default-branch landings
+  // and measurements that keep failing verification never became work.
+  // mergedPerDayBacklogItems folds the newest row per (repo, day) inside
+  // the 30-day window: a direct-landing item emits at two distinct
+  // verified days with direct > 0, an unverified-measurement item at two
+  // distinct unverified days, unverified merged/direct numbers never
+  // feed the landing bar, malformed lines are counted never folded,
+  // truncated tails are stated as recorded floors, and each cell
+  // self-targets the repository its rows measured.
+  await feed('mergedPerDayBacklogItems', () => mergedPerDayBacklogItems());
   return { items, errors };
 }
 

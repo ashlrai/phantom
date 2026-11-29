@@ -1002,7 +1002,11 @@ counts merged PRs per UTC day from each clone's first-parent history
 `fleet.merged-per-day.v1` rows to `~/.ashlr-runs/metrics/merged-per-day.jsonl`.
 A row is `verified` only when the ref tip closes the day, first-parent dates
 are ordered and no PR repeats; a shallow clone that stops inside the day is
-reported as `history-short`, not as a low count.
+reported as `history-short`, not as a low count. The self-improvement
+discovery feed folds the journal's newest row per (repo, day): recurring
+verified days with `direct > 0` (first-parent commits naming no PR —
+default-branch landings outside the pull-request path) and recurring
+`verified: false` days become backlog items targeting the measured repo.
 
 ### Stage delegation (bottleneck-only)
 
