@@ -7,7 +7,7 @@ export function agentChatResponse(method: string, url: string,
   if (method !== 'GET') return { code: 405, body: { status: 'method-not-allowed' } };
   const params = new URL(url, 'http://localhost').searchParams;
   const allowed = new Set(['channel', 'topic', 'thread', 'after', 'limit',
-    'from', 'excludeFrom', 'contains', 'since', 'before', 'id', 'inReplyTo', 'priority']);
+    'from', 'excludeFrom', 'with', 'contains', 'since', 'before', 'id', 'inReplyTo', 'priority']);
   if ([...params.keys()].some(key => !allowed.has(key) || params.getAll(key).length !== 1)) {
     return { code: 400, body: { status: 'invalid' } };
   }
@@ -20,7 +20,7 @@ export function agentChatResponse(method: string, url: string,
     if (!/^\d+$/.test(value)) return { code: 400, body: { status: 'invalid' } };
     query[key] = Number(value);
   }
-  for (const key of ['from', 'excludeFrom', 'contains', 'id', 'inReplyTo'] as const) {
+  for (const key of ['from', 'excludeFrom', 'with', 'contains', 'id', 'inReplyTo'] as const) {
     if (params.has(key)) query[key] = params.get(key)!;
   }
   if (params.has('priority')) {

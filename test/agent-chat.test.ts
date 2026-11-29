@@ -177,6 +177,47 @@ describe('agent chat', () => {
     const none = readAgentChat({ channel: 'engineering', thread: 'run:one', inReplyTo: 'zzz' }, options);
     expect(none.status === 'ok' && none.messages).toEqual([]);
   });
+  it('keeps the peer\'s side of an exchange: authored rows plus rows citing a retained peer post', () => {
+    const options = setup();
+    const bob = { from: 'agent:bob',
+      sender: { agent_id: stableAgentId('bob'), vendor: 'codex-personal', human: false, team: true } };
+    const note = (text: string, inReplyTo?: string) =>
+      ({ kind: 'note', thread: 'run:one', text, ...(inReplyTo === undefined ? {} : { inReplyTo }) });
+    // a0 cites b1 before b1 exists in the retained order — a forward citation never matches.
+    add(options, envelope('a0', { body: note('forward', 'b1') }));
+    add(options, envelope('a1', { body: note('alpha') }));
+    add(options, envelope('b1', { ...bob, body: note('beta', 'a1') }));
+    add(options, envelope('a2', { body: note('gamma', 'b1') }));
+    add(options, envelope('b2', { ...bob, body: { kind: 'note', thread: 'run:two', text: 'delta' } }));
+    add(options, envelope('a3', { body: { kind: 'note', thread: 'run:two', text: 'epsilon', inReplyTo: 'ghost' } }));
+    const read = (withRef: string, extra: Partial<Parameters<typeof readAgentChat>[0]> = {}) =>
+      readAgentChat({ channel: 'engineering', thread: 'run:one', with: withRef, ...extra }, options);
+    for (const ref of ['bob', 'agent:bob', stableAgentId('bob')]) {
+      const result = read(ref);
+      expect(result.status === 'ok' && result.messages.map(m => m.id)).toEqual(['b1', 'a2']);
+    }
+    // The thread index scopes the same way: run:one keeps b1+a2, run:two keeps only bob's b2.
+    const list = readAgentChat({ channel: 'engineering', with: 'bob' }, options);
+    expect(list.status === 'ok'); if (list.status !== 'ok') return;
+    expect(list.threads.map(t => t.id)).toEqual(['run:two', 'run:one']);
+    expect(list.threads[0]).toMatchObject({ messageCount: 1 });
+    expect(list.threads[1]).toMatchObject({ messageCount: 2 });
+    // A cut page still reports the filtered total, never the unfiltered one.
+    const page = read('bob', { limit: 1 });
+    expect(page.status === 'ok' && page.matched).toBe(2);
+    expect(page.status === 'ok' && page.omitted).toBe(1);
+    // An unresolvable ref keeps exact-label matching: no sender label 'ghost', honest empty.
+    const ghost = read('ghost');
+    expect(ghost.status === 'ok' && ghost.messages).toEqual([]);
+    // The peer's authored ids collect across topics: a general-room reply citing a
+    // standup-room peer post resolves even though the cited row is outside the topic.
+    const room = (topic: string) => ({ to: `group:engineering:${topic}`, channel_ref: `group:engineering:${topic}` });
+    add(options, envelope('s1', { ...room('standup'), ...bob,
+      body: { kind: 'note', thread: 'run:three', text: 'sync' } }));
+    add(options, envelope('g1', { body: { kind: 'note', thread: 'run:three', text: 'answer', inReplyTo: 's1' } }));
+    const cross = readAgentChat({ channel: 'engineering', topic: 'general', thread: 'run:three', with: 'bob' }, options);
+    expect(cross.status === 'ok' && cross.messages.map(m => m.id)).toEqual(['g1']);
+  });
   it('filters messages and the thread index by the shared P0..P3 priority band', () => {
     const options = setup();
     add(options, envelope('a', { priority: 'P3' }));
@@ -197,6 +238,7 @@ describe('agent chat', () => {
     { contains: '   ' }, { contains: 'x'.repeat(513) },
     { since: -1 }, { since: 1.5 }, { before: Number.MAX_SAFE_INTEGER + 1 },
     { id: 'has space' }, { id: 'line\nbreak' }, { inReplyTo: '' },
+    { with: '' }, { with: 'x'.repeat(129) },
   ] as Partial<Parameters<typeof readAgentChat>[0]>[])('rejects malformed filter %j', query => {
     expect(readAgentChat({ channel: 'engineering', thread: 'run:one', ...query }, setup()).status).toBe('invalid');
   });
@@ -234,14 +276,14 @@ describe('agent chat', () => {
     const read = (q: Parameters<typeof readAgentChat>[0]) => { seen = q; return { status: 'ok' as const, schema: 'agent-chat.v1' as const, channel: 'engineering', asOf: 0, participants: [], threads: [], messages: [], nextCursor: 0, hasMore: false, retention: 'live-retained-only' as const }; };
     const output: string[] = [];
     expect(runAgentsChat(['read', 'run:one', '--channel', 'engineering', '--from', 'bob',
-      '--exclude-from', 'carol', '--contains', 'deploy', '--since', '15m', '--before', '2026-01-01T00:00:00Z',
+      '--exclude-from', 'carol', '--with', 'dave', '--contains', 'deploy', '--since', '15m', '--before', '2026-01-01T00:00:00Z',
       '--id', 'env-1', '--in-reply-to', 'env-0', '--priority', 'P0', '--json'], s => output.push(s), () => {}, read)).toBe(0);
-    expect(seen).toMatchObject({ from: 'bob', excludeFrom: 'carol', contains: 'deploy', id: 'env-1', inReplyTo: 'env-0', priority: 'P0' });
+    expect(seen).toMatchObject({ from: 'bob', excludeFrom: 'carol', with: 'dave', contains: 'deploy', id: 'env-1', inReplyTo: 'env-0', priority: 'P0' });
     expect(typeof seen!.since).toBe('number'); expect(typeof seen!.before).toBe('number');
     expect(runAgentsChat(['list', '--channel', 'engineering', '--since', 'bogus', '--json'], () => {}, () => {}, read)).toBe(2);
     expect(runAgentsChat(['list', '--channel', 'engineering', '--priority', 'P9', '--json'], () => {}, () => {}, read)).toBe(2);
-    expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&thread=run:one&from=bob&contains=hi&since=1000&before=2000&id=x&inReplyTo=y&excludeFrom=z&priority=P1', read).code).toBe(200);
-    expect(seen).toMatchObject({ from: 'bob', excludeFrom: 'z', contains: 'hi', id: 'x', inReplyTo: 'y', since: 1000, before: 2000, priority: 'P1' });
+    expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&thread=run:one&from=bob&with=dave&contains=hi&since=1000&before=2000&id=x&inReplyTo=y&excludeFrom=z&priority=P1', read).code).toBe(200);
+    expect(seen).toMatchObject({ from: 'bob', excludeFrom: 'z', with: 'dave', contains: 'hi', id: 'x', inReplyTo: 'y', since: 1000, before: 2000, priority: 'P1' });
     expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&since=bogus', read).code).toBe(400);
     expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&priority=P9', read).code).toBe(400);
     expect(agentChatResponse('GET', '/api/agents/chat?channel=engineering&from=a&from=b', read).code).toBe(400);

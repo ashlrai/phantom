@@ -3,7 +3,7 @@ import { formatAgentChatText, readAgentChat, type ChatQuery, type ChatResult } f
 import { frameAgentChat, getBusCliAdapter, type BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-const HELP = 'phm agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]';
+const HELP = 'phm agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]';
 export function runAgentsChat(args: string[], out = console.log, err = console.error,
   read: (query: ChatQuery) => ChatResult = readAgentChat): number {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { out(HELP); return 0; }
@@ -24,6 +24,7 @@ export function runAgentsChat(args: string[], out = console.log, err = console.e
     else if (arg === '--topic') query.topic = value;
     else if (arg === '--from') query.from = value;
     else if (arg === '--exclude-from') query.excludeFrom = value;
+    else if (arg === '--with') query.with = value;
     else if (arg === '--contains') query.contains = value;
     else if (arg === '--id') query.id = value;
     else if (arg === '--in-reply-to') query.inReplyTo = value;
