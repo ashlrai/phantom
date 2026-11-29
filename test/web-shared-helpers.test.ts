@@ -3,6 +3,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, parse } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { isWebRecord, timingSafeTextEqual } from '../src/core/web/api-http-helpers.js';
 import {
   createSiblingWorkerEntrypoint,
   validateScopedConsolePath,
@@ -39,6 +40,20 @@ function makeRoot(): string {
   return dir;
 }
 
+describe('web HTTP helpers', () => {
+  it('recognizes object records and compares equal-length UTF-8 text', () => {
+    expect(isWebRecord({ ok: true })).toBe(true);
+    expect([null, undefined, ['a'], 'text', 42].some(isWebRecord)).toBe(false);
+
+    expect(timingSafeTextEqual('sample-token', 'sample-token')).toBe(true);
+    expect(timingSafeTextEqual('sample-token', 'sample-tokeN')).toBe(false);
+    expect(timingSafeTextEqual('short', 'longer')).toBe(false);
+    expect(timingSafeTextEqual('café', 'café')).toBe(true);
+    expect(timingSafeTextEqual('café', 'cafe')).toBe(false);
+    expect(timingSafeTextEqual('café', 'cafè')).toBe(false);
+  });
+});
+
 describe('remote gateway helpers', () => {
   it('validates public HTTPS origins and base64url byte lengths', () => {
     expect(isPublicHttpsOrigin('https://phone.example.com')).toBe(true);
@@ -68,15 +83,24 @@ describe('remote gateway helpers', () => {
 
     expect(readPrivateJsonObject(file, 1024, 'Record')).toEqual({ ok: true });
     expect(() => readPrivateJsonObject(file, 4, 'Record')).toThrow('Record is too large');
+    expect(() => withExclusivePrivateLock(nested, lock, { dir: 'dir bad', lock: 'lock bad' }, () => {
+      throw new Error('fixture failure');
+    })).toThrow('fixture failure');
+    expect(existsSync(lock)).toBe(false);
     chmodSync(file, 0o644);
     expect(() => assertPrivatePath(file, 'file', 'priv')).toThrow('priv');
     chmodSync(file, 0o600);
     const link = join(nested, 'link.json');
     symlinkSync(file, link);
     expect(() => assertPrivatePath(link, 'file', 'priv')).toThrow('priv');
+    expect(() => assertPrivatePath(file, 'directory', 'wrong kind')).toThrow('wrong kind');
+    writeFileSync(file, 'not-json');
+    expect(() => readPrivateJsonObject(file, 1024, 'Record')).toThrow('Record is unreadable');
+    writeFileSync(file, '[]');
+    expect(() => readPrivateJsonObject(file, 1024, 'Record')).toThrow('Record is invalid');
 
     const cfgPath = join(nested, 'remote.json');
-    writeFileSync(cfgPath, JSON.stringify({
+    const config = {
       access: {
         publicOrigin: 'https://phone.example.com',
         teamDomain: 'https://team.cloudflareaccess.com',
@@ -84,8 +108,14 @@ describe('remote gateway helpers', () => {
         allowedSubjects: ['subject-12345678'],
       },
       gatewayPort: 43210,
-    }), { mode: 0o600 });
+    };
+    writeFileSync(cfgPath, JSON.stringify(config), { mode: 0o600 });
     expect(readRemoteGatewayConfig(cfgPath).gatewayPort).toBe(43210);
+    for (const invalid of [{ ...config, extra: 1 }, { ...config, gatewayPort: 0 }, 'invalid']) {
+      writeFileSync(cfgPath, JSON.stringify(invalid));
+      expect(() => readRemoteGatewayConfig(cfgPath)).toThrow(/invalid/i);
+    }
+    writeFileSync(cfgPath, JSON.stringify(config));
     chmodSync(cfgPath, 0o644);
     expect(() => readRemoteGatewayConfig(cfgPath)).toThrow(/private 0600/);
   });
@@ -95,6 +125,7 @@ describe('remote gateway helpers', () => {
     expect(ok?.toString('utf8')).toBe('hello');
     expect(await readBoundedResponse(new Response('hello world'), 5)).toBeNull();
     expect(await readBoundedResponse(new Response('hi', { headers: { 'content-length': '99' } }), 5)).toBeNull();
+    expect(await readBoundedResponse(new Response(null, { status: 204 }), 64)).toBeNull();
   });
 });
 
@@ -158,17 +189,23 @@ describe('phone custody and world summary clarity', () => {
     expect(custody.tokenFor(first.handle)).toBeNull();
     expect(custody.tokenFor(second.handle)).toBe('c'.repeat(43));
     expect(custody.tokenFor(other.handle)).toBe('b'.repeat(43));
-    expect(custody.list()).toHaveLength(2);
+    expect(custody.list().map(({ handle }) => handle)).toEqual([other.handle, second.handle]);
   });
 
   it('preserves stale/unknown/fresh freshness without fabricating zero values', () => {
     const summary = summarizeWorldForPhone({
       schema: 'ashlr.world-model/v1',
-      sensors: { lanes: [{ lane: 'claude', headroom: { value: Number.NaN, freshness: 'stale' } }] },
+      sensors: { lanes: [
+        { lane: 'claude', headroom: { value: Number.NaN, freshness: 'stale' } },
+        { lane: 'codex', headroom: { value: 0, freshness: 'fresh' } },
+      ] },
+      outcomes: { repos: [{ repo: 'phantom', mergedPerDay: { value: 3, freshness: 'stale' } }] },
       releases: { updateCheck: { value: '', freshness: 'fresh' }, train: { value: 'v3', freshness: 'stale' } },
       bottlenecks: { count: { value: 0, freshness: 'unknown' } },
     });
     expect(summary?.lanes[0]?.headroom).toEqual({ value: null, freshness: 'stale' });
+    expect(summary?.lanes[1]?.headroom).toEqual({ value: 0, freshness: 'fresh' });
+    expect(summary?.pulls).toEqual([{ repo: 'phantom', mergedPerDay: { value: 3, freshness: 'stale' } }]);
     expect(summary?.releases.updateCheck).toEqual({ value: null, freshness: 'fresh' });
     expect(summary?.releases.train).toEqual({ value: 'v3', freshness: 'stale' });
     expect(summary?.bottlenecks).toEqual({ value: null, freshness: 'unknown' });
