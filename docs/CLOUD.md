@@ -1492,7 +1492,29 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   lower bounds, recorded exception/result text is scrubbed and capped,
   and items emit only for the fleet's own repository since the journal
   describes this install's dispatch machinery and carries no repo
-  column —
+  column,
+  and the dispatchd degradation journal's recurring failure cells, the
+  `<local-ts> <msg>` lines contrib/mac/dispatchd.py's log() appends to
+  <runs>/dispatchd.log from its own per-tick failure paths —
+  `job_watchdog err`/`batch reap err`/`metric finish err` per-job
+  sweeps, `autobackoff err`/`authbackoff err` per-lane scans, the
+  autopilot disk-gate, fleet-controller plan/state and backpressure
+  writes, and the repo-freshness, restock-budget, disk-maintenance and
+  worktree-maintenance availability checks (dispatchdHealthBacklogItems).
+  Every handler is a try/except so the tick survives and the line is
+  the only trace; until now nothing folded them — the postrun feed
+  reads only POSTRUN_PR on the same file, process-snapshot reads the
+  state file, ready-lock reads dispatch-events.log, and SLOW/TICK
+  telemetry feeds reports — so a sweep, emit, scan or write that kept
+  throwing every tick looked like quiet ticks. Cells key on the
+  failure kind (plus lane for the backoff scans) and emit at three
+  adverse rows across two distinct UTC days inside the 7-day window;
+  job-subject err lines aggregate per kind since jobs are ephemeral,
+  covered-elsewhere lines are never re-counted, truncated tails are
+  stated as lower bounds, recorded exception/helper text is scrubbed
+  and capped, and items emit only for the fleet's own repository since
+  the journal describes this install's dispatch machinery and carries
+  no repo column —
   and the jobs ledger's Git-operation observations' recurring adverse
   cells, the `git_operation` rows `observeGit`/`observeGitSync`/
   `observeGitAsync` (src/core/fleet/git-observations.ts) and

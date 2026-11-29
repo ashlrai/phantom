@@ -652,6 +652,7 @@
 /test/improve-disk-maint-backlog.test.ts @masonwyatt23
 /test/improve-disk-sweep-backlog.test.ts @masonwyatt23
 /test/improve-dispatch-production-backlog.test.ts @masonwyatt23
+/test/improve-dispatchd-health-backlog.test.ts @masonwyatt23
 /test/improve-drop-reject-backlog.test.ts @masonwyatt23
 /test/improve-dupcheck-gate-backlog.test.ts @masonwyatt23
 /test/improve-efficiency-backlog.test.ts @masonwyatt23
