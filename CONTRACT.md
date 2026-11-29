@@ -2881,14 +2881,22 @@ score uses the neutral prior. See
 ## Node pool join readiness note
 
 `src/core/drive/nodes/pool-readiness.ts` exports
-`poolJoinReadinessNote(lanes, capacity)`. A pool `phm node join` enrollment
-that registers but reports `ready: false` carries a `note` naming why the
-node will sit idle: no detected codex/claude sign-in or enabled local model
-lane (the join advertised no capabilities), a reported capacity hold, or
-both — each with its fix (`phm node join --json` again after signing in or
-configuring a lane, `phm node measure` for the hold). A ready join carries
-no readiness note; when both apply it shares the reply's `note` field with
-the probe-session release warning.
+`poolJoinReadinessNote(lanes, capacity, options)` where `options` may carry
+`installedClis` (community agent CLI caps file-presence found on the joining
+machine) and `nodeId` (the id the explicit re-join command names). A pool
+`phm node join` enrollment that registers but reports `ready: false` carries
+a `note` naming why the node will sit idle: no detected codex/claude sign-in
+or enabled local model lane (the join advertised no capabilities), a reported
+capacity hold, or both — each with its fix. The empty-lanes fix names the
+installed community CLIs as `--caps` candidates and prints the explicit join
+(`phm node join --node <id> --caps <caps> --slots <n> --json`) that advertises
+them, alongside signing in to a provider CLI or configuring a lane and
+re-running `phm node join --json`; a capacity hold points at `phm node
+measure`. The enrollment reply also carries `installedClis` when the probe
+finds community agent CLIs — the same field name and meaning as the
+standalone join's reply: installed `--caps` candidates, never advertised
+lanes. A ready join carries no readiness note; when both apply it shares the
+reply's `note` field with the probe-session release warning.
 
 ## Router calibration
 

@@ -157,7 +157,11 @@ After installing the reviewed Phantom build, enroll each additional Mac with
 The node ID defaults to a sanitized hostname. Subsequent `phm node join --json`
 uses the saved identity and preserves primary/backup roles. SSH trust and each
 provider's local sign-in remain prerequisites; join does not discover devices or
-install a runner.
+install a runner. The reply also reports `installedClis` — community agent CLIs
+whose binaries are installed on the joining machine, found by file presence
+only — and a join that detects no codex/claude sign-in or local model lane
+names them in its `note` with the explicit join that advertises them:
+`phm node join --node <id> --caps <cap[,cap]> --slots <n> --json`.
 
 Reserve at least 4 GiB or 30% of RAM, whichever is larger. The advertised
 `codex-file` budget is 1 GiB per slot (11 slots at 16 GiB; 4 at 8 GiB), capped

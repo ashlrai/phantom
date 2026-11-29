@@ -7,6 +7,7 @@ import { ashlrHome } from '../core/cloud/store.js';
 import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
+import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
 import { poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
@@ -83,7 +84,7 @@ async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function cmdNodePool(verb: string, args: string[]): Promise<number> {
+export async function cmdNodePool(verb: string, args: string[], deps: { installedClis?: () => string[] } = {}): Promise<number> {
   const json = args.includes('--json');
   const emit = (value: unknown) => console.log(json ? JSON.stringify(value) : JSON.stringify(value, null, 2));
   try {
@@ -125,6 +126,11 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
       if (verb === 'join') {
         const capacity = readNodeCapacity();
         const lanes = probeNodeLanes();
+        // The same file-presence probe the standalone join pays: community
+        // agent CLIs (aider, gemini, ...) are --caps candidates an explicit
+        // join can advertise even when no codex/claude sign-in or local model
+        // lane was detected — installed is never signed in.
+        const installed = (deps.installedClis ?? installedAgentClis)();
         // A live session already held under this node id — a running worker or
         // an unexpired join — makes the pool refuse the join, and that refusal
         // is indistinguishable from a transport failure over SSH. Ask the
@@ -174,13 +180,16 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
         // A registered join that is not ready names why in the same note slot
         // the probe-release warning uses, so first-run operators are not left
         // reading bare `ready: false` with empty lanes or a held capacity.
-        const readiness = poolJoinReadinessNote(lanes, capacity);
+        const readiness = poolJoinReadinessNote(lanes, capacity, { installedClis: installed, nodeId: config.node });
         const notes = [
           ...(released ? [] : ['the probe session was not released; it expires within about 30 seconds — a worker started now may report node-already-live once']),
           ...(readiness === undefined ? [] : [readiness]),
         ];
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ready: !capacity.held && lanes.length > 0,
+          // Same field name and meaning as the standalone join's reply:
+          // installed agent CLIs --caps can advertise, never advertised lanes.
+          ...(installed.length ? { installedClis: installed } : {}),
           ...(notes.length ? { note: notes.join(' ') } : {}),
           next: 'phm node worker --runner /absolute/host-owned-runner --json', ...result.result });
         return 0;
