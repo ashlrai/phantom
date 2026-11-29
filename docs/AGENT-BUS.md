@@ -300,7 +300,14 @@ TEXTS markers, with `--json` carrying the block as `framed` beside the
 full read, the observed waiting count and the honest `sourceState=` on
 the tail so a missing or degraded ledger names its state inside the
 block rather than an invented empty inbox, and `--frame` refused with
-`--answered`, which stays a write. The NEEDS-MASON ledger reads carry the
+`--answered`, which stays a write. `phm fleet teammates --frame <cli>`
+frames the roster read beside it — every configured counterpart, declared
+teammate and allowlisted non-self iMessage handle with its channel,
+masked handle, observed text times, unanswered count and roster source,
+all config-authored fields — under BEGIN/END UNTRUSTED TEAMMATE ROSTER
+markers, with `--json` carrying the block as `framed` beside the full
+report and a degraded chat.db naming its state on the tail line rather
+than invented activity. The NEEDS-MASON ledger reads carry the
 same marking under their own families: `phm fleet needs --frame <cli>`
 wraps the open items and the needs-you reply-delivery receipts — every
 item and pending-reply text is agent-authored — under BEGIN/END

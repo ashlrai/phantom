@@ -15,10 +15,11 @@ import {
   NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
   OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END, PEER_MAIL_FRAME_BEGIN, PEER_MAIL_FRAME_END,
   SESSION_HANDOFF_FRAME_BEGIN, SESSION_HANDOFF_FRAME_END,
+  TEAMMATE_ROSTER_FRAME_BEGIN, TEAMMATE_ROSTER_FRAME_END,
   TEAMMATE_TEXTS_FRAME_BEGIN, TEAMMATE_TEXTS_FRAME_END,
   WORK_BOARD_FRAME_BEGIN, WORK_BOARD_FRAME_END, WORKLOG_FRAME_BEGIN, WORKLOG_FRAME_END,
   frameAgentChat, frameAgentMesh, frameAgentRoster, frameBotSeats, frameBusChannelList, frameBusChannelRead, frameBusIdentities, frameBusInbox, frameBusWakes, frameBusWorkFeed,
-  frameCommsBusRead, frameCommsDrafts, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer,
+  frameCommsBusRead, frameCommsDrafts, frameFleetClaimDrift, frameFleetInboxAcks, frameFleetJobBus, frameFleetLeaderBoard, frameFleetNeedsAnswer, frameFleetTeammates,
   frameFleetNeedsTriage, frameFleetWorkBoard, frameJobLog, frameMasonInboxRead, frameNeedsYouList,
   frameOwnerThread, framePeerMail, framePhantomBot,
   framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan,
@@ -150,6 +151,9 @@ describe('bus frame UTF-8 byte budget', () => {
       (text: string) => frameTeammateTexts('codex',
         [...Array.from({ length: 199 }, (_, i) => `30m  ${i}  imessage:abc123def4567890  ${text}`),
           '199 waiting, oldest 30m sourceState=healthy'])],
+    ['teammates', TEAMMATE_ROSTER_FRAME_BEGIN, TEAMMATE_ROSTER_FRAME_END,
+      (text: string) => frameFleetTeammates('codex',
+        Array(200).fill(`dot-agent  imessage  ********0100  off-plan  -  -  2  a2a-config  ${text}`))],
     // 199 item rows plus the ledger-state head make the 200 rows the
     // omission-count assertion below is written against.
     ['needs-you', NEEDS_YOU_FRAME_BEGIN, NEEDS_YOU_FRAME_END,
