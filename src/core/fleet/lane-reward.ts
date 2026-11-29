@@ -16,9 +16,9 @@ import { prKeyOf } from './eval-report.js';
 import { inspectOneAskReward, type OneAskReward } from './one-ask-reward.js';
 import { isNodePoolLedgerRow, ledgerEventTs } from './jobs-ledger-dialect.js';
 
-export const LANE_REWARD_SCHEMA = 'fleet.lane-reward.v1' as const;
+const LANE_REWARD_SCHEMA = 'fleet.lane-reward.v1' as const;
 /** Uniform caller weight: every recorded attempt counts the same. */
-export const LANE_REWARD_WEIGHT = 1;
+const LANE_REWARD_WEIGHT = 1;
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/, LANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LAUNCH_EVENTS = new Set(['launch', 'launched', 'start', 'started']),

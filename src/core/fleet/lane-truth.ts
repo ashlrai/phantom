@@ -44,7 +44,7 @@ export type LaneVerdict = 'held_with_capacity' | 'reset_detected' | 'idle_with_w
 /** Same conservative freshness boundary as routing headroom: fifteen minutes. */
 export const LANE_TRUTH_MAX_AGE_MS = 15 * 60_000;
 /** One fixed clause per verdict, safe to put on the wire verbatim. */
-export const LANE_TRUTH_REASONS: Record<LaneVerdict, string> = {
+const LANE_TRUTH_REASONS: Record<LaneVerdict, string> = {
   held_with_capacity: 'held while its meter shows available capacity',
   reset_detected: 'the meter dropped or the reset moved later',
   idle_with_work: 'queued work is waiting while nothing is running',

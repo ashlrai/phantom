@@ -14,7 +14,7 @@ import type { LeaderSeatReport } from './leader-seat.js';
 import type { LaneHealth } from './lane-badge.js';
 
 /** A job or lane counts as live when something happened within this window. */
-export const ORG_LIVE_WINDOW_MS = 5 * 60_000;
+const ORG_LIVE_WINDOW_MS = 5 * 60_000;
 /** A planner is quiet after this long without a sign; the same 90 minutes `phm fleet brains` uses. */
 export const ORG_PLANNER_QUIET_MS = 90 * 60_000;
 type Health = 'healthy' | 'missing' | 'degraded' | 'unknown';
@@ -235,7 +235,7 @@ const shown = (value: number | null) => value === null ? 'unknown' : String(valu
 export function orgLaneCounts(lane: OrgTreeLane): string {
   return `${shown(lane.running)} running of ${shown(lane.target)}, ${shown(lane.queued)} queued${lane.held ? ', held' : ''}`;
 }
-export function orgLaneUsage(lane: OrgTreeLane, now: number): string {
+function orgLaneUsage(lane: OrgTreeLane, now: number): string {
   return lane.usage.usedPct === null ? 'usage unknown' : `usage ${Math.round(lane.usage.usedPct)}% (measured ${orgAgo(lane.usage.asOf, now)})`;
 }
 

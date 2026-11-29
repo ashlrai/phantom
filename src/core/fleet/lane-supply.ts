@@ -13,7 +13,7 @@ import type { FleetLaneSnapshot, FleetLaneView } from './lane-console.js';
 import { hooksFromPlannerReport, type SelfTickHook } from './self-tick-hooks.js';
 import { LOCAL_LANES } from './unfed-market.js';
 
-export const LANE_SUPPLY_SCHEMA = 'fleet.lane-supply.v1' as const;
+const LANE_SUPPLY_SCHEMA = 'fleet.lane-supply.v1' as const;
 export const LANE_SUPPLY_PATH = '/api/verse/fleet/lane-supply';
 
 export type LaneSupplyVerdict =
