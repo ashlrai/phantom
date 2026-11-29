@@ -1,10 +1,13 @@
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
+import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { planSupply, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('fleet supply work', () => {
   it('deduplicates queue titles and emits parseable READY lines', () => {
@@ -30,5 +33,59 @@ describe('fleet supply work', () => {
     expect(await readRoadmap(root)).toEqual([{ title: 'Do the thing', source: 'ROADMAP.md:1' }]);
     expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
+  });
+
+  const supplyDeps = (root: string) => ({
+    runsDir: root,
+    readIssues: async () => [],
+    readRoadmap: async () => [
+      { title: 'Fix the first bug', source: 'ROADMAP.md:1' },
+      { title: 'Brand new work', source: 'ROADMAP.md:2' },
+    ],
+    readTodos: async () => [],
+  });
+  const queuedTitle = '- READY RQ-OLD (P1, pool=codex-personal, tier=work, repo=phantom): Fix the first bug. Acceptance: Add a test.\n';
+  const runSupply = async (deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
+    return { code, report: JSON.parse(out[0]!) as { sources: Record<string, { status: string }>; lines: string[]; emitted: number } };
+  };
+
+  it('dedupes against queue/router-queue.md under the resolved runs dir', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
+      const { code, report } = await runSupply(supplyDeps(root));
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'ok', count: null });
+      expect(report.lines).toHaveLength(1);
+      expect(report.lines[0]).toContain('Brand new work');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('honors ASHLR_RUNS_DIR for the queue read when no runsDir dep is given', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      const { code, report } = await runSupply({ ...supplyDeps(root), runsDir: undefined });
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'ok', count: null });
+      expect(report.emitted).toBe(1);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the queue unknown and emits nothing when router-queue.md is absent', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      const { code, report } = await runSupply(supplyDeps(root));
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'unknown', count: null });
+      expect(report.lines).toEqual([]);
+      expect(report.emitted).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

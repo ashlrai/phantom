@@ -1,10 +1,23 @@
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from './landed-closes-read.js';
+import { readSource } from './runs-parked-queue.js';
 import { planSupply, readIssues, readRoadmap, readTodos, type SupplyCandidate, type SupplySource } from './supply.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]';
-export async function cmdFleetSupplyWork(args: string[]): Promise<number> {
+// router-queue.md is append-mostly Markdown history; the same 32 MiB bound the
+// unfed report and the queue order read it under — over it, dedupe cannot be
+// verified and the queue reports unknown rather than suggesting queued work.
+const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
+
+export interface SupplyWorkDeps {
+  /** Runs root holding queue/router-queue.md. Default: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
+  runsDir?: string;
+  readIssues?: typeof readIssues;
+  readRoadmap?: typeof readRoadmap;
+  readTodos?: typeof readTodos;
+}
+
+export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let lane = '', n = 0, json = false;
   for (let i = 0; i < args.length; i++) {
@@ -16,14 +29,18 @@ export async function cmdFleetSupplyWork(args: string[]): Promise<number> {
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(lane) || n < 1 || n > 100) { console.error(usage); return 2; }
   const sources: Record<string, SupplySource> = {};
   const candidates: SupplyCandidate[] = [];
-  const scans = await Promise.allSettled([readIssues(), readRoadmap(process.cwd()), readTodos(process.cwd())]);
+  const scans = await Promise.allSettled([
+    (deps.readIssues ?? readIssues)(),
+    (deps.readRoadmap ?? readRoadmap)(process.cwd()),
+    (deps.readTodos ?? readTodos)(process.cwd()),
+  ]);
   for (const [i, name] of ['issues', 'roadmap', 'todos'].entries()) {
     const scan = scans[i]!;
     sources[name] = scan.status === 'fulfilled' ? { status: 'ok', count: scan.value.length } : { status: 'unknown', count: null };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
-  let queue: string | null = null;
-  try { queue = await readFile(join(homedir(), '.ashlr-runs', 'queue', 'router-queue.md'), 'utf8'); } catch { /* Unknown queue must not produce duplicates. */ }
+  const queueSource = await readSource(join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES, false);
+  const queue = queueSource.state === 'healthy' ? queueSource.text : null;
   sources.queue = { status: queue === null ? 'unknown' : 'ok', count: null };
   const lines = queue === null ? [] : planSupply(candidates, queue, lane, n);
   const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length, sources, lines };

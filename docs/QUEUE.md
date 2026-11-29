@@ -1528,13 +1528,16 @@ Restock also checks semantic goal overlap before admitting READY rows. Within th
 
 Run `phm fleet supply --lane codex-personal --n 5 --json` from the Phantom
 checkout. It suggests READY lines from open TODO issues, unchecked root
-`ROADMAP.md` items and `// TODO(owner)` source comments. It reads the local
-`~/.ashlr-runs/queue/router-queue.md` to skip matching title hashes; it does
+`ROADMAP.md` items and `// TODO(owner)` source comments. It reads
+`queue/router-queue.md` under the resolved runs dir (`ASHLR_RUNS_DIR`, else
+`~/.ashlr-runs`) to skip matching title hashes; it does
 not add lines to the queue. The JSON reports the requested count, emitted
 lines, gap and each source's status. An unavailable source is `unknown`;
-if the queue is unavailable no lines are emitted because deduplication cannot
+if the queue is unavailable — missing, unreadable or over the 32 MiB read
+bound — no lines are emitted because deduplication cannot
 be verified. GitHub reads are public and may be unavailable or incomplete.
-Without `--lane` and `--n`, `fleet supply` retains its batch activity report.
+Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
+which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
 ### Generator yield
 
