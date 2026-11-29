@@ -5448,6 +5448,17 @@ digest a resuming agent inherits reach a CLI's next turn as
 marked-untrusted data in a single block; `--json` carries it as `framed`
 beside the full result the same way. `save` is a write and `list`
 projects no authored text, so neither takes a frame.
+`frameFleetWorkTrace(cli, lines)` renders the `phm fleet work-trace
+--frame <cli>` verdict — the one-id read that classifies a bus message
+RECEIVED / ASSIGNED / RUNNING / BLOCKED / VERIFIED from the durable
+stores — through the same shared line renderer under BEGIN/END
+UNTRUSTED AGENT BUS WORK TRACE markers, because the BLOCKED `dependency`,
+the VERIFIED `head`/`tests`/`artifact` proof fields and the
+`owner`/`claimReceipt` labels are agent-authored evidence an envelope
+writer chose, scrubbed at print but never authenticated; an unknown or
+unavailable source stays `unknown`/`unavailable` inside the block rather
+than an invented state, and `--json` carries the block as `framed` beside
+the full result the same way.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
