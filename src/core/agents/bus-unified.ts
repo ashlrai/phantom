@@ -66,10 +66,20 @@ export type UnifiedSendResult =
   | { status: 'posted' | 'duplicate'; id: string; cursor: number; to: string; wake: WakeOutcome;
       /**
        * Terminal `work.status` only: distinct live claim-holder wake hints
-       * recorded for the job's keys. Absent when the fan-out did not run;
-       * null when the live claim set could not be read (unknown, not none).
+       * recorded for the job's keys, capped at CLAIM_HOLDER_WAKE_MAX. Absent
+       * when the fan-out did not run; null when the live claim set could not
+       * be read (unknown, not none).
        */
-      claimHoldersWoken?: number | null }
+      claimHoldersWoken?: number | null;
+      /**
+       * Terminal `work.status` only: the full count of distinct live
+       * claim-holder identities the job's keys overlap — the fan-out's whole
+       * target set before the CLAIM_HOLDER_WAKE_MAX hint cap, so a
+       * `claimHoldersWoken` below it marks a bounded fan-out (or an enqueue
+       * that could not be written), never a complete one. Absent and null on
+       * the same conditions as `claimHoldersWoken`.
+       */
+      claimHolders?: number | null }
   | { status: 'invalid' | 'unknown-sender' | 'unknown-recipient' | 'not-member' | 'refused' |
       'unavailable' | 'retryable' | 'full' | 'conflict'; reason: string };
 
@@ -455,25 +465,30 @@ function claimHolderWakeId(envelopeId: string, owner: string): string {
  * keys, so a worker holding `queue:`/`path:`/`repo:` scope learns the job ended
  * instead of waiting out its lease. Owners resolving to the status poster's own
  * identity are skipped — it posted the status itself — and labels of one
- * identity collapse to a single hint. The count is hints present after the
- * call (queued or already recorded); an enqueue that fails is best-effort and
- * never fails the posted status. Null means the live claim set could not be
- * read: unknown holders are never reported as none.
+ * identity collapse to a single hint. `holders` is the full distinct-holder
+ * count the job's keys overlap, uncapped, so the result can tell a bounded
+ * fan-out from a complete one; `woken` is hints present after the call
+ * (queued or already recorded), never more than CLAIM_HOLDER_WAKE_MAX. An
+ * enqueue that fails is best-effort and never fails the posted status. Null
+ * means the live claim set could not be read: unknown holders are never
+ * reported as none.
  */
 function signalWorkClaimHolders(job: WorkJob, sender: AgentIdentity, registry: AgentRegistry,
-  envelopeId: string, options: UnifiedBusOptions): number | null {
-  if (job.claimKeys.length === 0) return 0;
+  envelopeId: string, options: UnifiedBusOptions): { woken: number; holders: number } | null {
+  if (job.claimKeys.length === 0) return { woken: 0, holders: 0 };
   const listed = listCoordination(options.root, (options.now ?? Date.now)());
   // 'missing' is a verified-empty claim table: zero holders, not unknown.
   if (listed.source === 'unavailable') return null;
+  const holders = new Set<string>();
   const byHolder = new Map<string, string>();
   for (const row of listed.claims) {
     if (!row.live || !job.claimKeys.some(key => coordinationRowBlocks(row, key))) continue;
     const identity = resolveAgent(registry, row.owner);
     if (identity?.id === sender.id) continue;
     const holder = identity?.id ?? `label:${row.owner}`;
-    if (!byHolder.has(holder)) byHolder.set(holder, row.owner);
-    if (byHolder.size >= CLAIM_HOLDER_WAKE_MAX) break;
+    if (holders.has(holder)) continue;
+    holders.add(holder);
+    if (byHolder.size < CLAIM_HOLDER_WAKE_MAX) byHolder.set(holder, row.owner);
   }
   const from = `${AGENT_ADDRESS_PREFIX}${sender.handle}`;
   let recorded = 0;
@@ -485,7 +500,7 @@ function signalWorkClaimHolders(job: WorkJob, sender: AgentIdentity, registry: A
       recorded += 1;
     } catch { /* A hint that cannot be written never fails the posted status. */ }
   }
-  return recorded;
+  return { woken: recorded, holders: holders.size };
 }
 
 /**
@@ -525,12 +540,16 @@ export async function updateWorkStatus(input: WorkStatusInput, options: UnifiedB
   if ((sent.status !== 'posted' && sent.status !== 'duplicate') ||
       input.wake === false || !WORK_TERMINAL_STATUSES.has(body.data.status)) return sent;
   let claimHoldersWoken: number | null;
+  let claimHolders: number | null;
   try {
-    claimHoldersWoken = signalWorkClaimHolders(job, sender, reg, sent.id, options);
+    const fanout = signalWorkClaimHolders(job, sender, reg, sent.id, options);
+    claimHoldersWoken = fanout === null ? null : fanout.woken;
+    claimHolders = fanout === null ? null : fanout.holders;
   } catch {
     claimHoldersWoken = null;
+    claimHolders = null;
   }
-  return { ...sent, claimHoldersWoken };
+  return { ...sent, claimHoldersWoken, claimHolders };
 }
 
 export type InboxKind = 'dm' | 'channel' | 'handoff' | 'legacy';

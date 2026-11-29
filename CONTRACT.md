@@ -4823,7 +4823,7 @@ with a `reason`); they never throw for bad input or storage faults.
 `postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
 `updateWorkStatus` (all `Promise<UnifiedSendResult>`: `posted|duplicate` with `id`,
 `cursor`, `to`, `wake`, or a refusal with `reason`; the posted shape may also
-carry `claimHoldersWoken`; the three conversational sends accept `replyTo`,
+carry `claimHoldersWoken` and `claimHolders`; the three conversational sends accept `replyTo`,
 stamped as the body's `inReplyTo` citation after the same printable-label
 check `thread` gets, and `kind` — `note` or `context`, the v2 conversational
 body kind `postLabelMessage` already exposed, now shared by all three so a
@@ -5363,8 +5363,9 @@ dispatch, claim or execute. A terminal `work.status` (`done`, `failed`,
 claim owner whose coordination keys overlap the job's claim keys — capped at
 32, deduped by a deterministic per-envelope-and-holder id, skipped for the
 poster's own identity, and suppressed by `--no-wake`; the posted result's
-`claimHoldersWoken` counts hints present afterwards, `null` when the claim
-table is unreadable. `sendWakeRequest(WakeRequestInput)` posts a
+`claimHoldersWoken` counts hints present afterwards and `claimHolders` the
+full distinct live-holder total before the cap, so a bounded fan-out never
+reads as complete — both `null` when the claim table is unreadable. `sendWakeRequest(WakeRequestInput)` posts a
 schema-checked v2 `wake` body to `agent:<handle>` for a registered recipient
 and always records the routing-only wake hint for that same address — the
 body's purpose is the hint, so `wake: false` is refused — with `reason` capped

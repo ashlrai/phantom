@@ -177,33 +177,36 @@ export interface BusWorkItemDerived {
 }
 
 /** Pure derivation of one item's evidence from an already-read inbox scan
- * and one claims inspection: the request receipt, every in-reply verified or
- * blocked body, and the claim bound to the exact receipt coordinates. */
+ * and one claims inspection: the request receipt, its newest valid structured
+ * result, and the claim bound to the exact receipt coordinates. */
 export function deriveBusWorkItemEvidence(
   id: string, receipts: BusInboxReceipt[], claims: BusWorkClaimView[], now: number,
   authority?: BusClaimAuthority,
 ): BusWorkItemDerived {
   const evidence: WorkItemEvidence = { id };
   const request = receipts.find(row => row.envelope.id === id);
-  let verifiedCursor = -Infinity, blockerCursor = -Infinity;
+  let resultCursor = -Infinity;
   for (const row of receipts) {
-    if (!request || row.cursor <= request.cursor || row.receivedAt < request.receivedAt) continue;
+    if (!request || row.cursor <= request.cursor || row.cursor <= resultCursor
+      || row.receivedAt < request.receivedAt) continue;
     if (isGroupPresenceBody(row.envelope.body)) continue;
     // Match the classifier's private five-minute future-skew boundary; it has
     // no historical TTL. Check Date validity before reply conversion to ISO.
     if (!Number.isFinite(new Date(row.receivedAt).getTime()) ||
       !(row.receivedAt - now <= 5 * 60 * 1000)) continue;
+    // Verification wins when both result kinds are valid on the same receipt.
     const verified = replyVerifiedEvidence(row, id);
-    if (verified && row.cursor > verifiedCursor) {
+    if (verified) {
       evidence.verified = verified;
-      verifiedCursor = row.cursor;
+      delete evidence.blocker;
+      resultCursor = row.cursor;
+      continue;
     }
-    // Newest blocked reply wins; a later reply without `blocked` does not
-    // clear it (no "unblocked" semantics yet).
     const blocker = replyBlockedEvidence(row, id);
-    if (blocker && row.cursor > blockerCursor) {
+    if (blocker) {
       evidence.blocker = blocker;
-      blockerCursor = row.cursor;
+      delete evidence.verified;
+      resultCursor = row.cursor;
     }
   }
   if (request) {

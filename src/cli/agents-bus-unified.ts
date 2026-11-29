@@ -1890,8 +1890,13 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const result = await updateWorkStatus({ ...routed, jobId: required('--job'),
         status: status as WorkStatusInput['status'], detail: one('--detail') }, options);
       const holders = 'id' in result ? result.claimHoldersWoken : undefined;
+      const holderTotal = 'id' in result ? result.claimHolders : undefined;
+      // `claim-holders-total` appears only when the live holder set is larger
+      // than the hints recorded — a bounded fan-out or an enqueue that could
+      // not be written — so an equal or unknown pair prints no redundant count.
       const holderNote = holders === undefined ? '' :
-        ` claim-holders=${holders === null ? 'unknown' : holders}`;
+        ` claim-holders=${holders === null ? 'unknown' : holders}` +
+        (typeof holderTotal === 'number' && holderTotal !== holders ? ` claim-holders-total=${holderTotal}` : '');
       return finish(result, 'id' in result ?
         `${result.status}: ${result.id} -> ${result.to} (wake ${result.wake})${holderNote}` : '');
     }
