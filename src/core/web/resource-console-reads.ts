@@ -195,8 +195,13 @@ export function createResourceConsoleReader(options: ResourceConsoleReadScope,
         const value = await transport.read('snapshot', captured);
         if (closed) throw new ReadProjectionError('Resource console reader is closed', 'READ_PROJECTION_CLOSED');
         const evidence = validateResourceConsoleResponse(value, scope.pool, scope.bindings);
-        return captured ? withholdResourceConsoleWorkers(evidence, unavailableManagedResourceWorkers(scope, captured, Date.now()),
-          unavailableManagedResourceWorkers(scope, captured, Date.now(), true)) : evidence;
+        if (!captured) return evidence;
+        const nowMs = Date.now();
+        return withholdResourceConsoleWorkers(
+          evidence,
+          unavailableManagedResourceWorkers(scope, captured, nowMs),
+          unavailableManagedResourceWorkers(scope, captured, nowMs, true),
+        );
       }
       catch (error) {
         if (closed) throw error;
