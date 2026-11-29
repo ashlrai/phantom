@@ -3623,7 +3623,14 @@ holds the job's scopes. Each hold is `{claimKey, owner, leaseUntil}`.
 `source` is `missing`, `available` or `unavailable`; an unavailable table
 means holds are unknown, never an empty free set. A feed that cannot be read refuses
 rather than claiming against a guessed job. `phm agents bus work claim --job <id> --lease-ms <ms> [--key]
-[--owner] [--id]` prints it, exit 0 acquired, 2 invalid, 1 otherwise.
+[--owner] [--id] [--frame <cli>]` prints it, exit 0 acquired, 2 invalid, 1 otherwise.
+`--frame` renders the echoed job ref — the announcement's title, newest
+status detail and dispatch scope/acceptance — as one bounded block under
+BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM markers on every outcome that
+resolves a job (`acquired`, `conflict` and the job-resolved refusals), the
+feed job line's own scrub and clip carried as `framed` beside the JSON
+result or printed under the human line; the fencing token and lease fields
+stay out of the block and outcomes carrying no job frame nothing.
 `claimNextBusWorkJob(BusWorkJobNextOptions)` (`owner`, `leaseMs`, the
 `BusClaimOptions` `root?`/`now?`, and the `BusWorkJobNextFilters` dims
 `jobId?`/`repo?`/`provider?`/`tier?`/`to?`/`announcer?`/`excludeAnnouncer?`/
@@ -3645,7 +3652,7 @@ failures and a feed that cannot be read never produces a guessed claim.
 [--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic]
 [--result] [--id <envelope-id>] [--since] [--before] [--contains]
-[--wait-ms <1..300000>]` prints
+[--wait-ms <1..300000>] [--frame <cli>]` prints
 it — the positional agent (default `PHM_AGENT_ID`) is the pending-work
 address filter, `--owner` the lease label (default `PHM_AGENT_ID` then the
 agent), `--announcer` the feed `--owner` job-announcer filter under a name
@@ -3653,7 +3660,10 @@ that cannot collide with the lease owner, `--exclude-announcer` its
 negative counterpart dropping every job the named ref announced under the
 same identity-label rule, and `--id` the retained-envelope
 citation filter, never an operation id (each call mints its own) — exit 0
-on `acquired`/`empty`, 2 on invalid, 1 otherwise.
+on `acquired`/`empty`, 2 on invalid, 1 otherwise. `--frame` is the same
+untrusted-data marking `work claim --frame` applies over the echoed job
+ref: only `acquired` carries a job, so `empty`, `timeout`, `cancelled` and
+refused outcomes frame nothing.
 `waitClaimNextBusWorkJob(BusWorkJobNextWaitOptions)` (`BusWorkJobNextOptions`
 plus `waitMs`) is the blocking companion behind `agents bus work
 claim-next --wait-ms`; `agents bus work next --wait-ms` runs the same
@@ -5335,6 +5345,17 @@ whole held-scope table reaches a CLI's next turn as marked-untrusted
 data in a single block; `--json` carries it as `framed` beside the full
 projection the same way, and a read that cannot complete still answers
 its own status line rather than an invented claim list.
+`frameBusWorkJobClaim(cli, job)` renders the announced job a `work claim`
+or `work claim-next` result echoes (`--frame <cli>` on either verb) — the
+job-level counterpart of the claimed receipt `work next --frame` marks —
+through the same shared line renderer under BEGIN/END UNTRUSTED AGENT BUS
+JOB CLAIM markers: the job ref renders as the identical
+`formatBusWorkFeedJob` line the feed read prints, announcement title,
+status detail and dispatch scope/acceptance scrubbed, single-lined and
+display-clipped the same way, while the fencing token and lease fields —
+the acquirer's own coordination data — stay out of the block; `--json`
+carries it as `framed` beside the full result the same way, and outcomes
+carrying no job frame nothing.
 `frameBusDeadLetters(cli, lines)` renders the transport dead-letter
 list (`agents bus dead-letters --frame <cli>`) — the already-formatted
 letter lines and the `matched=… shown=… source=… as-of=…` summary —

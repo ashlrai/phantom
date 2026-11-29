@@ -11,7 +11,7 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusIdentities, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkMine, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusIdentities, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
   type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
@@ -69,8 +69,8 @@ ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--clai
 ashlr agents bus work status --job <id> --status <${WORK_STATUSES.join('|')}> [--detail <text>] [--to <label>]
     [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>] [--wake|--no-wake]
 ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <${WORK_TIERS.join('|')}>] [--to <label>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--claims] [--open] [--claimable] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_WORK_FEED_LIMIT_MAX}>] [--frame <cli>]
-ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>]
-ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>]
+ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>] [--frame <cli>]
+ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--frame <cli>]
 ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status
@@ -399,7 +399,15 @@ takes one of
 a shown job's declared claim keys — queue:<jobId> preferred, --key picks
 another declared key — into the shared coordination table, reporting live
 holds on the job's other declared keys; claims coordinate,
-never authenticate. claim list reads that table back, and --job keeps only
+never authenticate. work claim and work claim-next take --frame <cli>:
+every outcome that echoes the announced job — acquired, conflict and the
+job-resolved refusals — carries its announcement-authored title, status
+detail and dispatch scope/acceptance, so --frame renders that job ref as
+the same bounded untrusted block under BEGIN/END UNTRUSTED AGENT BUS JOB
+CLAIM markers, the feed job line's own scrub and clip, carried as framed
+beside the JSON result or printed under the human line in text mode; the
+fencing token and lease fields are the acquirer's own data and stay out of
+the block, and outcomes carrying no job frame nothing. claim list reads that table back, and --job keeps only
 the live claims blocking one announced feed job's declared claim keys —
 the claims-side answer to work feed --job --claims, with the feed read
 state and the job's announced/key-count resolution reported honestly.
@@ -785,6 +793,13 @@ KiB clip bound — carried as the framed field beside the JSON result or
 printed under the acquired line in text mode, so the message a next turn
 acts on is marked untrusted data exactly like every bus read; only
 acquired carries a receipt, so empty and refused outcomes frame nothing.
+The job-level claims take the same flag over the echoed job ref instead:
+work claim and work claim-next --frame render the announcement's title,
+status detail and dispatch scope/acceptance as one bounded block under
+BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM markers — the feed job line's own
+scrub and clip — on every outcome that resolves a job, so the work order
+a claiming turn acts on is marked untrusted data exactly like the
+message-level claims' receipts.
 Claims coordinate
 scope only; bodies are
 never executed. status is a read-only probe of the store, registry, wake queue, bus hop log, coordination
@@ -1587,9 +1602,20 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         throw new UsageError('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
       }
       const opId = one('--id');
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = claimBusWorkJob({ job: required('--job'), owner, leaseMs, root: options.root,
         ...(key === undefined ? {} : { key }), ...(opId === undefined ? {} : { id: opId }) });
-      out(json ? JSON.stringify(result) : workJobClaimHuman(result));
+      // --frame marks the echoed job's announcement-authored fields — title,
+      // status detail, dispatch scope/acceptance — as untrusted data, the
+      // job-level counterpart of the receipt work next --frame marks. Every
+      // outcome that resolved a job carries the ref, so acquired, conflict
+      // and job-resolved refusals frame alike; outcomes without a job frame
+      // nothing. The fencing token and lease fields stay out of the block.
+      const framed = frame !== undefined && 'job' in result && result.job !== undefined
+        ? frameBusWorkJobClaim(frame as BusCli, result.job) : undefined;
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
+        : framed === undefined ? workJobClaimHuman(result) : `${workJobClaimHuman(result)}\n${framed}`);
       return workJobClaimExitCode(result);
     }
     if (verb === 'work' && sub === 'claim-next') {
@@ -1636,6 +1662,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         throw new UsageError(`--contains takes a non-empty search text of at most ${BUS_WORK_FEED_CONTAINS_MAX} characters.`);
       }
       const waitMs = integer(one('--wait-ms'), '--wait-ms');
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const claim = { owner, leaseMs, root: options.root,
         jobId, repo, provider: providerRaw as WorkJob['provider'] | undefined, tier,
         channel, topic, result: resultOutcome, id: envelopeId, contains,
@@ -1650,7 +1678,15 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           result = await waitClaimNextBusWorkJob({ ...claim, waitMs }, controller.signal);
         } finally { detach(); }
       }
-      out(json ? JSON.stringify(result) : workJobNextHuman(result));
+      // --frame marks the claimed job's announcement-authored fields — the
+      // same untrusted block work claim --frame produces — carried as framed
+      // beside the JSON result or printed under the acquired line in text
+      // mode; only acquired carries a job, so empty, timeout, cancelled and
+      // refused outcomes frame nothing.
+      const framed = frame !== undefined && 'job' in result
+        ? frameBusWorkJobClaim(frame as BusCli, result.job) : undefined;
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
+        : framed === undefined ? workJobNextHuman(result) : `${workJobNextHuman(result)}\n${framed}`);
       return result.status === 'acquired' || result.status === 'empty' ? 0 :
         result.status === 'invalid' ? 2 : 1;
     }
