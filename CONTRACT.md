@@ -1810,7 +1810,19 @@ so `feedable`/`feedableSlots` never count a row the disk gate holds. The
 report's `diskGuardedRows` totals the marked market-evaluated waiting rows
 and stays null when the listing or ready.tsv is unavailable; published
 `unfed_capacity` verdicts are the dispatcher's own and are not folded with
-the live mark set.
+the live mark set. `currentUnfed`'s optional fifth argument is the
+`UnfedDiskGate` reading (`freeGb`, `reuseOnlyBelowGb`, `reuseOnly`) of the
+runs volume behind those marks: dispatchd writes a mark only while its
+reuse-only gate is active but leaves it in place after the volume recovers
+until the job launches, so a carried mark is live evidence only while
+`reuseOnly` is not false — on a recovered volume the mark is a stale
+leftover that records ordinary market codes and can count as `feedable`,
+while `diskGuardedRows` still totals the carried marks. An unmeasured gate
+(`null`, or `reuseOnly: null`) keeps marks as evidence, matching dispatchd's
+fail-closed disk read. The report exposes the reading as `diskGate` (null
+when the caller supplies none); `readUnfedReport` measures the runs root
+with the same `statvfs`/`DISK_REUSE_ONLY_GB`/`DISKGUARD_TEST` +
+`DISKGUARD_FREE_GB` seams dispatchd applies.
 `unfedExitCode(report)` returns 2 when freshness
 is unconfirmed. For fresh reports it returns 1 when any lane is confirmed
 unfed, 2 when no lane is confirmed unfed and the bound is unknown, or 0
