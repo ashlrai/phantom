@@ -62,6 +62,23 @@ export interface NodeFleetDeps {
 }
 
 
+/** "enqueued 5 min ago" for a pending job's wait age, measured against the
+ * read's own `asOf` clock. Under a minute there is no wait to name — a fresh
+ * job stays bare — and a job enqueued before the field existed, or one whose
+ * timestamp the clock cannot order, gets no annotation either: unknown stays
+ * unannotated, never a fabricated duration. */
+function enqueuedWords(enqueuedAt: unknown, asOf: unknown): string | null {
+  if (typeof enqueuedAt !== 'number' || !Number.isSafeInteger(enqueuedAt) ||
+      typeof asOf !== 'number' || !Number.isSafeInteger(asOf) || enqueuedAt > asOf) return null;
+  const ms = asOf - enqueuedAt;
+  if (ms < 60_000) return null;
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `enqueued ${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `enqueued ${hours} h ago`;
+  return `enqueued ${Math.floor(hours / 24)} days ago`;
+}
+
 /** Plain-words job state for the status list. `claimedBy` is present only while
  * a live session can still act on the claim, so a running job without it has a
  * lapsed or fenced claim and is routable again once the claim expires. */
@@ -334,7 +351,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[];
       slots?: number; capacity?: { held?: string | null } }[];
-    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[] }[];
+    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number }[];
+    const asOf = out['asOf'];
     const scope = (out['owners'] as string[]).join(',');
     // A job still waiting on a taker carries the same fix `phm node plan`
     // prints, so status answers "why is this pending" without a second
@@ -384,7 +402,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         // precedes the unrouted fix so the fix's command still ends the line.
         const awaiting = j.state === 'pending' || (j.state === 'running' && j.claimedBy === undefined);
         const note = awaiting ? manualSecretsNote(j.secrets) : null;
-        return `job ${j.id} ${jobStateWords(j)}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
+        // A pending job names its wait age — the starvation signal a bare
+        // "pending" cannot carry. Running and completed jobs are not waiting
+        // on a taker, so they stay unannotated.
+        const wait = j.state === 'pending' ? enqueuedWords(j.enqueuedAt, asOf) : null;
+        return `job ${j.id} ${jobStateWords(j)}${wait === null ? '' : ` (${wait})`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
       })];
     // An empty scope is the first-run case: say so and print the join command,
     // the same next step `phm node plan` prints for a job with no live node.
@@ -556,8 +578,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // leaving "pending" to a second command.
     const fixValue = out['fix'];
     const fix = typeof fixValue === 'string' && fixValue.length > 0 ? ` — ${fixValue}` : '';
+    // A pending job carries the same wait-age annotation status prints —
+    // measured against the read's own asOf, so the age cannot disagree with
+    // the state it describes. Running and completed outcomes are not waiting.
+    const wait = state === 'pending' ? enqueuedWords(out['enqueuedAt'], out['asOf']) : null;
+    const waited = wait === null ? '' : ` (${wait})`;
     if (state === 'absent') return `job ${jobId}: absent (no such job in this owner scope)`;
-    if (state === 'pending') return `job ${jobId}: pending${fix}`;
+    if (state === 'pending') return `job ${jobId}: pending${waited}${fix}`;
     if (state === 'running') return `job ${jobId}: ${jobStateWords({ state, claimedBy: out['claimedBy'] as string | undefined })}${fix}`;
     const head = out['producerWithdrawn'] === true ? 'withdrawn by the producer'
       : `completed by ${String(out['completedBy'] ?? 'unknown')}`;

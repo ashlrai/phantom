@@ -135,9 +135,14 @@ job's outcome: `pending`, `running` (naming the node whose live claim can act,
 or `no live claim` once the claim lapsed or was fenced — the same words
 `status` prints), `completed` with the accepted `--result` text, executor and
 completion time, or `absent` for an unknown id or another owner's job. A
-`pending` job — or a `running` one whose claim lapsed — that no live node can
-take yet also carries the same `fix` `plan` and `status` print (the join,
-rejoin or sign-in step that unblocks it); a job a node can take stays bare.
+`pending` job also names its wait age — `pending (enqueued 5 min ago)` —
+measured against the read's own clock against the job's stored enqueue time;
+a job enqueued under a minute ago, before the field existed, or with a
+timestamp the clock cannot order stays bare rather than reporting a made-up
+age. And a `pending` job — or a `running` one whose claim lapsed — that no
+live node can take yet also carries the same `fix` `plan` and `status` print
+(the join, rejoin or sign-in step that unblocks it); a job a node can take
+stays bare.
 It never mutates state — `withdraw` stays the only fence, and a producer
 withdrawal reads back as `completed` with `producerWithdrawn` set, not as
 node work.
@@ -201,7 +206,9 @@ live (the same hint a session-expired error prints; the join-managed
 `phm=unreported`, or `phm=unknown` when this machine's own version cannot be
 determined and no `--target` applies — beats never re-stamp caps, so a node
 that outlived an upgrade reads as behind) and point at `phm node self-update --owner <scope>`
-when any node drifted, mark producer withdrawals, carry the
+when any node drifted, mark producer withdrawals, name a pending job's wait
+age (`enqueued 5 min ago`, against the read's own `asOf` clock — a fresh job,
+a pre-field job or an unorderable timestamp stays bare), carry the
 same fix `phm node plan` prints on a job that still has no taker, annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
