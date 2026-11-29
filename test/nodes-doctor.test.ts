@@ -337,6 +337,26 @@ describe('readNodesDoctor', () => {
     expect(self.ready).toBe(false);
   });
 
+  it('this computer with no node records gets the join line, not a per-lane install battery', async () => {
+    // NO_POOL leaves this computer's standalone registry empty — never
+    // joined, or joined and then left (leave removes the record). Every lane
+    // verdict is premised on an advertisement the registry cannot show, so
+    // the doctor reports the one step that changes the answer — the join the
+    // state line names — while lane rows keep their honest probe statuses. A
+    // community contributor's first `phm nodes doctor` must not demand
+    // installs for lanes it never claimed.
+    const sparse: NodeProbeReply = { ...healthy({ gemini: { installed: false, signedIn: false }, codex: { installed: true, signedIn: false } }), repos: ['phantom'] };
+    const report = await readNodesDoctor({ view: deps([]), probe: fake({ 'home-mac': sparse }) });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual(['home-mac: reachable but Phantom not running: run `phm node join --owner <scope> --watch` here']);
+    expect(self.unknowns).toEqual([]);
+    expect(self.caveats).toEqual([]);
+    expect(self.lanes.find(l => l.lane === 'gemini')).toMatchObject({ status: 'not-installed' });
+    expect(self.lanes.find(l => l.lane === 'codex')).toMatchObject({ status: 'signed-out' });
+    expect(self.lanes.find(l => l.lane === 'claude')).toMatchObject({ status: 'ready' });
+    expect(self.ready).toBe(false);
+  });
+
   it('a throwing adapter is unknown, not a crash', async () => {
     const report = await readNodesDoctor({ view: deps([]), probe: async () => { throw new Error('boom'); } });
     expect(report.nodes[0]!.repos).toBe('unknown');

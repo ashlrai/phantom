@@ -260,9 +260,19 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // the membership line above prints, so the generic form would only repeat it.
     if (row.stateCode === 'not-running' && row.joined) note(gaps, `${row.name}: ${row.state}`);
     const lanes = doctorLanesFor(row).map(lane => laneStatus(lane, probe, row.reachable === false ? UNKNOWN : row.lanes));
+    // This computer with no node records has the same unseen advertisement a
+    // memberless peer does — a first join, or a rejoin after leave removed
+    // the record, is the step that changes the answer and the state line
+    // above already names it. `advertised` stays the conservative readiness
+    // reading, but it must not mint fix lines: the local probe always
+    // answers here, so without this guard a never-joined machine would get
+    // an install demand for every lane CLI it lacks — lanes it never
+    // claimed. The lane rows still carry their honest statuses.
+    const capsUnseen = row.isSelf && row.lanes === UNKNOWN;
     for (const c of lanes) {
       const login = LOGIN[c.lane];
       if (row.reachable === false) c.reason = 'computer is offline';
+      if (capsUnseen) continue;
       // A lane the node never advertised is information, not a defect: its
       // status still shows in the lane list, but only an advertised lane can
       // produce a fix line or a readiness unknown.
