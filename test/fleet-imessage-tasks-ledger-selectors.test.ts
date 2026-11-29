@@ -134,7 +134,7 @@ describe('fleet_imessage_tasks over MCP args and reader', () => {
     const miss = await read({ state: 'expired', limit: 20 });
     expect(miss).toMatchObject({ state: 'expired', matched: 0, tasks: [] });
     const all = await read({ limit: 20 });
-    expect(all).toMatchObject({ jobId: null, matched: null });
+    expect(all).toMatchObject({ jobId: null, matched: null, omitted: 0 });
     expect(all.tasks).toHaveLength(4);
     expect(all).not.toHaveProperty('peer');
     expect(all).not.toHaveProperty('kind');
@@ -142,7 +142,13 @@ describe('fleet_imessage_tasks over MCP args and reader', () => {
     // and matched still reports the full filtered total beyond the page.
     const capped = await read({ peer: 'dot', limit: 1 });
     expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
     expect(capped.tasks!.map(t => t.jobId)).toEqual(['FAKE-SEL-C']);
+    // An unfiltered capped page reports omitted even though matched stays
+    // null: the collected rows beyond the shown page are never invisible.
+    const unfiltered = await read({ limit: 2 });
+    expect(unfiltered).toMatchObject({ matched: null, omitted: 2 });
+    expect(unfiltered.tasks!.map(t => t.jobId)).toEqual(['FAKE-SEL-C', 'FAKE-SEL-D']);
   });
 });
 
