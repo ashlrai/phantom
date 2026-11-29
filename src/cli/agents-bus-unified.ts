@@ -11,7 +11,7 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusIdentities, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkMine, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusIdentities, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, frameBusWorkFeed, frameBusWorkMine, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
   type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
@@ -72,7 +72,7 @@ ashlr agents bus work feed [--status <${WORK_STATUSES.join('|')}>] [--job <id>] 
 ashlr agents bus work claim --job <id> --lease-ms <1..3600000> [--key <claimKey>] [--owner <label>] [--id <opId>]
 ashlr agents bus work claim-next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--channel <name>] [--topic <topic>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--wait-ms <1..300000>]
 ashlr agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--thread <t>] [--frame <cli>]
-ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--wait-ms <1..300000>]
+ashlr agents bus work next [<agent>] --lease-ms <1..3600000> [--owner <label>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--wait-ms <1..300000>] [--frame <cli>]
 ashlr agents bus status
 Common: [--root <abs>] [--json]. <agent> is a handle, agent:<handle>, agt_ id or alias;
 --from, --agent and a missing <agent> default to PHM_AGENT_ID. Identities are routing
@@ -777,7 +777,15 @@ repeats every interval until a receipt becomes claimable, the deadline
 answers timeout, and SIGINT/SIGTERM answer cancelled — work announced
 mid-wait claims the moment it lands, under every filter above applied to
 each poll. work claim-next --wait-ms is the job-level counterpart, the
-same bounded wait over the claimable work-feed jobs. Claims coordinate
+same bounded wait over the claimable work-feed jobs. --frame <cli> marks
+the one peer-authored body an acquired claim hands back: the claimed
+receipt renders as the same bounded block comms bus read --frame produces
+— BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers, the same scrub and 32
+KiB clip bound — carried as the framed field beside the JSON result or
+printed under the acquired line in text mode, so the message a next turn
+acts on is marked untrusted data exactly like every bus read; only
+acquired carries a receipt, so empty and refused outcomes frame nothing.
+Claims coordinate
 scope only; bodies are
 never executed. status is a read-only probe of the store, registry, wake queue, bus hop log, coordination
 table, message-id claim journal, work feed, owner-chat share receipts, the
@@ -1732,6 +1740,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         throw new UsageError('--id must be a printable routing label of 1-128 characters.');
       }
       const waitMs = integer(one('--wait-ms'), '--wait-ms');
+      const frame = one('--frame');
+      if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const claim = { to: agent, owner, leaseMs, root: options.root,
         contains: one('--contains'), since: sinceArg(), before: beforeArg(), priority: priorityArg(), id: envelopeId,
         inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'),
@@ -1746,7 +1756,15 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           result = await waitClaimBusWork({ ...claim, waitMs }, controller.signal);
         } finally { detach(); }
       }
-      out(json ? JSON.stringify(result) : workNextHuman(result, owner));
+      // --frame marks the one peer-authored body an acquired claim hands
+      // back: the same bounded untrusted block `comms bus read --frame`
+      // renders over the v1 store's receipts, carried as framed beside the
+      // JSON result or printed under the acquired line in text mode. Only
+      // `acquired` carries a receipt — empty/refused outcomes frame nothing.
+      const framed = frame !== undefined && 'receipt' in result
+        ? frameCommsBusRead(frame as BusCli, [result.receipt]) : undefined;
+      out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
+        : framed === undefined ? workNextHuman(result, owner) : `${workNextHuman(result, owner)}\n${framed}`);
       return result.status === 'acquired' || result.status === 'empty' ? 0 :
         result.status === 'invalid' ? 2 : 1;
     }

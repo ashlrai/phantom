@@ -267,6 +267,47 @@ it('waits for claimable work under --wait-ms and reports an honest timeout', asy
   }
 });
 
+it('frames the one claimed receipt and keeps --frame off the claim verbs', async () => {
+  const { root, last } = setup();
+  const options = { root };
+  const file = postTask(root, { id: 'frame-1', from: 'fake-sender', to: 'worker-a', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work', text: 'frame this work' } });
+  expect(await cmdCommsBus(['post', '--file', file], options)).toBe(0);
+
+  // --frame marks the peer-authored body an acquired claim hands back with
+  // the same bounded block comms bus read --frame renders.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--frame', 'claude'], options)).toBe(0);
+  const acquired = last();
+  expect(acquired.status).toBe('acquired');
+  expect(acquired.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('id=frame-1');
+  expect(acquired.framed).toContain('frame this work');
+
+  // The --wait-ms path frames the same claimed receipt.
+  const file2 = postTask(root, { id: 'frame-2', from: 'fake-sender', to: 'worker-a', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work', text: 'waited work' } });
+  expect(await cmdCommsBus(['post', '--file', file2], options)).toBe(0);
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--wait-ms', '5000', '--frame', 'codex'], options)).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'frame-2' } } });
+  expect(last().framed).toContain('id=frame-2');
+
+  // Held work carries no fresh receipt, so the empty result frames nothing.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-b', '--lease-ms', '60000',
+    '--frame', 'claude'], options)).toBe(0);
+  expect(last()).toEqual({ status: 'empty', candidates: 2, held: 2 });
+
+  // The message-id claim verbs take no --frame; a bad cli is invalid.
+  expect(await cmdCommsBus(['claim', 'acquire', '--id', 'frame-1', '--owner', 'worker-c', '--lease-ms', '60000',
+    '--frame', 'claude'], options)).toBe(2);
+  expect(last()).toEqual({ status: 'invalid' });
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--frame', 'gemini'], options)).toBe(2);
+  expect(last()).toEqual({ status: 'invalid' });
+});
+
 it('returns the established invalid code for bad claim arguments', async () => {
   const { root, last } = setup();
   const options = { root };

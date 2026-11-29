@@ -150,3 +150,20 @@ it('invokes the command via fleet convention dispatch', async () => {
   expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'work' } } });
   expect(output).toHaveBeenCalledTimes(1);
 });
+
+it('frames the acquired receipt on the CLI and refuses a bad --frame cli', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  post('frame-work');
+  expect(await cmdFleetBusWaitClaim([...args(), '--frame', 'devin'])).toBe(0);
+  const acquired = JSON.parse(String(output.mock.calls.at(-1)![0]));
+  expect(acquired.status).toBe('acquired');
+  expect(acquired.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('id=frame-work');
+  // A wait that ends without a receipt — the held claim answers conflict —
+  // frames nothing.
+  expect(await cmdFleetBusWaitClaim([...args().map(x => x === '12000' ? '30' : x), '--frame', 'devin'])).toBe(1);
+  expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ status: 'timeout' });
+  expect(await cmdFleetBusWaitClaim([...args(), '--frame', 'not-a-cli'])).toBe(2);
+  expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ status: 'invalid' });
+});

@@ -2090,6 +2090,44 @@ describe('phm agents bus (unified)', () => {
     expect(emptyText.join('\n')).toContain('empty candidates=2 held=2');
   });
 
+  it('frames the one claimed receipt on work next --frame', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, text: string): void => {
+      expect(appendBusInbox({ id, from: 'agent:nova', to: 'agent:atlas', priority: 'P1', ttl: 3_600_000,
+        body: { kind: 'work', text } as BusEnvelope['body'] }, { root }).status).toBe('posted');
+    };
+    post('wfn-work', 'frame the claim');
+
+    // --frame carries the same bounded untrusted block comms bus read --frame
+    // renders, beside the JSON result on acquired.
+    const framed = await run(['work', 'next', 'atlas', '--lease-ms', '60000', '--frame', 'claude']);
+    expect(framed.code).toBe(0);
+    expect(framed.json).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'wfn-work' } } });
+    expect(framed.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    expect(framed.json.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+    expect(framed.json.framed).toContain('id=wfn-work');
+    expect(framed.json.framed).toContain('frame the claim');
+
+    // Text mode prints the block under the acquired line.
+    post('wfn-text', 'text mode frame');
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['work', 'next', 'atlas', '--lease-ms', '60000', '--frame', 'grok',
+      '--root', root], t => text.push(t), () => {}, {})).toBe(0);
+    const human = text.join('\n');
+    expect(human).toContain('acquired wfn-text');
+    expect(human).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    expect(human).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+    expect(human.indexOf('acquired wfn-text')).toBeLessThan(human.indexOf('BEGIN UNTRUSTED'));
+
+    // Held work frames nothing; a cli outside the bus set is a usage error.
+    const drained = await run(['work', 'next', 'atlas', '--lease-ms', '60000', '--frame', 'claude']);
+    expect(drained.code).toBe(0);
+    expect(drained.json).toEqual({ status: 'empty', candidates: 2, held: 2 });
+    expect(await run(['work', 'next', 'atlas', '--lease-ms', '60000', '--frame', 'gemini']))
+      .toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+  });
+
   it('waits for claimable work on work next and work claim-next', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     const env = { PHM_AGENT_ID: 'atlas' };

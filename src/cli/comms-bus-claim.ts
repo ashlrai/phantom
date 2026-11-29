@@ -4,8 +4,10 @@ import { mutateBusWorkClaim, type BusClaimRequest } from '../core/fleet/bus-work
 import { BUS_PRIORITIES } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { wireAwaitCancel } from '../core/util/await-support.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 
-export const COMMS_BUS_CLAIM_HELP = `phm comms bus next --to <address|topic> --owner <label> --lease-ms <1..3600000> [--wait-ms <1..300000>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>]
+export const COMMS_BUS_CLAIM_HELP = `phm comms bus next --to <address|topic> --owner <label> --lease-ms <1..3600000> [--wait-ms <1..300000>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--channel <name>] [--topic <topic>] [--from <agent>] [--exclude-from <agent>] [--frame <cli>]
 phm comms bus claim acquire --id <message-id> --owner <label> --lease-ms <1..3600000>
 phm comms bus claim renew|release|complete --id <message-id> --token <claim-token>
 Leases make one claimant per message ID: a live lease answers 'conflict' to everyone else.
@@ -33,6 +35,13 @@ would list; empty's {candidates, held} totals count only the filtered scan. --wa
 next --wait-ms and fleet bus-wait-claim run: each poll re-applies every filter,
 so the wait claims exactly what the matching read would list and ends 'timeout'
 when the window closes with nothing acquirable or 'cancelled' on SIGINT/SIGTERM.
+--frame <cli> (${BUS_CLIS.join(', ')}) marks the one peer-authored body an
+acquired claim hands back: the claimed receipt renders as the same bounded
+block comms bus read --frame produces — BEGIN/END UNTRUSTED AGENT BUS MESSAGES
+markers, the same scrub and 32 KiB clip bound — carried as the framed field
+beside the JSON result, so the message a next turn acts on is marked untrusted
+data exactly like every bus read; only acquired carries a receipt, so empty and
+refused outcomes frame nothing.
 Exit 0 acquired or
 empty, 1
 unavailable/retryable/timeout/cancelled, 2 invalid. An empty result still reports {candidates, held}: the live
@@ -65,7 +74,7 @@ function wholeNumber(value: string | undefined): number | undefined {
 export async function cmdCommsBusClaim(verb: 'next' | 'claim', args: string[], root: string | undefined): Promise<number> {
   const invalid = (): number => { console.log(JSON.stringify({ status: 'invalid' })); return 2; };
   if (verb === 'next') {
-    const values = flagValues(args, ['--to', '--owner', LEASE_FLAG, '--wait-ms', '--id', '--in-reply-to', '--body-kind', '--contains', '--since', '--before', '--priority', '--channel', '--topic', '--from', '--exclude-from']);
+    const values = flagValues(args, ['--to', '--owner', LEASE_FLAG, '--wait-ms', '--id', '--in-reply-to', '--body-kind', '--contains', '--since', '--before', '--priority', '--channel', '--topic', '--from', '--exclude-from', '--frame']);
     const to = values?.get('--to'), owner = values?.get('--owner'), lease = wholeNumber(values?.get(LEASE_FLAG));
     const sinceRaw = values?.get('--since');
     const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
@@ -73,10 +82,12 @@ export async function cmdCommsBusClaim(verb: 'next' | 'claim', args: string[], r
     const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw);
     const priority = values?.get('--priority');
     const waitMs = wholeNumber(values?.get('--wait-ms'));
+    const frame = values?.get('--frame');
     if (!values || to === undefined || owner === undefined || lease === undefined ||
         (sinceRaw !== undefined && since === null) ||
         (beforeRaw !== undefined && before === null) ||
-        (priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priority))) return invalid();
+        (priority !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priority)) ||
+        (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame))) return invalid();
     const claim = { to, owner, leaseMs: lease, root, id: values.get('--id'),
       inReplyTo: values.get('--in-reply-to'), bodyKind: values.get('--body-kind'),
       contains: values.get('--contains'), since: since ?? undefined, before: before ?? undefined,
@@ -92,7 +103,9 @@ export async function cmdCommsBusClaim(verb: 'next' | 'claim', args: string[], r
         result = await waitClaimBusWork({ ...claim, waitMs }, controller.signal);
       } finally { detach(); }
     }
-    console.log(JSON.stringify(result));
+    const framed = frame !== undefined && 'receipt' in result
+      ? frameCommsBusRead(frame as BusCli, [result.receipt]) : undefined;
+    console.log(JSON.stringify(framed === undefined ? result : { ...result, framed }));
     return result.status === 'acquired' || result.status === 'empty' ? 0 : result.status === 'invalid' ? 2 : 1;
   }
   const [action, ...rest] = args;
