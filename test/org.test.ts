@@ -331,10 +331,13 @@ describe('cmdOrg', () => {
     try {
       const orgToml = join(home, 'org.toml');
       expect(await cmdOrg(['plan', '--queue', join(home, 'unread-queue.json'), '--json'])).toBe(0);
+      // `message` carries the same remediation text mode prints — a --json
+      // consumer must not dead-end on nulls with no way to get an org.toml.
+      const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
       expect(JSON.parse(log.mock.lastCall![0])).toEqual({
         schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: orgToml,
+        file: orgToml, message: guidance,
       });
       expect(await cmdOrg(['plan'])).toBe(0);
       expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`);
@@ -342,7 +345,8 @@ describe('cmdOrg', () => {
       // override the caller actually passed.
       const override = join(home, 'elsewhere', 'org.toml');
       expect(await cmdOrg(['plan', '--file', override, '--json'])).toBe(0);
-      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ state: 'not-configured', file: override });
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ state: 'not-configured', file: override,
+        message: expect.stringContaining(`No org file at ${override}`) });
       expect(await cmdOrg(['plan', '--queue', '--json'])).toBe(1);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1', error: { code: 'rejected' } });
     } finally { vi.unstubAllEnvs(); }
