@@ -1399,6 +1399,9 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).not.toContain('connectivity ping');
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
       expect(out).toContain(`Run: phm node renew ${lease}`);
+      // The lease line names the keep-alive form: a job longer than the
+      // 30-second claim needs `renew --watch`, which also carries the session.
+      expect(out).toContain('add --watch to the renew command below');
       expect(out).toContain(`Done? Run: phm node complete ${lease} --result <text>`);
       // The hand-back verb is named too: a runner that cannot do the job must
       // not have to discover `release` in the guide while the lease ticks down.

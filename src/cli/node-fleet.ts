@@ -576,7 +576,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const lease = `--job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
     const lines = [
       `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
-      `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry; pass the token to every effect.`,
+      `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. The claim lapses 30 seconds after the last renew — add --watch to the renew command below to keep it (and this session) alive while the job runs. Pass the token to every effect.`,
     ];
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
