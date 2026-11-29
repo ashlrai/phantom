@@ -12,7 +12,7 @@ import { cmdCommsBusClaim, COMMS_BUS_CLAIM_HELP } from './comms-bus-claim.js';
 import { withCodexPeersSession, type LocusPeersEndpoint } from '../core/fleet/adapters/codex-peers.js';
 import { BUS_PROTOCOL_KINDS, BUS_PROTOCOL_VERSION, isTopicPattern } from '../core/fleet/bus-protocol.js';
 import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
-import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
+import { frameCommsBusPeers, frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { WORK_RESULT_OUTCOMES } from '../core/agents/bus-v2-schema.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -84,7 +84,7 @@ This is an application convention, not an envelope field or authenticated identi
 --contains keeps only envelopes whose scrubbed one-line summary — the same text agents bus inbox --contains, channel read --contains, phm messages --contains and fleet bus-follow --contains match — carries the needle as a case-insensitive substring, whitespace collapsed on both sides; matching runs over the rendered summary, never the raw body, so a secret-shaped value stays unfindable, and protocol-v1 payloads stay opaque to it. The value is bounded free text (up to 512 characters); --contains=<text> also works for values that look like flags.
 --body-kind keeps only envelopes whose body carries that exact kind discriminator — the same busBodyKind own-field match agents bus inbox --body-kind, channel read --body-kind, wakes --body-kind, agents conversations --body-kind, phm messages --body-kind and fleet bus-follow --body-kind apply: the v2 kind field, else a bus-transport v1 protocol.kind, else the type/schema a kindless notice keys on, matched exactly and case-sensitively; a body carrying no discriminator never matches and an unrecognized but printable value is an honest empty page.
 --result keeps only work.result bodies whose own outcome strictly equals the code — the same busBodyResultOutcome own-field match and WORK_RESULT_OUTCOMES vocabulary phm messages --result, agents messages --result, fleet messages, bus recent, fleet_bus_inbox's result, fleet_agent_messages' result and the work feed's --result share; every other body kind — including a work.release body's own released/completed outcome, a different vocabulary — and a work.result carrying no outcome never match, so "which retained result receipts failed" is one filtered read of the raw store; a value outside the vocabulary is invalid.
---frame <cli> adds a framed field to the read's and group read's JSON page: the same bounded block every agents bus read's --frame produces — BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers, per-envelope priority/id/from/to bracket and scrubbed one-line summary, identical for every CLI — so a comms bus page or group subscription page fed to a next turn is marked untrusted data exactly like the agents bus reads it complements; the value is one of ${BUS_CLIS.join(', ')} and the stream/write verbs — watch, presence, heartbeat and publish — take no frame.
+--frame <cli> adds a framed field to the read's, group read's and session peers read's JSON page: the same bounded block every agents bus read's --frame produces — BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers, per-envelope priority/id/from/to bracket and scrubbed one-line summary, identical for every CLI — so a comms bus page or group subscription page fed to a next turn is marked untrusted data exactly like the agents bus reads it complements; the value is one of ${BUS_CLIS.join(', ')} and the stream/write verbs — watch, presence, heartbeat and publish — take no frame; peers takes it only beside --session-id, the one mode that returns messages.
 All supplied filters must match. Limit applies before filtering; it counts scanned live records, not matches.
 --matched adds a matched field to the read page: the true filtered total across every live retained
 receipt after the page's cursor — the same count agents bus inbox --matched, channel read --matched,
@@ -124,11 +124,17 @@ SIGINT, SIGTERM or an injected AbortSignal stops watch with exit 0 (1 under --un
 An already-started delivery must settle before watch stops; cancellation cannot undo delivered data.
 Rejected asynchronous delivery stops watch with exit 1 without advancing its cursor.
 Failures: {status:invalid|unavailable|retryable|full|conflict}; retryable means writer contention.
-phm comms bus peers
+phm comms bus peers [--session-id <id>] [--frame <cli>]
 peers reports the Codex peers transport behind the Locus peers contract: 'unavailable'
 when the locus CLI is missing and on any session failure; child output is never echoed.
 With --session-id it registers, relays one untrusted inbox snapshot and unregisters;
-nothing posts to the bus and no engine runs. Peers reads exit 0 ok, 1 unavailable, 2 invalid.`;
+nothing posts to the bus and no engine runs. --frame <cli> (${BUS_CLIS.join(', ')})
+adds a framed field to the session read's JSON result: the snapshot's messages as one
+bounded block under BEGIN/END UNTRUSTED LOCUS PEERS SESSION markers — each row its
+array index and the shared scrubbed one-line summary, identical for every CLI — so a
+peers snapshot fed to a next turn is marked untrusted data exactly like every bus
+read; it is refused without --session-id, the only mode that returns messages, and an
+unavailable read frames nothing. Peers reads exit 0 ok, 1 unavailable, 2 invalid.`;
 
 
 export interface CommsBusPeersDeps {
@@ -346,14 +352,30 @@ async function peers(args: string[], deps: CommsBusDependencies): Promise<number
     try { await deliver(JSON.stringify(result), deps); } catch { return 1; }    return code;
   };
   let sessionId: string | undefined;
+  let frame: string | undefined;
   for (let i = 0; i < args.length; i++) {
-    const token = args[i]!, inline = /^--session-id=(.*)$/s.exec(token);
-    if (inline === null && token !== '--session-id') return emit({ status: 'invalid' }, 2);
-    const value = inline ? inline[1] : args[++i];
-    if (value === undefined || value === '' || sessionId !== undefined) return emit({ status: 'invalid' }, 2);
-    sessionId = value;
+    const token = args[i]!;
+    const sessionInline = /^--session-id=(.*)$/s.exec(token);
+    const frameInline = /^--frame=(.*)$/s.exec(token);
+    const key = sessionInline ? '--session-id' : frameInline ? '--frame' : token;
+    if (key !== '--session-id' && key !== '--frame') return emit({ status: 'invalid' }, 2);
+    const value = sessionInline ? sessionInline[1]! : frameInline ? frameInline[1]! : args[++i];
+    if (value === undefined || value === '') return emit({ status: 'invalid' }, 2);
+    if (key === '--session-id') {
+      if (sessionId !== undefined) return emit({ status: 'invalid' }, 2);
+      sessionId = value;
+    } else {
+      // The same --frame rule every bus read applies: one of the five
+      // session CLIs, never a flag-looking, missing or repeated value.
+      if (frame !== undefined || !(BUS_CLIS as readonly string[]).includes(value)) return emit({ status: 'invalid' }, 2);
+      frame = value;
+    }
   }
   if (sessionId !== undefined && !PEERS_SESSION_ID.test(sessionId)) return emit({ status: 'invalid' }, 2);
+  // --frame renders the session snapshot's untrusted messages; the
+  // availability probe carries none, so the flag is refused without
+  // --session-id — the only mode that returns messages.
+  if (frame !== undefined && sessionId === undefined) return emit({ status: 'invalid' }, 2);
   const identity = { client: 'codex', transport: 'locus-peers' } as const;
   let available = false;
   try {
@@ -372,7 +394,13 @@ async function peers(args: string[], deps: CommsBusDependencies): Promise<number
       relay: async (inbox) => { messages = JSON.parse(inbox.data) as unknown[]; },
       run: async () => undefined,
     });
-    return emit({ status: 'ok', peers: { ...identity, source: 'locus-peers', trust: 'untrusted', sessionId, messages } }, 0);
+    // The framed block marks the snapshot's untrusted rows exactly like
+    // every bus read; an unavailable read answers its own status and
+    // frames nothing.
+    const result: Record<string, unknown> = { status: 'ok',
+      peers: { ...identity, source: 'locus-peers', trust: 'untrusted', sessionId, messages } };
+    if (frame !== undefined) result.framed = frameCommsBusPeers(frame as BusCli, messages);
+    return emit(result, 0);
   } catch {
     return emit({ status: 'unavailable', peers: { ...identity } }, 1);
   }
