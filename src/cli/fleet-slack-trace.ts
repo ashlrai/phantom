@@ -15,7 +15,9 @@ const usage = 'Usage: ashlr fleet slack-trace [--thread <ts>] [--channel <Slack 
 
 /**
  * Read-only per-request trace: ingress receipt to same-thread reply outcome.
- * Exit 0 requires both sources ok, at least one request, and every row both
+ * Exit 0 requires both sources ok, a complete journal projection
+ * (`journalProjectionOmitted` absent — an omitted tail leaves older requests
+ * unproven), at least one request, and every row both
  * `answered` and carrying durable bus ingress evidence (`ingress !== 'unknown'`,
  * the same join fleet slack-evidence enforces). `answered` is reply transport
  * evidence only; it never proves RUNNING/VERIFIED task execution. Output is
@@ -175,6 +177,9 @@ export async function cmdFleetSlackTrace(
     console.log(`slack trace as of ${trace.asOf} (journal=${trace.sources.journal} sends=${trace.sources.sends}) ` +
       `scope: channel=${channelId ?? 'all'} thread=${selectedThread ?? 'all'}` +
       `${message !== undefined ? ` message=${message}` : ''}; ${scope}`);
+    if (trace.journalProjectionOmitted === true) {
+      console.log('journal projection omitted valid stored rows; rows and counts cover the retained window only.');
+    }
     if (claimSources) console.log(`ownership sources: board=${claimSources.board} bindings=${claimSources.bindings}`);
     if (trace.rows.length === 0) console.log('No matching request evidence; verification unsuccessful.');
     for (const row of trace.rows) {
@@ -183,7 +188,7 @@ export async function cmdFleetSlackTrace(
         `${row.state !== undefined ? ` state=${row.state} missing=${row.stateMissing?.length ? row.stateMissing.join(',') : 'none'}` : ''}`);
     }
   }
-  const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok';
+  const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok' && trace.journalProjectionOmitted !== true;
   // An answered row whose ingress is unknown has reply evidence but no bus receipt for the request itself; refuse it.
   return clean && (!workState || (claimSources?.board === 'ok' && claimSources.bindings === 'ok')) && trace.rows.length > 0 &&
     trace.rows.every((row) => row.outcome === 'answered' && row.ingress !== 'unknown') ? 0 : 1;

@@ -384,7 +384,8 @@ const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolR
 async function readSlackRepliesEvidence() {
   const status = buildSlackBridgeStatus();
   const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample } = status.replies;
-  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample };
+  return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
+    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}) };
 }
 
 /** Bounded Slack-replies read. A throw or timeout is reported as status

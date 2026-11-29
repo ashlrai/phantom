@@ -351,7 +351,11 @@ delivery does not add another request. Reads are bounded; `work.truncated` marks
 a partial list. The status line is a plain-text Slack attachment below the reply.
 
 `status` reports the config parse, bridge and workspace ids, `phm_` reference
-names (never values), journal counts and the next step. `map` prints the
+names (never values), journal counts and the next step. The journal read is a
+bounded newest-first projection: when valid stored rows fall past it the
+report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
+`replies` counts cover only the retained window, and the all-ignored `next`
+step is not claimed over a partial window. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no

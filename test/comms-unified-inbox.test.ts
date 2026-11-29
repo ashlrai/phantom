@@ -2221,6 +2221,13 @@ describe('readUnifiedInbox slack requests', () => {
     expect(degraded.items.filter(i => i.source === 'slack')).toHaveLength(1);
   });
 
+  it('reports degraded when an ok journal read omitted valid rows past the projection limit', async () => {
+    const inbox = await readWith(() => ({ ...journal([journalRow()]), projectionOmitted: true }));
+    // The pending count is a floor over the retained window, not the whole journal.
+    expect(inbox.sources.slack).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'slack')).toHaveLength(1);
+  });
+
   it('reports unavailable on a throwing seam while other sources still list', async () => {
     writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- fake needs-you line\n');
     const inbox = await readUnifiedInbox({

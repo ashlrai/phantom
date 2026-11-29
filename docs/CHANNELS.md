@@ -603,7 +603,10 @@ time, `expiresAt` null since the request is lost until re-ingested,
 repeated failed ingests of one message collapsing to the newest row, deep
 links `phm fleet slack-trace --channel … --thread … --message …` and `phm
 channels slack status`, and source state the journal read's own — `ok`,
-`missing` or `degraded`, never fabricated) — and outbound Slack sends
+`missing` or `degraded`, never fabricated; an `ok` read whose bounded
+projection omitted valid stored rows (`projectionOmitted`) also reports
+`degraded`, since the pending count is then a floor over the retained
+window, not the whole journal) — and outbound Slack sends
 still unconfirmed (the same `readSlackSendReceipts` the `phm channels
 slack status` `uncertainSends` count and the `phm fleet slack-trace` reply
 binding read: a send-store receipt journaled `attempted` is a post whose
