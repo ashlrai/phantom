@@ -22,10 +22,12 @@
  * the rows the live read would. `beforeAt` is named apart from `before`
  * because `before` already pages by seq on this read. The result reports `archives` (retained
  * archive files found), `skipped` (files that could not be read or
- * validated — counted, never fatal) and `matched` (the unique archived
+ * validated — counted, never fatal), `matched` (the unique archived
  * messages the slice kept inside the page's seq window before the `limit`
  * cap — the same honest-truncation count the live thread read reports, a
- * floor over readable archives when `skipped` is nonzero), so a capped
+ * floor over readable archives when `skipped` is nonzero) and `omitted`
+ * (the matched messages the cap left out — `matched` minus the shown
+ * page), so a capped
  * page or a partially readable history stays honest rather than passing
  * an empty page off as fact.
  *

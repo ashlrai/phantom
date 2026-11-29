@@ -416,7 +416,7 @@ describe('owner thread', () => {
     const write = console.log;
     console.log = (line?: unknown) => { lines.push(String(line)); };
     try { expect(await cmdCommsOwner(['thread', '--frame', 'devin'], options)).toBe(0); } finally { console.log = write; }
-    expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(empty)', 'matched=0', OWNER_THREAD_FRAME_END].join('\n'));
+    expect(lines[0]).toBe([OWNER_THREAD_FRAME_BEGIN, '(empty)', 'matched=0 omitted=0', OWNER_THREAD_FRAME_END].join('\n'));
   });
 
   it('frames an unreadable thread as unavailable, never as an empty conversation', async () => {
@@ -580,6 +580,7 @@ describe('owner thread', () => {
     expect('unavailable' in view).toBe(true);
     expect(view.awaitingReply).toBeNull();
     expect(view.matched).toBeNull();
+    expect(view.omitted).toBeNull();
   });
 
   it('reports matched as the filtered total before the limit cap', async () => {
@@ -590,22 +591,27 @@ describe('owner thread', () => {
     // m1 telegram, m2 email, m3 slack — all live inbound, all still awaiting.
     const all = readOwnerThread(options, 200);
     expect(all.matched).toBe(3);
+    expect(all.omitted).toBe(0);
     expect(all.messages).toHaveLength(3);
-    // The cap slices the page, never the count: matched stays the filtered total.
+    // The cap slices the page, never the count: matched stays the filtered total
+    // and omitted the matched rows the page left out.
     const capped = readOwnerThread(options, 1);
     expect(capped.matched).toBe(3);
+    expect(capped.omitted).toBe(2);
     expect(capped.messages.map(message => message.seq)).toEqual([3]);
     const email = readOwnerThread(options, 200, { channel: 'email' });
     expect(email.matched).toBe(1);
+    expect(email.omitted).toBe(0);
     // The live-window slices count into matched the same way the view filters do.
     const awaiting = readOwnerThread(options, 200, { awaiting: true });
     expect(awaiting.matched).toBe(3);
     const none = readOwnerThread(options, 200, { contains: 'no-such-text' });
     expect(none.matched).toBe(0);
+    expect(none.omitted).toBe(0);
     expect(none.messages).toEqual([]);
   });
 
-  it('prints the matched footer on the thread CLI', async () => {
+  it('prints the matched and omitted footer on the thread CLI', async () => {
     const { options } = fixture();
     await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:100', text: 'tg one', idempotencyKey: 'telegram-msg-1', at: 1_700_000_000_000 }, options);
     await acceptOwnerInbound({ channel: 'email', senderId: 'email:owner@example.com', text: 'em two', idempotencyKey: 'email-msg-0001', at: 1_700_000_100_000 }, options);
@@ -617,8 +623,10 @@ describe('owner thread', () => {
       expect(await cmdCommsOwner(['thread', '--limit', '2'], options)).toBe(0);
       expect(await cmdCommsOwner(['thread', '--frame', 'devin'], options)).toBe(0);
     } finally { console.log = write; }
-    expect(lines[0]?.trimEnd().endsWith('matched=3')).toBe(true);
-    expect(lines[1]).toContain('matched=3');
+    // --limit 2 shows the newest two of three matched; omitted names the third.
+    expect(lines[0]?.trimEnd().endsWith('matched=3 omitted=1')).toBe(true);
+    // The framed read takes no --limit here: the whole filtered view is shown.
+    expect(lines[1]).toContain('matched=3 omitted=0');
     expect(lines[1]).toContain(OWNER_THREAD_FRAME_BEGIN);
   });
 
@@ -882,9 +890,10 @@ describe('owner thread watch', () => {
     // Two waits between three samples, each at the requested interval.
     expect(waits).toEqual([1000, 1000]);
     for (const line of out.lines) {
-      const sample = JSON.parse(line) as { schema: string; matched: number; messages: Array<{ id: string }> };
+      const sample = JSON.parse(line) as { schema: string; matched: number; omitted: number; messages: Array<{ id: string }> };
       expect(sample.schema).toBe('comms.owner-thread.v1');
       expect(sample.matched).toBe(1);
+      expect(sample.omitted).toBe(0);
       expect(sample.messages.map(message => message.id)).toEqual(['m1']);
     }
   });
@@ -906,23 +915,28 @@ describe('owner thread watch', () => {
       })).toBe(0);
     } finally { out.restore(); }
     const samples = out.lines.map(line => JSON.parse(line) as {
-      matched: number; messages: Array<{ id: string }>; awaitingReply: string[] | null;
+      matched: number; omitted: number; messages: Array<{ id: string }>; awaitingReply: string[] | null;
       observation: { bounded: boolean; selectionReduced: boolean; recovered: boolean };
     });
     expect(samples).toHaveLength(3);
     // Sample 1: the existing message is the initial selection.
     expect(samples[0]!.messages.map(message => message.id)).toEqual(['m1']);
     expect(samples[0]!.matched).toBe(1);
+    expect(samples[0]!.omitted).toBe(0);
     expect(samples[0]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
     // Sample 2: only the message posted during the first wait is new; matched
-    // still reports the whole filtered view, not the fresh subset.
+    // still reports the whole filtered view, not the fresh subset, and omitted
+    // recounts against the emitted rows — every matched message not shown.
     expect(samples[1]!.messages.map(message => message.id)).toEqual(['m2']);
     expect(samples[1]!.matched).toBe(2);
+    expect(samples[1]!.omitted).toBe(1);
     expect(samples[1]!.awaitingReply).toEqual(['m2']);
     expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
-    // Sample 3: carryover is not re-emitted and nothing left the page.
+    // Sample 3: carryover is not re-emitted and nothing left the page; omitted
+    // now covers every matched message the empty sample did not show.
     expect(samples[2]!.messages).toEqual([]);
     expect(samples[2]!.matched).toBe(2);
+    expect(samples[2]!.omitted).toBe(2);
     expect(samples[2]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
   });
 
@@ -934,8 +948,9 @@ describe('owner thread watch', () => {
     try {
       expect(await cmdCommsOwner(['thread', '--watch', '--channel', 'telegram', '--max-samples', '1'], options, idleDeps)).toBe(0);
     } finally { out.restore(); }
-    const sample = JSON.parse(out.lines[0]!) as { matched: number; messages: Array<{ channel: string }> };
+    const sample = JSON.parse(out.lines[0]!) as { matched: number; omitted: number; messages: Array<{ channel: string }> };
     expect(sample.matched).toBe(1);
+    expect(sample.omitted).toBe(0);
     expect(sample.messages.map(message => message.channel)).toEqual(['telegram']);
   });
 
@@ -949,9 +964,10 @@ describe('owner thread watch', () => {
     } finally { out.restore(); }
     expect(out.lines).toHaveLength(2);
     for (const line of out.lines) {
-      const sample = JSON.parse(line) as { unavailable?: boolean; matched: number | null; awaitingReply: string[] | null };
+      const sample = JSON.parse(line) as { unavailable?: boolean; matched: number | null; omitted: number | null; awaitingReply: string[] | null };
       expect(sample.unavailable).toBe(true);
       expect(sample.matched).toBeNull();
+      expect(sample.omitted).toBeNull();
       expect(sample.awaitingReply).toBeNull();
     }
   });

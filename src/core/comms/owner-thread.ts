@@ -743,20 +743,22 @@ export function ownerThreadViewPredicate(filter?: OwnerThreadReadFilter): (messa
  * `awaitingReply` reports, sliced into the view itself. `undelivered` keeps
  * only the live outbound replies the `undeliveredReplies` mark names — the
  * same set `readOwnerUndeliveredReplies` reports, sliced into the view
- * itself. `matched` reports the filtered total before the `limit` cap —
- * the same honest-truncation count `--matched` on the bus reads and
- * `matched`/`omitted` on the work feed apply — so a capped page never
+ * itself. `matched` reports the filtered total before the `limit` cap and
+ * `omitted` the matched messages the cap left out — `matched` minus the
+ * shown page, the same honest-truncation pair `--matched` on the bus reads
+ * and `matched`/`omitted` on the work feed apply — so a capped page never
  * passes a truncated slice off as the whole view. An unreadable thread
  * still
  * reports `unavailable` with
- * `awaitingReply: null`, `undeliveredReplies: null` and `matched: null` —
+ * `awaitingReply: null`, `undeliveredReplies: null`, `matched: null` and
+ * `omitted: null` —
  * unknown stays
  * unknown, never an empty filtered
  * list passed off as fact.
  */
 export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter?: OwnerThreadReadFilter):
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number }
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null } {
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number; omitted: number }
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null; omitted: null } {
   const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 200;
   const inView = ownerThreadViewPredicate(filter);
   try {
@@ -777,10 +779,11 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
       inView(message)
       && (awaiting === undefined || awaiting.has(message.id))
       && (filter?.undelivered !== true || undelivered.has(message.id));
-    // `matched` is the filtered total before the `-cap` slice — the same
-    // honest-truncation count every other paged bus and comms read reports,
-    // so a `--limit` page can never pass a truncated slice off as the whole
-    // view. Archived messages stay outside the live window the slice reads.
+    // `matched` is the filtered total before the `-cap` slice and `omitted`
+    // the matched messages that slice left out — the same honest-truncation
+    // pair every other paged bus and comms read reports, so a `--limit`
+    // page can never pass a truncated slice off as the whole view.
+    // Archived messages stay outside the live window the slice reads.
     const slice = state.messages.filter(inSlice);
     const matched = slice.length;
     const messages = slice.slice(-cap);
@@ -790,9 +793,10 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
       awaitingReply: awaitingReplyMessages(state).filter(inSlice).map(message => message.id),
       undeliveredReplies: state.messages.filter(message => undelivered.has(message.id) && inSlice(message)).map(message => message.id),
       matched,
+      omitted: matched - messages.length,
     };
   } catch {
-    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null };
+    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null };
   }
 }
 

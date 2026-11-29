@@ -38,12 +38,13 @@ export async function cmdFleetOwnerHistory(args: string[], deps: FleetOwnerHisto
   // --frame prints the same rows as one bounded block marked untrusted —
   // every archived line is channel-relayed text — with --json carrying it
   // as `framed` beside the full page. The tail names the filtered total
-  // (`matched`) beside the discovery counts, the same honest-truncation
-  // footer the live `phm comms thread` read prints.
+  // (`matched`) and the matched rows the --limit cap left out (`omitted`)
+  // beside the discovery counts, the same honest-truncation footer the
+  // live `phm comms thread` read prints.
   if (frame !== undefined) {
     const framed = frameOwnerThread(frame, [
       ...history.messages.map(message => `#${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text.slice(0, 160).replace(/[\r\n]/g, ' ')}`),
-      `archives: ${history.archives}, skipped: ${history.skipped}, matched: ${history.matched}`,
+      `archives: ${history.archives}, skipped: ${history.skipped}, matched: ${history.matched}, omitted: ${history.omitted}`,
     ]);
     if (args.includes('--json')) output(JSON.stringify({ ...history, framed })); else output(framed);
     return 0;
@@ -51,7 +52,7 @@ export async function cmdFleetOwnerHistory(args: string[], deps: FleetOwnerHisto
   if (args.includes('--json')) output(JSON.stringify(history));
   else {
     for (const message of history.messages) output(`#${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text.slice(0, 160).replace(/[\r\n]/g, ' ')}`);
-    output(`archives: ${history.archives}, skipped: ${history.skipped}, matched: ${history.matched}`);
+    output(`archives: ${history.archives}, skipped: ${history.skipped}, matched: ${history.matched}, omitted: ${history.omitted}`);
   }
   return 0;
 }
