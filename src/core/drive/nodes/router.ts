@@ -4,7 +4,7 @@ import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeRecord, type NodesState } f
 import type { QueueJobV1 } from './queue-v1.js';
 
 /** Load added per claim a node already holds or is planned to receive (permille). */
-export const CLAIM_LOAD = 100;
+const CLAIM_LOAD = 100;
 export const NODE_OFFLINE_MS = 300_000;
 
 /** Missing or old heartbeat evidence never admits new work. */
