@@ -259,6 +259,29 @@ describe('busDeadLetterBacklogItems', () => {
     expect(await feed(corrupt)).toEqual([]);
   });
 
+  it('skips a damaged retained row and still emits with stated coverage', async () => {
+    const options = setup();
+    // A plain (non-letter) row posts first so corrupting it leaves every
+    // letter intact — the strict paged read failed the whole page instead.
+    options.clock.now = NOW_MS - 3 * DAY;
+    appendBusInbox({ id: 'plain', from: 'agent:nova', to: 'agent:atlas', priority: 'P1', ttl: 8 * DAY,
+      body: { kind: 'note', text: 'hi' } }, { root: options.root, now: options.now });
+    letter(options, 'dl-1', 3, { to: 'agent:atlas' });
+    letter(options, 'dl-2', 2, { to: 'agent:atlas' });
+    letter(options, 'dl-3', 1, { to: 'agent:atlas' });
+
+    const file = path.join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    fs.writeFileSync(file, JSON.stringify(snapshot));
+
+    const items = await feed(options);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('3 dead letter(s) to this recipient across 3 distinct UTC day(s)');
+    expect(items[0]!.prompt).toContain('1 damaged bus record was skipped');
+    expect(items[0]!.prompt).toContain('lower bound');
+  });
+
   it('resolves the default bus root under ASHLR home for discoverBacklog', async () => {
     // No `root` override: the feed reads <ashlrHome>/fleet — here the temp
     // HOME's .ashlr — exactly like the bus transports do. discoverBacklog

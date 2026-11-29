@@ -2450,8 +2450,9 @@
  *     pattern while a reason spread across routes — or letters no
  *     report can attribute at all — still does. Live letters only:
  *     expired receipts are already gone evidence, a degraded store or
- *     failed first page yields nothing, truncated walks are stated as
- *     lower bounds, and items emit only for the fleet's own repository
+ *     unreadable scan yields nothing, and damaged retained rows the
+ *     tolerant scan skips are counted so every emitted tally stays a
+ *     stated lower bound; items emit only for the fleet's own repository
  *     since the bus describes this install's machinery and carries no
  *     repo column;
  *   - the job steering-notes ledger: one queue/job-notes.jsonl row per
