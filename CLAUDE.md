@@ -18,7 +18,7 @@ Read first, in this order:
 ```bash
 npm ci                    # install
 npm run build             # full build to dist/
-npm run dev -- <command>  # run the CLI from source
+npm run dev -- <command>  # run the CLI from source (npx tsx src/cli/index.ts <command> for clean --json stdout)
 node scripts/verify-changed.mjs # automated workers: run once, foreground, do not poll
 npm run typecheck         # optional full backend + web + desktop check for humans
 npm run typecheck:fast    # same projects via tsgo (native); what gate phase A runs

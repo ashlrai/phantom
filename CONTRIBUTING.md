@@ -195,7 +195,7 @@ To install the CLI while developing:
 
 | Command | What it does |
 |---------|-------------|
-| `npm run dev` | Run the CLI from source via `tsx` (no compile step). E.g. `npm run dev -- status` |
+| `npm run dev` | Run the CLI from source via `tsx` (no compile step). E.g. `npm run dev -- status`; for `--json` output piped to a parser use `npx tsx src/cli/index.ts <command>` — `npm run` prints its banner on stdout |
 | `npm test` | Run the backend unit, real-I/O and serial-CPU projects once (`vitest run`); web tests are separate |
 | `npm run test:serial` | Run tests without file parallelism — required for tests that touch the same home dir |
 | `npm run test:ci` | Run backend lanes locally with isolated test homes, inactivity detection and a hard runtime cap |
