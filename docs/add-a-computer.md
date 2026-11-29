@@ -58,7 +58,9 @@ measured harnesses — found by file presence at the usual install locations
 only. No CLI is executed, no sign-in is checked and no credential is read,
 so the list is `--caps` candidates, not advertised lanes: pass the names to
 keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
-advertise them. An explicit `--caps` that names an agent CLI — `codex`,
+advertise them — the text reply prints that re-join as a ready `phm node
+join` command naming this node, its owners, the caps and `--watch`. An
+explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — is checked for
 the CLI's binary at the usual install locations (file presence only; nothing
 is executed and no sign-in is checked). The reply names any cap it cannot
