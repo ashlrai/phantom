@@ -2732,9 +2732,15 @@ dropped. `--limit` caps the page while the result reports `matched`, the
 filtered total before the slice, `omitted`, the filtered rows beyond the
 shown page, and `truncated` — the same honest-truncation pair `work feed
 --limit` and the claims list report, so a cut never passes a truncated
-slice off as the whole backlog; a scan that cannot reach the store's end
-reports `retryable` rather than a partial `matched`. `--frame <cli>`
-prints the same list — every letter line and
+slice off as the whole backlog. Like every other bus read, a damaged
+retained row is skipped and counted in `skipped` rather than failing the
+whole fleet-wide letter list the way the strict paged read did — one bad
+row must not hide every letter that provably never landed — while a
+damaged file header, unsafe path or invalid clock still answers
+`unavailable`, so `matched` is always the true filtered total over the
+rows the scan verified, never a partial count. `--frame <cli>`
+prints the same list — every letter line, the skipped-damage note when
+`skipped` is nonzero, and
 the `matched=… shown=… omitted=… source=… as-of=…` summary — as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS DEAD LETTERS
 markers, the same scrub, flattening and 32 KiB clip bound every other

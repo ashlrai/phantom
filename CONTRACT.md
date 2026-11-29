@@ -5872,9 +5872,11 @@ deadLetters section and `agents bus dead-letters` both read through it.
 fleet-level dead-letter list behind `phm agents bus dead-letters` and the
 `fleet_bus_dead_letters` fleet MCP tool — every
 LIVE envelope addressed to `bus.dead-letter` in the same bus store
-`agents bus status`'s deadLetters probe counts, walked by the same bounded
-`listBusInboxAfter` live-receipt paging `work mine`'s pending-work sections
-run (expired letters never list). Each item carries the letter's wire `id`,
+`agents bus status`'s deadLetters probe counts, read by the same tolerant
+`scanBusInbox` live-receipt scan every sibling bus view uses (expired
+letters never list; a damaged retained row is skipped and counted in
+`skipped`, never fatal — the strict paged read it replaced failed the
+whole fleet-wide list on one bad row). Each item carries the letter's wire `id`,
 `cursor`, `priority`, ISO `ts`/`expiresAt`, the parsed report's original
 `originalId`/`to`/`from`/`kind`/`reason`/`attempts`/`payloadDropped` (null
 when the body never parsed — a letter still lists, classified `other`),
@@ -5905,11 +5907,12 @@ filtered rows beyond the shown page and `truncated` marks the cut — the
 same honest-truncation pair `work feed --limit` and the claims list
 report. Items sort in the same claim order `work mine`'s deadLetters
 section uses — priority band, then cursor. `source` is `missing` with real
-zeros on a verified-absent store, `available` otherwise; an unreadable store
-or failed page reports `unavailable`/`invalid`/`retryable` and a scan that
-cannot reach the store's end reports `retryable`, so `matched` is always
-the true filtered total, never a partial count. Read-only: no claims, no
-mutations, no locks beyond the store's own.
+zeros on a verified-absent store (`skipped` 0), `available` otherwise with
+`skipped` the verified count of damaged retained rows the scan dropped; an
+unreadable store or damaged file header reports `unavailable`/`invalid`/
+`retryable`, so `matched` is always the true filtered total over verified
+rows, never a partial count passed off as complete. Read-only: no claims,
+no mutations, no locks beyond the store's own.
 
 `fleet.specialist-identity.v1` adds a read-only identity/outcome projection over
 specialist roster metadata, orchestration assignments and real jobs.jsonl rows.

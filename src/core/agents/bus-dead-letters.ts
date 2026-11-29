@@ -7,10 +7,10 @@
  * cursor). `work mine` keeps only letters whose ORIGINAL recipient is the
  * agent; this read is the operator surface the unified inbox's
  * `bus-dead-letter` items and `agents bus status`'s deadLetters probe point
- * at — the same bounded `listBusInboxAfter` live-receipt walk, never a
- * second store. Read-only: no claims, no mutations.
+ * at — the same bounded `scanBusInbox` live-receipt scan every sibling bus
+ * view uses, never a second store. Read-only: no claims, no mutations.
  */
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter } from '../fleet/bus-inbox.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
@@ -20,9 +20,6 @@ import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** Letters one page returns at most — the same bound `agents bus inbox --limit` keeps. */
 export const BUS_DEAD_LETTERS_LIMIT_MAX = 100;
-/** The same bounded walk `work mine`'s pending-work sections run: enough pages
- * to reach the store's own row cap, plus one for the short-page proof. */
-const DEAD_LETTERS_MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 
 export interface BusDeadLettersOptions {
   /** Fleet root shared by the bus store and the identity registry. */
@@ -114,7 +111,11 @@ export interface BusDeadLetterItem {
 
 export type BusDeadLettersResult =
   | { status: 'ok'; source: 'missing' | 'available'; letters: BusDeadLetterItem[];
-      matched: number; omitted: number; truncated: boolean; asOf: string }
+      matched: number; omitted: number; truncated: boolean;
+      /** Damaged retained rows the tolerant scan skipped while reading —
+       * 0 on a clean scan or a verified-absent store, the verified count
+       * otherwise, so a partial letter list never passes as complete. */
+      skipped: number; asOf: string }
   | { status: 'invalid' | 'unavailable' | 'retryable'; reason: string };
 
 interface DeadLetterCandidate {
@@ -133,11 +134,17 @@ const invalid = (reason: string): BusDeadLettersResult => ({ status: 'invalid', 
 /**
  * List the live dead-letter letters, filtered and capped. A verified-missing
  * store reports `source:'missing'` with real zeros; an unreadable one reports
- * `unavailable` — never an empty page pretending health. A scan that cannot
- * reach the store's end reports `retryable`, so `matched` is always the true
- * filtered total, never a partial count — and `omitted` the filtered rows
- * beyond the `--limit` page, the same honest-truncation pair every other
- * bounded bus list reports (`matched` before the slice, `omitted` the rest).
+ * `unavailable` — never an empty page pretending health. The store is read
+ * through the same tolerant `scanBusInbox` every sibling bus view uses: a
+ * damaged retained row is skipped and counted in `skipped` rather than
+ * failing the whole fleet-wide letter list the way the strict paged read
+ * did — one bad row must not hide every letter that provably never landed.
+ * A damaged file header, unsafe path or invalid clock still answers
+ * `unavailable`, and `matched` is always the true filtered total over the
+ * rows the scan verified, never a partial count — `omitted` the filtered
+ * rows beyond the `--limit` page, the same honest-truncation pair every
+ * other bounded bus list reports (`matched` before the slice, `omitted`
+ * the rest) with `skipped` qualifying the coverage behind both.
  */
 export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDeadLettersResult {
   const nowMs = (options.now ?? Date.now)();
@@ -178,12 +185,17 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     return invalid('--with takes a printable routing label and requires --to.');
   }
 
-  const store = inspectBusInbox({ root: options.root, now: () => nowMs });
-  if (store.source === 'missing') {
-    return { status: 'ok', source: 'missing', letters: [], matched: 0, omitted: 0, truncated: false, asOf };
-  }
-  if (store.source !== 'available') {
+  // One tolerant snapshot scan replaces the strict page walk: it keeps every
+  // live retained receipt in cursor order, skips and counts damaged rows,
+  // and applies the same TTL liveness rule the paged read enforced — so the
+  // candidate set is identical minus the rows no valid letter could parse
+  // from anyway.
+  const scan = scanBusInbox({ root: options.root, now: () => nowMs });
+  if (scan.source === 'unavailable') {
     return { status: 'unavailable', reason: 'Bus store is not readable.' };
+  }
+  if (scan.source === 'missing') {
+    return { status: 'ok', source: 'missing', letters: [], matched: 0, omitted: 0, truncated: false, skipped: 0, asOf };
   }
 
   // Sender/recipient refs resolve through the registry exactly like every
@@ -216,35 +228,21 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     from === null || registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
 
   const candidates: DeadLetterCandidate[] = [];
-  let cursor = 0, finished = false;
-  for (let index = 0; index < DEAD_LETTERS_MAX_PAGES && !finished; index += 1) {
-    const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: () => nowMs });
-    if (page.status !== 'ok') {
-      return { status: page.status === 'retryable' ? 'retryable' : page.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' };
-    }
-    for (const row of page.messages) {
-      const envelope = row.envelope;
-      if (envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
-      const report = busDeadLetterReport(envelope.body);
-      candidates.push({
-        cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-        id: envelope.id,
-        // The reader decrements ttl to what remains; expiry is a real deadline.
-        expiresAt: nowMs + envelope.ttl,
-        report,
-        summary: busDeadLetterSummary(report),
-        containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
-      });
-    }
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= cursor) {
-      return { status: 'retryable', reason: 'Bus store cursor did not advance.' };
-    }
-    cursor = page.nextCursor;
-  }
-  if (!finished) {
-    return { status: 'retryable', reason: 'Bus store scan exceeded the bounded read.' };
+  for (const row of scan.rows) {
+    const envelope = row.envelope;
+    if (envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
+    const report = busDeadLetterReport(envelope.body);
+    candidates.push({
+      cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
+      id: envelope.id,
+      // The scan keeps the stored ttl unrewritten; the remaining budget the
+      // page read reported is ttl minus elapsed receipt time, so expiry
+      // stays the same real deadline under the same frozen clock.
+      expiresAt: nowMs + envelope.ttl - Math.max(0, nowMs - row.receivedAt),
+      report,
+      summary: busDeadLetterSummary(report),
+      containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
+    });
   }
 
   const filtered = candidates.filter(candidate => {
@@ -292,5 +290,5 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
   }));
   return { status: 'ok', source: 'available', letters, matched: filtered.length,
     omitted: filtered.length - letters.length,
-    truncated: filtered.length > letters.length, asOf };
+    truncated: filtered.length > letters.length, skipped: scan.skipped, asOf };
 }

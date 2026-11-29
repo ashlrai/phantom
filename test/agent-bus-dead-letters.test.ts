@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -236,6 +236,32 @@ describe('readBusDeadLetters', () => {
     expect(missing).toMatchObject({ source: 'missing', matched: 0, omitted: 0, truncated: false, letters: [] });
   });
 
+  it('skips a damaged retained row and counts it instead of failing the whole read', () => {
+    const options = setup();
+    register(options.root, 'atlas');
+    postLetter(options, 'dl-1', deadLetterBody({ to: 'agent:atlas' }));
+    postLetter(options, 'dl-2', deadLetterBody({ id: 'orig-2', to: 'agent:atlas', reason: 'expired' }));
+    appendBusInbox({ id: 'plain', from: 'agent:nova', to: 'agent:atlas', priority: 'P1', ttl: 60_000,
+      body: { kind: 'note', text: 'hi' } }, { root: options.root, now: options.now });
+
+    // A clean scan verifies every row: skipped is the real zero, never absent.
+    const clean = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(clean).toMatchObject({ source: 'available', matched: 2, skipped: 0 });
+
+    // Corrupting the first retained row must not hide the surviving letter —
+    // the strict paged read answered unavailable for the whole fleet list.
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const result = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(result).toMatchObject({ source: 'available', matched: 1, skipped: 1 });
+    expect(result.letters.map(item => item.id)).toEqual(['dl-2']);
+    // The surviving letter keeps its real expiry deadline.
+    expect(Date.parse(result.letters[0]!.expiresAt)).toBeGreaterThan(Date.parse(result.letters[0]!.ts));
+  });
+
   it('reports unavailable on an unreadable store and invalid on bad filters', () => {
     const options = setup();
     postLetter(options, 'dl-1', deadLetterBody({}));
@@ -337,6 +363,29 @@ describe('agents bus dead-letters (cli)', () => {
 
     const extra = await run(['dead-letters', 'surplus'], options.root);
     expect(extra.code).toBe(2);
+  });
+
+  it('reports damaged-row coverage on human and JSON output', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas');
+    postLetter(options, 'dl-1', deadLetterBody({ to: 'agent:atlas' }));
+    postLetter(options, 'dl-2', deadLetterBody({ id: 'orig-2', to: 'agent:atlas' }));
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const out: string[] = [];
+    expect(await runAgentsBusUnified(['dead-letters', '--root', options.root],
+      t => out.push(t), () => {})).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('dl-2');
+    expect(text).not.toContain('dl-1 ');
+    expect(text).toContain('Skipped 1 damaged bus record.');
+
+    const json = await run(['dead-letters'], options.root);
+    expect(json.code).toBe(0);
+    expect(json.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, skipped: 1 });
   });
 
   it('frames the dead-letter list as bounded untrusted data', async () => {
