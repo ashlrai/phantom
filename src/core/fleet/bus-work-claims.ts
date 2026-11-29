@@ -5,7 +5,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
-import { BusInboxChurnError, listBusInboxAfter, type BusInboxReceipt } from './bus-inbox.js';
+import { BusInboxChurnError, findBusInboxReceipt, type BusInboxReceipt } from './bus-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
 import { acquireCoordination, renewCoordination, settleCoordination } from '../agents/claim-store.js';
 
@@ -83,18 +83,12 @@ export function inspectBusWorkClaims(root?: string): BusWorkClaimsInspection {
   } catch { return { source: 'unavailable', claims: [] }; }
 }
 function receipt(id: string, root: string): BusInboxReceipt | undefined {
-  // At zero, the reader returns original TTL, including expired retained receipts.
-  let after = 0;
-  for (let page = 0; page < 11; page++) {
-    const result = listBusInboxAfter(after, 100, { root, now: () => 0 });
-    if (result.status === 'retryable') throw new BusInboxChurnError('Bus inbox changed during read');
-    if (result.status !== 'ok') throw new Error('Unavailable');
-    const found = result.messages.find(r => r.envelope.id === id);
-    if (found) return found;
-    if (result.nextCursor === after) return undefined;
-    after = result.nextCursor;
-  }
-  throw new Error('Unavailable');
+  // One strict snapshot read reaches the receipt anywhere in the retained
+  // store, expired rows included with their original TTL — the bounded page
+  // walk this replaced stopped after ~1100 rows, so on a busy bus a claim,
+  // renewal, release or completion on newer retained mail answered
+  // 'unavailable' for work the store still held.
+  return findBusInboxReceipt(id, { root });
 }
 export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
   if (!validBusClaimRequest(request)) return { status: 'invalid' };

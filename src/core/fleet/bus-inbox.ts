@@ -249,3 +249,20 @@ export function listBusInboxAfter(after = 0, limit = 50, options: BusInboxReadOp
     return { status: 'ok', messages, nextCursor };
   } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
 }
+
+/**
+ * One strict snapshot read locating a single retained receipt by envelope id —
+ * the claim path's lookup: it reaches work anywhere in the store in a single
+ * pass, where a bounded `listBusInboxAfter` walk stopped short of the newest
+ * retained rows on a busy bus. The returned receipt carries its stored wire
+ * TTL unrewritten (elapsed is the caller's concern, exactly as `scanBusInbox`
+ * leaves TTL alone) and includes expired retained rows — the claim lifecycle
+ * needs the receipt's original coordinates even after its TTL lapsed. A
+ * missing store or absent id answers undefined; a damaged row or unreadable
+ * snapshot throws, and concurrent-append churn throws BusInboxChurnError —
+ * the same fail-closed contract the strict page reads apply, so a claim
+ * never proceeds on a store it could not verify.
+ */
+export function findBusInboxReceipt(id: string, options: { root?: string } = {}): BusInboxReceipt | undefined {
+  return loadSnapshot(rootPath(options)).rows.find(row => row.envelope.id === id);
+}
