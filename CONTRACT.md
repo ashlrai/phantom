@@ -5533,6 +5533,18 @@ stays on the exit code no frame can forge and an unreadable store frames
 its own `state:`/`missing=` line rather than an invented verified pair;
 `--json` carries the block as `framed` beside the full
 `fleet.claim-drift.v1` result the same way.
+`frameCommsBusPeers(cli, messages)` renders the Locus peers session
+snapshot (`phm comms bus peers --session-id <id> --frame <cli>`) — the
+one bus read whose rows are not bus envelopes: the relay's raw inbox
+array, each row its array index and the shared `busBodySummary`/
+`busBodyFallbackSummary` scrubbed one-line summary — through the same
+shared row renderer under BEGIN/END UNTRUSTED LOCUS PEERS SESSION
+markers, so a session snapshot fed to a CLI's next turn is marked
+untrusted data in a single block and a peers block can never pass for
+agentnet peer mail, a local bus page, an inbox or a feed; `--json`
+carries it as `framed` beside the full result the same way, the flag
+is refused without `--session-id` — the only mode that returns
+messages — and an unavailable read frames nothing.
 
 `src/core/agents/bus-status.ts`: `readUnifiedBusStatus(options?)` composes one
 read-only probe over the twenty-one dependencies the unified verbs touch — the
