@@ -29,7 +29,7 @@ const ok = { installed: true, signedIn: true } as const;
 const healthy = (): NodeProbeReply => ({ lanes: { claude: ok, codex: ok, devin: ok, gemini: ok, 'local-model': ok }, repos: ['phantom'], diskFreeBytes: 120e9 });
 const probeAll: NodeProbe = async () => healthy();
 const probeSelfOnly: NodeProbe = async (_n, isSelf) => (isSelf ? healthy() : null);
-const job = (id: string, lane: string, position: number): QueueOrderJob => ({ position, id, repo: 'phantom', lane, tier: 'work', ageSeconds: 5, family: null, supersededBy: null });
+const job = (id: string, lane: string, position: number): QueueOrderJob => ({ position, id, repo: 'phantom', lane, tier: 'work', ageSeconds: 5, family: null, supersededBy: null, market: null });
 // Read-only ready rows are the jobs the claim bridge can actually offer a
 // node (pack:<cap>-file); anything else needs the unshipped worktree pack.
 const ro = (n: number, lane = 'claude') => job(`RQ-REVIEW-J${n}`, lane, n);

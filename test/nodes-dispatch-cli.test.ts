@@ -15,7 +15,7 @@ const view: NodesViewDeps = {
   readRegistry: () => ({ source: 'pool-witness', selfNode: 'local-fake', pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: { version: 'drive.nodes.v1', sequence: 1, observedAt: now, leader: null, jobs: [], nodes: [{ nodeId: 'remote-fake', session: 1, heartbeatAt: now, expiresAt: now + 30000, caps: ['codex', 'pack:codex-file'], slots: 1 }] } }),
   localStats: () => { throw new Error('no sample'); }, hostName: () => 'local-fake', timeZone: 'UTC',
 };
-const queue: QueueOrderV1 = { schema: 'queue.order.v1', version: 1, generatedAt: '', count: 1, parked: 0, lanes: ['codex'], jobs: [{ position: 1, id: 'RQ-REVIEW-job-one', repo: 'fake', lane: 'codex', tier: 'work', ageSeconds: 1, family: null, supersededBy: null }] };
+const queue: QueueOrderV1 = { schema: 'queue.order.v1', version: 1, generatedAt: '', count: 1, parked: 0, lanes: ['codex'], jobs: [{ position: 1, id: 'RQ-REVIEW-job-one', repo: 'fake', lane: 'codex', tier: 'work', ageSeconds: 1, family: null, supersededBy: null, market: null }] };
 const plan = () => buildNodesPlan(readNodesView(view), queue);
 const ok: NodeProbe = { reachable: true, cliInstalled: true, signedIn: true };
 

@@ -1791,8 +1791,13 @@ repo, lane, tier, age and, when a newer cycle of the same job is queued, the id
 that replaces it. A row's lane is the hint the work market resolves — the
 requirements cell's `preferred_lane`, a spec-less row's router-queue.md
 envelope, or the lane column when neither names one — matching Queue health
-below. `phm queue --json` returns the same list as the `launch` field
-(schema `queue.order.v1`, `version` 1) beside the batch report.
+below. Each job also reports the work-market requirements its row declares —
+`needs` capabilities, `dataClass`, `minTier`/`maxTier` bounds and the
+`maxCostClass` ceiling — resolved exactly like the dispatcher; the text list
+appends them when declared, and `market` is null when the row's spec would
+keep it out of the market entirely (the dispatcher drops such rows before
+they can launch). `phm queue --json` returns the same list as the `launch`
+field (schema `queue.order.v1`, `version` 1) beside the batch report.
 
 Three actions change one queued job. Each takes `--dry-run`, which prints the
 change and writes nothing, and `--json` (schema `queue.action.v1`):
