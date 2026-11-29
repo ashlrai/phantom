@@ -271,7 +271,9 @@ normalized to `delivery: "unknown"` in CLI/MCP evidence; the original journal
 remains unchanged. This source cannot prove delivery or non-delivery, even if
 a row claims a successful native return. `deliveryProof` remains false.
 `teammates` shows
-declared counterparts and masked handles with observed text times. Latency
+declared counterparts and masked handles with observed text times;
+`--frame <cli>` prints the same table as one bounded block marked
+untrusted under BEGIN/END UNTRUSTED TEAMMATE ROSTER markers. Latency
 summarizes recorded replies and unanswered age; missing sources remain unknown.
 The read-only fleet MCP equivalents are in the
 [fleet MCP onramp](FLEET-MCP-ONRAMP.md#coordination-and-imessage-observations).

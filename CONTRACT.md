@@ -5449,6 +5449,21 @@ pass for a bus page, an inbox or the owner thread; `--json` carries it
 as `framed` beside the full read the same way, a missing or degraded
 ledger names its state on the tail rather than an invented empty inbox,
 and `--frame` is refused with `--answered`, which stays a write.
+`frameFleetTeammates(cli, lines)` renders the teammate roster read
+(`phm fleet teammates --frame <cli>`) — the already-formatted table
+lines: the column header, one padded row per configured counterpart,
+declared teammate or allowlisted non-self iMessage handle with its
+channel, masked handle, observed inbound/outbound times, unanswered
+count and roster source, plus the `chat.db: <state>` note when the
+activity source is not `ok` — through the same shared line renderer
+under BEGIN/END UNTRUSTED TEAMMATE ROSTER markers, so config-authored
+roster fields reach a CLI's next turn as marked-untrusted data in a
+single block and a roster block can never pass for the texts read, a
+bus page, an inbox or the owner thread; `--json` carries it as `framed`
+beside the full report the same way, a degraded chat.db names its state
+on the tail line with the honest null times rather than invented
+activity, and an empty roster frames its own `teammates: none
+configured` line.
 `frameFleetNeeds(cli, view)` renders the NEEDS-MASON.md pending-items
 read plus the needs-you reply-delivery receipts (`phm fleet needs
 --frame <cli>`) — an honest `status=` head (an unavailable ledger names
