@@ -3186,7 +3186,12 @@ Routing (additive): `parts` gains optional `orders` (`OrderTraceV1 | null`,
 from `readOrderTrace`), messages gain the kinds `order` and `routing` (keys
 `order:<id>`, `routing:<id>`), `sources` gains `orders`, the module exports
 `THREAD_ORDERS_SHOWN` and `THREAD_ROUTED_SHOWN`, and `readSessionThread`
-takes an injectable `readOrders`.
+takes an injectable `readOrders`. `OrderTraceV1` gains the optional key
+`inboxTailTruncated` (true only when the inbox read covered just the bounded
+tail of MASON-INBOX.md): `sources.inbox` then reports `'degraded'` — bounded
+coverage, not a failed read — while the orders the window did observe still
+list, and consumers that can use partial data name the bound as "may be
+incomplete" rather than "could not be read".
 Reply (additive): the document gains a last top-level key
 `reply: {to: 'leader' | 'job' | 'none', mention: string | null, hint: string}`,
 built by the pure `sessionReply(session | null)` that the new import-free
