@@ -55,7 +55,8 @@ Usage:
   phm leader seat --pick  print only the lane and model to launch the leader on now (exit 3: none)
   phm leader seat [pick] [--json]  where the leader runs now and where it moves next (read-only; exit 3: no seat)
   phm leader seat --tier elite|workhorse|fast|local [--json]  inspect legacy task-tier admission
-  phm leader inbox [--json] [--limit n] [--text "message"] [--request-id <id>]
+  phm leader inbox [--json] [--limit n] [--frame <cli>]
+  phm leader inbox --text "message" [--json] [--request-id <id>]
   phm leader run [--force]
   phm leader run --seat auto --prompt-file <file> --dry-run [--json]  print the exact leader command for the chosen seat (exit 3: no seat)
   phm leader tick [--wait]
@@ -678,9 +679,11 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
   const text = option(args, '--text');
   const tier = option(args, '--tier');
   const requestId = option(args, '--request-id');
-  if (args.length || limit === undefined || text === undefined || tier === undefined || requestId === undefined ||
+  const frame = option(args, '--frame');
+  if (args.length || limit === undefined || text === undefined || tier === undefined || requestId === undefined || frame === undefined ||
       (sub === 'seat' && (limit !== null || text !== null || requestId !== null)) ||
       (sub === 'inbox' && tier !== null) ||
+      (frame !== null && (sub !== 'inbox' || text !== null || !(BUS_CLIS as readonly string[]).includes(frame))) ||
       (limit !== null && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 200)) ||
       (tier !== null && !['elite', 'workhorse', 'fast', 'local'].includes(tier))) {
     console.error(USAGE); return 2;
@@ -705,6 +708,12 @@ async function runCeoCli(sub: 'seat' | 'inbox', args: string[]): Promise<number>
       return result.ok ? 0 : 1;
     }
     const result = await readLeaderInbox({ limit: limit === null ? 30 : Number(limit) });
+    if (frame !== null) {
+      const { frameLeaderInbox } = await import('../core/agents/bus-cli-adapters.js');
+      const framed = frameLeaderInbox(frame as BusCli, result.inbox);
+      console.log(json ? JSON.stringify({ ...result, framed }) : framed);
+      return 0;
+    }
     console.log(json ? JSON.stringify(result, null, 2) : result.inbox.entries.map(entry => `${entry.at} ${entry.text}`).join('\n') || 'No inbox entries yet.');
     return 0;
   } catch {

@@ -637,6 +637,19 @@
  *     outcome — so orders keep arriving on channels nothing can
  *     deliver to, each notification permanently dropped while the
  *     machinery reported success, never became work;
+ *   - the order-results bridge's owed receipts: the plan
+ *     planOrderResults computes over the order trace — tagged Slack
+ *     orders whose cited jobs merged with a github pull URL and whose
+ *     work-board item resolves — diffed against the 'written' keys in
+ *     queue/order-results.jsonl, with each owed job's merge stamp
+ *     joined from metrics/jobs.jsonl through jobTimelines
+ *     (orderResultsBacklogItems below). Until now the ledger's only
+ *     reader was the writer's own dedupe scan inside
+ *     applyOrderResults, and the verb itself is manual — absent from
+ *     the self-tick step list and every LaunchAgent — so a fleet
+ *     whose orders keep merging jobs while no verified result
+ *     receipt ever lands looked like quiet passes, every affected
+ *     order's board notification silently missing;
  *   - the autonomous-action audit journal's recurring adverse outcomes:
  *     the per-action {ts, action, repo, sandboxId, summary, result}
  *     rows audit() in src/core/sandbox/audit.ts appends to
@@ -2923,6 +2936,7 @@ import { selfTickBacklogItems } from './self-tick-backlog.js';
 import { selfrunBacklogItems } from './selfrun-backlog.js';
 import { leaderTickBacklogItems } from './leader-tick-backlog.js';
 import { orderNoticeBacklogItems } from './order-notice-backlog.js';
+import { orderResultsBacklogItems } from './order-results-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
 import { repairHandoffBacklogItems } from './repair-handoff-backlog.js';
@@ -4122,6 +4136,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // folds lower-bound flagged, keys and entry ids never reach a prompt,
   // and only the fleet's own repository inherits the items.
   await feed('orderNoticeBacklogItems', () => orderNoticeBacklogItems({ repo }));
+
+  // Order-results bridge owed receipts: planOrderResults over the
+  // order trace — tagged Slack orders whose cited jobs merged with a
+  // github pull URL and whose work-board item resolves through the
+  // durable route state — diffed against the 'written' keys in
+  // queue/order-results.jsonl, merge stamps joined from
+  // metrics/jobs.jsonl. The verb is manual and nothing schedules it,
+  // and the ledger records only successes, so owed receipts
+  // accumulate silently until somebody runs --apply. Until now the
+  // file's only reader was the writer's own dedupe scan. The feed
+  // recomputes the writer's own plan so the owed set cannot disagree
+  // with what --apply would attempt; a receipt emits only when its
+  // merge stamp is past the owed grace, fresh and unknown-age owed
+  // receipts stay context, an unreadable dedupe ledger emits its own
+  // cell while receipts are planned, a missing ledger is clean, and
+  // only the fleet's own repository inherits the items.
+  await feed('orderResultsBacklogItems', () => orderResultsBacklogItems({ repo }));
 
   // Autonomous-action audit journal recurring adverse outcomes — the
   // {ts, action, repo, sandboxId, summary, result} rows audit() appends
