@@ -2877,6 +2877,33 @@
  *     keeps and moved drops stay context, and items emit only for
  *     the fleet's own repository since the journals describe this
  *     install's arm gate and carry no repo column;
+ *   - the merge-outcome reconciler's run journal: the untimestamped
+ *     lines dispatchd's detached metrics-outcomes.sh spawn appends to
+ *     metrics/outcomes.log under the fleet runs directory — one
+ *     `{"appended": N, "errors": M}` summary per completed
+ *     `contrib/mac/metrics-outcomes reconcile --jobs jobs.jsonl` pass
+ *     (the fleet's only writer of authoritative MERGED/CLOSED outcome
+ *     rows, gated to one pass per 600 s on metrics/.outcomes.stamp),
+ *     one `PR reconciliation failed; retry on the next run` stderr
+ *     line per failed `gh pr view`, one
+ *     `Cannot reconcile: ledger unavailable or malformed` line per
+ *     whole-pass ledger refusal that prints no summary, and traceback
+ *     blocks for passes that died on uncaught exceptions
+ *     (outcomesReconcileBacklogItems below). Until now the journal
+ *     had no reader anywhere in src/ — its only trace was the
+ *     outcome rows it appends on success — so a reconciler whose gh
+ *     lookups kept failing (PUBLISHED rows retried every pass,
+ *     terminal verdicts never landing), a jobs.jsonl it kept refusing
+ *     to read, and passes dying mid-run left the outcome signals
+ *     router weights and merge metrics consume silently starving,
+ *     invisible to every fleet surface. The journal carries no
+ *     timestamps, so the fold counts recorded runs and failure lines
+ *     over the retained tail — never invented days — the errors cell
+ *     emits at the recurring error-run bar, whole-pass refusals and
+ *     crashed passes at their own bars, healthy context is quoted
+ *     beside every cell, and items emit only for the fleet's own
+ *     repository since the journal describes this install's outcome
+ *     reconciliation and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3110,6 +3137,7 @@ import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 import { armGateBacklogItems } from './arm-gate-backlog.js';
+import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6657,6 +6685,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journals describe this
   // install's arm gate.
   await feed('armGateBacklogItems', () => armGateBacklogItems({ repo }));
+
+  // Merge-outcome reconciler run journal (metrics/outcomes.log under
+  // the runs dir): dispatchd's detached metrics-outcomes.sh spawn —
+  // the fleet's only writer of authoritative MERGED/CLOSED outcome
+  // rows into jobs.jsonl — appends one summary, one stderr line per
+  // failed gh pr view, whole-pass 'Cannot reconcile' refusals and
+  // traceback blocks per ~10-minute pass. Until now nothing read the
+  // file: a reconciler whose lookups kept failing, a jobs.jsonl it
+  // kept refusing, or passes dying mid-run starved the outcome
+  // signals router weights and merge metrics read, invisibly.
+  // outcomesReconcileBacklogItems emits a cell per adverse kind at
+  // the recorded-recurrence bars — the journal carries no timestamps,
+  // so counts are over the retained tail, never days — and only the
+  // fleet's own repository inherits the items since the journal
+  // describes this install's outcome reconciliation.
+  await feed('outcomesReconcileBacklogItems', () => outcomesReconcileBacklogItems({ repo }));
   return { items, errors };
 }
 
