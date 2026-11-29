@@ -50,7 +50,7 @@ interface JudgeInit {
   calls?: number | null;
   /** judge.verdicts — calls minus parse/network failures; the starved signal's compared field. */
   verdicts?: number | null;
-  failures?: { parse: number; network: number; total: number } | null;
+  failures?: { parse: number | null; network: number | null; total: number | null } | null;
   sq?: Sq;
 }
 
@@ -581,6 +581,105 @@ describe('scorecardTrendBacklogItems', () => {
     // A degraded judge section at either endpoint can never fire.
     expect(await run(mk({ ...starved, sq: DEGRADED_SQ }, working))).toEqual([]);
     expect(await run(mk(starved, { ...working, sq: DEGRADED_SQ }))).toEqual([]);
+  });
+
+  it('emits a judge-failure-class-flip item when the dominant failure class flips at a flat rate', async () => {
+    const records: ScorecardSnapshotRecord[] = [];
+    for (let d = 10; d >= 1; d--) {
+      const flipped = d === 1;
+      records.push(rec(d * DAY, '7d', scorecard({
+        judge: flipped
+          ? { calls: 20, verdicts: 14, rate: 0.3, failures: { parse: 5, network: 1, total: 6 } }
+          : { calls: 20, verdicts: 14, rate: 0.3, failures: { parse: 1, network: 5, total: 6 } },
+      })));
+    }
+    const items = await scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: history(records), now: new Date(NOW),
+    });
+    // The flat 0.3 → 0.3 rate keeps judge-failure-rise quiet and the
+    // landed verdicts keep judge-verdicts-starved quiet, so this cell
+    // is the only signal a same-rate class flip can emit through.
+    expect(items.map((i) => i.id)).toEqual(['fleet-scorecard-7d-judge-failure-class-flip']);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('judge failure mix:');
+    expect(item.prompt).toContain('1/5 parse/network failure(s) (6 total) on 20');
+    expect(item.prompt).toContain('→ 5/1 parse/network failure(s) (6 total) on 20');
+    expect(item.prompt).toContain('≥70%-dominant');
+    expect(item.prompt).toContain('≥10-call and ≥5-failure bars');
+    expect(item.prompt).toContain('judge-parse-failure');
+    expect(item.prompt).toContain('judge-network-failure');
+    expect(item.prompt).toContain('judge-health');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('emits judge-failure-class-flip for the parse→network direction and alongside judge-failure-rise when the rate also jumps', async () => {
+    const mk = (newest: JudgeInit, prior: JudgeInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ judge: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    const run = (h: ScorecardHistoryReadResult) => scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: h, now: new Date(NOW),
+    });
+    // Parse-dominant prior flipping to network-dominant newest at the same flat rate.
+    const flatFlip = await run(mk(
+      { calls: 20, verdicts: 15, rate: 0.25, failures: { parse: 1, network: 4, total: 5 } },
+      { calls: 20, verdicts: 15, rate: 0.25, failures: { parse: 4, network: 1, total: 5 } },
+    ));
+    expect(flatFlip.map((i) => i.id)).toEqual(['fleet-scorecard-7d-judge-failure-class-flip']);
+    // A class flip riding a ≥15-point jump to ≥25% emits both cells —
+    // signal-major order keeps the aggregate-rate signal first.
+    const jumped = await run(mk(
+      { calls: 20, verdicts: 12, rate: 0.4, failures: { parse: 7, network: 1, total: 8 } },
+      { calls: 20, verdicts: 15, rate: 0.25, failures: { parse: 1, network: 4, total: 5 } },
+    ));
+    expect(jumped.map((i) => i.id)).toEqual([
+      'fleet-scorecard-7d-judge-failure-rise',
+      'fleet-scorecard-7d-judge-failure-class-flip',
+    ]);
+  });
+
+  it('keeps judge-failure-class-flip honest: same class, no dominant class, thin failures or calls, null fields and degraded endpoints stay quiet', async () => {
+    const mk = (newest: JudgeInit, prior: JudgeInit): ScorecardHistoryReadResult => {
+      const records: ScorecardSnapshotRecord[] = [];
+      for (let d = 10; d >= 1; d--) {
+        records.push(rec(d * DAY, '7d', scorecard({ judge: d === 1 ? newest : prior })));
+      }
+      return history(records);
+    };
+    const run = (h: ScorecardHistoryReadResult) => scorecardTrendBacklogItems({
+      repo: 'ashlrai/phantom', history: h, now: new Date(NOW),
+    });
+    const netDom = { calls: 20, verdicts: 14, rate: 0.3, failures: { parse: 1, network: 5, total: 6 } };
+    const parseDom = { calls: 20, verdicts: 14, rate: 0.3, failures: { parse: 5, network: 1, total: 6 } };
+    // Same dominant class at both endpoints — network stays dominant while the mix shifts inside it.
+    expect(await run(mk(
+      { calls: 20, verdicts: 12, rate: 0.4, failures: { parse: 2, network: 6, total: 8 } },
+      netDom,
+    ))).toEqual([]);
+    // No dominant class on either endpoint — 3/2 and 2/3 splits are mixes, not flips.
+    expect(await run(mk(
+      { calls: 20, verdicts: 15, rate: 0.25, failures: { parse: 2, network: 3, total: 5 } },
+      { calls: 20, verdicts: 15, rate: 0.25, failures: { parse: 3, network: 2, total: 5 } },
+    ))).toEqual([]);
+    // Prior under the ≥5-failure bar cannot prove a dominant class.
+    expect(await run(mk(parseDom, { calls: 20, verdicts: 16, rate: 0.2, failures: { parse: 4, network: 0, total: 4 } }))).toEqual([]);
+    // Newest under the ≥5-failure bar — 4 straight network failures is thin evidence.
+    expect(await run(mk({ calls: 20, verdicts: 16, rate: 0.2, failures: { parse: 0, network: 4, total: 4 } }, parseDom))).toEqual([]);
+    // Under the ≥10-call volume bar on either endpoint.
+    expect(await run(mk({ ...parseDom, calls: 8, verdicts: 2, rate: 0.75, failures: { parse: 5, network: 1, total: 6 } }, netDom))).toEqual([]);
+    expect(await run(mk(parseDom, { ...netDom, calls: 8, verdicts: 2, rate: 0.75, failures: { parse: 1, network: 5, total: 6 } }))).toEqual([]);
+    // A null failures.network — a snapshot predating the split — stays unknown, never a zero-share.
+    expect(await run(mk(
+      { calls: 20, verdicts: 14, rate: 0.3, failures: { parse: 5, network: null, total: 5 } },
+      netDom,
+    ))).toEqual([]);
+    // A degraded judge section at either endpoint can never fire.
+    expect(await run(mk({ ...parseDom, sq: DEGRADED_SQ }, netDom))).toEqual([]);
+    expect(await run(mk(parseDom, { ...netDom, sq: DEGRADED_SQ }))).toEqual([]);
   });
 
   it('emits a verdict-latency-rise item when the dispatch-to-verdict median doubles past 4h on ≥8-pair endpoints', async () => {

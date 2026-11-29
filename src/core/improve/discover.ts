@@ -2756,7 +2756,9 @@
  *     per merged change that kept climbing, the newest persisted eval
  *     resolve rate that kept sliding, judge calls that stopped recording
  *     judgments while proposals kept filing or kept recording while
- *     every one failed to verdict, proposals that waited twice as long
+ *     every one failed to verdict, judge failure mixes whose
+ *     dominant class flipped parse↔network at a flat aggregate rate,
+ *     proposals that waited twice as long
  *     for judgment or whose verdict waits doubled at the tail while the
  *     median held, filed proposals that increasingly carried no usable
  *     diff, proposal, lesson and verified-skill-card writers that
@@ -2777,8 +2779,10 @@
  *     calls stalled at zero while the newest endpoint still filed >=3
  *     proposals, judge failure rate up >=15 points to >=25% on
  *     >=10-call endpoints, zero real judge verdicts on >=10-call
- *     endpoints against a verdict-landing prior,
- *     dispatch-to-verdict median latency doubled past 4h on >=8-pair
+ *     endpoints against a verdict-landing prior, judge failure mixes
+ *     whose >=70%-dominant class flipped parse/network on >=10-call,
+ *     >=5-failure endpoints, dispatch-to-verdict median latency
+ *     doubled past 4h on >=8-pair
  *     endpoints, dispatch-to-verdict mean latency doubled past 12h at
  *     >=3x the newest median on the same endpoints, the partial-capture
  *     share up >=20 points to >=40%, per-job recorded memory footprint
