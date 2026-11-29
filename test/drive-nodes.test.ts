@@ -381,6 +381,54 @@ describe('pull session honesty', () => {
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 0, held: 'memory-pressure' });
   });
+  it('names the claims a session still holds on an empty pull, never their tokens', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 2 })!;
+    f.a.enqueue('job1', { owner: 'o' });
+    f.a.enqueue('job2', { owner: 'o' });
+    const first = f.a.pull(worker)!.claim;
+    const second = f.a.pull(worker)!.claim;
+    expect(second.jobId).not.toBe(first.jobId);
+    // Both claims are live and unroutable, so the third pull is empty — but the
+    // node is busy, not idle: heldClaims names each job and its lease expiry.
+    const empty = executeNodeFleet('pull', pullArgs('worker', worker.session), f.a) as
+      { pulled: boolean; slots?: number; heldClaims?: { jobId: string; expiresAt: number }[] };
+    expect(empty.pulled).toBe(false);
+    expect(empty.heldClaims).toEqual([
+      { jobId: first.jobId, expiresAt: first.expiresAt },
+      { jobId: second.jobId, expiresAt: second.expiresAt },
+    ]);
+    // Fencing tokens are delivered once at pull: the held report never re-issues them.
+    const wire = JSON.stringify(empty);
+    for (const claim of [first, second]) {
+      expect(wire).not.toContain(`"token":${claim.token}`);
+      expect(wire).not.toContain(`"leaderToken":${claim.leaderToken}`);
+    }
+    // Once both jobs complete the same pull is the bare idle answer again.
+    for (const claim of [first, second]) {
+      executeNodeFleet('complete', ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken), '--result', 'ok'], f.a);
+    }
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 2 });
+  });
+  it('does not report a replaced session\'s claim as held by the new one', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('job', { owner: 'o' });
+    // Claim late in the node TTL's life so the claim outlives the session:
+    // the node goes quiet after its join heartbeat and the claim lands just
+    // before the session lapses.
+    f.advance(90);
+    f.a.pull(worker);
+    f.advance(20); // node session dead (100 ms TTL), claim still live (made at +90, 40 ms TTL)
+    const again = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    expect(again.session).not.toBe(worker.session);
+    // The old claim belongs to the dead session: the new session's empty pull
+    // must not call it held — it cannot act on those tokens' session.
+    expect(executeNodeFleet('pull', pullArgs('worker', again.session), f.a))
+      .toEqual({ pulled: false, slots: 1 });
+  });
 });
 
 describe('pull open-work count', () => {
@@ -1197,10 +1245,12 @@ describe('result: read-only owner-scoped outcome', () => {
       // The hand-back verb is named too: a runner that cannot do the job must
       // not have to discover `release` in the guide while the lease ticks down.
       expect(out).toContain(`Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
-      // A second pull finds the job already running and keeps the short no-job text.
+      // A second pull finds no new job but names the claim this session still
+      // holds — "no job" must not read as an idle node.
       lines.length = 0;
       expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session], { store })).toBe(0);
-      expect(lines.at(-1)).toBe('No job for this node. Run: phm node plan');
+      expect(lines.at(-1)).toContain('No new job for this node; this node already holds job task-job (lease expires ');
+      expect(lines.at(-1)).toContain('Run: phm node plan');
     } finally { vi.restoreAllMocks(); }
   });
   it('names a bare job a connectivity ping on a text pull', async () => {
@@ -1535,6 +1585,27 @@ describe('text output names outcomes in plain words', () => {
       // 'aaa' sorts first at equal load and takes the job; 'box' hears the count.
       expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
       expect(last(lines)).toBe('No job for this node; 1 open job fit this node but routed to other nodes or wait on a free slot. Run: phm node plan');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('an empty pull names the jobs this session still holds', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      // One live claim: "no job" would read as idle, so the line leads with
+      // "No new job" and names the held job and its lease expiry.
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toMatch(/^No new job for this node; this node already holds job j1 \(lease expires \d{4}-\d{2}-\d{2}T/);
+      expect(last(lines)).toContain('. Run: phm node plan');
+      // A second claim joins the report; held claims never count as open work.
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
+      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      const out = last(lines);
+      expect(out).toMatch(/^No new job for this node; this node already holds 2 jobs \(j1 until \d{4}-\d{2}-\d{2}T/);
+      expect(out).toContain('j2 until ');
+      expect(out).not.toContain('routed to other nodes');
     } finally { vi.restoreAllMocks(); }
   });
   it('release hands a claim back in plain words, and --decline bars this session', async () => {

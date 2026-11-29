@@ -464,19 +464,35 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'pull') {
     if (!out['pulled']) {
-      // An empty pull can still say why this node takes nothing: a measured
-      // capacity hold or an advertised zero-slot bound (the same words
-      // `phm node status` uses), or open work that fit but routed elsewhere.
-      // Any of them means the queue was not simply empty.
+      // An empty pull can still say why this node takes nothing: claims it
+      // already holds, a measured capacity hold or an advertised zero-slot
+      // bound (the same words `phm node status` uses), or open work that fit
+      // but routed elsewhere. Any of them means the queue was not simply
+      // empty — and held claims mean the node is busy, not idle.
       const held = typeof out['held'] === 'string' ? out['held'] : null;
       const slots = typeof out['slots'] === 'number' ? out['slots'] : null;
       const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
-      const why = held !== null ? `this node is held (${PULL_HELD_WORDS[held] ?? held})`
-        : slots === 0 ? 'this node advertises zero job slots'
-        : open !== null ? `${open} open job${open === 1 ? '' : 's'} fit this node but routed to other nodes or wait on a free slot`
-        : null;
+      const heldClaims = (Array.isArray(out['heldClaims']) ? out['heldClaims'] : [])
+        .map((c): { jobId: string; expiresAt: number } | null => {
+          const o = c as { jobId?: unknown; expiresAt?: unknown } | null;
+          return o !== null && typeof o === 'object' && typeof o.jobId === 'string' &&
+            typeof o.expiresAt === 'number' && Number.isSafeInteger(o.expiresAt) &&
+            !Number.isNaN(new Date(o.expiresAt).getTime())
+            ? { jobId: o.jobId, expiresAt: o.expiresAt } : null;
+        })
+        .filter((c): c is { jobId: string; expiresAt: number } => c !== null);
+      const holds = heldClaims.length === 0 ? null
+        : heldClaims.length === 1
+          ? `this node already holds job ${heldClaims[0]!.jobId} (lease expires ${new Date(heldClaims[0]!.expiresAt).toISOString()})`
+          : `this node already holds ${heldClaims.length} jobs (${heldClaims.map(c => `${c.jobId} until ${new Date(c.expiresAt).toISOString()}`).join(', ')})`;
+      const why = [holds,
+        held !== null ? `this node is held (${PULL_HELD_WORDS[held] ?? held})`
+          : slots === 0 ? 'this node advertises zero job slots'
+          : open !== null ? `${open} open job${open === 1 ? '' : 's'} fit this node but routed to other nodes or wait on a free slot`
+          : null]
+        .filter((c): c is string => c !== null).join('; ') || null;
       return why === null ? 'No job for this node. Run: phm node plan'
-        : `No job for this node; ${why}. Run: phm node plan`;
+        : `${holds === null ? 'No job' : 'No new job'} for this node; ${why}. Run: phm node plan`;
     }
     // Text mode must carry everything a manual runner needs to work the lease:
     // the claim's fencing tokens (renew/complete refuse without them), the job's

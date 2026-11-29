@@ -335,10 +335,14 @@ a stale session answers `"left":false` with
 `pull` answers `{"pulled":false}` only while the session is live, so "no job"
 never masks a dead session. The same answer carries this node's own admission
 facts when it has them — `slots` (the advertised bound, absent when unbounded),
-`held` (the last measured capacity hold) and `open` (routable jobs in this
+`held` (the last measured capacity hold), `open` (routable jobs in this
 node's owner scopes that pass its capability fences but routed to other nodes
-or wait on a free slot) — so an idle node can tell an empty queue from held
-capacity or work that went elsewhere; text mode says so in plain words. In a
+or wait on a free slot) and `heldClaims` (the jobs this session already
+holds: each entry names the job id and its lease expiry, never the fencing
+tokens, which were delivered once at pull) — so an idle node can tell an
+empty queue from held capacity, work that went elsewhere, or work it is
+still running; text mode says so in plain words and leads with "No new job"
+when claims are held. In a
 configured pool, `held` comes from the same shared host capacity view as
 placement. A fresh hold reported by a sibling worker on that host applies to
 the requesting node too. An expired capacity sample supplies no hold reason,

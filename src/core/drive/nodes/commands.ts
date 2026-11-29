@@ -545,13 +545,28 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // queue while work this node could do sits elsewhere.
         const open = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
           routable(j, state.observedAt) && jobBlockers(rec, j).length === 0).length;
+        // Claims this session still holds are none of the above: the jobs are
+        // running under this node and session, so they are not routable and
+        // never counted in `open` — yet "no job" would read as an idle node
+        // while it is busy. Report each held claim's id and lease expiry so an
+        // operator (or agent) that lost the pull output can tell "queue empty"
+        // from "finish what you hold". The fencing tokens are never re-issued:
+        // they were delivered once at pull, and an expired claim simply becomes
+        // routable again.
+        const heldClaims = state.jobs
+          .filter(j => j.state === 'running' && j.claim !== undefined &&
+            j.claim.nodeId === s.nodeId && j.claim.session === s.session &&
+            j.claim.expiresAt > state.observedAt)
+          .map(j => ({ jobId: j.id, expiresAt: j.claim!.expiresAt }))
+          .sort((a, b) => a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0);
         const held = state.pool
           ? nodeCapacityView(state, state.observedAt).find(host => host.nodeIds.includes(rec.nodeId))?.held
           : rec.capacity?.held;
         return { pulled: false,
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
-          ...(open > 0 ? { open } : {}) };
+          ...(open > 0 ? { open } : {}),
+          ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;
       return { pulled: true, job, claim: { jobId: claim.jobId, nodeId: claim.nodeId, session: claim.session,
