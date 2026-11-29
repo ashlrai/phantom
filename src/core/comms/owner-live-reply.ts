@@ -20,7 +20,7 @@ export const OWNER_LIVE_REPLY_INTERVAL_MS = 60 * 60 * 1000;
 const KEEP_HASHES = 50;
 const STATE_FILE = 'owner-live-reply.json';
 
-interface ReplyState { lastSentAt: number; hashes: string[]; delivered: Record<string, string[]> }
+interface ReplyState { lastSentAt: number; hashes: string[]; delivered: Record<string, string[]>; recoveryAt?: number }
 
 export type OwnerLiveReplyReason = 'sent' | 'planned' | 'no-channel-on' | 'no-reply' | 'already-sent' | 'too-soon' | 'not-delivered' | 'halted';
 
@@ -51,6 +51,7 @@ function readState(path: string): StateRead {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { kind: 'unknown' };
   const o = raw as Record<string, unknown>;
   if (typeof o.lastSentAt !== 'number' || !Number.isFinite(o.lastSentAt) || !Array.isArray(o.hashes)) return { kind: 'unknown' };
+  if (o.recoveryAt !== undefined && (typeof o.recoveryAt !== 'number' || !Number.isFinite(o.recoveryAt))) return { kind: 'unknown' };
   if (!o.hashes.every(h => typeof h === 'string')) return { kind: 'unknown' };
   const hashes = (o.hashes as string[]).slice(-KEEP_HASHES);
   if (o.delivered !== undefined && (typeof o.delivered !== 'object' || o.delivered === null || Array.isArray(o.delivered))) return { kind: 'unknown' };
@@ -61,7 +62,7 @@ function readState(path: string): StateRead {
       ((PHONE_CHANNELS as readonly string[]).includes(c) || /^sha256:[0-9a-f]{64}$/.test(c)))) return { kind: 'unknown' };
     if (hashes.includes(hash)) delivered[hash] = entries;
   }
-  return { kind: 'ready', state: { lastSentAt: o.lastSentAt, hashes, delivered } };
+  return { kind: 'ready', state: { lastSentAt: o.lastSentAt, hashes, delivered, ...(o.recoveryAt === undefined ? {} : { recoveryAt: o.recoveryAt as number }) } };
 }
 
 function writeState(dir: string, state: ReplyState): void {
@@ -107,7 +108,11 @@ export async function sendLeaderReplyToPhone(
       return !receipts.includes(channel) && (!ownerId || !receipts.includes(destinationHash(channel, ownerId)));
     });
     if (known && pending.length === 0) return done('already-sent');
-    if (now - state.lastSentAt < OWNER_LIVE_REPLY_INTERVAL_MS) return done('too-soon');
+    if ((state.recoveryAt !== undefined && now < state.recoveryAt) || (state.recoveryAt === undefined && now < state.lastSentAt)) {
+      if (input.apply) writeState(dir, { ...state, recoveryAt: now });
+      return done('too-soon');
+    }
+    if (now - (state.recoveryAt ?? state.lastSentAt) < OWNER_LIVE_REPLY_INTERVAL_MS) return done('too-soon');
     const thread = readOwnerThread(options);
     if ('unavailable' in thread) return done('not-delivered');
     if (!input.apply) return done('planned', [], pending);
@@ -130,7 +135,8 @@ export async function sendLeaderReplyToPhone(
     const hashes = (known ? state.hashes : [...state.hashes, hash]).slice(-KEEP_HASHES);
     const delivered = Object.fromEntries(hashes.filter(h => Object.hasOwn(state.delivered, h)).map(h => [h, state.delivered[h]!]));
     delivered[hash] = [...(state.delivered[hash] ?? []), ...receipts];
-    writeState(dir, { lastSentAt: sent.length > 0 ? now : state.lastSentAt, hashes, delivered });
+    writeState(dir, { lastSentAt: sent.length > 0 ? now : state.lastSentAt, hashes, delivered,
+      ...(sent.length === 0 && state.recoveryAt !== undefined ? { recoveryAt: state.recoveryAt } : {}) });
     if (sent.length === 0) return done('not-delivered');
     return done('sent', sent);
   } finally {
