@@ -409,6 +409,9 @@ export async function sendOwnerReply(input: OwnerReplyInput, options: OwnerThrea
         ? state.messages.find(message => message.direction === 'inbound' && message.idempotencyKey === input.replyTo)
         : [...state.messages].reverse().find(message => message.direction === 'inbound');
       if (!inbound) return { status: 'refused' as const, reason: 'No owner message to answer.' };
+      if (!ownerAllowed(inbound.channel, inbound.senderId, options.settings)) {
+        return { status: 'refused' as const, reason: 'Sender is not the configured owner for that channel.' };
+      }
       const key = replyKey(input, inbound.idempotencyKey, text);
       if (!KEY.test(key)) return { status: 'refused' as const, reason: 'Reply identity is invalid.' };
       if (state.archivedKeys?.includes(keyDigest(key))) return { status: 'duplicate' as const, idempotencyKey: key };
