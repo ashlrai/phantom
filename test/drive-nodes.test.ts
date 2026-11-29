@@ -1858,7 +1858,9 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toContain('job j1 pending');
+      // A routed pending job names the node plan assigned it, the same
+      // destination the enqueue reply and `phm node plan` report.
+      expect(last(lines)).toContain('job j1 pending -> box');
       // Once pulled, status names the node holding the claim.
       const claim = (executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
         { jobId: string; token: number; leaderToken: number });
@@ -2157,15 +2159,15 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain("job j1 pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme");
       // A live node that lacks the job's cap gets the caps fix; jobs the node
-      // can take stay bare — their node will pull them.
+      // can take name it as their route — the same destination plan reports.
       executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
       executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh'], nodes());
       executeNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'build'], nodes());
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       const jobLines = last(lines).split('\n').filter(l => l.startsWith('job '));
-      expect(jobLines).toContain('job j1 pending');
+      expect(jobLines).toContain('job j1 pending -> box');
       expect(jobLines).toContain("job j2 pending requires=gh — No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
-      expect(jobLines).toContain('job j3 pending requires=build');
+      expect(jobLines).toContain('job j3 pending requires=build -> box');
       // list renders the same annotations.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain("job j2 pending requires=gh — No node owned by 'acme' advertises every required cap (gh)");

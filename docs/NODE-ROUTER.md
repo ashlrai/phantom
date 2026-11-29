@@ -273,10 +273,11 @@ when any node drifted, mark producer withdrawals, name each job's required caps,
 pack and secret NAMES on its line (`requires=`, `pack=`, `secrets=` — names only,
 never values, and only the fields the job carries, so a bare connectivity-ping
 job keeps its one-word state) so a queue survey answers what a job demands
-without claiming it, name a pending job's wait
-age (`enqueued 5 min ago`, against the read's own `asOf` clock — a fresh job,
-a pre-field job or an unorderable timestamp stays bare), carry the
-same fix `phm node plan` prints on a job that still has no taker, annotate a
+without claiming it, name each routable job's assignment the way `phm node plan`
+prints it (`-> <node>` when a live node takes it, the fix when none can), name a
+pending job's wait age (`enqueued 5 min ago`, against the read's own `asOf`
+clock — a fresh job, a pre-field job or an unorderable timestamp stays bare),
+annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
 or finished job needs none — and an
