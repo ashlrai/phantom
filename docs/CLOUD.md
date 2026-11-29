@@ -2233,7 +2233,30 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   kinds on the stream stay with their own feeds, a truncated tail is
   stated as a lower bound, and rows emit only for the fleet's own
   repository since the stream describes this install's planner
-  machinery. They
+  machinery —
+  and the leader orchestration cycle's assignment journal, the
+  `queue/specialists/orchestration.json` receipts `orchestrateFleet`
+  appends under the specialists directory (~/.ashlr-runs, or
+  <runsDir>/queue/specialists when ASHLR_RUNS_DIR redirects the CLI
+  while the CoS peer-plan path and MCP read always use the default)
+  for every advisory `phm fleet orchestrate --apply` assignment
+  (otherwise only visible through the apply report's ephemeral
+  unresolved list and the fleet-orchestration-read MCP tool). A
+  'reserved' receipt — persisted before sendPeerMessage so a crash
+  cannot duplicate a send, with no transition path out — becomes an
+  item at the first stuck send since each one pins its specialist
+  busy and forces attention verdicts forever; 'admitted' receipts
+  released only by a later observed finish become an item at three
+  receipts older than the module's own 168-hour outcome window; a
+  journal file that exists but fails the read or the writer's own
+  schema becomes an item since every apply run throws on it; and the
+  never-pruned receipt count becomes an item at 80% of the schema's
+  2000-receipt cap where every apply run throws
+  'Orchestration receipt capacity reached'. Receipts merge by key
+  across the writer resolutions, fields are scrubbed and capped, and
+  items emit only for the fleet's own repository since the journal
+  describes this install's coordination machinery and carries no
+  repo column. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —
