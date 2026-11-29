@@ -8,8 +8,13 @@
  * models.json tier coverage, queue/budget-overrides.json quota readings,
  * queue/adaptive.json backoff signals, queue/router-queue.md requirement
  * envelopes and the HOLD list. Needs come only from each row's declared
- * requirements; prompt-inferred needs (needs_gh) are not reconstructed, so a
- * row whose prompt secretly needs gh is not flagged here. Rows are validated
+ * requirements. Prompt-inferred needs (needs_gh) are deliberately not
+ * reconstructed: the market applies that inference only when restock writes
+ * a spec cell, and dispatch resolves spec-less rows through
+ * work_market.from_envelope(attrs) with no prompt, so a row whose prompt
+ * secretly needs gh is not gh-gated by the real market either — replaying
+ * the inference here would diverge from the eligibility being reported.
+ * Rows are validated
  * exactly like work_market.requirements: an invalid job id, tier or spec
  * rejects the row before the market sees it, so it is counted as invalid and
  * never scored. Launch preconditions outside the market (the repo clone under
