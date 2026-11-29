@@ -2878,6 +2878,11 @@ result` serves: a `JobOutcome` (`pending | running | completed | absent`) with
 `claimedBy` for a live running claim and `producerWithdrawn` for a producer
 fence. The owner match is `withdraw`'s, so another scope's job answers
 `absent`; the read never mutates state or exposes fencing tokens.
+`DriveNodes.heldJobs(nodeId)` is the read-only held-work read: the running
+jobs whose stored claim still passes the same `currentClaim` fence `release`,
+`renewClaim` and `complete` enforce — unexpired, live leader authority and a
+live node session — so a lapsed or fenced lease reads as already-gone work
+the router may re-dispatch, never as held.
 `src/core/drive/nodes/runner-packs.ts` exports
 `probeRunnerPacks(runner, run?)`, which returns `pack:<name>` caps from
 `<runner> packs`. `runner.ts` exports `NODE_RUNNER_PACKS` and

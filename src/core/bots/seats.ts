@@ -181,8 +181,11 @@ async function openWork(s: BotSeat, o: SeatOptions, owners: SeatClaimOwners) {
       try { await lstat(path); exists = true; }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    if (exists) jobs = nodes(o).transaction(state => structuredClone(state.jobs));
-    jobs = jobs.filter(j => j.state === 'running' && j.claim?.nodeId === s.nodeId);
+    // Only claims the release fence still honors count as held work: an
+    // expired or fenced node claim is already-gone — the router may
+    // re-dispatch the job — so it must not pin a draining seat or fail an
+    // apply whose release correctly answers "already released".
+    if (exists) jobs = new DriveNodes(nodes(o), { now: o.now }).heldJobs(s.nodeId);
   }
   return { claims, jobs, claimsOwner: { ref: s.participantId, identity: ownerKey ?? null, registry: owners.registry } };
 }
