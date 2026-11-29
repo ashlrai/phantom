@@ -131,6 +131,10 @@ describe('fleet_bus_hops MCP tool', () => {
     [{ limit: 0 }], [{ limit: 51 }], [{ limit: -1 }], [{ limit: 1.5 }],
     [{ limit: '2' }], [{ limit: null }], [{ limit: 2, extra: 1 }],
     [{ path: '/tmp/hops.jsonl' }], [{ file: 'x' }], [{ command: 'start' }],
+    // `with` names the peer half of the `to`↔peer exchange and requires
+    // `to` — with no addressed recipient there is no exchange for the
+    // pairwise rule to bind, the same refusal the sibling bus reads apply.
+    [{ with: 'grok' }], [{ with: 'grok', from: 'grok' }], [{ to: 'mason', with: 5 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const bus = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), bus });
@@ -285,7 +289,34 @@ describe('fleet_bus_hops MCP tool', () => {
     expect(partial.parsed).toMatchObject({ matched: 0, returnedHops: 0, hops: [] });
   });
 
-  it('resolves from/to/excludeFrom through the identity registry like fleet_bus_inbox', async () => {
+  it('keeps only the peer→to leg of the with exchange and requires to', async () => {
+    writeRawLog([
+      row('hop-a', { from: 'codex-cmp', to: 'RQ-EVENTD' }),
+      row('hop-b', { from: 'claude', to: 'RQ-EVENTD' }),
+      row('hop-c', { from: 'codex-cmp', to: 'mason' }),
+      row('hop-d', { from: 'grok', to: 'mason' }),
+      row('hop-e', { from: 'grok', to: 'group:eng:deploy' }),
+    ].join('\n') + '\n');
+    const client = await connect();
+    // `to`+`with` is the exchange read: the hop's `to` must satisfy the `to`
+    // ref's labels and its `from` the peer's — the same pairwise rule
+    // `fleet bus-follow --with` and `fleet_agent_edges`' `with` apply, so
+    // hop-d lists while hop-c fails the peer half and the room-addressed
+    // hop-e never stands as either side of an agent exchange.
+    const exchange = await callBus(client, { to: 'mason', with: 'grok' });
+    expect((exchange.parsed['hops'] as Array<Record<string, unknown>>).map(hop => hop['id']))
+      .toEqual(['hop-d']);
+    expect(exchange.parsed).toMatchObject({ matched: 1, returnedHops: 1 });
+    const swapped = await callBus(client, { to: 'mason', with: 'codex-cmp' });
+    expect((swapped.parsed['hops'] as Array<Record<string, unknown>>).map(hop => hop['id']))
+      .toEqual(['hop-c']);
+    // `with` composes with the sender filters: a peer both named by `with`
+    // and dropped by `excludeFrom` matches nothing.
+    const excluded = await callBus(client, { to: 'mason', with: 'grok', excludeFrom: 'grok' });
+    expect(excluded.parsed).toMatchObject({ matched: 0, returnedHops: 0, hops: [] });
+  });
+
+  it('resolves from/to/excludeFrom/with through the identity registry like fleet_bus_inbox', async () => {
     expect(registerAgentIdentity({ handle: 'codex-cmp', aliases: ['cmp'] }).status).toBe('created');
     writeRawLog([
       row('hop-a', { from: 'codex-cmp', to: 'RQ-EVENTD' }),
@@ -310,6 +341,28 @@ describe('fleet_bus_hops MCP tool', () => {
     expect((excluded.parsed['hops'] as Array<Record<string, unknown>>).map(hop => hop['id']))
       .toEqual(['hop-c']);
     expect(excluded.parsed).toMatchObject({ matched: 1 });
+  });
+
+  it('resolves the with peer through the identity registry like the other address filters', async () => {
+    expect(registerAgentIdentity({ handle: 'grok', aliases: ['gk'] }).status).toBe('created');
+    writeRawLog([
+      row('hop-a', { from: 'grok', to: 'mason' }),
+      row('hop-b', { from: 'agent:grok', to: 'mason' }),
+      row('hop-c', { from: 'claude', to: 'mason' }),
+    ].join('\n') + '\n');
+    const client = await connect();
+    // The peer alias resolves to the identity, so `with: 'gk'` keeps hops
+    // sent under every registered label of that peer — the same
+    // identity-label rule from/to/excludeFrom already apply.
+    const byAlias = await callBus(client, { to: 'mason', with: 'gk' });
+    expect((byAlias.parsed['hops'] as Array<Record<string, unknown>>).map(hop => hop['id']))
+      .toEqual(['hop-a', 'hop-b']);
+    expect(byAlias.parsed).toMatchObject({ matched: 2 });
+    // An unresolvable peer ref keeps exact-label matching.
+    const unregistered = await callBus(client, { to: 'mason', with: 'claude' });
+    expect((unregistered.parsed['hops'] as Array<Record<string, unknown>>).map(hop => hop['id']))
+      .toEqual(['hop-c']);
+    expect(unregistered.parsed).toMatchObject({ matched: 1 });
   });
 
   it('filters hops by channel room and group-address topic like every other bus read', async () => {
@@ -372,6 +425,7 @@ describe('fleet_bus_hops MCP tool', () => {
     const client = await connect({ status: async () => ({}), loop: async () => ({}), bus });
     for (const args of [
       { from: '' }, { from: 'has space' }, { to: 5 }, { excludeFrom: null },
+      { with: '' }, { with: 'has space' }, { to: 'mason', with: null },
       { id: '' }, { id: 'x'.repeat(129) }, { since: '15m' }, { contains: 'x' },
     ]) {
       await expect(client.callTool({ name: 'fleet_bus_hops', arguments: args }))

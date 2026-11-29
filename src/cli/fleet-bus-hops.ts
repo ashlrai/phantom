@@ -3,7 +3,7 @@
  * serves over MCP. Newest validated cross-agent send attempts (message id,
  * from/to, nullable token usage — never bodies, delivery or lifecycle
  * claims) from the private hop log, narrowed by the shared
- * from/to/exclude-from/id/channel/topic filters. Read-only; a missing log
+ * from/to/exclude-from/with/id/channel/topic filters. Read-only; a missing log
  * and an unreadable one stay distinct, and unknown usage stays null, never
  * zero.
  */
@@ -11,20 +11,23 @@ import { isAbsolute } from 'node:path';
 import { parseBusHopsArgs, readBusHops } from '../core/fleet/bus-hops.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet bus-hops [--limit <1..50>] [--from <agent-or-label>] [--to <agent-or-label>] [--exclude-from <agent-or-label>] [--id <message-id>] [--channel <name>] [--topic <topic>] [--root <absolute>] [--json]\nNewest validated cross-agent bus hops from the private hop log — the same bounded read fleet_bus_hops serves; prints the JSON report, compact with --json.';
+const usage = 'Usage: ashlr fleet bus-hops [--limit <1..50>] [--from <agent-or-label>] [--to <agent-or-label>] [--exclude-from <agent-or-label>] [--with <agent-or-label>] [--id <message-id>] [--channel <name>] [--topic <topic>] [--root <absolute>] [--json]\nNewest validated cross-agent bus hops from the private hop log — the same bounded read fleet_bus_hops serves; prints the JSON report, compact with --json.';
 
 /** CLI flag → the BusHopsArgs field parseBusHopsArgs validates; --root stays a read option, never an arg. */
 const FLAG_FIELDS = {
   '--limit': 'limit', '--from': 'from', '--to': 'to', '--exclude-from': 'excludeFrom',
-  '--id': 'id', '--channel': 'channel', '--topic': 'topic',
+  '--with': 'with', '--id': 'id', '--channel': 'channel', '--topic': 'topic',
 } as const;
 
 /** Convention-resolved CLI entry: argv in, the shared hop audit JSON out. */
 export async function cmdFleetBusHops(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${usage}\n--from/--to/--exclude-from resolve a ref through the identity registry under every ` +
+    console.log(`${usage}\n--from/--to/--exclude-from/--with resolve a ref through the identity registry under every ` +
       'label that identity answers to, the same agentRefAddressMatcher rule fleet_bus_inbox applies; an ' +
-      'unresolvable ref or unreadable registry keeps exact-label matching. --channel keeps hops addressed ' +
+      'unresolvable ref or unreadable registry keeps exact-label matching. --with keeps only the peer→to ' +
+      'leg of the named exchange — the same pairwise rule fleet bus-follow --with and phm fleet edges ' +
+      '--with apply — and requires --to, since with no addressed recipient there is no exchange for the ' +
+      'pairwise rule to bind. --channel keeps hops addressed ' +
       'to group:<name>:* and --topic keeps one well-formed group topic, composing into one room AND one ' +
       'topic — decided on the to label with no registry dependence. The hop log carries no timestamps, so ' +
       'there is deliberately no --since/--before: append order is the only ordering the store proves. ' +
