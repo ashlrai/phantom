@@ -31,7 +31,7 @@ const feed = (
   jobs: BusWorkFeedJob[],
   over: Partial<Extract<BusWorkFeedReadResult, { status: 'ok' }>> = {},
 ): BusWorkFeedReadResult => ({
-  status: 'ok', jobs, receipts: 3, asOf: '2026-01-01T00:00:00.000Z', ...over,
+  status: 'ok', jobs, receipts: 3, skipped: 0, asOf: '2026-01-01T00:00:00.000Z', ...over,
 });
 
 afterEach(async () => {
@@ -166,7 +166,7 @@ describe('fleet_work_feed reader', () => {
   });
 
   it('passes refused and unavailable feeds through untouched', async () => {
-    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, asOf: '2026-01-01T00:00:00.000Z' };
+    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 1, asOf: '2026-01-01T00:00:00.000Z' };
     expect(await readFleetWorkFeed(parseFleetWorkFeedArgs({})!, { read: () => refused })).toBe(refused);
     const unavailable: BusWorkFeedReadResult = { status: 'unavailable', asOf: '2026-01-01T00:00:00.000Z' };
     expect(await readFleetWorkFeed(parseFleetWorkFeedArgs({})!, { read: () => unavailable })).toBe(unavailable);
@@ -213,7 +213,7 @@ describe('fleet_work_feed MCP tool', () => {
   });
 
   it('passes validated arguments to the injected reader and returns its projection', async () => {
-    const payload = { status: 'ok', jobs: [job('a'), job('b')], matched: 2, omitted: 0, receipts: 3, asOf: '2026-01-01T00:00:00.000Z' };
+    const payload = { status: 'ok', jobs: [job('a'), job('b')], matched: 2, omitted: 0, receipts: 3, skipped: 0, asOf: '2026-01-01T00:00:00.000Z' };
     const workFeed = vi.fn(async (_input?: unknown) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workFeed });
     const { parsed } = await callFeed(client, { status: 'queued', limit: 10, claims: true });

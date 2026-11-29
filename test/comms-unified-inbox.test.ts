@@ -492,7 +492,7 @@ describe('v2 work-feed jobs in the bus source', () => {
     const inbox = await readUnifiedInbox({
       runsDir, busRoot, now: () => now,
       readRequests: () => ({ status: 'missing', requests: [] }),
-      readFeed: () => ({ status: 'refused', reason: 'invalid-receipts', receipts: 2,
+      readFeed: () => ({ status: 'refused', reason: 'invalid-receipts', receipts: 2, skipped: 0,
         asOf: new Date(now).toISOString() }),
     });
     expect(inbox.sources.bus.state).toBe('degraded');
@@ -714,7 +714,7 @@ describe('stalled work-feed jobs in the bus source', () => {
       leaseUntil: now + 60_000, origin: 'resource' as const, sourceId: 'fake-hold',
     }] }]) {
       const inbox = await read({ readFeed: () => ({
-        status: 'ok', receipts: 1, asOf: new Date(now).toISOString(), claims,
+        status: 'ok', receipts: 1, skipped: 0, asOf: new Date(now).toISOString(), claims,
         jobs: [{ id: 'RQ-CANDIDATE', title: 'fake candidate', owner: 'agent:peer', to: 'leaders',
           provider: 'codex-cmp', repo: 'ashlrai/phantom', status: 'queued', updatedAt: now,
           claimKeys: ['queue:RQ-CANDIDATE'], postId: 'v2-1', statusId: null }],
@@ -731,7 +731,7 @@ describe('stalled work-feed jobs in the bus source', () => {
       runsDir, busRoot, now: () => now,
       readRequests: () => ({ status: 'missing', requests: [] }),
       readFeed: () => ({
-        status: 'ok', receipts: 2, asOf: new Date(now).toISOString(),
+        status: 'ok', receipts: 2, skipped: 0, asOf: new Date(now).toISOString(),
         jobs: [{
           id: 'RQ-TRUNC', owner: 'agent:peer', to: 'leaders', provider: 'codex-cmp',
           repo: 'ashlrai/phantom', title: 'fake stalled job', claimKeys: ['queue:RQ-TRUNC'],
