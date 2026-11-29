@@ -149,7 +149,16 @@ and `task list` accept `--contains` on the stored thread or task title plus
 `--job` on the fleet item citation: `thread list --job` keeps only joined
 threads carrying a task whose `itemId` cites it — the same thread-scope rule
 `board pending --job` applies — and `task list --job` keeps only the tasks
-whose `itemId` equals it.
+whose `itemId` equals it. The six list/read commands — `thread read`,
+`thread pending`, `thread hops`, `thread receipts`, `thread list` and
+`task list` — also take `--limit <1..1000>`: the read keeps the first rows
+of the filtered order and reports `matched` (the filtered total before the
+slice) and `omitted` (the rows beyond the shown page) beside `result`, the
+same honest-truncation pair `agents bus claim list --limit` applies, so a
+capped read never passes a truncated slice off as the whole board; without
+`--limit` every matching row returns and no counts are invented, and the
+flag stays a usage error on the writes and on `board pending`, whose digest
+already caps its item lists at 50 with `matched` and `truncated`.
 A flag is valid only where the row carries the field it filters: `--contains`
 on `thread receipts` (receipt rows keep no text), `--since`/`--before` on
 `thread list` or `task list` (threads and tasks record no timestamp),
