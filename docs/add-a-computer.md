@@ -30,8 +30,12 @@ route to this node once `gh auth login` has run here.
 To join and stay live in one step, add `--watch` to the join itself:
 `phm node join --owner acme --caps build,gh --watch` prints the same join
 answer, then holds the new session with the same beat watch described below
-(`--every <seconds>` works too). It is refused on a pool-configured Mac —
-there `phm node worker` holds the live sessions instead.
+(`--every <seconds>` works too). A `--slots` bound given to the join rides
+onto every beat, so the declared admission bound is not replaced by the
+watch's fresh capacity samples — the same explicit-flag rule `beat --watch`
+applies, and the join's `next` hint repeats it. It is refused on a
+pool-configured Mac — there `phm node worker` holds the live sessions
+instead.
 
 To keep the exercise fully separate from real Phantom state, point
 `ASHLR_HOME` at a scratch directory first (`export ASHLR_HOME=$(mktemp -d)`);

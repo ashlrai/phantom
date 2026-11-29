@@ -820,7 +820,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const caps = out['caps'];
       const advertisesGh = Array.isArray(caps) && caps.includes('gh');
       const probe = advertisesGh ? ' --probe-auth' : '';
-      out['next'] = `phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])}${probe} --watch`;
+      // A --slots bound the join carried is part of the advertised profile, so
+      // the keep-alive hint repeats it: without it the first measured beat
+      // would silently replace the declared bound with the sample's slots.
+      const slots = flags.has('--slots') ? ` --slots ${flags.get('--slots')}` : '';
+      out['next'] = `phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])}${probe}${slots} --watch`;
       // This path only runs with no pool config (cmdNodePool owns pooled
       // joins), so the store is this machine's private ~/.ashlr/nodes: name
       // that boundary in the reply instead of letting a first-time node
@@ -942,15 +946,23 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
-      // samples, and --probe-auth under the same gh-cap rule `next` uses.
+      // samples, --probe-auth under the same gh-cap rule `next` uses, and the
+      // join's own --slots bound under the same explicit-flag rule.
       const { cmdNodeBeatWatch } = await import('./node-beat-watch.js');
       const caps = out['caps'];
       const probe = Array.isArray(caps) && caps.includes('gh') ? ['--probe-auth'] : [];
       const { watch: watchDeps, ...fleetDeps } = deps;
       const run = watchDeps?.run ?? (async (beatArgs: string[]) => cmdNodeFleet('beat', beatArgs, fleetDeps));
+      // The join's explicit --slots is the operator's declared admission bound:
+      // pass it to every beat like any other caller-supplied beat flag, so the
+      // watch's fresh --capacity samples cannot silently replace it — the same
+      // explicit-flag rule `beat --watch` already applies to --slots.
+      const slots = flags.get('--slots');
       return cmdNodeBeatWatch([
         '--node', String(out['nodeId']), '--session', String(out['session']),
-        ...(json ? ['--json'] : []), ...probe, '--every', String(joinWatch.everySeconds),
+        ...(json ? ['--json'] : []), ...probe,
+        ...(slots === undefined ? [] : ['--slots', slots]),
+        '--every', String(joinWatch.everySeconds),
       ], { ...watchDeps, run });
     }
     return 0;

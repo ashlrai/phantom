@@ -127,6 +127,36 @@ describe('phm node join --watch', () => {
     expect(seen[0]).toContain('--probe-auth');
   });
 
+  it('carries the join\'s explicit --slots bound onto every beat and the next hint', async () => {
+    const ac = new AbortController();
+    const { seen, run } = recorder(2, ac);
+    const lines = capture();
+    await cmdNodeFleet('join', [...joinArgs('build', ['--slots', '4', '--watch', '--json'])],
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, watch: watchDeps(ac, { run }) });
+    // The declared admission bound is part of the join's advertised profile:
+    // every beat repeats it like any other caller-supplied flag, so the
+    // watch's fresh --capacity samples cannot silently replace it, and the
+    // printed keep-alive hint names the same bound for a manual restart.
+    const joined = JSON.parse(lines[0]!);
+    expect(joined['next']).toContain('--slots 4');
+    expect(seen).toHaveLength(2);
+    for (const args of seen) {
+      const at = args.indexOf('--slots');
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(args[at + 1]).toBe('4');
+    }
+  });
+
+  it('leaves --slots off the beats and the next hint when the join declared none', async () => {
+    const ac = new AbortController();
+    const { seen, run } = recorder(1, ac);
+    const lines = capture();
+    await cmdNodeFleet('join', [...joinArgs('build', ['--watch', '--json'])],
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, watch: watchDeps(ac, { run }) });
+    expect(JSON.parse(lines[0]!)['next']).not.toContain('--slots');
+    expect(seen[0]).not.toContain('--slots');
+  });
+
   it('honors --every and --every=N inside the shared watch bounds', async () => {
     for (const flag of [['--every', '2.5'], ['--every=4']]) {
       const ac = new AbortController();

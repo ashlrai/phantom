@@ -296,7 +296,11 @@ separate `status`.
 the standalone registry: it performs the ordinary join — same flags, same
 session answer, `--probe-auth` on the beats when `gh` was advertised — then
 holds the new session with exactly the beat watch above, re-measuring capacity
-and host stats each pass. The watch flags are stripped before the join parser,
+and host stats each pass. A `--slots` bound the join carried is passed to
+every beat as well, so the declared admission bound is not silently replaced
+by the first measured sample — the same explicit-flag rule the beat watch
+applies — and the join's `next` keep-alive hint repeats it for a manual
+restart. The watch flags are stripped before the join parser,
 so the fleet flag table is unchanged; `--json` prints the join envelope once,
 then one beat envelope per pass. On a pool-configured Mac it is refused with a
 usage error: a pool join releases its probe session on purpose and
