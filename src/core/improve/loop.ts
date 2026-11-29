@@ -69,11 +69,13 @@ export function gatherProposals(team: string, steward?: StewardReport): Proposal
     const ev = [{ ref: f.source, summary: f.title }];
     out.push({ id, kind: 'team-feedback', title: `Address feedback item ${id}`, rationale: 'A team feedback/bug report (private; details withheld from the PR).', evidence: publicEvidence(ev), local: { title: localTitle, rationale: f.text.slice(0, 600), evidence: ev }, evalPlan: 'Add a failing test or eval reproducing the report, then make it pass.', metric: 'task success rate on the reported workflow' });
   }
-  // metrics/events.jsonl is the only append-only, unbounded journal this
-  // gather reads: past the 64 MiB bound readTelemetry refuses the file, and
-  // an unguarded read would take every proposal kind down with it. A
-  // degraded read means agent quality is unknown — the metrics-quality
-  // proposals stay silent and the blind spot itself becomes the proposal.
+  // metrics/events.jsonl self-compacts on append (recordEvent keeps the
+  // newest ~16 MiB once the file passes 32 MiB), but a journal grown past
+  // the 64 MiB bound by a foreign writer — or any other read failure —
+  // still blinds this gather: an unguarded read would take every proposal
+  // kind down with it. A degraded read means agent quality is unknown —
+  // the metrics-quality proposals stay silent and the blind spot itself
+  // becomes the proposal.
   let agents: ReturnType<typeof rollup>['byAgent'] | null = null;
   let telemetryError: string | null = null;
   try {
