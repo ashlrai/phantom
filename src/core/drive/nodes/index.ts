@@ -3,6 +3,7 @@ import { validNodeTask, type EmbeddedNodeTask } from './task.js';
 import { actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
+import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, isHostStats, type NodeCapacitySample, type HostStats } from './state.js';
 export { planRoutes } from './router.js';
 export type { RouteAssignment } from './router.js';
@@ -113,6 +114,10 @@ export interface NodeView {
   auth: NodeAuth;
   heartbeatAt: number;
   expiresAt: number;
+  /** Capability lanes the node advertises: every cap but the `phm-<version>`
+   * build stamp — the same set `phm nodes` reports, so a community harness
+   * (`aider`, `gemini`, ...) reads as a lane here too, never as `[]`. The
+   * narrower model-lane subset the ready-bridge offloads is `nodeModelLaneCaps`. */
   lanes: string[];
 }
 
@@ -136,6 +141,15 @@ function sameSession(a: NodeSession, b: NodeSession): boolean {
 function nextToken(state: NodesState): number {
   if (state.sequence === Number.MAX_SAFE_INTEGER) throw new Error('Drive fencing counter exhausted');
   return ++state.sequence;
+}
+
+/** The model-lane subset of an advertised cap list the ready-bridge can offload:
+ * the `codex`/`claude` provider caps plus the oMLX local-model family. This is
+ * narrower than `NodeView.lanes` — a node advertising only a community harness
+ * (`aider`, `gemini`, ...) still reports those caps as lanes, but none map to a
+ * remote-offloadable market lane, so the bridge's `lanes` stays this subset. */
+export function nodeModelLaneCaps(caps: readonly string[]): string[] {
+  return caps.filter(c => c === 'codex' || c === 'claude' || isLocalModelCap(c));
 }
 
 /** Registry, election and queue completion share one serialization boundary. */
@@ -371,7 +385,7 @@ export class DriveNodes implements QueueV1 {
       owners: [...scope], asOf: now,
       nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
         .map(n => ({ nodeId: n.nodeId, live: n.expiresAt > now, owners: (n.owners ?? []).filter(o => scope.has(o)),
-          caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => ['codex', 'claude'].includes(c) || isLocalModelCap(c)),
+          caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
           heartbeatAt: n.heartbeatAt, expiresAt: n.expiresAt, usage: n.usage ?? null, auth: n.auth ?? 'unknown',
           ...(n.capacity ? { capacity: n.capacity } : {}),
           ...(n.slots === undefined ? {} : { slots: n.slots }) }))

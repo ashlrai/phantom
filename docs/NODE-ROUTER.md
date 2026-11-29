@@ -213,7 +213,10 @@ same fix `phm node plan` prints on a job that still has no taker, annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
 or finished job needs none — and an
-empty scope says so with the join command; `enqueue` says when the job id already
+empty scope says so with the join command; each node's `lanes` lists its
+advertised capability lanes — every cap but the `phm-<version>` build stamp,
+the same set `phm nodes` reports — so a community harness reads as a lane,
+never `[]`; `enqueue` says when the job id already
 exists — and when the stored job's spec differs from the request it names the
 job's state, owner and each differing field (`owner`, `requires`, `pack`,
 `secrets`, `task`, shown as names and digest prefixes, never task text), because
