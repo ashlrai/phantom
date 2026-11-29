@@ -1585,6 +1585,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           ` original=${item.originalId ?? 'unknown'} reason=${item.reasonKind}`),
         `matched=${result.matched} shown=${result.letters.length} omitted=${result.omitted}` +
           `${result.truncated ? ' truncated' : ''} source=${result.source} as-of=${result.asOf}`,
+        ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
       ];
       const framed = frame === undefined ? undefined : frameBusDeadLetters(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

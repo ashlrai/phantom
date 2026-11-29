@@ -37,7 +37,7 @@ const letter = (over: Partial<BusDeadLetterItem> = {}): BusDeadLetterItem => ({
 
 const okResult = (over: Partial<Extract<BusDeadLettersResult, { status: 'ok' }>> = {}): BusDeadLettersResult => ({
   status: 'ok', source: 'available', letters: [letter()], matched: 1, omitted: 0, truncated: false,
-  asOf: '2026-01-01T00:00:00.000Z', ...over,
+  skipped: 0, asOf: '2026-01-01T00:00:00.000Z', ...over,
 });
 
 afterEach(async () => {
