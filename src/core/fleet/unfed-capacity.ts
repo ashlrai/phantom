@@ -1224,6 +1224,10 @@ const MAX_OVERRIDE_LANES = 16;
 const topCodes = (blocked: Record<string, number>): string =>
   Object.entries(blocked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([code, n]) => `${code} ${n}`).join(', ');
 
+/** One outcome tally as the text report prints it, shared by the route-group and per-class lines. */
+const outcomeWords = (t: UnfedDecisionOutcomeTally): string =>
+  `${t.decided} decided, ${t.merged} merged, ${t.unmerged} unmerged, ${t.unresolved} unresolved${t.reverted ? `, ${t.reverted} reverted` : ''}`;
+
 /** Plain-text rendering; one line per resource, then the window summary. */
 export function renderUnfed(report: UnfedReport): string[] {
   const lines: string[] = [];
@@ -1386,7 +1390,22 @@ export function renderUnfed(report: UnfedReport): string[] {
         const reverted = groups.reduce((sum, [, t]) => sum + t.reverted, 0);
         lines.push(`Last ${h.windowHours}h: outcomes for ${total} decided job(s): ${merged} merged${reverted ? ` (${reverted} reverted)` : ''}, ${unmerged} unmerged, ${unresolved} unresolved${d.jobsTruncated ? ' (jobs tail only)' : ''}.`);
         for (const [label, t] of used) {
-          lines.push(`  ${label}: ${t.decided} decided, ${t.merged} merged, ${t.unmerged} unmerged, ${t.unresolved} unresolved${t.reverted ? `, ${t.reverted} reverted` : ''}`);
+          lines.push(`  ${label}: ${outcomeWords(t)}`);
+        }
+        // The same tallies split by recorded work_class — whether a lane
+        // override merges worse on one class of work than another is the
+        // evidence outcome-driven routing weights consume. 'unclassified'
+        // holds decisions whose row carried no valid class and sorts after
+        // the market's named classes, which keep the producer's own order.
+        const classOrder = [...MARKET_WORK_CLASSES];
+        const classRank = (key: string): number => {
+          const i = classOrder.indexOf(key);
+          return i === -1 ? classOrder.length : i;
+        };
+        for (const [cls, t] of Object.entries(d.byClass)
+            .filter(([, t]) => t.decided > 0)
+            .sort(([a], [b]) => classRank(a) - classRank(b) || a.localeCompare(b))) {
+          lines.push(`  class ${cls}: ${outcomeWords(t)}`);
         }
       }
     }

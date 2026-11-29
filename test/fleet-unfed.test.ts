@@ -1373,6 +1373,9 @@ describe('phm fleet unfed', () => {
     expect(body).toContain('Last 24h: outcomes for 2 decided job(s): 1 merged, 1 unmerged, 0 unresolved.');
     expect(body).toContain('overridden: 1 decided, 0 merged, 1 unmerged, 0 unresolved');
     expect(body).toContain('unexplained: 1 decided, 1 merged, 0 unmerged, 0 unresolved');
+    // Neither decision row recorded a work_class, so the per-class split
+    // lands entirely under 'unclassified' — still printed, never dropped.
+    expect(body).toContain('  class unclassified: 2 decided, 1 merged, 1 unmerged, 0 unresolved');
     expect(body).toContain('Last 24h: lane rejections across 2 decided job(s): quota_exhausted 1, saturated 1');
     expect(body).toContain('codex-cmp: 1 job(s) rejected (saturated 1)');
     expect(body).toContain('devin: 1 job(s) rejected (quota_exhausted 1)');
@@ -1573,6 +1576,49 @@ describe('renderUnfed', () => {
     const mixedText = renderUnfed({ ...base, claims: mixed }).join('\n');
     expect(mixedText).toContain('Last 24h: 1 claim(s) launched, 0 left their hinted lane.');
     expect(mixedText).toContain('1 further launch(es) carry no claim record; their lane overrides are unknown.');
+  });
+
+  it('renders the per-work-class outcome split after the route-group lines', () => {
+    const now = 1_800_000_000_000;
+    const t = now / 1000;
+    const decision = (job: string, ts: number, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        schema: 'work-market.v1', event: 'route_decision', job, ts,
+        chosen_lane: 'claude', preferred_lane: 'codex-personal',
+        override: { from: 'codex-personal', to: 'claude', reason: 'preferred_lane_fallback' },
+        ...extra,
+      });
+    const market = [
+      decision('RQ-J', t - 500, { chosen_lane: 'claude', preferred_lane: 'claude', override: null, work_class: 'judgment' }),
+      decision('RQ-B1', t - 400, { work_class: 'bulk' }),
+      decision('RQ-B2', t - 300, { chosen_lane: 'devin', preferred_lane: null, override: null, work_class: 'bulk' }),
+      decision('RQ-U', t - 200, { chosen_lane: null, preferred_lane: null, override: null }),
+    ].join('\n');
+    const jobs = [
+      JSON.stringify({ event: 'finish', job: 'RQ-J', phase: 'MERGED', ts: new Date(now - 100).toISOString() }),
+      JSON.stringify({ event: 'finish', job: 'RQ-B1', phase: 'MERGED', reverted: true, ts: new Date(now - 90).toISOString() }),
+      JSON.stringify({ event: 'finish', job: 'RQ-B2', phase: 'CLOSED', ts: new Date(now - 80).toISOString() }),
+    ].join('\n');
+    const report = { ...currentUnfed('{"lanes":{}}', ''), marketTruncated: false,
+      history: foldUnfedHistory('', 0, 24), overrides: foldMarketOverrides('', 0, 24),
+      claims: foldClaimOverrides('', 0, 24), decisionOutcomes: foldDecisionOutcomes(market, jobs, now, 24),
+      rejections: foldRouteRejections('', 0, 24), reroutes: foldReroutes('', 0, 24) };
+    const text = renderUnfed(report).join('\n');
+    expect(text).toContain('Last 24h: outcomes for 4 decided job(s): 2 merged (1 reverted), 1 unmerged, 1 unresolved.');
+    // Named classes sort in market order (bulk, standard, judgment) with
+    // 'unclassified' last; each line carries the same tally shape the
+    // route-group lines use.
+    expect(text).toContain('  class bulk: 2 decided, 1 merged, 1 unmerged, 0 unresolved, 1 reverted');
+    expect(text).toContain('  class judgment: 1 decided, 1 merged, 0 unmerged, 0 unresolved');
+    expect(text).toContain('  class unclassified: 1 decided, 0 merged, 0 unmerged, 1 unresolved');
+    const bulk = text.indexOf('  class bulk:');
+    const judgment = text.indexOf('  class judgment:');
+    const unclassified = text.indexOf('  class unclassified:');
+    expect(bulk).toBeGreaterThan(-1);
+    expect(bulk).toBeLessThan(judgment);
+    expect(judgment).toBeLessThan(unclassified);
+    // The split follows the route-group lines, not precedes them.
+    expect(text.indexOf('  unrouted:')).toBeLessThan(bulk);
   });
 });
 
