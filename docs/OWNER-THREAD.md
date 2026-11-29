@@ -138,6 +138,19 @@ never reported as delivered — and the human `phm comms thread` output appends
 `[channel:state ...]` to outbound lines that have receipts. The receipt journal
 is bounded, so older messages simply have no entry.
 
+Every recorded message also mirrors onto the local agent bus as a redacted
+`owner-thread` envelope (`ot-<idempotency key>`; iMessage text never leaves the
+private file). The mirror is fleet visibility, never the record: a bus store
+that cannot take the post does not roll the thread write back — the send
+evidence and the message commit first, because several channel transports
+carry no idempotency and a retried send would reach the owner twice. A
+transient post failure keeps the message's key in the thread's bounded
+`pendingMirror` list and the next thread write retries it (`posted` and
+`duplicate` clear the debt; `invalid`/`conflict` drop it, and a key whose
+message already rotated to the archives is dropped — the archive keeps the
+record). `phm comms status` reports the owed count as `pendingMirrors`
+(`null` when the thread is unreadable — unknown stays unknown, never `0`).
+
 The same read reports which live inbound messages still have no recorded
 reply: `awaitingReply` lists their message ids (`m<n>`), or `null` when the
 thread is unreadable — unknown stays unknown, never an empty list. `phm comms
