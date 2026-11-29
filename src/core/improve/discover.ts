@@ -3356,6 +3356,7 @@ import { producerMaintenanceBacklogItems } from './producer-maintenance-backlog.
 import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
+import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
@@ -6910,6 +6911,36 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the journal describes this install's fleet
   // scorecard and carries no repository column.
   await feed('scorecardHistoryBacklogItems', () => scorecardHistoryBacklogItems({ repo }));
+
+  // Scorecard section source-degradation reasons (same
+  // ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl journal): every
+  // FleetScorecard section records the sourceQuality of the read it
+  // was computed from, and computeFleetScorecard adds its OWN reasons
+  // beside the upstream journals' pass-through stop reasons —
+  // 'duplicate-canonical-realized-merge-identity' when two proposals
+  // claim one canonical merge, 'cost-join-degraded' when the
+  // per-proposal decision read fails under the cost join,
+  // 'eval-report-read-error', the memory section's
+  // 'impact-evidence-unavailable'/'job-history-too-large'/
+  // 'invalid-or-legacy-job-memory'/'job-history-unreadable'/
+  // 'incomplete-job-memory', and 'unexpected-error' when the proposal
+  // store read throws (bare on proposals, 'proposals:'-prefixed on
+  // every inheriting section). The trend fold's healthy+complete
+  // endpoint gate is correct for regression evidence but also a blind
+  // spot: a persistently degraded section nulls its fields, every
+  // sibling signal goes permanently dark, and the recorded reasons
+  // were write-only evidence inside a JSON blob only the Growth
+  // charts render — the north-star merges.realized itself reads null
+  // under the identity conflict. A (window, reason) cell emits only
+  // when the window's newest snapshot is fresh, still records the
+  // reason on a non-healthy section, and the reason appears on at
+  // least two distinct UTC days across the retained series;
+  // upstream pass-through reasons stay with their own folds,
+  // 'cost-join-capped' stays with its dedicated item, and
+  // 'job-history-missing' stays quiet since an absent optional
+  // ledger is indistinguishable from a feature never used
+  // (scorecardSourceBacklogItems below).
+  await feed('scorecardSourceBacklogItems', () => scorecardSourceBacklogItems({ repo }));
 
   // Scheduled disk-maintenance journals (~/.ashlr/logs/
   // disk-maint.jsonl and disk-maint-worktrees.jsonl under the user's
