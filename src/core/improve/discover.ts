@@ -3200,6 +3200,37 @@
  *     writer resolutions and items emitted only for the fleet's own
  *     repository since the journal describes this install's
  *     coordination machinery and carries no repo column;
+ *   - the bridge router-queue store's health cells:
+ *     ~/.ashlr/router-queue/ is the intake queue every independently
+ *     verified GitHub observation lands in — config.json naming
+ *     exactly seven ashlrai/* repositories, state.json holding
+ *     {v:1, receipts[], observed{sha256,lines,lineCount,reads}},
+ *     router-queue.md the untrusted job document serialize()
+ *     rebuilds each transaction, and read-diffs.jsonl the hash-only
+ *     audit journal auditRead appends once per transaction — and
+ *     every `phm fleet queue` command runs the same transaction
+ *     that fails closed on the first violated invariant. Merge
+ *     follow-ups (event-bus.ts → enqueueRouterFollowup) and
+ *     conflict recuts (`phm fleet queue conflicted` →
+ *     enqueueRouterRecut) drain only through the supervisor
+ *     bridge's own read → work → complete loop, while
+ *     state.receipts grows monotonically toward the 10,000 cap
+ *     that bricks the whole store (routerQueueBacklogItems
+ *     below). The fold replays the writer's own contract
+ *     read-only — the configured gate, the private-file checks,
+ *     state.json's receipt/observed validation, the journal's
+ *     file gate and parseQueue's job-chunk checks — and emits a
+ *     degraded-store cell at the first failed invariant, a
+ *     capacity cell at 80% of the receipt ceiling, a stalled
+ *     cell for 'queued' receipts older than 48h since their
+ *     recorded arrival, an audit cell for three malformed
+ *     journal rows or transactions the journal cannot account
+ *     for, and a whole-file cell when whole-file audit hunks
+ *     recur inside the week — all only for the fleet's own
+ *     repository since the store describes this install's
+ *     bridge for ashlrai/phantom and the unified-inbox
+ *     router-queue source already folds the DIFFERENT
+ *     <runsDir>/queue/router-queue.md dispatch queue;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3457,6 +3488,7 @@ import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
 import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
 import { orchestrationBacklogItems } from './orchestration-backlog.js';
+import { routerQueueBacklogItems } from './router-queue-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7487,6 +7519,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // journal describes this install's coordination machinery and
   // carries no repo column.
   await feed('orchestrationBacklogItems', () => orchestrationBacklogItems({ repo }));
+
+  // Bridge router-queue store health: ~/.ashlr/router-queue/ is the
+  // intake queue verified merge follow-ups and conflict recuts land
+  // in — every `phm fleet queue` command runs one transaction that
+  // fails closed on the first violated invariant, receipts never
+  // prune toward the 10,000 cap that bricks the store, 'queued'
+  // receipts leave only through completeRouterJob, and
+  // read-diffs.jsonl is a write-only audit journal nothing parses.
+  // The fold replays the writer's contract read-only and cells the
+  // degraded store, the capacity climb, the stalled outstanding
+  // set and the audit journal's damage/divergence/whole-file
+  // degradation, emitting only for the fleet's own repository —
+  // this store is this install's bridge for ashlrai/phantom, not
+  // the <runsDir>/queue/router-queue.md dispatch queue the
+  // unified-inbox router-queue source already folds.
+  await feed('routerQueueBacklogItems', () => routerQueueBacklogItems({ repo }));
   return { items, errors };
 }
 
