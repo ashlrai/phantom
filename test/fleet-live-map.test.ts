@@ -7,7 +7,7 @@ import { NODES_SCHEMA, type NodeRow, type NodesView } from '../src/core/fleet/no
 import type { FleetRunsDirState } from '../src/core/fleet/runs-dir-state.js';
 import type { ResourceLedgerV1 } from '../src/core/fleet/runs-resource-ledger.js';
 import type { FleetSessionsV1 } from '../src/core/fleet/runs-sessions.js';
-import type { LiveJob, LiveJobsReport } from '../src/core/fleet/live-jobs.js';
+import { LIVE_JOB_STALE_AFTER_MS, type LiveJob, type LiveJobsReport } from '../src/core/fleet/live-jobs.js';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('../src/core/verse/fleet-live-map-api.js', async importOriginal => ({
@@ -59,10 +59,10 @@ it('uses current live jobs under their lanes and providers instead of old sessio
   expect(map.sources.jobs).toBe('available');
 });
 
-it('hides only jobs older than 48 hours with evidence of no live process, even if a computer still claims them', () => {
-  const old = new Date(NOW - 49 * 3_600_000).toISOString();
+it('hides only jobs older than the shared stale horizon with evidence of no live process, even if a computer still claims them', () => {
+  const old = new Date(NOW - LIVE_JOB_STALE_AFTER_MS - 3_600_000).toISOString();
   const jobs = liveJobs([liveJob('gone', 'claude', { started: old, processLive: false }), liveJob('alive', 'claude', { started: old }),
-    liveJob('edge', 'claude', { started: new Date(NOW - 48 * 3_600_000).toISOString(), processLive: false }),
+    liveJob('edge', 'claude', { started: new Date(NOW - LIVE_JOB_STALE_AFTER_MS).toISOString(), processLive: false }),
     liveJob('unknown', 'claude', { started: 'unknown', elapsed: 'unknown', processLive: false }),
     liveJob('unseen', 'claude', { started: old, processLive: undefined })]);
   const map = buildFleetLiveMap({ now: NOW, jobs, computers: computers([computer('desk', { jobsRunning: ['gone'] })]) });
