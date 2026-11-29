@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRemoteRoute, validateRemoteMutation } from './remote-gateway-policy.js';
+import { classifyRemoteRoute, validateRemoteMutation } from '../src/core/web/remote-gateway-policy.js';
 
 const bus = '/api/verse/agent-bus';
 const drop = '/api/verse/fleet/live/drop-jobs';

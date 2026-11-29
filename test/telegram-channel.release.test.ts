@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleSlashCommand } from './telegram-channel.js';
-import { runCommsCycle } from './dispatch.js';
-import { setTelegramSendClockForTests, setTelegramTransportForTests } from '../integrations/telegram.js';
-import type { AshlrConfig } from '../types.js';
+import { handleSlashCommand } from '../src/core/comms/telegram-channel.js';
+import { runCommsCycle } from '../src/core/comms/dispatch.js';
+import { setTelegramSendClockForTests, setTelegramTransportForTests } from '../src/core/integrations/telegram.js';
+import type { AshlrConfig } from '../src/core/types.js';
 
 const chat = 4242;
 const cfg = { comms: { enabled: true, channel: 'telegram', telegram: { chatId: String(chat), botToken: '123456:FAKE' } } } as AshlrConfig;
@@ -23,6 +23,10 @@ beforeEach(async () => {
   process.env['HOME'] = root;
   process.env['ASHLR_RUNS_DIR'] = root;
   await mkdir(join(root, 'queue'));
+  // The poll loop only dispatches updates from the paired owner; pair this
+  // fixture chat the same way `phm comms pair-telegram` would.
+  await mkdir(join(root, '.ashlr-runs', 'queue'), { recursive: true });
+  await writeFile(join(root, '.ashlr-runs', 'queue', 'telegram-pair.json'), JSON.stringify({ v: 1, userId: chat }));
   slots = join(root, 'queue', 'slots.json');
   await writeFile(slots, JSON.stringify({ 'codex-personal': { target: 4, floor: 0, ceiling: 8, held: true, held_reason: 'autobackoff usage limit', held_by: 'autobackoff', held_until: '2026-11-01T00:00:00Z', last_change: 1793448000 } }));
   updates = [];

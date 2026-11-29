@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cmdFleetOutcomeWhy } from './fleet-outcome-why.js';
-import type { ExplainOutcomeDeps, OutcomeTaskView, OutcomeView, OutcomesRead } from '../core/fleet/outcome-why.js';
+import { cmdFleetOutcomeWhy } from '../src/cli/fleet-outcome-why.js';
+import type { ExplainOutcomeDeps, OutcomeTaskView, OutcomeView, OutcomesRead } from '../src/core/fleet/outcome-why.js';
 
 function task(state: OutcomeTaskView['state'], runId: string | null = null, key = 'task'): OutcomeTaskView {
   return {

@@ -10,15 +10,15 @@ import { PassThrough } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AshlrConfig } from '../types.js';
-import type { VerseApiContext } from './verse-api.js';
-import type { SeatHealthProbes } from './account-health.js';
+import type { AshlrConfig } from '../src/core/types.js';
+import type { VerseApiContext } from '../src/core/verse/verse-api.js';
+import type { SeatHealthProbes } from '../src/core/verse/account-health.js';
 import {
   handleHealthApi,
   startVerseHealth,
   stopVerseHealth,
-} from './health-api.js';
-import { getRecutLoopState, stopRecutLoopForTest } from '../fleet/recut-loop.js';
+} from '../src/core/verse/health-api.js';
+import { getRecutLoopState, stopRecutLoopForTest } from '../src/core/fleet/recut-loop.js';
 
 interface Captured { status: number; body: unknown }
 
