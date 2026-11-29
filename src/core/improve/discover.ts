@@ -611,6 +611,19 @@
  *     that drifted and kept every gated step refusing, or a step
  *     exiting nonzero tick after tick, looked like quiet ticks between
  *     the surviving ok lines;
+ *   - the leader-tick journal's recurring adverse verdicts: the one
+ *     '<stamp> <message>' line per invocation the ai.ashlr.leader-tick
+ *     LaunchAgent's leader-tick.sh/leader_tick.py pair appends to
+ *     watch/leader-tick.log under the fleet runs directory every 1800
+ *     seconds — 'tick lock busy; exit' when the wrapper's lockf-held
+ *     watch/leader-tick.lock defeats the script's own flock, the
+ *     'tick model=' heartbeat once the gates pass, 'plan ok=' for the
+ *     bounded plan call, 'restock rc=' for the restock pass, and the
+ *     missing/symlink refusal for a drifted restock.py
+ *     (leaderTickBacklogItems below). Until now the journal had no
+ *     reader at all, so a tick starved on every scheduled run, a plan
+ *     call that kept failing or a restock input that stayed missing
+ *     looked like quiet ticks between the surviving lines;
  *   - the order-notice ledger's recurring skipped deliveries: the
  *     per-notice {key, status, channel, at, reason?} rows
  *     sendOrderMergeNotices appends to queue/order-notices.jsonl under
@@ -2886,6 +2899,7 @@ import { loadBacklogItems } from './load-backlog.js';
 import { autopilotBacklogItems } from './autopilot-backlog.js';
 import { selfTickBacklogItems } from './self-tick-backlog.js';
 import { selfrunBacklogItems } from './selfrun-backlog.js';
+import { leaderTickBacklogItems } from './leader-tick-backlog.js';
 import { orderNoticeBacklogItems } from './order-notice-backlog.js';
 import { auditBacklogItems } from './audit-backlog.js';
 import { desktopErrorBacklogItems } from './desktop-error-backlog.js';
@@ -4043,6 +4057,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's pinned host machinery.
   await feed('selfrunBacklogItems', () => selfrunBacklogItems({ repo }));
+
+  // Leader-tick journal: the watch/leader-tick.log line the
+  // ai.ashlr.leader-tick LaunchAgent's leader-tick.sh/leader_tick.py
+  // pair appends once per 1800-second invocation — a KILL/LEADER_TICK_OFF
+  // stop, 'tick lock busy; exit' when the wrapper's lockf-held
+  // watch/leader-tick.lock defeats the script's own flock, the 'tick
+  // model=' heartbeat once the gates pass, 'plan ok=' for the bounded
+  // plan call, 'restock rc=' for the restock pass, or the missing/
+  // symlink refusal for a drifted restock.py. Until now the journal
+  // had no reader at all: a tick starved on every scheduled run — the
+  // wrapper/script double-lock on watch/leader-tick.lock is the
+  // observed case — a plan call that kept failing, or a restock input
+  // that stayed missing looked like quiet ticks between the surviving
+  // lines. Same bounded tail read and the writer's own line contract;
+  // 'tick lock busy' emits only when the window holds zero heartbeats
+  // (a contended but alive tick is by design), the other adverse
+  // classes emit only at the recurring bars of verdicts across
+  // distinct UTC days inside the window, KILL stops and silence never
+  // emit, an unreadable read yields nothing while a truncated tail
+  // folds lower-bound flagged, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // pinned host machinery.
+  await feed('leaderTickBacklogItems', () => leaderTickBacklogItems({ repo }));
 
   // Order-notice ledger: the {key, status, channel, at, reason?} rows
   // sendOrderMergeNotices appends to queue/order-notices.jsonl for the
