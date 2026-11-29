@@ -122,8 +122,17 @@
  *    realized merges; engine-cost-rise fires when a cell's realized
  *    merges stayed ≥ENGINE_COST_MIN_MERGES at both endpoints and its
  *    cost per realized merge rose ≥SCORECARD_COST_RISE_RATIO from a
- *    positive baseline. At most ENGINE_CELL_MAX offenders emit per
- *    (window, signal), strongest continued spend first.
+ *    positive baseline; engine-token-spend-rise fires when a cell's
+ *    realized merges stayed ≥ENGINE_TOKEN_MIN_MERGES at both
+ *    endpoints, both endpoints carried the cell's tokensIn/tokensOut
+ *    fields, a positive prior recorded-token-per-merge figure
+ *    existed, and the newest reached ≥SCORECARD_COST_RISE_RATIO
+ *    times it — the per-lane read of the subscription-seat token
+ *    axis engine-cost-rise cannot see, since seats recording no
+ *    costUsd still record token usage, and snapshots predating the
+ *    token fields simply never fire it. At most ENGINE_CELL_MAX
+ *    offenders emit per (window, signal), strongest continued spend
+ *    first.
  *  - Degradation is stated, never hidden. When the bounded read
  *    stopped early, skipped invalid rows or hit unreadable partition
  *    files, every prompt says so — endpoint values remain recorded
@@ -233,6 +242,8 @@ const ENGINE_MERGE_PRIOR_MIN = 3;
 const ENGINE_DISPATCH_MIN = 3;
 /** Realized merges a byEngine cell must record at BOTH endpoints before its cost ratio can speak. */
 const ENGINE_COST_MIN_MERGES = 3;
+/** Realized merges a byEngine cell must record at both endpoints before its token ratio can speak. */
+const ENGINE_TOKEN_MIN_MERGES = 3;
 /** Offending byEngine cells emitted per (window, signal); the rest wait for next passes. */
 const ENGINE_CELL_MAX = 3;
 /** Backlog title cap mirrored from validBacklogItem. */
@@ -599,7 +610,7 @@ const SIGNALS: readonly SignalSpec[] = [
       const total = (value: EndpointValue): string => (value === undefined ? 'unknown' : tokens(value));
       return `- ${window} recorded tokens per realized merge: ${tokens(priorPer ?? Number.NaN)} (${utcDay(prior.tsMs)}) → ${tokens(newestPer ?? Number.NaN)} (${utcDay(newest.tsMs)}) — window totals ${total(priorTotal)} in+out tokens over ${shown(costMergedChanges(prior.record))} realized merge(s) → ${total(newestTotal)} in+out tokens over ${shown(costMergedChanges(newest.record))} realized merge(s); up at least ${Math.round((SCORECARD_COST_RISE_RATIO - 1) * 100)}% against the ≥${SCORECARD_TOKEN_MIN_MERGES}-merge volume bar.`;
     },
-    body: `cost.totalTokensIn/totalTokensOut are the summed tokensIn/tokensOut on 'proposed' decision rows of this window's realized-merge proposals (buildCostSection in src/core/fleet/scorecard.ts over the decisions ledger — the same rows whose costUsd feeds cost.perMergedChangeUsd). The compared figure is recorded tokens per realized merge: cost-rise watches the USD axis, but seats on subscription lanes or engines that report no USD still record token usage, so perMergedChangeUsd can sit flat or null while token intensity climbs — this is the only scorecard read of that axis (the byEngine split carries costUsd per engine, never tokens). A ≥50% week-over-week rise at ≥${SCORECARD_TOKEN_MIN_MERGES} realized merges on both endpoints means each merge is burning more recorded tokens — separate spend growth from merge-count shrink on the same snapshots (mergedChanges and merges.realized are both quoted), then check what drove it: larger contexts or diffs, model or tier drift on the seats, retry and recut spend, or producers whose 'proposed' rows started carrying token fields they previously lacked (a coverage change reads identically). \`phm fleet scorecard --json\` exposes cost live.`,
+    body: `cost.totalTokensIn/totalTokensOut are the summed tokensIn/tokensOut on 'proposed' decision rows of this window's realized-merge proposals (buildCostSection in src/core/fleet/scorecard.ts over the decisions ledger — the same rows whose costUsd feeds cost.perMergedChangeUsd). The compared figure is recorded tokens per realized merge: cost-rise watches the USD axis, but seats on subscription lanes or engines that report no USD still record token usage, so perMergedChangeUsd can sit flat or null while token intensity climbs — this is the pooled read of that axis (the byEngine split carries the same tokensIn/tokensOut sums per (engine, model) cell, which engine-token-spend-rise folds into per-lane items). A ≥50% week-over-week rise at ≥${SCORECARD_TOKEN_MIN_MERGES} realized merges on both endpoints means each merge is burning more recorded tokens — separate spend growth from merge-count shrink on the same snapshots (mergedChanges and merges.realized are both quoted), then check what drove it: larger contexts or diffs, model or tier drift on the seats, retry and recut spend, or producers whose 'proposed' rows started carrying token fields they previously lacked (a coverage change reads identically). \`phm fleet scorecard --json\` exposes cost live.`,
     title: (window) => `Fleet scorecard ${window}: recorded tokens per realized merge up at least 50% week over week`,
   },
   {
@@ -866,6 +877,14 @@ interface EngineSplitEntry {
   realizedMerges: number;
   costUsd: number;
   costPerRealizedMergeUsd: number | null;
+  /**
+   * Recorded token sums on the cell's 'proposed' rows — undefined when the
+   * snapshot predates the fields or carries a malformed value, so the
+   * token signal stays quiet while merge-stall and cost-rise still read
+   * the row. Both must be defined for a per-merge token figure.
+   */
+  tokensIn?: number;
+  tokensOut?: number;
 }
 
 function nonNegativeNumber(value: unknown): number | undefined {
@@ -907,7 +926,11 @@ function engineSplitEntries(record: ScorecardSnapshotRecord): EngineSplitEntry[]
       costPerRealizedMergeUsd = costPer;
     }
     if (dispatches === undefined || realizedMerges === undefined || costUsd === undefined) continue;
-    entries.push({ engine, model, dispatches, realizedMerges, costUsd, costPerRealizedMergeUsd });
+    entries.push({
+      engine, model, dispatches, realizedMerges, costUsd, costPerRealizedMergeUsd,
+      tokensIn: nonNegativeNumber(raw['tokensIn']),
+      tokensOut: nonNegativeNumber(raw['tokensOut']),
+    });
   }
   return entries.length > 0 ? entries : undefined;
 }
@@ -946,6 +969,21 @@ function sortCells(cells: EngineSplitCell[], rank: (cell: EngineSplitCell) => nu
     b.newest.dispatches - a.newest.dispatches ||
     a.engine.localeCompare(b.engine) ||
     a.model.localeCompare(b.model));
+}
+
+/**
+ * Recorded tokens per realized merge for one byEngine cell — the cell's
+ * summed tokensIn+tokensOut on its 'proposed' decision rows divided by
+ * its realized merges, the per-engine counterpart of the fleet-level
+ * token-spend-rise figure. Undefined when either token field is absent
+ * (a snapshot predating the fields) or the merge denominator is zero —
+ * never a fabricated division.
+ */
+function engineTokensPerMerge(entry: EngineSplitEntry): number | undefined {
+  if (entry.tokensIn === undefined || entry.tokensOut === undefined || entry.realizedMerges <= 0) {
+    return undefined;
+  }
+  return (entry.tokensIn + entry.tokensOut) / entry.realizedMerges;
 }
 
 const ENGINE_SIGNALS: readonly EngineSignalSpec[] = [
@@ -997,6 +1035,42 @@ const ENGINE_SIGNALS: readonly EngineSignalSpec[] = [
     title: (window, cell) =>
       `Fleet scorecard ${window}: '${cell.engine}:${cell.model}' cost per realized merge up ≥50% week over week`,
     body: `byEngine.costPerRealizedMergeUsd is the cell's recorded producer spend divided by its realized merges (ScorecardEngineSplit via buildEngineSplits in src/core/fleet/scorecard.ts) — the per-engine counterpart of the fleet-level cost.perMergedChangeUsd signal. A ≥50% week-over-week rise at ≥${ENGINE_COST_MIN_MERGES} realized merges on both endpoints means this lane's merges got more expensive — separate spend growth from merge-count shrink on the same cells (costUsd and realizedMerges are both quoted), then check what drove it: larger contexts or diffs, retry and recut spend, model or tier drift on the seat, or a slower merge path inflating per-merge cost. The fleet-level cost-rise signal only sees the pooled figure; this cell names which engine carried the rise. \`phm fleet scorecard --json\` exposes byEngine live.`,
+  },
+  {
+    key: 'engine-token-spend-rise',
+    cells(prior, newest) {
+      const newestByKey = indexByEngine(newest);
+      const cells: EngineSplitCell[] = [];
+      const seen = new Set<string>();
+      for (const p of prior) {
+        const key = engineKey(p);
+        if (seen.has(key)) continue;
+        const n = newestByKey.get(key);
+        if (n === undefined || p.realizedMerges < ENGINE_TOKEN_MIN_MERGES ||
+          n.realizedMerges < ENGINE_TOKEN_MIN_MERGES) continue;
+        const priorPer = engineTokensPerMerge(p);
+        const newestPer = engineTokensPerMerge(n);
+        if (priorPer === undefined || newestPer === undefined ||
+          priorPer <= 0 || newestPer < priorPer * SCORECARD_COST_RISE_RATIO) continue;
+        seen.add(key);
+        cells.push({ engine: p.engine, model: p.model, prior: p, newest: n });
+      }
+      return sortCells(cells, (cell) =>
+        (engineTokensPerMerge(cell.newest) ?? 0) / (engineTokensPerMerge(cell.prior) ?? 1));
+    },
+    evidenceLine: ({ prior: p, newest: n }, priorPoint, newestPoint, window) => {
+      const priorPer = engineTokensPerMerge(p);
+      const newestPer = engineTokensPerMerge(n);
+      const priorTotal = p.tokensIn !== undefined && p.tokensOut !== undefined
+        ? p.tokensIn + p.tokensOut : undefined;
+      const newestTotal = n.tokensIn !== undefined && n.tokensOut !== undefined
+        ? n.tokensIn + n.tokensOut : undefined;
+      const total = (value: number | undefined): string => (value === undefined ? 'unknown' : tokens(value));
+      return `- ${window} byEngine '${p.engine}:${p.model}': recorded tokens per realized merge ${tokens(priorPer ?? Number.NaN)} → ${tokens(newestPer ?? Number.NaN)} (${utcDay(priorPoint.tsMs)} → ${utcDay(newestPoint.tsMs)}) — cell totals ${total(priorTotal)} in+out tokens over ${p.realizedMerges} realized merges on ${p.dispatches} dispatches → ${total(newestTotal)} in+out tokens over ${n.realizedMerges} realized merges on ${n.dispatches} dispatches; up at least ${Math.round((SCORECARD_COST_RISE_RATIO - 1) * 100)}% against the ≥${ENGINE_TOKEN_MIN_MERGES}-merge volume bar.`;
+    },
+    title: (window, cell) =>
+      `Fleet scorecard ${window}: '${cell.engine}:${cell.model}' recorded tokens per realized merge up ≥50% week over week`,
+    body: `byEngine.tokensIn/tokensOut are the summed tokensIn/tokensOut on the cell's 'proposed' decision rows (ScorecardEngineSplit via buildEngineSplits in src/core/fleet/scorecard.ts) — the per-engine counterpart of the fleet-level token-spend-rise signal, and the only read that separates a subscription or no-USD lane's token intensity from its merge output: engine-cost-rise divides recorded costUsd, which seats reporting no USD never accumulate, so a lane can burn ever more tokens per merge while its cost-per-merge reads flat at zero. A ≥50% week-over-week rise at ≥${ENGINE_TOKEN_MIN_MERGES} realized merges on both endpoints means this engine's merges got more token-expensive — separate token-growth from merge-count shrink on the same cells (the totals, realized merges and dispatches are all quoted), then check what drove it: larger contexts or diffs, model or tier drift on the seat, retry and recut spend, or producers whose 'proposed' rows started carrying token fields they previously lacked (a coverage change reads identically — a cell whose snapshots predate the fields simply never fires). The fleet-level token-spend-rise signal only sees the pooled figure; this cell names which engine carried the rise. \`phm fleet scorecard --json\` exposes byEngine live.`,
   },
 ];
 
