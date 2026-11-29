@@ -1,0 +1,26 @@
+##[group]Run actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+with:
+  ref: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  persist-credentials: false
+##[endgroup]
+##[group]Run node --test .github/tests/ci-master-full.test.mjs
+node --test .github/tests/ci-master-full.test.mjs
+node .github/scripts/ci-master-full.mjs record
+shell: /usr/bin/bash -e {0}
+env:
+  GH_TOKEN: ***
+  FULL_NEEDS: {}
+  FULL_SCHEDULE: 17 */6 * * *
+##[endgroup]
+TAP version 13
+# Subtest: full qualification receipt
+ok 1 - full qualification receipt
+  ---
+  duration_ms: 1.23
+  ...
+1..1
+# tests 1
+# pass 1
+# fail 0
+CI metadata unavailable; refusing unverified full evidence
+##[error]Process completed with exit code 1.

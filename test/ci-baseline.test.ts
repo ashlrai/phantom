@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; osGate?: boolean; masterFull?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -65,7 +65,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         return success(gateLog);
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.osGate ? 'script-osgate' : options.masterFull ? 'script-master-full' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -1529,6 +1529,36 @@ describe('CI baseline evidence', () => {
     const stamped = fixture('script-fast-select').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
     expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
   });
+  it('attributes the per-OS aggregate and scheduled master-full gate failures', () => {
+    // The gate-* aggregators fail closed on "<job> concluded <result>" and
+    // the six-hourly master-full job on its own error line; both are
+    // single-purpose scripts whose steps now qualify for attribution.
+    const osGate = parseBaselineFailures(fixture('script-osgate'), 'owner/repo');
+    expect(osGate.map(f => f.testId)).toEqual(['.github/scripts/ci-os-gate.mjs > (os-gate)']);
+    expect(osGate[0]).toMatchObject({ file: '.github/scripts/ci-os-gate.mjs', names: '(os-gate)' });
+    expect(osGate[0]?.excerpt).toContain('install-smoke-linux concluded failure');
+    const stamped = fixture('script-osgate').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(osGate.map(f => f.testId));
+
+    const masterFull = parseBaselineFailures(fixture('script-master-full'), 'owner/repo');
+    expect(masterFull.map(f => f.testId)).toEqual(['.github/scripts/ci-master-full.mjs > (master-full)']);
+    expect(masterFull[0]).toMatchObject({ file: '.github/scripts/ci-master-full.mjs', names: '(master-full)' });
+    expect(masterFull[0]?.excerpt).toContain('CI metadata unavailable');
+    // A failing node --test companion owns the step: the gate group is
+    // suppressed and the bare `not ok` without a resolvable location
+    // emits nothing.
+    const suppressed = [
+      '##[group]Run node --test .github/tests/ci-master-full.test.mjs',
+      'node --test .github/tests/ci-master-full.test.mjs',
+      'node .github/scripts/ci-master-full.mjs record',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      'TAP version 13',
+      'not ok 1 - full qualification receipt',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(suppressed).some(f => f.file === '.github/scripts/ci-master-full.mjs')).toBe(false);
+  });
   it('keeps unattributable ci.yml step failures unparsed', () => {
     const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
       ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
@@ -1660,6 +1690,64 @@ describe('CI baseline evidence', () => {
     // A singleton unaffected failure can never prove a master pass.
     const singleton = await analyzeCiBaseline('owner/repo', github({ fastSelect: true, count: 1, pass: true, contents }).gh);
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('groups the per-OS aggregate gate failure and attributes workflow and script inputs', async () => {
+    const contents = {
+      '.github/scripts/ci-os-gate.mjs': "import { fileURLToPath } from 'node:url';\n\nexport function osGateDecision(needs) {\n  return { ok: true, reason: 'ok' };\n}\n",
+    };
+    const report = await analyzeCiBaseline('owner/repo', github({ osGate: true, contents }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: '.github/scripts/ci-os-gate.mjs > (os-gate)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [1, 2],
+    });
+    // The workflow step definition and the gate script itself are inputs.
+    for (const touched of ['.github/workflows/ci.yml', '.github/scripts/ci-os-gate.mjs']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ osGate: true, touched, contents }).gh);
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
+    }
+    // The vitest harness ambient set cannot reach this gate, and unrelated
+    // changes share the baseline.
+    for (const touched of ['tsconfig.json', 'src/core/status.ts', 'docs/README.md']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ osGate: true, touched, contents }).gh);
+      expect(shared.groups[0]?.classification, `${touched} -> os-gate`).toBe('shared-baseline');
+    }
+  });
+  it('groups the scheduled master-full gate failure and attributes its import closure', async () => {
+    const contents = {
+      '.github/scripts/ci-master-full.mjs': "import assert from 'node:assert/strict';\nimport { execFileSync } from 'node:child_process';\nimport { appendFileSync, writeFileSync } from 'node:fs';\nimport process from 'node:process';\nimport { fileURLToPath } from 'node:url';\nimport { requireProducerEnvironment } from './github-repository-binding.mjs';",
+      '.github/scripts/github-repository-binding.mjs': "import assert from 'node:assert/strict';",
+    };
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFull: true, contents }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: '.github/scripts/ci-master-full.mjs > (master-full)',
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [1, 2],
+    });
+    // The workflow step definition, the gate script itself and its import
+    // closure -- github-repository-binding.mjs -- are inputs.
+    for (const touched of [
+      '.github/workflows/ci.yml',
+      '.github/scripts/ci-master-full.mjs',
+      '.github/scripts/github-repository-binding.mjs',
+    ]) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ masterFull: true, touched, contents }).gh);
+      expect(caused.groups[0]?.action, touched).toBe('pr-caused');
+    }
+    // The vitest harness ambient set cannot reach this gate, and unrelated
+    // changes share the baseline.
+    for (const touched of ['tsconfig.json', 'vitest.config.ts', 'src/core/status.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ masterFull: true, touched, contents }).gh);
+      expect(shared.groups[0]?.classification, `${touched} -> master-full`).toBe('shared-baseline');
+    }
   });
   it('attributes npm ci install failures to the dependency manifests', () => {
     // A broken manifest/lockfile on master fails every PR's "Install

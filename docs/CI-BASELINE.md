@@ -502,9 +502,9 @@ marker to the step's script when every script line is a `node --test`
 invocation or one whitelisted gate script, all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
-`ci-green-reuse` and `ci-mcp-selection` group under
-`.github/scripts/<script> > (<gate>)`. Mixed bash, `uses:` actions,
-non-whitelisted scripts and ambiguous multi-script steps stay
+`ci-green-reuse`, `ci-mcp-selection`, `ci-os-gate` and `ci-master-full`
+group under `.github/scripts/<script> > (<gate>)`. Mixed bash, `uses:`
+actions, non-whitelisted scripts and ambiguous multi-script steps stay
 unattributed, and a `not ok` or vitest `FAIL` line in the step's own
 output means the companion test runner owns the failure -- the gate
 group is suppressed. Each gate's inputs are the script, its import

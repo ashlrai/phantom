@@ -634,6 +634,11 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-fast-inputs.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
+  // The per-OS aggregate gates and the scheduled full-qualification
+  // recorder are the same shape: a single-purpose script whose verdict
+  // reads only job metadata, failing closed with its own error line.
+  '.github/scripts/ci-os-gate.mjs': ['.github/workflows/ci.yml'],
+  '.github/scripts/ci-master-full.mjs': ['.github/workflows/ci.yml'],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1406,6 +1411,17 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fast-inputs.mjs': '(fast-inputs)',
   'ci-green-reuse.mjs': '(green-reuse)',
   'ci-mcp-selection.mjs': '(mcp-selection)',
+  // ci-os-gate runs as the single-line "Require <OS> jobs" step in the
+  // gate-linux/windows/macos aggregators (`if: always()`): it fails
+  // closed whenever a needed job fails, so on a master run whose
+  // install-smoke or dispatch lane is red its "<job> concluded
+  // <result>" verdict is the only evidence the gate job's log carries.
+  // ci-master-full runs `node --test` plus `record` on the six-hourly
+  // master schedule: a metadata or ancestry refusal exits nonzero with
+  // only the script's own error line, and without the group that red
+  // run marked masterKnown false on every tip it shared.
+  'ci-os-gate.mjs': '(os-gate)',
+  'ci-master-full.mjs': '(master-full)',
 };
 const CI_SCRIPT_GATE_FILES = new Set(Object.keys(CI_SCRIPT_GATES).map(base => `.github/scripts/${base}`));
 const CI_STEP_GROUP = /^##\[group\]Run(?:\s+(.*))?$/;
