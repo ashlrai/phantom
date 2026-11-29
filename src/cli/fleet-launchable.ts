@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { launchableExitCode, planLaunchable, type LaunchablePlan } from '../core/fleet/launchable.js';
+import { launchableExitCode, planLaunchable, type LaunchableLane, type LaunchablePlan } from '../core/fleet/launchable.js';
 import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
 const SCHEMA = 'fleet.launchable.v1';
@@ -11,14 +11,23 @@ const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 const USAGE = `Usage: ashlr fleet launchable [--json]
 Count ready jobs that can start per lane and compare them with free slots.
 Lane-open ready rows are shared supply any lane may take. Reads
-~/.ashlr-runs/queue (override with ASHLR_RUNS_DIR). The report carries
-status.json's last_tick as statusAsOf and flags statusFresh false when the
-tick is older than two minutes, in the future, missing or not a dispatchd
-status document — a stale snapshot is reported as the last published state,
-never as live. Exit 1 if any lane has more free slots than launchable jobs
-plus lane-open supply on a fresh snapshot; exit 2 when the verdict is
-unknown or queue data cannot be read — a missing, unreadable or invalid
-status.json names the probed path.`;
+~/.ashlr-runs/queue (override with ASHLR_RUNS_DIR). When the work-market
+inputs (queue/slots.json, models.json, queue/budget-overrides.json,
+queue/adaptive.json, HOLD) are readable, each lane replays its surviving
+ready rows through the shared market: launchable counts only rows the
+market would not reject there, openSupply counts the lane-open rows it
+would take, and blocked/scored name the rejection codes — a lane whose
+rows the market rejects reads blocked, not supplied, and a hold the
+market can see zeroes free before the next status tick. When slots.json
+is absent or unreadable the market stays unmeasured: launchable keeps the
+prompt-filtered count and blocked/scored/openSupply stay null. The report
+carries status.json's last_tick as statusAsOf and flags statusFresh false
+when the tick is older than two minutes, in the future, missing or not a
+dispatchd status document — a stale snapshot is reported as the last
+published state, never as live. Exit 1 if any lane has more free slots
+than launchable jobs plus lane-open supply on a fresh snapshot; exit 2
+when the verdict is unknown or queue data cannot be read — a missing,
+unreadable or invalid status.json names the probed path.`;
 
 async function read(path: string, optional = false, maxBytes = MAX_BYTES): Promise<string> {
   try {
@@ -48,7 +57,8 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(USAGE); return 2; }
   const json = args.includes('--json');
-  const queue = join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'queue');
+  const runsDir = process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs');
+  const queue = join(runsDir, 'queue');
   const statusPath = join(queue, 'status.json');
   const fail = (error: string): number => {
     console.log(json ? JSON.stringify({ schema: SCHEMA, readOnly: true, error }) : error);
@@ -79,10 +89,23 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
   } catch {
     return fail(`Cannot read queue data under ${queue}: an input file exists but cannot be read.`);
   }
+  // The market inputs are advisory evidence like lane-starve's: any read
+  // failure degrades the replay to unmeasured, never to a wrong answer.
+  const soft = (path: string): Promise<string | null> => read(path, true).catch(() => null);
+  const [slots, models, budget, adaptive, operatorHold] = await Promise.all([
+    soft(join(queue, 'slots.json')),
+    soft(join(runsDir, 'models.json')),
+    soft(join(queue, 'budget-overrides.json')),
+    soft(join(queue, 'adaptive.json')),
+    soft(join(runsDir, 'HOLD')),
+  ]);
   let plan: LaunchablePlan;
   try {
     plan = await planLaunchable(
-      { statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped },
+      {
+        statusJson: statusText, readyTsv: ready, routerQueue, skippedEmpty: skipped,
+        market: { slots, models, budget, adaptive, hold: operatorHold },
+      },
       { fillerHold: hold, promptExists: path => exists(path, true), now: Date.now() },
     );
   } catch {
@@ -97,7 +120,7 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     statusAsOf: plan.statusAsOf, statusFresh: plan.statusFresh, lanes: rows,
   }));
   else {
-    console.log(rows.map(l => `${l.lane}: ${l.launchable} launchable, ${l.free} free slots (${l.running}/${l.target} running)`).join('\n') || 'No lanes.');
+    console.log(rows.map(l => laneText(l)).join('\n') || 'No lanes.');
     if (openRows > 0) console.log(`${openRows} lane-open row(s) can start on any lane.`);
     if (plan.statusFresh === false) {
       console.log(plan.statusAsOf === null
@@ -106,4 +129,16 @@ export async function cmdFleetLaunchable(args: string[]): Promise<number> {
     }
   }
   return launchableExitCode(plan);
+}
+
+/** One plain clause for a lane's market rejection codes, mirroring lane-starve's top-three tally. */
+function laneText(l: LaunchableLane): string {
+  const line = `${l.lane}: ${l.launchable} launchable, ${l.free} free slots (${l.running}/${l.target} running)`;
+  if (l.blocked === null || Object.keys(l.blocked).length === 0) return line;
+  const top = Object.entries(l.blocked)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([code, n]) => `${code} ${n}`)
+    .join(', ');
+  return `${line}; blocked ${top}`;
 }

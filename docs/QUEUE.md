@@ -1215,6 +1215,27 @@ read `~/.ashlr-runs/queue` (including `router-queue.md` for spec-less row
 envelopes);
 set `ASHLR_RUNS_DIR` to inspect another runs directory.
 
+When the market inputs are readable — the same `queue/slots.json`,
+`models.json`, `queue/budget-overrides.json`, `queue/adaptive.json` and
+`HOLD` under the runs root `phm fleet lane-starve` reads — each lane
+replays its surviving rows through the shared work market
+(`derivedRowCodes`, the per-lane view `phm fleet unfed` derives):
+`launchable` then counts only the hinted rows the market would not
+reject on that lane, `openSupply` counts the lane-open rows it would
+take there, and `blocked`/`scored` carry the rejection-code tally and
+the number of rows it covers — a quota-exhausted, capability-less or
+held lane reads blocked, not supplied, and the under-supply verdict
+compares `free` against `launchable` plus that lane's own `openSupply`.
+A hold the market view can see — a `slots.json` `held` flag or the
+operator `HOLD` file — also zeroes the lane's `free` a tick before
+`status.json` publishes it. When `slots.json` is absent or unreadable
+the market stays unmeasured: `launchable` keeps the prompt-filtered
+count, `blocked`, `scored` and `openSupply` stay `null`, and the verdict
+falls back to the global `openRows` — the status-quo approximation,
+never a guessed zero. An unreadable optional input never fails the
+report; the text output adds a `blocked <codes>` clause when a lane has
+rejections.
+
 `launchable` reports zero free slots for a lane with `held: true`, while
 keeping its published occupancy, launch target and ready supply visible.
 Each lane's free slots are also bounded by the dispatcher snapshot's remaining
@@ -1243,7 +1264,8 @@ explanations.
 `lane-starve` exits 1 when it finds a starved lane; `launchable` exits 1 when
 a fresh snapshot shows any lane with more free slots than launchable rows
 plus lane-open supply — a lane is under-supplied only when even all open
-rows could not fill it. Both exit 0 otherwise and 2 for invalid arguments,
+rows the market would place on it (every open row when unmeasured) could
+not fill it. Both exit 0 otherwise and 2 for invalid arguments,
 unreadable required data, or — for `launchable` — a snapshot whose
 `statusFresh` is not true.
 Their JSON schemas are `fleet.lane-starve.v1` and `fleet.launchable.v1`.
