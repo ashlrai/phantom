@@ -28,6 +28,9 @@ const REPLIES_LIMIT = 5000;
 
 export type InboxAckRowState = 'acked' | 'skipped' | 'pending' | 'no-channel';
 
+/** The row states a `--state` filter selects — the same vocabulary the rows print and the unified inbox's inbox-acks source projects (`pending` is the owed set it lists). */
+export const INBOX_ACK_ROW_STATES: readonly InboxAckRowState[] = ['acked', 'skipped', 'pending', 'no-channel'];
+
 export interface InboxAckReportRow {
   /** The whole raw entry (heading line plus body) — what `--flush` re-acks. */
   raw: string;
@@ -76,6 +79,14 @@ export interface InboxAcksReadOptions {
   runsDir?: string;
   /** Entries scanned from the tail's end; clamped to 1..INBOX_ACKS_LIMIT_MAX, default the max. */
   limit?: number;
+  /** Keep only rows whose computed state strictly equals the value — the
+   * same exact-match rule every bus read's classification filter applies.
+   * Because a row's state resolves from the ack ledger and reply journals,
+   * the fold runs over the whole tail before the limit slice, so `matched`
+   * and `omitted` count the state-filtered set — never the unfiltered
+   * window an unfiltered read would report. Absent keeps every state, the
+   * prior behavior. */
+  state?: InboxAckRowState;
 }
 
 /** Bounded, read-only tail; never expose a partial first line. State-honest:
@@ -189,18 +200,32 @@ export async function readInboxAcks(opts: InboxAcksReadOptions = {}): Promise<In
       matched: absent ? 0 : null, omitted: absent ? 0 : null, tailTruncated: absent ? false : null };
   }
   const all = splitInboxAckEntries(tail.text);
-  const matched = all.length;
-  const raws = all.slice(-limit);
   const repliesRead = await readOutboxEntries({ runsDir, limit: REPLIES_LIMIT });
   const replies: AckReplyTimed[] = repliesRead.entries.map(reply => ({ ...reply, ms: replyTime(reply.at) }));
+  // A `state` filter narrows by each row's own computed classification, so
+  // the fold must resolve every tail entry before the limit slice — slicing
+  // first could push the newest matching rows out behind newer rows of other
+  // states. Without it the slice stays exactly the prior newest-limit window
+  // and the fold runs only over the shown rows.
+  let entries: InboxAckReportRow[];
+  let matched: number;
+  if (opts.state === undefined) {
+    const raws = all.slice(-limit);
+    entries = reportInboxAckRows(raws, ledger.done, replies);
+    matched = all.length;
+  } else {
+    const filtered = reportInboxAckRows(all, ledger.done, replies).filter(row => row.state === opts.state);
+    matched = filtered.length;
+    entries = filtered.slice(-limit);
+  }
   return {
     inbox: 'healthy',
     ledger: ledger.state,
     replies: repliesRead.sourceState,
-    entries: reportInboxAckRows(raws, ledger.done, replies),
+    entries,
     malformedLedgerRows: ledger.malformed,
     matched,
-    omitted: matched - raws.length,
+    omitted: matched - entries.length,
     tailTruncated: tail.truncated,
   };
 }

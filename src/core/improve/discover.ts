@@ -3179,6 +3179,27 @@
  *     stated as lower bounds, and items emitted only for the
  *     fleet's own repository since the journal describes this
  *     install's release pipeline for ashlrai/phantom;
+ *   - the leader orchestration cycle's assignment journal:
+ *     orchestrateFleet appends one receipt per advisory assignment
+ *     to queue/specialists/orchestration.json under the specialists
+ *     directory (~/.ashlr-runs, or <runsDir>/queue/specialists when
+ *     ASHLR_RUNS_DIR redirects the CLI while the CoS peer-plan path
+ *     and MCP read always use the default) — 'reserved' rows
+ *     persisted before sendPeerMessage that no code path ever
+ *     resolves, 'admitted' rows released only by a later observed
+ *     finish, and 'complete' rows never pruned toward the schema's
+ *     2000-receipt cap that throws on every apply once reached
+ *     (orchestrationBacklogItems below). Until now the only readers
+ *     were the ephemeral apply report's unresolved list and the
+ *     fleet-orchestration-read MCP tool; the fold emits an
+ *     invalid-journal cell when a candidate file fails the read or
+ *     the writer's own schema, a reserved cell at the first stuck
+ *     send, a stale-admitted cell at three receipts older than the
+ *     module's own 168-hour outcome window, and a capacity cell at
+ *     80% of the hard cap, with receipts merged by key across the
+ *     writer resolutions and items emitted only for the fleet's own
+ *     repository since the journal describes this install's
+ *     coordination machinery and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3435,6 +3456,7 @@ import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
 import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
+import { orchestrationBacklogItems } from './orchestration-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7434,6 +7456,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository since guidance describes this install's
   // operator-to-session channel and carries no repo column.
   await feed('sessionGuidanceBacklogItems', () => sessionGuidanceBacklogItems({ repo }));
+
+  // Orchestration assignment journal (queue/specialists/orchestration.json
+  // under the specialists directory — ~/.ashlr-runs by default, or
+  // <runsDir>/queue/specialists when ASHLR_RUNS_DIR redirects the CLI
+  // while the CoS peer-plan path and MCP read always use the default):
+  // the leader orchestration cycle's own record of every advisory
+  // assignment, {version: 1, receipts: [...]} capped at 2000 by the
+  // writer's journalSchema. 'reserved' receipts are permanent by
+  // construction — persisted before sendPeerMessage so a crash cannot
+  // duplicate a send, with no transition path out — each one pinning
+  // its specialist busy and forcing attention verdicts forever;
+  // 'admitted' receipts release only when a later apply run observes
+  // the job's finish inside the snapshot's bounded outcomes window,
+  // so jobs that died silently or finished unobserved pin the same
+  // way; and the journal never prunes 'complete' rows, growing
+  // monotonically to the cap where every apply run throws
+  // 'Orchestration receipt capacity reached'. Until now the only
+  // readers were the ephemeral apply report's unresolved list and
+  // the fleet-orchestration-read MCP tool — reports an operator had
+  // to run and read.
+  // orchestrationBacklogItems emits an invalid-journal cell when a
+  // candidate file exists but fails the read or the writer's own
+  // schema (the state that makes every apply throw), a reserved cell
+  // at the first stuck send, a stale-admitted cell at three receipts
+  // older than the module's own 168-hour outcome window, and a
+  // capacity cell at 80% of the hard cap; receipts merge by key
+  // across the writer resolutions, fields are scrubbed and capped,
+  // and items emit only for the fleet's own repository since the
+  // journal describes this install's coordination machinery and
+  // carries no repo column.
+  await feed('orchestrationBacklogItems', () => orchestrationBacklogItems({ repo }));
   return { items, errors };
 }
 
