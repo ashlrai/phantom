@@ -683,6 +683,9 @@ how many more agent sessions of each harness it can start now:
 phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 ```
 
+The `--out` write is atomic (mode 0600) and creates missing parent
+directories, so the documented path works on a fresh install.
+
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
 A harness session is the vendor CLI plus every child it spawns (MCP servers,

@@ -614,6 +614,24 @@ describe('phm node capacity / route CLI', () => {
     await expect(writeCapacityDoc(join(dir, 'taken'), doc)).rejects.toThrow(/not a regular file/);
   });
 
+  it('creates missing --out parent directories and refuses a file in the way', async () => {
+    const { mkdtempSync, writeFileSync, statSync, readFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { writeCapacityDoc } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-parents-'));
+    const doc = computeNodeCapacity(snap());
+    // The documented ~/.ashlr-runs/metrics/ path does not exist on a fresh
+    // install; the write must make it rather than fail the first run.
+    const nested = join(dir, 'runs', 'metrics', 'node-capacity.json');
+    await writeCapacityDoc(nested, doc);
+    expect(parseNodeCapacityDoc(JSON.parse(readFileSync(nested, 'utf8')))).toEqual(doc);
+    expect(statSync(join(dir, 'runs', 'metrics')).mode & 0o777).toBe(0o700);
+    const blocker = join(dir, 'blocker');
+    writeFileSync(blocker, 'x');
+    await expect(writeCapacityDoc(join(blocker, 'cap.json'), doc)).rejects.toThrow();
+  });
+
   it('routes from files and reports JSON', async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
