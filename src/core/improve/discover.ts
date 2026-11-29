@@ -2953,6 +2953,29 @@
  *     status-stale cell emits on the same bars when the status
  *     artifact is unusable beside a live verdict stream or its
  *     checked_at stops keeping up with the verdict stamps;
+ *   - the reflection report snapshot stream: one
+ *     ReflectionReport per runReflectionCycle persisted to
+ *     ~/.ashlr/learn/reports/<generatedAt-ms>.json by the daemon's
+ *     every-20th-tick 'reflection' off-tick job when
+ *     foundry.selfImprove === true (and by `ashlr reflect` on
+ *     demand) — success rate, per-goal-category aggregates,
+ *     clustered failure modes, week-over-week deltas and genome
+ *     health whose only reader was the writer's own
+ *     previous-snapshot diff (reflectionReportBacklogItems below).
+ *     deriveTuning converts single-report heuristics into harness
+ *     hypotheses but sees one snapshot at a time and has no
+ *     heuristic for a chronically-failing goal category or a fleet
+ *     stuck low with a flat delta, so cross-snapshot recurrence,
+ *     pipeline health and chronic failure states never became work;
+ *     cells fold only from fresh in-window snapshots grouped by
+ *     window label, a failure mode or struggling category needs
+ *     REFLECTION_MIN_REPORTS snapshots across REFLECTION_MIN_DAYS
+ *     distinct UTC days at the recorded-failure / sample floors,
+ *     the enabled-but-never-persisted, unlistable, all-invalid,
+ *     future-dated and stale states each emit their own item, and
+ *     items emit only for the fleet's own repository since the
+ *     stream describes this install's swarm history and carries no
+ *     repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3193,6 +3216,7 @@ import { armGateBacklogItems } from './arm-gate-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
+import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -6870,6 +6894,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journals describe this install's pinned release
   // machinery and carry no repo column.
   await feed('releaseTamperBacklogItems', () => releaseTamperBacklogItems({ repo }));
+
+  // Reflection report snapshots (~/.ashlr/learn/reports/<ms>.json):
+  // runReflectionCycle persists one ReflectionReport per cycle on the
+  // daemon's every-20th-tick 'reflection' job when
+  // foundry.selfImprove === true — success rate, goal categories,
+  // clustered failure modes and deltas whose only reader was the
+  // writer's own previous-snapshot diff, and whose deriveTuning
+  // heuristics see one snapshot at a time with no coverage for
+  // chronic failure states (reflectionReportBacklogItems below).
+  // Machinery-state items emit only while the flag is on; cell items
+  // fold from fresh in-window snapshots grouped by window label at
+  // the recurrence bars; items emit only for the fleet's own
+  // repository since the stream describes this install's swarm
+  // history and carries no repo column.
+  await feed('reflectionReportBacklogItems', () => reflectionReportBacklogItems({ repo }));
   return { items, errors };
 }
 
