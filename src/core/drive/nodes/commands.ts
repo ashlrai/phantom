@@ -382,6 +382,21 @@ function enqueueDiffs(stored: QueueJobV1, requested: JobSpec): EnqueueDiff[] {
   return diffs;
 }
 
+/** The sample `beat --capacity` applies. `phm node measure` prints the bare
+ * sample in text mode but wraps it in a `{command:'measure', capacity}` report
+ * under --json; a caller reaching for the parseable spelling pastes that
+ * envelope, so unwrap the measure report and take its sample. Every other
+ * shape — including a different command's envelope — stays a refusal. */
+function capacitySampleOf(value: unknown): NodeCapacitySample | null {
+  if (isNodeCapacity(value)) return value;
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const report = value as Record<string, unknown>;
+    const inner = report['capacity'];
+    if (report['command'] === 'measure' && isNodeCapacity(inner)) return inner;
+  }
+  return null;
+}
+
 export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: DriveNodes, probeAuth: () => NodeAuth,
   opts: { rejoinWatch?: boolean; joinAuth?: NodeAuth } = {}): Record<string, unknown> {
   /** --node is the first flag every session verb requires; on the standalone
@@ -492,11 +507,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
             'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
         }
-        if (!isNodeCapacity(parsed)) {
+        const sample = capacitySampleOf(parsed);
+        if (sample === null) {
           throw new UsageError('bad-capacity', '--capacity is not a valid node capacity sample.',
             'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
         }
-        capacity = parsed;
+        capacity = sample;
       }
       const auth = flags.has('--probe-auth') ? probeAuth() : flags.get('--auth');
       if (auth !== undefined && !['ok', 'missing', 'unknown'].includes(auth)) {
