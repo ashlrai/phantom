@@ -396,6 +396,17 @@ describe('ashlr_comms', () => {
     expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsWindowed']).toBeNull();
   });
 
+  it('reports requestsSkipped as the dropped-row count, 0 on a clean read and null when unreadable', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 1, sent: 0, outstanding: null, skipped: 3 });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsSkipped']).toBe(3);
+
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 0, sent: 0, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsSkipped']).toBe(0);
+
+    mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsSkipped']).toBeNull();
+  });
+
   it('reports null counts — never a fabricated zero — when the request store is unreadable', async () => {
     mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
 

@@ -258,6 +258,9 @@ async function cmdStatus(): Promise<number> {
   if (queue.windowed === true) {
     console.log('  coverage:          newest store tail only — older request records unobserved');
   }
+  if ((queue.skipped ?? 0) > 0) {
+    console.log(`  coverage:          ${queue.skipped} damaged request record${queue.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  }
 
   if (!isTelegram) {
     console.log(`watermark:            ${watermarkMs > 0 ? new Date(watermarkMs).toISOString() : '(none)'}`);

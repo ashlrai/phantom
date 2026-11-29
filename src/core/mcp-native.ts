@@ -1388,7 +1388,10 @@ const TOOLS: NativeToolImpl[] = [
       'Counts stay null when the request store is unreadable — unknown stays ' +
       'unknown, never an invented zero. requestsWindowed is true when the store ' +
       'read covered only its newest tail, so the counts are a proven floor; it ' +
-      'is null when the store is unreadable. Secret-safe — the bot token and ' +
+      'is null when the store is unreadable. requestsSkipped counts damaged ' +
+      'request rows the store parse dropped (0 on a clean read, null when ' +
+      'unreadable), so a nonzero value also marks the counts a proven floor. ' +
+      'Secret-safe — the bot token and ' +
       'handle are NEVER included in the output. Read-only.',
     inputSchema: { type: 'object', properties: {} },
     safety: 'read',
@@ -1412,6 +1415,7 @@ const TOOLS: NativeToolImpl[] = [
           outstandingKind: queue.outstanding?.kind ?? null,
           outstandingType: queue.outstanding?.type ?? null,
           requestsWindowed: queue.status === 'unavailable' ? null : queue.windowed === true,
+          requestsSkipped: queue.status === 'unavailable' ? null : (queue.skipped ?? 0),
           ownerThread,
         };
       } catch {
@@ -1423,6 +1427,7 @@ const TOOLS: NativeToolImpl[] = [
           outstandingKind: null,
           outstandingType: null,
           requestsWindowed: null,
+          requestsSkipped: null,
           _unavailable: true,
         };
       }
