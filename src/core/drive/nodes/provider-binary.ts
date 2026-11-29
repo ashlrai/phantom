@@ -18,17 +18,28 @@ export function isNodeProvider(value: unknown): value is NodeProvider {
   return typeof value === 'string' && (NODE_PROVIDERS as readonly string[]).includes(value);
 }
 
+/** The login command each sign-in-probed provider's own CLI documents — the
+ * fix a join reply or doctor line names when the binary is installed but the
+ * sign-in check does not pass. */
+export const PROVIDER_LOGIN_COMMANDS: Readonly<Record<NodeProvider, string>> = Object.freeze({
+  codex: 'codex login',
+  claude: 'claude auth login',
+});
+
 /** Ordered allowlist of absolute install locations. PATH is never consulted. */
 export function providerBinaryCandidates(provider: NodeProvider, deps: ProviderBinaryDeps = {}): string[] {
   return isNodeProvider(provider) ? binaryCandidates(provider, deps) : [];
 }
 
 /** The same allowlist for any plain CLI name (used by the read-only node doctor).
- * The first group covers macOS and user-level installs; the version-manager and
- * Linux directories appended after the Node prefix resolve only when nothing
- * earlier exists, so an existing resolution never changes. They exist so a
- * contributor node on Linux can find the same provider CLIs. PATH is never
- * consulted. */
+ * The first group covers macOS and user-level installs; the version-manager
+ * directories appended after the Node prefix, then the community-CLI install
+ * locations, resolve only when nothing earlier exists, so an existing
+ * resolution never changes. They exist so a contributor node on Linux can
+ * find the same provider CLIs, and so a community agent CLI installed the
+ * documented way — opencode's `~/.opencode/bin`, a `pnpm add -g` global bin,
+ * a cargo/go/deno user bin — is found instead of reported missing. PATH is
+ * never consulted. */
 export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): string[] {
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return [];
   const home = deps.home ?? homedir();
@@ -38,6 +49,13 @@ export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): s
     ...(isAbsolute(home)
       ? [join(home, '.volta', 'bin'), join(home, '.bun', 'bin'),
         join(home, '.local', 'share', 'mise', 'shims'), join(home, '.asdf', 'shims')]
+      : []),
+    ...(isAbsolute(home)
+      ? [join(home, 'Library', 'pnpm'), join(home, 'Library', 'pnpm', 'bin'),
+        join(home, '.local', 'share', 'pnpm'), join(home, '.local', 'share', 'pnpm', 'bin'),
+        join(home, '.opencode', 'bin'), join(home, 'bin'),
+        join(home, '.cargo', 'bin'), join(home, 'go', 'bin'),
+        join(home, '.proto', 'shims'), join(home, '.deno', 'bin')]
       : []),
     '/usr/bin', '/bin', '/snap/bin'];
   return [...new Set(dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)))];
@@ -98,4 +116,34 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
     if (bins.some(bin => binaryCandidates(bin, deps).some(path => executable(path)))) found.push(cap);
   }
   return found;
+}
+
+/**
+ * Advertised caps that name a known agent CLI with no executable binary at
+ * the allowlisted install locations — the explicit `--caps` honesty check.
+ * A bare join's lanes come from sign-in probes that already required the
+ * binary, so only a manual advertisement can claim a CLI this machine does
+ * not have; codex and claude resolve through providerBinaryCandidates, the
+ * community harness caps through their candidate bin names. Caps naming no
+ * agent CLI (build, gh, pack:*, omlx*, phm-*, custom names) are not checked —
+ * file presence says nothing about them. A miss means "not at an allowlisted
+ * path", never proof the operator cannot serve the lane another way, and a
+ * hit still says nothing about sign-in. Sorted, deduped; file presence only.
+ */
+export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryDeps = {}): string[] {
+  const executable = deps.executable ?? executableFile;
+  const missing = new Set<string>();
+  for (const cap of caps) {
+    if (missing.has(cap)) continue;
+    if (isNodeProvider(cap)) {
+      if (!providerBinaryCandidates(cap, deps).some(path => executable(path))) missing.add(cap);
+      continue;
+    }
+    const candidate = COMMUNITY_CLI_CANDIDATES.find(c => c.cap === cap);
+    if (candidate !== undefined &&
+        !candidate.bins.some(bin => binaryCandidates(bin, deps).some(path => executable(path)))) {
+      missing.add(cap);
+    }
+  }
+  return [...missing].sort();
 }

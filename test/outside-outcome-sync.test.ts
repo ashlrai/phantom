@@ -3,8 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { OutsidePrOutcomeV1, OutsidePrOutcomesV1 } from '../src/core/fleet/outside-pr-outcomes.js';
+import type {
+  OutsidePrClosureV1,
+  OutsidePrClosuresV1,
+  OutsidePrOutcomeV1,
+  OutsidePrOutcomesV1,
+} from '../src/core/fleet/outside-pr-outcomes.js';
 import {
+  OUTSIDE_PR_CLOSED_SCHEMA,
   OUTSIDE_PR_OUTCOME_JOURNAL_NAME,
   OUTSIDE_PR_OUTCOME_SCHEMA,
   OUTSIDE_PR_SCAN_SCHEMA,
@@ -32,6 +38,19 @@ const outcomes = (prs: OutsidePrOutcomeV1[], over: Partial<OutsidePrOutcomesV1> 
 const JOURNAL = join('metrics', OUTSIDE_PR_OUTCOME_JOURNAL_NAME);
 const readJournal = (runsDir: string): Record<string, unknown>[] =>
   readFileSync(join(runsDir, JOURNAL), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+const closedPr = (number: number, over: Partial<OutsidePrClosureV1> = {}): OutsidePrClosureV1 => ({
+  repo: 'acme/widgets', number, title: `outside fix ${number}`,
+  author: 'ext-dev', head: 'fix/x', closedAt: '2026-11-15T00:00:00.000Z',
+  createdAt: null, reviews: null, ci: null, diff: null, agent: null, model: null, ...over,
+});
+
+const closures = (prs: OutsidePrClosureV1[], over: Partial<OutsidePrClosuresV1> = {}): OutsidePrClosuresV1 => ({
+  v: 1, generatedAt: AT, sourceState: 'healthy', windowDays: 30,
+  since: '2026-10-21T12:00:00.000Z',
+  repos: [{ repo: 'acme/widgets', state: 'healthy', listed: prs.length, hitLimit: false, prs }],
+  ...over,
+});
 
 describe('syncOutsidePrOutcomes', () => {
   let directory: string;
@@ -237,6 +256,97 @@ describe('syncOutsidePrOutcomes', () => {
     expect(readFileSync(journalPath, 'utf8')).toContain(OUTSIDE_PR_OUTCOME_SCHEMA);
     expect(existsSync(join(runsDir, JOURNAL))).toBe(false);
   });
+
+  it('journals closed-without-merge rows beside the merged rows, then goes quiet', async () => {
+    const list = async () => outcomes([pr(7, 'no')]);
+    const listClosures = async () => closures([closedPr(40), closedPr(41, { agent: 'devin', ci: 'failure' })]);
+    const first = await syncOutsidePrOutcomes({ runsDir, list, listClosures, now: () => NOW });
+    expect(first).toMatchObject({ appended: 1, closuresAppended: 2, scanAppended: true, seen: 3 });
+
+    const rows = readJournal(runsDir);
+    const closedRows = rows.filter((r) => r['kind'] === OUTSIDE_PR_CLOSED_SCHEMA);
+    expect(closedRows).toHaveLength(2);
+    expect(closedRows.map((r) => r['number'])).toEqual([40, 41]);
+    expect(closedRows[0]).toMatchObject({
+      v: 1, at: AT, repo: 'acme/widgets', author: 'ext-dev', agent: null, model: null,
+      closedAt: '2026-11-15T00:00:00.000Z',
+    });
+    // A closed row carries no merge-only fields at all.
+    expect(closedRows[0]).not.toHaveProperty('mergedAt');
+    expect(closedRows[0]).not.toHaveProperty('reverted');
+    expect(closedRows[1]).toMatchObject({ agent: 'devin', ci: 'failure' });
+
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.closures.map((r) => r.number)).toEqual([40, 41]);
+    expect(parsed.closures[0]).toMatchObject({ closedAt: '2026-11-15T00:00:00.000Z', reviews: null });
+
+    const second = await syncOutsidePrOutcomes({ runsDir, list, listClosures, now: () => NOW });
+    expect(second).toMatchObject({ appended: 0, closuresAppended: 0, scanAppended: true, seen: 3 });
+    expect(readJournal(runsDir)).toHaveLength(5); // 1 outcome + 2 closed + 2 scan receipts
+  });
+
+  it('re-journals a closure when its recorded evidence changes', async () => {
+    const first = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40)]),
+    });
+    expect(first.closuresAppended).toBe(1);
+
+    // A late review read lands: same close, new review evidence → one new row.
+    const second = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40, { reviews: { decision: 'CHANGES_REQUESTED', latest: 1 } })]),
+    });
+    expect(second.closuresAppended).toBe(1);
+    const rows = readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_CLOSED_SCHEMA && r['number'] === 40);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ closedAt: '2026-11-15T00:00:00.000Z', reviews: { decision: 'CHANGES_REQUESTED', latest: 1 } });
+
+    // Reopened and closed again at a later stamp — closedAt is evidence, so one more row.
+    const third = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([]),
+      listClosures: async () => closures([closedPr(40, {
+        closedAt: '2026-11-18T00:00:00.000Z',
+        reviews: { decision: 'CHANGES_REQUESTED', latest: 1 },
+      })]),
+    });
+    expect(third.closuresAppended).toBe(1);
+    const parsed = parseOutsidePrOutcomeJournal(readFileSync(join(runsDir, JOURNAL), 'utf8'));
+    expect(parsed.closures).toHaveLength(1);
+    expect(parsed.closures[0]).toMatchObject({ number: 40, closedAt: '2026-11-18T00:00:00.000Z' });
+  });
+
+  it('keeps merged evidence when the closures read throws or reports missing', async () => {
+    const out = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'yes')]),
+      listClosures: async () => { throw new Error('gh exploded'); },
+    });
+    expect(out).toMatchObject({ appended: 1, closuresAppended: 0, scanAppended: true, seen: 1 });
+    expect(readJournal(runsDir).filter((r) => r['kind'] === OUTSIDE_PR_CLOSED_SCHEMA)).toHaveLength(0);
+
+    const missing = await syncOutsidePrOutcomes({
+      runsDir: join(directory, 'runs-missing-closures'), now: () => NOW,
+      list: async () => outcomes([pr(8, 'no')]),
+      listClosures: async () => closures([], { sourceState: 'missing', repos: [] }),
+    });
+    expect(missing).toMatchObject({ appended: 1, closuresAppended: 0, scanAppended: true });
+    expect(readJournal(join(directory, 'runs-missing-closures')).filter((r) => r['kind'] === OUTSIDE_PR_CLOSED_SCHEMA)).toHaveLength(0);
+  });
+
+  it('counts seen as the union of merged and closed PR keys', async () => {
+    // #7 merged and #40 closed are distinct PRs → seen 2; a lifecycle
+    // sharing one key across both kinds still counts once.
+    const out = await syncOutsidePrOutcomes({
+      runsDir, now: () => NOW,
+      list: async () => outcomes([pr(7, 'no')]),
+      listClosures: async () => closures([closedPr(40), closedPr(7)]),
+    });
+    expect(out).toMatchObject({ appended: 1, closuresAppended: 2, seen: 2 });
+  });
 });
 
 describe('parseOutsidePrOutcomeJournal', () => {
@@ -365,10 +475,36 @@ describe('parseOutsidePrOutcomeJournal', () => {
     ]);
   });
 
+  it('parses closed-without-merge rows: newest per key, tolerant fields, no verdict', () => {
+    const closed = (number: number, closedAt: string, extra: Record<string, unknown> = {}): string => JSON.stringify({
+      v: 1, kind: OUTSIDE_PR_CLOSED_SCHEMA, at: AT, repo: 'acme/widgets', number,
+      title: 't', author: 'ext-dev', agent: 'devin', model: null,
+      closedAt, createdAt: '2026-11-14T00:00:00.000Z',
+      reviews: { decision: 'CHANGES_REQUESTED', latest: 1 }, ci: 'failure',
+      diff: { additions: 10, deletions: 2, changedFiles: 1 }, ...extra,
+    });
+    const parsed = parseOutsidePrOutcomeJournal([
+      closed(40, '2026-11-15T00:00:00.000Z'),
+      closed(40, '2026-11-18T00:00:00.000Z'), // re-closed later — last line wins
+      closed(41, '2026-11-16T00:00:00.000Z', { agent: 'has space', reviews: 'bogus', ci: 'bogus', diff: { additions: 1 } }),
+      // A row carrying merge-only fields still parses — foreign members are ignored.
+      closed(42, '2026-11-17T00:00:00.000Z', { mergedAt: '2026-11-17T00:00:00.000Z', reverted: 'yes' }),
+    ].join('\n'));
+    expect(parsed.closures).toHaveLength(3);
+    expect(parsed.closures[0]).toMatchObject({ number: 40, closedAt: '2026-11-18T00:00:00.000Z' });
+    expect(parsed.closures[1]).toMatchObject({
+      number: 41, agent: null, reviews: null, ci: null, diff: null,
+    });
+    // The parsed row carries no reverted member — a closed row is never a verdict.
+    expect(parsed.closures[2]).not.toHaveProperty('reverted');
+    expect(parsed.closures[2]).not.toHaveProperty('mergedAt');
+  });
+
   it('returns an empty parse for an empty journal', () => {
     const parsed = parseOutsidePrOutcomeJournal('');
     expect(parsed.verdicts.size).toBe(0);
     expect(parsed.outcomes).toEqual([]);
+    expect(parsed.closures).toEqual([]);
     expect(parsed.scan).toBeNull();
     expect(parsed.ignored).toBe(0);
   });

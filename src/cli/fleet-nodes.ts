@@ -1,11 +1,18 @@
+/**
+ * The phantom.nodes.v1 node inventory: registered nodes with heartbeat
+ * freshness, live jobs, caps and gh-auth. The same document GET /api/nodes
+ * serves; read-only.
+ */
 import { formatAge } from '../core/nodes/age.js';
 import { buildNodesSnapshot } from '../core/nodes/view.js';
 import { readConfiguredNodeProfiles } from '../core/drive/nodes/profiles.js';
 
-export function cmdFleetNodes(args: string[]): number {
+const usage = 'Usage: ashlr fleet nodes [--json] [--now <ISO-8601>]';
+
+export async function cmdFleetNodes(args: string[]): Promise<number> {
   const json = args.includes('--json');
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('Usage: ashlr fleet nodes [--json] [--now <ISO-8601>]');
+    console.log(usage);
     return 0;
   }
   let nowMs: number | undefined;
@@ -15,7 +22,7 @@ export function cmdFleetNodes(args: string[]): number {
       nowMs = Date.parse(args[++i] ?? '');
       if (Number.isFinite(nowMs)) continue;
     }
-    const error = 'Invalid arguments. Usage: ashlr fleet nodes [--json] [--now <ISO-8601>]';
+    const error = `Invalid arguments. ${usage}`;
     if (json) console.log(JSON.stringify({ error })); else console.error(error);
     return 2;
   }

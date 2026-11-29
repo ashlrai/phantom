@@ -34,6 +34,7 @@ import {
   listRequests,
   markSent,
   outstanding,
+  readCommsQueue,
   readCommsRequests,
   type CommsRequest,
 } from '../src/core/comms/requests.js';
@@ -187,6 +188,39 @@ describe('readCommsRequests', () => {
     mkdirSync(dir, { recursive: true });
     mkdirSync(join(dir, 'requests.jsonl'));
     expect(readCommsRequests()).toEqual({ status: 'unavailable', requests: [] });
+  });
+});
+
+describe('readCommsQueue', () => {
+  it('reports honest zeros on a verified-absent store', () => {
+    expect(readCommsQueue()).toEqual({ status: 'missing', pending: 0, sent: 0, outstanding: null });
+  });
+
+  it('counts pending and sent rows and picks the outstanding request on an available store', () => {
+    seed([
+      { id: 'q1', status: 'sent', sentAt: iso(NOW - 2 * HOUR), createdAt: iso(NOW - 3 * HOUR) },
+      { id: 'q2', status: 'sent', type: 'approval', sentAt: iso(NOW - HOUR), createdAt: iso(NOW - HOUR) },
+      { id: 'p1', status: 'pending', type: 'report', options: [], createdAt: iso(NOW - HOUR) },
+      { id: 'p2', status: 'pending', createdAt: iso(NOW - HOUR) },
+      { id: 'a1', status: 'answered', createdAt: iso(NOW - HOUR) },
+    ]);
+    const queue = readCommsQueue();
+    expect(queue.status).toBe('available');
+    expect(queue.pending).toBe(2);
+    expect(queue.sent).toBe(2);
+    // The most recently sent question/approval wins — the same pick outstanding() makes.
+    expect(queue.outstanding?.id).toBe('q2');
+    expect(outstanding()?.id).toBe('q2');
+  });
+
+  it('reports null counts — never a fabricated zero — when the store is unreadable', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(dir, 'requests.jsonl'));
+    // listRequests' silent degrade would report an empty queue here; the
+    // honest read keeps every count unknown.
+    expect(listRequests()).toEqual([]);
+    expect(readCommsQueue()).toEqual({ status: 'unavailable', pending: null, sent: null, outstanding: null });
   });
 });
 

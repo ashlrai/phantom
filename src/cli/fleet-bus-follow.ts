@@ -53,7 +53,9 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
     console.log(`${usage}\nEmits {"type":"message",cursor,receivedAt,envelope} and {"type":"checkpoint","cursor":N} records, ` +
       'then a final checkpoint at the deadline. --to matches mail addressed to one registered agent identity under ' +
       'every routing label or to a channel it belongs to, minus its own channel posts — the same pending-work rule ' +
-      'bus next claims by; an unresolvable --to or unreadable registry keeps exact-label matching. ' +
+      'bus next claims by; an unresolvable --to or unreadable registry keeps exact-label matching — ' +
+      'and while the registry is unreadable the checkpoint holds behind the first row only the ' +
+      '--to/--from/--with matchers reject, so a resume after recovery replays it. ' +
       '--with keeps only the two-way exchange the --to agent and one peer name — the same pairwise ' +
       'rule agents bus inbox --with, agents bus follow --with and phm messages --with apply: an ' +
       'envelope\'s to must be an identity label of the --to agent (never a member-channel post --to ' +

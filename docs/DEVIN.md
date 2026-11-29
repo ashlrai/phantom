@@ -561,7 +561,10 @@ the standing policy, not proof of funding or exact dollar accounting. It takes w
 the shared cloud backlog: the Leader's `work.dispatch` items and bounded-fix
 areas (bug, issue, tests, reliability, accessibility, ux, charts, accounts and
 similar), on a repository in the grant, with a brief of at most 8,000
-characters. An item claimed by one lane is never taken by the other. Each
+characters. An item whose `doneWhen` acceptance already holds on the default
+branch is skipped without a session — the same check the cloud lane runs,
+fail-open when the read is unknown. An item claimed by one lane is never
+taken by the other. Each
 launch is written to the ledger before the call (`devin:fleet-launch`; if that
 row is refused, nothing launches), then `devin:fleet-launched` or
 `devin:fleet-launch-failed`; `devin:fleet-hold` records why it is holding,

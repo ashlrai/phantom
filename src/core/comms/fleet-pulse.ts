@@ -74,8 +74,9 @@ export function buildFleetPulseMessage(snap: VisibilitySnapshot, timeZone?: stri
   const at = Date.parse(snap.generatedAt);
   const focus = snap.director.topGoalObjective;
   if (focus) lines.push(`Focus: ${html(leaderDisplayText(scrubSecrets(focus), at, timeZone).replace(/\s+/g, ' ').trim())}`);
-  if (snap.director.escalationCount > 0) {
-    lines.push(`${telegramMetric(snap.director.escalationCount)} decision${snap.director.escalationCount === 1 ? '' : 's'} awaiting your input`);
+  const escalations = snap.director.escalationCount;
+  if (escalations !== null && escalations > 0) {
+    lines.push(`${telegramMetric(escalations)} decision${escalations === 1 ? '' : 's'} awaiting your input`);
   }
   lines.push(postureHeader(snap.director.resourcePosture));
 

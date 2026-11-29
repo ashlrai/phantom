@@ -195,8 +195,14 @@ FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as
 (fleet lane/pool/arm, else `model:<model>`; task lanes use `cloud:<seat>` and
 `devin:<mode>`), and rows that cannot prove attribution are skipped — unknown
 stays unknown. A merged-then-reverted task counts as `failed`, matching the
-fleet revert rule, and tasks superseded by a fleet PR are skipped because the
-carrying PR reports its own outcome. Batch-member `task_outcome` rows are
+fleet revert rule. Fleet merges join the same standing revert set every
+other outcome consumer reads (`improve/reverted.ts revertedPrKeys` —
+outcome-ledger, cloud-task and `phm fleet reverts --record` detections):
+a merge verdict whose own unambiguous PR claim stands in that set counts
+`failed`, restamped at feed time so the correction wins the
+latest-observation merge over the stale `succeeded` row, while a contested
+or unnamed claim resolves nothing. Tasks superseded by a fleet PR are
+skipped because the carrying PR reports its own outcome. Batch-member `task_outcome` rows are
 session bookkeeping, not lifecycle evidence: their `outcome` word
 (done/skipped/failed/deferred/unreported) reports what the bundle session
 did with the line — `failed` and kin mean it went back to `ready.tsv` — so

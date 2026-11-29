@@ -55,12 +55,27 @@ Default file: ~/.ashlr/org.toml (create one with init, or use a copy of the lead
 
 function take(args: string[], name: string): string[] {
   const out: string[] = [];
-  for (let i = args.indexOf(name); i >= 0; i = args.indexOf(name)) {
+  const inline = `${name}=`;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    // --flag=value spells the same flag as --flag value, the form the node
+    // pool and fleet parsers already take. The value runs to the end of the
+    // token, so --lane=devin=20 keeps the '=' inside its own value.
+    if (arg.startsWith(inline)) {
+      const v = arg.slice(inline.length);
+      if (v === '') throw new OrgError(`${name} needs a value.`);
+      out.push(v);
+      args.splice(i--, 1);
+      continue;
+    }
+    if (arg !== name) continue;
     const v = args[i + 1];
-    args.splice(i, 2);
-    // A flag where the value belongs is a missing value, never a value.
-    if (v === undefined || v.startsWith('--')) throw new OrgError(`${name} needs a value.`);
+    // A flag where the value belongs — or an empty one — is a missing value,
+    // never a value.
+    if (v === undefined || v === '' || v.startsWith('--')) throw new OrgError(`${name} needs a value.`);
     out.push(v);
+    args.splice(i, 2);
+    i--;
   }
   return out;
 }
@@ -115,9 +130,16 @@ function orgFailure(json: boolean, command: string, err: unknown): number {
 
 /** Bare `phm org`: the live tree the Fleet map draws. Reads only; the builder is src/core/fleet/org-tree.ts. */
 async function liveOrg(args: string[]): Promise<number> {
-  const asText = args.includes('--text'), asJson = args.includes('--json'), at = args.indexOf('--minutes');
-  const minutesArg = at < 0 ? undefined : args[at + 1];
-  const rest = args.filter((arg, i) => arg !== '--text' && arg !== '--json' && i !== at && (at < 0 || i !== at + 1));
+  const asText = args.includes('--text'), asJson = args.includes('--json');
+  // --minutes takes its value the same two ways the subcommand flags do:
+  // `--minutes N` consumes the next token, `--minutes=N` carries it inline.
+  const at = args.findIndex((a) => a === '--minutes' || a.startsWith('--minutes='));
+  const inlineMinutes = at >= 0 && args[at]!.startsWith('--minutes=');
+  const minutesArg = at < 0 ? undefined
+    : inlineMinutes ? args[at]!.slice('--minutes='.length)
+    : args[at + 1];
+  const rest = args.filter((arg, i) => arg !== '--text' && arg !== '--json' &&
+    i !== at && (inlineMinutes || at < 0 || i !== at + 1));
   if (rest.length || (at >= 0 && minutesArg === undefined)) return orgUsage(asJson, 'org');
   const [{ readFleetOrgMap }, { mapWindowMinutesOrNull }, { renderOrgTreeText }, { sanitizePublicJson }] = await Promise.all([
     import('../core/verse/fleet-org-map-api.js'), import('../core/fleet/org-map.js'), import('../core/fleet/org-tree.js'), import('../core/util/public-json.js')]);
@@ -126,14 +148,19 @@ async function liveOrg(args: string[]): Promise<number> {
   // operational 'error' a thrown mapWindowMinutes would surface as.
   const minutes = mapWindowMinutesOrNull(minutesArg);
   if (minutes === null) return orgUsage(asJson, 'org', '--minutes must be a whole number from 1 to 1440');
-  // Sanitizing keeps the shape; it only rewrites home paths and secret-shaped strings.
-  const tree = sanitizePublicJson((await readFleetOrgMap(minutes)).tree) as FleetOrgTree;
-  if (asText) { console.log(renderOrgTreeText(tree)); return 0; }
   // `groups` is the tree the Map's "By org" view draws (fleet.org-groups.v1: leader, lanes, jobs, guardian, loops, unassigned).
-  // An unreadable live map is null, not an empty tree, and does not fail the rest.
-  const { readFleetOrgGroups } = await import('../core/verse/fleet-org-groups-api.js');
-  const groups = await readFleetOrgGroups().then(value => sanitizePublicJson(value), () => null);
-  console.log(JSON.stringify({ ...tree, groups }, null, 2));
+  // It is a second projection over the same fleet sources through the live map,
+  // so on the JSON path it starts alongside the org-map read — the two source
+  // passes overlap instead of adding their waits. An unreadable live map is
+  // null, not an empty tree, and does not fail the rest; --text never fetches it.
+  const mapPromise = readFleetOrgMap(minutes);
+  const groupsPromise = asText ? null : import('../core/verse/fleet-org-groups-api.js')
+    .then(({ readFleetOrgGroups }) => readFleetOrgGroups())
+    .then(value => sanitizePublicJson(value), () => null);
+  // Sanitizing keeps the shape; it only rewrites home paths and secret-shaped strings.
+  const tree = sanitizePublicJson((await mapPromise).tree) as FleetOrgTree;
+  if (asText) { console.log(renderOrgTreeText(tree)); return 0; }
+  console.log(JSON.stringify({ ...tree, groups: await groupsPromise }, null, 2));
   return 0;
 }
 

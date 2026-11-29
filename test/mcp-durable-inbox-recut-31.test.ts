@@ -89,6 +89,11 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     [{ limit: 0 }], [{ limit: 101 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: null }],
     [{ to: 5 }], [{ to: null }], [{ to: '' }], [{ to: 'has space' }],
     [{ from: {} }], [{ from: 'line\nbreak' }],
+    [{ with: 'has space' }], [{ with: 5 }], [{ with: null }], [{ with: '' }],
+    // `with` names the peer half of the `to`↔peer exchange; with no `to`
+    // anchor there is no exchange for it to bind — the same refusal
+    // `fleet bus-follow --with` and `phm comms bus read --with` apply.
+    [{ with: 'agent' }], [{ from: 'a', with: 'b' }], [{ to: 'x', with: 'has space' }],
     [{ id: 'has space' }], [{ id: 5 }], [{ id: null }],
     [{ inReplyTo: '' }], [{ inReplyTo: 'line\nbreak' }],
     [{ excludeFrom: 'has space' }], [{ excludeFrom: 5 }],
@@ -103,6 +108,7 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     [{ since: 'not-a-time' }], [{ since: '' }], [{ since: 1735689600000 }], [{ since: '999999d' }], [{ since: null }],
     [{ before: 'not-a-time' }], [{ before: '' }], [{ before: 1735689600000 }], [{ before: '999999d' }], [{ before: null }],
     [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }], [{ contains: 42 }],
+    [{ matched: 'true' }], [{ matched: 'false' }], [{ matched: 1 }], [{ matched: 0 }], [{ matched: null }],
     [{ after: 0, extra: 1 }], [{ path: '/tmp/x' }], [{ command: 'read' }], [{ file: 'x' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busInbox = vi.fn();
@@ -129,12 +135,18 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined });
     await client.callTool({ name: 'fleet_bus_inbox', arguments: { after: 3, limit: 5, to: 'w', from: 'a' } });
     expect(busInbox).toHaveBeenLastCalledWith({ after: 3, limit: 5, to: 'w', from: 'a' });
+    await client.callTool({ name: 'fleet_bus_inbox', arguments: { to: 'w', with: 'p' } });
+    expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: 'w', from: undefined, with: 'p' });
     await client.callTool({ name: 'fleet_bus_inbox', arguments: { priority: 'P1', job: 'RQ-1', contains: 'Fake' } });
     expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined,
       filters: { priority: 'P1', job: 'RQ-1', contains: 'fake' } });
     await client.callTool({ name: 'fleet_bus_inbox', arguments: { channel: 'eng' } });
     expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined,
       filters: { channel: 'eng' } });
+    await client.callTool({ name: 'fleet_bus_inbox', arguments: { matched: true } });
+    expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined, matched: true });
+    await client.callTool({ name: 'fleet_bus_inbox', arguments: { matched: false } });
+    expect(busInbox).toHaveBeenLastCalledWith({ after: 0, limit: 50, to: undefined, from: undefined, matched: false });
   });
 
   it('reads durable envelopes with bodies by cursor and resumes without replay', async () => {
@@ -152,6 +164,28 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     expect(rows(second.parsed).map(row => row.envelope.id)).toEqual(['m3', 'm4']);
     const end = await callInbox(client, { after: second.parsed['nextCursor'] });
     expect(end.parsed).toMatchObject({ sourceState: 'ok', messages: [], returnedMessages: 0, nextCursor: 4 });
+  });
+
+  it('reports the filtered total under matched without touching the page', async () => {
+    expect(post('m1').status).toBe('posted');
+    expect(post('m2', { priority: 'P0' }).status).toBe('posted');
+    expect(post('m3', { from: 'carol' }).status).toBe('posted');
+    const client = await connect();
+    // limit still counts scanned records: two rows show while matched counts all three.
+    const page = await callInbox(client, { limit: 2, matched: true });
+    expect(page.parsed).toMatchObject({ sourceState: 'ok', returnedMessages: 2, nextCursor: 2, matched: 3 });
+    expect(rows(page.parsed).map(row => row.envelope.id)).toEqual(['m1', 'm2']);
+    const filtered = await callInbox(client, { matched: true, priority: 'P0' });
+    expect(filtered.parsed).toMatchObject({ sourceState: 'ok', matched: 1 });
+    expect(rows(filtered.parsed).map(row => row.envelope.id)).toEqual(['m2']);
+    // The count starts at the request's own cursor: rows at or below it stay out.
+    const rest = await callInbox(client, { after: 2, matched: true });
+    expect(rest.parsed).toMatchObject({ sourceState: 'ok', matched: 1 });
+    // matched: false asks for nothing — the field stays absent like a plain read.
+    const plain = await callInbox(client, { matched: false });
+    expect(plain.parsed).not.toHaveProperty('matched');
+    const unasked = await callInbox(client, {});
+    expect(unasked.parsed).not.toHaveProperty('matched');
   });
 
   it('applies exact case-sensitive to/from filters combined', async () => {
@@ -180,6 +214,32 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     expect(rows(sender.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2', 'a3']);
     const combined = await callInbox(client, { to: 'agent:worker', from: 'bot' });
     expect(rows(combined.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2']);
+  });
+
+  it('keeps only the to↔peer exchange the with filter names', async () => {
+    expect(registerAgentIdentity({ handle: 'worker', aliases: ['w-ops'] }, { root: fleetRoot() }).status).toBe('created');
+    expect(registerAgentIdentity({ handle: 'bot' }, { root: fleetRoot() }).status).toBe('created');
+    expect(registerAgentIdentity({ handle: 'leader' }, { root: fleetRoot() }).status).toBe('created');
+    // bot→worker exchange under every label of both identities.
+    expect(post('a1', { to: 'agent:worker', from: 'agent:bot' }).status).toBe('posted');
+    expect(post('a2', { to: 'w-ops', from: 'bot' }).status).toBe('posted');
+    // worker→bot, the reverse direction of the same pair.
+    expect(post('a3', { to: 'agent:bot', from: 'worker' }).status).toBe('posted');
+    // A different sender to the worker, and worker mail elsewhere.
+    expect(post('a4', { to: 'agent:worker', from: 'agent:leader' }).status).toBe('posted');
+    expect(post('a5', { to: 'elsewhere', from: 'agent:bot' }).status).toBe('posted');
+    const client = await connect();
+    // --to worker --with bot keeps only bot→worker: the reverse direction,
+    // the other sender and the elsewhere-bound row all stay out.
+    const exchange = await callInbox(client, { to: 'worker', with: 'bot' });
+    expect(rows(exchange.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2']);
+    // `with` resolves the peer through the same identity registry as `to`:
+    // another label of the bot identity names the same exchange.
+    const peerLabel = await callInbox(client, { to: 'agent:worker', with: 'agent:bot' });
+    expect(rows(peerLabel.parsed).map(row => row.envelope.id)).toEqual(['a1', 'a2']);
+    // A peer that is not the sender drops the row even under a matching to.
+    const otherPeer = await callInbox(client, { to: 'agent:worker', with: 'agent:leader' });
+    expect(rows(otherPeer.parsed).map(row => row.envelope.id)).toEqual(['a4']);
   });
 
   it('keeps exact-label matching for a case-variant agent ref', async () => {

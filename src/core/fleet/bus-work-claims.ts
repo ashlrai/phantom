@@ -152,7 +152,7 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
         if (row.leaseUntil <= now) return { status: 'expired' };
         if (request.action === 'renew') {
           const leaseUntil = now + Math.min(row.leaseMs, remaining);
-          const gate = renewCoordination({ root, key: claimKey, token: request.token!, leaseUntil, now });
+          const gate = renewCoordination({ root, origin: 'message', key: claimKey, token: request.token!, leaseUntil, now });
           if (gate.status !== 'renewed' || gate.leaseUntil === undefined) {
             return { status: gate.status === 'mismatched-token' || gate.status === 'expired' || gate.status === 'lost' ? gate.status : 'unavailable' };
           }
@@ -160,7 +160,7 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
         }
         if (request.action === 'release' || request.action === 'complete') {
           const outcome = request.action === 'release' ? 'released' : 'completed';
-          const gate = settleCoordination({ root, key: claimKey, token: request.token!, outcome, now });
+          const gate = settleCoordination({ root, origin: 'message', key: claimKey, token: request.token!, outcome, now });
           if (gate.status !== outcome) {
             return { status: gate.status === 'mismatched-token' || gate.status === 'expired' || gate.status === 'lost' ? gate.status : 'unavailable' };
           }
@@ -236,7 +236,7 @@ export function releaseBusWorkClaimForOwner(input: {
       if (!row) return { status: 'lost' };
       if (row.completedAt !== null) return { status: 'completed' };
       if (row.leaseUntil <= now) return { status: 'expired' };
-      const gate = settleCoordination({ root, key: `queue:${input.id}`, token: row.token, outcome: 'released', now });
+      const gate = settleCoordination({ root, origin: 'message', key: `queue:${input.id}`, token: row.token, outcome: 'released', now });
       if (gate.status !== 'released' && gate.status !== 'lost' && gate.status !== 'expired') {
         return { status: gate.status === 'mismatched-token' ? gate.status : 'unavailable' };
       }

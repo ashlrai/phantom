@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { realHome } from '../src/core/real-home.js';
 import { readUnifiedBusStatus, type UnifiedBusStatusOptions } from '../src/core/agents/bus-status.js';
+import { busDeadLetterReason, busDeadLetterReport } from '../src/core/agents/bus-dead-letter.js';
+import { readBusDeadLetters } from '../src/core/agents/bus-dead-letters.js';
 import { announceWork, sendDirectMessage, sendWakeRequest, type UnifiedBusOptions } from '../src/core/agents/bus-unified.js';
 import { writeOwnerChatReceipts, type OwnerChatReceipt } from '../src/core/agents/chat-owner-receipts.js';
 import { acquireCoordination, releaseLiveClaimByOwner } from '../src/core/agents/claim-store.js';
@@ -274,7 +276,7 @@ describe('claimDrift section', () => {
 
     // Settle only the coordination side. The bus journal still shows a live
     // lease the coordination table no longer holds — DRIFT, never verified.
-    expect(releaseLiveClaimByOwner({ root: options.root, key: 'queue:w-drift-1',
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message', key: 'queue:w-drift-1',
       owner: 'agent:atlas' }).status).toBe('released');
     expect(readUnifiedBusStatus(options).claimDrift)
       .toEqual({ state: 'DRIFT', matched: 0, busOnly: 1, coordOnly: 0, ownerMismatch: 0 });
@@ -298,7 +300,7 @@ describe('claimDrift section', () => {
     expect(appendBusInbox(claimEnvelope('w-drift-2'), { root: options.root, now: options.now }).status).toBe('posted');
     expect(mutateBusWorkClaim({ action: 'acquire', id: 'w-drift-2', owner: 'agent:atlas',
       leaseMs: 60_000, root: options.root }).status).toBe('acquired');
-    expect(releaseLiveClaimByOwner({ root: options.root, key: 'queue:w-drift-2',
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message', key: 'queue:w-drift-2',
       owner: 'agent:atlas' }).status).toBe('released');
     expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:w-drift-2',
       owner: 'agent:nova', leaseMs: 60_000, leaseUntil: at + 60_000,
@@ -877,6 +879,49 @@ describe('deadLetters section', () => {
     expect(readUnifiedBusStatus(options).deadLetters).toEqual({
       source: 'available', pending: 5,
       reasons: { exhausted: 1, expired: 1, noRoute: 1, other: 2 }, truncated: false });
+  });
+
+  it('classifies a whitespace-padded reason like the dedicated dead-letter read', () => {
+    const options = setup(NOW);
+    // Stored envelopes are untrusted data: a letter whose recorded reason
+    // carries surrounding whitespace still names its bucket. `agents bus
+    // status` must tally it exactly as `agents bus dead-letters --reason`
+    // and the unified inbox classify the same body — one letter, one verdict.
+    const paddedExhausted = letter('dl-pad', '  exhausted  ');
+    const paddedNoRoute = letter('dl-pad2', '\nno-route\t');
+    post(options, paddedExhausted);
+    post(options, paddedNoRoute);
+    expect(readUnifiedBusStatus(options).deadLetters).toEqual({
+      source: 'available', pending: 2,
+      reasons: { exhausted: 1, expired: 0, noRoute: 1, other: 0 }, truncated: false });
+    // The canonical `busDeadLetterReason` the dedicated reads apply agrees
+    // letter-for-letter on the same stored bodies.
+    expect(busDeadLetterReason(busDeadLetterReport(paddedExhausted.body))).toBe('exhausted');
+    expect(busDeadLetterReason(busDeadLetterReport(paddedNoRoute.body))).toBe('no-route');
+  });
+
+  it('tallies the same reason buckets the dedicated dead-letters read reports', () => {
+    const options = setup(NOW);
+    post(options, letter('dl-1', 'exhausted'));
+    post(options, letter('dl-2', ' expired '));
+    post(options, letter('dl-3', 'no-route'));
+    post(options, letter('dl-4', 'mystery'));
+    post(options, { id: 'dl-5', from: 'bus-router', to: 'bus.dead-letter', priority: 'P2',
+      ttl: LETTER_TTL, body: { note: 'not a letter' } });
+
+    const status = readUnifiedBusStatus(options).deadLetters;
+    const read = readBusDeadLetters({ root: options.root, now: options.now });
+    expect(read.status).toBe('ok');
+    if (read.status !== 'ok') return;
+    // One letter, one verdict: the status tally's buckets are exactly the
+    // per-letter `reasonKind` the dedicated read classifies through the same
+    // shared classifier, and `pending` is the same total `matched` reports.
+    const readReasons = { exhausted: 0, expired: 0, noRoute: 0, other: 0 };
+    for (const item of read.letters) {
+      readReasons[item.reasonKind === 'no-route' ? 'noRoute' : item.reasonKind]++;
+    }
+    expect(status).toEqual({ source: 'available', pending: read.matched,
+      reasons: readReasons, truncated: false });
   });
 
   it('reports a verified-empty sink on a live store with no letters', () => {

@@ -425,7 +425,7 @@ export async function outsidePrCiBacklogItems(opts: OutsidePrCiBacklogOptions = 
     if (tail.state !== 'read' && tail.state !== 'missing') return [];
     const parsed: OutsidePrJournalParse = tail.state === 'read'
       ? parseOutsidePrOutcomeJournal(tail.text, nowMs)
-      : { verdicts: new Map(), outcomes: [], scan: null, ignored: 0 };
+      : { verdicts: new Map(), outcomes: [], closures: [], scan: null, ignored: 0 };
     const cells = foldOutsidePrCiCells(parsed.outcomes, { nowMs, windowHours });
     // A truncated tail or ignored journal lines can only hide merges —
     // the counts are recorded floors, so prompts say "at least".

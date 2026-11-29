@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendBusInbox, listBusInboxAfter, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
@@ -153,7 +153,9 @@ it('keeps channel posts out of the stream when the identity registry is unreadab
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['direct']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The channel post may be member mail once the registry reads again, so the
+  // checkpoint holds behind it instead of advancing past cursor 1.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 0 });
 });
 
 it('keeps exact-label matching when the identity registry is unreadable', async () => {
@@ -165,7 +167,39 @@ it('keeps exact-label matching when the identity registry is unreadable', async 
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The alias-addressed row may match once the registry reads again, so the
+  // checkpoint holds at cursor 1 rather than advancing past it.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+});
+
+it('replays alias-addressed mail on resume after a registry outage', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
+  const registryFile = join(root, 'agent-identities', 'registry.json');
+  const saved = readFileSync(registryFile, 'utf8');
+  post('first', 'agent:worker-a');
+  post('alias-work', 'wa-alias');
+  post('last', 'agent:worker-a');
+  writeFileSync(registryFile, '{invalid', { mode: 0o600 });
+  // During the outage the degraded --to match streams only literal
+  // agent:worker-a mail; the alias-addressed row holds the checkpoint at 1
+  // while the exact match after it still emits.
+  const down = follow({ to: 'agent:worker-a' });
+  down.expire();
+  const first = await down.pending;
+  expect(first.status).toBe('expired');
+  expect(messages(down.records).map(row => row.envelope.id)).toEqual(['first', 'last']);
+  expect(down.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+  expect(first.cursor).toBe(1);
+  // After the registry recovers, resuming from that checkpoint replays the
+  // alias-addressed row the outage stream could not classify; 'last' is
+  // delivered again, the documented at-least-once cost of the held span.
+  writeFileSync(registryFile, saved, { mode: 0o600 });
+  const up = follow({ after: first.cursor, to: 'agent:worker-a' });
+  up.expire();
+  const second = await up.pending;
+  expect(second.status).toBe('expired');
+  expect(messages(up.records).map(row => row.envelope.id)).toEqual(['alias-work', 'last']);
+  expect(up.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
 });
 
 it('delivers only envelopes citing --job while checkpoints advance past the rest', async () => {
@@ -454,7 +488,9 @@ it('keeps exact-label --from matching when the identity registry is unreadable',
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  // The alias- and handle-sent rows may match once the registry reads again,
+  // so the checkpoint holds at cursor 1 rather than advancing past them.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
 });
 
 it('drops envelopes sent under every registered spelling of --exclude-from', async () => {

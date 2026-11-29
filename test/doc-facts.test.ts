@@ -2,8 +2,11 @@
  * Doc facts: the commands, verbs and flags that agent-facing docs show in
  * inline code must exist in the CLI.
  *
- * Every `phm …` / `ashlr …` code span, and every fenced line that starts with
- * the CLI, in the listed docs and website pages is checked against
+ * Every `phm …` / `ashlr …` code span — and the same argv spelled through the
+ * source runners (`npm run dev --`, `npx tsx src/cli/index.ts`) or the built
+ * entry points (`node bin/ashlr`, `node dist/cli/index.js`), which dispatch
+ * the same command table — plus every fenced line that starts with one of
+ * them, in the listed docs and website pages is checked against
  * the sources of truth: the top-level command must be in TOP_LEVEL_COMMANDS
  * (itself pinned to the dispatch switch by cli-registry-drift.test.ts), a
  * literal second word must be one of the verbs shell completion offers for
@@ -220,6 +223,16 @@ const SITE_PAGES = [
 
 const PRE_LINE = '\u0001';
 
+/** Every spelling a doc uses to hand argv to this CLI: the installed
+ * `phm`/`ashlr` names, the source runners (`npm run dev --`,
+ * `npx tsx src/cli/index.ts`) and the built entry points (`node bin/ashlr`,
+ * `node dist/cli/index.js`). All dispatch TOP_LEVEL_COMMANDS, so a span's
+ * arguments face the same checks whichever launcher spelled them. The prefix
+ * must open the span — `npm run dev -- <command>` placeholders, flag-only
+ * forms (`npm run dev -- --help`) and mid-sentence mentions stay unchecked,
+ * the same skip a `phm --help` span already gets. */
+const CLI_ARGS = /^(?:phm|ashlr|npm run dev --|npx tsx src\/cli\/index\.ts|node bin\/ashlr|node dist\/cli\/index\.js)\s+([a-z][\w-]*)(.*)$/;
+
 /** A doc's text; HTML is reduced to markdown-style code spans and marked <pre> lines. */
 function docText(file: string): string {
   const raw = readFileSync(join(ROOT, file), 'utf8');
@@ -285,7 +298,7 @@ interface Invocation {
   flags: string[];
 }
 
-/** `phm`/`ashlr` invocations in a doc's inline code spans. */
+/** CLI invocations in a doc's inline code spans, under any launcher spelling (CLI_ARGS). */
 function invocations(file: string): Invocation[] {
   const out: Invocation[] = [];
   const lines = docText(file).split('\n');
@@ -304,7 +317,7 @@ function invocations(file: string): Invocation[] {
       : // Table cells escape `|` as `\|`; inside code it still means "or".
         [...text.replace(/\\\|/g, '|').matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
     for (const span of spans) {
-      const head = /^(?:phm|ashlr)\s+([a-z][\w-]*)(.*)$/.exec(span);
+      const head = CLI_ARGS.exec(span);
       if (!head) continue;
       const [, command, tail] = head as unknown as [string, string, string];
       // A literal second word (or an a|b / a/b list of them) right after the
@@ -358,8 +371,31 @@ describe('agent docs name only real CLI commands, verbs and flags', () => {
     expect(bad, 'unknown npm script; fix the documented command').toEqual([]);
   });
 
+  it('keeps install steps on the npm package, not retired release tarballs', () => {
+    // The repo was renamed ashlr-hub -> phantom and the CLI ships as
+    // @ashlr/phantom (docs/QUICKSTART.md). An `npm i -g` aimed at a GitHub
+    // release tarball of the old repo name still resolves but installs a
+    // stale build; agent-facing install lines must name the npm package.
+    const bad: string[] = [];
+    for (const file of [...DOCS, ...SITE_PAGES]) {
+      readFileSync(join(ROOT, file), 'utf8').split('\n').forEach((line, i) => {
+        if (line.includes('ashlr-hub/releases/download')) bad.push(`${file}:${i + 1}: ${line.trim()}`);
+      });
+    }
+    expect(bad, 'retired ashlr-hub release URL; install with `npm install -g @ashlr/phantom`').toEqual([]);
+  });
+
   it('finds invocations to check', () => {
     expect(all.length).toBeGreaterThan(50);
+  });
+
+  it('covers the source and built launchers contributor docs use', () => {
+    // The contributor path runs the CLI as `npm run dev -- …` from a checkout
+    // or `node bin/ashlr …` from a build, not only `phm …`; if a launcher
+    // spelling stops matching, those docs go back to unchecked silently.
+    const spans = all.map((inv) => inv.span);
+    expect(spans.some((s) => s.startsWith('npm run dev --'))).toBe(true);
+    expect(spans.some((s) => s.startsWith('node bin/ashlr'))).toBe(true);
   });
 
   it('every documented command is dispatched', () => {

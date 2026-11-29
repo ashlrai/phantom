@@ -87,6 +87,16 @@ on this computer, and changes nothing. A fact it cannot confirm (Tailscale
 missing, the node list on another computer) is `unknown` with the reason. The
 desktop Computers pane shows the same rows as cards.
 
+`phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]` hands one
+queued job to another computer. The job must be one `phm nodes plan` assigns
+to that computer; the `queue/nodes-dispatch.off` file or `ORCH_OFF` in the
+runs directory refuses first, this computer's own jobs stay with the local
+launcher, and an unreachable computer, a missing lane CLI or a signed-out
+lane never starts. No remote runner is connected yet, so a dispatch that
+passes the plan checks answers `dry-run` with the steps it would run and
+starts nothing; `--dry-run` asks for that plan even when a runner is
+connected. Exit 0 for dry-run or started, 1 for refused, 2 for bad usage.
+
 Then run one bounded worker batch:
 
 ```sh
@@ -237,10 +247,10 @@ and continues to report observed jobs and dispatcher state. No profile means no
 prepopulated lane roster. A declaration cannot install an executor, change its
 capacity, or grant dispatch or billing authority.
 
-The optional `nodes` array declares the host profiles shown by the Fleet Nodes
-CLI and desktop. A declaration can describe a host that is still offline; only
-the live registry marks a host ready. Without configured profiles, only observed
-hosts are listed.
+The optional `nodes` array declares the host profiles shown by `phm fleet
+nodes` and the desktop. A declaration can describe a host that is still
+offline; only the live registry marks a host ready. Without configured
+profiles, only observed hosts are listed.
 
 Open **Company overview** from the Fleet hub, choose **Company** in the pane
 menu, or open `/verse/?pane=company`. The read-only view combines the recorded
@@ -529,7 +539,16 @@ the shared work-feed query instead —
 `--since`, `--before`, `--contains` and `--limit` — the same
 `parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
 HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated
-read. `peers mesh` takes no filters.
+read. `peers mesh` takes no filters. `peers read --frame <cli>` and
+`peers work-feed --frame <cli>` attach the same bounded untrusted-data
+block every bus read's `--frame` produces as `framed` on the JSON page —
+peer mail under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers, one
+`[priority id=… from … to …]` bracket and scrubbed summary per admitted
+envelope (the wire callsign/topic labels are routing labels the admission
+ledger proved were sent, never authenticated identity), the feed under the
+shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
+peer content as marked-untrusted data in a single block. `peers mesh` and
+every other verb refuse `--frame`.
 
 Channel proposals preview by default; `--apply` and identity registration record
 local drafts. Actual bot/channel provisioning needs a reviewed provisioner and

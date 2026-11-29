@@ -326,6 +326,20 @@ describe('chooseNodeForLane', () => {
     expect(chooseNodeForLane(view, 'local-model')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready' });
   });
 
+  it('local-model ignores omlx-* caps outside the advertised family', () => {
+    // `phm node join --caps` accepts any well-formed cap name, so a typo or a
+    // pack-style name can land in the registry. LOCAL_MODEL_CAPS is the
+    // catalog's whitelist — "anything else named omlx-* is not ours" — and a
+    // node advertising `omlx-typo` must not read as local-model ready.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry([
+      node('node-a'),
+      node('node-b', { caps: ['omlx-typo', 'omlx-chat'] }),
+      node('node-c', { caps: ['omlx-frontier'] }),
+    ])));
+    expect(nodesThatCanTake(view, 'local-model').map(row => row.name)).toEqual(['node-c']);
+    expect(chooseNodeForLane(view, 'local-model')).toMatchObject({ node: 'node-c', target: 'remote', reason: 'remote-ready' });
+  });
+
   it('market lane names resolve to the remote caps the claim bridge requires', () => {
     // `codex-personal`/`claude-max` are queue lanes, not advertised caps: the
     // claim bridge, `phm nodes plan` and the fleet resource plan all resolve
@@ -420,10 +434,19 @@ describe('phm nodes', () => {
     expect((await run(['--can-take', 'codex-personal'])).out).toContain('Suggested computer: node-b.');
   });
 
-  it('says "Only this Mac." when no other computer is known', async () => {
+  it('--can-take=<lane> spells the same flag as --can-take <lane>', async () => {
+    const json = JSON.parse((await run(['--can-take=codex', '--json'])).out);
+    expect(json.canTake).toBe('codex');
+    expect(json.nodes.map((row: { name: string }) => row.name)).toEqual(['node-a', 'node-b']);
+    expect(json.placement).toMatchObject({ lane: 'codex', node: 'node-b', target: 'remote' });
+    vi.restoreAllMocks();
+    expect((await run(['--can-take=gemini'])).out).toBe('No computer can take a gemini job now. Run `phm nodes` to see why.');
+  });
+
+  it('says "Only this computer." when no other computer is known', async () => {
     const solo = await run([], deps(tailnet([]), NO_POOL));
-    expect(solo.out.split('\n')).toContain('Only this Mac.');
-    expect((await run([])).out).not.toContain('Only this Mac.');
+    expect(solo.out.split('\n')).toContain('Only this computer.');
+    expect((await run([])).out).not.toContain('Only this computer.');
     expect(JSON.parse((await run(['--json'], deps(tailnet([]), NO_POOL))).out).schema).toBe('phantom.nodes-view.v1');
   });
 
@@ -433,7 +456,8 @@ describe('phm nodes', () => {
       'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | jobs 0',
     ].join('\n'));
     vi.restoreAllMocks();
-    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--json', '--json']]) {
+    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
+      ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
       expect(await run(bad)).toMatchObject({ code: 2, err: 1 });
       vi.restoreAllMocks();
     }

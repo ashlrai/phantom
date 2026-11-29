@@ -46,7 +46,8 @@ export const NODE_BRIDGE_CALL_MS = 12_000;
 export const NODE_BRIDGE_PASS_BUDGET_MS = 25_000;
 
 const JID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const HOST_BOUND = ['RQ-FIX-MAIN-', 'RQ-REL-', 'RQ-DESK-', 'RQ-BATCH-'];
+/** Ready-row prefixes bound to this host: the bridge never offers them to a node, and the offload plan mirrors that. */
+export const NODE_BRIDGE_HOST_BOUND = ['RQ-FIX-MAIN-', 'RQ-REL-', 'RQ-DESK-', 'RQ-BATCH-'];
 const DATA_CLASSES: Record<string, number> = { public: 0, internal: 1, confidential: 2, restricted: 3 };
 /** work_market.py's clearance for a remote built-in executor. */
 const REMOTE_CLEARANCE = 'internal';
@@ -254,7 +255,7 @@ export function planNodeBridge(input: BridgeRouterView & {
     if (row.invalid) reasons.push(row.invalid);
     else {
       if (seen.has(row.job)) reasons.push('duplicate_row');
-      if (HOST_BOUND.some(p => row.job.startsWith(p))) reasons.push('host_bound_job');
+      if (NODE_BRIDGE_HOST_BOUND.some(p => row.job.startsWith(p))) reasons.push('host_bound_job');
       if (input.claimed(row.job)) reasons.push('local_claim_present');
       if (spec['exclusive'] === true) reasons.push('exclusive');
       if (LOCAL_LANES.has(lane) || LOCAL_LANES.has(row.lane)) reasons.push('local_execution_required');
@@ -370,6 +371,41 @@ export function nodeBridgeReadiness(host: NodeBridgeHost): string | null {
   if (!dispatcher.includes('SKIP_BATCHED') || !dispatcher.includes('LEASE_ORPHANED') ||
       !dispatcher.includes('dispatchd.tick.lock') || !dispatcher.includes('batcher.BATCH_PREFIX')) return 'dispatcher-lease-unsupported';
   return null;
+}
+
+/**
+ * The operator-facing remediation for each `inert` reason a bridge report can
+ * carry, or null for a code this build does not know. `configPath` is the
+ * bridge config path spelled for the operator (contracted to `~` on a default
+ * install); callers pass the same label the help and error text use.
+ */
+export function nodeBridgeInertFix(reason: string | null, configPath = '~/.ashlr/node-bridge.json'): string | null {
+  switch (reason) {
+    case 'bridge-owner-unset':
+      return `Pass --owner <scope> or set "owner" in ${configPath} to name the scope this bridge claims ready rows for.`;
+    case 'bridge-config-invalid':
+      return `${configPath} is not a valid bridge config; it must hold {"enabled": true, "owner": "<scope>"}.`;
+    case 'bridge-disabled':
+      return `Set "enabled": true in ${configPath} for --apply to claim; a dry run already lists what would offload.`;
+    case 'pool-config-invalid':
+      return 'The node pool config (node-pool/config.json under the Phantom home) could not be read; repair or remove it so the bridge can resolve its router.';
+    case 'not-pool-primary':
+      return 'Only the pool primary claims ready rows for nodes; run the bridge on the primary.';
+    case 'owner-not-pool-scope':
+      return 'The --owner scope does not match this pool\'s owner; omit --owner to use the pool scope.';
+    case 'router-unavailable':
+      return 'The node router is unavailable; check the node registry or pool config the bridge reads.';
+    case 'stopped':
+      return 'A KILL/PAUSE marker or queue/NODE_BRIDGE_OFF is present; remove it to let the bridge claim.';
+    case 'queue-absent':
+      return 'No queue/ready.tsv exists on this host; the bridge only runs where the dispatcher queue lives.';
+    case 'dispatcher-absent':
+      return 'No dispatcher is installed at ~/.ashlr-runs/bin/dispatchd.py; install it before bridging ready rows.';
+    case 'dispatcher-lease-unsupported':
+      return 'The installed dispatchd.py predates the lease protocol the bridge needs; update the dispatcher to enable it.';
+    default:
+      return null;
+  }
 }
 
 const LOCK_SCRIPT = `import fcntl,sys,time

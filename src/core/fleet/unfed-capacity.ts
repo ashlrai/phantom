@@ -2,11 +2,13 @@
  * Per-resource utilization and unfed capacity for the shared work queue
  * (RQ-SHARED-QUEUE-1). A resource is unfed when it has free slots while
  * runnable rows wait under another lane's hint. Pure: text in, report out.
- * Counts and reason codes only; no job ids, task text or credentials.
+ * Counts, reason codes and bounded fleet-stop reason text only; no job ids,
+ * task text or credentials.
  */
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
 import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
+import { parsePauseFile } from './pause-state.js';
 import { derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
@@ -30,6 +32,17 @@ export interface UnfedResource {
   unfed: boolean | null;
   /** Why those rows did not run here, by reason code. Empty when neither the dispatcher nor derivable market inputs say. */
   blocked: Record<string, number>;
+  /**
+   * Waiting-elsewhere rows this lane does not reject — the
+   * `deferred_after_selection` blocked count: rows eligible on paper that
+   * still waited (deferral, batch limit, tick end, or a pre-choose gate the
+   * view cannot see). Rows the dispatcher's disk reuse-only gate deferred
+   * carry the observed `disk_guarded` code instead and never count here.
+   * Null when per-row eligibility was never evaluated: `waitingElsewhere`
+   * is unknown, or the lane recorded no blocked codes at all, so "does not
+   * reject" cannot be told from "never checked".
+   */
+  feedable: number | null;
 }
 
 export interface UnfedHistoryLane {
@@ -96,7 +109,7 @@ export type UnfedClaims = {
   /** overridden count by hinted->launched lane and reason, largest first. */
   lanes: UnfedClaimLane[];
 } & (
-  | { available: false; truncated: false; claimed: null; overridden: null }
+  | { available: false; truncated: false; claimed: null; overridden: null; unclaimedLaunches: null }
   | {
     available: true;
     /** True when the ledger exceeded the retained tail: counts are a lower bound. */
@@ -105,6 +118,15 @@ export type UnfedClaims = {
     claimed: number;
     /** Of those, launches that left their hinted lane (a lane_override was recorded). */
     overridden: number;
+    /**
+     * `launch` receipts in the window no claim record could pair with —
+     * launches the ledger proves happened but whose hint/override detail was
+     * never journaled (a dispatcher predating claim journaling, or a launch
+     * outside the market's claim path). `claimed: 0` beside a positive
+     * count here means launch activity is real and override accounting is
+     * unknown — never that nothing launched.
+     */
+    unclaimedLaunches: number;
   }
 );
 
@@ -187,6 +209,45 @@ export interface UnfedRejections {
   byReason: Record<string, number>;
 }
 
+/** One hinted->target lane pair Leader re-hints took in the window, with its reason. */
+export interface UnfedRerouteLane {
+  /** Hint the row carried before the re-hint; null for open (undeclared) work. */
+  from: string | null;
+  /** Lane the Leader re-hinted the row toward. */
+  to: string;
+  /** Expiring-quota reason that drove the move (expiring_included_quota or expiring_reset_bank). */
+  reason: string;
+  /** queue_reroute receipts that took this route. */
+  receipts: number;
+  /** Distinct jobs among those receipts. */
+  jobs: number;
+}
+
+/**
+ * queue_reroute accounting over the window's work-market.jsonl rows: the
+ * Leader's own lane moves. routeExpiringCapacity re-hints READY rows toward
+ * under-target included lanes ahead of an expiring quota deadline and
+ * appends one receipt per moved row — an event the market's route_decision
+ * stream never records, so `overrides`, `claims` and `decisionOutcomes`
+ * cannot see it, and the rewritten hint then reads as an ordinary
+ * preferred_lane the market honored. Each receipt is one applied re-hint
+ * (a route_decision re-states every waiting job each tick; a re-hint
+ * happens once per move), so every valid row counts while `jobs` reports
+ * the distinct jobs touched.
+ */
+export interface UnfedReroutes {
+  /** False when metrics/work-market.jsonl is absent or unreadable. */
+  available: boolean;
+  /** Valid queue_reroute receipts in the window. */
+  receipts: number;
+  /** Distinct jobs the receipts re-hinted. */
+  jobs: number;
+  /** Receipts by expiring-quota reason code. */
+  byReason: Record<string, number>;
+  /** Receipts by hinted->target lane and reason, largest first. */
+  lanes: UnfedRerouteLane[];
+}
+
 export interface UnfedReport {
   schema: typeof FLEET_UNFED_SCHEMA;
   readOnly: true;
@@ -221,6 +282,15 @@ export interface UnfedReport {
    * fallback evidence. Null when no stop is recorded.
    */
   fleetStop: FleetStopCode | null;
+  /**
+   * Why the recorded fleet stop fired, in the dispatcher's own words where
+   * it kept them: the PAUSE file's parsed reasons (the same parse
+   * pause-state.ts applies), the admission gate's reasons, the joined
+   * `admission.reason`, or the cap/launch-budget comparison — bounded plain
+   * text assembled only from status.json's own fields. Null when no stop
+   * was recorded or the stop kept no readable detail.
+   */
+  fleetStopWhy: string | null;
   /** Ready rows still waiting (market-evaluated rows; see invalidRows). */
   waiting: number | null;
   /**
@@ -233,9 +303,27 @@ export interface UnfedReport {
    * while still being listed here.
    */
   invalidRows: number | null;
+  /**
+   * Market-evaluated waiting rows whose job id carries the dispatcher's
+   * `.diskguard` mark in queue/run — dispatchd's disk reuse-only gate
+   * deferred them before market selection and has not launched them since
+   * (the mark clears on launch). Derived reports record them under the
+   * `disk_guarded` blocked code and never as `feedable`. Null when the
+   * queue/run listing or ready.tsv is unavailable.
+   */
+  diskGuardedRows: number | null;
   unfedLanes: string[];
   /** Upper bound from lane headroom and waiting rows, capped by total waiting work. */
   unfedSlots: number | null;
+  /** Unfed lanes with at least one waiting-elsewhere row they do not reject. */
+  feedableLanes: string[];
+  /**
+   * Upper bound on slots feedable work could fill: each unfed lane's smaller
+   * count of headroom and feedable rows, capped by total waiting work because
+   * lanes can see the same rows. Null when any lane's feedable count is
+   * unknown, or the waiting total cannot bound a positive estimate.
+   */
+  feedableSlots: number | null;
   resources: UnfedResource[];
   /** Whether older work-market journal bytes were omitted from the window folds. */
   marketTruncated: boolean;
@@ -248,6 +336,8 @@ export interface UnfedReport {
   decisionOutcomes: UnfedDecisionOutcomes;
   /** Per-lane rejection accounting over the same window's route_decision rows. */
   rejections: UnfedRejections;
+  /** Leader re-hint accounting over the same window's queue_reroute rows. */
+  reroutes: UnfedReroutes;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -324,13 +414,82 @@ function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode 
   return global ? 'global_admission' : null;
 }
 
+/** One line of dispatcher- or operator-authored reason text, bounded for the report. */
+function clipReason(value: string, max = 240): string {
+  const plain = Array.from(value, char => {
+    const code = char.codePointAt(0)!;
+    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
+  }).join('').replace(/\s+/g, ' ').trim();
+  const points = Array.from(plain);
+  return points.length > max ? `${points.slice(0, max - 1).join('')}…` : plain;
+}
+
+/**
+ * The recorded reason a tick's fleet stop fired, assembled only from
+ * status.json's own fields: the `paused` marker parsed exactly like the
+ * PAUSE file pause-state.ts reads, the same-tick admission block's
+ * `gate_reason`/`reason`, and — when the dispatcher kept no reason string —
+ * the cap and launch-budget comparisons fleetStopVerdict already reads.
+ * Null when the stop carried no readable detail; the caller keeps its
+ * generic wording rather than inventing a cause.
+ */
+function stopWhy(data: Record<string, unknown>): string | null {
+  const clauses: string[] = [];
+  const paused = data.paused;
+  if (typeof paused === 'string' && paused.trim().length > 0) {
+    const p = parsePauseFile(paused);
+    const since = p.since === null ? '' : `, since ${p.since}`;
+    clauses.push(p.reasons.length > 0
+      ? `pause file: ${clipReason(p.reasons.join('; '))}${since}`
+      : `pause file on${since}`);
+  } else if (paused === true) {
+    clauses.push('pause file on');
+  } else if (paused) {
+    clauses.push('pause recorded');
+  }
+  const admission = isRecord(data.admission) ? data.admission : null;
+  // The same tick guard fleetStopVerdict applies: a stale or foreign
+  // admission block is not this tick's stop evidence.
+  const tickAdmission = admission !== null &&
+    (admission.ts === undefined || admission.ts === data.last_tick) ? admission : null;
+  const gate = tickAdmission?.gate_reason;
+  if (typeof gate === 'string' && gate.trim().length > 0) {
+    clauses.push(`admission gate: ${clipReason(gate)}`);
+  }
+  const reason = tickAdmission?.reason;
+  if (clauses.length === 0 && typeof reason === 'string' && reason.trim().length > 0) {
+    clauses.push(clipReason(reason));
+  }
+  if (clauses.length === 0 && tickAdmission !== null) {
+    const launched = Array.isArray(data.launched_this_tick) ? data.launched_this_tick.length : null;
+    const claimLimit = count(tickAdmission.claim_limit) ? tickAdmission.claim_limit : null;
+    if (launched !== null && claimLimit !== null && launched >= claimLimit) {
+      clauses.push(`launch budget spent: ${launched} launches reached claim_limit ${claimLimit}`);
+    }
+    const cap = count(tickAdmission.cap) ? tickAdmission.cap : null;
+    const running = count(tickAdmission.running) ? tickAdmission.running : null;
+    if (cap !== null && running !== null && running >= cap) {
+      clauses.push(`fleet cap reached: running ${running} >= cap ${cap}`);
+    }
+  }
+  return clauses.length === 0 ? null : clipReason(clauses.join('; '), 400);
+}
+
 /**
  * The current picture from queue/status.json and queue/ready.tsv (null when unavailable).
  * Throws when status.json has no usable lanes map. `market` carries the
  * dispatcher's own input files; when present and slots.json parses, a derived
  * report recomputes per-lane reason codes instead of leaving them unknown.
+ * `diskGuarded` is the set of job ids carrying the dispatcher's `.diskguard`
+ * mark (see `diskGuardedJobIds` in lane-starve.ts); when it is a set, derived
+ * blocked codes name the observed disk gate (`disk_guarded`) for those rows
+ * instead of the post-selection deferral they never reached, and the report
+ * totals them in `diskGuardedRows`. Pass `null`/omit when the queue/run
+ * listing is unavailable — the counts then stay null, never a guessed zero.
+ * Published `unfed_capacity` blocks stay the dispatcher's own verdict: the
+ * live mark set is not folded into them.
  */
-export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections'> {
+export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
   const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
@@ -391,18 +550,43 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
       } else if (view !== null) {
         for (const row of hints.rows) {
           if (row.hint === lane) continue;
-          for (const code of derivedRowCodes(row, lane, view)) blocked[code] = (blocked[code] ?? 0) + 1;
+          const rowCodes = derivedRowCodes(row, lane, view);
+          const guarded = diskGuarded != null && diskGuarded.has(row.id);
+          for (const code of rowCodes) {
+            // A disk-guarded row the market would have passed did not wait on
+            // a post-selection gate — dispatchd's disk reuse-only mark
+            // deferred it before the market ran. Name the observed gate so
+            // feedable does not count a row that cannot launch.
+            const effective = guarded && code === 'deferred_after_selection' ? 'disk_guarded' : code;
+            blocked[effective] = (blocked[effective] ?? 0) + 1;
+          }
+          // The mark is observed evidence independent of the market replay:
+          // a guarded row this lane would reject anyway still records it.
+          if (guarded && !rowCodes.includes('deferred_after_selection')) {
+            blocked['disk_guarded'] = (blocked['disk_guarded'] ?? 0) + 1;
+          }
         }
       }
     }
     resources.push({
       lane, running: value.running, target, held, utilization: utilization(value.running, target), headroom,
       readyHinted, waitingElsewhere, unfed: canBeUnfed && (waitingElsewhere === null ? null : waitingElsewhere > 0), blocked,
+      // `deferred_after_selection` is the one blocked code that means "this
+      // lane did not reject the row" — every other code is a rejection. A
+      // lane with waiting rows elsewhere but no blocked codes at all never
+      // had per-row eligibility evaluated, so its feedable count stays
+      // unknown rather than reading as zero.
+      feedable: waitingElsewhere === null ? null
+        : waitingElsewhere === 0 ? 0
+        : Object.keys(blocked).length === 0 ? null
+        : blocked['deferred_after_selection'] ?? 0,
     });
   }
   resources.sort((a, b) => a.lane.localeCompare(b.lane));
   const unfed = resources.filter(r => r.unfed === true);
   const slotBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.waitingElsewhere ?? 0), 0);
+  const feedableBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.feedable ?? 0), 0);
+  const fleetStop = stop ?? publishedFleetStop(resources);
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
@@ -410,12 +594,18 @@ export function currentUnfed(statusJson: string, readyTsv: string | null, market
     derivedReasons: ctx !== null && readyTsv !== null,
     statusAsOf,
     statusFresh,
-    fleetStop: stop ?? publishedFleetStop(resources),
+    fleetStop,
+    fleetStopWhy: fleetStop === null ? null : stopWhy(data),
     waiting,
     invalidRows: strict?.invalid ?? null,
+    diskGuardedRows: diskGuarded == null || hints === null ? null
+      : hints.rows.reduce((n, row) => n + (diskGuarded.has(row.id) ? 1 : 0), 0),
     unfedLanes: unfed.map(r => r.lane),
     unfedSlots: resources.some(r => r.unfed === null) ? null
       : waiting === null ? (slotBound === 0 ? 0 : null) : Math.min(waiting, slotBound),
+    feedableLanes: unfed.filter(r => (r.feedable ?? 0) > 0).map(r => r.lane),
+    feedableSlots: resources.some(r => r.feedable === null) ? null
+      : waiting === null ? (feedableBound === 0 ? 0 : null) : Math.min(waiting, feedableBound),
     resources,
   };
 }
@@ -621,18 +811,23 @@ export function foldMarketOverrides(jsonl: string | null, nowMs: number, windowH
  * Each re-launched job attempt counts again. Timestamps are
  * the ledger's ISO strings (parseLedgerTs handles dispatchd's %z offset);
  * rows outside the window, malformed fields and non-claim events are skipped.
- * Null text means the file was absent or unreadable. Counts and lane/reason
- * codes only; no job ids, task text or credentials.
+ * A `launch` receipt no claim record can pair with still counts, as
+ * `unclaimedLaunches`: every dispatcher version writes `launch`, but only
+ * the dedupe protocol writes `claim`, so a ledger from an older pinned
+ * dispatcher shows real launch activity here while `claimed` stays zero —
+ * override accounting unknown, never "nothing launched". Null text means
+ * the file was absent or unreadable. Counts and lane/reason codes only; no
+ * job ids, task text or credentials.
  */
 export function foldClaimOverrides(
   jsonl: string | null, nowMs: number, windowHours: number, truncated = false,
 ): UnfedClaims {
   if (jsonl === null) {
-    return { available: false, truncated: false, claimed: null, overridden: null, byReason: {}, lanes: [] };
+    return { available: false, truncated: false, claimed: null, overridden: null, unclaimedLaunches: null, byReason: {}, lanes: [] };
   }
   const tally: UnfedClaims = {
     available: true, truncated,
-    claimed: 0, overridden: 0, byReason: {}, lanes: [],
+    claimed: 0, overridden: 0, unclaimedLaunches: 0, byReason: {}, lanes: [],
   };
   const since = nowMs - windowHours * 3_600_000;
   const pairs = new Map<string, UnfedClaimLane>();
@@ -660,7 +855,13 @@ export function foldClaimOverrides(
     }
     if (at < since || (event === 'launch' && !supersedes)) continue;
     const claim = event === 'launch' ? pending?.row : row;
-    if (!claim || claim.lane !== lane) continue;
+    if (!claim || claim.lane !== lane) {
+      // Only a `launch` receipt reaches this branch — claim/batch_claim rows
+      // always pair with themselves — so it is launch activity the claim
+      // fold cannot attribute rather than a row to drop.
+      if (event === 'launch') tally.unclaimedLaunches++;
+      continue;
+    }
     tally.claimed++;
     const reason = claim.lane_override;
     if (typeof reason !== 'string' || !CODE.test(reason)) continue;
@@ -835,6 +1036,88 @@ export function foldRouteRejections(
   return report;
 }
 
+/** The fixed first reason code on every queue_reroute receipt (docs/QUEUE.md). */
+const REROUTE_MARKER = 'resource_plan_under_target';
+/** Expiring-quota reason codes the writer records begin with this prefix. */
+const REROUTE_EXPIRING_PREFIX = 'expiring_';
+
+/**
+ * Fold `queue_reroute` rows from metrics/work-market.jsonl over a window:
+ * the Leader's re-hints of READY rows toward under-target included lanes
+ * (resource-queue-route.ts), recorded outside the market's route_decision
+ * stream, so the overrides, claims and decision-outcome folds never see
+ * them — and the rewritten preferred_lane then reads as an ordinary hint
+ * the market honored. Each valid receipt counts once: unlike a
+ * route_decision it is not re-stated every tick, it is one applied lane
+ * move. Validation follows the writer's contract exactly — schema
+ * 'work-market.v1', event 'queue_reroute', an epoch-seconds `ts` inside
+ * the window, a bounded job id, `preferred_lane` present and null-or-lane
+ * (open-hint rows reroute too), a lane-id `target_lane`, a parseable
+ * `deadline_at`, non-negative integer `running`/`target` counts, and
+ * `reason_codes` carrying the writer's marker plus at least one
+ * 'expiring_*' code. Malformed rows are skipped, never guessed. Counts,
+ * lane and reason codes only; no job ids, task text or credentials. Null
+ * text means the file was absent or unreadable.
+ */
+export function foldReroutes(jsonl: string | null, nowMs: number, windowHours: number): UnfedReroutes {
+  const tally: UnfedReroutes = { available: jsonl !== null, receipts: 0, jobs: 0, byReason: {}, lanes: [] };
+  if (jsonl === null) return tally;
+  const until = nowMs / 1000;
+  const since = until - windowHours * 3600;
+  const jobs = new Set<string>();
+  const pairs = new Map<string, { from: string | null; to: string; reason: string; receipts: number; jobSet: Set<string> }>();
+  for (const line of jsonl.split('\n')) {
+    // Cheap prefilter: re-hints are rare next to route decisions.
+    if (!line.includes('"queue_reroute"')) continue;
+    let row: unknown;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (!isRecord(row) || row.schema !== 'work-market.v1' || row.event !== 'queue_reroute') continue;
+    const ts = row.ts;
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < since || ts > until) continue;
+    const job = row.job;
+    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
+    if (!('preferred_lane' in row)) continue;
+    const preferred = row.preferred_lane;
+    const from = preferred === null ? null : laneField(preferred);
+    if (preferred !== null && from === null) continue;
+    const to = laneField(row.target_lane);
+    if (to === null) continue;
+    const deadline = row.deadline_at;
+    if (typeof deadline !== 'string' || deadline === '' || !Number.isFinite(Date.parse(deadline))) continue;
+    if (!count(row.running) || !count(row.target)) continue;
+    const rawCodes = row.reason_codes;
+    if (!Array.isArray(rawCodes)) continue;
+    let marker = false;
+    const expiring = new Set<string>();
+    for (const code of rawCodes.slice(0, MAX_CODES)) {
+      if (typeof code !== 'string' || !CODE.test(code)) continue;
+      if (code === REROUTE_MARKER) marker = true;
+      else if (code.startsWith(REROUTE_EXPIRING_PREFIX)) expiring.add(code);
+    }
+    if (!marker || expiring.size === 0) continue;
+    tally.receipts++;
+    jobs.add(job);
+    for (const reason of expiring) {
+      if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
+        tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
+      }
+      const key = `${from ?? ''}\t${to}\t${reason}`;
+      const entry = pairs.get(key) ?? { from, to, reason, receipts: 0, jobSet: new Set<string>() };
+      entry.receipts++;
+      entry.jobSet.add(job);
+      pairs.set(key, entry);
+    }
+  }
+  tally.jobs = jobs.size;
+  tally.lanes = [...pairs.values()]
+    .map(({ jobSet, ...entry }) => ({ ...entry, jobs: jobSet.size }))
+    .sort((a, b) => b.receipts - a.receipts || b.jobs - a.jobs
+      || (a.from ?? '').localeCompare(b.from ?? '')
+      || a.to.localeCompare(b.to) || a.reason.localeCompare(b.reason))
+    .slice(0, MAX_OVERRIDE_LANES);
+  return tally;
+}
+
 const MAX_OVERRIDE_LANES = 16;
 
 const topCodes = (blocked: Record<string, number>): string =>
@@ -847,7 +1130,7 @@ export function renderUnfed(report: UnfedReport): string[] {
     const use = r.utilization === null ? 'no target' : `${Math.round(r.utilization * 100)}%`;
     const state = r.held ? '  HELD'
       : r.unfed === null ? `  UNFED?: ${r.headroom} free, elsewhere rows unknown`
-      : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}` : '';
+      : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}, ${r.feedable === null ? 'feedable unknown' : `${r.feedable} feedable`}` : '';
     lines.push(`${r.lane}  ${r.running}/${r.target} running (${use}), ${r.readyHinted ?? 'unknown'} hinted here${state}`);
   }
   for (const lane of report.resourcePlan ?? []) {
@@ -855,11 +1138,30 @@ export function renderUnfed(report: UnfedReport): string[] {
     lines.push(`plan ${lane.lane}: ${lane.running ?? 'unknown'}/${lane.target ?? 'unknown'} running, ${lane.unfedSlots ?? 'unknown'} unfilled plan slots with waiting work`);
   }
   if (report.resources.length === 0) lines.push('No lanes in queue/status.json.');
-  lines.push(report.unfedSlots === null
-    ? `Unfed capacity unknown: ${report.waiting ?? 'unknown'} rows waiting.`
-    : report.unfedLanes.length === 0
-    ? `No unfed capacity: ${report.waiting ?? 'unknown'} rows waiting.`
-    : `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`);
+  if (report.unfedSlots === null) {
+    lines.push(`Unfed capacity unknown: ${report.waiting ?? 'unknown'} rows waiting.`);
+  } else if (report.unfedLanes.length === 0) {
+    lines.push(`No unfed capacity: ${report.waiting ?? 'unknown'} rows waiting.`);
+  } else {
+    // feedableSlots qualifies the unfed bound: zero means every unfed lane
+    // rejects each row waiting elsewhere — unless a fleet stop, not lane
+    // eligibility, kept the rows from running, in which case the stop line
+    // below already says why nothing was feedable. Disk-guarded rows are
+    // named separately: they are held by dispatchd's disk gate, not by a
+    // lane's market verdict.
+    let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
+    if (report.feedableSlots === 0 && report.fleetStop === null) {
+      unfedLine += report.diskGuardedRows !== null && report.diskGuardedRows > 0
+        ? ' Every row waiting elsewhere is lane-rejected or disk-guarded.'
+        : ' Unfed lanes reject every row waiting elsewhere.';
+    } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
+      unfedLine += ` Up to ${report.feedableSlots} feedable slot(s) across ${report.feedableLanes.join(', ')}.`;
+    }
+    lines.push(unfedLine);
+  }
+  if (report.diskGuardedRows !== null && report.diskGuardedRows > 0) {
+    lines.push(`Disk guard: ${report.diskGuardedRows} waiting row(s) carry queue/run/*.diskguard — dispatchd's disk reuse-only gate deferred them before market selection; the mark clears when the job launches.`);
+  }
   if (report.statusFresh === false) {
     lines.push(report.statusAsOf === null
       ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
@@ -869,9 +1171,10 @@ export function renderUnfed(report: UnfedReport): string[] {
     lines.push(`${report.invalidRows} ready row(s) fail work-market validation (job id, tier or requirements) and can never launch; fix or drop them.`);
   }
   if (report.fleetStop !== null) {
+    const why = report.fleetStopWhy;
     lines.push(report.fleetStop === 'admission_stopped'
-      ? 'Fleet admission stopped (pause, disk guard or load gate): the market was not evaluated this tick.'
-      : 'Fleet admission closed at the global cap or launch budget: rows evaluated after the limit record global_admission.');
+      ? `Fleet admission stopped${why === null ? ' (pause, disk guard or load gate)' : ` (${why})`}: the market was not evaluated this tick.`
+      : `Fleet admission closed${why === null ? ' at the global cap or launch budget' : ` (${why})`}: rows evaluated after the limit record global_admission.`);
   }
   if (report.source === 'derived') {
     lines.push(report.derivedReasons
@@ -882,7 +1185,7 @@ export function renderUnfed(report: UnfedReport): string[] {
   }
   const h = report.history;
   if (report.marketTruncated) {
-    lines.push(`Last ${h.windowHours}h: work-market journal tail only. History, route decisions, rejections and linked outcomes may be incomplete.`);
+    lines.push(`Last ${h.windowHours}h: work-market journal tail only. History, route decisions, re-hints, rejections and linked outcomes may be incomplete.`);
   }
   if (!h.available) lines.push(`Last ${h.windowHours}h: no metrics/work-market.jsonl history.`);
   else if (h.lanes.length === 0) lines.push(`Last ${h.windowHours}h: no unfed ticks recorded.`);
@@ -905,6 +1208,17 @@ export function renderUnfed(report: UnfedReport): string[] {
       }
     }
   }
+  const rr = report.reroutes;
+  if (rr.available) {
+    if (rr.receipts === 0) lines.push(`Last ${h.windowHours}h: no queue re-hints recorded.`);
+    else {
+      lines.push(`Last ${h.windowHours}h: ${rr.receipts} queue re-hint(s) moved ${rr.jobs} job(s) toward expiring-quota lanes.`);
+      lines.push(`  re-hint reasons: ${topCodes(rr.byReason)}`);
+      for (const l of rr.lanes.slice(0, 3)) {
+        lines.push(`  ${l.from ?? 'open'} -> ${l.to} (${l.reason}): ${l.receipts} re-hint(s)`);
+      }
+    }
+  }
   const j = report.rejections;
   if (j.available && j.decided > 0) {
     const nowhere = j.unrouted > 0 ? `, ${j.unrouted} routed nowhere` : '';
@@ -921,9 +1235,18 @@ export function renderUnfed(report: UnfedReport): string[] {
   if (!c.available) {
     lines.push(`Last ${h.windowHours}h: claim counts unknown — metrics/jobs.jsonl is missing or unreadable.`);
   } else {
-    if (c.claimed === 0) lines.push(`Last ${h.windowHours}h: no claims recorded${c.truncated ? ' (ledger tail only)' : ''}.`);
-    else {
-      lines.push(`Last ${h.windowHours}h: ${c.claimed} claim(s) launched, ${c.overridden} left their hinted lane${c.truncated ? ' (ledger tail only)' : ''}.`);
+    const tail = c.truncated ? ' (ledger tail only)' : '';
+    if (c.claimed === 0 && c.unclaimedLaunches === 0) {
+      lines.push(`Last ${h.windowHours}h: no claims recorded${tail}.`);
+    } else if (c.claimed === 0) {
+      // Launch receipts exist but no claim record covers them: launches are
+      // real, their hint/override detail was never journaled — unknown, not zero.
+      lines.push(`Last ${h.windowHours}h: ${c.unclaimedLaunches} launch(es) recorded without claim detail${tail}; whether they left their hinted lane is unknown.`);
+    } else {
+      lines.push(`Last ${h.windowHours}h: ${c.claimed} claim(s) launched, ${c.overridden} left their hinted lane${tail}.`);
+      if (c.unclaimedLaunches > 0) {
+        lines.push(`  ${c.unclaimedLaunches} further launch(es) carry no claim record${tail}; their lane overrides are unknown.`);
+      }
       if (c.overridden > 0) {
         lines.push(`  claim override reasons: ${topCodes(c.byReason)}`);
         for (const l of c.lanes.slice(0, 3)) {

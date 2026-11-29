@@ -1,9 +1,10 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
+import { DISPATCHER_MAX_AGE_MS, StaleDispatcherTickError, diskGuardedJobIds, findStarvedLanes, type StarvedLane } from '../core/fleet/lane-starve.js';
+import { queueStatusFailureMessage } from '../core/fleet/queue-status-read.js';
 
-export { FILLER_ID, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
+export { DISKGUARD_SUFFIX, FILLER_ID, diskGuardedJobIds, findStarvedLanes, type StarvedLane, type StarvedLanes } from '../core/fleet/lane-starve.js';
 
 export const FLEET_LANE_STARVE_SCHEMA = 'fleet.lane-starve.v1';
 
@@ -13,18 +14,22 @@ export interface LaneStarveReport {
   filler_hold: boolean;
   /** Lane-open ready rows any lane may take; null when ready.tsv is absent. */
   open_rows: number | null;
+  /** Market-evaluated ready rows carrying the dispatcher's .diskguard mark; null when queue/run cannot be listed. */
+  disk_guarded_rows: number | null;
   lanes: StarvedLane[];
 }
 
 const USAGE = `Usage: ashlr fleet lane-starve [--json]
-List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Says when queue/FILLER_HOLD exists. Read-only.
+List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. Says when queue/FILLER_HOLD exists. Read-only.
 Parked rows are not runnable work and are not counted.
 Lane alerts are suppressed when the dispatcher is paused or fleet admission is closed.
-Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved.`;
+Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved; missing, unreadable, invalid or stale dispatcher status exits 2.`;
 
 export interface LaneStarveIo {
   /** Returns file text, or null when the file does not exist. */
   read: (path: string, maxBytes?: number) => Promise<string | null>;
+  /** Returns directory entry names, or null when the directory cannot be listed. */
+  list?: (dir: string) => Promise<string[] | null>;
 }
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -42,7 +47,19 @@ const defaultIo: LaneStarveIo = {
       throw error;
     }
   },
+  async list(dir) {
+    try {
+      return await readdir(dir);
+    } catch {
+      return null;
+    }
+  },
 };
+
+/** One plain clause for a lane's disk-guarded ready rows; unknown when queue/run cannot be listed. */
+function diskguardedText(l: StarvedLane): string {
+  return l.diskguarded === null ? 'disk-guard unknown' : `disk-guarded ${l.diskguarded}`;
+}
 
 /** One plain clause for a lane's blocked reason codes, mirroring fleet unfed's top-three tally. */
 function blockedText(l: StarvedLane): string {
@@ -55,6 +72,8 @@ function blockedText(l: StarvedLane): string {
     .join(', ');
   return `blocked ${top}`;
 }
+
+const COMMAND = 'phm fleet lane-starve';
 
 /** Read-only: never changes holds or launches work. */
 export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defaultIo): Promise<number> {
@@ -69,47 +88,78 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   const json = args[0] === '--json';
   const root = process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs');
   const queue = join(root, 'queue');
+  const statusPath = join(queue, 'status.json');
+  const fail = (error: string): number => {
+    console.log(json ? JSON.stringify({ schema: FLEET_LANE_STARVE_SCHEMA, readOnly: true, error }) : error);
+    return 2;
+  };
+  // status.json is the report's only required input, so its failure is
+  // classified like the sibling fleet reads — a missing file names the
+  // probed path and the no-fleet fix, unreadable and invalid name the path —
+  // instead of the content-free error a first run dead-ends on. ready.tsv
+  // and router-queue.md join the optional market inputs: an unreadable one
+  // degrades to unknown, never a wrong answer. FILLER_HOLD keeps its
+  // required read because reporting filler_hold:false for an unreadable
+  // hold file would claim no hold exists.
+  const optional = (path: string, maxBytes?: number) => io.read(path, maxBytes).catch(() => null);
+  let status: string | null;
+  try {
+    status = await io.read(statusPath);
+  } catch {
+    return fail(queueStatusFailureMessage(COMMAND, statusPath, 'unreadable'));
+  }
+  if (status === null) return fail(queueStatusFailureMessage(COMMAND, statusPath, 'missing'));
+  let hold: string | null;
+  try {
+    hold = await io.read(join(queue, 'FILLER_HOLD'));
+  } catch {
+    return fail(`Cannot read queue data: ${join(queue, 'FILLER_HOLD')} exists but cannot be read.`);
+  }
+  const [ready, routerQueue, slots, models, budget, adaptive, operatorHold, runEntries] = await Promise.all([
+    optional(join(queue, 'ready.tsv')),
+    optional(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
+    optional(join(queue, 'slots.json')),
+    optional(join(root, 'models.json')),
+    optional(join(queue, 'budget-overrides.json')),
+    optional(join(queue, 'adaptive.json')),
+    optional(join(root, 'HOLD')),
+    // The .diskguard marks are optional diagnostics like the market
+    // inputs: an unlistable queue/run degrades the counts to null.
+    io.list ? io.list(join(queue, 'run')).catch(() => null) : Promise.resolve(null),
+  ]);
   let report: LaneStarveReport;
   try {
-    // Market inputs are optional diagnostics: an unreadable or over-bound
-    // file degrades that lane's blocked codes to null, never fails the read.
-    const optional = (path: string) => io.read(path).catch(() => null);
-    const [status, ready, routerQueue, hold, slots, models, budget, adaptive, operatorHold] = await Promise.all([
-      io.read(join(queue, 'status.json')),
-      io.read(join(queue, 'ready.tsv')),
-      io.read(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
-      io.read(join(queue, 'FILLER_HOLD')),
-      optional(join(queue, 'slots.json')),
-      optional(join(root, 'models.json')),
-      optional(join(queue, 'budget-overrides.json')),
-      optional(join(queue, 'adaptive.json')),
-      optional(join(root, 'HOLD')),
-    ]);
-    if (status === null) throw new Error('no status');
-    const { lanes, openRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
+    const { lanes, openRows, diskGuardedRows } = findStarvedLanes(status, ready, routerQueue, Date.now(), {
       slots, models, budget, adaptive, hold: operatorHold,
-    });
+    }, runEntries === null ? null : diskGuardedJobIds(runEntries));
     report = {
       schema: FLEET_LANE_STARVE_SCHEMA,
       readOnly: true,
       filler_hold: hold !== null,
       open_rows: openRows,
+      disk_guarded_rows: diskGuardedRows,
       lanes,
     };
-  } catch {
-    const error = 'Cannot read current lane status. Expected lane counts and a last_tick at most 60 seconds old in queue/status.json.';
-    console.log(json ? JSON.stringify({ schema: FLEET_LANE_STARVE_SCHEMA, readOnly: true, error }) : error);
-    return 2;
+  } catch (error) {
+    // A status whose last_tick cannot support a live verdict is not an
+    // invalid document — the dispatcher is not publishing fresh status, so
+    // the message keeps the freshness wording instead of the invalid one.
+    return fail(error instanceof StaleDispatcherTickError
+      ? `Cannot read current lane status: ${statusPath} has no usable last_tick — expected a dispatcher tick at most ${Math.round(DISPATCHER_MAX_AGE_MS / 1000)} seconds old.`
+      : queueStatusFailureMessage(COMMAND, statusPath, 'invalid'));
   }
   if (json) console.log(JSON.stringify(report));
   else {
     for (const l of report.lanes) {
       const ready = l.ready === null ? 'unknown' : `${l.ready} = ${l.filler} filler + ${l.real} real`;
-      console.log(`${l.lane}: ${l.running}/${l.target} running, ${l.queued} queued; ready ${ready}; ${blockedText(l)}`);
+      console.log(`${l.lane}: ${l.running}/${l.target} running, ${l.queued} queued; ready ${ready}; ${blockedText(l)}; ${diskguardedText(l)}`);
     }
     if (report.lanes.length === 0) console.log('No starved lanes.');
     if (report.open_rows !== null && report.open_rows > 0) {
       console.log(`${report.open_rows} lane-open row(s) can run on any lane.`);
+    }
+    if (report.disk_guarded_rows !== null && report.disk_guarded_rows > 0) {
+      console.log(`Disk guard: ${report.disk_guarded_rows} waiting row(s) carry queue/run/*.diskguard — dispatchd's mark for jobs its disk reuse-only gate deferred before market selection; the mark clears when the job launches.`);
     }
     if (report.filler_hold) console.log('FILLER_HOLD is set: filler is held.');
   }

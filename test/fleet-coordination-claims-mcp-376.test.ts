@@ -46,7 +46,8 @@ describe('fleet coordination claims real MCP handler (376)', () => {
     const before = readFileSync(path, 'utf8');
     const output = await read();
     expect(output.value).toMatchObject({ v: 1, source: 'coordination-ledger', state: 'known', expiredClaims: 0,
-      claims: [{ id: result.value.claim.id, repo: 'ashlrai/phantom', task: 'example work', agent: 'dot-example' }] });
+      claims: [{ id: result.value.claim.id, repo: 'ashlrai/phantom', task: 'example work', agent: 'dot-example' }],
+      coverage: { matched: 1, omitted: 0 } });
     expect(output.value.claims).toHaveLength(1);
     expect(Number.isFinite(Date.parse(output.value.asOf))).toBe(true);
     for (const forbidden of [result.value.lease, 'leaseHash', 'lease', 'messages', 'proposals']) expect(output.text).not.toContain(forbidden);

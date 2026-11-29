@@ -2,7 +2,7 @@
  * Shared visibility: a compact per-lane brief and claim-before-work.
  * Claims coordinate. They grant no execution authority. Tokens stay in the store.
  */
-import { claimKeysOverlap, parseClaimKey } from './bus-v2-schema.js';
+import { canonClaimPath, claimKeysOverlap, globMatches, parseClaimKey } from './bus-v2-schema.js';
 import {
   acquireCoordination, listCoordination, releaseLiveClaimByOwner,
   type CoordinationView,
@@ -84,15 +84,19 @@ export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {
   if (pull.state !== 'open') return false;
   const parsed = parseClaimKey(key);
   if (!parsed) return pull.workKey === key;
-  if (parsed.kind === 'pr') return pull.repo === parsed.repo && pull.number === parsed.number;
-  if (parsed.kind === 'repo') return pull.repo === parsed.repo;
+  // Claim repos compare case-insensitively (parseClaimKey lowercases them);
+  // the pull export's own spelling must not dodge the match.
+  const repo = typeof pull.repo === 'string' ? pull.repo.toLowerCase() : pull.repo;
+  if (parsed.kind === 'pr') return repo === parsed.repo && pull.number === parsed.number;
+  if (parsed.kind === 'repo') return repo === parsed.repo;
   if (parsed.kind === 'queue') return pull.workKey === key || pull.workKey === parsed.queue;
   if (parsed.kind === 'path') {
-    if (pull.repo !== parsed.repo || !pull.files?.length) return false;
-    return pull.files.some((file) => {
-      const other = `path:${parsed.repo}:${file.replace(/^\/+/, '')}`;
-      return parseClaimKey(other) !== undefined && claimKeysOverlap(key, other);
-    });
+    if (repo !== parsed.repo || !pull.files?.length) return false;
+    // A pull file is a concrete subject, not a claim key: match the claim
+    // glob against it directly. Routing the path through parseClaimKey
+    // dropped every file a claim key cannot spell — over 256 chars or
+    // carrying control bytes — letting an open pull miss a claim it touches.
+    return pull.files.some((file) => typeof file === 'string' && globMatches(parsed.glob, canonClaimPath(file)));
   }
   return false;
 }
@@ -201,7 +205,7 @@ export function releaseWorkClaim(input: {
   if (!key || !LANE.test(input.lane) || !['open', 'merge', 'abandon'].includes(input.reason)) {
     return { schema: WORK_CLAIM_SCHEMA, status: 'invalid' };
   }
-  const released = releaseLiveClaimByOwner({ root: input.root, key, owner: input.lane, now: input.now });
+  const released = releaseLiveClaimByOwner({ root: input.root, origin: 'resource', key, owner: input.lane, now: input.now });
   if (released.status === 'released') return { schema: WORK_CLAIM_SCHEMA, status: 'released', key, lane: input.lane, reason: input.reason };
   if (released.status === 'lost') return { schema: WORK_CLAIM_SCHEMA, status: 'missing', key, lane: input.lane, reason: input.reason };
   if (released.status === 'conflict') {
@@ -213,13 +217,43 @@ export function releaseWorkClaim(input: {
   return { schema: WORK_CLAIM_SCHEMA, status: 'unavailable', key, lane: input.lane, reason: input.reason };
 }
 
+/** One bottleneck row as the brief carries it: the observe item's id,
+ * metric name and measured value — unit, owner and before/after deltas stay
+ * in the observe snapshot, out of the 4KB brief. */
+export interface BriefBottleneck {
+  id: string;
+  metric: string;
+  value: number | null;
+}
+
+/** What `worldBriefBottlenecks` accepts: a plain `WorldModel` (which carries
+ * no observe view) or any world read that may — `readWorldModel` returns
+ * `CachedWorld` (WorldModel plus `views.observe`), and injected fixtures may
+ * carry just the bottleneck slice. */
+export type WorldBottleneckCarrier = WorldModel | {
+  views?: { observe?: { bottlenecks?: { top?: readonly BriefBottleneck[] } } };
+};
+
+/** The bottleneck rows a world read already carries, projected to the brief's
+ * compact shape. Every `buildContextBrief` caller shares this projection so
+ * the CLI brief, the MCP brief and the leader office can never disagree
+ * about which observe rows count; a world model without an observe view
+ * (a plain `WorldModel`, or an unreadable/absent bottlenecks.v1 whose `top`
+ * is empty) yields no rows — unknown stays absent, never an invented count. */
+export function worldBriefBottlenecks(world: WorldBottleneckCarrier): BriefBottleneck[] {
+  const views = 'views' in world ? world.views : undefined;
+  return (views?.observe?.bottlenecks?.top ?? []).map((item) => ({
+    id: item.id, metric: item.metric, value: item.value,
+  }));
+}
+
 export interface BriefParts {
   nowMs: number;
   lane: string;
   world: WorldModel;
   claims: readonly CoordinationView[];
   pulls: readonly OpenWorkPull[];
-  bottlenecks?: readonly { id: string; metric: string; value: number | null }[];
+  bottlenecks?: readonly BriefBottleneck[];
 }
 
 function pacingFor(world: WorldModel, lane: string): ContextBrief['pacing'] {

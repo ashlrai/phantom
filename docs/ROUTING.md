@@ -1260,9 +1260,12 @@ verdicts the controller is actively enforcing for live routing, surfaced
 here as advisory context only — the weight math still moves on
 held-merge rate alone and nothing in the report applies them. The
 report also folds the outside-PR outcome journal
-(`metrics/outside-pr-outcomes.jsonl`, the `fleet.outside-pr-outcome.v1`
-and `fleet.outside-pr-scan.v1` rows `outside-outcome-sync` writes from
-`gh`): `community_seats_state` reports that journal's read health
+(`metrics/outside-pr-outcomes.jsonl`, the `fleet.outside-pr-outcome.v1`,
+`fleet.outside-pr-closed.v1` and `fleet.outside-pr-scan.v1` rows
+`outside-outcome-sync` writes from
+`gh`; the seats fold reads only the merged-outcome rows — the
+closed-without-merge rows feed the improvement backlog instead):
+`community_seats_state` reports that journal's read health
 (`'unreported'` when the caller supplied no read, `'missing'`/
 `'unreadable'`/`'not-file'` otherwise, `'read'` on success),
 `community_seats_window_days` the evidence window (default 30 days,
@@ -1464,7 +1467,10 @@ Read-only by default; it writes nothing and changes no routing by itself.
 corrupt ledger). Recorded detections then reach both revert-evidence
 consumers under their usual unambiguous-PR-claim rule:
 `revertedPrKeys` — the set that withholds knowledge notes whose every
-cited PR was reverted — and `readRouterOutcomes`'s `reverted` join, so
+cited PR was reverted (it also folds the daemon's automated
+post-merge-observation `reverted` rows, joining each row's merge commit
+to the outcome ledger's `merged` sha) — and `readRouterOutcomes`'s
+`reverted` join, so
 held-merge tallies in `phm fleet router-weights` and `phm node route`
 see reverts that only git history proves. The ledger resolves
 newest-record-per-PR, so a later scan that finds the revert itself was

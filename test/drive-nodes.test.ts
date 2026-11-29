@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
+import { DriveNodes, type NodeProfile, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { executeNodeFleet } from '../src/core/drive/nodes/commands.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
@@ -161,6 +161,29 @@ describe('drive node leases', () => {
     expect(f.a.claim(leader, noauth, 'needs-gh')!.jobId).toBe('needs-gh');
   });
 
+  it('join can carry the probed auth verdict so gh work routes without a beat', () => {
+    const f = fixture();
+    // A join that already measured this machine's gh login records it: the
+    // auth fence lifts at once — no --probe-auth beat has to report it first.
+    const box = f.a.join('box', { owners: ['o'], caps: ['gh'], auth: 'ok' })!;
+    // A join that measured no working login records that verdict too, and the
+    // fence stays up exactly like an unreported auth.
+    f.a.join('nologin', { owners: ['o'], caps: ['gh'], auth: 'missing' });
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    expect(f.a.plan('o')).toEqual([{ jobId: 'needs-gh', owner: 'o', nodeId: 'box' }]);
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    expect(f.a.claim(leader, box, 'needs-gh')!.jobId).toBe('needs-gh');
+  });
+
+  it('join refuses an auth verdict outside ok/missing/unknown', () => {
+    const f = fixture();
+    // An invalid verdict must never reach the record: parseState rejects the
+    // whole store on it, so the join throws before writing anything.
+    const bad = { owners: ['o'], auth: 'bogus' } as unknown as NodeProfile;
+    expect(() => f.a.join('bad', bad)).toThrow('Invalid drive auth');
+    expect(f.store.state.nodes.map(n => n.nodeId)).toEqual(['alice', 'bob']);
+  });
+
   it('does not re-route a released job to the session that declined it', () => {
     const f = fixture();
     const alice = f.a.join('alice2', { owners: ['o'] })!, bob = f.b.join('bob2', { owners: ['o'] })!;
@@ -204,7 +227,7 @@ describe('drive node leases', () => {
       { session: f.alice.session }, { leaderToken: leader.token + 1 }, { jobId: 'other' }]) {
       expect(f.a.complete({ ...claim, ...patch }, 'forged')).toBe(false);
     }
-    f.advance(20);
+    f.advance(45);
     expect(f.a.complete({ ...claim, expiresAt: 999999 }, 'late')).toBe(false);
   });
 
@@ -392,6 +415,15 @@ describe('pull open-work count', () => {
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 1 });
   });
+  it('does not count gh work behind an auth fence the node advertised past', () => {
+    const f = fixture();
+    // The cap is advertised but this machine's gh login is not ok: routing
+    // refuses the job, so an empty pull must not read it as open work here.
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['gh'], auth: 'missing', slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1 });
+  });
   it('does not count a job this session declined', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
@@ -427,6 +459,30 @@ describe('session-expired rejoin hint', () => {
     expect(f.a.leave(worker)).toBe(true);
     const err = failure(() => executeNodeFleet('pull', args('laptop', worker.session), f.a));
     expect(err.fix).toBe('Rejoin with: phm node join --node laptop --owner <scope>; then use the new session.');
+  });
+  it('names the scopes the store knows when the node id never joined', () => {
+    const f = fixture();
+    f.a.join('other', { owners: ['acme', 'ops'] });
+    // 'laptop' has no record, so the hint keeps --owner <scope> — but names the
+    // scopes this store already holds, the same hint the missing-flag fix gives,
+    // so the rejoin does not invent a scope label that splits the registry.
+    const err = failure(() => executeNodeFleet('pull', args('laptop', 1), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('phm node join --node laptop --owner <scope>');
+    expect(err.fix).toContain('this store knows: acme, ops');
+  });
+  it('names known scopes after leave, including scopes only jobs still carry', () => {
+    const f = fixture();
+    f.a.join('other', { owners: ['beta'] });
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    f.a.enqueue('job1', { owner: 'acme' });
+    expect(f.a.leave(worker)).toBe(true);
+    // 'acme' survives only as the enqueued job's owner — still a scope this
+    // store knows, so the rejoin hint names it alongside 'beta'.
+    const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('--owner <scope>');
+    expect(err.fix).toContain('this store knows: acme, beta');
   });
   it('refuses an id-invalid node id as usage before any session lookup', () => {
     const f = fixture();
@@ -629,6 +685,13 @@ describe('standalone join version reporting', () => {
     const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o', '--caps', 'build'], f.a);
     expect(joined['caps']).toEqual(['build']);
   });
+  it('the SSH endpoint join leaves auth unreported — a worker reports it on its own beats', () => {
+    const f = fixture();
+    executeNodeFleet('join', ['--node', 'worker', '--owner', 'o', '--caps', 'gh'], f.a);
+    // joinAuth is a standalone-CLI channel only; the endpoint cannot probe the
+    // worker's gh login, so the record stays unreported until a beat says so.
+    expect(f.store.state.nodes.find(n => n.nodeId === 'worker')!.auth).toBeUndefined();
+  });
 });
 
 describe('standalone join sign-in lanes', () => {
@@ -787,6 +850,76 @@ describe('standalone join gh auth report', () => {
       expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toContain('gh');
     } finally { vi.restoreAllMocks(); }
   });
+  it('records the probed login on the node so a gh job routes at join, no beat needed', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => null, probeAuth: () => 'ok' as const };
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'gh', '--json'], deps)).toBe(0);
+      const joined = JSON.parse(lines.at(-1)!) as { session: number; ghAuth: string };
+      expect(joined).toMatchObject({ ghAuth: 'ok' });
+      // The join's own probe is the node's auth report: status sees ok at once
+      // and plan routes the gh job to this node instead of answering nobody.
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('ok');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'gh-1', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(await cmdNodeFleet('plan', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const routes = (JSON.parse(lines.at(-1)!) as { routes: { jobId: string; nodeId: string | null; fix?: string }[] }).routes;
+      expect(routes.find(r => r.jobId === 'gh-1')).toMatchObject({ nodeId: 'laptop' });
+      // The node pulls the job under its join session — no --probe-auth beat ran.
+      expect(await cmdNodeFleet('pull', ['--node', 'laptop', '--session', String(joined.session), '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ pulled: true, job: { id: 'gh-1' } });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a missing gh login is stamped as missing, so plan keeps naming the real fix', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => null, probeAuth: () => 'missing' as const };
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'gh', '--json'], deps)).toBe(0);
+      const joined = JSON.parse(lines.at(-1)!) as { session: number };
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('missing');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'gh-1', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(await cmdNodeFleet('plan', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const routes = (JSON.parse(lines.at(-1)!) as { routes: { jobId: string; nodeId: string | null; fix?: string }[] }).routes;
+      const route = routes.find(r => r.jobId === 'gh-1')!;
+      expect(route.nodeId).toBeNull();
+      // The verdict was measured, not guessed: the fix still names gh auth
+      // login and the --probe-auth beat that re-reports it.
+      expect(route.fix).toContain('gh auth login');
+      expect(route.fix).toContain(`phm node beat --node laptop --session ${joined.session} --probe-auth`);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a join that does not advertise gh records no auth verdict', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const probeAuth = vi.fn((): 'ok' | 'missing' | 'unknown' => 'ok');
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => null, probeAuth })).toBe(0);
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBeUndefined();
+      expect(probeAuth).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a bare join that auto-detects gh stamps the sign-in probe\'s verdict', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      // providerLanes stands in for the lane probe, so the gh verdict still
+      // comes from the one probeAuth check the reply reports — and now also
+      // from the record the join writes.
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, providerLanes: () => ['gh'], probeAuth: () => 'ok' as const })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!) as { ghAuth: string; autoCaps: string[] };
+      expect(out).toMatchObject({ ghAuth: 'ok', autoCaps: ['gh'] });
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('ok');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('standalone join node id default', () => {
@@ -817,7 +950,7 @@ describe('standalone join node id default', () => {
       expect(store.state.nodes.map(n => n.nodeId)).toEqual(['laptop']);
     } finally { vi.restoreAllMocks(); }
   });
-  it('a hostname that cannot form a valid id keeps the missing-flag refusal', async () => {
+  it('a hostname that cannot form a valid id names the cause and the --node fix', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
@@ -826,8 +959,12 @@ describe('standalone join node id default', () => {
       const code = await cmdNodeFleet('join', ['--owner', 'acme', '--json'],
         { store, hostname: () => '_hidden', providerLanes: () => [] });
       expect(code).toBe(2);
+      // The refusal names why --node is needed — the hostname default failed —
+      // the same cause the pool join's refusal prints, not a bare "add --node".
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
-        error: { code: 'missing-flag', message: expect.stringContaining('--node') } });
+        error: { code: 'missing-flag',
+          message: expect.stringContaining('hostname cannot form a node id'),
+          fix: expect.stringContaining('--node') } });
       expect(store.state.nodes).toEqual([]);
     } finally { vi.restoreAllMocks(); }
   });
@@ -1052,6 +1189,8 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain(`Lease token ${claim.token}, leader-token ${claim.leaderToken};`);
       expect(out).toContain('Task:');
       expect(out).toContain(taskText);
+      // A job carrying work never reads as a connectivity ping.
+      expect(out).not.toContain('connectivity ping');
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
       expect(out).toContain(`Run: phm node renew ${lease}`);
       expect(out).toContain(`Done? Run: phm node complete ${lease} --result <text>`);
@@ -1062,6 +1201,25 @@ describe('result: read-only owner-scoped outcome', () => {
       lines.length = 0;
       expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session], { store })).toBe(0);
       expect(lines.at(-1)).toBe('No job for this node. Run: phm node plan');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('names a bare job a connectivity ping on a text pull', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      // A bare enqueue is the documented connectivity ping: no task, no pack.
+      executeNodeFleet('enqueue', ['--job', 'ping', '--owner', 'o'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out).toContain('Claimed ping (owner o).');
+      expect(out).toContain('connectivity ping');
+      expect(out).not.toContain('Task:');
+      // The ping still completes through the same lease verbs as real work.
+      expect(out).toContain('Done? Run: phm node complete');
+      expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
 });
@@ -1089,9 +1247,10 @@ describe('text output names outcomes in plain words', () => {
         'Join this computer: phm node join --owner acme --watch',
       ].join('\n'));
       const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
-      // enqueue names the id; a duplicate id is a fact, not a failure.
+      // enqueue names the id and the node the plan routes it to; a duplicate
+      // id is a fact, not a failure.
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j1.');
+      expect(last(lines)).toBe('Enqueued j1. Routes to box.');
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
@@ -1210,6 +1369,36 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe('Job j4 already exists — completed (withdrawn by the producer) under owner acme — spec differs: requires (queued (none); requested gh). Job ids are single-use — pick a new id for different work.');
     } finally { vi.restoreAllMocks(); }
   });
+  it('enqueue names the node or the fix that will take the job', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // No live node in the scope: the first enqueue already prints the same
+      // join fix `phm node plan` would — standalone --watch keep-alive included
+      // — instead of a bare "Enqueued" that hides the dead end until a plan.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe("Enqueued j1. No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      // --json carries the same assignment as a route object for machine callers.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j2', enqueued: true,
+        route: { nodeId: null, fix: expect.stringContaining('phm node join --owner acme --caps gh --watch') } });
+      // A live node that lacks the required cap gets the caps rejoin fix, not a
+      // silent enqueue; a job it can take names the node it routes to.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
+      expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
+      expect(last(lines)).toBe('Enqueued j4. Routes to box.');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j5', enqueued: true,
+        route: { nodeId: 'box' } });
+      // An idempotent retry is enqueued:false — no route field: the stored job
+      // may already be claimed or finished, where a fresh assignment misleads.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
+      const retry = JSON.parse(last(lines));
+      expect(retry).toMatchObject({ command: 'enqueue', jobId: 'j4', enqueued: false });
+      expect(retry).not.toHaveProperty('route');
+    } finally { vi.restoreAllMocks(); }
+  });
   it('beat confirms the heartbeat in plain words, naming auth only when probed', async () => {
     const { deps, nodes, lines } = harness();
     try {
@@ -1224,6 +1413,28 @@ describe('text output names outcomes in plain words', () => {
       // --json keeps the bare envelope.
       expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
       expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', leader: true });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('beat --json reports the session deadline it just renewed', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      // expiresAt is the session's new deadline in epoch ms — the same
+      // convention renew/complete use — so a beater outside `beat --watch`
+      // learns when its next beat must land instead of meeting session-expired.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      const reply = JSON.parse(last(lines));
+      expect(reply).toMatchObject({ command: 'beat', nodeId: 'box', leader: true });
+      expect(reply['expiresAt']).toBe(1_000_000 + 30_000);
+      // A later beat reports the correspondingly later deadline.
+      advance(5_000);
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))['expiresAt']).toBe(1_005_000 + 30_000);
+      // The heartbeat primitive returns the same stored deadline.
+      const nodeSession = nodes().join('other', { owners: ['acme'] })!;
+      const beat = nodes().heartbeat(nodeSession)!;
+      expect(beat.expiresAt).toBe(1_005_000 + 30_000);
+      expect(nodes().snapshot().nodes.find(n => n.nodeId === 'other')!.expiresAt).toBe(beat.expiresAt);
     } finally { vi.restoreAllMocks(); }
   });
   it('status names why a waiting job has no taker', async () => {
@@ -1241,11 +1452,11 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       const jobLines = last(lines).split('\n').filter(l => l.startsWith('job '));
       expect(jobLines).toContain('job j1 pending');
-      expect(jobLines).toContain("job j2 pending — No node owned by 'acme' advertises gh. Rejoin a node with --caps including them.");
+      expect(jobLines).toContain("job j2 pending — No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
       expect(jobLines).toContain('job j3 pending');
       // list renders the same annotations.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toContain("job j2 pending — No node owned by 'acme' advertises gh");
+      expect(last(lines)).toContain("job j2 pending — No node owned by 'acme' advertises every required cap (gh)");
     } finally { vi.restoreAllMocks(); }
   });
   it('status names each node\'s advertised slots and last measured hold', async () => {
@@ -1599,8 +1810,10 @@ describe('fleet flag value validation', () => {
       ['--job', 'j1', '--owner', 'acme', '--pack', pack, '--task-part', text, '--task-sha256', digest];
     const badDigest = run('enqueue', taskArgs('codex-file', 'sha256:xyz'), f);
     expect(badDigest).toMatchObject({ code: 'bad-task-sha256', exit: 2 });
-    // The fix names a digest tool every supported platform ships — sha256sum
-    // is not optional garnish beside a macOS-only shasum suggestion.
+    // The fix names a digest path every supported platform ships — the
+    // store-free `phm node task-digest` verb plus sha256sum, not a macOS-only
+    // shasum suggestion a Windows contributor cannot run.
+    expect(badDigest.fix).toContain('task-digest');
     expect(badDigest.fix).toContain('sha256sum');
     expect(run('enqueue', taskArgs('codex-file', `sha256:${sha('other')}`), f)).toMatchObject({ code: 'bad-task-sha256', exit: 2 });
     expect(run('enqueue', taskArgs('codex-file', `sha256:${sha('   ')}`, '   '), f)).toMatchObject({ code: 'bad-task', exit: 2 });
@@ -1620,6 +1833,33 @@ describe('fleet flag value validation', () => {
     expect(executeNodeFleet('enqueue', taskArgs('codex-file', `sha256:${sha('do the thing')}`), f.a))
       .toEqual({ jobId: 'j1', enqueued: true });
   });
+  it('refuses an oversized --result as usage naming the flag, not the masked store failure', () => {
+    const f = fixture();
+    const worker = f.a.join('solo', { owners: ['o'] })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o', requires: [], secrets: [] });
+    const claim = f.a.pull(worker)!.claim;
+    const leaseArgs = ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+    // --result is the one free-text flag with a store bound (64 KiB of UTF-8
+    // bytes). Over it used to reach DriveNodes.complete's plain
+    // 'Invalid drive job result', which the dispatcher showed with the
+    // ids/caps/secrets fix and exit 1 — wrong guidance for a size refusal.
+    // The byte count is the store's own rule: multi-byte text over the byte
+    // bound is refused even when its character count is under it.
+    const err = run('complete', [...leaseArgs, '--result', 'x'.repeat(64 * 1024 + 1)], f);
+    expect(err).toMatchObject({ code: 'bad-result', exit: 2 });
+    expect(err.message).toContain('--result');
+    expect(err.message).toContain('65536');
+    expect(err.fix).toContain('phm node --help');
+    expect(run('complete', [...leaseArgs, '--result', 'é'.repeat(40_000)], f)).toMatchObject({ code: 'bad-result', exit: 2 });
+    // The refusal recorded nothing: the job is still claimed and completable.
+    expect(f.a.snapshot().jobs[0].state).toBe('running');
+    // Exactly at the bound still completes — the store's own check is `>`,
+    // and the pre-check must not narrow it.
+    expect(executeNodeFleet('complete', [...leaseArgs, '--result', 'x'.repeat(64 * 1024)], f.a))
+      .toMatchObject({ completed: true });
+  });
   it('keeps the --json envelope on the new usage refusals', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
@@ -1635,6 +1875,13 @@ describe('fleet flag value validation', () => {
       const taskless = await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--json'], { store });
       expect(taskless).toBe(2);
       expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-pack' });
+      // An oversized complete --result is the same usage refusal end to end:
+      // exit 2 with bad-result, never the exit-1 'rejected' the masked store
+      // error produced.
+      const big = await cmdNodeFleet('complete', ['--job', 'j1', '--node', 'n', '--session', '1',
+        '--token', '1', '--leader-token', '1', '--result', 'x'.repeat(70_000), '--json'], { store });
+      expect(big).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-result' });
     } finally { vi.restoreAllMocks(); }
   });
 });

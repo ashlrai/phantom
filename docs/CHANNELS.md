@@ -69,7 +69,12 @@ from the paired address stays plain language. See [operator glance](OPERATOR-GLA
 
 Sent from the desktop composer; source string is `"Phantom desktop"`
 ([`mason-inbox.ts`](../src/core/fleet/mason-inbox.ts) default source).  No
-separate verification gate — the source is the channel label.
+separate verification gate — the source is the channel label.  Each compose
+carries a client-minted `requestId` (the same grammar as the fleet inbox
+route): a resent compose — a retry after a lost response or a double submit —
+reuses the id and lands once across the network route, the bus inbox and the
+owner thread, while the same id under changed text is refused as a conflict,
+never a silent second message.
 
 ### Mobile
 
@@ -144,7 +149,11 @@ source cannot be read. Pairing stores follow the same rule: a missing
 unpaired/zero, while an unreadable or malformed record reports `"unknown"` —
 never a guessed "not paired". `cli`, `desktop`, and `page` need no setup and
 always report ready; `mobile` needs the `~/.ashlr/verse-remote.json` gateway
-file ([REMOTE-PHONE.md](REMOTE-PHONE.md)). The `imessage` row reads
+file ([REMOTE-PHONE.md](REMOTE-PHONE.md)). An email drop config saved with
+`enabled:false` keeps the row `configured` but reports `ready:false` (and
+`paused` in `--json`) — the same pause `phm comms cycle` honors — so the
+overview reads `failing` with the resume step, never `connected`. The
+`imessage` row reads
 `comms.enabled`/`comms.imessageHandle` for `configured`, the
 `imessageAllow`/`imessageHandle` allowlist for `paired`, a chat.db probe for
 `ready`, and the `imessage.teammate-tasks.v1` ledger (queued + sending only)
@@ -231,7 +240,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -518,6 +527,27 @@ gate, `org.agents.v1` schema mirrored locally for the Tier-1 closure,
 chart invariants, secret-shape refusal and ledger contiguity — so an absent
 store is `missing` and any refusal `unavailable`, never an empty backlog
 passed off as fact) — plus
+unsettled `subagent.v1` records (`~/.ashlr/subagents/*.json`, the held
+child plans `phm subagent spawn --apply` persists awaiting the
+scoped-dispatch path their own `next_step` names — until now visible only
+through `phm subagent list --parent` and `phm subagent result <id>`,
+which both need an id known up front, so queued child work accumulated
+invisibly; each `planned`/`held`/`running` record lists one warn,
+non-blocking `subagent-plan` item — spawning children is agent work, never
+Mason-blocking — with `since` the record's `created_at`, `expiresAt` null
+because a held record waits for dispatch wiring or a result record, never
+a guessed deadline, detail carrying parent, depth, tier, lane/model, write
+scope and reason codes, and acts `phm subagent result <id>` /
+`phm subagent list --parent <parent>`; `completed`/`failed`/`refused`
+records are settled and never list, the record keeps only a task digest
+and `parent_id` is a session label rather than a provable job citation, so
+items carry no `jobIds` and `--job` never matches; the `subagent.v1`
+schema is mirrored locally for the Tier-1 closure like the org-plane
+read, and a record file that fails the mirror or sits past the bounded
+scan could hide a held plan, so `unreadable`/`truncated` degrade the
+source — pending stays a stated floor, never a complete count passed off
+as fact; an absent store is `missing` and an uninspectable or
+non-private one `unavailable`) — plus
 Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
@@ -933,7 +963,11 @@ the item's own classification, finer than `--source` where one source emits
 several kinds (the `bus` source's `bus-work`/`bus-handoff`/`bus-dead-letter`/`forum-mention`
 split, the `board` source's `board-delivery`/`board-task` split) — `--severity
 <info|warn|high>` one
-severity band, `--blocking` only items that block, `--id <item-id>` only
+severity band, `--blocking` only items that block and `--non-blocking`
+only items that do not — the same `blocking` true/false split
+`?blocking=` on `GET /api/verse/comms/inbox` and `fleet_comms_inbox`'s
+`blocking` argument already express, with the two flags mutually
+exclusive — `--id <item-id>` only
 the item whose stable `<source>:<ref>` id strictly equals the value — the
 same exact-id match every bus read's `--id` applies, the one dimension
 that pinpoints a single projected item since `--contains` searches
@@ -978,7 +1012,27 @@ INBOX` markers — the same frame every `agents bus` read's `--frame`
 produces — with `--json` carrying it as `framed` beside the full view and
 the cut stated when the 32 KiB bound clips the page, so a host can hand a
 CLI's next turn the whole pending-work picture as marked-untrusted data in
-one block. `GET /api/verse/comms/inbox` —
+one block. `--watch` streams the same filtered view as JSONL — one complete
+snapshot of the same `UnifiedInbox` JSON per interval (default 1000 ms;
+`--interval-ms` 1000–60000, `--max-samples` 1–10000) — so an agent or
+operator watches pending work arrive without polling; every view filter and
+`--limit` applies to each sample, the stream stays a stream that takes no
+`--frame`, and SIGINT/SIGTERM stop it. `--new-only` (requires `--watch`)
+emits the initial selection, then only items whose stable `<source>:<ref>`
+id was absent from the previous sample's page — additions to the visible
+page, never a delivery cursor; under it `items` is the newly-appeared
+subset while `total`, `sources` and `omitted` still report the whole
+matched view (`omitted` then counts every matched item the sample did not
+list, carryover included), and each sample adds `observation` `{bounded,
+selectionReduced, recovered}`: `bounded` is always true — per-source caps
+and the item cap can hide arrivals — `selectionReduced` marks items the
+previous sample showed that this one does not (resolved, expired or hidden
+by a degraded source; pending items leaving is the normal lifecycle, not
+loss) and `recovered` marks a sample where every source degraded or
+unavailable last time is healthy again. Snapshots can repeat items and are
+process-local observation, not durable delivery; `--new-only`,
+`--interval-ms` and `--max-samples` are refused without `--watch`.
+`GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `blocking=true|false`,
 `id`, `job`, `since`, `before`, `contains`, each at most once, plus `limit` 1–200 default
@@ -987,7 +1041,21 @@ comms inbox` and `fleet_comms_inbox` apply — and echoes the applied
 `filter` on the response exactly like
 `fleet_comms_inbox` does; an unknown, repeated or malformed parameter is a
 400, never a silently ignored filter. `phm comms inbox read` and
-`post` keep their original meaning for Mason's local inbox file.
+`post` keep their original meaning for Mason's local inbox file; `read`
+also takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or
+`grok`), printing the selected entries as one bounded block under
+`BEGIN`/`END UNTRUSTED MASON INBOX` markers — the same untrusted-data
+discipline under the read's own markers — with `--json` carrying it as
+`framed`, the cut stated when the 32 KiB bound clips the page, a missing
+or degraded store naming its `sourceState` inside the block rather than
+an invented empty page, `--watch` staying a stream that takes no frame,
+and `post` taking none either. `phm fleet inbox-acks` reads the same
+MASON-INBOX.md store for its channel-ack state, so it takes the same
+`--frame <cli>` under the same
+MASON INBOX markers: a head naming the inbox, ack-ledger and reply-journal
+states so a missing or degraded store never reads as an invented empty
+ack set, then the same ack-state rows and totals the human read prints,
+with `--json` carrying the block as `framed` beside the full read.
 
 ## Gmail triage building block
 

@@ -32,7 +32,12 @@ export interface BusFollowRequest {
    * stream sees the same pending set those reads report. A `--to` naming no
    * registered identity, membership in no channel, and an unreadable registry
    * keep exact-label matching, so unknown identity state never widens the
-   * stream. Filtering is not authentication. */
+   * stream. While the registry stays unreadable that degraded match is all
+   * the stream has, so a row only this matcher rejects may still be addressed
+   * mail once the registry recovers: the checkpoint then holds behind the
+   * first such row — later matches still emit and a resume replays the held
+   * span at-least-once — instead of checkpointing past mail that might be
+   * ours. Filtering is not authentication. */
   to?: string;
   /** Optional channel filter: keeps only envelopes addressed to
    * `group:<channel>:*` — the room's whole traffic under every topic, the
@@ -51,15 +56,19 @@ export interface BusFollowRequest {
    * `work.result`/`wake` body declaring the `jobId`, a `worker-handoff`
    * assigning that fleet job id through `taskId`, or a `note`/`context`
    * body carrying the `job:<id>` thread label. Every other body kind cites
-   * no job and never matches; checkpoints still advance past filtered rows
-   * exactly like `--to`, so a job-scoped stream resumes on the same cursor. */
+   * no job and never matches; a job citation never depends on the registry,
+   * so checkpoints still advance past these filtered rows and a job-scoped
+   * stream resumes on the same cursor. */
   job?: string;
   /** Optional sender filter: the same `agentRefAddressMatcher` rule
    * `agents bus inbox --from` and `comms bus read --from` apply — a handle,
    * `agent:` address, stable id or alias resolves through the registry to
    * every label of that identity; a sender resolving to no identity and an
    * unreadable registry keep exact-label matching, so unknown identity state
-   * never widens the stream. Filtering is not authentication. */
+   * never widens the stream, and the unreadable-registry checkpoint hold
+   * `to` describes applies: a row only this matcher rejects is never
+   * checkpointed past while the registry is down. Filtering is not
+   * authentication. */
   from?: string;
   /** Optional sender-exclusion filter: the same `agentRefAddressMatcher` rule
    * `comms bus read|watch --exclude-from` and `fleet_bus_inbox`'s `excludeFrom`
@@ -85,7 +94,7 @@ export interface BusFollowRequest {
    * an unreadable registry keep exact-label matching, so unknown identity
    * state never widens the stream; filtering is not authentication.
    * Checkpoints still advance past filtered rows exactly like every other
-   * filter. */
+   * filter, except the unreadable-registry hold `to` describes. */
   with?: string;
   /** Optional priority filter: exact `BUS_PRIORITIES` match on
    * `envelope.priority`, the same field `agents bus inbox --priority` and
@@ -250,10 +259,15 @@ function sanePage(page: OkPage, cursor: number): boolean {
 }
 
 /** Polls the retained local inbox until the duration expires, emitting each live
- * matching receipt once and a checkpoint whenever the scan position advances.
- * A checkpoint is offered only after every preceding message record was
- * accepted, so the returned cursor is always a safe at-least-once resume point.
- * Retryable contention is retried within the deadline; unavailable, invalid or
+ * matching receipt once and a checkpoint whenever the safe resume position
+ * advances. A checkpoint is offered only after every preceding message record
+ * was accepted, so the returned cursor is always a safe at-least-once resume
+ * point. While the identity registry is unreadable the include matchers
+ * (`--to`, `--from`, `--with`) degrade to exact labels, so a row only they
+ * reject may match after recovery: the checkpoint then holds behind the first
+ * such row — the scan still moves forward and later matches still emit —
+ * instead of advancing past mail a resume would never replay. Retryable
+ * contention is retried within the deadline; unavailable, invalid or
  * malformed pages fail closed without emitting a falsely advanced checkpoint. */
 export async function followBusStream(request: BusFollowRequest, deps: BusFollowDependencies): Promise<BusFollowResult> {
   const clock = deps.clock ?? (() => performance.now());
@@ -287,6 +301,11 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   const aborted = (): boolean => deps.signal?.aborted === true;
   const pause = (): Promise<void> => wait(Math.max(0, Math.min(interval, deadline - clock())), deps.signal);
   let cursor = request.after, delivered = 0, status: BusFollowStatus = 'expired';
+  // The scan position and the resume checkpoint decouple while the registry
+  // is unreadable: holdCursor is the first row the degraded exact-label
+  // include matchers rejected, and every checkpoint stays behind it so a
+  // resume after recovery replays that span instead of skipping it.
+  let checkpointCursor = request.after, holdCursor: number | undefined;
   try {
     for (;;) {
       if (aborted()) { status = 'cancelled'; break; }
@@ -297,15 +316,12 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
       if (page.status !== 'ok' || !sanePage(page, cursor)) { status = 'source-unavailable'; break; }
       let accepted = true;
       for (const row of page.messages) {
-        if (!addressedTo(row.envelope.to, row.envelope.from)) continue;
+        // Registry-free filters first: a row failing one can never match,
+        // whether or not the identity registry is readable.
         if (channelPrefix !== undefined && !row.envelope.to.startsWith(channelPrefix)) continue;
         if (request.id !== undefined && row.envelope.id !== request.id) continue;
         if (request.inReplyTo !== undefined && !busBodyInReplyToMatch(row.envelope.body, request.inReplyTo)) continue;
         if (request.job !== undefined && !busBodyJobMatch(row.envelope.body, request.job)) continue;
-        if (fromMatch !== undefined && !fromMatch(row.envelope.from)) continue;
-        if (excludeFromMatch !== undefined && excludeFromMatch(row.envelope.from)) continue;
-        if (exchangeMatch !== undefined &&
-            !(exchangeMatch.to(row.envelope.to) && exchangeMatch.from(row.envelope.from))) continue;
         if (request.priority !== undefined && row.envelope.priority !== request.priority) continue;
         if (request.kind !== undefined && protocolOf(row.envelope.body)?.kind !== request.kind) continue;
         if (request.topic !== undefined && !topicMatches(request.topic, protocolOf(row.envelope.body)?.topic ?? '')) continue;
@@ -315,6 +331,18 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         if (request.since !== undefined && row.receivedAt < request.since) continue;
         if (request.before !== undefined && row.receivedAt >= request.before) continue;
         if (containsNeedle !== undefined && !busReadContainsMatch(row.envelope.body, containsNeedle)) continue;
+        // An exact-label --exclude-from drop stays dropped once the registry
+        // recovers, so it never holds the checkpoint.
+        if (excludeFromMatch !== undefined && excludeFromMatch(row.envelope.from)) continue;
+        // The include matchers widen once the registry reads again, so a row
+        // only they reject is indeterminate while it is unreadable.
+        if (!addressedTo(row.envelope.to, row.envelope.from) ||
+            (fromMatch !== undefined && !fromMatch(row.envelope.from)) ||
+            (exchangeMatch !== undefined &&
+              !(exchangeMatch.to(row.envelope.to) && exchangeMatch.from(row.envelope.from)))) {
+          if (registry === undefined && holdCursor === undefined) holdCursor = row.cursor;
+          continue;
+        }
         if (!(await emit({ type: 'message', cursor: row.cursor, receivedAt: row.receivedAt, envelope: row.envelope }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           accepted = false;
@@ -323,18 +351,19 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         delivered += 1;
       }
       if (!accepted) break;
-      if (page.nextCursor > cursor) {
-        const next = page.nextCursor;
-        if (!(await emit({ type: 'checkpoint', cursor: next }))) {
+      cursor = page.nextCursor;
+      const safeCursor = holdCursor === undefined ? page.nextCursor : holdCursor - 1;
+      if (safeCursor > checkpointCursor) {
+        if (!(await emit({ type: 'checkpoint', cursor: safeCursor }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           break;
         }
-        cursor = next;
+        checkpointCursor = safeCursor;
       }
       if (page.messages.length === BUS_INBOX_MAX_READ) continue;
       await pause();
     }
   } catch { status = 'source-unavailable'; }
-  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor }))) status = 'output-unavailable';
-  return { status, cursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)) };
+  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor: checkpointCursor }))) status = 'output-unavailable';
+  return { status, cursor: checkpointCursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)) };
 }
