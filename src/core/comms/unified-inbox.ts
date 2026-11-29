@@ -2786,7 +2786,8 @@ function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
       act: [`phm fleet work-board --state ${item.state}`, `phm fleet work-trace --id ${item.id}`],
     });
   }
-  const degraded = result.truncated || result.claims === 'unavailable' || result.coordination === 'unavailable';
+  const degraded = result.truncated || result.claims === 'unavailable' || result.coordination === 'unavailable'
+    || (result.skipped !== undefined && result.skipped > 0);
   return { report: { state: degraded ? 'degraded' : 'healthy', pending: pendingCount(degraded ? 'degraded' : 'healthy', items.length) }, items };
 }
 

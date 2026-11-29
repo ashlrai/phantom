@@ -4241,7 +4241,11 @@ always sets them), the named `owner`, the `bus-claim:` receipt citation
 `claims`/`coordination` sub-read states (`unavailable` means owner
 evidence is unknown — owners may be null — never an empty verified set);
 an unreadable inbox scan reports `{status:'unavailable'}` rather than an
-empty board passed off as fact. Under `job`/`inReplyTo` the section is
+empty board passed off as fact. The settled inbox scan tolerates
+damaged retained rows — skipped and counted, never fatal — and the board
+result's verified `skipped` count echoes through the section (absent on
+an unreadable store, never an invented zero), so a partial scan can never
+pass as complete coverage. Under `job`/`inReplyTo` the section is
 honestly empty — a board item is a request envelope that carries no job
 citation the projection exposes and, by the board's own request rule, no
 in-reply-to citation. `contains` matches the item's scrubbed

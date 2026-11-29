@@ -120,12 +120,21 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   let receipts: BusInboxReceipt[] = [];
   let claims: BusWorkClaimView[] = [];
   let busOk = false;
-  try { const read = readBusInboxEvidence(opts.busRoot); busOk = read.status === 'ok'; receipts = read.receipts; } catch { /* busOk stays false */ }
+  let busSkipped: number | undefined;
+  try {
+    const read = readBusInboxEvidence(opts.busRoot);
+    busOk = read.status === 'ok';
+    receipts = read.receipts;
+    busSkipped = read.status === 'ok' ? read.skipped : undefined;
+  } catch { /* busOk stays false */ }
   try { claims = inspectBusWorkClaims(opts.busRoot).claims; } catch { /* no claims */ }
   let authority: BusClaimAuthority | undefined;
   try { authority = readBusClaimAuthority(opts.busRoot, opts.now); } catch { /* journal claims unverified */ }
   claims = authoritativeBusClaims(claims, authority, opts.now);
   if (!busOk) gaps.push('Reply states are unknown where no job is linked: the bus inbox could not be read.');
+  else if (busSkipped !== undefined && busSkipped > 0) {
+    gaps.push(`The bus inbox scan skipped ${busSkipped} damaged row${busSkipped === 1 ? '' : 's'}: reply states may be incomplete.`);
+  }
 
   drafts.sort((a, b) => a.at - b.at);
   const kept: Draft[] = [];

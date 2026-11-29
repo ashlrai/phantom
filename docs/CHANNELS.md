@@ -441,8 +441,9 @@ bodies — and carry no provable job citation, so `--job` never matches;
 severity is warn for RECEIVED and BLOCKED, info for ASSIGNED, all
 non-blocking agent coordination. An unreadable inbox scan is `unavailable`
 with a null pending — never an empty board passed off as fact — and
-unreadable claims or coordination evidence, or a truncated board, is
-`degraded`. Act: `phm fleet work-board --state <state>`, `phm fleet
+unreadable claims or coordination evidence, a truncated board, or inbox
+rows the settled scan had to skip past damage, is `degraded`. Act: `phm
+fleet work-board --state <state>`, `phm fleet
 work-trace --id <id>` — plus agent
 conversation threads still needing a person — the same `waiting` and
 `blocked` threads the one shared conversations projection computes,

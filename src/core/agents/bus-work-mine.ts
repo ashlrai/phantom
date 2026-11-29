@@ -1333,11 +1333,13 @@ export interface BusWorkMineWorkBoardItem {
  * is the shared bounded newest-`WORK_BOARD_MAX_LIMIT` request scan, so
  * `matched` counts involving pending items inside that read before the
  * display cap and `truncated` marks the board's own cap or the display
- * cap cutting more — never an invented total. `claims`/`coordination`
- * echo the board's own sub-read states: `unavailable` means claim or
- * lease evidence is unknown — owners may be null — never an empty
- * verified set. An unreadable inbox scan reports `unavailable`, never
- * an empty board passed off as fact. `job` and `inReplyTo` come back
+ * cap cutting more — never an invented total. `claims`/`coordination`/
+ * `skipped` echo the board's own sub-read states and inbox coverage:
+ * `unavailable` means claim or lease evidence is unknown — owners may be
+ * null — never an empty verified set, and `skipped` counts the damaged
+ * retained rows the board's tolerant inbox scan dropped so partial
+ * coverage never passes as complete. An unreadable inbox scan reports
+ * `unavailable`, never an empty board passed off as fact. `job` and `inReplyTo` come back
  * honestly empty — a board item is a request envelope that carries no
  * job citation the projection exposes and, by the board's own request
  * rule, no in-reply-to citation — while `contains` matches the item's
@@ -1359,7 +1361,11 @@ export type BusWorkMineWorkBoard =
       /** The claims table state behind owner evidence, echoed from the board read. */
       claims?: 'missing' | 'available' | 'unavailable';
       /** The coordination lease table state behind the claim veto, echoed from the board read. */
-      coordination?: 'missing' | 'available' | 'unavailable' }
+      coordination?: 'missing' | 'available' | 'unavailable';
+      /** Damaged retained rows the board's settled inbox scan skipped —
+       * echoed from the board read so partial coverage never passes as
+       * complete; absent when the scan was unreadable (coverage unknown). */
+      skipped?: number }
   | { status: 'unavailable'; reason: string };
 
 export type BusWorkMineResult =
@@ -3371,6 +3377,7 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   const honesty = {
     ...(board.claims === undefined ? {} : { claims: board.claims }),
     ...(board.coordination === undefined ? {} : { coordination: board.coordination }),
+    ...(board.skipped === undefined ? {} : { skipped: board.skipped }),
   };
   // `job` and `inReplyTo` can never match a board item: the projection
   // exposes no job citation and every listed envelope is a request, which
@@ -3697,7 +3704,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`work-board=${workBoard.matched} shown=${workBoard.items.length}` +
       `${workBoard.truncated ? '+truncated' : ''}` +
       `${workBoard.claims === undefined ? '' : ` claims=${workBoard.claims}`}` +
-      `${workBoard.coordination === undefined ? '' : ` coordination=${workBoard.coordination}`}`);
+      `${workBoard.coordination === undefined ? '' : ` coordination=${workBoard.coordination}`}` +
+      `${workBoard.skipped === undefined || workBoard.skipped === 0 ? '' : ` skipped=${workBoard.skipped}`}`);
     for (const item of workBoard.items) {
       const owner = item.owner ?? 'unowned';
       const blocked = item.blockedOn === null ? '' : ` blocked-on=${mineField(item.blockedOn, 120)}`;
