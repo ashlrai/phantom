@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { backlogAreaOutcomes, type AreaOutcomeTask } from '../src/core/improve/area-outcomes.js';
+import { AREA_REVERT_DEMOTE_MIN, areaPickTier, backlogAreaOutcomes, kindPickOrder, type AreaOutcomeTask } from '../src/core/improve/area-outcomes.js';
 import { prKey } from '../src/core/improve/lesson-trial.js';
 import type { RevertLedgerRead } from '../src/core/improve/revert-ledger.js';
 import type { RevertOutcomeRecord } from '../src/core/improve/reverted.js';
@@ -188,5 +188,63 @@ describe('backlogAreaOutcomes', () => {
     };
     const cells = backlogAreaOutcomes([narrow], [item('b1', 'fleet-fixes')], { reverts: noReverts, fleetState: missingFleet });
     expect(cells.get('fleet-fixes')).toEqual({ held: 1, reverted: 0 });
+  });
+});
+
+describe('areaPickTier', () => {
+  const leverage = new Map<string, number | null>([
+    ['proven-kind', 0.4],
+    ['flat-kind', 0],
+    ['negative-kind', -0.25],
+    ['unmeasured-kind', null],
+  ]);
+  const cells = new Map<string, { held: number; reverted: number }>([
+    ['clean-kind', { held: 3, reverted: 0 }],
+    ['reverted-kind', { held: 1, reverted: AREA_REVERT_DEMOTE_MIN + 1 }],
+    ['contested-kind', { held: AREA_REVERT_DEMOTE_MIN + 1, reverted: AREA_REVERT_DEMOTE_MIN }],
+    ['one-revert-kind', { held: 0, reverted: 1 }],
+  ]);
+
+  it('assigns the same tiers cloud/backlog.ts ordered() ranks on', () => {
+    expect(areaPickTier('Proven Kind', leverage, cells)).toEqual({ t: 0, v: 0.4 });
+    expect(areaPickTier('flat-kind', leverage, cells)).toEqual({ t: 2, v: 0 });
+    expect(areaPickTier('negative-kind', leverage, cells)).toEqual({ t: 2, v: -0.25 });
+    expect(areaPickTier('unmeasured-kind', leverage, cells)).toEqual({ t: 1, v: 0 });
+    expect(areaPickTier('Clean Kind', leverage, cells)).toEqual({ t: 1, v: 3 });
+    expect(areaPickTier('reverted-kind', leverage, cells)).toEqual({ t: 2, v: -(AREA_REVERT_DEMOTE_MIN + 1) });
+    // Held merges still outweigh the revert bar: not demoted.
+    expect(areaPickTier('contested-kind', leverage, cells)).toEqual({ t: 1, v: AREA_REVERT_DEMOTE_MIN + 1 });
+    // Below the standing-revert bar: still unmeasured tier.
+    expect(areaPickTier('one-revert-kind', leverage, cells)).toEqual({ t: 1, v: 0 });
+    // A measured record wins over merge/revert cells entirely.
+    expect(areaPickTier('proven-kind', leverage, new Map([['proven-kind', { held: 0, reverted: 9 }]]))).toEqual({ t: 0, v: 0.4 });
+  });
+});
+
+describe('kindPickOrder', () => {
+  it('unions leverage and cell kinds into tier-ordered evidence rows', () => {
+    const leverage = new Map<string, number | null>([
+      ['proven-kind', 0.4],
+      ['flat-kind', 0],
+      ['unmeasured-kind', null],
+    ]);
+    const cells = new Map<string, { held: number; reverted: number }>([
+      ['clean-kind', { held: 3, reverted: 0 }],
+      ['reverted-kind', { held: 1, reverted: 3 }],
+      ['unmeasured-kind', { held: 2, reverted: 0 }],
+    ]);
+    expect(kindPickOrder(leverage, cells)).toEqual([
+      { kind: 'proven-kind', tier: 0, leverage: 0.4, held: null, reverted: null },
+      { kind: 'clean-kind', tier: 1, leverage: null, held: 3, reverted: 0 },
+      { kind: 'unmeasured-kind', tier: 1, leverage: null, held: 2, reverted: 0 },
+      { kind: 'flat-kind', tier: 2, leverage: 0, held: null, reverted: null },
+      { kind: 'reverted-kind', tier: 2, leverage: null, held: 1, reverted: 3 },
+    ]);
+  });
+
+  it('a kind with evidence on only one side reports the other as null, never zero', () => {
+    const rows = kindPickOrder(new Map([['solo-kind', null]]), new Map());
+    expect(rows).toEqual([{ kind: 'solo-kind', tier: 1, leverage: null, held: null, reverted: null }]);
+    expect(kindPickOrder(new Map(), new Map())).toEqual([]);
   });
 });

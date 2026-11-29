@@ -16,8 +16,8 @@
  */
 import { join } from 'node:path';
 
-import { kindLeverage, kindOf, readLedger, scoreOutcomes, validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
-import { backlogAreaOutcomes, type AreaOutcomeCell } from '../improve/area-outcomes.js';
+import { kindLeverage, readLedger, scoreOutcomes, validateMetricSpec, type MetricSpec } from '../improve/outcomes.js';
+import { AREA_REVERT_DEMOTE_MIN, areaPickTier, backlogAreaOutcomes, type AreaOutcomeCell } from '../improve/area-outcomes.js';
 import { writePrivateFileAtomic } from '../verse/preferences.js';
 import { BUILTIN_IMPROVEMENT_BACKLOG } from './improvement-backlog.js';
 import { cloudHome, ensureCloudDirectory, listCloudTasks, readCloudJsonFile } from './store.js';
@@ -242,8 +242,7 @@ function areaMergeOutcomes(tasks: readonly BacklogClaimTask[], items: readonly C
   }
 }
 
-/** Standing reverts an unmeasured area needs before its pick order drops behind clean areas. */
-export const AREA_REVERT_DEMOTE_MIN = 2;
+export { AREA_REVERT_DEMOTE_MIN };
 
 /**
  * Priority first (the operator's intent). Within a priority, areas whose
@@ -263,16 +262,7 @@ function ordered<T extends CloudBacklogItem>(
   leverage: Map<string, number | null> = areaLeverage(),
   areaOutcomes: ReadonlyMap<string, AreaOutcomeCell> = new Map(),
 ): T[] {
-  const tier = (area: string) => {
-    const kind = kindOf(area);
-    const v = leverage.get(kind) ?? null;
-    if (v !== null) return v > 0 ? { t: 0, v } : { t: 2, v };
-    const o = areaOutcomes.get(kind);
-    if (o !== undefined && o.reverted >= AREA_REVERT_DEMOTE_MIN && o.reverted > o.held) {
-      return { t: 2, v: -o.reverted };
-    }
-    return { t: 1, v: o?.held ?? 0 };
-  };
+  const tier = (area: string) => areaPickTier(area, leverage, areaOutcomes);
   return items.map((item, index) => ({ item, index, ...tier(item.area) }))
     .sort((a, b) => a.item.priority - b.item.priority || a.t - b.t || b.v - a.v || a.index - b.index)
     .map(({ item }) => item);
