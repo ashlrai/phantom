@@ -2136,7 +2136,24 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   row; missing or degraded journals and off-contract rows emit
   nothing; a truncated tail read is stated as a lower bound; and
   items emit only for the fleet's own repository since the journal
-  describes this install's learning machinery. They
+  describes this install's learning machinery — and the planner-pass
+  stream's recurring per-executor failures, the LEADER rows of
+  queue/dispatch-events.log (falling back to dispatch-events.log)
+  that the planner-tick pass's runPlannerPass and the
+  ops-side hourly executor append — `ok` on a clean exit, the `rc=`
+  shape on a failure whose value is unreliable — beside the
+  PLANNER_TICK rows that record only the tick's run/skip decision
+  (otherwise only visible through `phm fleet brains` staleness,
+  `phm fleet leader-health` streaks and readPlannerHealth's
+  newest-streak read — point-in-time reports someone had to run, so
+  a planner login that kept dying still ticked on time and never
+  became work). An executor cell becomes an item while its failed
+  LEADER rows reach three across two distinct UTC days inside the
+  7-day window, pass rows count as recovery context, other event
+  kinds on the stream stay with their own feeds, a truncated tail is
+  stated as a lower bound, and rows emit only for the fleet's own
+  repository since the stream describes this install's planner
+  machinery. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —
