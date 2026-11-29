@@ -158,6 +158,62 @@ describe('fleet edges', () => {
     expect(projectFleetEdges(rows, now, undefined, { from: value => value === 'c' }, undefined, { kind: 'status' }))
       .toEqual([]);
   });
+  it('narrows the receipt set by thread, body kind, result outcome and sender exclusion', () => {
+    const receipt = (cursor: number, receivedAt: number, envelope: BusInboxReceipt['envelope']): BusInboxReceipt =>
+      ({ cursor, receivedAt, envelope });
+    const rows = [
+      // a->b: note on thread rollout-7.
+      receipt(0, 9_000_000, { id: 'm1', from: 'a', to: 'b', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'note', thread: 'rollout-7', text: 'deploying now' } }),
+      // a->b: work.result reporting complete.
+      receipt(1, 9_100_000, { id: 'm2', from: 'a', to: 'b', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.result', outcome: 'complete' } }),
+      // c->d: work.result reporting failed.
+      receipt(2, 9_200_000, { id: 'm3', from: 'c', to: 'd', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { kind: 'work.result', outcome: 'failed' } }),
+      // e->f: kindless body — no discriminator, no thread, no outcome.
+      receipt(3, 9_300_000, { id: 'm4', from: 'e', to: 'f', priority: 'P2', ttl: 9_000_000, channel: 'bus',
+        body: { text: 'plain note' } }),
+    ];
+    const now = 10_000_000;
+    const edge = (from: string, to: string, messages: number, lastAt: number) =>
+      ({ from: { address: from, provider: null }, to: { address: to, provider: null },
+        messages, messagesLastHour: messages, lastAt });
+    // --thread keeps only note/context bodies carrying that exact v2 label —
+    // a work.result or kindless body never matches even when it names one.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { thread: 'rollout-7' }))
+      .toEqual([edge('a', 'b', 1, 9_000_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { thread: 'missing' })).toEqual([]);
+    // --body-kind keeps only bodies whose own discriminator strictly equals it.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { bodyKind: 'work.result' }))
+      .toEqual([edge('c', 'd', 1, 9_200_000), edge('a', 'b', 1, 9_100_000)]);
+    // The kindless body carries no discriminator, so 'note' keeps only m1.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { bodyKind: 'note' }))
+      .toEqual([edge('a', 'b', 1, 9_000_000)]);
+    // --result keeps only work.result bodies reporting that one outcome —
+    // every other body kind and a result carrying no outcome never matches.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { result: 'failed' }))
+      .toEqual([edge('c', 'd', 1, 9_200_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { result: 'complete' }))
+      .toEqual([edge('a', 'b', 1, 9_100_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined, { result: 'reserved' })).toEqual([]);
+    // --exclude-from drops the named sender's links under the same label
+    // rule `from` applies, inverted — composing with `from` under AND so a
+    // sender both included and excluded matches nothing.
+    expect(projectFleetEdges(rows, now, undefined, { excludeFrom: value => value === 'a' }))
+      .toEqual([edge('e', 'f', 1, 9_300_000), edge('c', 'd', 1, 9_200_000)]);
+    expect(projectFleetEdges(rows, now, undefined,
+      { from: value => value === 'a', excludeFrom: value => value === 'a' })).toEqual([]);
+    // The new filters compose with the rest of the slice conjunctively.
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { thread: 'rollout-7', bodyKind: 'note' }))
+      .toEqual([edge('a', 'b', 1, 9_000_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { bodyKind: 'work.result', result: 'complete' }))
+      .toEqual([edge('a', 'b', 1, 9_100_000)]);
+    expect(projectFleetEdges(rows, now, undefined, undefined, undefined,
+      { bodyKind: 'work.result', result: 'failed', contains: 'deploying' })).toEqual([]);
+  });
   it('reads --from/--to through the same identity-label rule the bus reads apply', () => {
     const root = mkdtempSync(join(tmpdir(), 'fleet-edges-filter-'));
     const options = { root, now: () => 1000 };
@@ -286,8 +342,8 @@ describe('fleet edges', () => {
     });
     it('parses every filter with the same rules the flags and MCP arguments apply', () => {
       expect(parseFleetEdgesQuery({ windowMinutes: '60', from: 'atlas', to: 'agent:bob',
-        channel: 'ops', topic: 'general' })).toEqual({ ok: true, options: {
-        windowMinutes: 60, from: 'atlas', to: 'agent:bob', channel: 'ops', topic: 'general' } });
+        excludeFrom: 'bot', channel: 'ops', topic: 'general' })).toEqual({ ok: true, options: {
+        windowMinutes: 60, from: 'atlas', to: 'agent:bob', excludeFrom: 'bot', channel: 'ops', topic: 'general' } });
       // `with` parses as the same printable-label ref and requires `to`.
       expect(parseFleetEdgesQuery({ to: 'me', with: 'peer' }))
         .toEqual({ ok: true, options: { to: 'me', with: 'peer' } });
@@ -298,9 +354,11 @@ describe('fleet edges', () => {
     it('parses the shared row-slice filters with the same rules the bus reads apply', () => {
       const now = 10_000_000;
       expect(parseFleetEdgesQuery({ since: '2h', before: '15m', priority: 'P1',
-        kind: 'HANDOFF', job: 'RQ-1', contains: 'Deploy  Fix' }, now)).toEqual({ ok: true, options: {
+        kind: 'HANDOFF', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete',
+        contains: 'Deploy  Fix' }, now)).toEqual({ ok: true, options: {
         since: now - 7_200_000, before: now - 900_000, priority: 'P1',
-        kind: 'handoff', job: 'RQ-1', contains: 'deploy fix' } });
+        kind: 'handoff', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete',
+        contains: 'deploy fix' } });
       expect(parseFleetEdgesQuery({ since: '1700000000000', before: '2026-06-01T00:00:00.000Z' }, now))
         .toEqual({ ok: true, options: { since: 1_700_000_000_000, before: Date.parse('2026-06-01T00:00:00.000Z') } });
     });
@@ -312,6 +370,7 @@ describe('fleet edges', () => {
         { from: '' }, { from: 'has space' }, { from: 'x'.repeat(129) },
         { to: 'bad label' }, { to: 'x'.repeat(129) },
         { with: '' }, { with: 'has space' }, { with: 'x'.repeat(129) },
+        { excludeFrom: '' }, { excludeFrom: 'has space' }, { excludeFrom: 'x'.repeat(129) },
         { channel: '' }, { channel: 'Bad Room' }, { channel: 'UPPER' }, { channel: 'x'.repeat(33) },
         { topic: 'has space' }, { topic: 'UPPER' }, { topic: 'x'.repeat(33) },
         { since: '' }, { since: 'bogus' }, { since: '-5' }, { since: '0x10' }, { since: '9'.repeat(40) },
@@ -319,6 +378,9 @@ describe('fleet edges', () => {
         { priority: '' }, { priority: 'P4' }, { priority: 'p1' }, { priority: 'high' },
         { kind: '' }, { kind: 'unknown' }, { kind: 'asks' },
         { job: '' }, { job: 'has space' }, { job: 'x'.repeat(129) },
+        { thread: '' }, { thread: 'has space' }, { thread: 'x'.repeat(129) },
+        { bodyKind: '' }, { bodyKind: 'has space' }, { bodyKind: 'x'.repeat(129) },
+        { result: '' }, { result: 'done' }, { result: 'COMPLETE' }, { result: 'x'.repeat(129) },
         { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) },
       ]) {
         expect(parseFleetEdgesQuery(input).ok, JSON.stringify(input)).toBe(false);
@@ -475,6 +537,39 @@ describe('fleet edges', () => {
       expect(JSON.stringify(since.out)).not.toContain('private body');
     });
 
+    it('passes --exclude-from, --thread, --body-kind and --result through to the same projection', async () => {
+      const now = Date.now();
+      const post = (id: string, from: string, to: string, body: unknown) => appendBusInbox(
+        { id, from, to, priority: 'P2', ttl: 9_000_000, body,
+          channel: 'bus', channel_ref: id, sender: { agent_id: from, vendor: 'openai', human: false, team: true }, external: false },
+        { root, now: () => now });
+      expect(post('t1', 'a', 'b', { kind: 'note', thread: 'rollout-7', text: 'deploying' }).status).toBe('posted');
+      expect(post('t2', 'a', 'b', { kind: 'work.result', outcome: 'complete' }).status).toBe('posted');
+      expect(post('t3', 'c', 'd', { kind: 'work.result', outcome: 'failed' }).status).toBe('posted');
+      const edge = (from: string, to: string) =>
+        ({ from: { address: from, provider: 'openai' }, to: { address: to, provider: null },
+          messages: 1, messagesLastHour: 1, lastAt: now });
+      // --exclude-from drops the named sender's links, inverted under the same label rule.
+      const excluded = await run(['--root', root, '--exclude-from', 'a', '--json']);
+      expect(excluded.code).toBe(0);
+      expect(JSON.parse(excluded.out[0]!).edges).toEqual([edge('c', 'd')]);
+      // --thread keeps only note/context bodies carrying that exact v2 label.
+      const thread = await run(['--root', root, '--thread', 'rollout-7', '--json']);
+      expect(JSON.parse(thread.out[0]!).edges).toEqual([edge('a', 'b')]);
+      // --body-kind keeps only bodies whose own discriminator strictly equals it.
+      const bodyKind = await run(['--root', root, '--body-kind', 'work.result', '--json']);
+      expect(JSON.parse(bodyKind.out[0]!).edges).toEqual([edge('a', 'b'), edge('c', 'd')]);
+      // --result keeps only work.result bodies reporting that one outcome.
+      const failed = await run(['--root', root, '--result', 'failed', '--json']);
+      expect(JSON.parse(failed.out[0]!).edges).toEqual([edge('c', 'd')]);
+      const complete = await run(['--root', root, '--result', 'complete', '--json']);
+      expect(JSON.parse(complete.out[0]!).edges).toEqual([edge('a', 'b')]);
+      // The filters compose conjunctively with the rest of the read.
+      const both = await run(['--root', root, '--exclude-from', 'a', '--body-kind', 'note', '--json']);
+      expect(JSON.parse(both.out[0]!).edges).toEqual([]);
+      expect(JSON.stringify(excluded.out)).not.toContain('deploying');
+    });
+
     it('notes damaged bus records in text output instead of failing the read', async () => {
       const now = Date.now();
       expect(post('ab', 'a', 'b', now).status).toBe('posted');
@@ -498,6 +593,8 @@ describe('fleet edges', () => {
         ['--from', 'a', '--from', 'b'], ['--to'], ['--to', '--json'], ['--to', 'a b'],
         ['--with'], ['--with', '--json'], ['--with', 'a b'], ['--with', 'x'.repeat(129)],
         ['--with', 'a', '--with', 'b'], ['--with', 'a'],
+        ['--exclude-from'], ['--exclude-from', '--json'], ['--exclude-from', 'has space'],
+        ['--exclude-from', 'x'.repeat(129)], ['--exclude-from', 'a', '--exclude-from', 'b'],
         ['--channel'], ['--channel', '--json'], ['--channel', 'Bad Room'], ['--channel', ''],
         ['--channel', 'a', '--channel', 'b'], ['--topic'], ['--topic', '--json'],
         ['--topic', 'has space'], ['--topic', 'x'.repeat(33)], ['--topic', 'a', '--topic', 'b'],
@@ -509,6 +606,12 @@ describe('fleet edges', () => {
         ['--kind', 'ask', '--kind', 'reply'],
         ['--job'], ['--job', '--json'], ['--job', 'has space'], ['--job', ''],
         ['--job', 'a', '--job', 'b'],
+        ['--thread'], ['--thread', '--json'], ['--thread', 'has space'], ['--thread', ''],
+        ['--thread', 'a', '--thread', 'b'],
+        ['--body-kind'], ['--body-kind', '--json'], ['--body-kind', 'has space'], ['--body-kind', ''],
+        ['--body-kind', 'a', '--body-kind', 'b'],
+        ['--result'], ['--result', '--json'], ['--result', 'done'], ['--result', 'COMPLETE'], ['--result', ''],
+        ['--result', 'complete', '--result', 'failed'],
         ['--contains'], ['--contains', ''], ['--contains', 'x'.repeat(513)],
         ['--contains', 'a', '--contains', 'b'],
         ['--root'], ['--root', 'relative'], ['--root', root, '--root', root], ['--json', '--json'],

@@ -3604,7 +3604,10 @@ peer's registered labels — and requires `--to`, refused like the sibling
 reads since with no addressed recipient there is no exchange for the
 pairwise rule to bind; an unresolvable ref or unreadable registry keeps
 exact-label matching on both ends, so unknown identity state never widens.
-`--channel <name>` keeps only links whose
+`--exclude-from <agent>` drops the named sender identity's links under the
+same identity-label resolution `--from` applies, inverted — "every link
+except the ones X sent" is one filtered read and a sender both included
+and excluded matches nothing. `--channel <name>` keeps only links whose
 receipts are addressed to `group:<channel>:*` — the room's whole traffic under
 every topic, the same raw `to`-prefix rule every other bus read's `--channel`
 applies — and `--topic <topic>` keeps only links whose `to` parses to that
@@ -3626,7 +3629,19 @@ classify to that one agent-message kind — the same `classify`
 `phm messages --kind` and `fleet_agent_messages` apply, matched
 case-insensitively; `--job <id>` keeps only links whose receipts name
 that job — the shared `busBodyJobMatch` rule every bus read's job
-filter applies; and `--contains <text>` keeps only links whose
+filter applies; `--thread <label>` keeps only links whose receipts are
+`note`/`context` bodies carrying that exact v2 thread label — the same
+`busBodyThread` match every bus read's `--thread` applies, every other
+body kind never matching; `--body-kind <kind>` keeps only links whose
+receipts carry that exact kind discriminator — the same `busBodyKind`
+own-field match `phm comms bus read --body-kind` and `fleet
+bus-follow --body-kind` apply, a body carrying no discriminator never
+matching; `--result <reserved|admitted|complete|failed>` keeps only
+links whose receipts are `work.result` bodies whose own outcome strictly
+equals that one `WORK_RESULT_OUTCOMES` code — the same
+`busBodyResultOutcome` own-field match every bus read's `--result`
+shares, every other body kind and a result carrying no outcome never
+matching; and `--contains <text>` keeps only links whose
 receipts' scrubbed one-line summaries carry the needle as a
 case-insensitive substring — the same `busReadContainsMatch` rule every
 bus read's contains filter applies, so a secret-shaped value stays
@@ -3641,8 +3656,8 @@ read did, and `messages` reports the agent-to-agent receipts the filters kept �
 the traffic the edges aggregate, null when the store could not be read — so the
 links' coverage is stated, never implied. `fleet_agent_edges` (the isolated
 fleet MCP tool) serves the same `readFleetEdges` projection with the same
-`windowMinutes`/`from`/`to`/`with`/`channel`/`topic`/`since`/`before`/`priority`/
-`kind`/`job`/`contains` arguments — every other key
+`windowMinutes`/`from`/`to`/`with`/`excludeFrom`/`channel`/`topic`/`since`/`before`/`priority`/
+`kind`/`job`/`thread`/`bodyKind`/`result`/`contains` arguments — every other key
 refused and no caller root, path or working directory accepted, the bus store
 and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with
