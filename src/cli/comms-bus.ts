@@ -1,4 +1,5 @@
 import { countGroupMatches, groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup } from '../core/fleet/bus-group.js';
+import { countGroupExchangeMatches, subscribeGroupExchange } from '../core/fleet/bus-group-exchange.js';
 import { failedBusBatch, MAX_BUS_BATCH_BYTES, postBusBatch } from '../core/fleet/bus-batch-post.js';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -18,13 +19,17 @@ import { busReadContains } from '../core/agents/bus-unified.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
 
-const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--matched] [--from <address>] [--exclude-from <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
+const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--matched] [--from <address>] [--exclude-from <address>] [--with <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 phm comms bus group presence <room> <topic>
 phm comms bus group heartbeat <room> <topic> <id> <member> <online|offline>
 phm comms bus group publish <room> <topic> <id> <from> <ttl-ms> <json-body>
 Group labels are local routing labels, not identities; group read advances the shared bus cursor.
 group read filters apply the shared bus page rules on top of the room+topic address: --from and
---exclude-from resolve sender labels through the identity registry like every bus read, --id and
+--exclude-from resolve sender labels through the identity registry like every bus read, --with keeps
+the peer's side of an exchange in the room — posts the peer authored under any registered label plus
+posts whose body cites through its own inReplyTo field a retained envelope the peer authored, the
+room analog of agents bus channel read --with since a subscription has no addressed agent for the
+pairwise to/peer rule — --id and
 --in-reply-to are exact matches on the envelope id and the body's own inReplyTo citation, --priority
 one P0..P3 band, --kind the protocol-v1 kind a topic-less protocol envelope carries, --thread the v2
 thread label on note/context bodies, --job one job id the body names, --body-kind the body's own kind
@@ -408,7 +413,7 @@ async function peers(args: string[], deps: CommsBusDependencies): Promise<number
 }
 
 /** The shared bus page filters `group read` accepts; the room/topic address already fixes to/channel and the protocol topic. */
-const GROUP_READ_FLAGS = ['--from', '--exclude-from', '--id', '--in-reply-to', '--priority', '--kind', '--thread', '--job', '--body-kind', '--result', '--since', '--before', '--contains'] as const;
+const GROUP_READ_FLAGS = ['--from', '--exclude-from', '--with', '--id', '--in-reply-to', '--priority', '--kind', '--thread', '--job', '--body-kind', '--result', '--since', '--before', '--contains'] as const;
 type GroupReadFlag = (typeof GROUP_READ_FLAGS)[number];
 /** The printable routing-label bound every bus id/address field shares. */
 const GROUP_READ_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -427,14 +432,17 @@ const GROUP_READ_LABEL = /^[\x21-\x7e]{1,128}$/;
  * offers. `--body-kind` stays the discriminator separating `group.message`
  * payloads from `group.presence` heartbeats; `--from`/`--exclude-from`
  * resolve through the same identity registry every bus read's sender filter
- * uses. Returns null on any invalid value — a malformed filter is an argument
- * error, never a widened page.
+ * uses, and `--with` names the peer half of the room exchange — resolved
+ * through the same registry by the exchange read, since a subscription has
+ * no `to` anchor for the pairwise `to`↔peer rule. Returns null on any
+ * invalid value — a malformed filter is an argument error, never a widened
+ * page.
  */
-function parseGroupReadFilters(args: string[], options: BusInboxOptions): ((row: BusInboxReceipt) => boolean) | null {
+function parseGroupReadFilters(args: string[], options: BusInboxOptions): { match: (row: BusInboxReceipt) => boolean; withPeer?: string } | null {
   const values = new Map<GroupReadFlag, string>();
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
-    const inline = /^--(from|exclude-from|id|in-reply-to|priority|kind|thread|job|body-kind|result|since|before|contains)=(.*)$/s.exec(token);
+    const inline = /^--(from|exclude-from|with|id|in-reply-to|priority|kind|thread|job|body-kind|result|since|before|contains)=(.*)$/s.exec(token);
     const key = (inline ? `--${inline[1]}` : token) as GroupReadFlag;
     if (!(GROUP_READ_FLAGS as readonly string[]).includes(key) || values.has(key)) return null;
     const value = inline ? inline[2] : args[++i];
@@ -443,8 +451,8 @@ function parseGroupReadFilters(args: string[], options: BusInboxOptions): ((row:
   }
   const refs: BusPageAddressRefs = {};
   const filters: BusPageFilters = {};
-  const from = values.get('--from'), excludeFrom = values.get('--exclude-from');
-  for (const value of [from, excludeFrom]) {
+  const from = values.get('--from'), excludeFrom = values.get('--exclude-from'), withPeer = values.get('--with');
+  for (const value of [from, excludeFrom, withPeer]) {
     if (value !== undefined && !validateBusEnvelope({ id: value, from: value, to: value, priority: 'P3', ttl: 1, body: null }).ok) return null;
   }
   if (from !== undefined) refs.from = from;
@@ -503,9 +511,10 @@ function parseGroupReadFilters(args: string[], options: BusInboxOptions): ((row:
     if (needle === null || needle === undefined) return null;
     filters.contains = needle;
   }
-  if (Object.keys(refs).length === 0 && Object.values(filters).every(value => value === undefined)) return () => true;
-  const matchers = busPageAddressMatchers(refs, { root: options.root });
-  return (row: BusInboxReceipt) => busPageRowMatch(row, filters, matchers);
+  const bare = Object.keys(refs).length === 0 && Object.values(filters).every(value => value === undefined);
+  const matchers: BusPageMatchers = bare ? {} : busPageAddressMatchers(refs, { root: options.root });
+  const match = bare ? () => true : (row: BusInboxReceipt) => busPageRowMatch(row, filters, matchers);
+  return { match, ...(withPeer === undefined ? {} : { withPeer }) };
 }
 
 /**
@@ -546,9 +555,11 @@ async function groupCommand(args: string[], options: BusInboxOptions, deps: Comm
   if (room && topic) {
     if (verb === 'read' && rest.length >= 1 && /^(0|[1-9][0-9]*)$/.test(rest[0]!)) {
       const tail = takeGroupReadOptions(rest.slice(1));
-      const match = tail === null ? null : parseGroupReadFilters(tail.rest, options);
-      const page = match === null ? { status: 'invalid' as const }
-        : subscribeGroup(room, topic, Number(rest[0]), 100, options, match);
+      const parsed = tail === null ? null : parseGroupReadFilters(tail.rest, options);
+      const page = parsed === null ? { status: 'invalid' as const }
+        : parsed.withPeer === undefined
+          ? subscribeGroup(room, topic, Number(rest[0]), 100, options, parsed.match)
+          : subscribeGroupExchange(room, topic, parsed.withPeer, Number(rest[0]), 100, options, parsed.match);
       result = tail?.frame !== undefined && page.status === 'ok'
         ? { ...page, framed: frameCommsBusRead(tail.frame, page.messages) }
         : page;
@@ -556,8 +567,10 @@ async function groupCommand(args: string[], options: BusInboxOptions, deps: Comm
       // the same count comms bus read --matched adds, scoped to this address —
       // without touching the page: nextCursor still resumes the scan and an
       // unprovable count reports null, never an invented 0.
-      if (tail?.matched === true && page.status === 'ok' && match !== null) {
-        const count = countGroupMatches(room, topic, Number(rest[0]), match, options);
+      if (tail?.matched === true && page.status === 'ok' && parsed !== null) {
+        const count = parsed.withPeer === undefined
+          ? countGroupMatches(room, topic, Number(rest[0]), parsed.match, options)
+          : countGroupExchangeMatches(room, topic, parsed.withPeer, Number(rest[0]), parsed.match, options);
         result = { ...result, matched: count.status === 'ok' ? count.matched : null };
       }
     } else if (verb === 'presence' && rest.length === 0) {

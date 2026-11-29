@@ -26,11 +26,21 @@ TTL and capacity limits; expiry does not free capacity. No event is executed.
 `group read` also takes the shared bus page filters on top of the room+topic
 address: `--from`/`--exclude-from` (sender labels resolved through the identity
 registry like every bus read), `--id`, `--in-reply-to`, `--priority`, `--kind`,
-`--thread`, `--job`, `--body-kind`, `--result`, `--since`/`--before` and
-`--contains`. The room+topic address already fixes the `to`/`channel` scope and
+`--thread`, `--job`, `--body-kind`, `--result`, `--since`/`--before`,
+`--contains` and `--with`. The room+topic address already fixes the `to`/`channel` scope and
 the protocol topic — a protocol body's topic must equal the envelope `to`, and
 `group:<room>:<topic>` is never a protocol topic name — so those filters are
-not offered. `--body-kind group.message` keeps only payloads and drops
+not offered. `--with <peer>` keeps the peer's side of an exchange in the room —
+the room analog of `agents bus channel read --with`, since a subscription has
+no addressed agent for the pairwise `to`↔peer rule every other bus read's
+`--with` applies: rows the peer authored under any registered label, plus rows
+whose body cites through its own `inReplyTo` field a retained envelope the
+peer authored, wherever that envelope was addressed. The peer's
+authored-envelope ids collect across the retained scan ahead of each row, so
+a reply resolves its citation even outside the shown slice, another topic or
+another room; an expired, never-retained or forward citation, a `replyTo`
+alias and a substring never match, and an unresolvable ref or unreadable
+registry keeps exact-label matching. `--body-kind group.message` keeps only payloads and drops
 `group.presence` heartbeats. The body-citation filters (`--in-reply-to`,
 `--kind`, `--thread`, `--job`, `--result`) match the note/context, work.* and
 topic-less protocol envelopes that unified channel posts and raw posts leave on
