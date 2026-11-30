@@ -126,6 +126,14 @@ export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {
   // Claim repos compare case-insensitively (parseClaimKey lowercases them);
   // the pull export's own spelling must not dodge the match.
   const repo = typeof pull.repo === 'string' ? pull.repo.toLowerCase() : pull.repo;
+  // A pull's declared workKey is the export's own statement of the work the
+  // PR implements: when it parses as a claim key, the same overlap rule
+  // claim-vs-claim uses decides whether that declared scope intersects the
+  // requested claim, so a PR whose files list is absent or truncated still
+  // conflicts on the scope it names. Work keys that are not claim keys
+  // (bare queue ids, job labels) stay on the per-kind checks below.
+  if (typeof pull.workKey === 'string' && parseClaimKey(pull.workKey) !== undefined
+      && claimKeysOverlap(pull.workKey, key)) return true;
   if (parsed.kind === 'pr') return repo === parsed.repo && pull.number === parsed.number;
   if (parsed.kind === 'repo') return repo === parsed.repo;
   if (parsed.kind === 'queue') return pull.workKey === key || pull.workKey === parsed.queue;

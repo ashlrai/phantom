@@ -126,6 +126,36 @@ describe('shared visibility', () => {
     expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 21, repo: 'ashlrai/phantom' } });
   });
 
+  it('conflicts on a pull whose declared work key overlaps the claim, files or not', () => {
+    const createdAt = new Date(NOW).toISOString();
+    // The pull export's workKey is the PR's own statement of the work it
+    // implements. When it parses as a claim key the same overlap rule
+    // claim-vs-claim uses decides — a files list that is absent or
+    // truncated cannot prove the pull is disjoint from the requested claim.
+    const declared = { repo: 'ashlrai/phantom', number: 31, state: 'open' as const, createdAt, workKey: 'path:ashlrai/phantom:src/**' };
+    expect(pullTouchesKey(declared, 'path:ashlrai/phantom:src/core/x.ts')).toBe(true);
+    expect(pullTouchesKey(declared, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // A narrower declared scope still intersects a wider requested claim.
+    expect(pullTouchesKey({ ...declared, workKey: 'path:ashlrai/phantom:src/core/**' }, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // A repo-scoped declaration covers every path claim in that repo.
+    expect(pullTouchesKey({ ...declared, workKey: 'repo:ashlrai/phantom' }, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // Disjoint declared scopes and non-claim work keys stay non-conflicts.
+    expect(pullTouchesKey({ ...declared, workKey: 'path:ashlrai/phantom:docs/**' }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    expect(pullTouchesKey({ ...declared, workKey: 'path:other/repo:src/**' }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    expect(pullTouchesKey({ ...declared, workKey: 'RQ-PLAIN-LABEL' }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    // A merged or closed pull's declaration no longer blocks.
+    expect(pullTouchesKey({ ...declared, state: 'merged' as const }, 'path:ashlrai/phantom:src/**')).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-declared-'));
+    roots.push(root);
+    const blocked = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:src/core/x.ts', lane: 'claude', pulls: [declared], root, now: NOW,
+    });
+    expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 31, repo: 'ashlrai/phantom' } });
+    // The same declaration does not block an unrelated queue claim.
+    const free = acquireWorkClaim({ workKey: 'queue:unrelated-job', lane: 'claude', pulls: [declared], root, now: NOW });
+    expect(free.status).toBe('acquired');
+  });
+
   it('reports the stored holder scope on a conflict the claim-key pre-check cannot see', () => {
     const root = mkdtempSync(join(tmpdir(), 'work-claim-holder-'));
     roots.push(root);
