@@ -569,3 +569,22 @@ it('reads metrics/jobs.jsonl under ASHLR_RUNS_DIR for both latency reports', asy
     await rm(runs, { recursive: true, force: true });
   }
 });
+
+it('excludes non-launch receipts from the attempt population and timing boundaries', () => {
+  const observed = [
+    event('launch', start),
+    event('finish', end),
+    event('publish', '2026-01-01T00:02:00Z'),
+    event('merged', '2026-01-01T00:03:00Z'),
+  ];
+  const skipped = [
+    { job: 'RQ-SKIPPED', event: 'outcome', state: 'DONE-NOOP', ts: start, launched: false },
+    { ...event('batch_claim', end), launched: false },
+    { ...event('launch', '2026-01-01T00:02:30Z'), launched: false },
+  ];
+  const baseline = observed.map(row => JSON.stringify(row)).join('\n');
+  const mixed = [...observed, ...skipped].map(row => JSON.stringify(row)).join('\n');
+
+  expect(jobLatency(mixed)).toEqual(jobLatency(baseline));
+  expect(mergeQueueLatency(mixed)).toEqual(mergeQueueLatency(baseline));
+});
