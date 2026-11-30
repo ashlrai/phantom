@@ -2160,6 +2160,34 @@
  *     7-day window, truncated tails are stated as lower bounds,
  *     and items emit only for the fleet's own repository since
  *     the journal describes this install's comms machinery;
+ *   - the bandit sampler running live on the Comms lane while its
+ *     arm registry never records an outcome: the same
+ *     comms-agent.run.v1 journal's laneReason field carries
+ *     routeTaskBandit's own 'bandit[' receipt whenever
+ *     cfg.router.bandit === true puts the contextual Thompson
+ *     sampler ahead of the static policy — joined against
+ *     ~/.ashlr/routing/arms.json under the OS home, a store only
+ *     saveArmRegistry writes and only recordOutcome mutates,
+ *     neither of which has a production caller, so every pick
+ *     draws a frozen prior (the gap
+ *     docs/router/censored-reward.md already records) — until now
+ *     the journal's laneReason field had no reader beyond
+ *     commsStatus's last-pass display and the send-outcome fold,
+ *     and the registry's only reader was the sampler itself, so a
+ *     sampler choosing lanes while its posteriors stayed frozen
+ *     never became work (banditOutcomeBacklogItems below). Passes count
+ *     only under the producer's contract — the run schema, an
+ *     in-window completion timestamp, the lane field and a
+ *     laneReason string — the
+ *     item emits only at the recurring bars of three
+ *     bandit-sampled passes across two UTC days inside the 7-day
+ *     window AND a registry showing no recorded outcome (absent,
+ *     unreadable, or every posterior still the flat prior; any
+ *     posterior departed from armPrior() suppresses it),
+ *     laneReason is never quoted, truncated tails are stated as
+ *     lower bounds, and items emit only for the fleet's own
+ *     repository since both surfaces describe this install's
+ *     routing machinery;
  *   - the amplify advisory engine's own recommendation journal:
  *     the amplify.tick.v1 records amplifyTick appends to
  *     metrics/amplify.jsonl under the runs root on every leader
@@ -3483,6 +3511,7 @@ import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
 import { sessionFailoverBacklogItems } from './session-failover-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
+import { banditOutcomeBacklogItems } from './bandit-outcome-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
@@ -6451,6 +6480,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // carries no repo column.
   await feed('commsRunBacklogItems', () => commsRunBacklogItems({ repo }));
+
+  // Bandit sampler live on the Comms lane with an outcome-less arm
+  // registry (banditOutcomeBacklogItems below): the same
+  // comms-agent.run.v1 journal — a 'bandit[' laneReason is
+  // routeTaskBandit's own receipt that cfg.router.bandit === true put
+  // the contextual Thompson sampler ahead of the static policy —
+  // joined against ~/.ashlr/routing/arms.json under the OS home, a
+  // store only saveArmRegistry writes and only recordOutcome mutates,
+  // neither of which has a production caller (the gap
+  // docs/router/censored-reward.md already records). Until now the
+  // journal's laneReason field had no reader beyond commsStatus's
+  // last-pass display and the send-outcome fold, and the registry's
+  // only reader was the sampler itself — so a sampler choosing lanes
+  // while its posteriors stayed frozen never became work. The item emits
+  // only at the recurring bars of three bandit-sampled passes across
+  // two UTC days inside the 7-day window AND a registry showing no
+  // recorded outcome — absent, unreadable, or every posterior still
+  // the flat prior; any posterior departed from armPrior() suppresses
+  // it since recorded outcomes and persisted seed priors are
+  // indistinguishable here. laneReason is never quoted (producer free
+  // text at the boundary), truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the item
+  // since both surfaces describe this install's routing machinery.
+  await feed('banditOutcomeBacklogItems', () => banditOutcomeBacklogItems({ repo }));
 
   // MASON-INBOX channel-ack owed set (leader/MASON-INBOX.md +
   // queue/inbox-acks.jsonl + the reply journals, read through
