@@ -35,7 +35,7 @@ export function readSlackTraceClaims(deps: {
   readBindings?: () => ReturnType<typeof readClaimThreadBindings>;
 } = {}): SlackTraceClaim[] {
   const board = (deps.readBoard ?? readFleetBoard)({ reap: false });
-  if (board.state !== 'known') return [];
+  if (board.state !== 'known') throw new Error('claim board unavailable');
   const bindings = deps.readBindings?.() ?? readClaimThreadBindings(claimNoticePaths(claimNoticeDir()).bindings);
   return board.claims.flatMap((claim) => {
     return bindings.filter((b) => b.claimId === claim.id && b.repo === claim.repo)
@@ -152,10 +152,14 @@ export async function cmdFleetSlackTrace(
     else if (row.outcome === 'bus-failed') counts.busFailed++;
     else counts.unanswered++;
   }
-  let outRows: Array<(typeof rows)[number] & { state?: string; stateAsOf?: string; stateMissing?: string[]; stateOwner?: string; stateSource?: string }> = rows;
+  let outRows: Array<(typeof rows)[number] & {
+    state?: string; stateAsOf?: string; stateMissing?: string[]; stateOwner?: string; stateSource?: string;
+    owner?: string; claimReceipt?: string;
+  }> = rows;
   let claimSources: ClaimHealth | undefined;
   if (workState) {
     let claims: readonly SlackTraceClaim[] = [];
+    // An unreadable claim store means no claim evidence: rows stay RECEIVED, never ASSIGNED.
     try {
       if (readClaims) {
         claims = readClaims();
@@ -171,18 +175,27 @@ export async function cmdFleetSlackTrace(
     outRows = rows.map((row, i) => {
       const item = items[i]!;
       const c = classifyWorkItem(item, collected.asOf);
+      const owner = c.owner ?? item.owner;
+      const receipt = item.claimReceipt;
       return { ...row, state: c.state, stateAsOf: c.asOf, stateMissing: [...c.missing, ...unavailable],
-        ...(c.state === 'ASSIGNED' && item.owner ? { stateOwner: safeDisplay(item.owner) } : {}),
+        ...(c.state === 'ASSIGNED' && owner ? { stateOwner: safeDisplay(owner), owner: safeDisplay(owner) } : {}),
+        ...(c.state === 'ASSIGNED' && receipt ? { claimReceipt: safeDisplay(receipt) } : {}),
         stateSource: safeDisplay(c.source) };
     });
   }
-  const trace = { ...collected, rows: outRows, counts, scope, collectionScope, ...(claimSources ? { claimSources } : {}) };
+  const claimSourceHealth = workState
+    ? (claimSources?.board === 'ok' && claimSources.bindings === 'ok' ? 'ok' : 'unavailable')
+    : undefined;
+  const trace = { ...collected, rows: outRows, counts, scope, collectionScope,
+    ...(claimSources ? { claimSources } : {}), ...(workState ? { claimSourceHealth } : {}) };
   if (json) {
     console.log(JSON.stringify(trace));
   } else {
     console.log(`slack trace as of ${trace.asOf} (journal=${trace.sources.journal} sends=${trace.sources.sends}) ` +
       `scope: channel=${channelId ?? 'all'} thread=${selectedThread ?? 'all'}` +
-      `${message !== undefined ? ` message=${message}` : ''}; ${scope}`);
+      `${message !== undefined ? ` message=${message}` : ''}; ${scope}` +
+      `${workState ? ` claimSourceHealth=${claimSourceHealth}` : ''}` +
+      `${claimSources ? ` ownership sources: board=${claimSources.board} bindings=${claimSources.bindings}` : ''}`);
     if (trace.journalProjectionOmitted === true) {
       console.log('journal projection omitted valid stored rows; rows and counts cover the retained window only.');
     }
@@ -190,12 +203,12 @@ export async function cmdFleetSlackTrace(
     if (journalSkipped > 0) {
       console.log(`journal skipped ${journalSkipped} damaged stored row${journalSkipped === 1 ? '' : 's'}; rows and counts cover verified rows only.`);
     }
-    if (claimSources) console.log(`ownership sources: board=${claimSources.board} bindings=${claimSources.bindings}`);
     if (trace.rows.length === 0) console.log('No matching request evidence; verification unsuccessful.');
     for (const row of trace.rows) {
+      const shownOwner = row.stateOwner ?? row.owner ?? 'unknown';
       console.log(`${row.at} ${row.channelId} thread=${row.threadTs} msg=${row.messageTs} ingress=${row.ingress} -> ` +
         `${row.outcome.toUpperCase()}${row.evidence === 'unverified' ? ' (reply identity unverified)' : ''}${row.replyTs !== undefined ? ` reply=${row.replyTs}` : ''}` +
-        `${row.state !== undefined ? ` state=${row.state} owner=${row.stateOwner ?? 'unknown'} source=${row.stateSource} missing=${row.stateMissing?.length ? row.stateMissing.join(',') : 'none'}` : ''}`);
+        `${row.state !== undefined ? ` state=${row.state} owner=${shownOwner} source=${row.stateSource} missing=${row.stateMissing?.length ? row.stateMissing.join(',') : 'none'} asOf=${row.stateAsOf} source=${row.stateSource} owner=${shownOwner}${row.claimReceipt !== undefined ? ` claimReceipt=${row.claimReceipt}` : ''}` : ''}`);
     }
   }
   const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok' && trace.journalProjectionOmitted !== true &&
