@@ -27,7 +27,7 @@ it('emits two pages, releases resources, and resumes from the persistent cursor'
   const beforeInt = process.listenerCount('SIGINT'), beforeTerm = process.listenerCount('SIGTERM');
   const remove = vi.spyOn(signal.signal, 'removeEventListener');
   const run = cmdCommsBus(['watch', '--limit', '1', '--interval-ms', '100', '--max-pages', '2'], options, {
-    signal: signal.signal, emit: json => pages.push(JSON.parse(json) as BusInboxPage),
+    signal: signal.signal, emit: json => { pages.push(JSON.parse(json) as BusInboxPage); },
   });
   expect(pages).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(100);
@@ -41,7 +41,7 @@ it('emits two pages, releases resources, and resumes from the persistent cursor'
 
   const resumed: BusInboxPage[] = [];
   expect(await cmdCommsBus(['watch', '--after', '2', '--max-pages', '1'], options, {
-    emit: json => resumed.push(JSON.parse(json) as BusInboxPage),
+    emit: json => { resumed.push(JSON.parse(json) as BusInboxPage); },
   })).toBe(0);
   expect(resumed.map(page => page.status === 'ok' ? [page.nextCursor, page.messages.map(row => row.envelope.id)] : page.status))
     .toEqual([[3, ['three']]]);
@@ -53,11 +53,11 @@ it('counts filtered empty pages while advancing the scanned cursor', async () =>
   const options = setup(), pages: BusInboxPage[] = [];
   post('one', 'other', options); post('two', 'other', options); post('three', 'fake-worker', options);
   const run = cmdCommsBus(['watch', '--to', 'fake-worker', '--limit', '1', '--interval-ms', '100', '--max-pages', '2'], options, {
-    emit: json => pages.push(JSON.parse(json) as BusInboxPage),
+    emit: json => { pages.push(JSON.parse(json) as BusInboxPage); },
   });
   await vi.advanceTimersByTimeAsync(100);
   expect(await run).toBe(0);
-  expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 1 }, { status: 'ok', messages: [], nextCursor: 2 }]);
+  expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 1, skipped: 0 }, { status: 'ok', messages: [], nextCursor: 2, skipped: 0 }]);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -68,7 +68,7 @@ it('retries contention without spending a page or advancing the cursor', async (
   const list = vi.fn<typeof listBusInboxAfter>().mockImplementationOnce(listBusInboxAfter)
     .mockReturnValueOnce({ status: 'retryable' }).mockImplementation(listBusInboxAfter);
   const run = cmdCommsBus(['watch', '--limit', '1', '--interval-ms', '100', '--max-pages', '2'], options, {
-    list, emit: json => pages.push(JSON.parse(json) as BusInboxPage),
+    list, emit: json => { pages.push(JSON.parse(json) as BusInboxPage); },
   });
   await vi.advanceTimersByTimeAsync(100);
   expect(pages).toHaveLength(1);

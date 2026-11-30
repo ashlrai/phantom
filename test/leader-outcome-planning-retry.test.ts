@@ -16,6 +16,18 @@ import { capacityFromSeat } from '../src/core/routing/headroom.js';
 import type { LeaderOutcomeRefinement } from '../src/core/vision/leader-types.js';
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import { fakeLedger, makeApplyDeps, makePolicy, useTmpHome } from './helpers/leader-310b-fakes.js';
+
+vi.mock('../src/core/resources/local-memory-fit.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/resources/local-memory-fit.js')>();
+  return {
+    ...actual,
+    // Hermetic homes have no host memory snapshot. A fitting machine keeps
+    // the injected local seat admissible so these tests cover planning retry.
+    localModelFit: () => actual.memoryFit('qwen', 8 * 1024 ** 3, 65536,
+      { totalBytes: 64 * 1024 ** 3, freeBytes: 48 * 1024 ** 3, swapGrowth: 0 }),
+  };
+});
+
 const home = useTmpHome();
 const NOW = Date.parse('2026-10-02T12:00:00.000Z');
 const AT = new Date(NOW).toISOString();

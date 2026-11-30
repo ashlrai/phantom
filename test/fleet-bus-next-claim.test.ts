@@ -100,7 +100,7 @@ it('claims work addressed under any label of the named agent identity', () => {
   const take = (to: string) => {
     const result = claimNextBusWork({ ...request(), to });
     expect(result.status).toBe('acquired');
-    if (result.status !== 'acquired') throw new Error('expected a claim');
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error('expected a claim');
     // Complete, not release: a released receipt stays claimable and would be
     // picked again ahead of the lower-priority remainder.
     expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
@@ -136,7 +136,7 @@ it('claims work addressed to a channel the --to identity belongs to, minus its o
   const take = (to: string, owner: string) => {
     const result = claimNextBusWork({ ...request(), to, owner });
     expect(result.status).toBe('acquired');
-    if (result.status !== 'acquired') throw new Error('expected a claim');
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error('expected a claim');
     expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
     return result.receipt.envelope.id;
   };
@@ -181,7 +181,7 @@ it('keeps a case-variant agent ref on exact-label matching, never a folded ident
   const take = (to: string) => {
     const result = claimNextBusWork({ ...request(), to });
     expect(result.status).toBe('acquired');
-    if (result.status !== 'acquired') throw new Error('expected a claim');
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error('expected a claim');
     expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
     return result.receipt.envelope.id;
   };
@@ -210,7 +210,7 @@ it('keeps channel work unmatched when the identity registry is unreadable', () =
   writeFileSync(join(root, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
   const result = claimNextBusWork(request());
   expect(result.status).toBe('acquired');
-  if (result.status !== 'acquired') throw new Error('expected a claim');
+  if (result.status !== 'acquired' || !('token' in result)) throw new Error('expected a claim');
   // The higher-priority channel-addressed receipt stays unmatched: an
   // unreadable registry narrows to the literal label, never widens.
   expect(result.receipt.envelope.id).toBe('direct');
@@ -227,7 +227,7 @@ it('keeps exact-label matching when the identity registry is unreadable', () => 
   writeFileSync(join(root, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
   const result = claimNextBusWork({ ...request(), to: 'agent:worker-a' });
   expect(result.status).toBe('acquired');
-  if (result.status !== 'acquired') throw new Error('expected a claim');
+  if (result.status !== 'acquired' || !('token' in result)) throw new Error('expected a claim');
   // The higher-priority alias-addressed receipt stays unmatched: an
   // unreadable registry narrows to the literal label, never widens.
   expect(result.receipt.envelope.id).toBe('exact');
@@ -269,7 +269,7 @@ it('applies contains, since and priority to the claimable scan and its empty tot
   // higher-priority old-alpha and lower-priority chore stay outside it.
   const byPriority = claimNextBusWork({ ...request(), priority: 'P1' });
   expect(byPriority.status).toBe('acquired');
-  if (byPriority.status === 'acquired') expect(byPriority.receipt.envelope.id).toBe('new-alpha');
+  if (byPriority.status === 'acquired' && 'token' in byPriority) expect(byPriority.receipt.envelope.id).toBe('new-alpha');
   complete(byPriority);
 
   // --contains matches the scrubbed rendered summary case-insensitively:
@@ -277,7 +277,7 @@ it('applies contains, since and priority to the claimable scan and its empty tot
   // takes the P0 old-alpha; the chore never enters the filtered scan.
   const byContains = claimNextBusWork({ ...request(), contains: '  ALPHA  ' });
   expect(byContains.status).toBe('acquired');
-  if (byContains.status === 'acquired') expect(byContains.receipt.envelope.id).toBe('old-alpha');
+  if (byContains.status === 'acquired' && 'token' in byContains) expect(byContains.receipt.envelope.id).toBe('old-alpha');
   complete(byContains);
 
   // --since is the inclusive receivedAt cutoff: old-alpha arrived at t0, the
@@ -292,7 +292,7 @@ it('applies contains, since and priority to the claimable scan and its empty tot
   // and a needle nothing matches reports a verified-empty well.
   const held = claimNextBusWork({ ...request(), owner: 'peer' });
   expect(held.status).toBe('acquired');
-  if (held.status === 'acquired') expect(held.receipt.envelope.id).toBe('new-chore');
+  if (held.status === 'acquired' && 'token' in held) expect(held.receipt.envelope.id).toBe('new-chore');
   expect(claimNextBusWork({ ...request(), contains: 'chore' }))
     .toEqual({ status: 'empty', candidates: 1, held: 1 });
   expect(claimNextBusWork({ ...request(), contains: 'zzz' }))
@@ -389,6 +389,49 @@ it('applies the channel and sender filters to the claimable scan and its empty t
     .toEqual({ status: 'empty', candidates: 2, held: 0 });
 });
 
+it('applies the with exchange filter to the claimable scan and its empty totals', () => {
+  expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'coord', aliases: ['coordinator'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'noisy' }, { root }).status).toBe('created');
+  // eng: worker-a + coord — the peer's room post is pending for the member
+  // but its group: to is a room, never the agent, so the exchange drops it.
+  expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a', members: ['coord'] }, { root }).status).toBe('created');
+  post('peer-dm', { to: 'worker-a', from: 'coordinator', priority: 'P0' });
+  post('peer-room', { to: 'group:eng:general', from: 'agent:coord', priority: 'P1' });
+  post('other-dm', { to: 'worker-a', from: 'noisy', priority: 'P2' });
+  post('ghost-dm', { to: 'worker-a', from: 'ghost', priority: 'P3' });
+  const take = (filters: Partial<BusNextRequest>) => {
+    const result = claimNextBusWork({ ...request(), ...filters });
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error(`expected a claim, got ${result.status}`);
+    expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
+    return result.receipt.envelope.id;
+  };
+
+  // --with keeps only the exchange worker-a and coord name — the same
+  // pairwise rule work mine --with's next section and every bus read's
+  // --with apply: the alias-sent DM claims while the peer's room post,
+  // pending for the member but addressed to a group: room that is never
+  // the agent, and the other senders stay out.
+  expect(take({ with: 'coord' })).toBe('peer-dm');
+  // The completed DM stays a live candidate; nothing else pairs the two.
+  expect(claimNextBusWork({ ...request(), with: 'coord' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  // --from coord alone would also take the peer's room post — the exchange
+  // filter is the narrower private-thread rule the read shows.
+  expect(take({ from: 'coord' })).toBe('peer-room');
+  // An unresolvable peer ref keeps exact-label matching: only the literal
+  // 'ghost' sender pairs, never a widened identity guess.
+  expect(take({ with: 'ghost' })).toBe('ghost-dm');
+  // The exchange composes with the room filter into an honest empty: a
+  // group: to never stands as an endpoint of the pair.
+  expect(claimNextBusWork({ ...request(), channel: 'eng', with: 'coord' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+  // The one receipt no exchange named still claims unfiltered.
+  expect(take({})).toBe('other-dm');
+  // Unfiltered, all four addressed receipts count — completed ones included.
+  expect(claimNextBusWork(request())).toEqual({ status: 'empty', candidates: 4, held: 0 });
+});
+
 it('keeps sender filters on exact-label matching when the registry is unreadable', () => {
   post('alias-sent', { from: 'coordinator', priority: 'P0' });
   post('literal-sent', { from: 'coord', priority: 'P1' });
@@ -407,17 +450,177 @@ it('keeps sender filters on exact-label matching when the registry is unreadable
   expect(take({ excludeFrom: 'coord' })).toBe('alias-sent');
 });
 
-it('rejects malformed channel, from and exclude-from filters before scanning', () => {
+it('applies the topic filter to the claimable scan and its empty totals', () => {
+  expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
+  // worker-a belongs to both rooms, so every group:<room>:* post is pending for it.
+  expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a' }, { root }).status).toBe('created');
+  expect(createAgentChannel({ name: 'ops', createdBy: 'worker-a' }, { root }).status).toBe('created');
+  post('eng-deploy', { to: 'group:eng:deploy', priority: 'P0' });
+  post('eng-general', { to: 'group:eng:general', priority: 'P1' });
+  post('ops-deploy', { to: 'group:ops:deploy', priority: 'P2' });
+  post('direct', { to: 'worker-a', priority: 'P3' });
+  // Addressed through the eng: prefix but not well-formed two-component
+  // group addresses — their topic component fails the channel grammar, so
+  // --topic never resolves them even though --channel eng would keep them.
+  post('deep-label', { to: 'group:eng:deploy:extra', priority: 'P0' });
+  post('empty-topic', { to: 'group:eng:', priority: 'P0' });
+  const take = (filters: Partial<BusNextRequest> = {}) => {
+    const result = claimNextBusWork({ ...request(), ...filters });
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error(`expected a claim, got ${result.status}`);
+    expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
+    return result.receipt.envelope.id;
+  };
+
+  // --topic keeps the exact topic component across every member room: the
+  // P0 eng deploy claims ahead of the P2 ops deploy; the general post, the
+  // direct mail and the malformed group labels stay out.
+  expect(take({ topic: 'deploy' })).toBe('eng-deploy');
+  expect(take({ topic: 'deploy' })).toBe('ops-deploy');
+  expect(claimNextBusWork({ ...request(), topic: 'deploy' }))
+    .toEqual({ status: 'empty', candidates: 2, held: 0 });
+  // --channel composes into one room AND one topic.
+  expect(claimNextBusWork({ ...request(), channel: 'eng', topic: 'deploy' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  expect(claimNextBusWork({ ...request(), channel: 'ops', topic: 'deploy' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  // A well-formed topic nothing addresses is an honest empty match, never a
+  // widened claim; the general topic still claims its live receipt.
+  expect(claimNextBusWork({ ...request(), topic: 'absent' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+  expect(take({ topic: 'general' })).toBe('eng-general');
+  // Unfiltered, all six addressed receipts count — completed ones stay
+  // candidates — and claim order still prefers the P0 malformed labels
+  // ahead of the P3 direct mail.
+  expect(take()).toBe('deep-label');
+  expect(take()).toBe('empty-topic');
+  expect(take()).toBe('direct');
+  expect(claimNextBusWork(request())).toEqual({ status: 'empty', candidates: 6, held: 0 });
+});
+
+it('applies the id filter to the claimable scan and its empty totals', () => {
+  post('target', { priority: 'P3' });
+  post('decoy', { priority: 'P0' });
+  post('foreign', { to: 'worker-b', priority: 'P0' });
+  post('chat', { body: { kind: 'chat' }, priority: 'P0' });
+  post('old', { ttl: 1 });
+  now += 2;
+  // --id claims the named envelope even when higher-priority claimable work
+  // exists — a targeted claim never picks work the matching read would hide.
+  const result = claimNextBusWork({ ...request(), id: 'target' });
+  expect(result.status).toBe('acquired');
+  if (result.status !== 'acquired' || !('token' in result)) throw new Error('expected a claim');
+  expect(result.receipt.envelope.id).toBe('target');
+  // The held named envelope answers conflict — held work, not a dry well.
+  expect(claimNextBusWork({ ...request(), id: 'target' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 1 });
+  // Another named claimable receipt claims under its own id the same way.
+  const second = claimNextBusWork({ ...request(), id: 'decoy' });
+  expect(second.status).toBe('acquired');
+  if (second.status !== 'acquired' || !('token' in second)) throw new Error('expected a claim');
+  expect(second.receipt.envelope.id).toBe('decoy');
+  // An id naming no live claimable receipt addressed to --to is an honest
+  // empty match: absent, expired, foreign, or not claimable work.
+  for (const id of ['missing', 'old', 'foreign', 'chat']) {
+    expect(claimNextBusWork({ ...request(), id })).toEqual({ status: 'empty', candidates: 0, held: 0 });
+  }
+  // The filter composes: a named receipt outside another filter's slice is
+  // not a candidate, and inside it claims.
+  post('prio', { priority: 'P2' });
+  expect(claimNextBusWork({ ...request(), id: 'prio', priority: 'P0' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+  expect(claimNextBusWork({ ...request(), id: 'prio', priority: 'P2' }).status).toBe('acquired');
+});
+
+it('applies the in-reply-to and body-kind filters to the claimable scan and its empty totals', () => {
+  post('reply-work', { priority: 'P1', body: { kind: 'work', text: 'answer the root', inReplyTo: 'root-msg' } });
+  post('reply-other', { priority: 'P0', body: { kind: 'work', text: 'answer something else', inReplyTo: 'other-msg' } });
+  post('reply-alias', { priority: 'P0', body: { kind: 'work', text: 'replyTo alias only', replyTo: 'root-msg' } });
+  post('plain-work', { priority: 'P0', body: { kind: 'work', text: 'no citation' } });
+  post('proto-task', { priority: 'P0', body: { protocol: { version: 1, kind: 'task' }, text: 'protocol task' } });
+  post('proto-reply', { priority: 'P2', body: { protocol: { version: 1, kind: 'task' }, inReplyTo: 'root-msg' } });
+  post('result-kind', { priority: 'P0', body: { kind: 'work.result', outcome: 'complete' } });
+  post('chat-msg', { priority: 'P0', body: { kind: 'chat' } });
+  const take = (filters: Partial<BusNextRequest>) => {
+    const result = claimNextBusWork({ ...request(), ...filters });
+    if (result.status !== 'acquired' || !('token' in result)) throw new Error(`expected a claim, got ${result.status}`);
+    expect(mutateBusWorkClaim({ action: 'complete', id: result.receipt.envelope.id, token: result.token, root }).status).toBe('completed');
+    return result.receipt.envelope.id;
+  };
+
+  // --in-reply-to keeps only receipts whose own body cites the id: the P1
+  // legacy reply claims ahead of the P2 protocol reply; the other citation,
+  // the replyTo alias (never an inReplyTo own-field) and the uncited work
+  // stay out, and the non-claimable kinds never enter the scan at all.
+  expect(take({ inReplyTo: 'root-msg' })).toBe('reply-work');
+  expect(take({ inReplyTo: 'root-msg' })).toBe('proto-reply');
+  expect(claimNextBusWork({ ...request(), inReplyTo: 'root-msg' }))
+    .toEqual({ status: 'empty', candidates: 2, held: 0 });
+  // The other citation claims its own receipt the same way; completed, it
+  // stays a live candidate rather than disappearing from the filtered scan.
+  expect(take({ inReplyTo: 'other-msg' })).toBe('reply-other');
+  expect(claimNextBusWork({ ...request(), inReplyTo: 'other-msg' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  expect(claimNextBusWork({ ...request(), inReplyTo: 'missing' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+
+  // --body-kind splits the claimable set on the body's own discriminator:
+  // 'task' keeps only the protocol-v1 envelopes, 'work' only the legacy
+  // {kind:'work'} convention — 'work.result' and 'chat' are not claimable
+  // work, so even their exact kind names an honest empty scan.
+  expect(take({ bodyKind: 'task' })).toBe('proto-task');
+  expect(claimNextBusWork({ ...request(), bodyKind: 'task' }))
+    .toEqual({ status: 'empty', candidates: 2, held: 0 });
+  expect(take({ bodyKind: 'work' })).toBe('reply-alias');
+  expect(take({ bodyKind: 'work' })).toBe('plain-work');
+  expect(claimNextBusWork({ ...request(), bodyKind: 'work' }))
+    .toEqual({ status: 'empty', candidates: 4, held: 0 });
+  expect(claimNextBusWork({ ...request(), bodyKind: 'work.result' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+  expect(claimNextBusWork({ ...request(), bodyKind: 'chat' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+
+  // The two filters compose into one intersection and with the rest of the
+  // set: the citing protocol reply is the only 'task' receipt under
+  // root-msg, and a band it is not in empties honestly.
+  expect(claimNextBusWork({ ...request(), inReplyTo: 'root-msg', bodyKind: 'task' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  expect(claimNextBusWork({ ...request(), inReplyTo: 'root-msg', bodyKind: 'work' }))
+    .toEqual({ status: 'empty', candidates: 1, held: 0 });
+  expect(claimNextBusWork({ ...request(), inReplyTo: 'root-msg', bodyKind: 'task', priority: 'P0' }))
+    .toEqual({ status: 'empty', candidates: 0, held: 0 });
+
+  // Unfiltered, every live claimable receipt counts — the six work/task
+  // bodies, completed ones included; the result and chat kinds never do.
+  expect(claimNextBusWork(request())).toEqual({ status: 'empty', candidates: 6, held: 0 });
+});
+
+it('rejects malformed channel, topic, from and exclude-from filters before scanning', () => {
   post('work');
   const bad: Partial<BusNextRequest>[] = [
     { channel: 'Bad Channel' },
     { channel: 'x'.repeat(33) },
     { channel: '' },
+    { topic: 'Bad Name' },
+    { topic: 'deploy:extra' },
+    { topic: 'x'.repeat(33) },
+    { topic: '' },
     { from: 'has space' },
     { from: '' },
     { from: 'x'.repeat(129) },
     { excludeFrom: 'has space' },
     { excludeFrom: '' },
+    { with: 'has space' },
+    { with: '' },
+    { with: 'x'.repeat(129) },
+    { id: 'has space' },
+    { id: '' },
+    { id: 'x'.repeat(129) },
+    { inReplyTo: 'has space' },
+    { inReplyTo: '' },
+    { inReplyTo: 'x'.repeat(129) },
+    { bodyKind: 'has space' },
+    { bodyKind: '' },
+    { bodyKind: 'x'.repeat(129) },
   ];
   for (const filters of bad) {
     expect(claimNextBusWork({ ...request(), ...filters })).toEqual({ status: 'invalid' });

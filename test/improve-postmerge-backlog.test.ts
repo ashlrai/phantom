@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { postMergeBacklogItems } from '../src/core/improve/postmerge-backlog.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
@@ -67,8 +67,10 @@ const adverse = (commit: number, outcome: EvalObservationRow['outcome'], confide
  *     claude-api/mid locus c10 followed-up — repo ashlrai/locus;
  *   unattributed phantom c11-13 — repo cell evidence with no lane/tier.
  * Group tallies: lane devin 5 adverse, tier work 5, tier frontier 3,
+ * lane+tier devin:work 4 (its locus merge counts toward the cell too),
  * repo phantom 9, repo locus 3, repo lexicon 1; lane codex 2,
- * lane claude-api 2, lane stack 1, tier fast 1, tier mid 1.
+ * lane claude-api 2, lane stack 1, tier fast 1, tier mid 1, and every
+ * other lane+tier cell 1.
  */
 function fixture(): { jobs: string; observations: EvalObservationRow[] } {
   jobSeq = 0;
@@ -99,7 +101,7 @@ function fixture(): { jobs: string; observations: EvalObservationRow[] } {
   return { jobs: ledger(rows), observations };
 }
 
-const byPrefix = (items: { id: string }[], prefix: string) => items.filter((i) => i.id.startsWith(prefix));
+const byPrefix = <T extends { id: string }>(items: T[], prefix: string): T[] => items.filter((i) => i.id.startsWith(prefix));
 
 describe('postMergeBacklogItems', () => {
   it('turns a recurring lane adverse fold into a valid priority-3 backlog item', async () => {
@@ -139,6 +141,28 @@ describe('postMergeBacklogItems', () => {
     expect(items.filter((i) => i.title.includes('codex') || i.title.includes('claude-api') || i.title.includes('stack'))).toHaveLength(0);
   });
 
+  it('emits a lane+tier item for a recurring lane-tier cell', async () => {
+    const { jobs, observations } = fixture();
+    const items = await postMergeBacklogItems({ repo: 'ashlrai/phantom', jobsText: jobs, observations: obs(observations), now: NOW });
+    const cells = byPrefix(items, 'postmerge-laneTier-');
+    // Only devin:work recurs (4 adverse across phantom and locus merges);
+    // codex:fast, claude-api:frontier, stack:frontier, devin:frontier,
+    // codex:work, claude-api:mid all stay at 1.
+    expect(cells).toHaveLength(1);
+    const item = cells[0]!;
+    expect(item.id).toMatch(/^postmerge-laneTier-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'post-merge-outcomes' });
+    expect(item.title).toContain('devin:work');
+    expect(item.prompt).toContain("lane 'devin' at tier 'work'");
+    expect(item.prompt).toContain('4 merged PR(s)');
+    expect(item.prompt).toContain('2 reverted, 1 regressed, 1 followed-up');
+    expect(item.prompt).toContain('3 deterministic, 1 heuristic');
+    expect(item.prompt).toContain('/pull/101');
+    expect(item.prompt).toContain('no-change');
+    for (const item of items) expect(item.prompt).not.toContain('unattributed:');
+  });
+
   it('emits the matching repo item for that repository only', async () => {
     const { jobs, observations } = fixture();
     const items = await postMergeBacklogItems({ repo: 'ashlrai/locus', jobsText: jobs, observations: obs(observations), now: NOW });
@@ -149,9 +173,11 @@ describe('postMergeBacklogItems', () => {
     expect(repos[0]!.prompt).toContain("repo 'ashlrai/locus'");
     expect(repos[0]!.prompt).toContain('3 merged PR(s)');
     expect(repos[0]!.prompt).toContain('1 reverted, 1 regressed, 1 followed-up');
-    // Lane and tier cells describe this fleet's machinery — never another target's.
+    // Lane, tier and lane+tier cells describe this fleet's machinery —
+    // never another target's.
     expect(byPrefix(items, 'postmerge-lane-')).toHaveLength(0);
     expect(byPrefix(items, 'postmerge-tier-')).toHaveLength(0);
+    expect(byPrefix(items, 'postmerge-laneTier-')).toHaveLength(0);
   });
 
   it('emits nothing below the recurring bar or with clean evidence', async () => {
@@ -251,7 +277,7 @@ describe('postMergeBacklogItems', () => {
     for (const [i, outcome] of (['reverted', 'regressed', 'followed-up'] as const).entries()) {
       const commit = sha(600 + i);
       rows.push(...mergeJob(token, 'work', 'phantom', 'ashlrai/phantom', 701 + i, commit, 5 + i));
-      observations.push(adverse(commit, outcome));
+      observations.push(adverse(600 + i, outcome));
     }
     const items = await postMergeBacklogItems({
       repo: 'ashlrai/phantom', jobsText: ledger(rows), observations: obs(observations), now: NOW,
@@ -264,38 +290,44 @@ describe('postMergeBacklogItems', () => {
   });
 
   it('appends post-merge items through discovery and dedupes on refresh', async () => {
-    const { jobs } = fixture();
-    const runsDir = path.join(home, 'runs');
-    fs.mkdirSync(path.join(runsDir, 'metrics'), { recursive: true });
-    fs.writeFileSync(path.join(runsDir, 'metrics', 'jobs.jsonl'), jobs);
-    process.env.ASHLR_RUNS_DIR = runsDir;
-    process.env.ASHLR_HOME = path.join(home, '.ashlr-e2e');
-    // Signed rows for the fixture's first three devin merges (sha(1..3)).
-    for (const [i, outcome] of (['reverted', 'regressed', 'followed-up'] as const).entries()) {
-      const recorded = recordPostMergeObservation({
-        observedAt: daysAgo(2),
-        outcome,
-        basis: 'bisect-first-bad',
-        confidence: 'deterministic',
-        repo: path.join(home, 'phantom'),
-        proposalId: `proposal-e-${i}`,
-        mergeCommit: sha(i + 1),
-        observedHead: sha(960 + i),
-      });
-      expect(recorded.recorded).toBe(1);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      const { jobs } = fixture();
+      const runsDir = path.join(home, 'runs');
+      fs.mkdirSync(path.join(runsDir, 'metrics'), { recursive: true });
+      fs.writeFileSync(path.join(runsDir, 'metrics', 'jobs.jsonl'), jobs);
+      process.env.ASHLR_RUNS_DIR = runsDir;
+      process.env.ASHLR_HOME = path.join(home, '.ashlr-e2e');
+      // Signed rows for the fixture's first three devin merges (sha(1..3)).
+      for (const [i, outcome] of (['reverted', 'regressed', 'followed-up'] as const).entries()) {
+        const recorded = recordPostMergeObservation({
+          observedAt: daysAgo(2),
+          outcome,
+          basis: 'bisect-first-bad',
+          confidence: 'deterministic',
+          repo: path.join(home, 'phantom'),
+          proposalId: `proposal-e-${i}`,
+          mergeCommit: sha(i + 1),
+          observedHead: sha(960 + i),
+        });
+        expect(recorded.recorded).toBe(1);
+      }
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      const post = first.items.filter((i) => i.id.startsWith('postmerge-'));
+      expect(post.length).toBeGreaterThan(0);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(post)).toBe(post.length);
+      const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('postmerge-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('postmerge-'))).toHaveLength(post.length);
+    } finally {
+      vi.useRealTimers();
     }
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    const post = first.items.filter((i) => i.id.startsWith('postmerge-'));
-    expect(post.length).toBeGreaterThan(0);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(post)).toBe(post.length);
-    const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('postmerge-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('postmerge-'))).toHaveLength(post.length);
   });
 });

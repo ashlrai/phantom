@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { diskBurn, readDiskSampleRows, readFreezeLine, type DiskBurn } from './host-disk.js';
 import { DIGEST_GAP_MINUTES, etClock, readFleetGaps, readTicks, span, type FleetGap, type Tick } from './sleep-gaps.js';
 
-export const DIGEST_BLOCKER_SCHEMA = 'digest.blocker.v1';
 /** Highest priority first; decides a tie in launches lost. */
 export const BLOCKER_TIE_ORDER = ['asleep', 'disk_low', 'host_load', 'pool_drained', 'queue_empty'] as const;
 export type BlockerKind = (typeof BLOCKER_TIE_ORDER)[number] | 'none';

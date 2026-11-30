@@ -61,7 +61,7 @@ it('an unsent withdrawal always settles to a finished historical claim the MCP r
   expect((await job()).claims[0]).toMatchObject({ owner: 'imsg:dot', claimedAt: expect.any(String) });
   expect((await job()).claims[0].finishedAt).toBeUndefined();
   const active = await mcp();
-  expect(active).toMatchObject({ sourceState: 'ok', ledgerState: 'present', queueState: 'ok', matched: true });
+  expect(active).toMatchObject({ sourceState: 'ok', ledgerState: 'present', queueState: 'ok', matched: 1 });
   expect(active.tasks?.[0]).toMatchObject({ state: 'queued', queueBinding: 'bound', queueClaim: 'active',
     claimKey: `queue:imsg.dot.${input.jobId}`, resource: 'imsg:dot', transportReceipt: null, result: null });
   expect(Object.keys(active.tasks![0]).sort()).toEqual(
@@ -73,7 +73,7 @@ it('an unsent withdrawal always settles to a finished historical claim the MCP r
   expect((await mcp()).tasks?.[0]).toMatchObject({ state: 'queued', queueBinding: 'bound', queueClaim: 'active' }); // still active
   expect(await cancelTeammateTask(input.jobId, opts())).toMatchObject({ state: 'cancelled', dryRun: false });
   const withdrawn = await mcp(); // newly constructed read of the settlement
-  expect(withdrawn.matched).toBe(true);
+  expect(withdrawn.matched).toBe(1);
   expect(withdrawn.tasks?.[0]).toMatchObject({ state: 'cancelled', queueBinding: 'bound', queueClaim: 'finished' });
   noLeak(withdrawn);
   expect(await job()).toMatchObject({ status: 'BLOCKED', blockedReason: 'Operator withdrew unsent teammate task' });

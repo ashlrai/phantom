@@ -15,7 +15,7 @@ export interface LaneFacts {
   running: number | null;
   /** Slot target; null when unknown. */
   target: number | null;
-  /** READY rows routed to this lane; null when unknown. */
+  /** READY rows the market routes to this lane (resolved hint, not the dispatcher's lane column); null when the queue read cannot account for them. */
   queued: number | null;
   held: boolean;
   /** Share of the pool still unspent (0-100); null when no budget reading exists. */
@@ -33,7 +33,7 @@ export interface LaneVerdict {
   why: string;
 }
 
-export function judgeLane(f: LaneFacts): LaneVerdict {
+function judgeLane(f: LaneFacts): LaneVerdict {
   const no = (why: string): LaneVerdict => ({ lane: f.lane, starved: false, free: 0, why });
   if (f.held) return no('held, so it is skipped');
   if (f.remainingPct === null) return no('no budget reading, so usage left is unknown');

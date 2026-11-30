@@ -27,16 +27,19 @@
  */
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import { CUSTODY_HELPER_PATH } from '../core/authority/custody-client.js';
+import type { GrantScopeEdit } from '../core/authority/grant-scope-types.js';
 import { HUB_REPOSITORY_IDENTITY } from '../core/authority/repository-binding.js';
 import { STANDING_GRANT_PATTERNS } from '../core/authority/types.js';
+import { ownerDisplayName } from '../core/owner-display.js';
 import { checkClaudeAuth, renewClaudeToken } from '../core/resources/claude-resignin.js';
+import { pauseReleaseTrainForStop, resumeReleaseTrainAfterStop } from '../core/release/train.js';
 import { resolveBinAbsolute } from '../core/run/engines.js';
 import type { ResidentAdmission, ResidentPlistState } from '../core/authority/resident.js';
 import type { RepoEnforcement } from '../core/fleet/fleet-types.js';
@@ -97,6 +100,12 @@ export interface ResidentServiceObservation {
   expectedKeepAwake?: boolean | null;
   /** Why the expected plist could not be computed (config unreadable…); null when it could. */
   problem: string | null;
+  managedRuntime?: {
+    version: string;
+    reason: 'resident-registration-drifted' | null;
+    remedy: string | null;
+    alternateCopies: ReturnType<typeof import('../core/desktop/managed-resident-runtime.js').observeHomebrewDesktopCopies>;
+  };
 }
 
 export type ResidentEffectResult = { ok: true; detail: string } | { ok: false; reason: string };
@@ -224,7 +233,7 @@ async function defaultDeps(): Promise<AuthorityCliDeps> {
 
 type ServiceInstallOptions = import('../core/daemon/service.js').ServiceInstallOptions;
 
-async function residentServiceOptions(): Promise<{ ok: true; opts: ServiceInstallOptions; budgetUsd: number | null } | { ok: false; problem: string }> {
+async function residentServiceOptions(): Promise<{ ok: true; opts: ServiceInstallOptions; budgetUsd: number | null; managedRoot?: string; managedVersion?: string } | { ok: false; problem: string }> {
   const { loadConfigReadOnlyStrict } = await import('../core/config.js');
   const { daemonServiceInstallOptions } = await import('../core/daemon/service-config.js');
   let cfg: ReturnType<typeof loadConfigReadOnlyStrict>;
@@ -237,6 +246,13 @@ async function residentServiceOptions(): Promise<{ ok: true; opts: ServiceInstal
   // parallel) — never carried over from an earlier install, so a budget
   // changed in config reaches the service on the next `resident start`.
   const opts = daemonServiceInstallOptions(cfg, { autostart: true });
+  if (process.platform === 'darwin') {
+    const { inspectManagedResidentRuntime } = await import('../core/desktop/managed-resident-runtime.js');
+    const managed = inspectManagedResidentRuntime();
+    if (managed.state === 'held') return { ok: false, problem: `${managed.reason}: run ${managed.remedy}` };
+    if (managed.state === 'verified') return { ok: true, opts: { ...opts, binPath: managed.launcher }, budgetUsd: opts.budget ?? null,
+      managedRoot: managed.root, managedVersion: managed.version };
+  }
   return { ok: true, opts, budgetUsd: opts.budget ?? null };
 }
 
@@ -263,15 +279,23 @@ const realResidentDeps: ResidentCliDeps = {
     const prepared = await residentServiceOptions();
     const def = generateServiceDefinition(prepared.ok ? prepared.opts : {});
     const installed = readServiceFile(def.filePath);
+    const plist = residentPlistState(installed, prepared.ok ? def.content : null);
+    const version = prepared.ok ? prepared.managedVersion : undefined;
+    const managedRuntime: ResidentServiceObservation['managedRuntime'] = version === undefined ? undefined : {
+      version, reason: plist === 'drifted' ? 'resident-registration-drifted' : null,
+      remedy: plist === 'drifted' ? '~/.local/bin/phm authority resident start' : null,
+      alternateCopies: (await import('../core/desktop/managed-resident-runtime.js')).observeHomebrewDesktopCopies(version),
+    };
     return {
       state,
-      plist: residentPlistState(installed, prepared.ok ? def.content : null),
+      plist,
       plistPath: def.filePath,
       installedBudgetUsd: plistBudgetUsd(installed ?? null),
       expectedBudgetUsd: prepared.ok ? prepared.budgetUsd : null,
       installedKeepAwake: plistKeepAwake(installed ?? null),
       expectedKeepAwake: prepared.ok ? prepared.opts.keepAwake === true : null,
       problem: prepared.ok ? null : prepared.problem,
+      ...(managedRuntime ? { managedRuntime } : {}),
     };
   },
   operatorRefusal: async () => {
@@ -295,6 +319,9 @@ const realResidentDeps: ResidentCliDeps = {
     // command computed or printed earlier counts toward the decision.
     const minted = resident.mintResidentServiceCapability();
     if (!minted.ok) return { ok: false, reason: minted.reason };
+    if (prepared.managedRoot && minted.admission.packageRoot !== prepared.managedRoot) {
+      return { ok: false, reason: 'resident-requires-managed-cli: run ~/.local/bin/phm authority resident start' };
+    }
     const def = service.generateServiceDefinition(prepared.opts);
     const digest = createHash('sha256').update(def.content, 'utf8').digest('hex');
     const grantId = minted.capability.grantId;
@@ -348,7 +375,7 @@ interface Parsed {
 
 // `--source` is still accepted (and ignored) so older setup invocations parse:
 // the trust-root PR no longer uses a local checkout.
-const VALUE_FLAGS = new Set(['--reason', '--payload', '--switch', '--limit', '--kind', '--repo', '--org', '--source', '--max-files', '--max-lines', '--repo-max-merges-per-day']);
+const VALUE_FLAGS = new Set(['--reason', '--payload', '--switch', '--limit', '--kind', '--repo', '--org', '--source', '--max-files', '--max-lines', '--repo-max-merges-per-day', '--reserve-floor', '--session-window']);
 
 function parseArgs(args: readonly string[]): Parsed | string {
   const out: Parsed = { positional: [], flags: new Set(), values: new Map() };
@@ -392,6 +419,10 @@ Compatible alias: ashlr authority <command>
   Volume choices on draft/grant/re-approve:
     --max-files N|none --max-lines N|none --repo-max-merges-per-day owner/name=N|none
     (explicitly signed; none means No volume cap; old grants/renewals keep their limits)
+  Seat choices on draft/grant/re-approve:
+    --reserve-floor N --session-window N|none
+    (0 reserve uses included allowance and does not authorize paid overage;
+     session window 100 uses the included window; none clears the ceiling)
   (--elite-direct: elite models land on green tests with no judge; see docs/AUTHORITY.md §1a)
   ledger verify [--json]                 Verify the whole authority ledger chain
   ledger tail [--limit N] [--kind K] [--json]
@@ -575,14 +606,12 @@ function drainSummary(r: { quiesced: boolean; liveExecutionLeases: number; drain
  */
 function pauseHostedReleaseTrain(): void {
   if (process.env.VITEST) return;
-  try {
-    const dir = join(homedir(), '.ashlr-runs');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const off = join(dir, 'RELEASE_AUTORUN_OFF');
-    if (!existsSync(off)) writeFileSync(off, 'release train off\n', { mode: 0o600 });
-  } catch { /* the local kill switch is already the stop */ }
-  const result = spawnSync('gh', ['variable', 'set', 'PHANTOM_RELEASE_TRAIN', '-R', 'ashlrai/phantom', '--body', 'off'], { stdio: 'ignore', timeout: 15_000 });
-  if (result.status !== 0) console.error('PHANTOM_RELEASE_TRAIN was not set off');
+  pauseReleaseTrainForStop();
+}
+
+function resumeHostedReleaseTrain(): void {
+  if (process.env.VITEST) return;
+  resumeReleaseTrainAfterStop();
 }
 
 async function cmdStop(parsed: Parsed, deps: AuthorityCliDeps): Promise<number> {
@@ -611,11 +640,17 @@ async function cmdClearStop(deps: AuthorityCliDeps): Promise<number> {
     deps.err(result.reason);
     return 1;
   }
+  resumeHostedReleaseTrain();
   deps.out(result.reason);
   return 0;
 }
 
 async function cmdRevoke(parsed: Parsed, deps: AuthorityCliDeps): Promise<number> {
+  const { canWriteStandingGrantHere } = await import('../core/drive/nodes/pool-host.js');
+  if (!canWriteStandingGrantHere()) {
+    deps.err('Manage signed grants on the leader, not a worker.');
+    return 1;
+  }
   const { revokeStanding, revokeStandingAndDrain } = await import('../core/authority/clamp.js');
   const reason = one(parsed, '--reason') ?? 'revoked with ashlr authority revoke';
   const result = parsed.flags.has('--no-wait')
@@ -645,9 +680,9 @@ async function eliteDirectChoice(parsed: Parsed, deps: AuthorityCliDeps, interac
   return deps.confirm('Make this grant elite-direct (one rung, no ramp; you can always Stop, switch down or revoke)?');
 }
 
-/** Explicit volume flags only; omission must not opt a renewal into a wider policy. */
-function volumeScopeFromArgs(parsed: Parsed): import('../core/authority/grant-scope-types.js').GrantScopeEdit {
-  const edit: import('../core/authority/grant-scope-types.js').GrantScopeEdit = {};
+/** Explicit volume and seat flags only; omission must not opt a renewal into a wider policy. */
+function volumeScopeFromArgs(parsed: Parsed): GrantScopeEdit {
+  const edit: GrantScopeEdit = {};
   const limit = (text: string, allowZero: boolean): number => {
     if (text === 'none') return Number.MAX_SAFE_INTEGER;
     if (!/^(0|[1-9][0-9]*)$/u.test(text)) throw new Error('Volume limits must be whole numbers or none');
@@ -669,6 +704,23 @@ function volumeScopeFromArgs(parsed: Parsed): import('../core/authority/grant-sc
       if (!STANDING_GRANT_PATTERNS.nameWithOwner.test(repo)) throw new Error('Repository merge limits require owner/name');
       if (seen.has(repo.toLowerCase())) throw new Error('A repository merge limit was supplied twice');
       seen.add(repo.toLowerCase()); edit.repoMaxMergesPerDay[repo] = limit(value, true);
+    }
+  }
+  const reserve = one(parsed, '--reserve-floor');
+  if (reserve !== null) {
+    if (!/^(0|[1-9][0-9]*)$/u.test(reserve)) throw new Error('Seat reserve must be a whole percent from 0 to 100');
+    const value = Number(reserve);
+    if (!Number.isInteger(value) || value < 0 || value > 100) throw new Error('Seat reserve must be a whole percent from 0 to 100');
+    edit.reserveFloorPercent = value;
+  }
+  const session = one(parsed, '--session-window');
+  if (session !== null) {
+    if (session === 'none') edit.maxSessionWindowPercent = null;
+    else {
+      if (!/^[1-9][0-9]*$/u.test(session)) throw new Error('Session window must be a whole percent from 1 to 100, or none');
+      const value = Number(session);
+      if (!Number.isInteger(value) || value < 1 || value > 100) throw new Error('Session window must be a whole percent from 1 to 100, or none');
+      edit.maxSessionWindowPercent = value;
     }
   }
   return edit;
@@ -696,6 +748,8 @@ async function signAndInstall(
   payload: StandingGrantV1,
   deps: AuthorityCliDeps,
 ): Promise<{ ok: true; grant: StandingGrantV1 } | { ok: false; reason: string }> {
+  const { canWriteStandingGrantHere } = await import('../core/drive/nodes/pool-host.js');
+  if (!canWriteStandingGrantHere()) return { ok: false, reason: 'Manage signed grants on the leader, not a worker.' };
   const { standingGrantPayloadDigest, installStandingGrant } = await import('../core/authority/standing-grant.js');
   const { displaySurfaceTarget, invalidateStandingPolicyCache } = await import('../core/authority/effective-config.js');
   const digest = standingGrantPayloadDigest(payload);
@@ -717,6 +771,7 @@ async function signAndInstall(
 async function cmdGrant(parsed: Parsed, deps: AuthorityCliDeps, kind: 'new' | 'reapprove'): Promise<number> {
   const { describeGrantScope, parseStandingGrantPayload } = await import('../core/authority/standing-grant.js');
   let payload: StandingGrantV1;
+  let owner: string;
   const file = one(parsed, '--payload');
   if (file) {
     if (Object.keys(volumeScopeFromArgs(parsed)).length > 0) { deps.err('--payload cannot be combined with volume edits; edit the reviewed payload first.'); return 2; }
@@ -730,17 +785,21 @@ async function cmdGrant(parsed: Parsed, deps: AuthorityCliDeps, kind: 'new' | 'r
       return 1;
     }
     payload = checked.value;
+    const { loadConfigReadOnly } = await import('../core/config.js');
+    owner = ownerDisplayName(loadConfigReadOnly().user?.name);
   } else {
     const { buildStandingGrantDraft } = await import('../core/verse/authority-api.js');
     const eliteDirect = await eliteDirectChoice(parsed, deps, !parsed.flags.has('--yes'));
-    payload = (await buildStandingGrantDraft(kind, Date.now(), {
+    const draft = await buildStandingGrantDraft(kind, Date.now(), {
       githubGet: ghGet(deps),
       scope: volumeScopeFromArgs(parsed),
       ...(eliteDirect !== undefined ? { eliteDirect } : {}),
-    })).payload;
+    });
+    payload = draft.payload;
+    owner = ownerDisplayName(draft.ownerDisplayName);
   }
   deps.out(kind === 'new' ? 'You are about to sign this standing grant:' : 'You are about to re-approve (continue) this standing grant:');
-  for (const line of describeGrantScope(payload)) deps.out(`  ${line}`);
+  for (const line of describeGrantScope(payload, owner)) deps.out(`  ${line}`);
   if (!parsed.flags.has('--yes') && !(await deps.confirm('Sign it with Touch ID?'))) {
     deps.out('Not signed.');
     return 1;
@@ -2551,6 +2610,11 @@ async function cmdResidentStatus(parsed: Parsed, deps: AuthorityCliDeps): Promis
   deps.out(`Plist: ${observed.plist}${observed.plist === 'drifted' ? ' — `ashlr authority resident start` regenerates it' : ''} (budget: ${budget})`);
   deps.out(`Awake on AC: installed ${observed.installedKeepAwake === undefined || observed.installedKeepAwake === null ? 'unknown' : observed.installedKeepAwake ? 'on' : 'off'}, config ${observed.expectedKeepAwake === undefined || observed.expectedKeepAwake === null ? 'unknown' : observed.expectedKeepAwake ? 'on' : 'off'}; lid closure and explicit sleep still follow macOS policy.`);
   if (observed.problem) deps.out(`  ${observed.problem}`);
+  if (observed.managedRuntime) {
+    const runtime = observed.managedRuntime;
+    if (runtime.reason) deps.out(`  ${runtime.reason}: run ${runtime.remedy}`);
+    for (const copy of runtime.alternateCopies) deps.out(`  ${copy.reason}: ${copy.path} (${copy.version}). ${copy.remedy}`);
+  }
   return 0;
 }
 

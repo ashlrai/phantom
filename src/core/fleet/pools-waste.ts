@@ -89,6 +89,9 @@ function fixFor(row: PoolRow, label: string, input: PoolsWasteInput): { kind: Wa
   if (signIn !== null) return { kind: 'sign-in', fix: signIn };
   if (row.held === true) return { kind: 'lane-held', fix: `lane held: ${reason || 'no reason recorded'}` };
   const queued = input.supply?.pools.find(p => p.id === row.id);
+  if (queued?.state === 'unknown' && queued.ready !== null && queued.ready > 0) {
+    return { kind: 'check-lane', fix: `${label} has ${queued.ready} ${queued.ready === 1 ? 'job' : 'jobs'} queued with unknown coverage: check the lane` };
+  }
   if (queued && queued.ready !== null && queued.ready > 0 && queued.state === 'healthy') {
     return { kind: 'check-lane', fix: `${label} has ${queued.ready} ${queued.ready === 1 ? 'job' : 'jobs'} queued but is not spending it: check the lane` };
   }
@@ -149,7 +152,7 @@ export async function readPoolsWaste(opts: { runsDir?: string; now?: () => numbe
     import('./runs-resource-ledger.js'), import('./pools-view.js'), import('./usage-history.js'), import('./queue-supply.js'), import('./runs-dir-state.js'),
   ]);
   const runs = opts.runsDir === undefined ? {} : { runsDir: opts.runsDir };
-  const view = buildPoolsView(await readResourceLedger({ ...runs, now: () => nowMs }), nowMs, await readUsageSamples({ nowMs }));
+  const view = buildPoolsView(await readResourceLedger({ ...runs, now: () => nowMs }), nowMs, await readUsageSamples({ ...runs, nowMs }));
   const [supply, state] = await Promise.all([
     readQueueSupply({ ...runs, now: () => nowMs }).catch(() => null),
     readFleetRunsDirState({ ...runs, now: () => nowMs }).catch(() => null),

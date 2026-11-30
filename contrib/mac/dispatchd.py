@@ -10,7 +10,7 @@
 # RQ-DEVINTOKENSN9SQ8 rev: finish rows carry the usage each lane already reports — claude*/claude-api
 # result JSON usage, devin's sessions.db tokens + billed ACUs, the 'tokens used' log line — with
 # usage_source and a usage_missing reason when nothing was recorded.
-import sys, os, re, json, time, fcntl, subprocess, glob, math, datetime, sqlite3, urllib.parse
+import sys, os, re, json, time, fcntl, subprocess, glob, math, datetime, sqlite3, urllib.parse, stat
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
 H = os.path.expanduser("~"); R = H + "/.ashlr-runs"; Q = R + "/queue"; RUN = Q + "/run"
@@ -22,7 +22,7 @@ try: fcntl.flock(_tick_claim, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError: raise SystemExit(0)
 NOW = time.time(); TS = time.strftime("%F %T")
 MAX_LAUNCH_PER_TICK = 8; GRACE = 120; RAISE_GAP = 120
-LANES = ["codex-cmp", "codex-personal", "claude", "devin", "claude-api", "codex-local", "omlx"]   # tie-break order: cmp first
+LANES = ["codex-personal", "claude", "devin", "claude-api", "codex-local", "omlx"]
 # hard_cap (RQ-LOADGATE-1): per-pool absolute bound, seeded to the ceiling so nothing changes until an operator lowers it in
 # slots.json. Neither the floor, the autopilot overrides, the +2 ramp nor a stored target may exceed it.
 # RQ-QUEUE-BATCH-1: the fleet-wide cap adapts every tick (concurrency.py); a top-level slots.json "hard_cap" is an
@@ -35,7 +35,6 @@ def omlx_memory_cap():
     except Exception: return 0
 OMLX_CAP = omlx_memory_cap()
 DEFAULT = {"omlx": {"target": OMLX_CAP, "floor": 0, "ceiling": OMLX_CAP, "hard_cap": OMLX_CAP},
-           "codex-cmp": {"target": 10, "floor": 10, "ceiling": 32, "hard_cap": 32},
            "codex-personal": {"target": 10, "floor": 10, "ceiling": 32, "hard_cap": 32},
            "claude": {"target": 0, "floor": 0, "ceiling": 8, "hard_cap": 8},
            "devin": {"target": 6, "floor": 3, "ceiling": 10, "hard_cap": 10},   # DEVIN-LEVERAGE-20261026
@@ -364,16 +363,100 @@ def jsave(p, obj):
     with open(t, "w") as f: json.dump(obj, f, indent=1)
     os.replace(t, p)
 
+def profile_json(path, limit, missing=None):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode): return None
+            raw = f.read(limit + 1)
+        return json.loads(raw) if len(raw) <= limit else None
+    except FileNotFoundError: return missing
+    except (OSError, ValueError, RecursionError): return None
+
+def configured_floors(profile, registry, slots):
+    if not isinstance(profile, dict) or profile.get("schema") != "fleet.profile.v1": return {}
+    rows = profile.get("lanes", [])
+    if not isinstance(rows, list) or len(rows) > 64: return {}
+    bindings = {
+        "claude-weekly": "claude", "claude-fable": "claude", "claude-api": "claude-api",
+        "codex-personal": "codex-personal", "codex-personal-5h": "codex-personal",
+        "devin": "devin", "devin-flash": "devin-flash", "glm-lite": "zai", "gemini": "gemini",
+        "antigravity": "agy", "dot": "dot", "instinct": "instinct", "local": "codex-local",
+        "grok": "grok", "cursor": "cursor", **dict.fromkeys(("openai-api", "google-workspace",
+        "lm-studio", "ollama", "grok-bot")),
+    }
+    resources = registry.get("resources") if isinstance(registry, dict) and registry.get("schema") == "custom-resources.v1" else None
+    custom = {}
+    if isinstance(resources, list) and len(resources) <= 32:
+        for row in resources:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str): continue
+            key = "custom:" + row["id"]
+            custom[key] = row if key not in custom else None
+    valid_id = re.compile(r"[a-z][a-z0-9-]{1,30}")
+    floors = {}
+    ids = [r.get("id") for r in rows if isinstance(r, dict)]
+    for row in rows:
+        if not isinstance(row, dict): continue
+        lane, resource, floor = row.get("id"), row.get("resource"), row.get("floor", 0)
+        if (not isinstance(lane, str) or not valid_id.fullmatch(lane) or ids.count(lane) != 1
+                or lane in ("unknown", work_market.RETIRED_LANE) or row.get("authorized") is not True
+                or type(floor) is not int or not 0 <= floor <= 2**53 - 1
+                or not isinstance(resource, str) or not re.fullmatch(r"(?:custom:)?[a-z0-9][a-z0-9-]{0,62}", resource)):
+            continue
+        slot = slots.get(lane)
+        if (not isinstance(slot, dict) or slot.get("executor_ready") is not True or slot.get("auth_failed") is True
+                or type(slot.get("target")) is not int or slot["target"] < 0
+                or any(type(slot.get(k)) is not int or slot[k] <= 0 for k in ("ceiling", "hard_cap"))
+                or (lane not in DEFAULT and not isinstance(slot.get("capabilities"), list))):
+            continue
+        if slot.get("resource_id", resource if bindings.get(resource) == lane else None) != resource: continue
+        if resource.startswith("custom:"):
+            entry = custom.get(resource)
+            if not entry or entry.get("kind") not in ("subscription", "promo-credit", "metered", "local", "bot"): continue
+            if not all(isinstance(entry.get(k), str) and 0 < len(entry[k].strip()) <= 80 for k in ("name", "provider")): continue
+            if entry.get("source") not in ("official-endpoint", "cli-status", "agent-check"): continue
+            if entry.get("unit") not in ("percent", "acu", "usd", "points", "models"): continue
+            if entry["kind"] == "metered" and entry.get("metered_opt_in") is not True: continue
+            expiry = entry.get("expires_at")
+        elif resource in bindings:
+            expiry = "2026-12-01T05:00:00Z" if resource == "devin-flash" else None
+        else: continue
+        if expiry is not None:
+            if not isinstance(expiry, str) or not expiry.endswith("Z"): continue
+            try:
+                if datetime.datetime.fromisoformat(expiry[:-1] + "+00:00").timestamp() <= NOW: continue
+            except (ValueError, OverflowError): continue
+        floors[lane] = floor
+    return floors
+
 os.makedirs(RUN, exist_ok=True); os.makedirs(Q + "/prompts", exist_ok=True)
 slots = jload(Q + "/slots.json", {})
+slots.pop(work_market.RETIRED_LANE, None)
+_ashlr_home = os.environ.get("ASHLR_HOME", "")
+if not os.path.isabs(_ashlr_home): _ashlr_home = H + "/.ashlr"
+_absent = object()
+_pool = profile_json(_ashlr_home + "/node-pool/config.json", 4096, _absent)
+_leader = profile_json(_ashlr_home + "/fleet-leader.json", 4096, _absent)
+if _leader is _absent and (_pool is _absent or isinstance(_pool, dict) and _pool.get("role") == "primary"):
+    try: work_market.apply_repo_priority_requests(H)
+    except OSError as exc: ev("repo priority requests unavailable: " + type(exc).__name__)
+_missing_profile = object()
+_profile = profile_json(_ashlr_home + "/fleet-profile.json", 64 * 1024, _missing_profile)
+_profile_floors = None if _profile is _missing_profile else configured_floors(
+    _profile, profile_json(_ashlr_home + "/custom-resources.json", 32 * 1024), slots)
 for lane, entry in list(slots.items()):
     if (lane not in DEFAULT and isinstance(entry, dict) and entry.get("executor_ready") is True
             and re.fullmatch(r"[a-z][a-z0-9-]*", lane) and isinstance(entry.get("capabilities"), list)
             and all(type(entry.get(k)) is int and entry[k] >= 0 for k in ("target", "ceiling", "hard_cap"))):
-        LANES.append(lane)
+        if _profile_floors is None: LANES.append(lane)
         DEFAULT[lane] = {"target": 0, "floor": 0, "ceiling": entry["ceiling"], "hard_cap": entry["hard_cap"]}
-for k, v in DEFAULT.items():
+if _profile_floors is not None:
+    LANES = list(_profile_floors)
+_stored_floors = {lane: slots[lane].get("floor", DEFAULT[lane]["floor"]) for lane in LANES} if _profile_floors is not None else {}
+for k in LANES:
+    v = DEFAULT[k]
     s = slots.setdefault(k, dict(v)); [s.setdefault(a, b) for a, b in v.items()]; s.setdefault("last_change", 0)
+    if _profile_floors is not None: s["floor"] = _profile_floors[k]
 def _cap(v, d):   # a hard_cap is a non-negative int; anything else (missing, bool, garbage) falls back to the default
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else d
 # The retired fixed cap was seeded into slots.json as hard_cap 18; drop that seed once, when the controller first
@@ -396,8 +479,8 @@ def tgt(l):   # the target a lane may launch against: the controller's effective
     if e is None: return s_["target"]
     return min(s_["target"], e) if isinstance(e, int) and not isinstance(e, bool) and e >= 0 else min(s_["target"], s_["floor"])   # garbage: floor
 # ---- usage backoff (RQ-USAGE-BACKOFF-11 rev2): auto-hold a pool on a provider CLI usage/quota error line.
-# Only exact provider error lines (anchored) count, and only on a failed or EMPTY run (codex-cmp: only a run
-# with no work). Only held_by == "autobackoff" entries are ever auto-unheld or extended; manual holds are never touched.
+# Only exact provider error lines (anchored) count, and only on a failed or EMPTY run.
+# Only held_by == "autobackoff" entries are ever auto-unheld or extended; manual holds are never touched.
 # Nothing from the log is stored or logged: only a fixed pattern id, lane, job, until and src.
 AB_BY = "autobackoff"; AB_TAIL = 16384; AB_CAP = 86400   # rev5: 7d max removed (Security: log merges model stdout, any line is forgeable)
 AB_DEF = 6 * 3600
@@ -412,7 +495,7 @@ AB_RX = {"codex": [("codex_usage_limit", re.compile(r"(?im)" + _CX + r"you" + _Q
          "devin": [("devin_acu_exhausted", re.compile(r"(?im)^(?:ERROR|Error): (?:ACU (?:limit|quota) (?:reached|exceeded)|ACUs? (?:are |have been )?(?:exhausted|depleted)|out of ACUs)\b.*$")),
                    ("devin_usage_limit", re.compile(r"(?im)^weekly usage quota has been exhausted\s*$")),
                    ("devin_weekly_quota", re.compile(r"(?im)^Error: Agent error: Your weekly usage quota has been exhausted\s*$"))]}
-AB_PROV = {"codex-cmp": "codex", "codex-personal": "codex", "claude": "anthropic", "claude-api": "anthropic", "devin": "devin"}
+AB_PROV = {"codex-personal": "codex", "claude": "anthropic", "claude-api": "anthropic", "devin": "devin"}
 _MON = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
 def _et():
     try:
@@ -495,6 +578,7 @@ def ab_run(j, b):   # -> (failed, work, src). src: None | "outcome_unreadable" (
     except Exception: return (True, False, "outcome_unreadable")
 def ab_unhold():
     for lane, s_ in slots.items():
+        if _profile_floors is not None and lane not in _profile_floors: continue
         if not isinstance(s_, dict) or not s_.get("held") or s_.get("held_by") != AB_BY: continue
         u = ab_epoch(s_.get("held_until"))
         if u is not None and u > NOW: continue
@@ -526,7 +610,7 @@ def ab_scan(lane, alive_):
         if (failed or not work) and osrc != "outcome_unreadable":
             advice = handoff_advice(j, lane, "rate-limit")
             if advice: metric(advice)
-        if work if lane == "codex-cmp" else (work and not failed):   # cmp: work never holds; others: failed or EMPTY only
+        if work and not failed:
             ev("USAGE_LIMIT_SEEN %s %s %s: run produced work, no hold" % (lane, j, pid)); continue
         ln = re.sub(r"^\[[0-9T:.\-]+Z?\]\s*", "", m.group(0))[:600]   # log timestamp prefix dropped
         rs = ab_reset(ln, NOW); src = "cli_line"
@@ -544,7 +628,7 @@ def ab_scan(lane, alive_):
 # lines hold on one match because the provider names the reset; a dead credential names none, so the bar
 # is higher: at least AB_AUTH_MIN distinct failed or EMPTY finishes on the lane whose log tails carry a
 # provider auth-error line inside the 30-minute window. One transient or forged line never holds; a run
-# that produced work never counts (codex-cmp: any work; others: clean work only; ab_run's own rule).
+# that produced work never counts if it did not fail.
 # Per-job verdicts persist in <job>.authfail.seen ("<verdict> <pattern>"), so the streak accumulates
 # across ticks while git re-evaluation stays once per job. The hold is autobackoff-attributed and
 # bounded by AB_DEF like every software hold: it never touches credential storage, and ab_unhold's
@@ -589,7 +673,7 @@ def ab_auth_scan(lane, alive_):
                 metric({"event": "authbackoff_skip", "lane": lane, "job": j, "pattern": pid, "src": "helper_unavailable"}); continue
             if osrc == "unknown":
                 ev("AUTH_FAILURE_SEEN %s %s %s: worktree path refused (containment), no hold" % (lane, j, pid))
-            produced = work if lane == "codex-cmp" else (work and not failed)
+            produced = work and not failed
             verdict = "skip" if osrc == "unknown" else "work" if produced else "fail"
             if produced: ev("AUTH_FAILURE_SEEN %s %s %s: run produced work, no hold" % (lane, j, pid))
             try: open(mk, "w").write("%s %s\n" % (verdict, pid))
@@ -679,10 +763,10 @@ if isinstance(_disk_growth, dict) and _disk_growth:
 DISK_GATE = (AP or {}).get("lane_disk_gate") or "yellow"
 if DISK_GATE not in ("green", "freeze", "halve"): DISK_GATE = "yellow"
 PREV_DISK_GATE = rd(R + "/.autopilot-disk-gate").strip() if os.path.exists(R + "/.autopilot-disk-gate") else ""
-if AP:   # devin limits: target 6, floor 3, ceiling 10 by default (DEFAULT above, DEVIN-LEVERAGE-20261026); a devin block in budget-overrides.json overrides floor and ceiling
+if AP and "devin" in LANES:
     lim = AP.get("devin", {}).get("limits") or {}
     for a in ("floor", "ceiling"):
-        if isinstance(lim.get(a), int): slots["devin"][a] = lim[a]
+        if (a != "floor" or _profile_floors is None) and isinstance(lim.get(a), int): slots["devin"][a] = lim[a]
     clamp_lane("devin")   # RQ-LOADGATE-1: the overrides floor/ceiling are reapplied every tick, so hard_cap is reapplied right after
 hold = set(rd(R + "/HOLD").split())
 def _ph_check():   # auto-release PUBLISH_HOLD once org Actions backlog < 50 queued runs; checks at most every 10 min
@@ -1244,7 +1328,7 @@ def retire_bundle_worktree(j, wt):
 # ---- per-job launch outcome (requeue PAUSED/HELD launches)
 requeue = []; fork_seen = []; rl_seen = []
 # RQ-QUEUERECOVERYQ8: bounded launch retries (launch_precheck.launch_failure); one ledger file, keyed per job.
-from launch_precheck import (classify_launch_failure, classify_empty_failure, launch_hold, launch_failure, launch_ok,
+from launch_precheck import (classify_launch_failure, classify_empty_failure, claude_recoveries, launch_hold, launch_failure, launch_ok,
                              park_key as _launch_key)
 LAUNCH_RETRY_PATH = Q + "/launch-retries.json"
 launch_state = jload(LAUNCH_RETRY_PATH, {})
@@ -1343,27 +1427,7 @@ if DRIP:
     try: drecent = [float(x) for x in rd(DRIPLOG).split() if NOW - float(x) < 300]
     except Exception: drecent = []
     drip_budget = 0 if dq >= 150 else max(0, 10 - len(drecent))
-REPO_RANK = {r: i for i, r in enumerate(("phantom", "phantom-secrets", "locus", "lexicon", "ashlr-md", "ashlr-stack", "ashlr-plugin"))}
-def _ready_repo_ranks():
-    """Read a complete rank snapshot; invalid snapshots leave legacy ordering intact."""
-    try:
-        with open(H + "/.ashlr/repo-rank.json") as f: state = json.load(f)
-        enrolled, rows = state["enrolled"], state["rankings"]
-        weights = [state["weights"][k] for k in ("prior", "recency", "leverage")]
-        number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
-        datetime.datetime.fromisoformat(state["generatedAt"].replace("Z", "+00:00"))
-        if (type(state["schemaVersion"]) is not int or state["schemaVersion"] != 1 or not isinstance(enrolled, list) or not enrolled
-                or any(not isinstance(r, str) or not re.fullmatch(r"[a-z0-9-]+", r) for r in enrolled)
-                or len(set(enrolled)) != len(enrolled) or not isinstance(rows, list) or len(rows) != len(enrolled)
-                or any(not number(w) or w < 0 for w in weights) or not math.isfinite(sum(weights)) or sum(weights) <= 0
-                or not isinstance(state["proposals"], list) or not isinstance(state["history"], list)
-                or any(not isinstance(r, dict) or r.get("repo") not in enrolled
-                       or not number(r.get("weight")) or r["weight"] <= 0 or not number(r.get("score")) for r in rows)
-                or len({r["repo"] for r in rows}) != len(enrolled)):
-            return {}
-        return {r["repo"]: i for i, r in enumerate(rows)}
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError): return {}
-
+PUBLISH_REPO_ORDER = {r: i for i, r in enumerate(("phantom", "phantom-secrets", "locus", "lexicon", "ashlr-md", "ashlr-stack", "ashlr-plugin"))}
 PRIORITY_QUEUE = rd(Q + "/router-queue.md"); _sizes = {}
 def _bucket(j):
     return (0 if j.startswith("RQ-FIX-MAIN-") else 1 if j.startswith("RQ-REL-") else
@@ -1387,11 +1451,11 @@ def _size_hint(j, prompt=None):
         try: _sizes[key] = int(hint.group(1)) if hint else math.inf
         except ValueError: _sizes[key] = math.inf
     return _sizes[key]
-def _job_priority(j, repo, path, prompt=None): return (_bucket(j), REPO_RANK.get(repo, 9), _size_hint(j, prompt), path)
 def _prio(bp):
     j = os.path.basename(bp)[:-5]
     f = rd(RUN + "/" + j + ".line").strip().split("\t")
-    return _job_priority(j, _job_repo(j), bp, f[4] if len(f) >= 5 else None)
+    return (_bucket(j), PUBLISH_REPO_ORDER.get(_job_repo(j), len(PUBLISH_REPO_ORDER) + 2),
+            _size_hint(j, f[4] if len(f) >= 5 else None), bp)
 
 # A launch can still be fetching before its .base exists. Include the grace set,
 # but release the repo as soon as the worker has an explicit terminal outcome.
@@ -1400,7 +1464,7 @@ fix_main_repos = {_job_repo(j) for j in alive if j.startswith("RQ-FIX-MAIN-")
 def drain_target(j, repo):
     # Only the refix producer's exact ID identifies a PR; other DRAIN jobs
     # must remain independent, including repos whose names contain hyphens.
-    m = re.fullmatch(r"RQ-DRAIN-" + re.escape(repo) + r"-([1-9][0-9]*)-[0-9a-fA-F]{7}", j) if repo else None
+    m = re.fullmatch(r"RQ-DRAIN-" + re.escape(repo) + r"-([1-9][0-9]*)-[0-9a-fA-F]{7}", j.removesuffix('-CR1')) if repo else None
     return (repo, m.group(1)) if m else None
 drain_targets = {drain_target(j, _job_repo(j)) for j in alive if _rc(j) is None and not result(j)} - {None}
 LANDONLY_PREFIXES = ("RQ-DESK-",)   # fixed strings in code; never read from the file
@@ -1419,7 +1483,7 @@ for bp in glob.glob(R + "/*.base"):
     # Keep the worktree/receipts for the existing publisher and reconciliation.
     if published_current_attempt(j) and not _maxruntime_unresolved(j): continue
     if j in alive or _maxruntime_unresolved(j):
-        if pool in running: running[pool] += 1
+        if pool in running or _profile_floors is not None: running[pool] = running.get(pool, 0) + 1
         if pool == "codex-local" and _is_local_mid(j): local_mid += 1
         continue
     if not os.path.isdir(wt) or j in reaping or j in publishing: continue
@@ -1432,7 +1496,7 @@ for bp in glob.glob(R + "/*.base"):
         if _rc(j) is None and not result(j):
             target = drain_target(j, _job_repo(j))
             if target: drain_targets.add(target)
-        if pool in running: running[pool] += 1
+        if pool in running or _profile_floors is not None: running[pool] = running.get(pool, 0) + 1
         if pool == "codex-local" and _is_local_mid(j): local_mid += 1
         continue
 
@@ -1478,6 +1542,19 @@ def reap_worktrees():
                 target = drain_target(j, _job_repo(j))
                 if target: drain_targets.add(target)
             continue
+        if work_market.FRESHNESS_JOB.fullmatch(j) and (_rc(j) == 0 or published):
+            if os.path.realpath(wt) == os.path.join(os.path.realpath(WTROOT), j):
+                repo = work_market.repo_key(b[1])
+                finding = work_market.freshness_finding(j, repo, wt, NOW)
+                if finding:
+                    kind, record = finding
+                    freshness = work_market.read_repo_freshness(Q)
+                    if not isinstance(freshness.get(repo), dict): freshness[repo] = {}
+                    previous = freshness[repo].get(kind)
+                    if not isinstance(previous, dict) or type(previous.get("period")) is not int or previous["period"] < record["period"]:
+                        freshness[repo][kind] = record
+                        try: jsave(Q + "/repo-freshness.json", {"schema": "repo-freshness.v1", "repos": freshness})
+                        except OSError: log("repo freshness snapshot unavailable")
         if batch_manifest(j):   # a bundle publishes nothing itself; its lines publish on their own next pass
             if over_budget() or os.path.exists(RUN + "/" + j + ".keptlogged"): continue
             try:
@@ -1748,6 +1825,61 @@ try:
         UIA = projection["lanes"]
 except (OSError, ValueError, subprocess.SubprocessError): pass
 
+def live_allowance(sidecar, resource_id, now):
+    if not isinstance(sidecar, dict) or sidecar.get("schema") != "resource-live.v1":
+        return None
+    readings = sidecar.get("readings")
+    if not isinstance(readings, list):
+        return None
+    row = next((r for r in readings if isinstance(r, dict) and r.get("id") == resource_id), None)
+    if not row or row.get("verified") is not True:
+        return None
+    obs, stale = (work_market._epoch(row.get(k)) for k in ("observed_at", "stale_after"))
+    if obs is None or stale is None or not 0 <= now - obs < 900 or not now < stale:
+        return None
+    return row
+
+def antigravity_window(sidecar, seats, now):
+    seat = seats.get("agy") if isinstance(seats, dict) else None
+    if seat != {"account_kind": "personal", "plan": "google-ai-ultra"}:
+        return None
+    row = live_allowance(sidecar, "antigravity", now)
+    if not row or row.get("unit") != "percent" or row.get("lane") != "agy":
+        return None
+    obs, start, reset = (work_market._epoch(row.get(k)) for k in ("observed_at", "window_start", "reset_at"))
+    if start is None or reset is None or not start <= obs <= now < reset or reset - start != 18000:
+        return None
+    plan = sidecar.get("burn_down")
+    entries = plan.get("allowances") if isinstance(plan, dict) else None
+    projected = next((r.get("projected_unused") for r in entries if isinstance(r, dict)
+                      and r.get("id") == "antigravity" and r.get("deadline_at") == row["reset_at"]), None) if isinstance(entries, list) else None
+    return dict(known=True, stale=False, used_pct=row.get("used_pct"), reset_at=reset, projected_unused_pct=projected)
+
+def promo_window(sidecar, lane, now):
+    row = live_allowance(sidecar, lane, now)
+    if not row or row.get("class") != "metered-included" or row.get("unit") != "usd":
+        return None
+    expiry = work_market._epoch(row.get("expires_at"))
+    used, limit = work_market.number(row.get("used")), work_market.number(row.get("limit"))
+    if expiry is None or expiry <= now or used is None or limit is None or not 0 <= used < limit:
+        return None
+    return dict(known=True, stale=False, used_pct=used / limit * 100, expires_at=expiry, reset_at=row.get("reset_at"))
+
+_RESOURCE_LIVE = jload(R + "/state/resource-live.json", {})
+if "agy" in LANES and "agy" not in UIA:
+    agy = antigravity_window(_RESOURCE_LIVE, jload(Q + "/subscription-seats.json", {}), NOW)
+    if agy is not None: UIA["agy"] = agy
+_API_LANES = {"claude-api", "openai-api"}.intersection(LANES)
+_PROMOS = {lane: promo_window(_RESOURCE_LIVE, lane, NOW) for lane in _API_LANES}
+_RESOURCE_TARGETS = work_market.advisory_targets(jload(Q + "/resource-capacity-advice.json", {}), NOW)
+
+def dispatch_deadline(lane, executor):
+    cost = executor.get("cost_class")
+    if lane in _API_LANES:
+        return work_market.deadline_priority(_PROMOS[lane], NOW, promotional=True)
+    if cost != "included": return None
+    return work_market.deadline_priority(UIA.get(lane), NOW, short_window=lane == "agy")
+
 tick_phase("restock", 5)
 # ---- restock trigger: a codex lane's queue below 3x its free slots -> Mac-side deterministic restocker (no LLM)
 import queue_gate
@@ -1797,6 +1929,42 @@ def qlock(who="dispatchd", timeout=None):
 lk = qlock("dispatchd-read")
 if lk is None: log("ready.lock busy; tick skipped"); raise SystemExit(0)
 _raw = rd(Q + "/ready.tsv").splitlines()
+# One recovery attempt gets its own id: never overwrite failed logs or move an
+# immutable launched route. Persist before queueing so tick replay cannot multiply it.
+recovery_path = Q + '/claude-recoveries.json'
+recoveries = json.loads(rd(recovery_path)) if os.path.exists(recovery_path) else {}
+for parent, evidence in claude_recoveries(JOBS_RAW, NOW).items():
+    if over_budget(): break
+    if parent in recoveries: continue
+    child = parent + '-CR1'
+    f = rd(RUN + '/' + parent + '.line').strip().split('\t')
+    if (len(f) < 5 or f[0] != parent or f[1] != evidence[-1]['repo']
+            or not os.path.realpath(f[4]).startswith(Q + '/prompts/') or not rd(f[4]).strip()
+            or any(r.get('job') == child for r in JOBS_RAW)
+            or os.path.exists(Q + '/prompts/' + child + '.md')): continue
+    spec = work_market.requirements(f)
+    spec['exclusive'] = True
+    source = f[4]
+    f[0], f[4] = child, Q + '/prompts/' + child + '.md'
+    recoveries[parent] = dict(job=child, line='\t'.join(f[:5] + [json.dumps(spec)]),
+                              reason='claude_exit_1_empty_repeated', evidence=evidence, done=False, source=source)
+    jsave(recovery_path, recoveries)
+    metric(dict(event='claude_recovery', parent_job=parent, **recoveries[parent]))
+finished = {r.get('job') for r in JOBS_RAW if r.get('event') == 'finish'}
+published = {r.get('job') for r in JOBS_RAW if r.get('event') == 'publish'
+             or (r.get('event') == 'outcome' and r.get('state') == 'MERGED')}
+for parent, recovery in recoveries.items():
+    if (recovery['job'] in finished | published or parent in published
+            or launch_state.get(recovery['job'], {}).get('gave_up')):
+        recovery['done'] = True
+    target = Q + '/prompts/' + recovery['job'] + '.md'
+    if not recovery['done'] and not os.path.exists(target):
+        prompt = re.sub(r'(?m)^(Job )?' + re.escape(parent) + r'(?= \()',
+                        lambda m: (m[1] or '') + recovery['job'], rd(recovery['source']))
+        open(target, 'w').write(prompt)
+jsave(recovery_path, recoveries)
+recovery_children = {r['job']: p for p, r in recoveries.items()}
+requeue.extend(r['line'] for r in recoveries.values() if not r['done'])
 def parked_row(line):
     fields = line.split("\t")
     return fields[0].startswith("PARKED-") or (len(fields) > 2 and fields[2].startswith("PARKED-"))
@@ -1923,8 +2091,6 @@ for lane in LANES:
         ev("LANE_HOLD %s credits exhausted (%s); supervisor clears held in slots.json" % (lane, hit[0])); continue
     if hit and hit[1] == "model_capacity":
         ev("MODEL_CAPACITY_SEEN %s %s (no slot change)" % (lane, hit[0])); hit = None
-    if hit and hit[1] in ("usage_limit",) and lane == "codex-cmp":
-        s["last_change"] = NOW; ev("USAGE_LIMIT_SEEN %s %s: continuing on credits" % (lane, hit[0])); hit = None
     if hit:
         nt = max(s["floor"], s["target"] // 2)
         s["last_change"] = NOW
@@ -2068,12 +2234,10 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
     market_specs = {f[0]: work_market.requirements(f) for f in cand}
     # The key is global across pools; blocked jobs are retained below while
     # scanning continues, so a capped FIX-MAIN sibling cannot consume a claim.
-    ready_ranks = _ready_repo_ranks()
     yield_groups, pr_states = admission_history(JOBS, NOW)
     admission = {f[0]: admission_rank(f[0], f[3], f[2], yield_groups) for f in cand}
     cand.sort(key=lambda f: (*work_market.priority(market_specs[f[0]]), -admission[f[0]]["score"], not bool(waste_risk(UIA.get(f[2]), f[2])), _bucket(f[0]),
-                             ready_ranks.get(f[1], len(ready_ranks)),
-                             *_job_priority(f[0], f[1], f[4], f[4])[1:]))
+                             _size_hint(f[0], f[4]), f[4]))
     completed = merged_jobs(JOBS)
     recuts = RecutAdmission(batcher.parse_rows(Q + '/recut-loop.jsonl'), completed, alive)
     for recut_job in recuts.identities:
@@ -2087,6 +2251,24 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
             ev("DONE-NOOP %s [%s]" % (f[0], reason))
     jsave(Q + "/ranking.json", {"at": NOW, "decisions": list(admission[f[0]] for f in cand)})
     cand = [f for f in cand if admission[f[0]]["outcome"] != "DONE-NOOP"]
+    repo_shares = work_market.repo_shares(
+        ((work_market.repo_key(f[1]), f[0], market_specs[f[0]], admission[f[0]]["mergeRate"]) for f in cand),
+        H, work_market.read_repo_freshness(Q), NOW)
+    last_shares = jload(Q + "/repo-shares.json", {})
+    if not isinstance(last_shares, dict) or last_shares.get("repos") != repo_shares:
+        for share in repo_shares.values(): market_metric(share)
+    jsave(Q + "/repo-shares.json", {"at": NOW, "repos": repo_shares})
+    repo_turns = {}
+    def repo_claim_key(f):
+        # Keep explicit job urgency, then apportion that urgency band across repos.
+        band = work_market.priority(market_specs[f[0]])[0]
+        repo = work_market.repo_key(f[1])
+        bucket = _bucket(f[0])
+        key = (band, bucket, repo)
+        repo_turns[key] = repo_turns.get(key, 0) + 1
+        share = repo_shares.get(repo, {}).get("share", 0)
+        return (band, bucket, repo_turns[key] / share if share else math.inf)
+    cand.sort(key=repo_claim_key)
     seen = set(); pc_n = 0; local_ok = None; market_rejects = {}
     claimed_requests = {}
     active_claims = {row['job']: row for row in JOBS if isinstance(row, dict)
@@ -2187,7 +2369,7 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
         if market_view[_l]["cost_class"] == "included" and (_waste or pace_behind(UIA.get(_l)) is True):
             market_view[_l].pop("provenance", None)
             market_view[_l].update(posture="burn", posture_reason="use_it_all_waste_risk" if _waste else "use_it_all_behind")
-    if any(isinstance(_BUDGET_OV.get(l), dict) for l in LANES) or market_view["devin"]["target"] > 0:
+    if any(isinstance(_BUDGET_OV.get(l), dict) for l in LANES) or market_view.get("devin", {}).get("target", 0) > 0:
         market_metric({"schema": "work-market.v1", "event": "posture", "lanes": {
             l: dict(lane=l, **v.get("provenance", {}), posture=v["posture"], posture_reason=v["posture_reason"],
                     projected_unused_pct=v["spend_down"]["projected_unused_pct"],
@@ -2197,9 +2379,15 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
         j, repo, lane, tier, pf = f[:5]; line = "\t".join(f)
         res = result(j)
         if j in seen: continue  # duplicate line
+        if work_market.repo_priority(H, work_market.repo_key(repo)) == "pause":
+            rest.append(line); seen.add(j); continue
+        parent = recovery_children.get(j)
+        if j in recoveries or (parent and recoveries[parent]['done']): continue
+        if parent and (parent in alive | reaping | publishing | ACTIVE_LAUNCHES or os.path.isdir(WTROOT + '/' + parent)):
+            rest.append(line); seen.add(j); continue
         if j in ACTIVE_LAUNCHES:
             rest.append(line); seen.add(j); continue
-        why = retired(j)
+        why = retired(parent or j) or retired(j)
         if why:
             if rq is None: ev("SKIP_RETIRED_CHECK %s held (%s)" % (j, why)); rest.append(line); seen.add(j); continue
             ev("SKIP_RETIRED %s dropped from ready.tsv (%s)" % (j, why)); seen.add(j); continue
@@ -2235,10 +2423,22 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
         spec = market_specs[j]
         view = {dest: dict(v, running=running[dest]) for dest, v in market_view.items()}
         # Cost is model/tier-specific and every claim reserves another session cap.
-        view.update(work_market.lane_view(["devin"], slots, running, {"devin": tgt("devin")}, hold,
+        if "devin" in view: view.update(work_market.lane_view(["devin"], slots, running, {"devin": tgt("devin")}, hold,
                                          market_models, BUS["quota"], JOBS_RAW, now=NOW,
                                          allowance=market_allowance, tier=tier))
         for dest in LANES:
+            view[dest]["deadline_priority"] = dispatch_deadline(dest, view[dest])
+            if dest in _RESOURCE_TARGETS:
+                advisory = min(_RESOURCE_TARGETS[dest], tgt(dest))
+                view[dest]["advisory_target"] = advisory
+                view[dest]["below_advisory_target"] = running[dest] < advisory
+            if dest in _API_LANES and _PROMOS[dest] is None and view[dest]["cost_class"] == "included":
+                view[dest]["cost_class"] = "metered"
+            view[dest]["is_metered_api"] = dest in _API_LANES and view[dest]["cost_class"] == "metered"
+            if view[dest]["is_metered_api"] and spec.get("max_cost_class") != "metered":
+                view[dest]["unavailable"] = "metered_api_opt_in_required"
+            if parent and (dest in ('claude', 'claude-api') or view[dest]['cost_class'] == 'metered'):
+                view[dest]['unavailable'] = 'claude_recovery_lane_excluded'
             if dest == "devin":
                 size = _size_hint(j, pf)
                 why = batch_sessions.devin_route(repo, None if size == math.inf else size, BS_CFG)
@@ -2484,7 +2684,8 @@ for l in current:
         rest.append(l); added[l] -= 1
 t = Q + "/ready.tsv.tmp"; open(t, "w").write("".join(l + "\n" for l in rest)); os.replace(t, Q + "/ready.tsv")
 lk.close()
-jsave(Q + "/slots.json", slots)
+jsave(Q + "/slots.json", {lane: dict(entry, floor=_stored_floors[lane]) if lane in _stored_floors else entry
+                         for lane, entry in slots.items()})
 concurrency.save(CONC_PATH, CONC)
 
 # Finished-worktree discovery/sorting runs at most every ten minutes. Drain the

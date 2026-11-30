@@ -21,7 +21,7 @@ it('awaits async readers while retaining the job selector and clearing the timeo
   expect(send.mock.lastCall?.slice(1)).toEqual([200, {
     schema: empty.schema, asOf: '2026-11-16T00:00:00.000Z',
     counts: { queued: 0, sending: 0, pending: 0, replied: 0, expired: 0, cancelled: 0 },
-    rows: [], truncated: false, selection: { jobId: 'RQ-FAKE-MISSING' }, matched: false,
+    rows: [], truncated: false, selection: { jobId: 'RQ-FAKE-MISSING' }, matched: 0,
   }]);
   expect(vi.getTimerCount()).toBe(0);
 });
