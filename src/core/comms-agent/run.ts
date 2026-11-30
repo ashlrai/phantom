@@ -633,7 +633,9 @@ export interface CommsInboxFilter {
    * value stays unfindable even though it sits in the stored record the
    * excerpt contract never returns. */
   contains?: string;
-  /** Cap the returned page; `pending` still reports the store's full depth. */
+  /** Cap the returned page; `pending` still reports the store's full depth
+   * and `matched` the filtered total before the cap, so a clipped page
+   * never passes a truncated slice off as the whole filtered view. */
   limit?: number;
 }
 
@@ -648,18 +650,22 @@ function inboxExcerpt(body: string): string {
  * The pending inbox read `status` only counts: every message still awaiting
  * triage, classified exactly as `run` would file it — same inbox document,
  * same owner file, same `classifyMessage`. `pending` is the store's depth
- * before the filter; an absent inbox file is a verified-empty read, and an
- * unreadable or malformed one throws like every other private store read —
- * unknown stays an error, never an empty list. The page scrubs subject,
- * labels and the excerpt; the stored body is not returned, and `contains`
- * searches only the same scrubbed sender, subject and body text — never the
- * raw record — under the shared whitespace-collapsed `--contains` rule.
+ * before the filter and `matched` the filtered total before `limit` clips
+ * the page, with `truncated` marking a clipped page — the same honest-
+ * truncation pair `commsDrafts` reports, so a `--limit` page can never pass
+ * a slice off as the whole filtered view. An absent inbox file is a
+ * verified-empty read, and an unreadable or malformed one throws like every
+ * other private store read — unknown stays an error, never an empty list.
+ * The page scrubs subject, labels and the excerpt; the stored body is not
+ * returned, and `contains` searches only the same scrubbed sender, subject
+ * and body text — never the raw record — under the shared
+ * whitespace-collapsed `--contains` rule.
  */
 export async function commsInbox(
   runsDir: string,
   deps: { readApprovals?: () => Promise<OwnerApprovals> } = {},
   filter: CommsInboxFilter = {},
-): Promise<{ ok: true; schema: 'comms-agent.inbox.v1'; pending: number; messages: CommsInboxMessage[] }> {
+): Promise<{ ok: true; schema: 'comms-agent.inbox.v1'; pending: number; matched: number; truncated: boolean; messages: CommsInboxMessage[] }> {
   const owners = (await (deps.readApprovals ?? readOwnerApprovals)()).owners;
   const { messages } = await readInbox(runsDir);
   const needle = commsContainsNeedle(filter.contains);
@@ -676,6 +682,8 @@ export async function commsInbox(
     ok: true,
     schema: 'comms-agent.inbox.v1',
     pending: messages.length,
+    matched: matched.length,
+    truncated: page.length < matched.length,
     messages: page.map(({ message, mailClass }) => ({
       id: message.id,
       transport: message.transport,

@@ -650,19 +650,25 @@ describe('phm comms-agent', () => {
       { id: 'm-2', transport: 'imessage', from: '+15550001111', subject: 'Second', body: 'beta body', labels: ['bulk'] },
       { id: 'm-3', transport: 'email', from: 'bob@example.com', subject: 'Third', body: 'gamma body' },
     ]);
-    const ids = async (args: string[]): Promise<{ pending: number; ids: string[] }> => {
+    const ids = async (args: string[]): Promise<{ pending: number; matched: number; truncated: boolean; ids: string[] }> => {
       const out = capture();
       expect(await cmdCommsAgent([...args, '--dir', runsDir, '--json'])).toBe(0);
-      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as { pending: number; messages: Array<{ id: string }> };
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as {
+        pending: number; matched: number; truncated: boolean; messages: Array<{ id: string }>;
+      };
       out.restore();
-      return { pending: parsed.pending, ids: parsed.messages.map(row => row.id) };
+      return { pending: parsed.pending, matched: parsed.matched, truncated: parsed.truncated, ids: parsed.messages.map(row => row.id) };
     };
-    expect(await ids(['inbox'])).toEqual({ pending: 3, ids: ['m-1', 'm-2', 'm-3'] });
-    expect(await ids(['inbox', '--transport', 'imessage'])).toEqual({ pending: 3, ids: ['m-2'] });
-    expect(await ids(['inbox', '--class', 'bulk'])).toEqual({ pending: 3, ids: ['m-2'] });
-    expect(await ids(['inbox', '--contains', 'GAMMA'])).toEqual({ pending: 3, ids: ['m-3'] });
-    expect(await ids(['inbox', '--contains', 'bob@example.com'])).toEqual({ pending: 3, ids: ['m-3'] });
-    expect(await ids(['inbox', '--limit', '2'])).toEqual({ pending: 3, ids: ['m-1', 'm-2'] });
+    expect(await ids(['inbox'])).toEqual({ pending: 3, matched: 3, truncated: false, ids: ['m-1', 'm-2', 'm-3'] });
+    expect(await ids(['inbox', '--transport', 'imessage'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-2'] });
+    expect(await ids(['inbox', '--class', 'bulk'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-2'] });
+    expect(await ids(['inbox', '--contains', 'GAMMA'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-3'] });
+    expect(await ids(['inbox', '--contains', 'bob@example.com'])).toEqual({ pending: 3, matched: 1, truncated: false, ids: ['m-3'] });
+    // matched is the filtered total before the cap and truncated marks the
+    // clipped page — a --limit slice never passes off as the whole view.
+    expect(await ids(['inbox', '--limit', '2'])).toEqual({ pending: 3, matched: 3, truncated: true, ids: ['m-1', 'm-2'] });
+    expect(await ids(['inbox', '--transport', 'email', '--limit', '1'])).toEqual({ pending: 3, matched: 2, truncated: true, ids: ['m-1'] });
+    expect(await ids(['inbox', '--contains', 'nomatch'])).toEqual({ pending: 3, matched: 0, truncated: false, ids: [] });
   });
 
   it('inbox --contains searches scrubbed, whitespace-collapsed text like drafts', async () => {
@@ -751,13 +757,18 @@ describe('phm comms-agent', () => {
         result.content.map(part => part.type === 'text' ? part.text ?? '' : '').join('');
       const all = await callNativeTool('ashlr_comms_agent_inbox', {});
       expect(all.isError).toBeUndefined();
-      const parsed = JSON.parse(text(all)) as { pending: number; messages: Array<{ id: string; class: string }> };
+      const parsed = JSON.parse(text(all)) as { pending: number; matched: number; truncated: boolean; messages: Array<{ id: string; class: string }> };
       expect(parsed.pending).toBe(2);
+      expect(parsed.matched).toBe(2);
+      expect(parsed.truncated).toBe(false);
       expect(parsed.messages.map(row => row.id).sort()).toEqual(['i-bulk', 'i-person']);
 
       const bulk = await callNativeTool('ashlr_comms_agent_inbox', { class: 'bulk', contains: 'news', limit: 5 });
       expect(bulk.isError).toBeUndefined();
-      expect((JSON.parse(text(bulk)) as { messages: Array<{ id: string }> }).messages.map(row => row.id)).toEqual(['i-bulk']);
+      const bulkParsed = JSON.parse(text(bulk)) as { matched: number; truncated: boolean; messages: Array<{ id: string }> };
+      expect(bulkParsed.matched).toBe(1);
+      expect(bulkParsed.truncated).toBe(false);
+      expect(bulkParsed.messages.map(row => row.id)).toEqual(['i-bulk']);
 
       const imessage = await callNativeTool('ashlr_comms_agent_inbox', { transport: 'imessage' });
       expect(imessage.isError).toBeUndefined();
