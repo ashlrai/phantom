@@ -718,6 +718,11 @@ Before moving a hint, the Leader caps the plan's lane target by the dispatcher
 tick's configured target, its effective launch target when valid, and any
 valid lower target in the current `queue/slots.json`. A target increase takes
 effect only after the dispatcher reports it.
+Both the planning read of eligible READY rows and the locked re-hint pass
+require an admitting dispatcher snapshot. If the embedded admission record
+includes `ts`, it must match the snapshot's `last_tick`. On a mismatch the
+advisory plan falls back to dispatcher queue counts and the Leader leaves the
+ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
 and ready-file locks; it leaves held, parked, retired, exclusive and legacy
 rows without an explicit requirements cell alone. A re-hinted row cannot
@@ -1846,6 +1851,10 @@ matching finishes. It stays `null` without two distinct observation times,
 when the interval starts outside the seven-day finish window, or when the
 retained ledger tail cannot establish coverage back to the first observation.
 These cases also leave quota per job unknown.
+An embedded admission record with a `ts` must match the status snapshot's
+`last_tick` for the planner to count reroutable ready rows or redirect them
+toward expiring quota. When the timestamps differ, the plan uses the
+dispatcher-reported lane queue counts and leaves ready rows in place.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
 queue sidecar. The dispatcher uses it for five minutes as a tie-break among
@@ -1857,6 +1866,11 @@ The expiring-quota rerouter requires a valid configured target for a lane.
 A valid lower `effective_target` from the same dispatcher snapshot tightens
 the launch limit. An absent, invalid or higher ceiling leaves the configured
 target in effect.
+Live queue eligibility and expiring-capacity reroutes require a fresh admitting
+dispatcher snapshot. When its admission record carries `ts`, it must match the
+snapshot's `last_tick`. A mismatch leaves the ready queue and reroute journal
+untouched. Older records that omit the admission timestamp still use
+`last_tick` for freshness.
 
 ## Is each pool fed?
 
