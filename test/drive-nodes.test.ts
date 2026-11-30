@@ -338,6 +338,29 @@ describe('drive node leases', () => {
     f.a.heartbeat(again);
     expect(f.a.pull(again)!.claim.jobId).toBe('job2');
   });
+
+  it('refuses an oversize --result as usage, naming the flag and limit', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'] })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o' });
+    const claim = f.a.pull(worker)!.claim;
+    const lease = ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+    // One byte over the completion bound: the flag parser must refuse it as
+    // usage (naming --result and 64 KiB) rather than let the store answer its
+    // masked 'Invalid drive job result'.
+    let err: { code?: string; message?: string; fix?: string; exit?: number } | undefined;
+    try {
+      executeNodeFleet('complete', [...lease, '--result', 'x'.repeat(64 * 1024 + 1)], f.a);
+    } catch (e) { err = e as typeof err; }
+    expect(err).toMatchObject({ code: 'bad-result', exit: 2 });
+    expect(err!.message).toContain('64 KiB');
+    expect(err!.fix).toContain('phm node --help');
+    expect(f.a.snapshot().jobs.find(j => j.id === 'job')!.state).toBe('running');
+    expect(executeNodeFleet('complete', [...lease, '--result', 'x'.repeat(64 * 1024)], f.a))
+      .toMatchObject({ completed: true });
+  });
 });
 
 describe('node view capability lanes', () => {
