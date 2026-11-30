@@ -19,7 +19,7 @@ import {
 } from './policy.js';
 import { routeCommsLane } from './route.js';
 import {
-  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readRunJournal, readSendLog, writeInbox,
+  appendArchive, appendDraft, appendOwnerNotice, appendRunRecord, appendSendLog, listDrafts, readInbox, readOwnerApprovals, readOwnerNotices, readRunJournal, readSendLog, writeInbox,
   type ApprovalsReason, type CommsDraft, type CommsRunRecord, type OwnerApprovals,
 } from './store.js';
 import { classifyMessage, triageInbox, type InboxMessage, type MailClass, type TriageSummary } from './triage.js';
@@ -373,6 +373,9 @@ export async function commsStatus(runsDir: string, deps: {
   drafts: number | null;
   /** Completed sends logged; null when the send log cannot be read. */
   sendsLogged: number | null;
+  /** Owner-thread draft notices journaled — one per unique drafted reply;
+   * null when the notice journal cannot be read. */
+  ownerNotices: number | null;
   /** Registered channel adapters; null when the registry cannot be read. */
   adapters: string[] | null;
   /** Standing-approvals file trust verdict — the same read `run` applies
@@ -410,19 +413,21 @@ export async function commsStatus(runsDir: string, deps: {
   };
   /** Damaged records each tolerant append-only store skipped while the
    * counts above were read — `drafts` (drafts.jsonl), `sendLog`
-   * (send-log.jsonl) and `runJournal` (runs.jsonl). A nonzero count means
+   * (send-log.jsonl), `runJournal` (runs.jsonl) and `ownerNotices`
+   * (owner-thread.jsonl). A nonzero count means
    * the matching count covers verified rows only — a floor, never the
    * complete store; null when that store could not be read at all (its
    * count is already null — unknown stays unknown). */
-  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null };
+  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null };
 }> {
-  const [inbox, draftsRead, sendLogRead, approvals, journal] = await Promise.all([
+  const [inbox, draftsRead, sendLogRead, ownerNoticesRead, approvals, journal] = await Promise.all([
     readInbox(runsDir).then(read => read.messages.length).catch(() => null),
     listDrafts(runsDir).then(read => ({
       count: read.drafts.filter(draft => draft.status === 'pending').length,
       skipped: read.skipped,
     })).catch(() => null),
     readSendLog(runsDir).then(read => ({ count: read.entries.length, skipped: read.skipped })).catch(() => null),
+    readOwnerNotices(runsDir).then(read => ({ count: read.notices.length, skipped: read.skipped })).catch(() => null),
     (deps.readApprovals ?? readOwnerApprovals)().then(found => ({
       accepted: found.accepted,
       reason: found.reason,
@@ -460,6 +465,7 @@ export async function commsStatus(runsDir: string, deps: {
     inbox,
     drafts: draftsRead?.count ?? null,
     sendsLogged: sendLogRead?.count ?? null,
+    ownerNotices: ownerNoticesRead?.count ?? null,
     adapters,
     standingApprovals: approvals,
     lastRun: { source: journal.source, run: journal.run },
@@ -467,6 +473,7 @@ export async function commsStatus(runsDir: string, deps: {
       drafts: draftsRead?.skipped ?? null,
       sendLog: sendLogRead?.skipped ?? null,
       runJournal: journal.skipped,
+      ownerNotices: ownerNoticesRead?.skipped ?? null,
     },
   };
 }

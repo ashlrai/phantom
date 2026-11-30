@@ -132,12 +132,16 @@ is an error, never an empty list.
 messages still awaiting a reply — unanswered mail only, since a delivered
 reply resolves its message into the archive — or `null` when the inbox file
 cannot be read — an unreadable store is unknown, never reported as an empty
-inbox. `drafts`, `sendsLogged` and `adapters` follow the same rule: a real
-count or list, or `null` when the drafts log, send log or channel registry
-cannot be read. `skipped` reports the damaged records each tolerant
+inbox. `drafts`, `sendsLogged`, `ownerNotices` and `adapters` follow the
+same rule: a real
+count or list, or `null` when the drafts log, send log, owner-notice
+journal or channel registry
+cannot be read. `ownerNotices` counts the verified
+`owner-thread.jsonl` records — one per unique drafted reply — the journal
+`run` appends beside each new pending draft. `skipped` reports the damaged records each tolerant
 append-only store dropped while those counts were read — `drafts`
-(`drafts.jsonl`), `sendLog` (`send-log.jsonl`) and `runJournal`
-(`runs.jsonl`): a nonzero count means the matching count covers verified
+(`drafts.jsonl`), `sendLog` (`send-log.jsonl`), `runJournal`
+(`runs.jsonl`) and `ownerNotices` (`owner-thread.jsonl`): a nonzero count means the matching count covers verified
 rows only, a floor rather than the complete store, and `null` when that
 store could not be read at all. `standingApprovals` reports the trust verdict `run` applies
 before any send — `accepted`, the fixed `reason` (`ok`, `missing`,
@@ -167,7 +171,8 @@ The inbox, archive, send log, owner-thread notices and run journal live under
 `~/.ashlr-runs/comms-agent/`
 (or `--dir`). Those files must not be symlinks. The inbox is rewritten
 atomically by `intake` and by each `run` pass; the append-only logs
-(`drafts.jsonl`, `send-log.jsonl`, `runs.jsonl`, `archive.jsonl`) read
+(`drafts.jsonl`, `send-log.jsonl`, `runs.jsonl`, `archive.jsonl`,
+`owner-thread.jsonl`) read
 tolerantly — a damaged row is skipped and counted in the read's `skipped`
 coverage rather than failing the whole store or passing silently. Standing
 approvals stay at the fixed owner path:

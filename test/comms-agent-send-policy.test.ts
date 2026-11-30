@@ -13,7 +13,7 @@ import { COMMS_TRANSPORTS, decideSend, readKillState, type CommsTransport, type 
 import { COMMS_AGENT_ROLE } from '../src/core/comms-agent/role.js';
 import { selectCommsLane } from '../src/core/comms-agent/route.js';
 import { commsDrafts, commsStatus, envelopeExternal, executeSend, preservedIds, runCommsAgent } from '../src/core/comms-agent/run.js';
-import { appendRunRecord, appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readArchiveIds, readInbox, readOwnerApprovals, readRunJournal, readSendLog, writeInbox, type CommsRunRecord } from '../src/core/comms-agent/store.js';
+import { appendRunRecord, appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readArchiveIds, readInbox, readOwnerApprovals, readOwnerNotices, readRunJournal, readSendLog, writeInbox, type CommsRunRecord } from '../src/core/comms-agent/store.js';
 import { triageInbox, type InboxMessage } from '../src/core/comms-agent/triage.js';
 import { isPaused } from '../src/core/comms/pause.js';
 import { realHome, useAccountHomeForTest } from '../src/core/real-home.js';
@@ -858,11 +858,18 @@ describe('comms store damaged-row coverage', () => {
     expect([...archive.ids]).toEqual(['a-1']);
     expect(archive.skipped).toBe(2);
 
+    writeFileSync(storeFile(runsDir, 'owner-thread.jsonl'),
+      `${JSON.stringify({ at: '2026-01-02T00:00:00.000Z', kind: 'draft', draftId: 'c-1', transport: 'email', recipient: 'ada@example.com' })}\n{ torn\n{"kind":"draft"}\n`, { mode: 0o600 });
+    const notices = await readOwnerNotices(runsDir);
+    expect(notices.notices.map(notice => notice.draftId)).toEqual(['c-1']);
+    expect(notices.skipped).toBe(2);
+
     // A clean or verified-absent store reports a verified zero, never a guess.
     const clean = temp();
     expect((await listDrafts(clean)).skipped).toBe(0);
     expect((await readSendLog(clean)).skipped).toBe(0);
     expect((await readArchiveIds(clean)).skipped).toBe(0);
+    expect((await readOwnerNotices(clean))).toEqual({ notices: [], skipped: 0 });
     expect((await readRunJournal(clean))).toEqual({ status: 'missing', skipped: 0 });
   });
 
@@ -872,13 +879,16 @@ describe('comms store damaged-row coverage', () => {
     writeFileSync(storeFile(runsDir, 'drafts.jsonl'), `${JSON.stringify(pendingDraft)}\n{ torn\n`, { mode: 0o600 });
     writeFileSync(storeFile(runsDir, 'send-log.jsonl'), 'not json\n', { mode: 0o600 });
     writeFileSync(storeFile(runsDir, 'runs.jsonl'), `${JSON.stringify(runRecord)}\n{ torn\n`, { mode: 0o600 });
+    writeFileSync(storeFile(runsDir, 'owner-thread.jsonl'),
+      `${JSON.stringify({ at: '2026-01-02T00:00:00.000Z', kind: 'draft', draftId: 'c-1', transport: 'email', recipient: 'ada@example.com' })}\n{ torn\n`, { mode: 0o600 });
 
     const status = await commsStatus(runsDir);
     // The totals count verified rows only; skipped qualifies the coverage.
     expect(status.drafts).toBe(1);
     expect(status.sendsLogged).toBe(0);
+    expect(status.ownerNotices).toBe(1);
     expect(status.lastRun.source).toBe('available');
-    expect(status.skipped).toEqual({ drafts: 1, sendLog: 1, runJournal: 1 });
+    expect(status.skipped).toEqual({ drafts: 1, sendLog: 1, runJournal: 1, ownerNotices: 1 });
 
     const page = await commsDrafts(runsDir);
     expect(page.matched).toBe(1);
@@ -888,10 +898,13 @@ describe('comms store damaged-row coverage', () => {
     // skipped entry null — never a verified zero standing in for unreadable.
     const unreadable = temp();
     mkdirSync(join(unreadable, 'comms-agent', 'drafts.jsonl'), { recursive: true });
+    mkdirSync(join(unreadable, 'comms-agent', 'owner-thread.jsonl'), { recursive: true });
     const partial = await commsStatus(unreadable);
     expect(partial.drafts).toBeNull();
     expect(partial.skipped.drafts).toBeNull();
     expect(partial.skipped.sendLog).toBe(0);
     expect(partial.skipped.runJournal).toBe(0);
+    expect(partial.ownerNotices).toBeNull();
+    expect(partial.skipped.ownerNotices).toBeNull();
   });
 });

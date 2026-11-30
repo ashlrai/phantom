@@ -118,6 +118,15 @@ export interface CommsArchiveIdsRead {
   skipped: number;
 }
 
+/** The owner-notice journal read on the same contract: verified records plus
+ * the damaged-line count — a skipped row could be the notice a draft's owner
+ * attention record needs, so partial coverage is reported, never passed off
+ * as the complete journal; 0 on a clean or absent log. */
+export interface CommsOwnerNoticesRead {
+  notices: OwnerThreadNotice[];
+  skipped: number;
+}
+
 export type ApprovalsReason = 'missing' | 'ok' | 'malformed' | 'symlink' | 'mode' | 'owner' | 'not-file';
 
 export interface OwnerApprovals {
@@ -429,8 +438,41 @@ export async function readRunJournal(runsDir: string): Promise<CommsRunJournal> 
   return { status: 'ok', record, skipped };
 }
 
+function isOwnerNotice(value: unknown): value is OwnerThreadNotice {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const notice = value as Record<string, unknown>;
+  return typeof notice.at === 'string'
+    && notice.kind === 'draft'
+    && typeof notice.draftId === 'string'
+    && typeof notice.transport === 'string' && isCommsTransport(notice.transport)
+    && typeof notice.recipient === 'string';
+}
+
 export async function appendOwnerNotice(runsDir: string, notice: OwnerThreadNotice): Promise<void> {
+  if (!isOwnerNotice(notice)) throw new Error('Owner notice is not storable.');
   await appendPrivate(runsDir, 'owner-thread.jsonl', JSON.stringify(notice));
+}
+
+/** Every verified owner-thread notice, plus the damaged-line count. The
+ * journal is append-only creation events — one per unique drafted reply —
+ * with no resolution rows, so the read reports records verbatim rather than
+ * folding like the drafts log. Bad lines are skipped like every append-only
+ * log and counted in `skipped`; an absent journal is a verified-empty read,
+ * never an error. */
+export async function readOwnerNotices(runsDir: string): Promise<CommsOwnerNoticesRead> {
+  const text = await readPrivate(runsDir, 'owner-thread.jsonl');
+  if (text === null) return { notices: [], skipped: 0 };
+  const notices: OwnerThreadNotice[] = [];
+  let skipped = 0;
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (isOwnerNotice(parsed)) notices.push(parsed);
+      else skipped += 1;
+    } catch { skipped += 1; }
+  }
+  return { notices, skipped };
 }
 
 function parseApprovals(text: string): OwnerApprovals {
