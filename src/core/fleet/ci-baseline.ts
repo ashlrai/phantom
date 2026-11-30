@@ -2392,7 +2392,8 @@ function parseOpsWorkflowFailures(log: string): Failure[] {
   const noteScriptLine = (line: string) => {
     if (line === '' || CI_STEP_NODE_TEST.test(line) || OPS_SET_LINE.test(line)) return;
     const match = CI_STEP_GATE.exec(line);
-    const entry = match === null ? undefined : OPS_WORKFLOW_GATES[match[1]!];
+    if (match === null) { disqualified = true; return; }
+    const entry = OPS_WORKFLOW_GATES[match[1]!];
     if (entry === undefined) { disqualified = true; return; }
     // Flag arguments (`--write <path>`) stay a single gate invocation.
     // Shell joins and positional args are a different command.
