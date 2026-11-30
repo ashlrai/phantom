@@ -4,7 +4,7 @@ import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { jobBlockers, nodeCapacityView, routable, type RouteAssignment } from './router.js';
+import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, routable, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
@@ -604,6 +604,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         const state = nodes.snapshot();
         const rec = state.nodes.find(n => n.nodeId === s.nodeId && n.session === s.session);
         if (rec === undefined || rec.expiresAt <= state.observedAt) throw stale(s.nodeId, s.session);
+        // A live session is not the same as a node the router will feed: claim
+        // renewals re-arm expiresAt but never heartbeatAt, so a node kept alive
+        // only by `renew --watch` stays session-live while its heartbeat
+        // evidence ages past NODE_OFFLINE_MS — planRoutes then offers it
+        // nothing, and "open" jobs below would read as routed elsewhere when
+        // the real cause is this node's own stale heartbeat. Name it, with the
+        // node and session a beat needs, instead of letting the counts imply
+        // an eligible node that simply lost the draw.
+        const heartbeatStale = !nodeCanAcceptWork(rec, state.observedAt);
         // An empty pull has three honest readings: nothing open to this
         // session's scopes, open work this session cannot run (a cap, auth or
         // decline fence — never `open`), or open work that fit but routed to
@@ -656,6 +665,10 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           ? nodeCapacityView(state, state.observedAt).find(host => host.nodeIds.includes(rec.nodeId))?.held
           : rec.capacity?.held;
         return { pulled: false,
+          // nodeId/session ride only with heartbeatStale: they are what a beat
+          // needs to bring this node back, and every other empty pull already
+          // knows them from its own arguments.
+          ...(heartbeatStale ? { nodeId: s.nodeId, session: s.session, heartbeatStale: true as const } : {}),
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
           ...(open > 0 ? { open } : {}),

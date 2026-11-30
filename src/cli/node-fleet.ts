@@ -531,6 +531,13 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
             ? { jobId: o.jobId, expiresAt: o.expiresAt } : null;
         })
         .filter((c): c is { jobId: string; expiresAt: number } => c !== null);
+      // A live session kept by claim renewals alone stops being routed new
+      // work once its last real heartbeat ages out — the reply says so and
+      // names the beat that restores it, since "routed to other nodes" would
+      // misread an ineligible node as an unlucky one.
+      const staleBeat = out['heartbeatStale'] === true
+        ? `this node's heartbeat is stale — claim renewals keep the session live but do not refresh it, so the router offers no new work; run: phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])} --watch`
+        : null;
       const holds = heldClaims.length === 0 ? null
         : heldClaims.length === 1
           ? `this node already holds job ${heldClaims[0]!.jobId} (lease expires ${new Date(heldClaims[0]!.expiresAt).toISOString()})`
@@ -551,7 +558,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
         fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
       ].filter((c): c is string => c !== null).join('; ') : null;
-      const why = [holds,
+      const why = [holds, staleBeat,
         held !== null ? `this node is held (${PULL_HELD_WORDS[held] ?? held})`
           : slots === 0 ? 'this node advertises zero job slots'
           : open !== null ? `${open} open job${open === 1 ? '' : 's'} fit this node but routed to other nodes or wait on a free slot`
