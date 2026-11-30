@@ -256,9 +256,12 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 }
 
 /** Deterministic plan: pools rank measured free host slots per observed execution millisecond.
- * Missing latency uses the mean of positive medians from distinct hosts that can
- * take that job, counting each host once. Equal pool scores prefer fewer active
- * and planned claims, then node ID. Standalone legacy queues retain their load policy.
+ * A flexible job leaves room on a host that later jobs can use only there.
+ * Missing latency is the start-of-plan mean of one-millisecond-floored medians
+ * from hosts that were free then and can run the job, counting each host once.
+ * Equal scores prefer the worker with lower load, including held claims and
+ * planned assignments. Standalone legacy queues rank by load alone. Remaining
+ * ties break by node ID.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed. An owner filter only limits the returned
  * assignments so scoped previews account for shared capacity like pull does.
@@ -266,17 +269,52 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
   const capacity = nodeCapacityView(state, now);
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
+  // Ranking snapshot taken before any assignment. A measured median of zero is
+  // a real sample and still counts as one millisecond. Hosts with no free slots
+  // at the start do not enter the fallback mean.
+  const rankAtStart = new Map<string, number | null>();
+  for (const host of capacity) {
+    if ((host.freeSlots ?? 0) > 0) {
+      rankAtStart.set(host.hostId, host.latency.medianMs === null ? null : Math.max(1, host.latency.medianMs));
+    }
+  }
   const reserved = new Map<string, number>();
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
   const claims = new Map(nodes.map(n => [n.nodeId, activeClaims(state, n, now)]));
+  // Jobs with exactly one feasible physical host, counted before any
+  // reservation. A later flexible job then prefers a host that still has
+  // room beyond that demand. Several workers on one host are one option.
+  const soleHost = new Map<string, string>();
+  const demand = new Map<string, number>();
+  if (state.pool) {
+    const available = nodes.filter(node => {
+      const host = hosts.get(node.nodeId);
+      return (node.slots === undefined || claims.get(node.nodeId)! < node.slots) &&
+        host?.eligibleNodeIds.includes(node.nodeId) === true && (host.freeSlots ?? 0) > 0;
+    });
+    for (const job of state.jobs) {
+      if (!job.owner || !routable(job, now)) continue;
+      let onlyHost: string | undefined;
+      for (const node of available) {
+        if (shortfall(node, job)) continue;
+        const hostId = hosts.get(node.nodeId)!.hostId;
+        if (onlyHost !== undefined && onlyHost !== hostId) { onlyHost = undefined; break; }
+        onlyHost = hostId;
+      }
+      if (onlyHost === undefined) continue;
+      soleHost.set(job.id, onlyHost);
+      demand.set(onlyHost, (demand.get(onlyHost) ?? 0) + 1);
+    }
+  }
   const plan: RouteAssignment[] = [];
   for (const job of state.jobs) {
     if (!job.owner || !routable(job, now)) continue;
+    const reservedFor = soleHost.get(job.id);
+    if (reservedFor !== undefined) demand.set(reservedFor, demand.get(reservedFor)! - 1);
     const reasons = new Map<string, number>();
     const capacityBlocks = new Set<CapacityBlock>();
     const heldWhys = new Set<string>();
-    let best: NodeRecord | null = null;
     const candidates: NodeRecord[] = [];
     for (const node of nodes) {
       const why = shortfall(node, job);
@@ -316,26 +354,42 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       }
       candidates.push(node);
     }
-    const measuredLatency: number[] = [];
+    // Missing latency stays the start-of-plan mean, so assigning a fast host
+    // does not drop its median for the jobs that follow. The mean includes a
+    // host only when it had free slots then and still has a worker eligible for
+    // this job: a held host was never free, and an incompatible host is not
+    // eligible. Each host contributes once.
+    const eligible = new Set<string>();
     if (state.pool) {
-      const seen = new Set<string>();
-      for (const node of candidates) {
-        const host = hosts.get(node.nodeId)!;
-        if (seen.has(host.hostId)) continue;
-        seen.add(host.hostId);
-        if (host.latency.medianMs !== null && host.latency.medianMs > 0) measuredLatency.push(host.latency.medianMs);
+      for (const node of nodes) {
+        if (shortfall(node, job)) continue;
+        const host = hosts.get(node.nodeId);
+        if (!host || !host.eligibleNodeIds.includes(node.nodeId) || !rankAtStart.has(host.hostId)) continue;
+        eligible.add(host.hostId);
       }
     }
+    const measuredLatency = [...eligible].flatMap(id => {
+      const rank = rankAtStart.get(id);
+      return rank === undefined || rank === null ? [] : [rank];
+    });
     const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
-    let bestScore = -Infinity;
+    let best: NodeRecord | null = null;
+    let bestScore = Number.NEGATIVE_INFINITY;
+    let bestProtected = false;
     for (const node of candidates) {
       const host = hosts.get(node.nodeId);
+      const room = state.pool && host ? (host.freeSlots ?? 0) - (reserved.get(host.hostId) ?? 0) : 0;
+      // Prefer a host that is not the only place a not-yet-placed job can run.
+      // When every candidate is protected, the job is still placed.
+      const protectedSlot = Boolean(state.pool && host && room <= (demand.get(host.hostId) ?? 0));
       const score = state.pool && host
-        ? ((host.freeSlots ?? 0) - (reserved.get(host.hostId) ?? 0)) / Math.max(1, host.latency.medianMs ?? neutralLatency)
+        ? room / Math.max(1, host.latency.medianMs ?? neutralLatency)
         : -load.get(node.nodeId)!;
-      if (!best || score > bestScore ||
-          (state.pool && score === bestScore && claims.get(node.nodeId)! < claims.get(best.nodeId)!)) {
+      const lighter = best !== null && load.get(node.nodeId)! < load.get(best.nodeId)!;
+      if (!best || (bestProtected && !protectedSlot) ||
+          (protectedSlot === bestProtected && (score > bestScore || (score === bestScore && lighter)))) {
         best = node;
+        bestProtected = protectedSlot;
         bestScore = score;
       }
     }

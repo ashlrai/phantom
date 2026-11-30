@@ -577,17 +577,25 @@ Standalone legacy queues retain their existing compatibility policy.
 
 Workers reporting the same host share the minimum fresh slot budget. Active
 claims and planned assignments consume it once; a fresh pressure hold blocks
-that host. Placement ranks remaining slots divided by the median accepted
-claim-to-completion duration over 24 hours. A sample requires the execution
-host recorded at claim time because worker IDs can move between hosts.
+that host. The pool plans jobs in queue order. When a job can run on several
+hosts, it prefers hosts with room beyond the demand from later jobs that can
+run on only one host at the start of the plan. Multiple workers on one host
+count as one option. If every eligible host has that demand, the job still
+gets placed. Within either group, placement ranks remaining slots divided by
+the median accepted claim-to-completion duration over 24 hours. A sample
+requires the execution host recorded at claim time because worker IDs can
+move between hosts. A completion contributes only to that recorded host.
+Older completions without a recorded execution host contribute no host
+latency sample.
 A producer withdrawal is a fence,
-not an execution, and adds no sample. Missing latency uses the mean of positive
-measured medians from distinct hosts that can take the job at that point in the
-plan, counting each host once (equal weights when none exist). Offline, held,
-full, stale and ineligible hosts keep their historical latency in the fleet
-view and do not set that weight. Unknown duration is never
-reported as zero. Equal pool scores prefer the worker with fewer active claims
-and planned assignments, then the lower node ID. Owner, capability, local-auth and
+not an execution, and adds no sample. For ranking, each measured median has a
+minimum of one millisecond. Missing latency uses the start-of-plan mean of
+those ranking values from hosts that had free slots then and still have a
+worker eligible for the job, counting each host once (equal weights when none
+exist). Offline, held, full, stale and ineligible hosts keep their historical
+latency in the fleet view and do not set that weight. Unknown duration is never
+reported as zero. Equal pool scores prefer the worker with lower load,
+including held claims and planned assignments, then the lower node ID. Owner, capability, local-auth and
 fencing checks still apply.
 
 Completions use the host recorded at claim time. A legacy completion without
