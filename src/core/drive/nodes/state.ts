@@ -30,6 +30,13 @@ export interface NodeRecord extends NodeSession {
   usage?: number;
   /** Maximum concurrent claims; zero holds admission. Missing preserves legacy routing. */
   slots?: number;
+  /** The durable bound a join (or rejoin) advertised through `--slots`. A
+   * measured beat never lifts it: the effective `slots` stays at or under this
+   * ceiling until a rejoin replaces the profile. Absent leaves the node
+   * unbounded — the measured sample alone decides what it advertises. A beat's
+   * own `--slots` is per-beat and never writes this, so the `--slots 0` an
+   * unreportable hold sends cannot pin the node held. */
+  slotsBound?: number;
   auth?: NodeAuth;
   /** Optional numeric host observation; legacy records have no telemetry. */
   hostStats?: HostStats;
@@ -92,6 +99,7 @@ export function parseState(value: unknown): NodesState {
     (n.owners === undefined || list(n.owners, validId)) && (n.caps === undefined || list(n.caps, validCap)) &&
     (n.usage === undefined || (integer(n.usage) && n.usage <= 1000)) &&
     (n.slots === undefined || (integer(n.slots) && n.slots <= 64)) &&
+    (n.slotsBound === undefined || (integer(n.slotsBound) && n.slotsBound <= 64)) &&
     (n.capacity === undefined || isNodeCapacity(n.capacity)) &&
     (n.auth === undefined || ['ok', 'missing', 'unknown'].includes(String(n.auth))))) return fail();
   if (new Set(value.nodes.map(n => n.nodeId)).size !== value.nodes.length) return fail();

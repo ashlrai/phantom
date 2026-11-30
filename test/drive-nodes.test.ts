@@ -2506,6 +2506,102 @@ describe('bare beat self-measurement', () => {
   });
 });
 
+describe('join --slots bound persistence', () => {
+  const cap = (slots: number, held: 'memory-pressure' | null = null, sampledAtMs = 1_000) =>
+    ({ hostId: 'laptop', ramBytes: 16 * 1024 ** 3, slots, held, sampledAtMs });
+  const stored = (f: ReturnType<typeof fixture>, id: string) =>
+    f.store.state.nodes.find(n => n.nodeId === id)!;
+
+  it('a joined --slots 0 hold is not lifted by a measured beat', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 0 })!;
+    // The documented "0 holds admission" bound must survive the fresh capacity
+    // sample every paced beat attaches — before the bound was durable state the
+    // next measured beat silently advertised the machine's slot count instead.
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    expect(stored(f, 'laptop').slots).toBe(0);
+    expect(stored(f, 'laptop').slotsBound).toBe(0);
+  });
+
+  it('a joined --slots bound caps every measured beat, not just the first', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 2 })!;
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    expect(stored(f, 'laptop').slots).toBe(2);
+    // A later, roomier sample still cannot lift the bound.
+    f.a.heartbeat(worker, { capacity: cap(6) });
+    expect(stored(f, 'laptop').slots).toBe(2);
+    expect(stored(f, 'laptop').slotsBound).toBe(2);
+  });
+
+  it('a joined bound above the measured offer advertises the measured ceiling', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 8 })!;
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    // min(bound, measured): the operator cap never over-commits the host.
+    expect(stored(f, 'laptop').slots).toBe(4);
+    expect(stored(f, 'laptop').slotsBound).toBe(8);
+  });
+
+  it('an unbounded join still advertises the measured sample unchanged', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    expect(stored(f, 'laptop').slots).toBe(4);
+    expect(stored(f, 'laptop').slotsBound).toBeUndefined();
+  });
+
+  it('a measured hold zeroes a bounded node and recovery returns to the bound', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 2 })!;
+    f.a.heartbeat(worker, { capacity: cap(0, 'memory-pressure') });
+    expect(stored(f, 'laptop').slots).toBe(0);
+    // The bound itself is not consumed by the transient hold.
+    expect(stored(f, 'laptop').slotsBound).toBe(2);
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    expect(stored(f, 'laptop').slots).toBe(2);
+  });
+
+  it('a beat --slots is per-beat and never rewrites the joined bound', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 2 })!;
+    f.a.heartbeat(worker, { slots: 5 });
+    expect(stored(f, 'laptop').slots).toBe(5);
+    expect(stored(f, 'laptop').slotsBound).toBe(2);
+    // The next measured beat re-caps at the joined bound, not the transient 5.
+    f.a.heartbeat(worker, { capacity: cap(9) });
+    expect(stored(f, 'laptop').slots).toBe(2);
+  });
+
+  it('the --slots 0 an unreportable hold sends cannot pin an unbounded node held', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    // beat --watch sends --slots 0 (no --capacity) for cpu-*/host-slots-* holds.
+    // It is measured incapacity for that beat only, never a durable bound.
+    f.a.heartbeat(worker, { slots: 0 });
+    expect(stored(f, 'laptop').slots).toBe(0);
+    expect(stored(f, 'laptop').slotsBound).toBeUndefined();
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    expect(stored(f, 'laptop').slots).toBe(4);
+  });
+
+  it('nodeProfile restores the joined bound, not the measured-capped slots', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], slots: 8 })!;
+    f.a.heartbeat(worker, { capacity: cap(4) });
+    // slots advertises 4 (measured ceiling) but the profile bound is 8 — a
+    // rejoin must restore 8, not freeze the sample's 4 as the operator bound.
+    expect(stored(f, 'laptop').slots).toBe(4);
+    expect(f.a.nodeProfile('laptop')).toMatchObject({ slots: 8 });
+    f.advance(200);
+    const session = f.a.rejoin('laptop', f.a.nodeProfile('laptop')!)!;
+    expect(session).not.toBeNull();
+    expect(stored(f, 'laptop').slotsBound).toBe(8);
+    f.a.heartbeat({ nodeId: 'laptop', session: session! }, { capacity: cap(4) });
+    expect(stored(f, 'laptop').slots).toBe(4);
+  });
+});
+
 describe('fleet flag value validation', () => {
   function failure(fn: () => unknown): { code?: string; message?: string; fix?: string; exit?: number } {
     try { fn(); } catch (e) { return e as { code?: string; message?: string; fix?: string; exit?: number }; }

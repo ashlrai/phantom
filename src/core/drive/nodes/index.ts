@@ -227,11 +227,11 @@ export class DriveNodes implements QueueV1 {
     return elected;
   }
 
-  private checkedProfile(profile: NodeProfile | undefined): { owners: string[]; caps: string[]; slots?: number; auth?: NodeAuth } | null | undefined {
+  private checkedProfile(profile: NodeProfile | undefined): { owners: string[]; caps: string[]; slots?: number; slotsBound?: number; auth?: NodeAuth } | null | undefined {
     if (profile?.slots !== undefined && !validSlots(profile.slots)) throw new Error('Invalid drive slots (integer 0-64)');
     if (profile?.auth !== undefined && !['ok', 'missing', 'unknown'].includes(profile.auth)) throw new Error('Invalid drive auth');
     const extra = profile && { owners: names(profile.owners, validId, 'owner scope'), caps: names(profile.caps, validCap, 'capability'),
-      ...(profile.slots === undefined ? {} : { slots: profile.slots }),
+      ...(profile.slots === undefined ? {} : { slots: profile.slots, slotsBound: profile.slots }),
       ...(profile.auth === undefined ? {} : { auth: profile.auth }) };
     if (extra && extra.owners.length === 0) throw new Error('Invalid drive owner scope');
     return extra;
@@ -308,16 +308,22 @@ export class DriveNodes implements QueueV1 {
         const accepted = capacity.sampledAtMs <= now &&
           (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample);
         if (accepted) node.capacity = structuredClone(capacity);
-        // An explicit --slots wins over an accepted sample's measured slots,
-        // except a fresh measured hold, which still advertises zero because
-        // measured incapacity outranks a manual bound. A rejected sample must
-        // not replace a bound already in place (a delayed beat cannot undo a
-        // newer hold); it fills --slots only when the node has not advertised one.
+        // An explicit --slots wins over an accepted sample's measured slots for
+        // this beat, except a fresh measured hold, which still advertises zero
+        // because measured incapacity outranks a manual bound. A rejected
+        // sample must not replace a bound already in place (a delayed beat
+        // cannot undo a newer hold); it fills --slots only when the node has
+        // not advertised one. With no --slots on the beat, a measured sample
+        // fills an unbounded node and caps a joined --slots bound — the bound
+        // is a ceiling measurement never lifts. slotsBound is join/rejoin
+        // profile state only: a beat's own --slots stays per-beat, so the
+        // --slots 0 an unreportable hold sends cannot pin the node held.
         if (report?.slots !== undefined) {
           if (accepted) node.slots = capacity.held !== null ? 0 : report.slots;
           else if (node.slots === undefined) node.slots = report.slots;
         } else if (accepted) {
-          node.slots = capacity.slots;
+          node.slots = node.slotsBound === undefined ? capacity.slots
+                                                   : Math.min(node.slotsBound, capacity.slots);
         }
       }
       if (report?.auth !== undefined) node.auth = report.auth;
@@ -405,8 +411,11 @@ export class DriveNodes implements QueueV1 {
     return this.transaction(state => {
       const node = state.nodes.find(n => n.nodeId === nodeId);
       if (!node) return null;
+      // slotsBound is the join/rejoin --slots the profile advertised; the live
+      // `slots` is the measured-capped effective bound and would restore a
+      // sample's number as if the operator had chosen it.
       return { owners: [...(node.owners ?? [])], caps: [...(node.caps ?? [])],
-        ...(node.slots === undefined ? {} : { slots: node.slots }) };
+        ...(node.slotsBound === undefined ? {} : { slots: node.slotsBound }) };
     });
   }
 
