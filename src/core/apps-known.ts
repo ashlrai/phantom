@@ -218,16 +218,39 @@ export interface MacAppRow {
   kind: AppKind;
   /** Name of the running main executable, as `ps` shows it; null when unknown or not running. */
   processName: string | null;
-  /** Latest open, focus, quit or restart recorded in the feed; null when none is on record. */
+  /** Latest open, focus, quit or restart recorded in the feed; null when none is provably on record — the report's `lastActions` coverage says whether the feed proved that or simply could not be read. */
   lastAction: MacAppLastAction | null;
 }
 
 export interface MacAppLastAction { action: string; outcome: string; at: string }
 
-/** The latest acted-on result per known app, from the `apps-control` feed lines runAppsControl writes. */
-export function readLastAppActions(scan: () => Pick<ReturnType<typeof scanBusInbox>, 'rows'> = scanBusInbox): Map<KnownAppId, MacAppLastAction> {
+/** Coverage of the apps-control feed read behind every row's `lastAction`, straight from the bus scan: an unreadable or partially damaged feed never passes "no recorded action" off as fact. */
+export interface MacAppsLastActionsCoverage {
+  /** 'missing' is a verified-empty feed — every `lastAction` null is proven; 'unavailable' leaves every `lastAction` unproven, never "none on record". */
+  source: 'missing' | 'available' | 'unavailable';
+  /** Damaged feed rows the scan skipped; their actions are unprovable, so a nonzero count means the per-app map may be incomplete. */
+  skipped: number;
+}
+
+/** The latest acted-on result per known app plus the feed coverage that proves it. */
+export interface MacAppLastActions extends MacAppsLastActionsCoverage {
+  /** Latest acted-on result per known app, from readable feed rows only. */
+  actions: Map<KnownAppId, MacAppLastAction>;
+}
+
+/**
+ * The latest acted-on result per known app, from the `apps-control` feed lines
+ * runAppsControl writes — plus the scan's own coverage, passed through
+ * unchanged: `source` 'unavailable' means the store could not be read at all
+ * and `skipped` counts damaged rows dropped from the proof, so a caller can
+ * never mistake an unreadable feed for a verified-empty one.
+ */
+export function readLastAppActions(
+  scan: () => Pick<ReturnType<typeof scanBusInbox>, 'rows' | 'source' | 'skipped'> = scanBusInbox,
+): MacAppLastActions {
+  const feed = scan();
   const last = new Map<KnownAppId, MacAppLastAction & { ms: number }>();
-  for (const row of scan().rows) {
+  for (const row of feed.rows) {
     const body = row.envelope.body;
     if (!body || typeof body !== 'object' || Array.isArray(body) || body.kind !== 'apps-control' || body.phase !== 'result') continue;
     const { action, outcome, app } = body;
@@ -235,7 +258,11 @@ export function readLastAppActions(scan: () => Pick<ReturnType<typeof scanBusInb
     const known = findKnownApp(app);
     if (known && row.receivedAt >= (last.get(known.id)?.ms ?? 0)) last.set(known.id, { action, outcome, at: new Date(row.receivedAt).toISOString(), ms: row.receivedAt });
   }
-  return new Map([...last].map(([id, { action, outcome, at }]) => [id, { action, outcome, at }]));
+  return {
+    actions: new Map([...last].map(([id, { action, outcome, at }]) => [id, { action, outcome, at }])),
+    source: feed.source,
+    skipped: feed.skipped,
+  };
 }
 
 export interface MacAppsReport {
@@ -246,6 +273,8 @@ export interface MacAppsReport {
   probe: 'ok' | 'partial' | 'missing';
   reason: string | null;
   apps: MacAppRow[];
+  /** Coverage of the apps-control feed behind every row's `lastAction`: `source` 'unavailable' leaves each `lastAction` unproven (null is unknown, never "none on record"), and `skipped` counts damaged feed rows dropped from the proof. */
+  lastActions: MacAppsLastActionsCoverage;
 }
 
 const settle = async <T>(read: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> => {
@@ -264,15 +293,16 @@ export function nextAction(row: Pick<MacAppRow, 'id' | 'installed' | 'running' |
 }
 
 /** One row per known app, always in catalog order, so the JSON shape is stable. */
-export async function readMacApps(opts: { probe?: MacAppsProbe | null; home?: string; lastActions?: () => Map<KnownAppId, MacAppLastAction> } = {}): Promise<MacAppsReport> {
+export async function readMacApps(opts: { probe?: MacAppsProbe | null; home?: string; lastActions?: () => MacAppLastActions } = {}): Promise<MacAppsReport> {
   const probe = opts.probe === undefined ? defaultMacAppsProbe() : opts.probe;
   const last = (opts.lastActions ?? readLastAppActions)();
+  const coverage: MacAppsLastActionsCoverage = { source: last.source, skipped: last.skipped };
   const base = (app: KnownApp): MacAppRow => ({
     id: app.id, name: app.name, role: app.role, installed: null, running: null, frontmost: null, pid: null, memoryMb: null,
     path: null, bundleId: null, lastFocusedAt: null, lastFocus: 'unknown', quit: app.quit, action: null, reason: PROBE_MISSING_REASON,
-    kind: app.kind, processName: null, lastAction: last.get(app.id) ?? null,
+    kind: app.kind, processName: null, lastAction: last.actions.get(app.id) ?? null,
   });
-  if (!probe) return { schema: 'phm.apps/2', version: 2, probe: 'missing', reason: PROBE_MISSING_REASON, apps: KNOWN_APPS.map(base) };
+  if (!probe) return { schema: 'phm.apps/2', version: 2, probe: 'missing', reason: PROBE_MISSING_REASON, apps: KNOWN_APPS.map(base), lastActions: coverage };
 
   const [procs, front] = await Promise.all([settle(() => probe.processes()), settle(() => probe.frontmost())]);
   const frontPath = front.ok && front.value ? realOr(front.value) : null;
@@ -314,7 +344,7 @@ export async function readMacApps(opts: { probe?: MacAppsProbe | null; home?: st
     };
     return { ...row, action: nextAction(row) };
   }));
-  return { schema: 'phm.apps/2', version: 2, probe: failures.size ? 'partial' : 'ok', reason: failures.size ? [...failures].join('; ') : null, apps };
+  return { schema: 'phm.apps/2', version: 2, probe: failures.size ? 'partial' : 'ok', reason: failures.size ? [...failures].join('; ') : null, apps, lastActions: coverage };
 }
 
 const stateText = (r: MacAppRow, now: number): string => {
@@ -329,7 +359,13 @@ const stateText = (r: MacAppRow, now: number): string => {
 export function formatMacApps(report: MacAppsReport, now: number = Date.now()): string {
   const width = Math.max(...report.apps.map(a => a.name.length));
   const lines = report.apps.map(a => `${a.name.padEnd(width)}  ${stateText(a, now)}${a.action ? `  → phm apps ${a.action} ${a.id}` : ''}`);
-  if (report.reason) lines.push('', `Unknown: ${report.reason}`);
+  const feedNote = report.lastActions.source === 'unavailable'
+    ? 'last actions unproven: the apps feed is unreadable'
+    : report.lastActions.skipped > 0
+      ? `last actions may be incomplete: ${report.lastActions.skipped} damaged feed row${report.lastActions.skipped === 1 ? '' : 's'} skipped`
+      : null;
+  const unknown = [report.reason, feedNote].filter((part): part is string => part !== null).join('; ');
+  if (unknown) lines.push('', `Unknown: ${unknown}`);
   lines.push('', 'Phantom never quits your apps. Only Safari, its own browser, can be quit.');
   return lines.join('\n');
 }

@@ -142,7 +142,7 @@ describe('the Leader beside the Conversations wall', () => {
     expect(document.activeElement).toBe(box);
     fireEvent.change(box, { target: { value: 'Hold the release until the web suite is green.' } });
     fireEvent.keyDown(box, { key: 'Enter' });
-    await waitFor(() => expect(posted).toEqual([{ url: INBOX, body: { source: 'Phantom desktop', text: 'Hold the release until the web suite is green.' } }]));
+    await waitFor(() => expect(posted).toEqual([{ url: INBOX, body: { source: 'Phantom desktop', text: 'Hold the release until the web suite is green.', requestId: expect.stringMatching(/^req-/) } }]));
     expect(await within(dock()!).findByText('Hold the release until the web suite is green.')).toBeTruthy();
     // Esc leaves for the cards; the conversation stays where it is.
     fireEvent.keyDown(box, { key: 'Escape' });

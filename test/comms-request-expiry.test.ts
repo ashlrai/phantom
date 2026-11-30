@@ -34,6 +34,7 @@ import {
   listRequests,
   markSent,
   outstanding,
+  readCommsQueue,
   readCommsRequests,
   type CommsRequest,
 } from '../src/core/comms/requests.js';
@@ -180,6 +181,51 @@ describe('readCommsRequests', () => {
     const read = readCommsRequests();
     expect(read.status).toBe('available');
     expect(read.requests.map((r) => r.id)).toEqual(['q1', 'r1']);
+    // A complete read carries no windowed flag — absent means the returned
+    // requests are the store's whole contents at read time.
+    expect(read.windowed).toBeUndefined();
+  });
+
+  it('flags windowed when the file is larger than the bounded tail read', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live', options: ['y'], status: 'pending', createdAt: iso(NOW) };
+    // Older history past the 8 MiB tail cap — whitespace padding plus a torn
+    // boundary — then the live request at the tail.
+    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
+    const read = readCommsRequests();
+    expect(read.status).toBe('available');
+    expect(read.windowed).toBe(true);
+    // The torn padding line is dropped; the retained tail still parses.
+    expect(read.requests.map((r) => r.id)).toEqual(['live']);
+  });
+
+  it('counts damaged rows it skips — unparseable lines and non-object values', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live', options: ['y'], status: 'pending', createdAt: iso(NOW) };
+    writeFileSync(join(dir, 'requests.jsonl'), [
+      JSON.stringify(live),
+      '{not json',
+      'null',
+      '42',
+      '[1,2,3]',
+      JSON.stringify({ ...live, id: 'live-2' }),
+    ].join('\n') + '\n', 'utf8');
+    const read = readCommsRequests();
+    expect(read.status).toBe('available');
+    // Only the two object records are admitted; the torn line, the scalar,
+    // the null and the array each count as a damaged row skipped.
+    expect(read.requests.map((r) => r.id)).toEqual(['live', 'live-2']);
+    expect(read.skipped).toBe(4);
+    expect(read.windowed).toBeUndefined();
+  });
+
+  it('omits skipped on a clean parse so a complete read stays flag-free', () => {
+    seed([{ id: 'q', status: 'sent', sentAt: iso(NOW - HOUR) }]);
+    const read = readCommsRequests();
+    expect(read.status).toBe('available');
+    expect(read.skipped).toBeUndefined();
   });
 
   it('reports unavailable when the store path is not a readable file', () => {
@@ -187,6 +233,70 @@ describe('readCommsRequests', () => {
     mkdirSync(dir, { recursive: true });
     mkdirSync(join(dir, 'requests.jsonl'));
     expect(readCommsRequests()).toEqual({ status: 'unavailable', requests: [] });
+  });
+});
+
+describe('readCommsQueue', () => {
+  it('reports honest zeros on a verified-absent store', () => {
+    expect(readCommsQueue()).toEqual({ status: 'missing', pending: 0, sent: 0, outstanding: null });
+  });
+
+  it('counts pending and sent rows and picks the outstanding request on an available store', () => {
+    seed([
+      { id: 'q1', status: 'sent', sentAt: iso(NOW - 2 * HOUR), createdAt: iso(NOW - 3 * HOUR) },
+      { id: 'q2', status: 'sent', type: 'approval', sentAt: iso(NOW - HOUR), createdAt: iso(NOW - HOUR) },
+      { id: 'p1', status: 'pending', type: 'report', options: [], createdAt: iso(NOW - HOUR) },
+      { id: 'p2', status: 'pending', createdAt: iso(NOW - HOUR) },
+      { id: 'a1', status: 'answered', createdAt: iso(NOW - HOUR) },
+    ]);
+    const queue = readCommsQueue();
+    expect(queue.status).toBe('available');
+    expect(queue.pending).toBe(2);
+    expect(queue.sent).toBe(2);
+    // The most recently sent question/approval wins — the same pick outstanding() makes.
+    expect(queue.outstanding?.id).toBe('q2');
+    expect(outstanding()?.id).toBe('q2');
+  });
+
+  it('reports null counts — never a fabricated zero — when the store is unreadable', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(dir, 'requests.jsonl'));
+    // listRequests' silent degrade would report an empty queue here; the
+    // honest read keeps every count unknown.
+    expect(listRequests()).toEqual([]);
+    expect(readCommsQueue()).toEqual({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+  });
+
+  it('propagates windowed so counts read as a floor over the newest tail', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live', options: ['y'], status: 'pending', createdAt: iso(NOW) };
+    writeFileSync(join(dir, 'requests.jsonl'), `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify(live)}\n`, 'utf8');
+    const queue = readCommsQueue();
+    expect(queue.status).toBe('available');
+    expect(queue.windowed).toBe(true);
+    expect(queue.pending).toBe(1);
+    expect(queue.sent).toBe(0);
+    // A complete read carries no flag — absent means the counts cover the
+    // store's whole contents.
+    seed([{ id: 'q', status: 'sent', sentAt: iso(NOW - HOUR) }]);
+    expect(readCommsQueue().windowed).toBeUndefined();
+  });
+
+  it('propagates skipped so queue counts read as a floor over damaged rows', () => {
+    const dir = join(tmpHome, '.ashlr', 'comms');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'requests.jsonl'), [
+      JSON.stringify({ id: 'q', kind: 'test', type: 'question', text: 'q', options: ['y'], status: 'sent', sentAt: iso(NOW - HOUR), createdAt: iso(NOW - HOUR) }),
+      'not json at all',
+      'null',
+    ].join('\n') + '\n', 'utf8');
+    const queue = readCommsQueue();
+    expect(queue.status).toBe('available');
+    expect(queue.sent).toBe(1);
+    expect(queue.skipped).toBe(2);
+    expect(queue.windowed).toBeUndefined();
   });
 });
 

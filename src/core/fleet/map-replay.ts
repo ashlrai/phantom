@@ -11,7 +11,10 @@
  *
  * Honest about gaps: a source that could not be read, or that no longer reaches
  * back to a frame, makes that part of the frame `null` and the frame
- * `unknown` / `partly-unknown`. It is never shown as an empty fleet.
+ * `unknown` / `partly-unknown`. It is never shown as an empty fleet. Damaged
+ * bus rows the message scan passes over are counted on `skipped` and named in
+ * `gaps`, the same coverage `map edges`, `map messages` and `bus recent`
+ * report — nonzero means some message lines may be missing.
  */
 import type { MapEdge, MapEdges } from './map-edges.js';
 import { LIVE_MAP_LEVEL, type FleetLiveMap, type LiveMapEdge, type LiveMapNode } from './live-map.js';
@@ -64,6 +67,8 @@ export interface MapReplay {
   frames: MapReplayFrame[];
   /** Plain words for every part of the history that could not be shown. */
   gaps: string[];
+  /** Damaged bus rows the message scan skipped while reading — the same count every sibling bus read reports; nonzero means some message lines may be missing from every frame. */
+  skipped: number;
 }
 
 /** `30s`, `5m`, `1h`: a positive whole step in milliseconds; null otherwise. */

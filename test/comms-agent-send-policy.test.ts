@@ -12,8 +12,8 @@ import { readLocalSendPolicy } from '../src/core/agents/send-gate.js';
 import { COMMS_TRANSPORTS, decideSend, readKillState, type CommsTransport, type SendAttempt } from '../src/core/comms-agent/policy.js';
 import { COMMS_AGENT_ROLE } from '../src/core/comms-agent/role.js';
 import { selectCommsLane } from '../src/core/comms-agent/route.js';
-import { commsDrafts, envelopeExternal, executeSend, preservedIds, runCommsAgent } from '../src/core/comms-agent/run.js';
-import { appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readInbox, readOwnerApprovals, readSendLog, writeInbox } from '../src/core/comms-agent/store.js';
+import { commsDrafts, commsStatus, envelopeExternal, executeSend, preservedIds, runCommsAgent } from '../src/core/comms-agent/run.js';
+import { appendRunRecord, appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readArchiveIds, readInbox, readOwnerApprovals, readRunJournal, readSendLog, writeInbox, type CommsRunRecord } from '../src/core/comms-agent/store.js';
 import { triageInbox, type InboxMessage } from '../src/core/comms-agent/triage.js';
 import { isPaused } from '../src/core/comms/pause.js';
 import { realHome, useAccountHomeForTest } from '../src/core/real-home.js';
@@ -55,7 +55,7 @@ describe('Comms send policy', () => {
       });
       expect(result.status, transport).toBe('drafted');
       expect(calls, transport).toEqual([]);
-      expect(await readSendLog(runsDir), transport).toEqual([]);
+      expect((await readSendLog(runsDir)).entries, transport).toEqual([]);
     }
   });
 
@@ -72,7 +72,7 @@ describe('Comms send policy', () => {
       expect(result.status, transport).toBe('sent');
       expect(calls, transport).toEqual([transport]);
       const log = await readSendLog(runsDir);
-      expect(log, transport).toEqual([expect.objectContaining({
+      expect(log.entries, transport).toEqual([expect.objectContaining({
         transport, recipient: 'ada@example.com', credentialHandle: 'phm_mail_token', result: 'sent',
       })]);
     }
@@ -109,7 +109,7 @@ describe('Comms send policy', () => {
       deliver,
     })).status).toBe('refused');
     expect(calls).toEqual([]);
-    expect(await readSendLog(runsDir)).toEqual([]);
+    expect((await readSendLog(runsDir)).entries).toEqual([]);
   });
 
   it('does not send approved LinkedIn mail without a sanctioned connector', async () => {
@@ -121,7 +121,7 @@ describe('Comms send policy', () => {
     });
     expect(result.status).toBe('drafted');
     expect(result.reason).toContain('sanctioned');
-    expect(await readSendLog(runsDir)).toEqual([]);
+    expect((await readSendLog(runsDir)).entries).toEqual([]);
   });
 
   it('does not treat another recipient or transport as approval', () => {
@@ -146,6 +146,29 @@ describe('Comms role and triage', () => {
     expect(selectCommsLane([], () => ({ engine: 'grok' })).lane).toBeNull();
     expect(selectCommsLane(['claude', 'local'], () => ({ engine: 'grok' })).lane).toBeNull();
     expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).lane).toBe('grok');
+  });
+
+  it('carries the router reason into laneReason and names a pick outside the set', () => {
+    // The router's own rationale reaches the report verbatim — bounded and
+    // scrubbed — instead of the content-free "selected an available lane".
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok', reason: 'bandit picked grok' })))
+      .toEqual({ lane: 'grok', reason: 'bandit picked grok' });
+    // A pick without a reason keeps the generic fallback.
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).reason)
+      .toBe('The router selected an available lane.');
+    // A pick outside the candidate set is still discarded, and the report
+    // names the lane the router actually wanted plus its own reason.
+    const outside = selectCommsLane(['claude'], () => ({ engine: 'grok', reason: 'why grok' }));
+    expect(outside.lane).toBeNull();
+    expect(outside.reason).toBe("The router named 'grok', which is not an available lane. Router reason: why grok");
+    // Secret-shaped text in a reason never reaches the run journal.
+    const dirty = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'picked with xai-abcdefghijklmnopqrst key' }));
+    expect(dirty.reason).not.toContain('xai-abcdefghijklmnopqrst');
+    expect(dirty.reason).toContain('[REDACTED]');
+    // Overlong reasons are capped like every other stored summary.
+    const long = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'r'.repeat(900) }));
+    expect(long.reason.length).toBeLessThanOrEqual(500);
+    expect(long.reason.endsWith('…')).toBe(true);
   });
 
   it('archives bulk and bot mail, drafts a person reply, and deletes nothing', async () => {
@@ -179,6 +202,124 @@ describe('Comms role and triage', () => {
     expect(triage.deleted).toBe(0);
   });
 
+  it('keeps the internal mail class out of the deliverable reply text', async () => {
+    const runsDir = temp();
+    const messages: InboxMessage[] = [
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+      { id: 'owner-1', transport: 'email', from: 'boss@example.com', subject: 'Directive', body: 'Do the thing' },
+    ];
+    await writeInbox(runsDir, messages);
+    const sentTexts: string[] = [];
+    const report = await runCommsAgent({
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      ...quiet,
+      approvals: [
+        { transport: 'email', recipient: 'ada@example.com' },
+        { transport: 'email', recipient: 'boss@example.com' },
+      ],
+      owners: ['boss@example.com'],
+      deliver: async attempt => { sentTexts.push(attempt.text); return { status: 'sent', reason: 'ok' }; },
+    });
+    expect(report.sends.every(send => send.status === 'sent')).toBe(true);
+    expect(sentTexts).toHaveLength(2);
+    // The mail class is owner-facing triage metadata: it stays in `summaries`
+    // but must never reach the text a recipient is sent — the stub names the
+    // subject being answered, nothing else.
+    for (const text of sentTexts) {
+      expect(text).not.toMatch(/^(person|owner|bulk|bot|unknown):/m);
+      expect(text).not.toContain('person:');
+      expect(text).not.toContain('owner:');
+    }
+    expect(sentTexts.some(text => text.includes('Question'))).toBe(true);
+    expect(sentTexts.some(text => text.includes('Directive'))).toBe(true);
+    expect(report.summaries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ class: 'person', summary: 'person: Question' }),
+      expect.objectContaining({ class: 'owner', summary: 'owner: Directive' }),
+    ]));
+  });
+
+  it('reports and journals each inbox message\'s triage decision', async () => {
+    const runsDir = temp();
+    const messages: InboxMessage[] = [
+      { id: 'bulk-1', transport: 'email', from: 'news@lists.example', subject: 'Weekly digest', body: 'unsubscribe me', labels: ['bulk'] },
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+      { id: 'unknown-1', transport: 'imessage', from: '', subject: '', body: 'no sender' },
+    ];
+    await writeInbox(runsDir, messages);
+    const report = await runCommsAgent({
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      deliver: async () => ({ status: 'drafted', reason: 'no approval' }),
+    });
+    // One decision per message the pass classified — which mail was kept,
+    // archived or drafted, not only the counts.
+    expect(report.summaries).toEqual([
+      { id: 'bulk-1', class: 'bulk', summary: 'bulk: Weekly digest' },
+      { id: 'person-1', class: 'person', summary: 'person: Question' },
+      { id: 'unknown-1', class: 'unknown', summary: 'unknown:' },
+    ]);
+    const journal = await readRunJournal(runsDir);
+    expect(journal.status).toBe('ok');
+    expect(journal.status === 'ok' && journal.record?.summaries).toEqual(report.summaries);
+  });
+
+  it('status surfaces the last pass\'s decisions and null for records that predate them', async () => {
+    const runsDir = temp();
+    await writeInbox(runsDir, [
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Can you look?' },
+    ]);
+    await runCommsAgent({
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      deliver: async () => ({ status: 'drafted', reason: 'no approval' }),
+    });
+    const status = await commsStatus(runsDir);
+    expect(status.lastRun.source).toBe('available');
+    expect(status.lastRun.run?.summaries).toEqual([
+      { id: 'person-1', class: 'person', summary: 'person: Question' },
+    ]);
+
+    // A record written before the field existed recorded counts only: the
+    // per-message decisions are unknown, never reported as an empty pass.
+    const legacy: CommsRunRecord = {
+      at: '2026-01-03T00:00:00.000Z',
+      schema: 'comms-agent.run.v1',
+      lane: null,
+      laneReason: 'No candidate lane. The Comms role does not choose one.',
+      triage: { kept: 0, archived: 0, drafted: 0, deleted: 0 },
+      sends: [],
+    };
+    await appendRunRecord(runsDir, legacy);
+    const older = await commsStatus(runsDir);
+    expect(older.lastRun.source).toBe('available');
+    expect(older.lastRun.run?.summaries).toBeNull();
+  });
+
+  it('refuses a run record whose per-message decisions are malformed', async () => {
+    const runsDir = temp();
+    const base: CommsRunRecord = {
+      at: '2026-01-01T00:00:00.000Z',
+      schema: 'comms-agent.run.v1',
+      lane: null,
+      laneReason: 'No candidate lane. The Comms role does not choose one.',
+      triage: { kept: 0, archived: 0, drafted: 0, deleted: 0 },
+      sends: [],
+    };
+    await expect(appendRunRecord(runsDir, {
+      ...base,
+      summaries: [{ id: 'x', class: 'bogus' as never, summary: 's' }],
+    })).rejects.toThrow('Run record is not storable.');
+    await expect(appendRunRecord(runsDir, { ...base, summaries: 'nope' as never })).rejects.toThrow('Run record is not storable.');
+    // A well-formed record still appends beside the refused ones.
+    await appendRunRecord(runsDir, { ...base, summaries: [] });
+    const journal = await readRunJournal(runsDir);
+    expect(journal.status === 'ok' && journal.record?.summaries).toEqual([]);
+  });
+
   it('resolves a delivered reply out of the pending inbox and never resends it', async () => {
     const runsDir = temp();
     const message = { id: 'person-1', transport: 'email' as const, from: 'ada@example.com', subject: 'Question', body: 'Can you look?' };
@@ -200,7 +341,7 @@ describe('Comms role and triage', () => {
     // The answered message left the pending inbox for the archive; nothing deleted.
     expect((await readInbox(runsDir)).messages).toEqual([]);
     expect(readFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), 'utf8')).toContain('Question');
-    expect((await listDrafts(runsDir)).some(draft => draft.status === 'sent')).toBe(true);
+    expect((await listDrafts(runsDir)).drafts.some(draft => draft.status === 'sent')).toBe(true);
     expect(first.triage).toMatchObject({ kept: 0, archived: 1, deleted: 0 });
     // A re-delivered copy of the same mail resolves on the sent mark — no resend.
     await writeInbox(runsDir, [message]);
@@ -212,6 +353,39 @@ describe('Comms role and triage', () => {
     const third = await runCommsAgent(options);
     expect(third.sends).toEqual([]);
     expect(calls).toHaveLength(1);
+  });
+
+  it('a send-log store failure cannot rewrite a completed send into a resend', async () => {
+    const runsDir = temp();
+    const message = { id: 'person-1', transport: 'email' as const, from: 'ada@example.com', subject: 'Question', body: 'Can you look?' };
+    await writeInbox(runsDir, [message]);
+    // A symlinked send log refuses the audit append while the draft, inbox
+    // and archive stores stay writable.
+    symlinkSync(join(runsDir, 'send-log-target'), join(runsDir, 'comms-agent', 'send-log.jsonl'));
+    const calls: string[] = [];
+    const options = {
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      approvalsSource: 'injected' as const,
+      approvals: [{ transport: 'email' as const, recipient: 'ada@example.com' }],
+      kill: () => 'inactive' as const,
+      paused: () => false,
+      deliver: async () => { calls.push('sent'); return { status: 'sent' as const, reason: 'accepted by adapter' }; },
+    };
+    const first = await runCommsAgent(options);
+    expect(first.sends).toEqual([expect.objectContaining({ status: 'sent' })]);
+    expect(calls).toHaveLength(1);
+    // The reply still resolves: the sent mark landed before the refused audit append.
+    expect((await readInbox(runsDir)).messages).toEqual([]);
+    expect((await listDrafts(runsDir)).drafts.some(draft => draft.status === 'sent')).toBe(true);
+    await expect(readSendLog(runsDir)).rejects.toThrow('Refusing a symlink.');
+    // A re-delivered copy resolves on the sent mark — the broken audit log never resends.
+    await writeInbox(runsDir, [message]);
+    const second = await runCommsAgent(options);
+    expect(second.sends).toEqual([expect.objectContaining({ status: 'sent', reason: expect.stringContaining('already delivered') })]);
+    expect(calls).toHaveLength(1);
+    expect((await readInbox(runsDir)).messages).toEqual([]);
   });
 
   it('keeps an unanswered message pending until its reply is delivered', async () => {
@@ -243,6 +417,34 @@ describe('Comms role and triage', () => {
     expect(calls).toHaveLength(1);
     expect((await readInbox(runsDir)).messages).toEqual([]);
     expect(sent.triage).toMatchObject({ kept: 0, archived: 1 });
+  });
+
+  it('sends one reply when two inbox messages produce the same unique reply', async () => {
+    const runsDir = temp();
+    // Same sender, transport and subject: both rows draft the identical reply,
+    // so the per-unique-reply dedupe must hold inside one pass, not only across passes.
+    await writeInbox(runsDir, [
+      { id: 'person-1', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'First copy?' },
+      { id: 'person-2', transport: 'email', from: 'ada@example.com', subject: 'Question', body: 'Second copy?' },
+    ]);
+    const calls: string[] = [];
+    const report = await runCommsAgent({
+      runsDir,
+      lanes: [],
+      teamIdentities: [],
+      approvalsSource: 'injected',
+      approvals: [{ transport: 'email', recipient: 'ada@example.com' }],
+      kill: () => 'inactive',
+      paused: () => false,
+      deliver: async () => { calls.push('sent'); return { status: 'sent' as const, reason: 'accepted by adapter' }; },
+    });
+    expect(calls).toHaveLength(1);
+    expect(report.sends).toEqual([
+      expect.objectContaining({ status: 'sent' }),
+      expect.objectContaining({ status: 'sent', reason: expect.stringContaining('already delivered') }),
+    ]);
+    expect((await readInbox(runsDir)).messages).toEqual([]);
+    expect(report.triage).toMatchObject({ kept: 0, archived: 2, deleted: 0 });
   });
 });
 
@@ -514,7 +716,7 @@ describe('Comms draft lifecycle', () => {
       const result = await executeSend(attempt('imessage'), { runsDir, approvals: [], ...quiet });
       expect(result.status).toBe('drafted');
     }
-    const drafts = await listDrafts(runsDir);
+    const { drafts } = await listDrafts(runsDir);
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ status: 'pending', transport: 'imessage', recipient: 'ada@example.com' });
     expect(lines(runsDir, 'drafts.jsonl')).toHaveLength(1);
@@ -525,7 +727,7 @@ describe('Comms draft lifecycle', () => {
   it('resolves the pending draft when the reply is delivered', async () => {
     const runsDir = temp();
     expect((await executeSend(attempt('slack'), { runsDir, approvals: [], ...quiet })).status).toBe('drafted');
-    expect((await listDrafts(runsDir))[0]?.status).toBe('pending');
+    expect((await listDrafts(runsDir)).drafts[0]?.status).toBe('pending');
     const approved = {
       runsDir,
       approvals: [{ transport: 'slack' as const, recipient: 'ada@example.com' }],
@@ -533,7 +735,7 @@ describe('Comms draft lifecycle', () => {
       deliver: async () => ({ status: 'sent' as const, reason: 'accepted by adapter' }),
     };
     expect((await executeSend(attempt('slack'), approved)).status).toBe('sent');
-    const drafts = await listDrafts(runsDir);
+    const { drafts } = await listDrafts(runsDir);
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ status: 'sent' });
     expect(typeof drafts[0]?.resolvedAt).toBe('string');
@@ -554,9 +756,142 @@ describe('Comms draft lifecycle', () => {
     // The approval is gone again: the identical reply drafts once more and the
     // collapsed record reads pending, not a stale 'sent'.
     expect((await executeSend(attempt('telegram'), { runsDir, approvals: [], ...quiet })).status).toBe('drafted');
-    const drafts = await listDrafts(runsDir);
+    const { drafts } = await listDrafts(runsDir);
     expect(drafts).toHaveLength(1);
     expect(drafts[0]?.status).toBe('pending');
     expect((await commsDrafts(runsDir)).drafts).toHaveLength(1);
+  });
+});
+
+describe('comms status standing approvals', () => {
+  it('reports the trust verdict and entry counts, never the lists', async () => {
+    const runsDir = temp();
+    const status = await commsStatus(runsDir, {
+      readApprovals: async () => ({
+        accepted: true,
+        reason: 'ok',
+        approvals: [{ transport: 'email', recipient: 'ada@example.com' }],
+        owners: ['owner@example.com'],
+      }),
+    });
+    expect(status.standingApprovals).toEqual({
+      accepted: true,
+      reason: 'ok',
+      approvalCount: 1,
+      ownerCount: 1,
+    });
+    // Recipients and owners are handles: they never appear in the status JSON.
+    expect(JSON.stringify(status.standingApprovals)).not.toContain('ada@example.com');
+    expect(JSON.stringify(status.standingApprovals)).not.toContain('owner@example.com');
+  });
+
+  it('reports a refused file by reason and a missing file as granting nothing', async () => {
+    const runsDir = temp();
+    const refused = await commsStatus(runsDir, {
+      readApprovals: async () => ({ accepted: false, reason: 'mode', approvals: [], owners: [] }),
+    });
+    expect(refused.standingApprovals).toEqual({ accepted: false, reason: 'mode', approvalCount: 0, ownerCount: 0 });
+    const missing = await commsStatus(runsDir, {
+      readApprovals: async () => ({ accepted: true, reason: 'missing', approvals: [], owners: [] }),
+    });
+    expect(missing.standingApprovals).toEqual({ accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 });
+  });
+
+  it('reports null when the owner file cannot be read at all', async () => {
+    const runsDir = temp();
+    const status = await commsStatus(runsDir, {
+      readApprovals: async () => { throw new Error('Account home is unavailable.'); },
+    });
+    // An unreadable verdict is unknown, never a guessed accept or refuse.
+    expect(status.standingApprovals).toBeNull();
+  });
+});
+
+describe('comms store damaged-row coverage', () => {
+  const storeFile = (runsDir: string, name: string): string => join(runsDir, 'comms-agent', name);
+  const makeStore = (runsDir: string): void => {
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true, mode: 0o700 });
+  };
+  const pendingDraft = {
+    id: 'd-1', status: 'pending', transport: 'email', recipient: 'ada@example.com',
+    subject: 'Question', body: 'Can you look?', messageId: 'm-1', createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const runRecord: CommsRunRecord = {
+    at: '2026-01-02T00:00:00.000Z',
+    schema: 'comms-agent.run.v1',
+    lane: null,
+    laneReason: 'No candidate lane. The Comms role does not choose one.',
+    triage: { kept: 1, archived: 0, drafted: 1, deleted: 0 },
+    sends: [],
+  };
+  const sendEntry = {
+    at: '2026-01-02T00:00:00.000Z', transport: 'email', recipient: 'ada@example.com',
+    credentialHandle: null, result: 'sent',
+  };
+
+  it('counts the damaged rows each tolerant store read skipped', async () => {
+    const runsDir = temp();
+    makeStore(runsDir);
+    // One verified record beside rows that are unparseable JSON and rows
+    // that parse but fail the store contract — both are unusable lines.
+    writeFileSync(storeFile(runsDir, 'drafts.jsonl'),
+      `${JSON.stringify(pendingDraft)}\n{ not json\n{"status":"pending"}\n`, { mode: 0o600 });
+    const drafts = await listDrafts(runsDir);
+    expect(drafts.drafts.map(draft => draft.id)).toEqual(['d-1']);
+    expect(drafts.skipped).toBe(2);
+
+    writeFileSync(storeFile(runsDir, 'send-log.jsonl'),
+      `${JSON.stringify(sendEntry)}\nnot json\n`, { mode: 0o600 });
+    const log = await readSendLog(runsDir);
+    expect(log.entries).toHaveLength(1);
+    expect(log.skipped).toBe(1);
+
+    writeFileSync(storeFile(runsDir, 'runs.jsonl'),
+      `${JSON.stringify(runRecord)}\n{ torn\n42\n`, { mode: 0o600 });
+    const journal = await readRunJournal(runsDir);
+    expect(journal.status).toBe('ok');
+    expect(journal.status === 'ok' && journal.skipped).toBe(2);
+
+    writeFileSync(storeFile(runsDir, 'archive.jsonl'),
+      `${JSON.stringify({ id: 'a-1' })}\n{ torn\n{"id":42}\n`, { mode: 0o600 });
+    const archive = await readArchiveIds(runsDir);
+    expect([...archive.ids]).toEqual(['a-1']);
+    expect(archive.skipped).toBe(2);
+
+    // A clean or verified-absent store reports a verified zero, never a guess.
+    const clean = temp();
+    expect((await listDrafts(clean)).skipped).toBe(0);
+    expect((await readSendLog(clean)).skipped).toBe(0);
+    expect((await readArchiveIds(clean)).skipped).toBe(0);
+    expect((await readRunJournal(clean))).toEqual({ status: 'missing', skipped: 0 });
+  });
+
+  it('status and the drafts read carry the skipped counts behind their totals', async () => {
+    const runsDir = temp();
+    makeStore(runsDir);
+    writeFileSync(storeFile(runsDir, 'drafts.jsonl'), `${JSON.stringify(pendingDraft)}\n{ torn\n`, { mode: 0o600 });
+    writeFileSync(storeFile(runsDir, 'send-log.jsonl'), 'not json\n', { mode: 0o600 });
+    writeFileSync(storeFile(runsDir, 'runs.jsonl'), `${JSON.stringify(runRecord)}\n{ torn\n`, { mode: 0o600 });
+
+    const status = await commsStatus(runsDir);
+    // The totals count verified rows only; skipped qualifies the coverage.
+    expect(status.drafts).toBe(1);
+    expect(status.sendsLogged).toBe(0);
+    expect(status.lastRun.source).toBe('available');
+    expect(status.skipped).toEqual({ drafts: 1, sendLog: 1, runJournal: 1 });
+
+    const page = await commsDrafts(runsDir);
+    expect(page.matched).toBe(1);
+    expect(page.skipped).toBe(1);
+
+    // A store that cannot be read at all keeps its count unknown and its
+    // skipped entry null — never a verified zero standing in for unreadable.
+    const unreadable = temp();
+    mkdirSync(join(unreadable, 'comms-agent', 'drafts.jsonl'), { recursive: true });
+    const partial = await commsStatus(unreadable);
+    expect(partial.drafts).toBeNull();
+    expect(partial.skipped.drafts).toBeNull();
+    expect(partial.skipped.sendLog).toBe(0);
+    expect(partial.skipped.runJournal).toBe(0);
   });
 });

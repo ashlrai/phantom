@@ -71,13 +71,73 @@ it('applies the read filters to each poll of the wait', async () => {
     .toEqual({ status: 'timeout' });
 });
 
+it('applies the topic filter to each poll of the wait', async () => {
+  post('gen-work', 'group:eng:general');
+  post('dep-work', 'group:eng:deploy');
+  // --topic keeps only well-formed group:<room>:<topic> addresses carrying
+  // that exact topic on every poll: the deploy receipt claims while the
+  // general post — addressed to a different topic — never enters the scan.
+  const acquired = await waitClaimBusWork({ ...request(), to: 'group:eng:deploy', topic: 'deploy', waitMs: 5000 });
+  expect(acquired.status).toBe('acquired');
+  if (!('token' in acquired)) throw new Error('missing claim');
+  expect(acquired.receipt.envelope.id).toBe('dep-work');
+  expect(mutateBusWorkClaim({ action: 'complete', id: 'dep-work', token: acquired.token, root }).status).toBe('completed');
+  // The held deploy receipt and the unaddressed general post leave nothing
+  // for the general topic under this claim address: an honest timeout.
+  expect(await waitClaimBusWork({ ...request(), to: 'group:eng:deploy', topic: 'general', waitMs: 30 }))
+    .toEqual({ status: 'timeout' });
+  // A malformed topic refuses before any poll, never a widened claim.
+  expect(await waitClaimBusWork({ ...request(), topic: 'Bad Name' })).toEqual({ status: 'invalid' });
+});
+
+it('applies the in-reply-to and body-kind filters to each poll of the wait', async () => {
+  // Only an uncited protocol task exists: a citing-work wait and a
+  // legacy-work wait both honestly time out rather than widening to it.
+  expect(appendBusInbox({ id: 'wc-task', from: 'sender', to: 'worker-a', priority: 'P2', ttl: 60000,
+    body: { protocol: { version: 1, kind: 'task' } } }, { root }).status).toBe('posted');
+  expect(await waitClaimBusWork({ ...request(), inReplyTo: 'root-msg', waitMs: 30 })).toEqual({ status: 'timeout' });
+  expect(await waitClaimBusWork({ ...request(), bodyKind: 'work', waitMs: 30 })).toEqual({ status: 'timeout' });
+  // A citing legacy-work receipt arriving mid-wait claims under both filters.
+  expect(appendBusInbox({ id: 'wc-reply', from: 'sender', to: 'worker-a', priority: 'P2', ttl: 60000,
+    body: { kind: 'work', inReplyTo: 'root-msg' } }, { root }).status).toBe('posted');
+  const acquired = await waitClaimBusWork({ ...request(), inReplyTo: 'root-msg', bodyKind: 'work', waitMs: 5000 });
+  expect(acquired.status).toBe('acquired');
+  if (!('token' in acquired)) throw new Error('missing claim');
+  expect(acquired.receipt.envelope.id).toBe('wc-reply');
+  expect(mutateBusWorkClaim({ action: 'complete', id: 'wc-reply', token: acquired.token, root }).status).toBe('completed');
+  // A body-kind nothing claimable carries waits honestly to timeout, and a
+  // malformed value is invalid before any poll — never a widened claim.
+  expect(await waitClaimBusWork({ ...request(), bodyKind: 'result', waitMs: 30 })).toEqual({ status: 'timeout' });
+  expect(await waitClaimBusWork({ ...request(), inReplyTo: 'has space' })).toEqual({ status: 'invalid' });
+  expect(await waitClaimBusWork({ ...request(), bodyKind: '' })).toEqual({ status: 'invalid' });
+});
+
+it('claims only the named envelope under id and refuses malformed ids', async () => {
+  post('id-decoy');
+  post('id-target');
+  // --id waits for and claims the named receipt only: the earlier decoy —
+  // which unfiltered claim order would take first — never enters the scan.
+  const acquired = await waitClaimBusWork({ ...request(), id: 'id-target', waitMs: 5000 });
+  expect(acquired.status).toBe('acquired');
+  if (!('token' in acquired)) throw new Error('missing claim');
+  expect(acquired.receipt.envelope.id).toBe('id-target');
+  // An absent id waits honestly to timeout rather than widening to held work.
+  expect(await waitClaimBusWork({ ...request(), id: 'id-absent', waitMs: 30 })).toEqual({ status: 'timeout' });
+  // A malformed id refuses before any poll, never a widened claim.
+  expect(await waitClaimBusWork({ ...request(), id: 'has space' })).toEqual({ status: 'invalid' });
+});
+
 it('rejects malformed arguments before creating storage', async () => {
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   for (const bad of [[], [...args(), '--json'], [...args(), '--to', 'duplicate'], [...args(), '--bad'],
     args().slice(0, -1), args().map(x => x === '12000' ? '0' : x), args().map(x => x === '12000' ? '300001' : x),
     args().map(x => x === '12000' ? '1e2' : x), args().map(x => x === '60000' ? '3600001' : x),
     args().map(x => x === root ? 'relative' : x), args().slice(0, -2),
-    [...args(), '--priority', 'P9'], [...args(), '--since', 'bogus'], [...args(), '--before', 'bogus'], [...args(), '--contains', '   ']]) {
+    [...args(), '--priority', 'P9'], [...args(), '--since', 'bogus'], [...args(), '--before', 'bogus'], [...args(), '--contains', '   '],
+    [...args(), '--topic', 'Bad Name'], [...args(), '--topic', 'deploy:extra'],
+    [...args(), '--id', 'has space'], [...args(), '--id', ''],
+    [...args(), '--in-reply-to', 'has space'], [...args(), '--body-kind', 'has space'],
+    [...args(), '--with', 'has space'], [...args(), '--with', '']]) {
     expect(await cmdFleetBusWaitClaim(bad)).toBe(2);
     expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ status: 'invalid' });
   }
@@ -90,4 +150,21 @@ it('invokes the command via fleet convention dispatch', async () => {
   expect(await cmdFleet(['bus-wait-claim', ...args()])).toBe(0);
   expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'work' } } });
   expect(output).toHaveBeenCalledTimes(1);
+});
+
+it('frames the acquired receipt on the CLI and refuses a bad --frame cli', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  post('frame-work');
+  expect(await cmdFleetBusWaitClaim([...args(), '--frame', 'devin'])).toBe(0);
+  const acquired = JSON.parse(String(output.mock.calls.at(-1)![0]));
+  expect(acquired.status).toBe('acquired');
+  expect(acquired.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('id=frame-work');
+  // A wait that ends without a receipt — the held claim answers conflict —
+  // frames nothing.
+  expect(await cmdFleetBusWaitClaim([...args().map(x => x === '12000' ? '30' : x), '--frame', 'devin'])).toBe(1);
+  expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ status: 'timeout' });
+  expect(await cmdFleetBusWaitClaim([...args(), '--frame', 'not-a-cli'])).toBe(2);
+  expect(JSON.parse(String(output.mock.calls.at(-1)![0]))).toEqual({ status: 'invalid' });
 });

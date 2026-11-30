@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { StarvedLane, StarvedRead } from '../core/fleet/lane-starved.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
+import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_STARVED_SCHEMA = 'fleet.starved.v1';
@@ -41,8 +42,8 @@ export interface FleetStarvedView {
   lanes: FleetStarvedLane[];
   /** Lanes with free slots and no ready rows, most free slots first; null when the lanes read failed. */
   starved_lanes: FleetStarvedIdleLane[] | null;
-  /** READY rows waiting on a held or drained pool that a starved lane could run instead. */
-  waiting_elsewhere: number;
+  /** READY rows hinted to held or drained lanes, or null if their total is unknown. */
+  waiting_elsewhere: number | null;
   /** Lane-open READY rows — open supply any lane may claim; null when the lanes read failed. */
   open_rows: number | null;
 }
@@ -53,10 +54,10 @@ export type FleetStarvedLanesReader = () => Promise<StarvedRead | null>;
 
 const USAGE = `Usage: ashlr fleet starved [--json]
 Name lanes with free slots and no ready rows ("claude: 8 free slots, 0 ready rows for 42 min; next step: add work for claude"), count the READY rows waiting on a held or drained pool, then read queue/status.json and print one plain line per lane that still has queued work: running of target, queued, marked starved when running is below target while the admission reason starts with at_cap, then the admission running, cap and reason. Target is the launch target: the configured target tightened by the controller's effective_target shed. Read-only; the queue is never written.
-Exits 1 when any lane has ${FLEET_STARVED_RED_QUEUED} or more queued and none running, or when a lane has free slots and no ready rows. Unreadable status exits 2.
+Exits 1 when any lane has ${FLEET_STARVED_RED_QUEUED} or more queued and none running, or when a lane has free slots and no ready rows. Missing, unreadable or invalid status exits 2.
 Related: ashlr fleet lane-share, ashlr fleet admission.`;
 
-const UNREADABLE = 'Queue status is unreadable or invalid.';
+const COMMAND = 'phm fleet starved';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
@@ -89,7 +90,7 @@ function admitReason(value: unknown): string | null {
 
 /** Starved lanes (free slots, no ready rows) from the lanes read, biggest gap first. */
 export function idleStarved(read: StarvedRead | null): Pick<FleetStarvedView, 'starved_lanes' | 'waiting_elsewhere' | 'open_rows'> {
-  if (read === null) return { starved_lanes: null, waiting_elsewhere: 0, open_rows: null };
+  if (read === null) return { starved_lanes: null, waiting_elsewhere: null, open_rows: null };
   const starved_lanes = Object.entries(read.lanes)
     .flatMap(([lane, row]) => row.starved && row.line !== null ? [{ ...row, lane: plain(lane), line: plain(row.line) }] : [])
     .sort((a, b) => (b.free_slots ?? 0) - (a.free_slots ?? 0) || a.lane.localeCompare(b.lane));
@@ -133,8 +134,8 @@ export function explainFleetStarved(value: unknown, idle: StarvedRead | null = n
 function formatFleetStarved(view: FleetStarvedView): string {
   const idle = view.starved_lanes ?? [];
   const lines = idle.map(row => row.line);
-  if (idle.length > 0 && view.waiting_elsewhere > 0) {
-    lines.push(`${view.waiting_elsewhere} READY ${view.waiting_elsewhere === 1 ? 'row is' : 'rows are'} waiting on a held or drained pool and could run on a starved lane instead.`);
+  if (idle.length > 0 && view.waiting_elsewhere !== null && view.waiting_elsewhere > 0) {
+    lines.push(`${view.waiting_elsewhere} READY ${view.waiting_elsewhere === 1 ? 'row is' : 'rows are'} waiting on a held or drained pool.`);
   }
   lines.push(...view.lanes.map(lane =>
     `${lane.lane}: ${lane.running} of ${lane.target} running, ${lane.queued} queued${lane.starved ? ' starved' : ''}`));
@@ -159,14 +160,18 @@ export async function cmdFleetStarved(
     console.error(USAGE);
     return 2;
   }
-  try {
-    const status = JSON.parse(await reader(join(homedir(), '.ashlr-runs', 'queue', 'status.json')));
-    const view = sanitizePublicJson(explainFleetStarved(status, await lanes().catch(() => null))) as FleetStarvedView;
-    console.log(args.includes('--json') ? JSON.stringify(view) : formatFleetStarved(view));
-    return view.status === 'red' || (view.starved_lanes?.length ?? 0) > 0 ? 1 : 0;
-  } catch {
-    const body = { schema: FLEET_STARVED_SCHEMA, readOnly: true, error: UNREADABLE };
-    console.log(args.includes('--json') ? JSON.stringify(body) : UNREADABLE);
+  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  // The whole report is this one read, so its failure is classified — missing
+  // status names the probed path and the no-fleet fix, unreadable and invalid
+  // name the path — instead of the content-free error a first run dead-ends on.
+  const result = await readQueueStatusReport(statusPath, reader, async status =>
+    sanitizePublicJson(explainFleetStarved(status, await lanes().catch(() => null))) as FleetStarvedView);
+  if (!result.ok) {
+    const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
+    console.log(args.includes('--json') ? JSON.stringify({ schema: FLEET_STARVED_SCHEMA, readOnly: true, error }) : error);
     return 2;
   }
+  const view = result.report;
+  console.log(args.includes('--json') ? JSON.stringify(view) : formatFleetStarved(view));
+  return view.status === 'red' || (view.starved_lanes?.length ?? 0) > 0 ? 1 : 0;
 }

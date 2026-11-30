@@ -50,8 +50,15 @@ describe('fleet route moves', () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       expect(await cmdFleetRouteMoves(['--hours', '1', '--json'])).toBe(0);
       expect(JSON.parse(String(log.mock.calls[0]![0])).moves).toBe(1);
+      // --hours=<N> is the inline spelling of the same flag; it reports the
+      // identical window the separate form does.
+      expect(await cmdFleetRouteMoves(['--hours=1', '--json'])).toBe(0);
+      expect(JSON.parse(String(log.mock.calls[1]![0])).moves).toBe(1);
       expect(await cmdFleetRouteMoves([])).toBe(0);
-      expect(String(log.mock.calls[1]![0])).toContain('a -> b: 1, 0');
+      expect(String(log.mock.calls[2]![0])).toContain('a -> b: 1, 0');
+      for (const args of [['--hours='], ['--hours=0'], ['--hours=abc'], ['--hours=1', '--hours=2'], ['--json=x']]) {
+        expect(await cmdFleetRouteMoves(args)).toBe(2);
+      }
       expect(await cmdFleetRouteMoves(['--hours', '0'])).toBe(2);
       expect(await cmdFleetRouteMoves(['--json', '--json'])).toBe(2);
       await rm(join(root, 'dispatch-events.log'));

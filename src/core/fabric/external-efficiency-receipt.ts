@@ -4,19 +4,28 @@
  * bytes only: it has no filesystem discovery, provider, or execution seam.
  */
 
-import { createHash, timingSafeEqual } from 'node:crypto';
+import {
+  SEMVER_RE as SEMVER,
+  deepFreeze as immutable,
+  isCanonicalIsoTimestamp24 as canonicalIso,
+  isEnumValue,
+  isSafeIntegerInRange,
+  sha256Hex,
+  strictExactRecord,
+  timingSafeBufferEqual,
+  timingSafeUtf8Equal,
+} from './external-contract-codec.js';
 
 export const EXTERNAL_EFFICIENCY_RECEIPT_PROTOCOL =
   'ashlr-external-efficiency-receipt-v1' as const;
 export const EXTERNAL_EFFICIENCY_RECEIPT_MAX_BYTES = 16 * 1024;
-export const EXTERNAL_EFFICIENCY_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
-export const EXTERNAL_EFFICIENCY_RECEIPT_MAX_FUTURE_SKEW_MS = 60_000;
+const EXTERNAL_EFFICIENCY_RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
+const EXTERNAL_EFFICIENCY_RECEIPT_MAX_FUTURE_SKEW_MS = 60_000;
 export const EXTERNAL_EFFICIENCY_RECEIPT_DIGEST_DOMAIN =
   'ashlr:external-efficiency-receipt:v1\0';
 
 const DIGEST = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
-const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const VERSION_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 const UNSIGNED_KEYS = [
@@ -137,54 +146,32 @@ export type ExternalEfficiencyReceiptObservation = ObservationBoundary & (
   }
 );
 
-function exactPlainRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return false;
-  if (Object.values(Object.getOwnPropertyDescriptors(value)).some(
-    (descriptor) => !Object.hasOwn(descriptor, 'value'),
-  )) return false;
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
-function canonicalIso(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
-}
+const SOURCE_PRODUCTS = ['ashlr-plugin', '@ashlr/core-efficiency'] as const;
+const ACCOUNTING_METHODS = ['provider-usage-v1', 'chars-div-4-v1', 'mixed-v1'] as const;
 
 function safeCount(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
-function sourceProduct(value: unknown): value is ExternalEfficiencySourceProduct {
-  return value === 'ashlr-plugin' || value === '@ashlr/core-efficiency';
-}
-
-function accountingMethod(value: unknown): value is ExternalEfficiencyAccountingMethod {
-  return value === 'provider-usage-v1' || value === 'chars-div-4-v1' || value === 'mixed-v1';
+  return isSafeIntegerInRange(value, 0, Number.MAX_SAFE_INTEGER);
 }
 
 function unsignedStructuralShape(value: unknown): value is ExternalEfficiencyReceiptUnsignedV1 {
-  return exactPlainRecord(value, UNSIGNED_KEYS) &&
-    value['schemaVersion'] === 1 && value['protocol'] === EXTERNAL_EFFICIENCY_RECEIPT_PROTOCOL &&
-    sourceProduct(value['sourceProduct']) && typeof value['sourceVersion'] === 'string' &&
-    SEMVER.test(value['sourceVersion']) && typeof value['sourceCommit'] === 'string' &&
-    COMMIT.test(value['sourceCommit']) && canonicalIso(value['intervalStartedAt']) &&
-    canonicalIso(value['intervalEndedAt']) && canonicalIso(value['observedAt']) &&
-    safeCount(value['calls']) && safeCount(value['rawTokens']) && safeCount(value['compactTokens']) &&
-    safeCount(value['savedTokens']) && safeCount(value['measuredSavedTokens']) &&
-    safeCount(value['estimatedSavedTokens']) && safeCount(value['counterfactualSavedTokens']) &&
-    accountingMethod(value['accountingMethod']) && typeof value['pricingVersion'] === 'string' &&
-    VERSION_ID.test(value['pricingVersion']);
+  const row = strictExactRecord(value, UNSIGNED_KEYS);
+  return row !== null &&
+    row['schemaVersion'] === 1 && row['protocol'] === EXTERNAL_EFFICIENCY_RECEIPT_PROTOCOL &&
+    isEnumValue(row['sourceProduct'], SOURCE_PRODUCTS) && typeof row['sourceVersion'] === 'string' &&
+    SEMVER.test(row['sourceVersion']) && typeof row['sourceCommit'] === 'string' &&
+    COMMIT.test(row['sourceCommit']) && canonicalIso(row['intervalStartedAt']) &&
+    canonicalIso(row['intervalEndedAt']) && canonicalIso(row['observedAt']) &&
+    safeCount(row['calls']) && safeCount(row['rawTokens']) && safeCount(row['compactTokens']) &&
+    safeCount(row['savedTokens']) && safeCount(row['measuredSavedTokens']) &&
+    safeCount(row['estimatedSavedTokens']) && safeCount(row['counterfactualSavedTokens']) &&
+    isEnumValue(row['accountingMethod'], ACCOUNTING_METHODS) && typeof row['pricingVersion'] === 'string' &&
+    VERSION_ID.test(row['pricingVersion']);
 }
 
 function receiptStructuralShape(value: unknown): value is ExternalEfficiencyReceiptV1 {
-  if (!exactPlainRecord(value, RECEIPT_KEYS) || typeof value['receiptDigest'] !== 'string' ||
-    !DIGEST.test(value['receiptDigest'])) return false;
-  const { receiptDigest: _receiptDigest, ...unsigned } = value;
+  const row = strictExactRecord(value, RECEIPT_KEYS);
+  if (!row || typeof row['receiptDigest'] !== 'string' || !DIGEST.test(row['receiptDigest'])) return false;
+  const { receiptDigest: _receiptDigest, ...unsigned } = row;
   return unsignedStructuralShape(unsigned);
 }
 
@@ -264,9 +251,7 @@ export function canonicalExternalEfficiencyReceiptPayloadV1(value: unknown): Buf
 /** Domain-separated identity for one exact, semantically valid receipt payload. */
 export function digestExternalEfficiencyReceiptV1(value: unknown): string | null {
   const payload = canonicalExternalEfficiencyReceiptPayloadV1(value);
-  return payload
-    ? createHash('sha256').update(EXTERNAL_EFFICIENCY_RECEIPT_DIGEST_DOMAIN, 'utf8').update(payload).digest('hex')
-    : null;
+  return payload ? sha256Hex(EXTERNAL_EFFICIENCY_RECEIPT_DIGEST_DOMAIN, payload) : null;
 }
 
 /** Exact full receipt bytes accepted by the compiler, excluding freshness checks. */
@@ -282,8 +267,7 @@ export function canonicalExternalEfficiencyReceiptBytesV1(value: unknown): Buffe
 }
 
 function sameDigest(left: string, right: string): boolean {
-  if (!DIGEST.test(left) || !DIGEST.test(right)) return false;
-  return timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
+  return DIGEST.test(left) && DIGEST.test(right) && timingSafeUtf8Equal(left, right);
 }
 
 function boundary(): ObservationBoundary {
@@ -300,10 +284,6 @@ function boundary(): ObservationBoundary {
     effectEligible: false,
     promotionEligible: false,
   };
-}
-
-function immutable<T extends object>(value: T): T {
-  return Object.freeze(value);
 }
 
 function withheld(
@@ -355,7 +335,7 @@ export function compileExternalEfficiencyReceipt(
     if (!receiptStructuralShape(decoded)) return withheld('receipt-schema-invalid');
 
     const canonical = Buffer.from(JSON.stringify(receiptProjection(decoded)), 'utf8');
-    if (canonical.byteLength !== bytes.byteLength || !timingSafeEqual(canonical, bytes)) {
+    if (!timingSafeBufferEqual(canonical, bytes)) {
       return withheld('receipt-not-canonical');
     }
     if (!sourceVersionSupported(decoded)) return withheld('source-version-unsupported');

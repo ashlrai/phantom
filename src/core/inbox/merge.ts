@@ -114,6 +114,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { observeGitSync } from '../fleet/git-observations.js';
 
 import type {
   AshlrConfig,
@@ -316,13 +317,13 @@ function gitRun(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   // --no-replace-objects: a refs/replace/<oid> planted in the shared object
   // store would otherwise make every object read here (the staged tree, the
   // merge parent) resolve to content no gate ever saw.
-  return execFileSync('git', ['--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
+  return observeGitSync('inbox-merge', args, () => execFileSync('git', ['--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], {
     cwd,
     timeout: GIT_TIMEOUT,
     stdio: 'pipe',
     encoding: 'utf8',
     ...(env ? { env: { ...process.env, ...env } } : {}),
-  }).trim();
+  })).trim();
 }
 
 /** Run a git command, returning null on any error (never throws). */
@@ -712,14 +713,12 @@ function isSecuritySensitive(p: string): boolean {
 /**
  * Classify the merge risk of a proposal from its diff + kind. PURE.
  *
- *   low    — ONLY docs (*.md / LICENSE), lockfiles (*.lock / package-lock.json),
- *            and/or test-only files.
- *   medium — config files (*.json/*.yml/*.toml/.github/*) and/or small source
- *            changes (a single source file with a modest diff).
- *   high   — any source change touching an auth/security path, a large diff
- *            (many files or many changed lines), or anything we can't classify
- *            as low/medium. Empty / unparsable diffs are treated as HIGH
- *            (fail-safe — an unknown change is the most dangerous kind).
+ *   low: ONLY docs (*.md / LICENSE), lockfiles (*.lock / package-lock.json),
+ *         and/or test-only files.
+ *   medium: config files and ordinary source, at any size. File and line
+ *           counts are maxFiles and maxLines, not a risk class.
+ *   high: auth, secrets, signing, CI, shell, or anything we cannot
+ *         classify as low or medium. Empty or unparsable diffs are HIGH.
  */
 export function classifyRisk(proposal: Proposal): RiskClass {
   const diff = proposal.diff ?? '';
@@ -746,10 +745,6 @@ export function classifyRisk(proposal: Proposal): RiskClass {
     return 'high';
   }
 
-  const LARGE_FILES = 10;
-  const LARGE_LINES = 400;
-  if (scope.files > LARGE_FILES || scope.lines > LARGE_LINES) return 'high';
-
   const sourceFiles = files.filter(isSourceFile);
 
   // ── LOW: every file is docs / lockfile / test ──────────────────────────────
@@ -758,16 +753,9 @@ export function classifyRisk(proposal: Proposal): RiskClass {
   );
   if (allLowTrust) return 'low';
 
-  // ── MEDIUM: ordinary source changes ─────────────────────────────────────────
-  // M295: ordinary source changes are MEDIUM, not HIGH. The genuinely-dangerous
-  // cases already returned 'high' ABOVE this point: security/secret/auth/sandbox
-  // surfaces, build/CI/dependency-manifest files, shell scripts, and LARGE diffs
-  // (>10 files or >400 changed lines). What remains here is normal application
-  // source — a multi-file feature/fix — whose real protection for autonomous
-  // merge is the judge-ship verdict + verify (typecheck + tests-delta + lint-delta)
-  // + frontier-authority + HMAC attestation, NOT a crude file-count heuristic.
-  // Classifying every 2-file change as HIGH made maxRisk:'low' block essentially
-  // all real work. (maxRisk default raised to 'medium' to match.)
+  // ── MEDIUM: ordinary source changes of any size ────────────────────────────
+  // Size is maxFiles/maxLines on the grant, not a risk class. Path rules above
+  // stay high: auth, secrets, signing, CI, manifests and shell.
   if (sourceFiles.length > 0) {
     return 'medium';
   }
@@ -2488,14 +2476,19 @@ export function confinedWorkspaceBins(
  * caller must fail closed, never run the suite unconfined.
  *
  * `readOnlyPaths` re-allows reads the run needs beyond the worktree (the
- * mirror's `node_modules`, which verification symlinks in). Residuals, stated
- * rather than hidden: the suite can reach anything listening on loopback, and
- * a suite that writes caches outside its worktree (e.g. into a symlinked
+ * mirror's symlinked `node_modules` and host-created tool directories). Node
+ * attachment `node_modules` lives in the worktree. Residuals, stated rather
+ * than hidden: the suite can reach anything listening on loopback, and a suite
+ * that writes caches outside its worktree (e.g. into a symlinked
  * `node_modules/.vite`) fails — closed — until the repo points them inside.
  */
 export async function openStandingVerificationConfinement(
   worktree: string,
-  opts: { readOnlyPaths?: readonly string[]; cargoAttachment?: import('../fleet/maintainer-cargo-dependencies.js').MaintainerCargoAttachment } = {},
+  opts: {
+    readOnlyPaths?: readonly string[];
+    cargoAttachment?: import('../fleet/maintainer-cargo-dependencies.js').MaintainerCargoAttachment;
+    nodeAttachment?: import('../fleet/maintainer-node-dependencies.js').MaintainerNodeAttachment;
+  } = {},
 ): Promise<StandingVerificationConfinement | null> {
   let live: boolean;
   try {
@@ -2533,6 +2526,8 @@ export async function openStandingVerificationConfinement(
     chmodSync(runTmpDir, 0o700);
     const base = overlayMod.buildAutonomousEnvOverlay({ engine: 'local', runTmpDir, home, seatId: null });
     const cargo = opts.cargoAttachment;
+    const node = opts.nodeAttachment;
+    const nodeManagers = new Set(node?.receipts.map((receipt) => receipt.manager) ?? []);
     if (cargo) {
       const { requireMaintainerCargoAttachment } = await import('../fleet/maintainer-cargo-dependencies.js');
       requireMaintainerCargoAttachment(cargo);
@@ -2542,16 +2537,35 @@ export async function openStandingVerificationConfinement(
       if (base.writablePaths.some((path) => isInsideDir(cargo.cargoHome, path) || isInsideDir(cargo.vendor, path)) ||
           isInsideDir(cargo.cargoHome, worktree) || isInsideDir(cargo.vendor, worktree)) throw new VerificationConfinementError('Cargo attachment overlaps writable source/cache');
     }
+    if (node) {
+      const { requireMaintainerNodeAttachment } = await import('../fleet/maintainer-node-dependencies.js');
+      requireMaintainerNodeAttachment(node);
+      node.assertCurrent(worktree);
+      if (node.toolBins.some((path) =>
+        isInsideDir(path, worktree) || isInsideDir(worktree, path) ||
+        base.writablePaths.some((writable) => isInsideDir(path, writable) || isInsideDir(writable, path)))) {
+        throw new VerificationConfinementError('Node package-manager path overlaps writable source/cache');
+      }
+    }
     const cargoRuntimeHome = cargo ? join(runTmpDir, 'cargo-runtime') : null;
     if (cargoRuntimeHome) mkdirSync(cargoRuntimeHome, { mode: 0o700 });
+    const nodeCache = node ? join(runTmpDir, 'node-cache') : null;
+    const nodeUserConfig = node ? join(runTmpDir, 'node-npmrc') : null;
+    const nodeGlobalConfig = node ? join(runTmpDir, 'node-global-npmrc') : null;
+    const nodeCorepackHome = node ? join(runTmpDir, 'node-corepack') : null;
+    if (nodeCache) mkdirSync(nodeCache, { mode: 0o700 });
+    if (nodeUserConfig) writeFileSync(nodeUserConfig, '', { mode: 0o600 });
+    if (nodeGlobalConfig) writeFileSync(nodeGlobalConfig, '', { mode: 0o600 });
+    if (nodeCorepackHome) mkdirSync(nodeCorepackHome, { mode: 0o700 });
     const toolchain = nodeToolchainPrefix(home, base.deniedReadPaths);
     const readOnly = [...base.readOnlyPaths];
     // The caller's grants that survived the checks below (real paths): the
     // only dirs outside the worktree a workspace bin entry may resolve into.
     const callerGrants: string[] = [];
     const cargoPaths = cargo ? [cargo.cargoHome, cargo.vendor, cargo.toolchainBin] : [];
-    const callerPaths = new Set([...(opts.readOnlyPaths ?? []), ...cargoPaths]);
-    for (const p of [...(toolchain ? [toolchain] : []), ...(opts.readOnlyPaths ?? []), ...cargoPaths]) {
+    const nodePaths = node ? [...node.toolBins] : [];
+    const callerPaths = new Set([...(opts.readOnlyPaths ?? []), ...cargoPaths, ...nodePaths]);
+    for (const p of [...(toolchain ? [toolchain] : []), ...(opts.readOnlyPaths ?? []), ...cargoPaths, ...nodePaths]) {
       const real = realpathOrNull(p);
       if (!real) continue;
       // A re-allowed read may never reach a protected directory (the profile's
@@ -2567,12 +2581,26 @@ export async function openStandingVerificationConfinement(
         if (callerPaths.has(p) && p !== real && lstatSync(p).isSymbolicLink() && !readOnly.includes(p)) readOnly.push(p);
       } catch { /* vanished: nothing to traverse */ }
     }
+    if (node && nodePaths.some((path) => {
+      const real = realpathOrNull(path);
+      return !real || !callerGrants.includes(real);
+    })) throw new VerificationConfinementError('Node package-manager path is protected or unavailable');
     const overlay = {
       ...base,
       readOnlyPaths: Object.freeze(readOnly),
       set: Object.freeze({
         ...base.set,
-        ...(toolchain ? { PATH: `${join(toolchain, 'bin')}${delimiter}${base.set['PATH'] ?? ''}` } : {}),
+        ...(node ? { npm_config_registry: 'https://registry.npmjs.org/', npm_config_offline: 'true' } : {}),
+        ...(nodeCache ? {
+          npm_config_cache: nodeCache,
+          ...(nodeManagers.has('pnpm') ? { npm_config_store_dir: nodeCache } : {}),
+          ...(nodeManagers.has('bun') ? { BUN_INSTALL_CACHE_DIR: nodeCache } : {}),
+          npm_config_userconfig: nodeUserConfig!, npm_config_globalconfig: nodeGlobalConfig!,
+        } : {}),
+        ...(nodeCorepackHome ? { COREPACK_HOME: nodeCorepackHome, COREPACK_ENABLE_NETWORK: '0' } : {}),
+        ...((nodePaths.length || toolchain) ? {
+          PATH: [...nodePaths, ...(toolchain ? [join(toolchain, 'bin')] : []), base.set['PATH'] ?? ''].filter(Boolean).join(delimiter),
+        } : {}),
         ...(cargo ? { CARGO_HOME: cargoRuntimeHome!, CARGO_NET_OFFLINE: 'true', RUSTC: join(cargo.toolchainBin, 'rustc'), RUSTDOC: join(cargo.toolchainBin, 'rustdoc') } : {}),
       }),
     };
@@ -2588,8 +2616,14 @@ export async function openStandingVerificationConfinement(
       // Keep the verifier's workspace bins (node_modules/.bin inside the
       // worktree) ahead of the overlay's sanitized PATH; drop every other entry.
       const workspaceBins = confinedWorkspaceBins(subprocessOpts.env['PATH'] ?? '', worktree, worktreeReal, callerGrants);
-      const env = overlayMod.applyAutonomousEnvOverlay(subprocessOpts.env, overlay);
+      const sourceEnv = { ...subprocessOpts.env };
+      if (node) for (const key of Object.keys(sourceEnv)) {
+        if (/^(?:npm_config_|PNPM_|BUN_|YARN_|COREPACK_)/i.test(key) ||
+            /^(?:NPM_TOKEN|NODE_AUTH_TOKEN|YARN_NPM_AUTH_TOKEN)$/i.test(key)) delete sourceEnv[key];
+      }
+      const env = overlayMod.applyAutonomousEnvOverlay(sourceEnv, overlay);
       env['PATH'] = [...workspaceBins, overlay.set['PATH'] ?? ''].filter(Boolean).join(delimiter);
+      node?.assertCurrent(worktree);
       if (cargo) {
         cargo.assertCurrent(worktree);
         // Inherited source/config/wrapper variables cannot replace this pinned
