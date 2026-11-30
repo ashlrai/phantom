@@ -172,9 +172,11 @@ describe('phm leader thread', () => {
     expect(log.mock.calls.map(([line]) => line).join('\n')).toContain('Leader (plan-log)');
     log.mockClear();
     expect(await runLeaderCli(['thread', '--text', '--limit', '1'])).toBe(0);
-    // One entry line plus the matched/omitted footer.
+    // One entry line plus the matched/omitted footer. The footer is present
+    // because --limit hid an entry.
     expect(log.mock.calls.map(([line]) => line)).toEqual([
-      expect.stringContaining('[#7873]'), 'matched=2 omitted=1',
+      expect.stringContaining('[#7873]'),
+      'matched=2 omitted=1',
     ]);
     log.mockClear();
     expect(await runLeaderCli(['thread', '--limit', '1', '--json'])).toBe(0);
@@ -183,17 +185,18 @@ describe('phm leader thread', () => {
     expect(read.thread[0].refs).toEqual([7873]);
   });
 
-  it('reports matched/omitted and per-source windowed coverage on the JSON read', async () => {
+  it('reports matched/omitted only for the page a limit actually shortened', async () => {
     writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), `${HEADING}\n${LINE}`);
     writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'), OUTBOX);
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    // Whole view: matched is the filtered total, omitted is a verified 0,
-    // and every journal fit its read window.
+    // Every journal fit the window and the page shows all of it, so the
+    // read invents no coverage fields.
     expect(await runLeaderCli(['thread', '--json'])).toBe(0);
     const whole = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
-    expect(whole.matched).toBe(3);
-    expect(whole.omitted).toBe(0);
-    expect(whole.windowed).toEqual({ inbox: false, outbox: false, planLog: false });
+    expect(whole.thread).toHaveLength(3);
+    expect(whole.matched).toBeUndefined();
+    expect(whole.omitted).toBeUndefined();
+    expect(whole.windowed).toBeUndefined();
     log.mockClear();
     // --limit caps the page but matched still counts every filtered entry.
     expect(await runLeaderCli(['thread', '--limit', '2', '--json'])).toBe(0);
@@ -202,9 +205,10 @@ describe('phm leader thread', () => {
     expect(page.matched).toBe(3);
     expect(page.omitted).toBe(1);
     expect(page.matched).toBe(page.thread.length + page.omitted);
+    expect(page.windowed).toBeUndefined();
   });
 
-  it('marks a journal that exceeds the 256 KiB read window and keeps matched a floor', async () => {
+  it('marks a journal that exceeds the 256 KiB read window and keeps the tail', async () => {
     // One ignored filler line pushes the file past the tail window; the
     // entry before it is older than the window and never parsed.
     const ancient = '2020-01-01T00:00:00.000Z [src:phone] Ancient question\n';
@@ -214,39 +218,44 @@ describe('phm leader thread', () => {
     expect(await runLeaderCli(['thread', '--json'])).toBe(0);
     const read = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
     expect(read.sources.inbox).toBe('healthy');
-    expect(read.windowed).toEqual({ inbox: true, outbox: false, planLog: false });
+    expect(read.windowed).toEqual(['inbox']);
     expect(read.thread.map(e => e.text)).toEqual(['Is the release green?']);
-    expect(read.matched).toBe(1);
-    expect(read.omitted).toBe(0);
-    // The plain read names the windowed source instead of passing the tail
-    // off as the whole journal, and prints the matched/omitted footer.
+    // The page shows the whole observed window, so matched stays absent.
+    // The windowed list is what says the tail is not the whole file.
+    expect(read.matched).toBeUndefined();
+    expect(read.omitted).toBeUndefined();
     log.mockClear();
     expect(await runLeaderCli(['thread'])).toBe(0);
     const out = log.mock.calls.map(([line]) => line).join('\n');
     expect(out).toContain('Is the release green?');
-    expect(out).toContain('(inbox exceeds the 256 KiB read window — older entries are not shown)');
-    expect(out).toContain('matched=1 omitted=0');
+    expect(out).toContain('windowed: inbox journal tail-truncated');
+    expect(out).not.toContain('matched=');
     expect(out).not.toContain('Ancient question');
   });
 
-  it('reports windowed null for a journal that cannot be read', async () => {
+  it('leaves window coverage unknown when a journal cannot be read', async () => {
     // A directory where the journal file belongs fails the read: the source
-    // is 'unknown' and its window coverage is unknown too — never a guessed
-    // false that would claim the tail was complete.
+    // is 'unknown' and windowed stays absent — never a guessed false that
+    // would claim the tail was complete.
     mkdirSync(join(runsDir, 'leader', 'MASON-INBOX.md'));
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await runLeaderCli(['thread', '--json'])).toBe(0);
     const read = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
     expect(read.sources.inbox).toBe('unknown');
-    expect(read.windowed.inbox).toBeNull();
-    expect(read.matched).toBe(0);
-    expect(read.omitted).toBe(0);
+    expect(read.windowed).toBeUndefined();
+    expect(read.matched).toBeUndefined();
+    expect(read.omitted).toBeUndefined();
+    log.mockClear();
+    expect(await runLeaderCli(['thread'])).toBe(0);
+    const out = log.mock.calls.map(([line]) => String(line)).join('\n');
+    expect(out).toContain('(inbox could not be read)');
+    expect(out).not.toContain('windowed:');
   });
 
   it('prints the empty merged view without --since', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await runLeaderCli(['thread'])).toBe(0);
-    expect(log.mock.calls.map(([line]) => line)).toEqual(['No messages yet.', 'matched=0 omitted=0']);
+    expect(log.mock.calls.map(([line]) => line)).toEqual(['No messages yet.']);
     expect(await runLeaderCli(['thread', '--json'])).toBe(0);
     expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toMatchObject({ schema: 'leader.thread.v1', thread: [], sources: { inbox: 'missing', outbox: 'missing', planLog: 'missing' } });
   });
@@ -307,7 +316,7 @@ describe('phm leader thread', () => {
     expect(JSON.parse(String(log.mock.calls.at(-1)![0])).thread.map((e: { text: string }) => e.text)).toEqual(['Late']);
     log.mockClear();
     expect(await runLeaderCli(['thread', '--before', '2026-11-17T09:00:00Z'])).toBe(0);
-    expect(log.mock.calls.map(([line]) => line)).toEqual(['No messages before 2026-11-17T09:00:00Z.', 'matched=0 omitted=0']);
+    expect(log.mock.calls.map(([line]) => line)).toEqual(['No messages before 2026-11-17T09:00:00Z.']);
   });
 
   it('rejects a bad --before value', async () => {
@@ -315,6 +324,51 @@ describe('phm leader thread', () => {
     vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { err.push(a.join(' ')); });
     expect(await runLeaderCli(['thread', '--before', 'abc'])).toBe(2);
     expect(err.join('\n')).toContain('Usage');
+  });
+
+  it('reports matched/omitted only when --limit drops entries', async () => {
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), LINE);
+    writeFileSync(join(runsDir, 'leader', 'PLAN-LOG.md'), PLAN);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await runLeaderCli(['thread', '--limit', '1', '--json'])).toBe(0);
+    const capped = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
+    expect(capped.thread).toHaveLength(1);
+    expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
+    expect(capped.windowed).toBeUndefined();
+    log.mockClear();
+    // A limit that keeps every entry hides nothing, so no coverage fields.
+    expect(await runLeaderCli(['thread', '--limit', '10', '--json'])).toBe(0);
+    const whole = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
+    expect(whole.thread).toHaveLength(2);
+    expect(whole.matched).toBeUndefined();
+    expect(whole.omitted).toBeUndefined();
+    // No limit at all is the same whole observed window.
+    log.mockClear();
+    expect(await runLeaderCli(['thread', '--json'])).toBe(0);
+    const open = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
+    expect(open.matched).toBeUndefined();
+    expect(open.omitted).toBeUndefined();
+  });
+
+  it('names each tail-truncated journal in windowed and prints the coverage', async () => {
+    // One journal over the 256 KiB tail bound: the read keeps only its end,
+    // so the merged view is the recent window, never the whole file.
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), `${'x'.repeat(300 * 1024)}\n${LINE}`);
+    writeFileSync(join(runsDir, 'leader', 'PLAN-LOG.md'), PLAN);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await runLeaderCli(['thread', '--json'])).toBe(0);
+    const read = JSON.parse(String(log.mock.calls.at(-1)![0])) as Awaited<ReturnType<typeof readLeaderThread>>;
+    expect(read.sources).toEqual({ inbox: 'healthy', outbox: 'missing', planLog: 'healthy' });
+    expect(read.windowed).toEqual(['inbox']);
+    expect(read.thread.map(e => e.text)).toContain('Is the release green?');
+    expect(read.matched).toBeUndefined();
+    // The plain read states the same coverage a JSON consumer sees.
+    log.mockClear();
+    expect(await runLeaderCli(['thread', '--limit', '1'])).toBe(0);
+    const out = log.mock.calls.map(([line]) => String(line)).join('\n');
+    expect(out).toContain('windowed: inbox journal tail-truncated');
+    expect(out).toContain('matched=2 omitted=1');
   });
 
   it('frames the merged read as bounded untrusted data with --frame', async () => {
@@ -327,10 +381,15 @@ describe('phm leader thread', () => {
     expect(framedJson.framed).toContain('BEGIN UNTRUSTED OWNER THREAD');
     expect(framedJson.framed).toContain('Is the release green?');
     expect(framedJson.framed).toContain('Billing fix is merging now');
-    // The matched/omitted footer rides inside the block beside the rows.
-    expect(framedJson.framed).toContain('matched=2 omitted=0');
+    // Nothing is hidden, so the frame does not invent a coverage footer.
+    expect(framedJson.framed).not.toContain('matched=');
     expect(framedJson.framed).toContain('END UNTRUSTED OWNER THREAD');
     expect(framedJson.thread).toHaveLength(2);
+    log.mockClear();
+    expect(await runLeaderCli(['thread', '--json', '--frame', 'claude', '--limit', '1'])).toBe(0);
+    const cappedFrame = JSON.parse(String(log.mock.calls.at(-1)![0])) as { framed?: string };
+    expect(cappedFrame.framed).toContain('matched=2 omitted=1');
+    expect(cappedFrame.framed).toContain('END UNTRUSTED OWNER THREAD');
     // Human output is the bare frame, not a JSON envelope.
     log.mockClear();
     expect(await runLeaderCli(['thread', '--frame', 'grok'])).toBe(0);

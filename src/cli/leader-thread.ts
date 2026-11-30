@@ -18,9 +18,8 @@ export function leaderThreadLine(entry: LeaderThreadEntry): string {
 }
 
 /** The same lines the plain read prints: one entry per `leaderThreadLine`
- * call (its own newline inside), the windowed-source and unreadable-source
- * notes, the `matched=`/`omitted=` footer and the empty-window note. The
- * frame flattens each to one row. */
+ * call (its own newline inside), unreadable-source notes, and coverage
+ * notes only when the read hides something. The frame flattens each to one row. */
 function leaderThreadLines(read: LeaderThreadRead, raw: string | undefined, beforeRaw: string | undefined): string[] {
   const lines: string[] = [];
   if (read.thread.length === 0) {
@@ -30,23 +29,16 @@ function leaderThreadLines(read: LeaderThreadRead, raw: string | undefined, befo
     else lines.push('No messages yet.');
   }
   for (const entry of read.thread) lines.push(leaderThreadLine(entry));
-  for (const [name, state] of Object.entries(read.sources)) {
-    if (state === 'unknown') lines.push(`(${name} could not be read)`);
-    // A windowed journal still reads 'healthy' — the bounded tail is
-    // designed — but entries older than the 256 KiB window were never
-    // observed, so the read says so instead of passing the tail off as the
-    // whole journal. `null` means the source could not be read at all; the
-    // 'could not be read' note above already covers it.
-    else if (read.windowed[name as keyof typeof read.windowed] === true) {
-      lines.push(`(${name} exceeds the 256 KiB read window — older entries are not shown)`);
-    }
+  for (const [name, state] of Object.entries(read.sources)) if (state === 'unknown') lines.push(`(${name} could not be read)`);
+  // Coverage is stated only when it hides something: journal tails the
+  // 256 KiB bound cut, or entries the --limit slice dropped — a fully
+  // shown window adds nothing a reader can act on.
+  if (read.windowed !== undefined && read.windowed.length > 0) {
+    lines.push(`(windowed: ${read.windowed.join(', ')} journal${read.windowed.length === 1 ? '' : 's'} tail-truncated — older entries may be unobserved)`);
   }
-  // `matched`/`omitted` are the filtered total before the --limit cap and
-  // the matched entries that cap left out — the same honest-truncation
-  // footer `phm comms thread` prints. `matched` counts only the entries the
-  // read windows parsed, so a windowed or unreadable source makes it a
-  // floor, which the notes above name.
-  lines.push(`matched=${read.matched} omitted=${read.omitted}`);
+  if (read.matched !== undefined && read.omitted !== undefined) {
+    lines.push(`matched=${read.matched} omitted=${read.omitted}`);
+  }
   return lines;
 }
 

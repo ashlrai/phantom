@@ -577,20 +577,20 @@ the window, so neither bound ever drops it. The same view is available at GET
 `leader`, `teammate` or `unknown`), `channel`, `text`, `source` and `refs` (PR
 numbers named in the text). Without `--since`/`--before`, no time filter is applied.
 A reply in both the outbox and the PLAN-LOG shows once, and an entry with no readable date
-keeps `at: null` ("time unknown") and sorts last. The read reports its own
-coverage: `matched` is the filtered total before the `--limit` slice and
-`omitted` the matched entries that slice left out (`matched` = `thread.length`
-+ `omitted` on every read), and plain, `--text` and `--frame` output ends with
-a `matched=N omitted=M` footer. `windowed` names each journal whose file
-exceeded the read window — `true` when older entries were never observed (so
-`matched` is a floor for that source's contribution), `false` when the whole
-file fit or is verified missing, `null` when the journal could not be read —
-and the output names each windowed journal rather than passing its tail off
-as the whole file.
+keeps `at: null` ("time unknown") and sorts last.
 These journals are read only. `--follow` still streams the in-process Leader
 conversation. For dated PLAN-LOG replies alone, newest first, use
 `phm leader replies --json --limit 20`. Readers check the last 256 KiB of each
-journal; older entries may be omitted.
+journal; older entries may be omitted. The read says so itself: `windowed`
+names each journal whose tail bound cut older entries (absent when every
+journal fit the window — an unreadable journal's truncation state stays
+unknown under `sources`, never an invented claim), and when `--limit` drops
+entries the read reports `matched` — the merged entries the observed window
+produced before the slice, a floor while `windowed` names a truncated
+journal — and `omitted`, the entries beyond the shown page; both are absent
+when the page shows the whole observed window. The plain and framed output
+print the same coverage as a `(windowed: …)` note and a `matched=N omitted=M`
+line, only when they hide something.
 
 Every read that prints the conversation takes `--frame <cli>` (`claude`,
 `codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
