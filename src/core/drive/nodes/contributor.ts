@@ -79,6 +79,8 @@ export function contributorPlan(): ContributorPlan {
         does: 'Contribute code and intelligence: fork, one focused branch, local checks once, pull request through Merge Gate.' },
       { path: 'docs/add-a-computer.md',
         does: 'Run this machine as a node in a local owner scope it creates itself; single-host, no shared queue.' },
+      { path: 'docs/OMLX-SMALL-MACS.md',
+        does: 'Serve a measured local model on an Apple Silicon Mac as omlx lane caps the node advertises at join — compute with no provider sign-in or token.' },
       { path: 'docs/NODES.md',
         does: 'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.' },
     ],
