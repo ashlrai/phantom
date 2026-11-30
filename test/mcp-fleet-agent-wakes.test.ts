@@ -83,13 +83,13 @@ describe('fleet_agent_wakes argument parsing', () => {
       agent: 'agent:planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9',
       from: 'agent:sender', excludeFrom: 'agent:bot', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
       contains: '  Parser   Fix ', id: 'm-9', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status',
-      result: 'failed',
+      result: 'failed', referent: 'resolved',
     });
     expect(parsed).toEqual({
       agent: 'agent:planner', since: 1800000000000, before: 1700000000000, job: 'RQ-9',
       from: 'agent:sender', excludeFrom: 'agent:bot', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
       contains: 'parser fix', id: 'm-9', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status',
-      result: 'failed',
+      result: 'failed', referent: 'resolved',
     });
   });
 
@@ -139,6 +139,8 @@ describe('fleet_agent_wakes argument parsing', () => {
       { agent: 'a', bodyKind: null }, { agent: 'a', bodyKind: 'x'.repeat(129) },
       { agent: 'a', result: 'bogus' }, { agent: 'a', result: 'released' }, { agent: 'a', result: 'completed' },
       { agent: 'a', result: '' }, { agent: 'a', result: 'FAILED' }, { agent: 'a', result: 5 }, { agent: 'a', result: null },
+      { agent: 'a', referent: 'unknown' }, { agent: 'a', referent: 'bogus' }, { agent: 'a', referent: '' },
+      { agent: 'a', referent: 'RESOLVED' }, { agent: 'a', referent: 5 }, { agent: 'a', referent: null },
     ]) expect(parseFleetAgentWakesArgs(bad)).toBeNull();
   });
 });
@@ -151,9 +153,9 @@ describe('fleet_agent_wakes reader', () => {
       return okPage({ matched: 3 });
     };
     const result = await readFleetAgentWakes(
-      parseFleetAgentWakesArgs({ agent: 'planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete' })!,
+      parseFleetAgentWakesArgs({ agent: 'planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete', referent: 'unresolved' })!,
       { read });
-    expect(seen).toEqual([['planner', 1800000000000, {}, { job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', before: 1700000000000, thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete' }]]);
+    expect(seen).toEqual([['planner', 1800000000000, {}, { job: 'RQ-9', from: 'agent:sender', to: 'agent:recipient', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', before: 1700000000000, thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete', referent: 'unresolved' }]]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       status: 'ok', agent: 'planner', scope: 'identity', matched: 3, truncated: false,
@@ -259,6 +261,8 @@ describe('fleet_agent_wakes MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
+    expect(tool?.inputSchema.properties?.['referent'])
+      .toMatchObject({ type: 'string', enum: ['resolved', 'unresolved'] });
   });
 
   it.each([
@@ -270,6 +274,7 @@ describe('fleet_agent_wakes MCP tool', () => {
     [{ agent: 'a', priority: 'P4' }], [{ agent: 'a', priority: 'high' }], [{ agent: 'a', priority: 5 }],
     [{ agent: 'a', since: 'never' }], [{ agent: 'a', since: 5 }], [{ agent: 'a', before: 'never' }], [{ agent: 'a', before: 5 }],
     [{ agent: 'a', contains: '' }], [{ agent: 'a', contains: 'x'.repeat(513) }], [{ agent: 'a', extra: 1 }],
+    [{ agent: 'a', referent: 'unknown' }], [{ agent: 'a', referent: 'bogus' }], [{ agent: 'a', referent: 5 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentWakes = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentWakes });
