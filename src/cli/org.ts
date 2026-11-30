@@ -277,8 +277,16 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // drop the rest. Ids, lane names and shares are schema-validated tokens,
       // safe to inline like joinHintCommand's profile values.
       const open = openJoinLanes(org, r);
+      // A lane the re-join just dropped is already named by droppedNote; listing
+      // it again under "Not opted in" would announce the same lane twice. It
+      // still belongs in the re-join command — that record replaces this one,
+      // so every open lane must be named to keep it.
+      const droppedIds = new Set(dropped.map((l) => l.lane));
+      const openFresh = open.filter((l) => !droppedIds.has(l.lane));
       const openNote = open.length
-        ? `Not opted in on this machine: ${open.map((l) => `${l.lane} (declared ${l.share}%)`).join(', ')}. ` +
+        ? (openFresh.length
+            ? `Not opted in on this machine: ${openFresh.map((l) => `${l.lane} (declared ${l.share}%)`).join(', ')}. `
+            : '') +
           `Opt in by re-joining — it replaces this record, so name every lane to keep: ` +
           `${formatOrgJoinCommand(r.member, r.machine, [...r.lanes, ...open.map((l) => l.lane)])}.\n`
         : '';

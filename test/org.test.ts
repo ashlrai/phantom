@@ -465,6 +465,25 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('join names a dropped lane once, not again under the open-lane note', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const base = ['join', '--file', file, '--member', 'mason-wyatt', '--machine', 'mason-mac'];
+    // Opt into both declared lanes, then re-join naming only claude: the record
+    // drops codex-personal, which is still declared, so it is both "dropped"
+    // and "open". Text mode must announce it once — under the dropped note —
+    // while the re-join command still names it so the opt-in can be restored.
+    expect(await cmdOrg([...base, '--lane', 'claude=50', '--lane', 'codex-personal=10'])).toBe(0);
+    expect(await cmdOrg([...base, '--lane', 'claude=50'])).toBe(0);
+    const text = logs.pop()!;
+    expect(text).toContain('no longer opts in: codex-personal (was 10%)');
+    expect(text).not.toContain('Not opted in on this machine: codex-personal');
+    expect(text).toContain('phm org join --member mason-wyatt --machine mason-mac --lane claude=50 --lane codex-personal');
+    vi.unstubAllEnvs();
+  });
+
   it('join names the declared lanes the record has not opted into', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];
