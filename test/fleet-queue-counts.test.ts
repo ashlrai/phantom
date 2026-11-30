@@ -79,6 +79,21 @@ it('includes lane-neutral work in the fleet ready total without assigning it a l
   expect(mixed.lanes).toMatchObject([{ lane: 'codex', ready: 1, parked: 1 }]);
 });
 
+it('includes unique lane-open jobs in the ready total', async () => {
+  const open = 'RQ-OPEN\texample/phantom\t\twork\tFixture';
+  await writeFile(join(queueDir, 'ready.tsv'), open + '\n');
+  const openOnly = await getLaneQueueCounts({ runsDir: root, now });
+  expect(openOnly.totals.ready).toBe(1);
+  expect(openOnly.lanes).toEqual([]);
+
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    open, open, row('READY', 'RQ-OPEN', 'codex'), row('READY', 'RQ-HINTED', 'devin'),
+  ].join('\n'));
+  const mixed = await getLaneQueueCounts({ runsDir: root, now });
+  expect(mixed.totals.ready).toBe(2);
+  expect(mixed.lanes).toMatchObject([{ lane: 'devin', ready: 1 }]);
+});
+
 it('ignores merge events with missing or invalid timestamps', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'a-1', 'devin'));
   await writeFile(join(queueDir, 'jobs.jsonl'), [
