@@ -1552,6 +1552,9 @@ ledger order for equal timestamps. It is `null` when there are no waiting jobs,
 the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
 requeues (deferred launches, released batches) that leave no ledger row. The
 enqueue. It is `null` when there are no waiting jobs, the queue or metrics are
+enqueue. The lane counts and Leader board replay dated queue events in
+timestamp order, using ledger order for equal timestamps. It is `null`
+when there are no waiting jobs, the queue or metrics are
 unavailable, or any waiting job's arrival is unevidenced — including silent
 requeues (deferred launches, released batches) that leave no ledger row.
 A departure or retry with a missing or unreadable timestamp clears the
