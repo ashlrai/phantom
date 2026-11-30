@@ -222,6 +222,7 @@ import {
   TICK_PHASE_REWARD_SYNC_MS,
   TICK_PHASE_SKILL_NUDGE_MS,
   TICK_PHASE_EMPTY_TAG_SYNC_MS,
+  TICK_PHASE_MODEL_CAP_SYNC_MS,
   TICK_PHASE_VISIT_SYNC_MS,
   TICK_PHASE_SWAPOUT_SYNC_MS,
   TICK_PHASE_CI_BOUNDARY_SYNC_MS,
@@ -4877,6 +4878,16 @@ export async function tick(
         const { syncEmptyTagsFromJobsLedger } = await import('../fleet/empty-tag-sync.js');
         await syncEmptyTagsFromJobsLedger({ signal });
       }, { deadlineMs: TICK_PHASE_EMPTY_TAG_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Model usage caps: fold the same tail's windowed finishes plus worker
+      // log and .base.meta evidence into metrics/model-caps.json — the marks
+      // `phm pools` lists and pickModel falls back on, which had readers but
+      // no producer while the finish-time call lived in pinned dispatcher
+      // code. Best-effort and idempotent; launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('model-cap-sync', async signal => {
+        const { syncModelCapsFromJobsLedger } = await import('../fleet/model-cap-sync.js');
+        await syncModelCapsFromJobsLedger({ signal });
+      }, { deadlineMs: TICK_PHASE_MODEL_CAP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Queue station visits: fold the same jobs-ledger tail plus live READY
       // rows into visits.jsonl, the journal `phm queue stats` and
       // /api/queue/stats read. Best-effort and idempotent — planVisitSync

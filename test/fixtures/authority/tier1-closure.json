@@ -1049,6 +1049,8 @@
     "src/core/fleet/merged-pr-feed.ts",
     "src/core/fleet/metrics-feed.ts",
     "src/core/fleet/mirrors.ts",
+    "src/core/fleet/model-cap-sync.ts",
+    "src/core/fleet/model-caps.ts",
     "src/core/fleet/model-docs-verify.ts",
     "src/core/fleet/model-racing.ts",
     "src/core/fleet/model-stats.ts",

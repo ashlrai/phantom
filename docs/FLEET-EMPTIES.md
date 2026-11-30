@@ -171,6 +171,11 @@ limits do not create a model mark. The router accepts `RoutingContext.cappedMode
 is excluded from Claude candidates, and the quality frontier route uses Opus with the reason
 "Fable skipped: observed model cap". `phm pools --text` shows the model cap timestamp and the independent
 plan percentage, leaving an unmeasured plan reading unknown.
-Not wired yet: the dispatcher calling `recordCapFromLog` and `recordModelSuccess` at finish and passing
-active model names to the router at launch (the dispatcher lives outside this repo), and a lane-wide hold
-for limits that name no model; those stay unknown.
+The daemon's `model-cap-sync` off-tick job (`src/core/fleet/model-cap-sync.ts`) now feeds the file on the
+self-improvement cadence: it folds the jobs ledger's current-attempt finishes, reads each job's worker log
+tail through `capFromLog` for model-limit marks and — on an explicit non-empty finish — clears marks for the
+model `.base.meta`'s `SUBLANE`/`MODEL` lines (or the launch row's `sublane`/`model` when meta is gone) prove
+ran. Marks carry the finish row's own timestamp, fold in finish order so a later success ends only older
+marks, and an unreadable caps ledger skips the pass rather than risking dropped marks. Still not wired: the
+dispatcher passing active model names to the router at launch (the dispatcher lives outside this repo) and a
+lane-wide hold for limits that name no model; those stay unknown.
