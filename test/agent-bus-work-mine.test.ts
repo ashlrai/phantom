@@ -11,6 +11,7 @@ import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWork
 import { busWorkMineSeatsFromPlan, readBusWorkMineSeats, readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
+import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
 import type { BusWorkFeedHold, BusWorkFeedJob } from '../src/core/agents/bus-work-feed-read.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { claimFleetWork, concludeFleetClaim, postFleetMessage, proposeFleetAssignment } from '../src/core/fleet/coordination.js';
@@ -6211,11 +6212,17 @@ describe('seats section', () => {
     claim(options, 'repo:a/b', 'atlas', 'test:atlas-1', options.clock.now);
 
     const nodes = emptyState();
-    nodes.jobs.push({ id: 'J-1', state: 'running',
-      claim: { nodeId: 'n1', session: 1, jobId: 'J-1', token: 5, leaderToken: 2,
-        expiresAt: options.clock.now + 60_000 } });
-    const seats: SeatOptions = { ...seatOptions(options, home),
-      nodesStore: { transaction: fn => fn(nodes) } };
+    const nodesStore: NodesStore = { transaction: fn => fn(nodes) };
+    // A node job counts as held work only while the release fence still honors
+    // its claim — a live node session and a live leader lease — so J-1 is built
+    // through the real join/heartbeat/enqueue/claim path. A bare pushed claim
+    // has neither and `heldJobs` correctly reports nothing held.
+    const router = new DriveNodes(nodesStore, { now: () => options.clock.now });
+    const worker = router.join('n1')!;
+    const leader = router.heartbeat(worker)!.leader!;
+    router.enqueue('J-1');
+    expect(router.claim(leader, worker, 'J-1')).not.toBeNull();
+    const seats: SeatOptions = { ...seatOptions(options, home), nodesStore };
 
     const unfiltered = await readBusWorkMineSeats('atlas', { ...options, seats });
     expect(unfiltered).toMatchObject({ status: 'ok', matched: 1 });
