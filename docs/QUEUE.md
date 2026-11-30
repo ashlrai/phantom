@@ -525,6 +525,10 @@ The separate `resourcePlan` comparison uses the same advisory lane targets as
 `phm resources plan` and shows how many additional slots lack waiting rows
 hinted to that lane. The advisory `unfedSlots` count stays null when plan
 capacity is unknown, dispatcher status is stale, or `ready.tsv` is missing.
+When the resource planner has an eligibility view of the ready queue, only
+lanes covered by that view can reserve shared slots. A lane outside the view
+can display its dispatcher queue count, but that count cannot establish
+eligible demand or a positive slot recommendation.
 Both the lane hint counts and the total waiting work for this comparison count
 each job once, using its first valid row in the same `ready.tsv` read.
 An observed empty ready file yields zero
@@ -1816,6 +1820,11 @@ observed quota per token times measured tokens per job, or observed quota per
 finish when token coverage is incomplete. It is a projection, not billing
 attribution: shared accounts can have usage outside Phantom. Missing data stays
 `null`. A fresh snapshot does not guarantee the same resource headroom later.
+The quota sample count is zero only when a covered interval contains no
+matching finishes. It stays `null` without two distinct observation times,
+when the interval starts outside the seven-day finish window, or when the
+retained ledger tail cannot establish coverage back to the first observation.
+These cases also leave quota per job unknown.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
 queue sidecar. The dispatcher uses it for five minutes as a tie-break among
