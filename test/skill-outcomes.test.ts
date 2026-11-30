@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readSkillTrajectoryOutcomes } from '../src/core/fleet/skill-outcomes.js';
-import type { SkillUseEventReadResult } from '../src/core/fleet/skill-records.js';
+import type { ReadSkillRecordsOptions, SkillUseEventReadResult } from '../src/core/fleet/skill-records.js';
 import type { SkillUseEvent } from '../src/core/types.js';
 import type {
   TrajectoryLearningStatus,
@@ -40,7 +40,7 @@ describe('readSkillTrajectoryOutcomes', () => {
     }];
     const listRecords = vi.fn((_opts?: TrajectoryRecordListOptions) => [] as TrajectoryRecord[]);
     const summarize = vi.fn(() => learningStatus(summary));
-    const readEvents = vi.fn(() => skillRead({ events }));
+    const readEvents = vi.fn((_opts?: ReadSkillRecordsOptions) => skillRead({ events }));
     const out = readSkillTrajectoryOutcomes({}, { readSkillUseEvents: readEvents, listRecords, summarize });
     expect(out).toEqual(summary);
     expect(readEvents).toHaveBeenCalledWith(expect.objectContaining({ maxFiles: 3 }));
