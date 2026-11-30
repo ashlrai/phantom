@@ -275,6 +275,42 @@ it('measures phases whose boundaries both follow the last launch', () => {
     .toMatchObject({ total_seconds: 30, measured_jobs: 1, missing_jobs: 0 });
 });
 
+it('measures check_wait between publish and ci_start like the merge-queue report', () => {
+  const text = [
+    event('publish', start),
+    event('ci_start', '2026-01-01T00:00:45Z'),
+    event('ci_complete', end),
+    event('merged', '2026-01-01T00:02:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  // The fleet report names the publish→ci_start admission wait the
+  // merge-queue variant already measured under the same phase name.
+  expect(jobLatency(text).phases.find(p => p.phase === 'check_wait'))
+    .toMatchObject({ total_seconds: 45, measured_jobs: 1, missing_jobs: 0 });
+  expect(mergeQueueLatency(text).phases.find(p => p.phase === 'check_wait'))
+    .toMatchObject({ total_seconds: 45, measured_jobs: 1, missing_jobs: 0 });
+});
+
+it('leaves check_wait unmeasured when ci_start is absent', () => {
+  const text = [
+    event('publish', start),
+    event('merged', '2026-01-01T00:02:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  expect(jobLatency(text).phases.find(p => p.phase === 'check_wait'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+});
+
+it('withholds check_wait when the span names conflicting pull requests', () => {
+  const text = [
+    { ...event('publish', start), prUrl: 'https://github.com/acme/phantom/pull/1' },
+    { ...event('ci_start', '2026-01-01T00:00:45Z'), prUrl: 'https://github.com/acme/phantom/pull/2' },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  expect(jobLatency(text).phases.find(p => p.phase === 'check_wait'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+});
+
 it('withholds phase timings when a retry launch ties a non-launch start boundary', () => {
   const text = [
     event('launch', start),
