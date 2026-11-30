@@ -256,9 +256,13 @@ Exit codes: 0 ok, 1 lease or session lost or store unavailable, 2 bad usage.
 
 `phm node beat --capacity '<json>'` carries one self-measured host sample —
 `{"hostId","ramBytes","slots","held","sampledAtMs"}` — which the router uses for
-slot-aware admission and host grouping. Do not hand-write it: `phm node measure`
+slot-aware admission and host grouping. A beat measures this machine and attaches
+that sample — plus a host-stats sample — by itself unless you pass the flags, so
+`--capacity` pins an explicit sample rather than being required. To pin one, do
+not hand-write it: `phm node measure`
 prints the exact object to paste (`--capacity "$(phm node measure)"`), measured
-on this machine under the same rules the pool worker applies, so manual and
+on this machine under the same rules the pool worker applies — the same
+measurement the beat already runs for itself — so manual and
 worker samples cannot drift apart. `--capacity` also accepts the
 `phm node measure --json` report — the same sample under its `capacity` key —
 so the parseable spelling of the documented paste works unchanged. The memory
@@ -296,12 +300,25 @@ reported slots; a caller-supplied `--slots` wins, and a measurement that fails
 stays unknown rather than held. The interval
 defaults to 10 seconds and must be between 1 and 25 seconds, inside the expiry
 window. Ctrl-C or SIGTERM stops the loop and prints a confirmation; a beat that
-exits non-zero — a lapsed session, a refused flag — stops it at once with that
-beat's error. The watch flags are consumed by the dispatcher and never reach the
+exits non-zero for any reason other than a lapsed session stops it at once
+with that beat's error. On the standalone registry a `session-expired` pass is
+the one failure the watch repairs itself: it asks the registry to rejoin the
+node — adopting the session a newer join already holds, or replacing the
+expired record under the node's last advertised profile refreshed exactly like
+`join` (version cap and local lanes re-probed) — then sleeps one interval and
+beats on the new session, announcing the recovery once. A node whose record is
+gone (`leave`d, or never joined) answers no session and the watch stops with
+the beat's `session-expired` error; the same goes for a rejoin that hands back
+the session the beat already used, which means the failure was not the
+session. Pool watches are unchanged: their sessions live on the primary's
+witness, so a lapsed pool session still ends the watch with the beat's error.
+The watch flags are consumed by the dispatcher and never reach the
 beat parser, so older stores and pool primaries see only the usual beat
 arguments. Every beat's `--json` reply reports the session's new `expiresAt`
 (epoch ms) — the deadline its next beat must land before — so a beater that is
-not running the watch loop can pace itself instead of meeting `session-expired`.
+not running the watch loop can pace itself instead of meeting `session-expired`,
+and each paced beat still carries the measured capacity and host stats a watch
+pass sends.
 The reply also carries the node's just-applied admission state — `slots` (the
 advertised bound, absent when none was ever reported) and `held` (the last
 measured capacity hold, absent while none is reported) — so a `--watch` pass or
@@ -312,7 +329,8 @@ separate `status`.
 the standalone registry: it performs the ordinary join — same flags, same
 session answer, `--probe-auth` on the beats when `gh` was advertised — then
 holds the new session with exactly the beat watch above, re-measuring capacity
-and host stats each pass. The watch flags are stripped before the join parser,
+and host stats each pass, including its session-expired self-recovery. The
+watch flags are stripped before the join parser,
 so the fleet flag table is unchanged; `--json` prints the join envelope once,
 then one beat envelope per pass. On a pool-configured Mac it is refused with a
 usage error: a pool join releases its probe session on purpose and

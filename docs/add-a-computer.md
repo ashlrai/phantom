@@ -117,12 +117,16 @@ phm node beat --node <nodeId> --session 1 --probe-auth --json
 phm node status --owner acme --json
 ```
 
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
-Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
-the router keeps work away from that node until one exists.
+Each beat measures this computer's capacity and host stats itself, so a paced
+beat reports them with nothing extra to pass — `--capacity` and `--host-stats`
+are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
+prints the same measurement the beat already runs). When the measured hold is
+one the sample cannot express, the beat advertises `--slots 0` itself — the same
+zero bound the worker sends — so the node holds admission rather than reading
+unbounded. See the [node router guide](NODE-ROUTER.md). Memory headroom is
+measured on macOS and Linux; on a platform with no reader the sample reports
+`memory-unmeasured`, so the router keeps work away from that node until one
+exists.
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
 that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
@@ -148,10 +152,16 @@ between 1 and 25) and re-measures capacity and host stats on this computer each 
 so do not also pass `--capacity` or `--host-stats` — an explicit flag wins and
 would freeze a stale sample. Keep any other flags (`--probe-auth`, `--usage`,
 `--json`) on the same command; they apply to every beat. Press Ctrl-C to stop;
-the session then expires on its own within 30 seconds. If a beat fails — for
-example the session expired — the watch stops and prints the beat's error.
+the session then expires on its own within 30 seconds. If the session lapses —
+laptop sleep is the usual cause — the watch rejoins it automatically: it adopts
+the live session when one exists, or re-joins under this node's last advertised
+owner scopes and caps (refreshed like `join`, so the version and local-lane
+caps stay current) and keeps beating on the new session number. A node that
+was `leave`d is never resurrected, and any other beat failure still stops the
+watch and prints the beat's error.
 
-If the session lapses anyway, join again and use the new session number — `beat`,
+If you stopped the watch or it ended another way and the session has lapsed,
+join again and use the new session number — `beat`,
 `pull` and the claim verbs (`renew`, `complete`, `release`) all answer
 `session-expired` once it lapses, and the error's `fix`
 prints the rejoin command with this node's last advertised owner and caps

@@ -1,4 +1,5 @@
 import { NODE_FLEET_USAGE, NODE_FLEET_VERBS, nodeFleetVerbUsage, nodeReplicaUsage } from './node-fleet-usage.js';
+import type { NodeFleetDeps } from './node-fleet.js';
 
 /** `bootstrap` is planning only: no provisioning, host inspection, credentials, or registry I/O.
  * The other verbs (see node-fleet.ts) are the local node registry, router and job leases.
@@ -122,7 +123,7 @@ async function scopedNodeHelp(
   }
 }
 
-export async function cmdNode(args: string[]): Promise<number> {
+export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise<number> {
   if (args[0] === 'run-once' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-run-once.js')).cmdNodeRunOnce(args.slice(1));
   }
@@ -197,7 +198,7 @@ export async function cmdNode(args: string[]): Promise<number> {
     return (await import('./node-renew-watch.js')).cmdNodeRenewWatch(args.slice(1));
   }
   if (args[0] === 'bridge') return (await import('./node-bridge.js')).cmdNodeBridge(args.slice(1));
-  if (fleetVerb) return (await import('./node-fleet.js')).cmdNodeFleet(fleetVerb, args.slice(1));
+  if (fleetVerb) return (await import('./node-fleet.js')).cmdNodeFleet(fleetVerb, args.slice(1), deps);
   const json = args.includes('--json');
   const flags = args.slice(1);
   const bootstrap = args[0] === 'bootstrap';
