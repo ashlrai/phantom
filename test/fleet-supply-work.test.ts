@@ -167,9 +167,23 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  it('reports the queue unknown and emits nothing when router-queue.md is absent', async () => {
+  it('treats an absent router-queue.md as an empty queue and emits candidates', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
+      const { code, report } = await runSupply(supplyDeps(root));
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'ok', count: null });
+      expect(report.lines).toHaveLength(2);
+      expect(report.emitted).toBe(2);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the queue unknown and emits nothing when router-queue.md is unreadable', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      // A directory at the queue path reads as degraded: the file exists but
+      // cannot be read, so deduplication cannot be verified.
+      mkdirSync(join(root, 'queue', 'router-queue.md'), { recursive: true });
       const { code, report } = await runSupply(supplyDeps(root));
       expect(code).toBe(0);
       expect(report.sources.queue).toEqual({ status: 'unknown', count: null });
