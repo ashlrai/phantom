@@ -5397,15 +5397,22 @@ rather than failing the whole page — `nextCursor` still lands on the
 limit-th live receipt's cursor or the store high-water mark, so a resume
 never replays or skips a valid receipt across the holes a damaged row
 leaves, and `skipped` stays absent when the store itself is unreadable.
+The two bounded follow streams poll the same tolerant coverage:
+`followBusStream` (`fleet bus-follow`) pages through `scanBusInboxPage`
+and `followAgentBus` (`agents bus follow`) through `readAgentInbox`, and
+every checkpoint record and final result carries the page scan's
+verified `skipped` count — 0 on a clean or verified-absent store,
+absent only until an ok page first verifies the store — so a stream
+parked on a partially damaged store never passes as complete coverage.
 The `matched` totals those reads report come from the bounded count walks
 (`countBusPageMatches`, `countGroupMatches`, `countGroupExchangeMatches`),
 which keep the last page scan's store-wide `skipped` as their own
 `skipped` result field — surfaced beside `matched` as `matchedSkipped`,
 null when the count cannot prove coverage — so a filtered total never
 passes as complete coverage over damaged rows.
-Writers, claim lookups, `bus-follow` checkpoints and transport polls stay
+Writers, claim lookups and transport polls stay
 on the strict read: a store they cannot verify is never rewritten,
-claimed against, followed or drained.
+claimed against or drained.
 Claim tokens and `work.result`
 queueId/receiptId never appear in a summary.
 `parseUnifiedInboxQuery` (`src/core/comms/unified-inbox-query.ts`) is the
