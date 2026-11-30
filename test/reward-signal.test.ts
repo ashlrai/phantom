@@ -300,7 +300,7 @@ describe('router consumption', () => {
     expect(report.arms[0]).toMatchObject({ arm: 'unknown', jobs: 1, resolved: 1 });
   });
 
-  it.each([false, true])('uses a recorded reward pool with an unknown launch arm (reward first: %s)', (rewardFirst) => {
+  it.each([false, true])('keeps an unknown launch arm despite a recorded reward pool (reward first: %s)', (rewardFirst) => {
     const input = fixture();
     run(input);
     const reward = readFileSync(path, 'utf8').trim();
@@ -308,21 +308,25 @@ describe('router consumption', () => {
       predicted_merge_rate: 0.4 });
     const rows = rewardFirst ? [reward, launch] : [launch, reward];
     expect(calibrateRouting(rows.join('\n')).arms).toMatchObject([
-      { arm: input.pool, jobs: 1, resolved: 1, mergeRate: { predicted: 0.4, actual: 1, paired: 1 } },
+      { arm: 'unknown', jobs: 1, resolved: 1, mergeRate: { predicted: 0.4, actual: 1, paired: 1 } },
     ]);
   });
 
-  it('fails closed when a reward outcome conflicts with a recorded launch', () => {
+  it('keeps the launch arm and pairs a later reward from a different pool', () => {
     run(fixture());
     const launch = JSON.stringify({ event: 'launch', job_id: 'RQ-SELFOPT-REWARD-SIGNALS', arm: 'codex',
-      timestamp: DISPATCHED });
-    expect(() => calibrateRouting(`${launch}\n${readFileSync(path, 'utf8')}`)).toThrow('Conflicting arm');
+      timestamp: DISPATCHED, predicted_merge_rate: 0.4 });
+    expect(calibrateRouting(`${launch}\n${readFileSync(path, 'utf8')}`).arms).toMatchObject([
+      { arm: 'codex', jobs: 1, resolved: 1, mergeRate: { predicted: 0.4, actual: 1, paired: 1 } },
+    ]);
   });
 
-  it('fails closed when a later launch claims a conflicting arm', () => {
+  it('keeps the launch arm and pairs an earlier reward from a different pool', () => {
     run(fixture());
     const launch = JSON.stringify({ event: 'launch', job_id: 'RQ-SELFOPT-REWARD-SIGNALS', arm: 'codex',
-      timestamp: DISPATCHED });
-    expect(() => calibrateRouting(`${readFileSync(path, 'utf8').trim()}\n${launch}`)).toThrow('Conflicting arm');
+      timestamp: DISPATCHED, predicted_merge_rate: 0.4 });
+    expect(calibrateRouting(`${readFileSync(path, 'utf8').trim()}\n${launch}`).arms).toMatchObject([
+      { arm: 'codex', jobs: 1, resolved: 1, mergeRate: { predicted: 0.4, actual: 1, paired: 1 } },
+    ]);
   });
 });
