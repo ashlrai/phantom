@@ -98,7 +98,10 @@ in `--json` and records the same verdict on the node (the exit-code-only
 check `beat --probe-auth` runs, paid once at join), so an `ok` routes gh
 jobs from the start while `missing` or `unknown` keeps them off until `gh
 auth login` runs here and a `--probe-auth` beat reports ok; text mode warns
-when it is not `ok`. The
+when it is not `ok`. The same bare-join probe reports a gh verdict that kept
+the lane out of the advertisement under `ghSignIn` (`missing` or `unknown`),
+with the `gh auth login` + rejoin fix — an installed-but-logged-out gh never
+reads as "no sign-in detected". The
 same bare join reports `installedClis` in `--json` — the community agent CLI
 binaries present on this computer (`aider`, `gemini`, `copilot`, `goose`,
 `droid` and the other measured harnesses), found by file presence at
