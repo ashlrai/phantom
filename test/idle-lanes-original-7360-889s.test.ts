@@ -30,7 +30,8 @@ describe('original #7360 idle-lane preservation at the command boundary', () => 
     });
     expect(result.exit).toBe(0);
     expect(JSON.parse(result.output).lanes).toEqual([]);
-    expect(result.paths).toEqual(['status.json', 'jobs.jsonl']);
+    // status.json, then the metrics and queue ledgers read for lane ages.
+    expect(result.paths).toEqual(['status.json', 'jobs.jsonl', 'jobs.jsonl']);
   });
 
   it('reports actual shed room red with the effective target and exit 1 in JSON and text', async () => {
@@ -71,7 +72,7 @@ describe('original #7360 idle-lane preservation at the command boundary', () => 
     for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
       const result = await run({ invalid: { ...base, [field]: value } });
       expect(result.exit).toBe(2);
-      expect(JSON.parse(result.output).error).toContain('Cannot read lane status');
+      expect(JSON.parse(result.output).error).toContain('Cannot read queue status');
       expect(result.paths).toEqual(['status.json']);
     }
   });

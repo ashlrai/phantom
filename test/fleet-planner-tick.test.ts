@@ -187,9 +187,11 @@ describe('fleet planner-tick', () => {
     expect(JSON.parse(out.join('\n'))).toMatchObject({ v: 1, provider: 'cmp', outcome: 'ran', exitCode: 0, verdict: 'productive' });
     expect(fake.calls).toEqual(['fake-planner --plan']);
     expect(fake.children[0]!.stdinText).toBe(PROMPT);
-    // The pass wrote its run log and both observational rows.
+    // The pass wrote its run log, the tick row, the restock request receipt
+    // (persisted before the spawn so failed starts cool down) and the LEADER row.
     const rows = await events(dir);
-    expect(rows.at(-2)).toContain('PLANNER_TICK run reason=low-supply');
+    expect(rows.at(-3)).toContain('PLANNER_TICK run reason=low-supply');
+    expect(rows.at(-2)).toContain('PLANNER_REQUEST restock');
     expect(rows.at(-1)).toContain('LEADER cmp ok');
     const logs = await readdir(join(dir, 'supervisor'));
     expect(logs.filter((name) => /^run\..*\.log$/.test(name))).toHaveLength(1);
