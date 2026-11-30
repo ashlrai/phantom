@@ -10,7 +10,7 @@ import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtim
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
-import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
+import type { NodeBeatWatchDeps } from './node-beat-watch.js';
 
 export interface NodeFleetDeps {
   store?: NodesStore;
@@ -861,6 +861,10 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // cmdNodePool above carry the worker's own sample, and watch beats arrive
     // here already measured, so neither is touched twice.
     if (verb === 'beat') {
+      // Loaded only for a paced beat. A static import pulls capacity sampling
+      // and the store lock into every fleet verb, including the bootstrap
+      // planner's refusal of `join`, which must not touch the filesystem.
+      const { beatMeasurementFlags } = await import('./node-beat-watch.js');
       for (const [name, value] of beatMeasurementFlags(flag => flags.has(flag), deps.beatSample ?? {})) flags.set(name, value);
     }
     const out = runNodeFleet(verb, flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true, joinAuth });

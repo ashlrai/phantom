@@ -7,10 +7,30 @@ vi.mock('node:child_process', () => ({
   execFile: () => { throw new Error('No processes in the planner'); },
   spawn: () => { throw new Error('No processes in the planner'); },
 }));
-vi.mock('node:fs', () => ({
-  readFileSync: () => { throw new Error('No host reads in the planner'); },
-  writeFileSync: () => { throw new Error('No writes in the planner'); },
-}));
+// The fleet verb loader evaluates the store-lock module, which binds these
+// fs calls at import time. They still throw if a plan actually uses them.
+vi.mock('node:fs', () => {
+  const refuse = (name: string) => () => { throw new Error(`No host filesystem use in the planner (${name})`); };
+  return {
+    readFileSync: refuse('readFileSync'),
+    writeFileSync: refuse('writeFileSync'),
+    chmodSync: refuse('chmodSync'),
+    closeSync: refuse('closeSync'),
+    constants: {},
+    existsSync: refuse('existsSync'),
+    fchmodSync: refuse('fchmodSync'),
+    fstatSync: refuse('fstatSync'),
+    fsyncSync: refuse('fsyncSync'),
+    linkSync: refuse('linkSync'),
+    lstatSync: refuse('lstatSync'),
+    mkdirSync: refuse('mkdirSync'),
+    openSync: refuse('openSync'),
+    readSync: refuse('readSync'),
+    readdirSync: refuse('readdirSync'),
+    unlinkSync: refuse('unlinkSync'),
+    writeSync: refuse('writeSync'),
+  };
+});
 vi.mock('node:fs/promises', () => ({
   readFile: () => { throw new Error('No host reads in the planner'); },
   writeFile: () => { throw new Error('No writes in the planner'); },
