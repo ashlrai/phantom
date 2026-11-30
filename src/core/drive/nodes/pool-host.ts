@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from '../../cloud/store.js';
-import { privateDirectory } from '../../universe/artifacts.js';
+import { canonicalPath, privateDirectory } from '../../universe/artifacts.js';
 import { readStableRegularFile } from '../../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../../util/private-file-write.js';
 import { LocalNodesStore } from './local-store.js';
@@ -17,7 +17,7 @@ export interface PoolConfig {
   owner: string;
   node: string;
 }
-export function poolDirectory(): string { return privateDirectory(join(ashlrHome(), 'node-pool')); }
+export function poolDirectory(): string { return privateDirectory(canonicalPath(join(ashlrHome(), 'node-pool'))); }
 function writePrivate(name: string, value: unknown): void {
   const root = poolDirectory();
   writePrivateFileAtomically(join(root, `${name}.${randomUUID()}.tmp`), join(root, name), JSON.stringify(value) + '\n',
@@ -36,6 +36,10 @@ export function readPoolConfig(): PoolConfig | null {
       Object.keys(config).sort().join() !== 'backup,node,owner,primary,role') throw new Error('Invalid node pool config');
   return config;
 }
+export function canWriteStandingGrantHere(): boolean {
+  try { return readPoolConfig()?.role !== 'worker'; }
+  catch { return false; }
+}
 export function configurePool(config: PoolConfig): void {
   if (!['primary', 'backup', 'worker'].includes(config.role) || !validSshHost(config.primary) || !validSshHost(config.backup) ||
       config.primary === config.backup || !validId(config.node) || !validId(config.owner)) throw new Error('Invalid node pool config');
@@ -46,7 +50,7 @@ export function configurePool(config: PoolConfig): void {
 
 export interface NodeRpcRequest { kind: 'client' | 'witness'; request: PoolRequest }
 export type NodeSsh = (host: string, request: unknown) => unknown;
-export function parsePoolReply(value: unknown): PoolReply {
+function parsePoolReply(value: unknown): PoolReply {
   const r = value as PoolReply;
   if (!r || r.schemaVersion !== 1 || !['primary', 'backup'].includes(r.active) || !Number.isSafeInteger(r.epoch) ||
       r.epoch < 1 || typeof r.demoted !== 'boolean' || !r.result || typeof r.result !== 'object') throw new Error('Invalid node pool reply');

@@ -13,13 +13,16 @@ phm node worker --runner /absolute/path/to/reviewed-node-runner --json
 
 The first join derives the node ID from the hostname; use `--node mac-air` when
 an explicit ID is needed. Repeat join rechecks saved configuration. Worker runs
-one bounded batch using a host-owned runner: up to two concurrent jobs on the
-16 GiB Air or one on the 8 GiB Pro under one node session. It waits for all
-started slots, then leaves. No runner or permanent supervisor is installed.
-Pressure, swap, low disk or unknown telemetry holds admission. The disk sample
-covers the home filesystem; the runner's DISKGUARD must cover checkout and
-artifact volumes too. Pressure checks target three seconds, subject to bounded
-synchronous telemetry and SSH delays. Keep iPad and phone as mobile controls.
+one bounded batch using a host-owned runner: up to eleven concurrent jobs on the
+16 GiB Air or four on the 8 GiB Pro under one node session (the advertised
+codex-file slot budget; each claimed job's pack re-checks with its own). It
+waits for all started slots, then leaves. No runner or permanent supervisor is
+installed. Kernel memory pressure other than normal, low or unmeasured disk, or
+unknown telemetry holds admission — swap in use and raw free percentage alone
+do not. The disk sample covers the home filesystem; the runner's DISKGUARD
+must cover checkout and artifact volumes too. Pressure checks target three
+seconds, subject to bounded synchronous telemetry and SSH delays. Keep iPad
+and phone as mobile controls.
 
 ## Reviewed configuration, local credentials
 

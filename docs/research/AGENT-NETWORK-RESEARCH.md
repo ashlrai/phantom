@@ -70,7 +70,7 @@ a plain-English section in `docs/AGENT-NETWORK.md`, a copy-paste example, and
 entries in `docs/llms.txt` and `AGENTS.md`. Existing safe contract inspection:
 
 ```sh
-npm run dev -- agents bus contract --json
+npx tsx src/cli/index.ts agents bus contract --json
 ```
 
 ## A2A and MCP mapping

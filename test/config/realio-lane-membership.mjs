@@ -43,6 +43,8 @@ export const REAL_IO_LANE_TIMEOUT_MS = 60_000;
  * lane by default instead of silently rejoining the flaky pile.
  */
 export const REAL_IO_TEST_FILES = [
+  'test/worktree-bridge-evidence.test.ts', // Advances a real origin/master ref and verifies cache invalidation.
+  'test/install-process.test.ts', // Runs isolated real Node and npm child processes.
   'test/update-release-directory.test.ts', // Extracts real archives and smoke-tests a candidate executable.
   'test/channel-health-ingress-failure-322s.test.ts', // Spawns real ingress health probes.
   'test/comms-confirm-http-original-264s.test.ts', // Runs confirmation transport child processes.
@@ -64,6 +66,7 @@ export const REAL_IO_TEST_FILES = [
   'test/auto-tag-gate-split.test.ts', // Executes the auto-tag workflow step in real Bash children.
   'test/channel-health-slack-binding-338.test.ts', // Spawns real Slack process fixtures and reads private durable stores.
   'test/lane-placement-recut509.test.ts', // Runs Python lane-placement and process-snapshot regression suites.
+  'test/fleet-profile.test.ts', // Runs Python against fake package and login binaries.
   'test/m30.ci.test.ts', // Runs real Bash workflow checks and native tsgo compiler children.
   'test/mcp/fleet-job-current-snapshot-04-sqc1.test.ts', // Creates real Git history for MCP snapshot replay reads.
   'test/no-stray-source-artifacts-373.test.ts', // Runs git ls-files to inspect tracked source artifacts.
@@ -530,6 +533,7 @@ export const REAL_IO_TEST_FILES = [
   'test/universe-controller-not-started-integration.test.ts', // post-intent cancellation, verified no-call settlement and restart without replay
   'test/universe-campaign-owned.test.ts', // exact private execution leases and campaign admission authority
   'test/universe-integration-evaluate.test.ts', // real private candidate artifacts with injected evaluation and ledger faults
+  'test/universe-sealed-integration-scenario.test.ts', // real Git composition, acceptance receipts, and local publication
   'test/universe-delivery-review.test.ts', // independent Git provenance and historical receipt review
   'test/universe-graph-reader.test.ts', // targeted real Git/private-ledger graph observation
   'test/local-pack-universe-smoke.test.ts', // installed SDK/CLI contract with real Git fixtures
@@ -548,6 +552,7 @@ export const REAL_IO_TEST_FILES = [
   'test/universe-resource-quota-integration.test.ts', // inert native metadata capture before confined Universe generation
   'test/universe-capacity-wait-integration.test.ts', // parallel inert campaigns sharing collector and worker capacity
   'test/universe-local-refresh-integration.test.ts', // inert inventory and local-chat campaign lifecycle
+  'test/swarm-pilot-mac.test.ts', // disposable Git seed and real fixed shell oracles without provider contact
   'test/universe-campaign-readiness.test.ts', // immutable private campaign and evaluator readback
   'test/universe-supervision-integration.test.ts', // confined multi-campaign supervision and owned cleanup
   'test/universe-campaign-supervisor-restart.test.ts', // real campaign ledgers, admission and leases across foreground reinvocations
@@ -579,6 +584,7 @@ export const REAL_IO_TEST_FILES = [
   'test/improve-promote-redteam.test.ts', // measures a metric in a real temp git repo with a tracked hooks dir, and diffs real commits
   'test/improve-outcomes.test.ts', // measures a metric at two commits of a real temp git repo through real git worktrees and node
   'test/improve-observe.test.ts', // finds a revert in the log of a real temp git repo
+  'test/improve-measure-sync.test.ts', // real temp git checkouts and a real safe-git fetch/merge-base for the measurement pass
   'test/h2.swarm-resume.test.ts', // real swarm resume fixture (hermetic H-suite) — 4.1s slowest test in the quiet baseline
   'test/m233.partial-diff-on-timeout.test.ts', // real diff/timeout subprocess interaction — 3.3s slowest test in the quiet baseline
   'test/m482.release-artifact-contract.test.ts', // real npm pack/install release artifact contract (68.1s single test — keeps its own 180s override below) — 68.1s slowest test in the quiet baseline
@@ -837,6 +843,7 @@ export const REAL_IO_TEST_FILES = [
   'test/wiki-generate-315.test.ts', // real h1-fixture repos + a real commit per staleness case (repo wiki build/refresh)
   'test/wiki-ask-315.test.ts', // real h1-fixture repos, wiki + knowledge-index builds per case (repo wiki Ask)
   'test/wiki-api-315.test.ts', // binds a real loopback HTTP server over a real built wiki (Verse wiki routes)
+  'test/wiki-system-map.test.ts', // real git object reads, diffs and commit-pinned refreshes
   'test/verse-computer-api-315.test.ts', // 3.15: real loopback http server bind for the /api/verse/computer routes (desktop-control relay)
   'test/verse-browser-api-315.test.ts', // 3.15: real loopback http server bind for the /api/verse/browser routes (incl. the grant-authenticated MCP endpoint)
   'test/verse-agent-tools-api-315.test.ts', // 3.15 agent tools: real loopback http server bind for /api/verse/agent-tools (bearer MCP endpoint + stdio bridge relay)

@@ -49,8 +49,15 @@ describe('lane class share', () => {
     const read = vi.fn(async () => JSON.stringify(row('RQ-PHX-test', 'launch')));
     expect(await cmdFleetClassShare(['--hours', '3', '--json'], read, now)).toBe(0);
     expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ hours: 3, rows: [{ class: 'phx', launches: 1 }] });
+    // --hours=<N> is the inline spelling of the same flag; it reports the
+    // identical window the separate form does.
+    expect(await cmdFleetClassShare(['--hours=3', '--json'], read, now)).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[1]![0]))).toMatchObject({ hours: 3 });
     read.mockClear();
-    for (const args of [['--hours', '0'], ['--hours'], ['--wat'], ['--json', '--json']]) expect(await cmdFleetClassShare(args, read, now)).toBe(2);
+    for (const args of [['--hours', '0'], ['--hours'], ['--wat'], ['--json', '--json'],
+      ['--hours='], ['--hours=0'], ['--hours=abc'], ['--hours=3', '--hours=4'], ['--json=x']]) {
+      expect(await cmdFleetClassShare(args, read, now)).toBe(2);
+    }
     expect(read).not.toHaveBeenCalled();
   });
 

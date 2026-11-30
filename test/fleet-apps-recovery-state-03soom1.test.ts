@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +28,26 @@ describe('retained recovery invocations', () => {
     expect(result.invocations.map(row => row.terminalOutcome)).toEqual(['completed', null]);
     expect(result.invocations[0]).toMatchObject({ observedApps: ['Phantom'], recoveries: 2 });
     expect(result.invocations[0]!.latestCursor).toBeGreaterThan(result.invocations[1]!.latestCursor);
+  });
+  it('scans retained history past a damaged row and reports the verified skipped count', async () => {
+    const dir = root(), a = createAppsWatchPublisher(dir);
+    expect(a(observation)).toBe(true);
+    expect(a({ kind: 'apps-watch.summary.v1', apps: ['Phantom'], outcome: 'completed', cycles: 1,
+      recoveries: 0, consecutiveFailures: 0, totalFailedCycles: 1, lastObservedState: observation.observedState })).toBe(true);
+    // A malformed retained row is skipped and counted, never fatal — the
+    // strict writer path still refuses the same store.
+    const file = join(dir, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+    snapshot.rows.splice(1, 0, { cursor: 'x', receivedAt: 0, envelope: { id: 'broken' } });
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    const page = readAppsRecoveryHistory(dir, 0, 100);
+    expect(page).toMatchObject({ availability: 'available', skipped: 1, hasMore: false });
+    expect(page.events).toHaveLength(2);
+    const projection = readAppsRecoveryInvocations(dir);
+    expect(projection).toMatchObject({ availability: 'available', skipped: 1, scannedEvents: 2 });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetAppsRecoveryState(['--root', dir, '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ availability: 'available', skipped: 1 });
   });
   it('distinguishes empty and unavailable and returns CLI status', async () => {
     const dir = root();

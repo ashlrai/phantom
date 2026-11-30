@@ -14,10 +14,11 @@
  * vision/leader-thread.ts `postLeaderMessage`, and the lock from
  * local-store-lock.ts. No new network code and no new channel sender.
  */
+import { appendFileSync, closeSync, constants, openSync } from 'node:fs';
 import { join } from 'node:path';
-import { fetchLatestRelease, observeMilestones, readPublicReleaseFeed, type MilestoneReader, type ReleaseRunner } from './release-live-notice.js';
+import { fetchLatestRelease, observeMilestones, readPublicReleaseFeed, type MilestoneObservation, type MilestoneReader, type ReleaseRunner } from './release-live-notice.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
-import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
+import { ensurePrivateDirectory, readPrivateFileCapped, readPrivateFileTailCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 
 const REPO = 'ashlrai/phantom';
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -80,24 +81,148 @@ export function parseReleaseAnnounceState(text: string | null): ReleaseAnnounceS
   } catch { return { ...EMPTY }; }
 }
 
+/** What one announce read observed: the announce-facing verdict plus the milestone detail behind it. */
+export interface LiveReleaseObservation {
+  /** Newest version and whether it is live; null when no valid newest release was read. */
+  release: ObservedRelease | null;
+  /** The milestone rows observeMilestones produced; empty when release is null. */
+  milestones: MilestoneObservation[];
+}
+
 /**
- * Newest published (non-draft) release and whether it is live: the release has
- * every declared desktop asset uploaded AND the public updater feed serves
- * that version. Anything unreadable is not live, never an error.
+ * Newest published (non-draft) release, whether it is live, and the milestone
+ * observations behind that verdict: the release has every declared desktop
+ * asset uploaded AND the public updater feed serves that version. Anything
+ * unreadable is not live, never an error.
  */
-export async function readLiveRelease(
+export async function readLiveReleaseObservation(
   run?: ReleaseRunner, feed: MilestoneReader = readPublicReleaseFeed, now: () => Date = () => new Date(),
-): Promise<ObservedRelease | null> {
+): Promise<LiveReleaseObservation> {
   const newest = await fetchLatestRelease(REPO, run);
-  if (!newest || newest.draft || newest.prerelease) return null;
+  if (!newest || newest.draft || newest.prerelease) return { release: null, milestones: [] };
   const version = newest.tag.replace(/^v/, '');
-  if (!SEMVER.test(version)) return null;
+  if (!SEMVER.test(version)) return { release: null, milestones: [] };
   const fact = await fetchLatestRelease(REPO, run, newest.tag);
   // Read the feed first: observeMilestones rejects evidence stamped after its `now`.
   let evidence: Awaited<ReturnType<MilestoneReader>> = null;
   try { evidence = await feed(REPO, newest.tag); } catch { evidence = null; }
-  const [published, feedReady] = await observeMilestones(REPO, newest.tag, fact, now(), async () => evidence);
-  return { version, live: published?.status === 'observed' && feedReady?.status === 'observed' };
+  const milestones = await observeMilestones(REPO, newest.tag, fact, now(), async () => evidence);
+  const [published, feedReady] = milestones;
+  return {
+    release: { version, live: published?.status === 'observed' && feedReady?.status === 'observed' },
+    milestones,
+  };
+}
+
+export async function readLiveRelease(
+  run?: ReleaseRunner, feed: MilestoneReader = readPublicReleaseFeed, now: () => Date = () => new Date(),
+): Promise<ObservedRelease | null> {
+  return (await readLiveReleaseObservation(run, feed, now)).release;
+}
+
+// ---------------------------------------------------------------------------
+// Observation journal — the only durable record of release→feed liveness.
+//
+// The announce pass is the fleet's only scheduled reader of the release
+// milestones (published assets uploaded, public updater feed serving the
+// version). Its verdict drives one owner-thread post per live release, but
+// the NOT-live case left no trace at all: a release whose feed never came
+// up looked identical to a quiet week — no announcement, no error, nothing
+// a fold could count. appendReleaseLiveObservation writes one bounded row
+// per announce read to <stateDir>/release-live-observations.jsonl so
+// src/core/improve/release-live-backlog.ts can fold a feed or publication
+// that stays dark across days into work.
+//
+// Rows carry ids, timestamps, closed status vocabularies and the
+// milestones' own reason strings — never message text, tokens or feed
+// payloads. Consecutive identical observations collapse to one row per
+// OBSERVATION_HEARTBEAT_MS so a persistently dark (or persistently live)
+// release cannot grow the file without bound; any status or reason change
+// writes immediately. The file is append-only evidence — readers take a
+// bounded tail, and a torn last line is skipped, never trusted.
+// ---------------------------------------------------------------------------
+
+export const RELEASE_LIVE_OBSERVATIONS_FILE = 'release-live-observations.jsonl';
+/** Newest tail the dedup read needs; one row is a few hundred bytes. */
+const OBSERVATIONS_DEDUP_TAIL_BYTES = 64 * 1024;
+/** Identical observations re-journal at most this often, keeping duration evidence without unbounded growth. */
+export const RELEASE_OBSERVATION_HEARTBEAT_MS = 30 * 60 * 1000;
+
+/** The observation journal inside an announce state dir (the Leader root in production). */
+export function releaseLiveObservationsPath(stateDir: string): string {
+  return join(stateDir, RELEASE_LIVE_OBSERVATIONS_FILE);
+}
+
+interface ObservationJournalRow {
+  v: 1;
+  at: string;
+  repo: string;
+  version: string;
+  live: boolean;
+  milestones: MilestoneObservation[];
+}
+
+/** The dedup signature: everything a row asserts except its timestamp. */
+function observationSignature(version: string, live: boolean, milestones: readonly MilestoneObservation[]): string {
+  return JSON.stringify([version, live, milestones.map(m => [m.stage, m.status, m.reason])]);
+}
+
+function parseObservationRow(line: string): { atMs: number; signature: string } | null {
+  let row: unknown;
+  try { row = JSON.parse(line); } catch { return null; }
+  if (row === null || typeof row !== 'object' || Array.isArray(row)) return null;
+  const r = row as Record<string, unknown>;
+  if (r['v'] !== 1 || typeof r['at'] !== 'string' || typeof r['version'] !== 'string' ||
+      typeof r['live'] !== 'boolean' || !Array.isArray(r['milestones'])) return null;
+  const atMs = Date.parse(r['at']);
+  if (!Number.isFinite(atMs)) return null;
+  const milestones = r['milestones'] as unknown[];
+  if (!milestones.every(m => m !== null && typeof m === 'object' && !Array.isArray(m) &&
+      typeof (m as Record<string, unknown>)['stage'] === 'string' &&
+      typeof (m as Record<string, unknown>)['status'] === 'string')) return null;
+  return { atMs, signature: observationSignature(r['version'], r['live'], milestones as MilestoneObservation[]) };
+}
+
+/**
+ * Append one observation row unless the newest retained row asserts the same
+ * verdict inside the heartbeat window. Best-effort by contract: callers wrap
+ * it so a journal problem can never stall the announce pass. Returns true
+ * when a row was appended.
+ */
+export function appendReleaseLiveObservation(
+  stateDir: string,
+  observation: LiveReleaseObservation,
+  now: Date = new Date(),
+): boolean {
+  const release = observation.release;
+  if (release === null || observation.milestones.length === 0) return false;
+  const path = releaseLiveObservationsPath(stateDir);
+  ensurePrivateDirectory(stateDir);
+  const signature = observationSignature(release.version, release.live, observation.milestones);
+  const tail = readPrivateFileTailCapped(path, OBSERVATIONS_DEDUP_TAIL_BYTES);
+  let unterminated = false;
+  if (tail !== null) {
+    const lines = tail.text.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!.trim();
+      if (line === '') continue;
+      const prior = parseObservationRow(line);
+      // A torn or foreign last line never blocks evidence: append anyway.
+      if (prior !== null && prior.signature === signature &&
+          now.getTime() - prior.atMs < RELEASE_OBSERVATION_HEARTBEAT_MS) return false;
+      break;
+    }
+    // A tail not ending in a newline means the last record is partial;
+    // terminate it so the new row never glues onto torn bytes.
+    unterminated = tail.text.length > 0 && !tail.text.endsWith('\n');
+  }
+  const row: ObservationJournalRow = {
+    v: 1, at: now.toISOString(), repo: REPO, version: release.version, live: release.live,
+    milestones: observation.milestones,
+  };
+  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  try { appendFileSync(fd, `${unterminated ? '\n' : ''}${JSON.stringify(row)}\n`); } finally { closeSync(fd); }
+  return true;
 }
 
 export interface ReleaseAnnounceDeps {
@@ -140,7 +265,11 @@ export async function runDefaultReleaseAnnouncement(): Promise<ReleaseAnnounceRe
   ]);
   return runReleaseAnnouncement({
     stateDir: memo.leaderRoot(),
-    readRelease: () => readLiveRelease(),
+    readRelease: async () => {
+      const observation = await readLiveReleaseObservation();
+      try { appendReleaseLiveObservation(memo.leaderRoot(), observation); } catch { /* evidence is best-effort */ }
+      return observation.release;
+    },
     readInstalled: update.readInstalledBundleVersion,
     post: text => { thread.postLeaderMessage({ channel: 'telegram', kind: 'update', text }); },
   });

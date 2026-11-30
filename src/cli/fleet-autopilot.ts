@@ -15,6 +15,7 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const USAGE = `Usage: phm fleet autopilot [--once] [--json] [--runs-dir <abs>] [--repo <owner/name>]...
 One bounded read-only planning cycle: reads queue/slots/admission state, computes lane utilization vs targets, picks the single highest-leverage gap and emits one proposed action (enqueue | hold-lane | no-op). Never mutates.
+A starved lane needs launchable supply: when the dispatcher's work-market inputs are readable, each lane's hinted ready rows are replayed through the shared market and only rows it would not reject count — a quota-exhausted or capability-less lane is blocked, not starved. Without that evidence the queue's ready count stands.
 --once marks a single cycle (the only mode today). --repo may repeat across distinct repo names to include the read-only \`gh pr list\` uncovered-conflicting-PR read; without it that gap class is unmeasured.`;
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -36,6 +37,7 @@ export function formatAutopilotReport(report: AutopilotReport): string {
       `running ${lane.running ?? '?'}/${lane.target ?? '?'}`,
       `queued ${lane.queued ?? '?'}`,
       lane.ready !== null ? `ready ${lane.ready}` : null,
+      lane.launchable !== null && lane.launchable !== lane.ready ? `launchable ${lane.launchable}` : null,
       lane.parked ? `parked ${lane.parked}` : null,
       lane.depWaiting ? `dep-waiting ${lane.depWaiting}` : null,
       lane.freeSlots !== null && lane.freeSlots > 0 ? `free ${lane.freeSlots}` : null,

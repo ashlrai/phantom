@@ -39,7 +39,7 @@
  *
  * Amendments in force: no --rebase/force-push/--admin/auto-merge/check
  * skipping anywhere; hold list read from its canonical file and held PRs are
- * never touched; only the seven repos and fleet-authored PRs; any gh error
+ * never touched; only signed fleet scope and fleet-authored PRs; any gh error
  * aborts the cycle with no retry (a local git or log-tail failure skips only
  * that PR); at most `cycleCap` new lines per cycle; `tier` must be one of
  * the queue tiers (queue-tier.ts) — any other value throws before any read
@@ -50,25 +50,29 @@
  */
 
 import { assertQueueTier, QUEUE_TIER_SCOPE } from './queue-tier.js';
+import { asDriveRecord, isDriveRecord } from './pool-routing.js';
+import {
+  FLEET_AUTHOR,
+  REFIX_CYCLE_CAP,
+  REFIX_WINDOW_MS,
+  isPrSecurityPinned,
+  pruneOldestEntries,
+  repoShortName,
+  securityPinnedPath,
+} from './refix-loop.js';
 import { collapseJobOutcomes, type JobOutcome } from '../queue/job-outcomes.js';
 import { clusterKey, fileClusters } from '../fleet/rebase-order.js';
 
-export const QUEUEGEN_CYCLE_CAP = 20;
-export const QUEUEGEN_PR_WINDOW_MS = 24 * 60 * 60 * 1000;
-export const QUEUEGEN_FLEET_AUTHOR = 'ashlr-fleet[bot]';
+export { securityPinnedPath };
+
+export const QUEUEGEN_PR_WINDOW_MS = REFIX_WINDOW_MS;
 export const QUEUEGEN_SECURITY_PIN = '[Security pin required]';
-export const QUEUEGEN_TEXT_CAP = 560;
+const QUEUEGEN_TEXT_CAP = 560;
 /** Same-evidence attempts that all came back empty before a candidate is suppressed. */
 export const QUEUEGEN_EMPTY_STREAK = 2;
 /** Emission records kept per PR; oldest fall off first. */
-export const QUEUEGEN_HISTORY_CAP = 8;
-
-/** The seven approved repos; no discovery or expansion. */
-export const QUEUEGEN_REPOS = [
-  'ashlrai/phantom', 'ashlrai/phantom-secrets', 'ashlrai/locus',
-  'ashlrai/lexicon', 'ashlrai/ashlr-md', 'ashlrai/ashlr-stack',
-  'ashlrai/ashlr-plugin',
-] as const;
+const QUEUEGEN_HISTORY_CAP = 8;
+export const QUEUEGEN_FRESHNESS_PERIOD_MS = 7 * 24 * 60 * 60 * 1_000;
 
 export interface QueuegenPr {
   number: number;
@@ -128,9 +132,11 @@ export interface QueuegenIo {
   conflictFiles(repo: string, pr: QueuegenPr): string[];
   /** Existing queue job ids; a malformed line must throw (fail closed). */
   readQueueIds(): Set<string>;
+  /** Active job ids guard against overlapping freshness work across periods. */
+  readActiveFreshnessIds?(): ReadonlySet<string>;
   /** Repo#PR keys occupied by live rebases, plus terminal failed/cancelled job ids. */
   readRebaseWork(): { active: ReadonlySet<string>; failed: ReadonlySet<string> };
-  appendQueueLine(line: string): void;
+  appendQueueLine(line: string, repo: string): void;
   /** Canonical hold list as "<short>#<n>" entries; must throw if unreadable. */
   readHoldList(): Set<string>;
   /**
@@ -149,6 +155,7 @@ export interface QueuegenIo {
 
 export interface QueuegenOptions {
   repos?: readonly string[];
+  freshness?: boolean;
   cycleCap?: number;
   windowMs?: number;
   fleetAuthors?: readonly string[];
@@ -168,18 +175,46 @@ export interface QueuegenSummary {
 }
 
 const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
-const shortName = (repo: string): string => repo.split('/').pop() ?? repo;
+
+const FRESHNESS_WORK = {
+  DOCS: 'Check docs, generated navigation, and README examples against current code and CLI help. Verify commands and flags with the project docs checks. Report evidence and propose a focused docs update only for confirmed drift. In BRIDGE_NOTES.md put exactly one standalone line: FRESHNESS: clean, FRESHNESS: drift, or FRESHNESS: unknown.',
+  SITE: 'Check configured production deployment revision and public endpoint health against the default branch. Use existing deployment evidence and read-only probes. In BRIDGE_NOTES.md put exactly one standalone line: FRESHNESS: healthy, FRESHNESS: stale, FRESHNESS: unhealthy, FRESHNESS: unknown, or FRESHNESS: not-configured. Keep private evidence local and route any repair through existing review and deployment gates.',
+};
+
+function enqueueFreshness(
+  io: QueuegenIo,
+  repos: readonly string[],
+  now: number,
+  cycleCap: number,
+  queueIds: Set<string>,
+  summary: QueuegenSummary,
+): void {
+  const period = Math.floor(now / QUEUEGEN_FRESHNESS_PERIOD_MS);
+  const active = new Set([...(io.readActiveFreshnessIds?.() ?? [])].map((id) => id.replace(/-\d+$/u, '')));
+  for (const repo of repos) {
+    const short = repoShortName(repo);
+    for (const [kind, goal] of Object.entries(FRESHNESS_WORK)) {
+      const family = `RQ-${kind}-FRESHNESS-${short}`;
+      const id = `${family}-${period}`;
+      if (queueIds.has(id) || active.has(family)) {
+        summary.deduped++;
+        continue;
+      }
+      if (summary.emitted >= cycleCap) {
+        summary.capped = true;
+        return;
+      }
+      const { maxFiles, maxLines } = QUEUE_TIER_SCOPE.work;
+      const tools = kind === 'SITE' ? 'git|gh' : 'git';
+      io.appendQueueLine(`- READY ${id} (P2, pool=any, tier=work, repo=${short}, needs=${tools}, data_class=internal, max_cost_class=included, max-files=${maxFiles}, size<=${maxLines}): ${goal}`, repo);
+      queueIds.add(id);
+      summary.emitted++;
+      io.log(`QUEUEGEN_FRESHNESS ${id}`);
+    }
+  }
+}
 export const isFailing = (check: QueuegenCheck): boolean =>
   check.status === 'completed' && check.conclusion !== null && FAILING.has(check.conclusion);
-
-/** `.github` segment, publish.sh basename, or a segment containing the token. */
-export function securityPinnedPath(path: string): boolean {
-  return path.split('/').some((segment) => {
-    const s = segment.toLowerCase();
-    return s === '.github' || s === 'publish.sh' ||
-      /dispatchd|git[-_]safe|scrub|reap/.test(s);
-  });
-}
 
 /* First error line — the dispatchd ERRLINE contract: a narrow primary set,
  * then common failure markers as fallback; usage/rollup noise never counts. */
@@ -253,17 +288,17 @@ const hhmm = (now: number): string => {
   return `${String(stamp.getHours()).padStart(2, '0')}:${String(stamp.getMinutes()).padStart(2, '0')}`;
 };
 
-export function fixupId(repo: string, pr: QueuegenPr): string {
-  return `RQ-FIXUP-${shortName(repo)}-${pr.number}-${pr.headSha.slice(0, 7)}`;
+function fixupId(repo: string, pr: QueuegenPr): string {
+  return `RQ-FIXUP-${repoShortName(repo)}-${pr.number}-${pr.headSha.slice(0, 7)}`;
 }
 export function rebaseId(repo: string, pr: QueuegenPr): string {
-  return `RQ-REBASE-${shortName(repo)}-${pr.number}-${pr.headSha.slice(0, 7)}`;
+  return `RQ-REBASE-${repoShortName(repo)}-${pr.number}-${pr.headSha.slice(0, 7)}`;
 }
 
 export function fixupLine(repo: string, pr: QueuegenPr, check: QueuegenCheck, file: string, err: string, pinned: boolean, stamp: string, opts: Required<Pick<QueuegenOptions, 'fixupPriority' | 'pool' | 'tier'>>): string {
   const tier = assertQueueTier(opts.tier);
   const scope = QUEUE_TIER_SCOPE[tier];
-  const short = shortName(repo);
+  const short = repoShortName(repo);
   const text = `FIXUP ${short}#${pr.number} branch=${noWs(pr.headRef, 120)} head=${noWs(pr.headSha.slice(0, 7), 12)} file=${noWs(file, 200)} check="${quoted(check.name, 120)}" acceptance="${quoted(acceptanceCommand(file), 200)}" err="${quoted(err, 180)}": fix the failing required check in the named file and push to the head branch. https://github.com/${repo}/pull/${pr.number}`;
   // The pin leads the truncated body so the 560-char cap can never cut it.
   return `- READY ${fixupId(repo, pr)} (${opts.fixupPriority}, pool=${opts.pool}, tier=${tier}, repo=${short}, after none, queuegen ${stamp}, max-files=${scope.maxFiles}, size<=${scope.maxLines}): ${pinned ? `${QUEUEGEN_SECURITY_PIN} ` : ''}${singleLine(text)}`;
@@ -272,7 +307,7 @@ export function fixupLine(repo: string, pr: QueuegenPr, check: QueuegenCheck, fi
 export function rebaseLine(repo: string, pr: QueuegenPr, conflicts: readonly string[], pinned: boolean, stamp: string, opts: Required<Pick<QueuegenOptions, 'rebasePriority' | 'pool' | 'tier'>>, cluster?: string): string {
   const tier = assertQueueTier(opts.tier);
   const scope = QUEUE_TIER_SCOPE[tier];
-  const short = shortName(repo);
+  const short = repoShortName(repo);
   const shown = conflicts.slice(0, 8);
   const suffix = conflicts.length > shown.length ? ` +${conflicts.length - shown.length} more` : '';
   const file = shown[0] ?? '';
@@ -282,23 +317,18 @@ export function rebaseLine(repo: string, pr: QueuegenPr, conflicts: readonly str
 
 }
 
-function emptyState(): QueuegenState {
-  return { v: 1, emitted: {} };
-}
-
 const boundedText = (value: unknown, max: number): string | undefined =>
   typeof value === 'string' && value.length > 0 && value.length <= max && !/[^\x20-\x7E]/.test(value)
     ? value : undefined;
 
 function normalizeEmission(entry: unknown): QueuegenEmission | null {
-  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
-  const e = entry as Record<string, unknown>;
-  if (typeof e['id'] !== 'string' || !Number.isSafeInteger(e['at'])) return null;
-  const headSha = boundedText(e['headSha'], 64);
-  const check = boundedText(e['check'], 200);
-  const file = boundedText(e['file'], 400);
+  if (!isDriveRecord(entry)) return null;
+  if (typeof entry['id'] !== 'string' || typeof entry['at'] !== 'number' || !Number.isSafeInteger(entry['at'])) return null;
+  const headSha = boundedText(entry['headSha'], 64);
+  const check = boundedText(entry['check'], 200);
+  const file = boundedText(entry['file'], 400);
   return {
-    id: e['id'], at: e['at'] as number,
+    id: entry['id'], at: entry['at'],
     ...(headSha ? { headSha } : {}), ...(check ? { check } : {}), ...(file ? { file } : {}),
   };
 }
@@ -309,9 +339,9 @@ function normalizeEmission(entry: unknown): QueuegenEmission | null {
  * Malformed records and evidence fields are dropped, never thrown over.
  */
 export function normalizeState(value: unknown): QueuegenState {
-  const state = emptyState();
-  const row = (value ?? {}) as Record<string, unknown>;
-  for (const [key, entry] of Object.entries((row['emitted'] ?? {}) as Record<string, unknown>)) {
+  const state: QueuegenState = { v: 1, emitted: {} };
+  const row = asDriveRecord(value);
+  for (const [key, entry] of Object.entries(asDriveRecord(row['emitted']))) {
     const records = (Array.isArray(entry) ? entry : [entry])
       .map(normalizeEmission).filter((e): e is QueuegenEmission => e !== null);
     if (records.length === 0) continue;
@@ -328,11 +358,7 @@ function prune(state: QueuegenState, cap = 8_192): void {
       state.emitted[key] = state.emitted[key]!.slice(0, QUEUEGEN_HISTORY_CAP);
     }
   }
-  const keys = Object.keys(state.emitted);
-  if (keys.length > cap) {
-    keys.sort((a, b) => (state.emitted[a]![0]?.at ?? 0) - (state.emitted[b]![0]?.at ?? 0))
-      .slice(0, keys.length - cap).forEach((k) => delete state.emitted[k]);
-  }
+  pruneOldestEntries(state.emitted, (entries) => entries[0]?.at ?? 0, cap);
 }
 
 /**
@@ -382,10 +408,10 @@ function countEmptyStreak(
  * checkLogTail failure skips only its PR. State is still saved.
  */
 export function runQueuegenCycle(io: QueuegenIo, options: QueuegenOptions = {}): QueuegenSummary {
-  const repos = options.repos ?? QUEUEGEN_REPOS;
-  const cycleCap = options.cycleCap ?? QUEUEGEN_CYCLE_CAP;
+  const repos = options.repos ?? [];
+  const cycleCap = options.cycleCap ?? REFIX_CYCLE_CAP;
   const windowMs = options.windowMs ?? QUEUEGEN_PR_WINDOW_MS;
-  const authors = options.fleetAuthors ?? [QUEUEGEN_FLEET_AUTHOR];
+  const authors = options.fleetAuthors ?? [FLEET_AUTHOR];
   const emit = {
     fixupPriority: options.fixupPriority ?? 'P1',
     rebasePriority: options.rebasePriority ?? 'P0',
@@ -434,8 +460,10 @@ export function runQueuegenCycle(io: QueuegenIo, options: QueuegenOptions = {}):
     return outcomes;
   };
   try {
+    if (options.freshness) enqueueFreshness(io, repos, now, cycleCap, queueIds, summary);
     outer:
     for (const repo of repos) {
+      if (summary.capped) break;
       let prs: QueuegenPr[];
       try {
         prs = io.listPullRequests(repo).slice().sort((a, b) => a.number - b.number);
@@ -450,7 +478,7 @@ export function runQueuegenCycle(io: QueuegenIo, options: QueuegenOptions = {}):
         const key = clusterKey(members.map((m) => m.number));
         for (const m of members) clusterOf.set(m.number, key);
       }
-      const short = shortName(repo);
+      const short = repoShortName(repo);
       for (const pr of prs) {
         if (summary.emitted >= cycleCap) { summary.capped = true; break outer; }
         if (!authors.includes(pr.author) || pr.inMergeQueue ||
@@ -470,7 +498,7 @@ export function runQueuegenCycle(io: QueuegenIo, options: QueuegenOptions = {}):
           io.log(`QUEUEGEN_DEDUP ${key}`);
           continue;
         }
-        const pinned = pr.filesTruncated || pr.files.some(securityPinnedPath);
+        const pinned = isPrSecurityPinned(pr);
         const baseId = dirty ? rebaseId(repo, pr) : fixupId(repo, pr);
         let id = baseId;
         for (let retry = 1; dirty && rebaseWork.failed.has(id); retry++) id = `${baseId}-retry${retry}`;
@@ -526,7 +554,7 @@ export function runQueuegenCycle(io: QueuegenIo, options: QueuegenOptions = {}):
           io.log(`QUEUEGEN_EMPTY_STREAK ${key}`);
           continue;
         }
-        io.appendQueueLine(line);
+        io.appendQueueLine(line, repo);
         if (dirty) activeRebases.add(key);
         history.unshift({ id, at: now, headSha: pr.headSha, check: checkName, file });
         state.emitted[key] = history;

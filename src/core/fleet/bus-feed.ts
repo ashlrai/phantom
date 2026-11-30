@@ -18,6 +18,20 @@ export interface FleetBusFeedV1 {
   /** The hop log contains no timestamps, so this is always null. */
   lastHopAt: string | null;
   events: BusFeedEvent[];
+  /**
+   * Parsed dispatch events the `limit` slice did not return, counted inside
+   * the scanned tail window only — a byte-cut file (`eventsWindowed`) or a
+   * torn final row (`sources.events: 'degraded'`) can hide more, so this is
+   * the proven omitted count, never a total. Null when the events source
+   * could not be read: unknown stays null, never a guessed 0.
+   */
+  eventsOmitted: number | null;
+  /**
+   * The events file exceeded the read window, so older events were never
+   * observed and `eventsOmitted` covers only the scanned tail; their count
+   * is unknowable from this read. Null when the source could not be read.
+   */
+  eventsWindowed: boolean | null;
   sources: { hops: BusFeedSourceState; events: BusFeedSourceState };
 }
 /** `eventsFile` overrides the default `<runsDir>/dispatch-events.log`, for callers that walk the candidate paths. */
@@ -69,7 +83,7 @@ export function parseDispatchEvents(text: string): BusFeedEvent[] {
   return events.reverse().filter((event) => event.kind !== 'other' || fillers-- > 0).reverse();
 }
 
-async function tail(file: () => string): Promise<{ state: BusFeedSourceState; text: string }> {
+async function tail(file: () => string): Promise<{ state: BusFeedSourceState; text: string | null; byteTruncated: boolean }> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(file(), 'r');
@@ -87,9 +101,16 @@ async function tail(file: () => string): Promise<{ state: BusFeedSourceState; te
     const partialFinalRow = text.length > 0 && !text.endsWith('\n');
     if (partialFinalRow) text = text.slice(0, text.lastIndexOf('\n') + 1);
     if (offset > 0) text = text.includes('\n') ? text.slice(text.indexOf('\n') + 1) : '';
-    return { state: partialFinalRow ? 'degraded' : 'healthy', text };
+    // `text: null` would mean the read failed; a successful tail always
+    // returns the definitive complete rows of its window, even when the
+    // window itself cut the file (`byteTruncated`) or dropped a torn row.
+    return { state: partialFinalRow ? 'degraded' : 'healthy', text,
+      byteTruncated: offset > 0 };
   } catch (error) {
-    return { state: !handle && (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded', text: '' };
+    const missing = !handle && (error as NodeJS.ErrnoException).code === 'ENOENT';
+    // A missing file is a verified-empty source; any other failure leaves
+    // the tail unobserved (null text), so coverage stays unknown, never 0.
+    return { state: missing ? 'missing' : 'degraded', text: missing ? '' : null, byteTruncated: false };
   } finally { await handle?.close().catch(() => undefined); }
 }
 
@@ -100,7 +121,15 @@ export async function readFleetBusFeed(opts: BusFeedOptions = {}): Promise<Fleet
   const hopState: BusFeedSourceState = hops.status === 'missing' ? 'missing' :
     hops.status === 'unreadable' || hops.invalidRows > 0 || hops.partialFinalRow ||
     hops.byteTruncated || hops.rowTruncated ? 'degraded' : 'healthy';
+  const parsed = events.text === null ? [] : parseDispatchEvents(events.text);
+  const shown = parsed.slice(-limit);
+  // Coverage is reported only when the tail read produced definitive text —
+  // a verified-missing file counts as observed-empty (0 omitted, no window),
+  // while an unreadable one leaves both fields null rather than inventing 0.
+  const observed = events.text !== null;
   return { v: 1, hops: hops.hops, hopsDropped: hops.invalidRows + Number(hops.partialFinalRow),
-    lastHopAt: null, events: parseDispatchEvents(events.text).slice(-limit),
+    lastHopAt: null, events: shown,
+    eventsOmitted: observed ? parsed.length - shown.length : null,
+    eventsWindowed: observed ? events.byteTruncated : null,
     sources: { hops: hopState, events: events.state } };
 }
