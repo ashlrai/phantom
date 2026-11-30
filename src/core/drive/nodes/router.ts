@@ -105,8 +105,14 @@ function versionCapNote(versioned: string[]): string {
  * for the owner fix. */
 function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[]): string {
   const requires = job.requires ?? [];
+  const needsGh = requires.includes('gh');
   const missing = (n: NodeRecord) => requires.filter(c => !(n.caps ?? []).includes(c)).length;
-  const best = candidates.reduce((a, b) => (missing(b) < missing(a) ? b : a));
+  // A rejoin adds caps; it does not fix gh auth. A node that would still refuse
+  // on auth after the rejoin ranks behind one the rejoin actually unblocks.
+  // Candidates arrive id-sorted and the comparison is strict, so equal scores
+  // keep the lowest id.
+  const score = (n: NodeRecord) => missing(n) + (needsGh && n.auth !== 'ok' ? 1000 : 0);
+  const best = candidates.reduce((a, b) => (score(b) < score(a) ? b : a));
   const versioned = requires.filter(isVersionCap);
   const caps = [...new Set([...(best.caps ?? []).filter(c => !isVersionCap(c)),
     ...requires.filter(c => !isVersionCap(c))])];

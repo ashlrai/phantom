@@ -345,7 +345,8 @@ leaving a bare `--probe-auth` that fails as missing-flag). When nodes in the
 scope block for different reasons the plan prefers the runnable fix: a node
 stopped at the `gh` auth fence was never measured for room, so the auth fix is
 printed ahead of a capacity wait that only the already-eligible nodes could
-satisfy. A capacity block names what actually refuses the job: a
+satisfy. The caps rejoin prefers a node that would not still refuse on `gh`
+auth after the rejoin. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
 hold (memory or disk pressure, unmeasured); a node whose advertised bound is
 zero while nothing runs on it says it advertises zero job slots and points at

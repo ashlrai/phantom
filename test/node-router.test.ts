@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DriveNodes, LocalNodesStore, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
+import { initializePool } from '../src/core/drive/nodes/pool.js';
 import { probeLocalAuth } from '../src/core/drive/nodes/auth-probe.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { localPhmVersion, versionCap } from '../src/core/drive/nodes/phm-version.js';
@@ -819,4 +820,74 @@ describe('local auth probe', () => {
     expect(probeLocalAuth(run as never, deps)).toBe('ok');
     expect(run).toHaveBeenCalledWith('/opt/homebrew/bin/gh', ['auth', 'status'], expect.objectContaining({ stdio: 'ignore' }));
   });
+});
+
+describe('carried G02 plan behavior', () => {
+    it('the caps fix names a live node and prints its rejoin command', () => {
+      const f = fixture();
+      f.box.join('mac-1', { owners: ['o', 'ops'], caps: ['build'], slots: 2 });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh', 'build'] });
+      const route = f.box.plan('o')[0]!;
+      expect(route.nodeId).toBeNull();
+      // The rejoin names the live node and keeps every advertised owner, cap and
+      // slot. The command stays a single join so the standalone path can append
+      // --watch; a leave chained in front of it would break that tail.
+      expect(route.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1 --owner o,ops --caps build,gh --slots 2');
+    });
+
+    it('the caps fix prefers a caps-only node over one that would still refuse on auth', () => {
+      const f = fixture();
+      const blocked = f.box.join('auth-blocked', { owners: ['o'], caps: ['build'] })!;
+      f.box.heartbeat(blocked, { auth: 'missing' });
+      const clean = f.box.join('caps-only', { owners: ['o'], caps: ['build', 'gh'], slots: 1 })!;
+      f.box.heartbeat(clean, { auth: 'ok' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh', 'build', 'codex'] });
+      const route = f.box.plan('o')[0]!;
+      // caps-only misses codex alone and its gh auth is ok; auth-blocked misses
+      // gh and codex and would still refuse on auth after a rejoin.
+      expect(route.fix).toContain('On caps-only, rejoin with:');
+      expect(route.fix).not.toContain('auth-blocked');
+
+      // Equal missing-cap counts: id order would name auth-blocked, but the
+      // rejoin would leave that node refused on auth.
+      const g = fixture();
+      const still = g.box.join('auth-blocked', { owners: ['o'], caps: ['build'] })!;
+      g.box.heartbeat(still, { auth: 'missing' });
+      const ready = g.box.join('caps-only', { owners: ['o'], caps: ['other'] })!;
+      g.box.heartbeat(ready, { auth: 'ok' });
+      g.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const tie = g.box.plan('o')[0]!;
+      expect(tie.fix).toContain('On caps-only, rejoin with:');
+      expect(tie.fix).not.toContain('auth-blocked');
+    });
+
+    it('the auth fix names the node and prints a runnable probe beat', () => {
+      const f = fixture();
+      const s = f.box.join('gh-box', { owners: ['o'], caps: ['gh'] })!;
+      f.box.heartbeat(s, { auth: 'missing' });
+      f.box.enqueue('j', { owner: 'o', requires: ['gh'] });
+      const route = f.box.plan('o')[0]!;
+      expect(route.nodeId).toBeNull();
+      expect(route.fix).toContain('gh auth login');
+      expect(route.fix).toContain(`phm node beat --node gh-box --session ${s.session} --probe-auth`);
+    });
+
+    it('a pool witness does not print a probe beat for another machine', () => {
+      const f = fixture();
+      initializePool(f.store, 'primary-mac', 'backup-mac', 1_000);
+      f.box.join('mac-1', { owners: ['o1'], caps: ['build'] });
+      const gh = f.box.join('gh-box', { owners: ['o2'], caps: ['gh'] })!;
+      f.box.heartbeat(gh, { auth: 'missing' });
+      f.box.enqueue('j-caps', { owner: 'o1', requires: ['gh'] });
+      f.box.enqueue('j-auth', { owner: 'o2', requires: ['gh'] });
+      const plan = f.box.plan();
+      const caps = plan.find(r => r.jobId === 'j-caps')!;
+      const auth = plan.find(r => r.jobId === 'j-auth')!;
+      expect(caps.nodeId).toBeNull();
+      expect(caps.fix).toContain('On mac-1, rejoin with: phm node join --node mac-1');
+      expect(auth.nodeId).toBeNull();
+      expect(auth.fix).toContain('gh auth login');
+      // A witness must not probe auth: that beat would read this machine, not the node's.
+      expect(auth.fix).not.toContain('phm node beat');
+    });
 });
