@@ -610,6 +610,40 @@ describe('listBusClaims', () => {
     expect(listed.job).toBeUndefined();
   });
 
+  it('reports the feed scan skipped count behind the jobs and job joins', () => {
+    const root = tempDir('v2claim-skipped-');
+    const post = { kind: 'work.post', jobId: 'RQ-JOB', title: 'T', repo: 'a/b',
+      claimKeys: ['queue:RQ-JOB'], provider: 'devin' };
+    expect(appendBusInbox({ id: 'w-post-s', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
+    // A second retained row that is no feed receipt — damaged below.
+    expect(appendBusInbox({ id: 'w-mail-s', from: 'agent-1', to: 'peer-1', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'hi' } }, { root, now: () => NOW }).status).toBe('posted');
+    acquire('queue:RQ-JOB', 'worker-1', 600_000, 'op-1', root);
+
+    // Clean store: the feed join proves zero skipped rows.
+    expect(listBusClaims({ root, now: NOW, jobs: true }))
+      .toMatchObject({ status: 'ok', feed: 'ok', skipped: 0 });
+    // No feed read ran, so no coverage field exists at all.
+    const plain = listBusClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain).not.toHaveProperty('skipped');
+
+    // Damage the non-feed row: the tolerant scan skips and counts it, and the
+    // jobs annotation still resolves the surviving work.post.
+    damageBusInboxRow(root, 1);
+    const listed = listBusClaims({ root, now: NOW, jobs: true });
+    expect(listed).toMatchObject({ status: 'ok', feed: 'ok', skipped: 1 });
+    if (listed.status !== 'ok') throw new Error('expected ok');
+    expect(listed.claims[0]?.jobs).toEqual([{ id: 'RQ-JOB', owner: 'agent-1', status: 'queued', title: 'T',
+      postId: 'w-post-s', statusId: null }]);
+
+    // The --job scope filter carries the same coverage qualifier.
+    expect(listBusClaims({ root, now: NOW, job: 'RQ-JOB' }))
+      .toMatchObject({ status: 'ok', feed: 'ok', skipped: 1,
+        job: { id: 'RQ-JOB', announced: true, claimKeys: 1 } });
+  });
+
   it('rejects a malformed job id on claim list', () => {
     const root = tempDir('v2claim-job-');
     expect(listBusClaims({ root, now: NOW, job: 'bad job' })).toMatchObject({ status: 'invalid' });

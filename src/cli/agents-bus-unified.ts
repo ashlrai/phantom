@@ -2010,7 +2010,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         }
         if (result.status !== 'ok') {
           const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
-          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote} as-of=${result.asOf}`);
+          const skippedNote = result.skipped !== undefined && result.skipped > 0 ? ` skipped=${result.skipped}` : '';
+          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote}${skippedNote} as-of=${result.asOf}`);
           return 1;
         }
         const ownerNote = result.owner === undefined ? '' :
@@ -2018,6 +2019,9 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         const excludeNote = result.excludeOwner === undefined ? '' :
           ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
         const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
+        // The feed join's tolerant scan skipped count — nonzero means the
+        // jobs annotations and any --job verdict saw only verified rows.
+        const skippedNote = result.skipped !== undefined && result.skipped > 0 ? ` skipped=${result.skipped}` : '';
         const jobNote = result.job === undefined ? '' :
           ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
         // --limit pages the filtered list: matched is the true filtered total
@@ -2033,7 +2037,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
             const blocked = row.jobs ?? [];
             return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
           }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${jobNote}${pageNote} as-of=${result.asOf}`,
+          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${jobNote}${pageNote}${skippedNote} as-of=${result.asOf}`,
         ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));

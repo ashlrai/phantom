@@ -87,6 +87,10 @@ export interface FleetBusClaimsArgs {
  * resolved through `parseSince` — `since` inclusive and `before` exclusive
  * on the claim's recorded `started`, one [since, before) window — `jobs` a
  * JSON boolean and `limit` an integer page bound of 1..BUS_CLAIMS_LIST_LIMIT_MAX.
+ * The result's `skipped` is the tolerant feed scan's verified damaged
+ * retained rows behind the `jobs`/`job` join — present only when a feed
+ * read ran and proved the count, so a nonzero count means those verdicts
+ * saw only verified rows.
  * Unknown keys, wrong types, caller roots and malformed values are all
  * refused before the store is touched.
  */

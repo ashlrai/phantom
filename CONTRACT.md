@@ -3791,7 +3791,14 @@ whenever either is given; a feed that reads ok but names no such job leaves
 the list provably empty, a feed that cannot complete while claims remain
 listed answers `unavailable` with `feed` carrying the feed's own state
 (never an unfiltered or invented-empty list), and a claim table already
-empty keeps its proven-empty list under the reported `feed` state. A set
+empty keeps its proven-empty list under the reported `feed` state. Because
+the feed read is the tolerant `scanBusInbox` projection, the result's
+`skipped` carries the verified damaged retained rows it dropped whenever a
+feed read ran and proved the count — present on an `ok` or `refused` feed,
+absent when no feed read ran or the feed could not be scanned — so a
+nonzero count means the `jobs` annotations and any `job` verdict saw only
+the verified rows and an `announced:false` or short `jobs` list is
+coverage-qualified, never proof of absence. A set
 `limit` keeps only the first `limit` claims of the fully filtered and
 joined list in the store's own order — a safe integer 1..1024, the
 coordination table's own row bound `BUS_CLAIMS_LIST_LIMIT_MAX`, so a page

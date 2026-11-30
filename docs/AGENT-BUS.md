@@ -3119,7 +3119,14 @@ but names no such job leaves the list provably empty; a feed that cannot
 complete while claims remain listed answers `unavailable` with `feed`
 carrying the feed's own state — never an unfiltered list or an invented
 empty one — while a claim table already empty keeps its proven-empty list
-under the reported `feed` state. A missing table
+under the reported `feed` state. Because the feed read is the tolerant
+`scanBusInbox` projection, the JSON `skipped` field carries the verified
+damaged retained rows it dropped whenever a feed read ran and proved the
+count — present on an `ok` or `refused` feed and absent when no feed read
+ran or the feed could not be scanned — so a nonzero count means the
+`--jobs` annotations and any `--job` verdict saw only the verified rows and
+an `announced:false` or short `jobs` list is coverage-qualified, never
+proof of absence. A missing table
 reads as a verified-empty list; an unreadable one stays `unavailable`, never
 zero. With `--jobs` each claim also names the announced work-feed jobs its
 keys block (`{id, owner, status, title, detail?, postId, statusId}` — the
