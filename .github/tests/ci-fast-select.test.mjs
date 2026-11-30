@@ -256,6 +256,29 @@ test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
   assert.deepEqual(outside.node, []);
 });
 
+test('script edits select .github/tests suites that import them beyond the stem rule', (t) => {
+  const { dir, commit } = repo(t, {
+    '.github/scripts/ci-fast-run.mjs': 'export {};\n',
+    '.github/scripts/ci-fast-attribute.mjs': 'export {};\n',
+    'scripts/build-sea.mjs': 'export {};\n',
+    '.github/tests/ci-os-gates.test.mjs': "import '../scripts/ci-fast-run.mjs';\nimport '../scripts/ci-fast-attribute.mjs';\n",
+    '.github/tests/release-train.test.mjs': "import '../../scripts/build-sea.mjs';\n",
+    '.github/tests/unrelated.test.mjs': 'export {};\n',
+  });
+  commit('seed');
+  // ci-fast-run has no <stem>.test.mjs — only the grab-bag suite's import
+  // edge selects it, the same dependents rule verify-changed applies.
+  const run = planned(dir, ['.github/scripts/ci-fast-run.mjs']);
+  assert.deepEqual(run.node, ['.github/tests/ci-os-gates.test.mjs']);
+  // A repo scripts/ file reaches .github/tests suites the same way; the
+  // repo-suite catch-all never covers .github/tests, so the import edge is
+  // the only selection.
+  const sea = planned(dir, ['scripts/build-sea.mjs']);
+  assert.deepEqual(sea.node, ['.github/tests/release-train.test.mjs']);
+  assert.ok(!run.node.includes('.github/tests/unrelated.test.mjs'));
+  assert.ok(!run.node.includes('.github/tests/release-train.test.mjs'));
+});
+
 test('script-tree and repo suite edits select every repo node:test suite', (t) => {
   const { dir, commit } = repo(t, {
     'scripts/foo.mjs': 'export {};\n',
