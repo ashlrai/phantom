@@ -3030,6 +3030,11 @@ record exactly like `join` under the caller-refreshed profile, and answers
 null when no record exists — a `leave`d node is never resurrected. It returns
 the session number to beat with, or null when the node is gone; the profile
 faces the same validation as `join`.
+`DriveNodes.heldJobs(nodeId)` is the read-only held-work read: the running
+jobs whose stored claim still passes the same `currentClaim` fence `release`,
+`renewClaim` and `complete` enforce — unexpired, live leader authority and a
+live node session — so a lapsed or fenced lease reads as already-gone work
+the router may re-dispatch, never as held.
 `src/core/drive/nodes/runner-packs.ts` exports
 `probeRunnerPacks(runner, run?)`, which returns `pack:<name>` caps from
 `<runner> packs`. `runner.ts` exports `NODE_RUNNER_PACKS` and

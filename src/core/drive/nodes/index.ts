@@ -1,4 +1,4 @@
-import type { JobClaim, LeaderLease, NodeSession, QueueV1 } from './queue-v1.js';
+import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
 import { actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
@@ -8,7 +8,7 @@ import { isNodeCapacity, isHostStats, type NodeCapacitySample, type HostStats } 
 export { planRoutes } from './router.js';
 export type { RouteAssignment } from './router.js';
 export { LocalNodesStore } from './local-store.js';
-export type { JobClaim, LeaderLease, NodeSession, QueueV1 } from './queue-v1.js';
+export type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 export type { NodeRecord, NodesState, NodesStore } from './state.js';
 
 export interface NodesOptions {
@@ -586,5 +586,19 @@ export class DriveNodes implements QueueV1 {
       }
       return { state: 'pending' as const, asOf: now, ...enqueued };
     });
+  }
+
+  /** Running jobs `nodeId` still holds: a claim counts only while it passes
+   * the same `currentClaim` fence `release`, `renewClaim` and `complete`
+   * enforce — unexpired, the stored session and token, live leader authority
+   * and a live node session. An expired or fenced lease is already-gone work
+   * the router may re-dispatch, not held work a reader must account for. */
+  heldJobs(nodeId: string): QueueJobV1[] {
+    if (!validId(nodeId)) throw new Error('Invalid drive node ID');
+    return this.transaction((state, now) => state.jobs.filter(job => {
+      const claim = job.claim;
+      return job.state === 'running' && claim !== undefined && claim.nodeId === nodeId &&
+        this.currentClaim(state, claim, now);
+    }));
   }
 }
