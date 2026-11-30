@@ -199,7 +199,7 @@ const HELD_WORDS: Record<string, string> = {
  * instead of claiming the slots are gone. */
 function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: ReadonlySet<string>): string {
   if (!blocks.has('held') && !blocks.has('unknown') && !blocks.has('zero')) {
-    return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or memory headroom to recover.`;
+    return `Nodes owned by '${owner}' have no free job slots. Wait for work to finish or capacity to recover.`;
   }
   const heldList = [...held].sort().map(h => HELD_WORDS[h] ?? h).join(', ') || 'a measured hold';
   const clauses: string[] = [];

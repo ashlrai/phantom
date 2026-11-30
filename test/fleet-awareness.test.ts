@@ -203,7 +203,7 @@ test('a genuinely full host keeps the measured-full fix, including the shared ho
   // j1 reserves the host's only slot; j2 sees every in-scope node full.
   const routes = f.plan();
   expect(routes.map(r => r.nodeId)).toEqual(['w1', null]);
-  expect(routes[1]?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or memory headroom to recover.");
+  expect(routes[1]?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or capacity to recover.");
 });
 
 test('accepted witness boundaries weight observed latency and discard expired or incomplete samples', () => {

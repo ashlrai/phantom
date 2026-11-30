@@ -50,6 +50,10 @@ describe('node slot admission', () => {
     expect(nodes.pull(air)).toBeNull();
     expect(nodes.pull(pro)).toBeNull();
     expect(nodes.plan()[0]?.fix).toContain('no free job slots');
+    // The capacity fix names capacity, not one resource: slot exhaustion and
+    // measured holds (memory, disk, cpu, host slots) share this reason.
+    expect(nodes.plan()[0]?.fix).toContain('capacity to recover');
+    expect(nodes.plan()[0]?.fix).not.toContain('memory headroom');
   });
 
   it('holds immediately at zero slots and resumes from a fresh heartbeat', () => {
@@ -84,7 +88,7 @@ describe('node slot admission', () => {
     nodes.heartbeat(session, { slots: 0 });
     const route = nodes.plan().find(r => r.jobId === 'job2');
     expect(route?.nodeId).toBeNull();
-    expect(route?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or memory headroom to recover.");
+    expect(route?.fix).toBe("Nodes owned by 'mason' have no free job slots. Wait for work to finish or capacity to recover.");
   });
 
   it('names a zero bound and exhausted slots together when nodes block differently', () => {
