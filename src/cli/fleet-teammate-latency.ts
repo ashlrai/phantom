@@ -19,7 +19,11 @@ export function formatLatencyLine(s: TeammateLatencySummary): string {
   const oldest = s.oldestUnanswered
     ? `row ${s.oldestUnanswered.rowid}, ${s.oldestUnanswered.ageMinutes}m, ${s.oldestUnanswered.intent}`
     : 'none';
-  return `Dot texts ${s.windowHours}h: ${s.texts}, answered ${s.answered} (median ${mins(s.medianMinutes)}, p90 ${mins(s.p90Minutes)}, max ${mins(s.maxMinutes)}), ${s.withinTarget} within ${s.targetMinutes}m; oldest unanswered: ${oldest}`;
+  // Coverage flags keep a partial read honest: windowed means older rows
+  // were never observed and skipped counts damaged rows dropped, so the
+  // counts above are a proven floor, never a complete total.
+  const coverage = `${s.windowed === true ? ' windowed' : ''}${s.skipped !== undefined ? ` skipped=${s.skipped}` : ''}`;
+  return `Dot texts ${s.windowHours}h: ${s.texts}, answered ${s.answered} (median ${mins(s.medianMinutes)}, p90 ${mins(s.p90Minutes)}, max ${mins(s.maxMinutes)}), ${s.withinTarget} within ${s.targetMinutes}m; oldest unanswered: ${oldest}${coverage}`;
 }
 
 export async function cmdFleetTeammateLatency(args: string[], deps: FleetTeammateLatencyDeps = {}): Promise<number> {

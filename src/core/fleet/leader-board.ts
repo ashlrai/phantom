@@ -30,6 +30,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+import { isQueueTier } from '../drive/queue-tier.js';
 import { KNOWN_STATUSES, parseReadyTsv, readyTsvHeader } from './lane-console.js';
 import { readSource, ROUTER_QUEUE_MAX_BYTES } from './runs-parked-queue.js';
 import { getLaneQueueCounts } from './queue-counts.js';
@@ -46,12 +47,12 @@ const MAX_BOARD_BYTES = 256 * 1024;
 /** Rolling conflict observations kept on the board (a few hours of ticks). */
 const MAX_HISTORY = 96;
 const MAX_NEEDS_ITEMS = 10;
-const MAX_TIER_KEYS = 16;
-const TIER_RE = /^[a-z][a-z0-9-]{0,15}$/;
+/** Legacy depth bucket the ready-queue reader still counts. Not a router-queue writer tier. */
+const LEGACY_DEPTH_TIERS = new Set(['low']);
 /** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId). */
-const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Z0-9][A-Z0-9-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
-/** Batch members share a repo and end with a six-character hash. */
-const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Za-z][A-Za-z0-9-]*?)-((?:\d{1,7}-)*\d{1,7})-[0-9a-f]{6}$/i;
+const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Z0-9][A-Z0-9._-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
+/** Batch members use the same repo name syntax and end with a six-character hash. */
+const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Z0-9][A-Z0-9._-]*?)-((?:\d{1,7}-)*\d{1,7})-[0-9a-f]{6}$/i;
 /** queuegen retries a failed dirty rebase as `<base id>-retry<N>`; the suffix is attempt noise. */
 const RETRY_SUFFIX_RE = /-retry\d+$/i;
 const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
@@ -77,7 +78,7 @@ export interface LeaderBoardV1 {
   generatedAt: string;
   lanes: LeaderBoardLane[];
   resourcePlan?: FleetBoardV1['resourcePlan'];
-  /** READY jobs by queue tier; 'unknown' covers rows naming no/invalid tier. null when ready.tsv was unreadable. */
+  /** READY jobs by queue tier. 'unknown' covers missing or invalid tiers. Null when queue evidence is unreadable. */
   queueDepthByTier: Record<string, number> | null;
   /** Unique merged jobs/PRs in the trailing hour across lanes; null without a healthy merge ledger. */
   mergesLastHour: number | null;
@@ -131,15 +132,10 @@ function parkedCell(cell: string | undefined): boolean {
 /** READY depth per tier. Unknown/invalid/missing tiers fold into 'unknown'. */
 export function queueDepthByTier(rows: readonly { status: string; tier?: string }[]): Record<string, number> {
   const byTier: Record<string, number> = {};
-  let keys = 0;
   for (const row of rows) {
     if (row.status !== 'READY') continue;
     const raw = (row.tier ?? '').trim().toLowerCase();
-    const tier = TIER_RE.test(raw) ? raw : 'unknown';
-    if (byTier[tier] === undefined) {
-      if (keys >= MAX_TIER_KEYS) { byTier['unknown'] = (byTier['unknown'] ?? 0) + 1; continue; }
-      keys++;
-    }
+    const tier = isQueueTier(raw) || LEGACY_DEPTH_TIERS.has(raw) ? raw : 'unknown';
     byTier[tier] = (byTier[tier] ?? 0) + 1;
   }
   return byTier;
@@ -280,9 +276,8 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
     capacity.catch(() => null),
   ]);
 
-  const depthRows = readySource.state === 'healthy'
-    ? readyRowsForDepth(readySource.text, routerQueue.state === 'healthy' ? routerQueue.text : undefined)
-    : null;
+  const depthRows = readySource.state === 'healthy' && routerQueue.state !== 'degraded'
+    ? readyRowsForDepth(readySource.text, routerQueue.text) : null;
   const lanes: LeaderBoardLane[] = (counts.report?.lanes ?? []).map((row) => ({
     lane: row.lane,
     ready: row.ready,
@@ -298,7 +293,10 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
   }
 
   const conflictCount = readySource.state === 'healthy' ? conflictingPrIds(readySource.text).size : null;
-  const history = [...previous, ...(conflictCount === null ? [] : [{ at: at.toISOString(), count: conflictCount }])].slice(-MAX_HISTORY);
+  const history = conflictCount === null ? previous : [
+    ...previous.filter(sample => Date.parse(sample.at) < nowMs),
+    { at: at.toISOString(), count: conflictCount },
+  ].slice(-MAX_HISTORY);
   // An unmeasured count reports unknown — never a trend computed on stale samples.
   const { delta, trend } = conflictCount === null ? { delta: null, trend: 'unknown' as const } : conflictTrend(history);
 

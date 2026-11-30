@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
-import { collectChangedPaths, docsCheckPreflight, healedMergeBase, masterMovedAuthorityDrift, selectChangedFiles, verificationBase } from '../scripts/verify-changed.mjs';
+import { collectChangedPaths, docsCheckPreflight, healedMergeBase, masterMovedAuthorityDrift, mergeSyntaxShardResults, planSyntaxShards, selectChangedFiles, verificationBase } from '../scripts/verify-changed.mjs';
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }));
 
@@ -295,5 +295,71 @@ describe('verificationBase merge-base heal', () => {
     const { exec, fetches } = healExec({ shallow: false, hasMaster: false, fetch: 'timeout' });
     expect(healedMergeBase('/repo', exec)).toBeNull();
     expect(fetches).toHaveLength(1);
+  });
+});
+
+describe('syntax check sharding', () => {
+  it('keeps non-shardable and short file lists in one shard', () => {
+    const files = ['a', 'b', 'c'];
+    expect(planSyntaxShards(files, false)).toEqual([files]);
+    expect(planSyntaxShards(files, true)).toEqual([files]);
+    expect(planSyntaxShards([], true)).toEqual([[]]);
+  });
+
+  it('splits long shardable lists into contiguous chunks within the shard cap', () => {
+    const files = Array.from({ length: 20 }, (_, index) => `f${index}`);
+    const shards = planSyntaxShards(files, true);
+    expect(shards.length).toBeGreaterThan(1);
+    expect(shards.length).toBeLessThanOrEqual(6);
+    let offset = 0;
+    for (const shard of shards) {
+      expect(shard).toEqual(files.slice(offset, offset + shard.length));
+      offset += shard.length;
+    }
+    expect(offset).toBe(files.length);
+  });
+});
+
+describe('syntax shard result merge', () => {
+  const spec = { passLine: 'PASS node syntax check' };
+  const log = (text: string) => ({ stream: 'log' as const, text });
+
+  it('collapses per-shard PASS lines into one trailing PASS', () => {
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: true, entries: [log('PASS node syntax check')] },
+      { ok: true, entries: [log('PASS node syntax check')] },
+    ]);
+    expect(merged).toEqual({ ok: true, entries: [log('PASS node syntax check')] });
+  });
+
+  it('keeps path-qualified FAIL lines from every failing shard and drops PASS', () => {
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: false, entries: [log('FAIL node syntax check: a.js')] },
+      { ok: true, entries: [log('PASS node syntax check')] },
+      { ok: false, entries: [log('FAIL node syntax check: c.js')] },
+    ]);
+    expect(merged.ok).toBe(false);
+    expect(merged.entries).toEqual([
+      log('FAIL node syntax check: a.js'),
+      log('FAIL node syntax check: c.js'),
+    ]);
+  });
+
+  it('dedupes identical SKIP lines and never appends PASS after a skip', () => {
+    const skip = 'SKIP node syntax check: node is unavailable';
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: true, entries: [log(skip)] },
+      { ok: true, entries: [log(skip)] },
+    ]);
+    expect(merged).toEqual({ ok: true, entries: [log(skip)] });
+  });
+
+  it('propagates a failed shard with no output as not-ok', () => {
+    const merged = mergeSyntaxShardResults(spec, [
+      { ok: false, entries: [] },
+      { ok: true, entries: [log('PASS node syntax check')] },
+    ]);
+    expect(merged.ok).toBe(false);
+    expect(merged.entries).toEqual([]);
   });
 });

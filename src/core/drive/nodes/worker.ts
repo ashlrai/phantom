@@ -177,6 +177,14 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     if (job?.task !== undefined && (job.pack !== 'codex-file' || !validNodeTask(job.task))) return refuse('invalid-task', true);
     if (!validId(job?.id) || !Array.isArray(job.requires) || !job.requires.some(c => lanes.includes(c)) ||
         job.requires.some(c => !capabilities.includes(c)) || job.secrets.length || (light && !lightRecipe(job))) return refuse('unsupported-job', true);
+    // A non-empty `packs` reply is the runner's own authoritative list: a job
+    // pack it does not serve is a permanent inability, so decline now instead
+    // of spawning a runner that can only answer pack-error (two strikes before
+    // the session declines the pack). An empty probe stays ambiguous — an old
+    // runner or a failed probe may still serve it — so the runner itself
+    // remains the authority there.
+    if (typeof job.pack === 'string' && job.pack.length > 0 && runnerPacks.length > 0 &&
+        !runnerPacks.includes(`pack:${job.pack}`)) return refuse('unsupported-job', true);
     // A stopping node cannot run anything right now, but another session or a restart can: retryable.
     if (nodeStopped()) return refuse('unsupported-job', false);
     const packCapacity = jobCapacity();
