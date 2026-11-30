@@ -71,6 +71,7 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     (typeof admission.gate_reason === 'string' && admission.gate_reason.trim().length > 0);
   const fleetCap = count(admission.cap), fleetRunning = count(admission.running);
   let fleetSlots = admissionStopped ? 0 : fleetCap === null || fleetRunning === null ? null : Math.max(0, fleetCap - fleetRunning);
+  const paused = dispatch['paused'] === true || (typeof dispatch['paused'] === 'string' && dispatch['paused'].trim().length > 0);
   const antigravity = antigravityQuota(measured.get('antigravity'), now);
   const laneNames = [...new Set([...plan.allowances.flatMap(row => row.lane ? [row.lane] : []), ...Object.keys(statusLanes)])];
   const lanes = laneNames.map(lane => {
@@ -81,7 +82,7 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     // controller reduction is a bound on what the lane can launch now.
     const shed = target !== null && effective !== null && effective < target;
     const cap = ceiling === null || hard === null ? null : Math.min(ceiling, hard, shed ? effective : Infinity);
-    const held = typeof row['held'] === 'boolean' ? row['held'] || Boolean(dispatch['paused']) : null;
+    const held = (paused && Object.hasOwn(statusLanes, lane)) || (typeof row['held'] === 'boolean' ? row['held'] : null);
     // A detailed demand view covers only lanes with known included eligibility.
     // Its missing entries cannot be filled with unfiltered dispatcher counts.
     const queued = demand === undefined ? count(row['queued']) : demand.get(lane)?.length ?? null;
@@ -142,6 +143,11 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
   for (const name of ordered) {
     const lane = laneByName.get(name)!;
     if (lane.reason === ANTIGRAVITY_EXHAUSTION) continue;
+    if (lane.held === true) {
+      lane.target_concurrency = lane.running;
+      lane.additional_slots = 0;
+      continue;
+    }
     const candidates = allowances.filter(row => row.lane === name);
     const active = candidates.filter(row => row.action === 'burn' && row.remaining !== null && row.jobs_per_slot !== null &&
       row.jobs_per_slot > 0 && row.estimated_quota_per_job !== null);
@@ -162,7 +168,7 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
       continue;
     }
     if (lane.running === null || lane.max_concurrency === null || lane.queued_jobs === null || lane.held === null) continue;
-    if (lane.held || lane.queued_jobs === 0 || lane.running >= lane.max_concurrency || candidates.some(row => row.action === 'hold')) {
+    if (lane.queued_jobs === 0 || lane.running >= lane.max_concurrency || candidates.some(row => row.action === 'hold')) {
       lane.target_concurrency = lane.running;
       lane.additional_slots = 0;
       continue;
