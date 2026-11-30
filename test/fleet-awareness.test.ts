@@ -484,6 +484,27 @@ test('legacy completions without an execution host do not weight the worker’s 
   expect(f.plan()[0]).toMatchObject({ jobId: 'next', nodeId: 'peer' });
 });
 
+test('pool latency ignores legacy completions without a recorded execution host', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac' });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.beat('worker', { hostId: 'new-mac' });
+  f.enqueue('current');
+  const current = nodes.pull(worker)!;
+  f.advance(2000);
+  expect(nodes.complete(current.claim, 'done')).toBe(true);
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts).toEqual([
+    expect.objectContaining({ hostId: 'new-mac', latency: { samples: 1, medianMs: 2000, windowMs: 86_400_000 } }),
+  ]);
+});
+
 test('a producer withdrawal is a fence, not latency evidence; accepted completions still count', () => {
   const f = fixture();
   const worker = f.add('worker', { hostId: 'mac', slots: 4 });
