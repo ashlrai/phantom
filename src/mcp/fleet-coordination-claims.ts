@@ -3,7 +3,7 @@ import {
   type CoordinationClaimsFilterInput, type CoordinationClaimsFilters,
 } from '../core/fleet/coordination-claims-view.js';
 
-const FILTER_KEYS = ['id', 'repo', 'agent', 'since', 'before', 'contains'] as const;
+const FILTER_KEYS = ['id', 'claim', 'repo', 'agent', 'since', 'before', 'contains'] as const;
 const CLAIMS_KEYS: ReadonlySet<string> = new Set(FILTER_KEYS);
 
 export function parseFleetCoordinationClaimsArgs(args: Record<string, unknown>, now: number): CoordinationClaimsFilters | null {

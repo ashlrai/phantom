@@ -40,7 +40,7 @@ describe('fleet coordination claims real MCP handler (376)', () => {
     expect(tool?.annotations?.readOnlyHint).toBe(true);
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(Object.keys((tool?.inputSchema as { properties?: Record<string, unknown> }).properties ?? {}).sort())
-      .toEqual(['agent', 'before', 'contains', 'id', 'repo', 'since']);
+      .toEqual(['agent', 'before', 'claim', 'contains', 'id', 'repo', 'since']);
     expect((await read()).value).toMatchObject({ state: 'unknown', expiredClaims: null });
     const result = claimFleetWork({ repo: 'ashlrai/phantom', task: 'example work', agent: 'dot-example' });
     expect(result.ok).toBe(true);
@@ -74,6 +74,12 @@ describe('fleet coordination claims real MCP handler (376)', () => {
     expect(byId.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
     expect(byId.value.coverage).toMatchObject({ parsedTotal: 2, matched: 1, omitted: 0 });
 
+    const byClaim = await read({ claim: first.value.claim.id });
+    expect(byClaim.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
+
+    const byBoth = await read({ id: first.value.claim.id, claim: first.value.claim.id });
+    expect(byBoth.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
+
     const repo = await read({ repo: 'ASHLRAI/Phantom' });
     expect(repo.value.claims.map((c: { id: string }) => c.id)).toEqual([first.value.claim.id]);
 
@@ -82,6 +88,9 @@ describe('fleet coordination claims real MCP handler (376)', () => {
 
     const contains = await read({ contains: 'GARDEN' });
     expect(contains.value.claims.map((c: { id: string }) => c.id)).toEqual([second.value.claim.id]);
+
+    const containsAgent = await read({ contains: 'AGENT-B' });
+    expect(containsAgent.value.claims.map((c: { id: string }) => c.id)).toEqual([second.value.claim.id]);
 
     const miss = await read({ id: first.value.claim.id, agent: 'agent-b' });
     expect(miss.value.state).toBe('known');
@@ -97,6 +106,9 @@ describe('fleet coordination claims real MCP handler (376)', () => {
   it.each([
     { id: 'bad claim' },
     { id: 42 },
+    { claim: 'bad claim' },
+    { claim: 42 },
+    { id: 'claim-1', claim: 'claim-2' },
     { repo: 'not-a-repo' },
     { agent: 'bad agent' },
     { since: 'not-a-time' },
