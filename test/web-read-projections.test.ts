@@ -161,7 +161,7 @@ describe('bounded read-projection transport', () => {
       const transport = new URL('../src/core/web/read-projections.ts', import.meta.url);
       const loader = pathToFileURL(createRequire(transport).resolve('tsx/esm/api')).href;
       const source = new URL('./read-projection-worker.ts', transport).href;
-      const fixedBootstrap = `import { register } from ${JSON.stringify(loader)}; register(); await import(${JSON.stringify(source)});`;
+      const fixedBootstrap = `import { tsImport } from ${JSON.stringify(loader)}; await tsImport(${JSON.stringify(source)}, ${JSON.stringify(transport.href)});`;
       const [workerUrl, options] = factory.mock.calls[0]!;
       expect(workerUrl.href).toBe(`data:text/javascript,${encodeURIComponent(fixedBootstrap)}`);
       expect(options).toEqual({

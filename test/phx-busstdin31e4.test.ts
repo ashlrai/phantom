@@ -29,7 +29,7 @@ it('posts split UTF-8 stdin once and reads it back from durable storage', async 
   expect(await cmdCommsBus(['post', '--file', '-'], options, { stdin: Readable.from([data.subarray(0, split), data.subarray(split)]) })).toBe(0);
   expect(output()).toEqual({ status: 'posted', id: envelope.id, cursor: 1 });
   expect(await cmdCommsBus(['read'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [{ cursor: 1, receivedAt: 100, envelope }], nextCursor: 1 });
+  expect(output()).toEqual({ status: 'ok', messages: [{ cursor: 1, receivedAt: 100, envelope }], nextCursor: 1, skipped: 0 });
 });
 
 it('accepts exactly the byte cap and rejects multibyte input over it without appending', async () => {
@@ -43,7 +43,7 @@ it('accepts exactly the byte cap and rejects multibyte input over it without app
   expect(await cmdCommsBus(['post', '--file', '-'], options, { stdin: Readable.from([overCap]) })).toBe(2);
   expect(output()).toEqual({ status: 'invalid' });
   expect(await cmdCommsBus(['read'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [{ cursor: 1, receivedAt: 100, envelope }], nextCursor: 1 });
+  expect(output()).toEqual({ status: 'ok', messages: [{ cursor: 1, receivedAt: 100, envelope }], nextCursor: 1, skipped: 0 });
 });
 
 it('rejects malformed input and stream errors without appending', async () => {
@@ -54,7 +54,7 @@ it('rejects malformed input and stream errors without appending', async () => {
     expect(output()).toEqual({ status: 'invalid' });
   }
   expect(await cmdCommsBus(['read'], options)).toBe(0);
-  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 0 });
+  expect(output()).toEqual({ status: 'ok', messages: [], nextCursor: 0, skipped: 0 });
 });
 
 it('does not consume stdin for help, invalid options, or normal file posts', async () => {

@@ -11,7 +11,7 @@ import type { FleetEngine, FleetLiveRun, FleetLiveSnapshotV1, FleetPhase } from 
 
 export const LANE_HEALTH_SCHEMA = 'lanes.health.v1';
 /** The snapshot keeps live runs plus the last 12 h; the window never claims more. */
-export const LANE_HEALTH_WINDOW_HOURS = 12;
+const LANE_HEALTH_WINDOW_HOURS = 12;
 
 const MINUTE_MS = 60_000;
 
@@ -72,13 +72,20 @@ function ms(iso: string | null): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-/** The run's stuck verdict, or null. A run with no readable phase start is not judged. */
-export function stuckRun(run: FleetLiveRun, nowMs: number): StuckRun | null {
+function currentPhaseStart(run: FleetLiveRun, started: number | null, nowMs: number): number | null {
+  const since = ms(run.phaseStartedAt);
+  return since === null || since > nowMs || (started !== null && since < started) ? null : since;
+}
+
+/** The run's stuck verdict, or null when phase age cannot be established. */
+function stuckRun(run: FleetLiveRun, nowMs: number): StuckRun | null {
   const timeoutMs = PHASE_TIMEOUT_MS[run.phase];
-  if (run.endedAt || timeoutMs === null) return null;
-  const since = ms(run.phaseStartedAt) ?? ms(run.startedAt);
+  if (run.outcome === 'owner-lane' || timeoutMs === null) return null;
+  const since = currentPhaseStart(run, ms(run.startedAt), nowMs);
   if (since === null) return null;
-  const phaseAgeMs = Math.max(0, nowMs - since);
+  const ended = ms(run.endedAt);
+  if (ended !== null && ended >= since && ended <= nowMs) return null;
+  const phaseAgeMs = nowMs - since;
   return phaseAgeMs > timeoutMs ? { runId: run.id, repo: run.repo, phase: run.phase, phaseAgeMs, timeoutMs } : null;
 }
 
@@ -88,22 +95,26 @@ export function computeLaneHealth(live: FleetLiveSnapshotV1, nowMs: number = Dat
   const commit = live.commit ?? null;
   const lanes = live.lanes.map((state): LaneHealth => {
     const runs = live.runs.filter((r) => r.lane === state.lane);
-    const inWindow = runs.filter((r) => {
-      const started = ms(r.startedAt);
+    const latencies: number[] = [];
+    let calls = 0;
+    let failed = 0;
+    for (const run of runs) {
+      const started = ms(run.startedAt);
       // The window is [since, until]: a run stamped after `until` (clock skew or a
       // corrupt record) has not started inside it and must not count as a call.
-      return started !== null && started >= sinceMs && started <= untilMs;
-    });
-    const finished = inWindow.filter((r) => r.outcome !== null && r.endedAt !== null);
-    const latencies = finished
-      .map((r) => ms(r.endedAt)! - ms(r.startedAt)!)
-      .filter((d) => d >= 0)
-      .sort((a, b) => a - b);
-    const failed = finished.filter((r) => r.outcome === 'failed').length;
+      if (started === null || started < sinceMs || started > untilMs) continue;
+      calls++;
+      const ended = ms(run.endedAt);
+      const earliestEnd = currentPhaseStart(run, started, untilMs) ?? started;
+      if (run.outcome === null || ended === null || ended < earliestEnd || ended > untilMs) continue;
+      latencies.push(ended - started);
+      if (run.outcome === 'failed') failed++;
+    }
+    latencies.sort((a, b) => a - b);
     return {
       lane: state.lane,
-      calls: inWindow.length,
-      errorRate: finished.length === 0 ? null : failed / finished.length,
+      calls,
+      errorRate: latencies.length === 0 ? null : failed / latencies.length,
       latencyP50Ms: percentile(latencies, 0.5),
       latencyP95Ms: percentile(latencies, 0.95),
       commit,

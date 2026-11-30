@@ -18,6 +18,15 @@ code and recent log error counts together. `phm fleet status --json` and
 evidence includes one next step; missing evidence stays unknown. This only
 reads status, launchd and a bounded log tail; it never starts guardian jobs.
 
+Run `phm fleet health-age --diagnose --json` for one health report. Its
+`diagnosis.state` (also `guardian.state` in fleet status and status-api) is
+`healthy`, `stale`, `unloaded`, `error`, or `unknown`. An unloaded service takes
+priority, then a failed exit or recent log error, then stale status. All
+underlying evidence and problems remain available when failures overlap.
+Missing or unchecked evidence stays `unknown` unless another check proves a
+failure. Healthy requires fresh status, a loaded service with exit code 0,
+and a readable log without recent or undated errors.
+
 | Command | Role |
 |---------|------|
 | `ashlr fleet guardian-verify` | Runs verification passes until all manifest entries are pass or fail |
@@ -47,6 +56,9 @@ log tail. The JSON `log` object reports source availability, recent errors and
 error lines with missing, invalid or future timestamps separately; it never
 prints log text. Missing logs or undated errors are unknown and exit 1. The
 count is limited to the tail, not necessarily the entire 24-hour period.
+Python traceback headers and common exception labels such as `ModuleNotFoundError:`
+and `subprocess.TimeoutExpired:` count as error lines too. Undated traceback
+lines remain unknown; they never borrow a timestamp from a nearby line.
 
 1. **Compact** prunes old entries. Stale state (entries no longer in the
    manifest) is removed so the state file stays under 1 000 entries.

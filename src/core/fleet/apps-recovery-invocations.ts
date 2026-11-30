@@ -1,4 +1,8 @@
-/** Bounded projection of retained, validated apps-watch history; never infers live state. */
+/** Bounded projection of retained, validated apps-watch history; never infers live state.
+ * `skipped` carries the history read's verified damaged-row count through to
+ * every consumer — present whenever a page scan proved it (0 on a clean
+ * store), absent only when no page scan succeeded, so partial coverage is
+ * never passed off as complete. */
 import { readAppsRecoveryHistory } from './apps-recovery-history.js';
 import type { AppsWatchDiagnostic, AppsWatchState } from './apps-watch-bus.js';
 
@@ -15,7 +19,7 @@ type Invocation = {
 
 export function readAppsRecoveryInvocations(root: string, reader: HistoryReader = readAppsRecoveryHistory) {
   const groups = new Map<string, Invocation>();
-  let cursor = 0, scanned = 0, truncated = false;
+  let cursor = 0, scanned = 0, truncated = false, skipped: number | undefined;
   let availability: 'available' | 'unavailable' | 'invalid-cursor' = 'available';
   while (scanned < MAX_ROWS) {
     const page = reader(root, cursor, Math.min(100, MAX_ROWS - scanned));
@@ -23,6 +27,9 @@ export function readAppsRecoveryInvocations(root: string, reader: HistoryReader 
       availability = page.availability as 'unavailable' | 'invalid-cursor';
       break;
     }
+    // Whole-store damaged-row count, constant across the walk's pages — the
+    // last verified page's value is the coverage the projection reports.
+    if (page.skipped !== undefined) skipped = page.skipped;
     for (const event of page.events) {
       const id = event.invocationId as string;
       // UUID identity is case-insensitive; keep the event spelling in output.
@@ -48,5 +55,6 @@ export function readAppsRecoveryInvocations(root: string, reader: HistoryReader 
     if (cursor <= prior || scanned >= MAX_ROWS) { truncated = true; break; }
   }
   return { v: 1 as const, availability, truncated: truncated || availability !== 'available', scanCursor: cursor,
-    scannedEvents: scanned, invocations: [...groups.values()].sort((a, b) => b.latestCursor - a.latestCursor || a.invocationId.localeCompare(b.invocationId)) };
+    scannedEvents: scanned, invocations: [...groups.values()].sort((a, b) => b.latestCursor - a.latestCursor || a.invocationId.localeCompare(b.invocationId)),
+    ...(skipped === undefined ? {} : { skipped }) };
 }

@@ -10,11 +10,11 @@ import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { readFleetRunsDirState } from './runs-dir-state.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export const LANE_ADAPT_SCHEMA = 'lanes.adapt.v1';
+const LANE_ADAPT_SCHEMA = 'lanes.adapt.v1';
 /** Memory counts as healthy again at this free percent (the controller's own "ok" zone starts at 25). */
-export const MEM_OK_FREE_PCT = 25;
+const MEM_OK_FREE_PCT = 25;
 /** A cut lane is flagged once its recorded healthy evidence must span this long. */
-export const HEALTHY_FLAG_MINUTES = 10;
+const HEALTHY_FLAG_MINUTES = 10;
 const MINUTE = 60_000;
 
 export type AdaptCause = 'memory' | 'swap' | 'load' | 'disk' | 'procs' | 'fork' | 'rate_limit' | 'other';

@@ -22,7 +22,8 @@ function line(lane: LaneStreak): string {
 }
 
 export interface FleetLaneStreaksDeps {
-  /** Defaults to the dispatch-events.log tail under ~/.ashlr-runs (null when absent). */
+  /** Defaults to the dispatch-events.log tail under the runs dir —
+   * ASHLR_RUNS_DIR when absolute, else ~/.ashlr-runs (null when absent). */
   readDispatchEvents?: () => Promise<string | null>;
   now?: () => number;
   out?: (line: string) => void;

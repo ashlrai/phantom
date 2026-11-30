@@ -25,7 +25,7 @@ it('serves only authenticated GETs with a bounded window and sanitizes failures'
 });
 it('shares the CLI contract, rejects bad flags without reads, and keeps failed sources unknown', async () => {
   mocks.live.mockRejectedValue(new Error('fixture failure')); mocks.sessions.mockRejectedValue(new Error('fixture failure'));
-  mocks.messages.mockReturnValue({ schema: 'fleet.edges.v1', source: 'missing', edges: null });
+  mocks.messages.mockReturnValue({ schema: 'fleet.edges.v1', source: 'missing', edges: null, messages: null, skipped: 0 });
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   const clock = vi.spyOn(fleetOrgReaders, 'now').mockReturnValue(Date.parse('2026-11-17T12:00:00Z'));
   try {

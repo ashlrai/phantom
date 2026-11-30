@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -53,6 +53,20 @@ it('projects retained events, filters invocations, and resumes without app contr
   expect(exec).not.toHaveBeenCalled(); expect(locate).not.toHaveBeenCalled();
   expect((await call(api, `${path}?app=Phantom`)).status).toBe(200);
   expect(exec).toHaveBeenCalledTimes(1); expect(locate).toHaveBeenCalledTimes(1);
+});
+
+it('reports the verified skipped damaged-row count through the API', async () => {
+  const { api, dir } = setup();
+  append(dir, 1, observation);
+  // A malformed retained row is skipped and counted, never fatal.
+  const file = join(dir, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+  snapshot.rows.splice(1, 0, { cursor: 'x', receivedAt: 0, envelope: { id: 'broken' } });
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  const res = await call(api, `${path}/history`);
+  expect(res.status).toBe(200);
+  expect(res.body).toMatchObject({ availability: 'available', skipped: 1, hasMore: false });
+  expect(res.body.events).toHaveLength(1);
 });
 
 it('rejects malformed queries and methods before app control, and distinguishes reader failures', async () => {

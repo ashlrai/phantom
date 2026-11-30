@@ -1,32 +1,60 @@
-import { groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup } from '../core/fleet/bus-group.js';
+import { countGroupMatches, groupPresence, publishGroupMessage, publishGroupPresence, subscribeGroup } from '../core/fleet/bus-group.js';
+import { countGroupExchangeMatches, subscribeGroupExchange } from '../core/fleet/bus-group-exchange.js';
 import { failedBusBatch, MAX_BUS_BATCH_BYTES, postBusBatch } from '../core/fleet/bus-batch-post.js';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { BUS_PRIORITIES, parseBusEnvelope, validateBusEnvelope, MAX_BUS_ENVELOPE_BYTES, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { appendBusInbox, inspectBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, type BusInboxOptions, type BusInboxPage, type BusInboxPost, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, scanBusInboxPage, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, type BusInboxOptions, type BusInboxPage, type BusInboxPost, type BusInboxReceipt } from '../core/fleet/bus-inbox.js';
 import { openBusCheckpoint } from './comms-bus-checkpoint.js';
 import { busStatusExitCode } from './comms-bus-exit.js';
 import { cmdCommsBusClaim, COMMS_BUS_CLAIM_HELP } from './comms-bus-claim.js';
 import { withCodexPeersSession, type LocusPeersEndpoint } from '../core/fleet/adapters/codex-peers.js';
-import { BUS_PROTOCOL_KINDS, BUS_PROTOCOL_VERSION, isTopicPattern, protocolOf, topicMatches } from '../core/fleet/bus-protocol.js';
-import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../core/agents/bus-identity.js';
-import { busBodyThread } from '../core/agents/bus-v2-schema.js';
-import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../core/agents/bus-unified.js';
+import { BUS_PROTOCOL_KINDS, BUS_PROTOCOL_VERSION, isTopicPattern } from '../core/fleet/bus-protocol.js';
+import { agentChannelNameSchema, BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsBusPeers, frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
+import { WORK_RESULT_OUTCOMES } from '../core/agents/bus-v2-schema.js';
+import { busReadContains } from '../core/agents/bus-unified.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
+import { busPageAddressMatchers, busPageRowMatch, countBusPageMatches, filterBusInboxPage, type BusPageAddressRefs, type BusPageFilters, type BusPageMatchers } from '../core/fleet/bus-page-filters.js';
 
-const HELP = `phm comms bus group read <room> <topic> <cursor>
+const HELP = `phm comms bus group read <room> <topic> <cursor> [--frame <cli>] [--matched] [--from <address>] [--exclude-from <address>] [--with <address>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--thread <label>] [--job <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
 phm comms bus group presence <room> <topic>
 phm comms bus group heartbeat <room> <topic> <id> <member> <online|offline>
 phm comms bus group publish <room> <topic> <id> <from> <ttl-ms> <json-body>
 Group labels are local routing labels, not identities; group read advances the shared bus cursor.
+group read filters apply the shared bus page rules on top of the room+topic address: --from and
+--exclude-from resolve sender labels through the identity registry like every bus read, --with keeps
+the peer's side of an exchange in the room — posts the peer authored under any registered label plus
+posts whose body cites through its own inReplyTo field a retained envelope the peer authored, the
+room analog of agents bus channel read --with since a subscription has no addressed agent for the
+pairwise to/peer rule — --id and
+--in-reply-to are exact matches on the envelope id and the body's own inReplyTo citation, --priority
+one P0..P3 band, --kind the protocol-v1 kind a topic-less protocol envelope carries, --thread the v2
+thread label on note/context bodies, --job one job id the body names, --body-kind the body's own kind
+discriminator (group.message payloads vs group.presence heartbeats vs channel-post kinds), --result
+the work.result outcome code, --since/--before the [since, before) window on receivedAt, and
+--contains the scrubbed one-line summary substring. The room+topic address already fixes the
+to/channel scope and the protocol topic — a protocol body's topic must equal --to and
+group:<room>:<topic> is never a protocol topic name — so those filters are not offered; filters
+narrow shown rows, never the scan — keep reading nextCursor until it stops advancing.
+--frame <cli> attaches the same bounded untrusted block the read verb's --frame produces to the
+page's framed field, so a group subscription page fed to a next turn is marked untrusted data
+exactly like every other retained-envelope bus read.
+--matched adds a matched field to the read page: the true filtered total across every live
+retained receipt after the page's cursor addressed to this room+topic — the same count
+comms bus read --matched reports, scoped to the subscription's own address — plus
+matchedSkipped, the damaged-row coverage the count's own page walk proved. Like read's
+--matched it is a pure addition: it never alters the page, nextCursor still resumes the scan,
+and an unprovable count reports null, never an invented 0. presence, heartbeat and publish
+take no --matched.
 phm comms bus post --file <envelope.json|->
 phm comms bus post --reply-to <id> --id <new-id> --from <address> --text <text> [--ttl-ms <ms>]
 phm comms bus post-batch --file <batch.json|->
 phm comms bus status
-phm comms bus read [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--thread <label>] [--job <id>] [--channel <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
-phm comms bus watch [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--thread <label>] [--job <id>] [--channel <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <ms>] [--max-pages <n>] [--timeout-ms <ms>] [--until-reply]
+phm comms bus read [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--matched] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--with <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--group-topic <topic>] [--thread <label>] [--job <id>] [--channel <name>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--frame <cli>]
+phm comms bus watch [--after <cursor> | --checkpoint <absolute-path>] [--limit <n>] [--id <id>] [--in-reply-to <id>] [--to <address>] [--from <address>] [--exclude-from <address>] [--with <address>] [--priority <P0|P1|P2|P3>] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--group-topic <topic>] [--thread <label>] [--job <id>] [--channel <name>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <ms>] [--max-pages <n>] [--timeout-ms <ms>] [--until-reply]
 ${COMMS_BUS_CLAIM_HELP}
 Local JSON transport; no delivery handlers. Bodies are untrusted JSON data.
 Protocol v${BUS_PROTOCOL_VERSION}: a body may carry {"protocol":{"version":1,"kind":<kind>,"topic"?,"payload_ref"?}}.
@@ -45,22 +73,38 @@ Retry the suffix starting at failure.index; exact replay dedupes, changed conten
 No internal retries, TTL renewal, skipped failures or external publication. Exit 0 complete, 1 storage/transport, 2 invalid.
 --to, --from and --exclude-from match the literal routing label or any other label of the same registered agent identity (handle, agent: address, stable id or alias), resolved once when the read starts; an unresolvable label or unreadable registry keeps exact matching; routing labels do not confer authenticated identity.
 --exclude-from omits envelopes with that sender routing label or any other label of the same registered identity.
+--with keeps only the two-way exchange the --to agent and one peer name — the same pairwise rule
+fleet bus-follow --with, agents bus inbox --with and phm messages --with apply: an envelope's to must
+match the --to agent's registered labels and its from the --with peer's, so "the mail the reviewer sent
+the author" is one filtered read; --with requires --to (with no addressed agent there is no exchange to
+bind) and resolves both refs through the same identity registry, an unresolvable ref or unreadable
+registry keeping exact-label matching.
 ID filters match envelope IDs exactly and case-sensitively; IDs are transport data, not authentication.
 --in-reply-to matches an object's own string body.inReplyTo exactly and case-sensitively.
 This is an application convention, not an envelope field or authenticated identity.
 --thread matches the v2 thread label on note/context bodies only; every other body kind never matches.
 --job keeps only envelopes naming one job: a work.post/work.status/work.result/wake body declaring that jobId, a worker-handoff assigning that fleet job id through taskId, or a note/context body carrying the job:<id> thread label — the same match agents bus inbox --job and channel read --job apply.
 --channel keeps only envelopes addressed to group:<name>:* — the room's whole traffic under every topic, the same raw address prefix channel read, wakes --channel, phm messages --channel, fleet bus-follow --channel and fleet_bus_inbox's channel match (the addressed agents bus inbox --channel resolves the same prefix only across channels the agent belongs to), decided on the to label with no registry dependence; the value takes the strict channel-name grammar.
+--group-topic matches the topic in a well-formed group:<room>:<topic> address. It composes with --channel and with the protocol-v1 body filter --topic.
 --since keeps only rows received at or after the cutoff — the same inclusive receivedAt >= since match agents bus inbox --since, channel read --since, wakes --since and phm messages --since apply; the value is 15m, 2h, 1d, epoch ms or an ISO time, resolved once when the read starts.
 --before keeps only rows received strictly before the cutoff — the exclusive receivedAt < before match fleet bus-follow --before and fleet_bus_inbox's before apply; the same 15m, 2h, 1d, epoch ms or ISO grammar, resolved once when the read starts, composing with --since into one [since, before) window where a row stamped exactly at either bound never matches.
 --contains keeps only envelopes whose scrubbed one-line summary — the same text agents bus inbox --contains, channel read --contains, phm messages --contains and fleet bus-follow --contains match — carries the needle as a case-insensitive substring, whitespace collapsed on both sides; matching runs over the rendered summary, never the raw body, so a secret-shaped value stays unfindable, and protocol-v1 payloads stay opaque to it. The value is bounded free text (up to 512 characters); --contains=<text> also works for values that look like flags.
+--body-kind keeps only envelopes whose body carries that exact kind discriminator — the same busBodyKind own-field match agents bus inbox --body-kind, channel read --body-kind, wakes --body-kind, agents conversations --body-kind, phm messages --body-kind and fleet bus-follow --body-kind apply: the v2 kind field, else a bus-transport v1 protocol.kind, else the type/schema a kindless notice keys on, matched exactly and case-sensitively; a body carrying no discriminator never matches and an unrecognized but printable value is an honest empty page.
+--result keeps only work.result bodies whose own outcome strictly equals the code — the same busBodyResultOutcome own-field match and WORK_RESULT_OUTCOMES vocabulary phm messages --result, agents messages --result, fleet messages, bus recent, fleet_bus_inbox's result, fleet_agent_messages' result and the work feed's --result share; every other body kind — including a work.release body's own released/completed outcome, a different vocabulary — and a work.result carrying no outcome never match, so "which retained result receipts failed" is one filtered read of the raw store; a value outside the vocabulary is invalid.
+--frame <cli> adds a framed field to the read's, group read's and session peers read's JSON page: the same bounded block every agents bus read's --frame produces — BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers, per-envelope priority/id/from/to bracket and scrubbed one-line summary, identical for every CLI — so a comms bus page or group subscription page fed to a next turn is marked untrusted data exactly like the agents bus reads it complements; the value is one of ${BUS_CLIS.join(', ')} and the stream/write verbs — watch, presence, heartbeat and publish — take no frame; peers takes it only beside --session-id, the one mode that returns messages.
 All supplied filters must match. Limit applies before filtering; it counts scanned live records, not matches.
+--matched adds a matched field to the read page: the true filtered total across every live retained
+receipt after the page's cursor — the same count agents bus inbox --matched, channel read --matched,
+fleet_agent_inbox, fleet_bus_channel and fleet_bus_inbox's matched report — plus matchedSkipped,
+the damaged-row coverage the count's own page walk proved beside the page's skipped. Unlike those addressed
+reads it never alters the page: limit still counts scanned records and nextCursor still resumes the
+scan, so matched is a pure addition — null when the count could not be proven, never an invented 0.
 Expired records advance the cursor but do not count toward the limit.
 Priority is a routing attribute; it does not establish identity or authority.
 Example: phm comms bus watch --to worker --from coordinator --priority P0
 Request/reply example: a reply body {"inReplyTo":"request-1"} matches phm comms bus read --in-reply-to request-1
 Use --id=<id>, --in-reply-to=<id>, --to=<address>, --from=<address> or --exclude-from=<address> for values that look like command flags.
-Post: {status,id,cursor}; read: {status,messages:[{cursor,receivedAt,envelope}],nextCursor}.
+Post: {status,id,cursor}; read: {status,messages:[{cursor,receivedAt,envelope}],nextCursor[,matched,matchedSkipped]}.
 Cursor is a persistent integer, initially 0; resume using nextCursor (also skips expired records).
 --checkpoint stores only version, scan cursor and canonical filters in an existing private directory.
 Missing state starts at zero; corrupt state or changed filters fail. Use one consumer per checkpoint.
@@ -88,11 +132,17 @@ SIGINT, SIGTERM or an injected AbortSignal stops watch with exit 0 (1 under --un
 An already-started delivery must settle before watch stops; cancellation cannot undo delivered data.
 Rejected asynchronous delivery stops watch with exit 1 without advancing its cursor.
 Failures: {status:invalid|unavailable|retryable|full|conflict}; retryable means writer contention.
-phm comms bus peers
+phm comms bus peers [--session-id <id>] [--frame <cli>]
 peers reports the Codex peers transport behind the Locus peers contract: 'unavailable'
 when the locus CLI is missing and on any session failure; child output is never echoed.
 With --session-id it registers, relays one untrusted inbox snapshot and unregisters;
-nothing posts to the bus and no engine runs. Peers reads exit 0 ok, 1 unavailable, 2 invalid.`;
+nothing posts to the bus and no engine runs. --frame <cli> (${BUS_CLIS.join(', ')})
+adds a framed field to the session read's JSON result: the snapshot's messages as one
+bounded block under BEGIN/END UNTRUSTED LOCUS PEERS SESSION markers — each row its
+array index and the shared scrubbed one-line summary, identical for every CLI — so a
+peers snapshot fed to a next turn is marked untrusted data exactly like every bus
+read; it is refused without --session-id, the only mode that returns messages, and an
+unavailable read frames nothing. Peers reads exit 0 ok, 1 unavailable, 2 invalid.`;
 
 
 export interface CommsBusPeersDeps {
@@ -109,29 +159,7 @@ export interface CommsBusDependencies {
   peers?: CommsBusPeersDeps;
 }
 
-type BusFilters = { id?: string; inReplyTo?: string; to?: string; from?: string; excludeFrom?: string; priority?: string; kind?: string; topic?: string; thread?: string; job?: string; channel?: string; since?: string; before?: string; contains?: string };
-
-/** Resolved address predicates; each is present exactly when its filter is. */
-type BusAddressMatchers = { to?: (value: string) => boolean; from?: (value: string) => boolean; excludeFrom?: (value: string) => boolean };
-
-/**
- * Address filters resolve once per read/watch through the agent identity
- * registry beside the bus store: a filter naming any label of a registered
- * identity matches every label of that identity, the same read `bus next`,
- * `bus-follow`, `bus-request` and `handoff-receive` use. An unresolvable
- * filter label and an unreadable registry keep exact-label matching, so
- * unknown identity state never widens a page.
- */
-function busAddressMatchers(filters: BusFilters, options: BusInboxOptions): BusAddressMatchers {
-  const matchers: BusAddressMatchers = {};
-  if (filters.to === undefined && filters.from === undefined && filters.excludeFrom === undefined) return matchers;
-  const read = readAgentRegistry({ root: options.root });
-  const registry = read.status === 'ok' ? read.registry : undefined;
-  if (filters.to !== undefined) matchers.to = agentRefAddressMatcher(filters.to, registry);
-  if (filters.from !== undefined) matchers.from = agentRefAddressMatcher(filters.from, registry);
-  if (filters.excludeFrom !== undefined) matchers.excludeFrom = agentRefAddressMatcher(filters.excludeFrom, registry);
-  return matchers;
-}
+type BusFilters = { id?: string; inReplyTo?: string; to?: string; from?: string; excludeFrom?: string; with?: string; priority?: string; kind?: string; topic?: string; groupTopic?: string; thread?: string; job?: string; channel?: string; bodyKind?: string; result?: string; since?: string; before?: string; contains?: string };
 
 function composeReply(values: Map<string, string>, options: BusInboxOptions, deps: CommsBusDependencies): BusInboxPost {
   const parentId = values.get('--reply-to')!, id = values.get('--id')!, from = values.get('--from')!;
@@ -233,26 +261,6 @@ async function postBatch(args: string[], options: BusInboxOptions, deps: CommsBu
   return receipt.complete ? 0 : receipt.status === 'invalid' ? 2 : 1;
 }
 
-function filterPage(page: BusInboxPage, filters: BusFilters, addresses: BusAddressMatchers, sinceMs?: number, beforeMs?: number, containsNeedle?: string): BusInboxPage {
-  if (page.status !== 'ok' || Object.values(filters).every(value => value === undefined)) return page;
-  const channelPrefix = filters.channel === undefined ? undefined : `group:${filters.channel}:`;
-  return { ...page, messages: page.messages.filter(({ envelope, receivedAt }) =>
-    (filters.id === undefined || envelope.id === filters.id) &&
-    (filters.inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, filters.inReplyTo)) &&
-    (addresses.to === undefined || addresses.to(envelope.to)) &&
-    (channelPrefix === undefined || envelope.to.startsWith(channelPrefix)) &&
-    (addresses.from === undefined || addresses.from(envelope.from)) &&
-    (addresses.excludeFrom === undefined || !addresses.excludeFrom(envelope.from)) &&
-    (filters.priority === undefined || envelope.priority === filters.priority) &&
-    (filters.kind === undefined || protocolOf(envelope.body)?.kind === filters.kind) &&
-    (filters.topic === undefined || topicMatches(filters.topic, protocolOf(envelope.body)?.topic ?? '')) &&
-    (filters.thread === undefined || busBodyThread(envelope.body) === filters.thread) &&
-    (filters.job === undefined || busBodyJobMatch(envelope.body, filters.job)) &&
-    (sinceMs === undefined || receivedAt >= sinceMs) &&
-    (beforeMs === undefined || receivedAt < beforeMs) &&
-    (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle))) };
-}
-
 function waitForPoll(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     if (signal.aborted) { resolve(); return; }
@@ -281,9 +289,9 @@ function deliver(json: string, deps: CommsBusDependencies, checkpoint?: ReturnTy
   });
 }
 
-async function watch(after: number, limit: number, interval: number, maxPages: number | undefined, timeout: number | undefined, filters: BusFilters, addresses: BusAddressMatchers, sinceMs: number | undefined, beforeMs: number | undefined, containsNeedle: string | undefined, options: BusInboxOptions, deps: CommsBusDependencies, checkpoint: ReturnType<typeof openBusCheckpoint> | undefined, untilReply: boolean): Promise<number> {
+async function watch(after: number, limit: number, interval: number, maxPages: number | undefined, timeout: number | undefined, pageFilters: BusPageFilters, pageMatchers: BusPageMatchers, options: BusInboxOptions, deps: CommsBusDependencies, checkpoint: ReturnType<typeof openBusCheckpoint> | undefined, untilReply: boolean): Promise<number> {
   const controller = new AbortController(), stop = (): void => controller.abort();
-  const list = deps.list ?? listBusInboxAfter;
+  const list = deps.list ?? scanBusInboxPage;
   const deliverPage = (json: string): void | Promise<boolean> => {
     const pending = deliver(json, deps, checkpoint);
     if (pending && typeof pending.then === 'function') {
@@ -310,7 +318,7 @@ async function watch(after: number, limit: number, interval: number, maxPages: n
       }
       if (expired()) break;
       if (page.status === 'ok') {
-        const filtered = filterPage(page, filters, addresses, sinceMs, beforeMs, containsNeedle);
+        const filtered = filterBusInboxPage(page, pageFilters, pageMatchers);
         if (untilReply && filtered.status === 'ok' && filtered.messages.length === 0) {
           // Unrelated page: advance the scan position without emitting output.
           checkpoint?.save(page.nextCursor);
@@ -352,14 +360,30 @@ async function peers(args: string[], deps: CommsBusDependencies): Promise<number
     try { await deliver(JSON.stringify(result), deps); } catch { return 1; }    return code;
   };
   let sessionId: string | undefined;
+  let frame: string | undefined;
   for (let i = 0; i < args.length; i++) {
-    const token = args[i]!, inline = /^--session-id=(.*)$/s.exec(token);
-    if (inline === null && token !== '--session-id') return emit({ status: 'invalid' }, 2);
-    const value = inline ? inline[1] : args[++i];
-    if (value === undefined || value === '' || sessionId !== undefined) return emit({ status: 'invalid' }, 2);
-    sessionId = value;
+    const token = args[i]!;
+    const sessionInline = /^--session-id=(.*)$/s.exec(token);
+    const frameInline = /^--frame=(.*)$/s.exec(token);
+    const key = sessionInline ? '--session-id' : frameInline ? '--frame' : token;
+    if (key !== '--session-id' && key !== '--frame') return emit({ status: 'invalid' }, 2);
+    const value = sessionInline ? sessionInline[1]! : frameInline ? frameInline[1]! : args[++i];
+    if (value === undefined || value === '') return emit({ status: 'invalid' }, 2);
+    if (key === '--session-id') {
+      if (sessionId !== undefined) return emit({ status: 'invalid' }, 2);
+      sessionId = value;
+    } else {
+      // The same --frame rule every bus read applies: one of the five
+      // session CLIs, never a flag-looking, missing or repeated value.
+      if (frame !== undefined || !(BUS_CLIS as readonly string[]).includes(value)) return emit({ status: 'invalid' }, 2);
+      frame = value;
+    }
   }
   if (sessionId !== undefined && !PEERS_SESSION_ID.test(sessionId)) return emit({ status: 'invalid' }, 2);
+  // --frame renders the session snapshot's untrusted messages; the
+  // availability probe carries none, so the flag is refused without
+  // --session-id — the only mode that returns messages.
+  if (frame !== undefined && sessionId === undefined) return emit({ status: 'invalid' }, 2);
   const identity = { client: 'codex', transport: 'locus-peers' } as const;
   let available = false;
   try {
@@ -378,18 +402,183 @@ async function peers(args: string[], deps: CommsBusDependencies): Promise<number
       relay: async (inbox) => { messages = JSON.parse(inbox.data) as unknown[]; },
       run: async () => undefined,
     });
-    return emit({ status: 'ok', peers: { ...identity, source: 'locus-peers', trust: 'untrusted', sessionId, messages } }, 0);
+    // The framed block marks the snapshot's untrusted rows exactly like
+    // every bus read; an unavailable read answers its own status and
+    // frames nothing.
+    const result: Record<string, unknown> = { status: 'ok',
+      peers: { ...identity, source: 'locus-peers', trust: 'untrusted', sessionId, messages } };
+    if (frame !== undefined) result.framed = frameCommsBusPeers(frame as BusCli, messages);
+    return emit(result, 0);
   } catch {
     return emit({ status: 'unavailable', peers: { ...identity } }, 1);
   }
 }
 
+/** The shared bus page filters `group read` accepts; the room/topic address already fixes to/channel and the protocol topic. */
+const GROUP_READ_FLAGS = ['--from', '--exclude-from', '--with', '--id', '--in-reply-to', '--priority', '--kind', '--thread', '--job', '--body-kind', '--result', '--since', '--before', '--contains'] as const;
+type GroupReadFlag = (typeof GROUP_READ_FLAGS)[number];
+/** The printable routing-label bound every bus id/address field shares. */
+const GROUP_READ_LABEL = /^[\x21-\x7e]{1,128}$/;
+
+/**
+ * Parse the `group read` filter tail into the shared bus page row rule. The
+ * room+topic address is the subscription's own scope, so the address-implied
+ * filters (`to`, `channel` and the protocol `topic` — a protocol body's topic
+ * must equal `--to`, and `group:<room>:<topic>` is never a protocol topic
+ * name) are not offered. Every other shared filter can match a row the
+ * subscription returns: `group.message`/`group.presence` bodies never carry
+ * the body citations, but the same `group:<room>:<topic>` address also holds
+ * unified channel posts and raw envelopes whose note/context, work and
+ * topic-less protocol bodies do, so `--in-reply-to`, `--kind`, `--thread`, `--job` and
+ * `--result` apply the identical `busPageRowMatch` fields `comms bus read`
+ * offers. `--body-kind` stays the discriminator separating `group.message`
+ * payloads from `group.presence` heartbeats; `--from`/`--exclude-from`
+ * resolve through the same identity registry every bus read's sender filter
+ * uses, and `--with` names the peer half of the room exchange — resolved
+ * through the same registry by the exchange read, since a subscription has
+ * no `to` anchor for the pairwise `to`↔peer rule. Returns null on any
+ * invalid value — a malformed filter is an argument error, never a widened
+ * page.
+ */
+function parseGroupReadFilters(args: string[], options: BusInboxOptions): { match: (row: BusInboxReceipt) => boolean; withPeer?: string } | null {
+  const values = new Map<GroupReadFlag, string>();
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    const inline = /^--(from|exclude-from|with|id|in-reply-to|priority|kind|thread|job|body-kind|result|since|before|contains)=(.*)$/s.exec(token);
+    const key = (inline ? `--${inline[1]}` : token) as GroupReadFlag;
+    if (!(GROUP_READ_FLAGS as readonly string[]).includes(key) || values.has(key)) return null;
+    const value = inline ? inline[2] : args[++i];
+    if (value === undefined || value === '' || (!inline && value.startsWith('--'))) return null;
+    values.set(key, value);
+  }
+  const refs: BusPageAddressRefs = {};
+  const filters: BusPageFilters = {};
+  const from = values.get('--from'), excludeFrom = values.get('--exclude-from'), withPeer = values.get('--with');
+  for (const value of [from, excludeFrom, withPeer]) {
+    if (value !== undefined && !validateBusEnvelope({ id: value, from: value, to: value, priority: 'P3', ttl: 1, body: null }).ok) return null;
+  }
+  if (from !== undefined) refs.from = from;
+  if (excludeFrom !== undefined) refs.excludeFrom = excludeFrom;
+  const id = values.get('--id');
+  if (id !== undefined) {
+    if (!GROUP_READ_LABEL.test(id)) return null;
+    filters.id = id;
+  }
+  const inReplyTo = values.get('--in-reply-to');
+  if (inReplyTo !== undefined) {
+    if (!GROUP_READ_LABEL.test(inReplyTo)) return null;
+    filters.inReplyTo = inReplyTo;
+  }
+  const priority = values.get('--priority');
+  if (priority !== undefined) {
+    if (!(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
+    filters.priority = priority as BusPriority;
+  }
+  const kind = values.get('--kind');
+  if (kind !== undefined) {
+    if (!(BUS_PROTOCOL_KINDS as readonly string[]).includes(kind)) return null;
+    filters.kind = kind as BusPageFilters['kind'];
+  }
+  const thread = values.get('--thread');
+  if (thread !== undefined) {
+    if (!GROUP_READ_LABEL.test(thread)) return null;
+    filters.thread = thread;
+  }
+  const job = values.get('--job');
+  if (job !== undefined) {
+    if (!GROUP_READ_LABEL.test(job)) return null;
+    filters.job = job;
+  }
+  const bodyKind = values.get('--body-kind');
+  if (bodyKind !== undefined) {
+    if (!GROUP_READ_LABEL.test(bodyKind)) return null;
+    filters.bodyKind = bodyKind;
+  }
+  const result = values.get('--result');
+  if (result !== undefined) {
+    if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    filters.result = result as BusPageFilters['result'];
+  }
+  const now = (options.now ?? Date.now)();
+  for (const flag of ['--since', '--before'] as const) {
+    const raw = values.get(flag);
+    if (raw === undefined) continue;
+    const resolved = parseSince(raw, now);
+    if (resolved === null || !Number.isSafeInteger(resolved) || resolved < 0) return null;
+    filters[flag === '--since' ? 'since' : 'before'] = resolved;
+  }
+  const contains = values.get('--contains');
+  if (contains !== undefined) {
+    const needle = busReadContains(contains);
+    if (needle === null || needle === undefined) return null;
+    filters.contains = needle;
+  }
+  const bare = Object.keys(refs).length === 0 && Object.values(filters).every(value => value === undefined);
+  const matchers: BusPageMatchers = bare ? {} : busPageAddressMatchers(refs, { root: options.root });
+  const match = bare ? () => true : (row: BusInboxReceipt) => busPageRowMatch(row, filters, matchers);
+  return { match, ...(withPeer === undefined ? {} : { withPeer }) };
+}
+
+/**
+ * Pull the `--frame <cli>` and `--matched` page options out of a `group read`
+ * flag tail. `--frame` takes the same `--frame <cli>`/`--frame=<cli>`
+ * spellings and the same BUS_CLIS vocabulary `read --frame` validates;
+ * `--matched` is the bare no-value flag `read --matched` takes, reporting the
+ * room+topic subscription's true filtered total through `countGroupMatches`.
+ * Every other token stays for the shared page-filter parser. Returns null on
+ * a missing, repeated or unknown value — an argument error, never a widened
+ * page. The options are only legal after the positional cursor, inside this
+ * tail; `group read <room> <topic> --frame …` keeps failing the cursor rule.
+ */
+function takeGroupReadOptions(args: string[]): { frame?: BusCli; matched: boolean; rest: string[] } | null {
+  const rest: string[] = [];
+  let frame: BusCli | undefined, matched = false;
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    const inline = /^--frame=(.*)$/s.exec(token);
+    if (inline === null && token !== '--frame' && token !== '--matched') { rest.push(token); continue; }
+    if (token === '--matched') {
+      if (matched) return null;
+      matched = true;
+      continue;
+    }
+    if (frame !== undefined) return null;
+    const value = inline ? inline[1] : args[++i];
+    if (value === undefined || value === '' || (inline === null && value.startsWith('--'))) return null;
+    if (!(BUS_CLIS as readonly string[]).includes(value)) return null;
+    frame = value as BusCli;
+  }
+  return { frame, matched, rest };
+}
+
 async function groupCommand(args: string[], options: BusInboxOptions, deps: CommsBusDependencies): Promise<number> {
   const [verb, room, topic, ...rest] = args;
-  let result: { status: string } = { status: 'invalid' };
+  let result: { status: string; framed?: string; matched?: number | null; matchedSkipped?: number | null } = { status: 'invalid' };
   if (room && topic) {
-    if (verb === 'read' && rest.length === 1 && /^(0|[1-9][0-9]*)$/.test(rest[0]!)) {
-      result = subscribeGroup(room, topic, Number(rest[0]), 100, options);
+    if (verb === 'read' && rest.length >= 1 && /^(0|[1-9][0-9]*)$/.test(rest[0]!)) {
+      const tail = takeGroupReadOptions(rest.slice(1));
+      const parsed = tail === null ? null : parseGroupReadFilters(tail.rest, options);
+      const page = parsed === null ? { status: 'invalid' as const }
+        : parsed.withPeer === undefined
+          ? subscribeGroup(room, topic, Number(rest[0]), 100, options, parsed.match)
+          : subscribeGroupExchange(room, topic, parsed.withPeer, Number(rest[0]), 100, options, parsed.match);
+      result = tail?.frame !== undefined && page.status === 'ok'
+        ? { ...page, framed: frameCommsBusRead(tail.frame, page.messages) }
+        : page;
+      // --matched reports the room+topic subscription's true filtered total —
+      // the same count comms bus read --matched adds, scoped to this address —
+      // without touching the page: nextCursor still resumes the scan and an
+      // unprovable count reports null, never an invented 0. matchedSkipped is
+      // the damaged-row coverage the count's own page walk proved — the same
+      // store-wide figure the page's skipped reports, kept honest when the
+      // count scan saw damage the shown page's scan did not.
+      if (tail?.matched === true && page.status === 'ok' && parsed !== null) {
+        const count = parsed.withPeer === undefined
+          ? countGroupMatches(room, topic, Number(rest[0]), parsed.match, options)
+          : countGroupExchangeMatches(room, topic, parsed.withPeer, Number(rest[0]), parsed.match, options);
+        result = { ...result, matched: count.status === 'ok' ? count.matched : null,
+          matchedSkipped: count.status === 'ok' ? count.skipped ?? null : null };
+      }
     } else if (verb === 'presence' && rest.length === 0) {
       result = groupPresence(room, topic, options);
     } else if (verb === 'heartbeat' && rest.length === 3 && (rest[2] === 'online' || rest[2] === 'offline')) {
@@ -421,14 +610,14 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
   if (verb === 'peers') return peers(rest, deps);
   if (verb !== 'post' && verb !== 'read' && verb !== 'watch') return invalid();
   for (let i = 0; i < rest.length; i++) {
-    const token = rest[i]!, inline = /^(--id|--in-reply-to|--reply-to|--to|--from|--exclude-from|--text|--contains)=(.*)$/s.exec(token);
+    const token = rest[i]!, inline = /^(--id|--in-reply-to|--reply-to|--to|--from|--exclude-from|--with|--text|--contains)=(.*)$/s.exec(token);
     const key = inline?.[1] ?? token;
-    const label = key === '--id' || key === '--in-reply-to' || key === '--reply-to' || key === '--to' || key === '--from' || key === '--exclude-from' || key === '--text' || key === '--contains';
-    const flags = verb === 'post' ? ['--file', '--reply-to', '--id', '--from', '--text', '--ttl-ms'] : verb === 'watch' ? ['--checkpoint', '--after', '--limit', '--interval-ms', '--max-pages', '--timeout-ms', '--until-reply', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--priority', '--kind', '--topic', '--thread', '--job', '--channel', '--since', '--before', '--contains'] : ['--checkpoint', '--after', '--limit', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--priority', '--kind', '--topic', '--thread', '--job', '--channel', '--since', '--before', '--contains'];
+    const label = key === '--id' || key === '--in-reply-to' || key === '--reply-to' || key === '--to' || key === '--from' || key === '--exclude-from' || key === '--with' || key === '--text' || key === '--contains';
+    const flags = verb === 'post' ? ['--file', '--reply-to', '--id', '--from', '--text', '--ttl-ms'] : verb === 'watch' ? ['--checkpoint', '--after', '--limit', '--interval-ms', '--max-pages', '--timeout-ms', '--until-reply', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--with', '--priority', '--kind', '--topic', '--group-topic', '--thread', '--job', '--channel', '--body-kind', '--result', '--since', '--before', '--contains'] : ['--checkpoint', '--after', '--limit', '--matched', '--id', '--in-reply-to', '--to', '--from', '--exclude-from', '--with', '--priority', '--kind', '--topic', '--group-topic', '--thread', '--job', '--channel', '--body-kind', '--result', '--since', '--before', '--contains', '--frame'];
     if (!flags.includes(key) || values.has(key)) return invalid();
-    if (key === '--until-reply') { values.set(key, 'true'); continue; }
+    if (key === '--until-reply' || key === '--matched') { values.set(key, 'true'); continue; }
     const value = inline ? inline[2] : rest[++i];
-    if (!value || (label ? !inline && (flags.includes(value) || /^(--id|--in-reply-to|--reply-to|--to|--from|--exclude-from|--text|--contains)=/.test(value)) : value.startsWith('-') && !(verb === 'post' && key === '--file' && value === '-'))) return invalid();
+    if (!value || (label ? !inline && (flags.includes(value) || /^(--id|--in-reply-to|--reply-to|--to|--from|--exclude-from|--with|--text|--contains)=/.test(value)) : value.startsWith('-') && !(verb === 'post' && key === '--file' && value === '-'))) return invalid();
     values.set(key, value);
   }
   if (verb === 'post' && (values.has('--file') ? values.size !== 1 : !['--reply-to', '--id', '--from', '--text'].every(key => values.has(key)))) return invalid();
@@ -436,22 +625,47 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
     const value = values.get(key);
     if (value !== undefined && (!/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value)))) return invalid();
   }
-  const filters = { id: values.get('--id'), inReplyTo: values.get('--in-reply-to'), to: values.get('--to'), from: values.get('--from'), excludeFrom: values.get('--exclude-from'), priority: values.get('--priority'), kind: values.get('--kind'), topic: values.get('--topic'), thread: values.get('--thread'), job: values.get('--job'), channel: values.get('--channel'), since: values.get('--since'), before: values.get('--before'), contains: values.get('--contains') };
+  const filters: BusFilters = { id: values.get('--id'), inReplyTo: values.get('--in-reply-to'), to: values.get('--to'), from: values.get('--from'), excludeFrom: values.get('--exclude-from'), with: values.get('--with'), priority: values.get('--priority'), kind: values.get('--kind'), topic: values.get('--topic'), groupTopic: values.get('--group-topic'), thread: values.get('--thread'), job: values.get('--job'), channel: values.get('--channel'), bodyKind: values.get('--body-kind'), result: values.get('--result'), since: values.get('--since'), before: values.get('--before'), contains: values.get('--contains') };
   if (filters.priority !== undefined && !BUS_PRIORITIES.includes(filters.priority as BusPriority)) return invalid();
   if (filters.kind !== undefined && !(BUS_PROTOCOL_KINDS as readonly string[]).includes(filters.kind)) return invalid();
   if (filters.topic !== undefined && !isTopicPattern(filters.topic)) return invalid();
   if (filters.thread !== undefined && !/^[\x21-\x7e]{1,128}$/.test(filters.thread)) return invalid();
   if (filters.job !== undefined && !/^[\x21-\x7e]{1,128}$/.test(filters.job)) return invalid();
   if (filters.channel !== undefined && !agentChannelNameSchema.safeParse(filters.channel).success) return invalid();
+  if (filters.groupTopic !== undefined && !agentChannelNameSchema.safeParse(filters.groupTopic).success) return invalid();
+  if (filters.bodyKind !== undefined && !/^[\x21-\x7e]{1,128}$/.test(filters.bodyKind)) return invalid();
+  if (filters.result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(filters.result)) return invalid();
   const containsNeedle = busReadContains(filters.contains);
   if (containsNeedle === null) return invalid();
   const sinceMs = filters.since === undefined ? undefined : parseSince(filters.since, (options.now ?? Date.now)());
   if (sinceMs !== undefined && (sinceMs === null || !Number.isSafeInteger(sinceMs) || sinceMs < 0)) return invalid();
   const beforeMs = filters.before === undefined ? undefined : parseSince(filters.before, (options.now ?? Date.now)());
   if (beforeMs !== undefined && (beforeMs === null || !Number.isSafeInteger(beforeMs) || beforeMs < 0)) return invalid();
-  for (const label of [filters.id, filters.inReplyTo, filters.to, filters.from, filters.excludeFrom]) {
+  for (const label of [filters.id, filters.inReplyTo, filters.to, filters.from, filters.excludeFrom, filters.with]) {
     if (label !== undefined && !validateBusEnvelope({ id: label, from: label, to: label, priority: 'P3', ttl: 1, body: null }).ok) return invalid();
   }
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // anchor there is no exchange for it to bind — the same refusal
+  // `fleet bus-follow --with` and `phm messages --with` apply.
+  if (filters.with !== undefined && filters.to === undefined) return invalid();
+  // The read/watch row rule is the shared bus page filter set every raw-page
+  // consumer applies — fleet_bus_inbox, the verse agent-bus API and group
+  // read already run it; this resolves the argv spellings into the same
+  // BusPageFilters/BusPageMatchers once so a page can never disagree about
+  // what a filter keeps. Address refs resolve through the same registry rule.
+  const pageFilters: BusPageFilters = {
+    id: filters.id, inReplyTo: filters.inReplyTo,
+    priority: filters.priority as BusPageFilters['priority'],
+    kind: filters.kind as BusPageFilters['kind'],
+    topic: filters.topic, thread: filters.thread, job: filters.job,
+    channel: filters.channel, groupTopic: filters.groupTopic, bodyKind: filters.bodyKind,
+    result: filters.result as BusPageFilters['result'],
+    since: sinceMs, before: beforeMs, contains: containsNeedle,
+  };
+  const pageMatchers = busPageAddressMatchers(
+    { to: filters.to, from: filters.from, excludeFrom: filters.excludeFrom, with: filters.with }, { root: options.root });
+  const frame = values.get('--frame');
+  if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) return invalid();
   if (values.has('--checkpoint') && values.has('--after')) return invalid();
   let after = Number(values.get('--after') ?? 0);
   const limit = Number(values.get('--limit') ?? 50);
@@ -471,7 +685,7 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
       if (timeout !== undefined && (timeout < 1 || timeout > 3600000)) return invalid();
       const untilReply = values.has('--until-reply');
       if (untilReply && (filters.inReplyTo === undefined || timeout === undefined || maxPages !== undefined)) return invalid();
-      return await watch(after, limit, interval, maxPages, timeout, filters, busAddressMatchers(filters, options), sinceMs, beforeMs, containsNeedle, options, deps, checkpoint, untilReply);
+      return await watch(after, limit, interval, maxPages, timeout, pageFilters, pageMatchers, options, deps, checkpoint, untilReply);
     }
     let result;
     if (verb === 'post') {
@@ -489,7 +703,22 @@ export async function cmdCommsBus(args: string[], options: BusInboxOptions = {},
         const parsed = text === null ? null : parseBusEnvelope(text);
         result = parsed?.ok ? appendBusInbox(parsed.value, options) : { status: 'invalid' };
       }
-    } else result = filterPage((deps.list ?? listBusInboxAfter)(after, limit, options), filters, busAddressMatchers(filters, options), sinceMs, beforeMs, containsNeedle);
+    } else {
+      result = filterBusInboxPage((deps.list ?? scanBusInboxPage)(after, limit, options), pageFilters, pageMatchers);
+      if (verb === 'read' && values.has('--matched') && result.status === 'ok') {
+        const count = countBusPageMatches(after, pageFilters, pageMatchers,
+          { list: deps.list ?? scanBusInboxPage, root: options.root, now: options.now });
+        // matchedSkipped is the damaged-row coverage the count's own page
+        // walk proved — a separate scan from the shown page's, so it can
+        // differ from the page's skipped under churn; null when the count
+        // cannot prove coverage, never an invented 0.
+        result = { ...result, matched: count.status === 'ok' ? count.matched : null,
+          matchedSkipped: count.status === 'ok' ? count.skipped ?? null : null };
+      }
+    }
+    if (verb === 'read' && frame !== undefined && result.status === 'ok' && Array.isArray(result.messages)) {
+      result = { ...result, framed: frameCommsBusRead(frame as BusCli, result.messages) };
+    }
     await deliver(JSON.stringify(result), deps, checkpoint);
     if (result.status === 'ok' && verb === 'read') checkpoint?.save((result as BusInboxPage & { status: 'ok' }).nextCursor);
     return busStatusExitCode(result.status);

@@ -164,6 +164,58 @@ describe('foldFleetJobs', () => {
     expect(byId.get('RQ-REV-OLD')).toMatchObject({ status: 'succeeded', updatedAt: '2026-10-25T22:00:00.000Z' });
   });
 
+  it('reclassifies a merge whose own unambiguous PR claim stands reverted', () => {
+    const reverted = new Set(['ashlrai/phantom#1234', 'ashlrai/phantom#5678']);
+    const rows = [
+      // The merge verdict names the reverted PR: the merge did not hold.
+      fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/1234', ts: '2026-10-25T22:00:00.000Z' }),
+      // A merge naming a PR the set does not cover stands.
+      fleetRow({ job: 'RQ-TEST-2', url: 'https://github.com/ashlrai/phantom/pull/9999', ts: '2026-10-25T22:10:00.000Z' }),
+      // A merge verdict with no PR URL stays unknown — never guessed.
+      fleetRow({ job: 'RQ-TEST-3', ts: '2026-10-25T22:20:00.000Z' }),
+      // A failed row naming a reverted PR keeps its own timestamp: only
+      // succeeded verdicts reclassify, and only they are restamped.
+      fleetRow({ job: 'RQ-TEST-4', state: 'FAILED', failed: true, url: 'https://github.com/ashlrai/phantom/pull/5678', ts: '2026-10-25T22:30:00.000Z' }),
+    ];
+    const jobs = foldFleetJobs(rows.map((row) => JSON.stringify(row)).join('\n'), NOW, reverted);
+    const byId = new Map(jobs.map((job) => [job.id, job]));
+    expect(byId.get('RQ-TEST-1')).toMatchObject({ status: 'failed', updatedAt: new Date(NOW).toISOString() });
+    expect(byId.get('RQ-TEST-2')).toMatchObject({ status: 'succeeded', updatedAt: '2026-10-25T22:10:00.000Z' });
+    expect(byId.get('RQ-TEST-3')).toMatchObject({ status: 'succeeded', updatedAt: '2026-10-25T22:20:00.000Z' });
+    expect(byId.get('RQ-TEST-4')).toMatchObject({ status: 'failed', updatedAt: '2026-10-25T22:30:00.000Z' });
+  });
+
+  it('never reclassifies through a PR URL another job also claims', () => {
+    const reverted = new Set(['ashlrai/phantom#1234']);
+    const rows = [
+      fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/1234', ts: '2026-10-25T22:00:00.000Z' }),
+      // Any row naming the same PR contests the claim — here a second
+      // job's launch row, which carries no verdict of its own.
+      fleetRow({ job: 'RQ-TEST-2', event: 'launch', state: undefined, url: 'https://github.com/ashlrai/phantom/pull/1234', ts: '2026-10-25T21:00:00.000Z' }),
+    ];
+    const jobs = foldFleetJobs(rows.map((row) => JSON.stringify(row)).join('\n'), NOW, reverted);
+    expect(jobs).toEqual([
+      { v: 1, id: 'RQ-TEST-1', repo: 'ashlrai/phantom', arm: 'work', playbook: null, status: 'succeeded', updatedAt: '2026-10-25T22:00:00.000Z' },
+    ]);
+  });
+
+  it('joins reverts through the latest merge verdict, not an earlier era', () => {
+    const reverted = new Set(['ashlrai/phantom#1234', 'ashlrai/phantom#2234']);
+    const rows = [
+      // An earlier merge named a reverted PR, but the job's latest merge
+      // names a different, standing one — the revert belongs to the old era.
+      fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/1234', ts: '2026-10-25T21:00:00.000Z' }),
+      fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/7777', ts: '2026-10-25T22:00:00.000Z' }),
+      // The mirror: a held earlier merge does not shield a reverted latest one.
+      fleetRow({ job: 'RQ-TEST-2', url: 'https://github.com/ashlrai/phantom/pull/7778', ts: '2026-10-25T21:30:00.000Z' }),
+      fleetRow({ job: 'RQ-TEST-2', url: 'https://github.com/ashlrai/phantom/pull/2234', ts: '2026-10-25T22:30:00.000Z' }),
+    ];
+    const jobs = foldFleetJobs(rows.map((row) => JSON.stringify(row)).join('\n'), NOW, reverted);
+    const byId = new Map(jobs.map((job) => [job.id, job]));
+    expect(byId.get('RQ-TEST-1')).toMatchObject({ status: 'succeeded', updatedAt: '2026-10-25T22:00:00.000Z' });
+    expect(byId.get('RQ-TEST-2')).toMatchObject({ status: 'failed', updatedAt: new Date(NOW).toISOString() });
+  });
+
   it('never reads a task_outcome session word as a job status', () => {
     const member = (job: string, outcome: string, ts: string) => ({
       event: 'task_outcome', job, batch: 'RQ-BATCH-p-1', repo: 'ashlrai/phantom',
@@ -423,5 +475,48 @@ describe('ensureNightlyInputs', () => {
     // Suppression is per feed attempt: the run's own feed reads the real
     // (empty) stores successfully and the night completes.
     expect((await runNightlyRetro(ENABLED, NOW)).status).toBe('completed');
+  });
+
+  it('folds a standing-reverted fleet merge to failed through the injected key set', async () => {
+    await writeLedger([
+      fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/1234' }),
+    ]);
+    await ensureNightlyInputs({
+      runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [],
+      revertedPrKeys: () => new Set(['ashlrai/phantom#1234']),
+    });
+    expect(await readJobsInput()).toEqual([
+      { v: 1, id: 'RQ-TEST-1', repo: 'ashlrai/phantom', arm: 'work', playbook: null, status: 'failed', updatedAt: new Date(NOW).toISOString() },
+    ]);
+  });
+
+  it('corrects a stored succeeded row once the merge stands reverted', async () => {
+    // Written by an earlier feed before the revert was recorded: the same
+    // merge timestamp, so only a newer stamp can win the latest-observation merge.
+    await mkdir(join(learnHome(), 'retro-input'), { recursive: true, mode: 0o700 });
+    await writeFile(inputPath(), `${JSON.stringify({
+      v: 1, id: 'RQ-TEST-1', repo: 'ashlrai/phantom', arm: 'work',
+      playbook: null, status: 'succeeded', updatedAt: '2026-10-25T23:00:00.000Z',
+    })}\n`, { mode: 0o600 });
+    await writeLedger([fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/1234' })]);
+
+    await ensureNightlyInputs({
+      runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [],
+      revertedPrKeys: () => new Set(['ashlrai/phantom#1234']),
+    });
+    expect(await readJobsInput()).toEqual([
+      { v: 1, id: 'RQ-TEST-1', repo: 'ashlrai/phantom', arm: 'work', playbook: null, status: 'failed', updatedAt: new Date(NOW).toISOString() },
+    ]);
+  });
+
+  it('leaves merge verdicts untouched when the revert evidence cannot be read', async () => {
+    await writeLedger([
+      fleetRow({ url: 'https://github.com/ashlrai/phantom/pull/1234' }),
+    ]);
+    await ensureNightlyInputs({
+      runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [],
+      revertedPrKeys: () => { throw new Error('revert ledger unreadable'); },
+    });
+    expect((await readJobsInput()).map((job) => job.status)).toEqual(['succeeded']);
   });
 });

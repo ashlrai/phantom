@@ -38,6 +38,7 @@ import { appendLaneLog, laneEventItems, laneTransitions, loadLaneLog, type LaneE
 import { fleetInbox, fleetOutbox, lineChannel, lineSourceLabel, mergeThread } from './thread-merge-model.js';
 import { canSend, scrollTargetIndex, trimReply } from './thread-reply-model.js';
 import { stepMatch, threadMatches, type ThreadFindItem } from './thread-find-model.js';
+import { LeaderFleetContext } from './LeaderFleetContext.js';
 import { LeaderCatchUp } from './LeaderCatchUp.js';
 import { mentionedRefs } from './thread-refs.js';
 import { MentionedSessions } from './MentionedSessions.js';
@@ -57,7 +58,7 @@ import { NO_OWNER_THREAD, ownerThreadQuery } from './owner-thread-queries.js';
 import { LeaderHealth } from './LeaderHealth.js';
 import { LeaderPresence } from './LeaderPresence.js';
 import { fetchLeaderStatusNow } from './leader-status-now.js';
-import { sendLeaderInboxMessage, sendLeaderThreadMessage } from './leader-inbox-data.js';
+import { leaderComposeKey, sendLeaderInboxMessage, sendLeaderThreadMessage, type LeaderComposeKey } from './leader-inbox-data.js';
 import { subscribeLeaderDraft, takeLeaderDraft } from './leader-draft-store.js';
 import { ReplyDraft } from './ReplyDraft.js';
 import { COMMS_CONFIRM_LINE, COMMS_TOML_PATH, INBOX_HELD_SENTENCE, inboxHeld } from './inbox-held-model.js';
@@ -211,6 +212,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   const logRef = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const inFlight = useRef(false);
+  // One request id per composed message: a retry reposts it and the hub
+  // lands the compose once; a confirmed send clears it for the next message.
+  const composeKey = useRef<LeaderComposeKey | null>(null);
   const [statusNow, setStatusNow] = useState<string | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [needsYouOnly, setNeedsYouOnly] = useState(false);
@@ -393,7 +397,9 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
     setFailure(null);
     setHeld(false);
     try {
-      await sendLeaderInboxMessage(text);
+      composeKey.current = leaderComposeKey(composeKey.current, text);
+      await sendLeaderInboxMessage(text, composeKey.current.id);
+      composeKey.current = null;
       setDraft('');
       await refetchQuery(fleetRunsQuery.key, () => fleetRunsQuery.fetch(), true);
       setScrollVersion(version => version + 1);
@@ -465,7 +471,6 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
   let note: string | null = null;
   if (!empty && threadMissing) note = read!.reason ?? 'The Leader conversation is not available on this server.';
   else if (!empty && !inbox.length && runs.error !== undefined) note = 'The fleet inbox could not be reached.';
-  else if (!empty && !inbox.length && runs.data !== undefined) note = 'Nothing in Mason’s inbox yet — posts from any channel join this conversation.';
 
   let body: ReactNode;
   if (loading) {
@@ -530,6 +535,11 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
         {busUnavailable ? <span role="status" data-tone="unknown">Durable bus unavailable</span> : null}
       </span>
     </header>
+    <LeaderFleetContext evidence={{
+      routing: trace === null ? null : routedInFlight,
+      lanes: !fleet.error && health ? health.lanes.length : null,
+      delivery: !runs.error && merges.sourceState === 'healthy' ? merges.count : null,
+    }} onOpen={openDockPane} />
     {findOpen ? <div className={styles.findBar} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); }
     }}>
@@ -578,7 +588,7 @@ export function LeaderThreadPane({ visible }: Pick<PaneProps, 'visible'>) {
       {/* The unsent draft is kept on this computer and put back after a reload. */}
       <ReplyDraft draft={draft} onDraft={setDraft} />
       {held ? <div className={styles.note} role="status">
-        <p>{INBOX_HELD_SENTENCE} Only Mason edits this file.</p>
+        <p>{INBOX_HELD_SENTENCE} Only the owner edits this file.</p>
         <CopyPill text={COMMS_TOML_PATH} what="the comms.toml path" />
         <CopyPill text={COMMS_CONFIRM_LINE} what="the comms.toml confirmation line" />
         <button type="button" className={styles.tool} disabled={!canSend(draft, sending) || actions.readOnly} onClick={() => void sendToThread()}>Send to the Leader thread instead</button>

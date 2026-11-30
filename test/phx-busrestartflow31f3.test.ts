@@ -50,7 +50,7 @@ it('resumes a shared bus after reconstructing the CLI and storage modules', asyn
     .toEqual({ status: 'posted', id: expiring.id, cursor: 2 });
   const firstPage = await run(before.cmdCommsBus, ['read', '--limit', '1'], 100, 0);
   expect(firstPage).toEqual({
-    status: 'ok', messages: [{ cursor: 1, receivedAt: 100, envelope: original }], nextCursor: 1,
+    status: 'ok', messages: [{ cursor: 1, receivedAt: 100, envelope: original }], nextCursor: 1, skipped: 0,
   });
   const savedCursor: number = firstPage.nextCursor;
 
@@ -62,15 +62,15 @@ it('resumes a shared bus after reconstructing the CLI and storage modules', asyn
   expect(afterStore.listBusInboxAfter).not.toBe(beforeStore.listBusInboxAfter);
 
   const resumed = await run(after.cmdCommsBus, ['read', '--after', String(savedCursor), '--limit', '1'], 150, 0);
-  expect(resumed).toEqual({ status: 'ok', messages: [], nextCursor: 2 });
+  expect(resumed).toEqual({ status: 'ok', messages: [], nextCursor: 2, skipped: 0 });
   expect(await run(after.cmdCommsBus, ['post', '--file', secondFile], 150, 0))
     .toEqual({ status: 'posted', id: second.id, cursor: 3 });
   const reply = await run(after.cmdCommsBus, ['read', '--after', String(resumed.nextCursor), '--limit', '1'], 150, 0);
   expect(reply).toEqual({
-    status: 'ok', messages: [{ cursor: 3, receivedAt: 150, envelope: second }], nextCursor: 3,
+    status: 'ok', messages: [{ cursor: 3, receivedAt: 150, envelope: second }], nextCursor: 3, skipped: 0,
   });
   expect(await run(after.cmdCommsBus, ['read', '--after', String(reply.nextCursor)], 150, 0))
-    .toEqual({ status: 'ok', messages: [], nextCursor: 3 });
+    .toEqual({ status: 'ok', messages: [], nextCursor: 3, skipped: 0 });
 
   expect(await run(after.cmdCommsBus, ['post', '--file', originalFile], 150, 0))
     .toEqual({ status: 'duplicate', id: original.id, cursor: 1 });
@@ -83,5 +83,6 @@ it('resumes a shared bus after reconstructing the CLI and storage modules', asyn
       { cursor: 3, receivedAt: 150, envelope: second },
     ],
     nextCursor: 3,
+    skipped: 0,
   });
 }, 60_000);

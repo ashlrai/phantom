@@ -44,7 +44,7 @@ it('selects exact case-insensitive sources before limiting, in projection order'
   const raw = await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER });
   const expected = projectInboxRead(raw, { source: 'MoBiLe', limit: 2 })!;
   const result = await run('read', '--source', 'MoBiLe', '--limit', '2', '--json');
-  expect(result).toEqual({ code: 0, body: { sourceState: 'healthy', entries: expected.entries } });
+  expect(result).toEqual({ code: 0, body: { sourceState: 'healthy', entries: expected.entries, matched: 3, omitted: 1 } });
   expect(result.body.entries.map((entry: { text: string }) => entry.text)).toEqual(['middle mobile', 'new mobile']);
   expect((await run('read', '--source', 'mobile-extra')).body.entries.map((entry: { text: string }) => entry.text)).toEqual(['other channel']);
   expect((await run('read', '--source', '--mobile')).body.entries.map((entry: { text: string }) => entry.text)).toEqual(['dash label']);
