@@ -1794,6 +1794,9 @@ interval contains either kind of receipt for the allowance's lane, the
 per-job estimate is unknown because the quota change includes bundled work.
 Missing data stays
 `null`. A fresh snapshot does not guarantee the same resource headroom later.
+If the usage counter decreases within the sampled window or observations at
+the same instant disagree, the quota-per-job estimate and its measured job
+count stay unknown. That allowance supplies no evidence for adding slots.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
 queue sidecar. The dispatcher uses it for five minutes as a tie-break among
