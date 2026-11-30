@@ -876,8 +876,9 @@ test('pool placement omits legacy latency after a node ID is reused by a new ses
   const legacy = nodes.pull(worker)!;
   f.advance(100);
   expect(nodes.complete(legacy.claim, 'done')).toBe(true);
-  delete f.state.jobs[0]!.executionHostId;
   expect(projectFleetAwareness(f.state, f.now()).hosts[0]?.latency.medianMs).toBe(100);
+  delete f.state.jobs[0]!.executionHostId;
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]?.latency.medianMs).toBeNull();
 
   expect(nodes.leave(worker)).toBe(true);
   const peer = f.add('a-peer', { slots: 1 });
