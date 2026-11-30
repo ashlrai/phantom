@@ -2426,6 +2426,120 @@ const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
   [TEST_CI_SHARDED_NAMES]: [TEST_CI_SHARDED_FILE, 'scripts/test-shard-plan.mjs', 'scripts/test-ci.mjs', 'test/helpers/test-durations.json', ...TEST_RUNNER_COMMON_INPUTS],
 };
 
+// The docs lane's "Run tests that read Markdown" step pipes
+// .github/scripts/select-docs-markdown-tests.mjs through mapfile, refuses
+// an empty selection with the guard's own "no Markdown-reading tests
+// found" line and only then runs `npm run test:ci` on the survivors:
+//   mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)
+//   if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi
+//   npm run test:ci -- "${files[@]}"
+// A selector that exits nonzero -- zero Markdown readers after a test
+// rename, or a crash reading test/ -- leaves stdout empty, so the guard
+// fires and the step fails before vitest runs: the marker line plus the
+// runner's exit-code marker are the only evidence, no FAIL, TAP `not ok`,
+// tsc or report shape names it, and every docs-lane PR would read unknown
+// with no master fix queued. A step qualifies only when every script line
+// is one of the three pipeline lines and all three appear (the first
+// line repeats in the group header and the body); mixed bash,
+// other helpers, uses: actions and companion node --test steps stay
+// unattributed. The group additionally requires the selector's own
+// marker line, so a test:ci infrastructure exit that prints no vitest or
+// watchdog shape stays unknown, and a vitest FAIL, suite FAIL, TAP
+// `not ok` or test-runner verdict in the step's output -- the selected
+// tests' or runner's own verdict -- suppresses it. Each failure groups
+// under `.github/scripts/select-docs-markdown-tests.mjs >
+// (docs-markdown-tests)`: the script, the workflow step and the test
+// tree it scans are the unit a master fix restores. The script reads
+// test/*.test.ts and test/helpers/*.ts as data, so no import closure
+// reaches its real inputs and the closed input list names the script and
+// ci.yml; a PR that removes the last Markdown-reading test classifies
+// unknown rather than guessing. Like the other non-test identities these
+// groups can never resolve through a vitest pass line: shared-baseline,
+// pr-caused or unknown -- never probable-flake.
+const DOCS_MD_SELECTOR_FILE = '.github/scripts/select-docs-markdown-tests.mjs';
+const DOCS_MD_SELECTOR_NAMES = '(docs-markdown-tests)';
+const DOCS_MD_SELECTOR_MAX = 8;
+const DOCS_MD_MAPFILE = 'mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)';
+const DOCS_MD_SELECTOR_LINES = new Set([
+  DOCS_MD_MAPFILE,
+  'if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi',
+  'npm run test:ci -- "${files[@]}"',
+]);
+const DOCS_MD_SELECTOR_MARKER = /^no Markdown-reading tests found$/;
+
+function parseDocsMarkdownSelectorFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the selector's own marker and failure shapes an
+  // earlier parser already owns.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  const seen = new Set<string>();
+  let selector = false;
+  let marker = false;
+  let suppressed = false;
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; disqualified = false; seen.clear();
+    selector = false; marker = false; suppressed = false; recent.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '' || CI_STEP_NODE_TEST.test(line)) return;
+    if (!DOCS_MD_SELECTOR_LINES.has(line)) { disqualified = true; return; }
+    seen.add(line);
+  };
+  // The step is the selector pipeline only when every script line is one
+  // of the three and all three appear: the mapfile read, the empty-array
+  // guard and the test:ci invocation.
+  const resolveSelector = () => { selector = !disqualified && seen.size === DOCS_MD_SELECTOR_LINES.size; };
+  for (const line of lines(log)) {
+    if (out.length >= DOCS_MD_SELECTOR_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        if (run[1] !== undefined && run[1] !== '') noteScriptLine(run[1]);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        resolveSelector();
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        resolveSelector();
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (selector && marker && !suppressed) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: DOCS_MD_SELECTOR_FILE, names: DOCS_MD_SELECTOR_NAMES, testId: `${DOCS_MD_SELECTOR_FILE} > ${DOCS_MD_SELECTOR_NAMES}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (DOCS_MD_SELECTOR_MARKER.test(line)) marker = true;
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) || TEST_CI_VERDICT.test(line) || TEST_CI_SHARDED_VERDICT.test(line)) suppressed = true;
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
 // The companion-smoke gate's failure file is the smoke script itself.
 // Its checks exercise published companions plus the ref's built
 // dist/core/integrations/locus.js -- a measured graph with no
@@ -2434,6 +2548,10 @@ const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
 // the script and the workflow step that invokes it.
 const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
+};
+
+const DOCS_MD_SELECTOR_INPUTS: Record<string, readonly string[]> = {
+  [DOCS_MD_SELECTOR_NAMES]: [DOCS_MD_SELECTOR_FILE, '.github/workflows/ci.yml'],
 };
 
 // The native-macos-broker-foundation job (rustfmt --check, cargo check,
@@ -2737,6 +2855,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parsePreflightFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseDocsMarkdownSelectorFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -3246,7 +3368,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

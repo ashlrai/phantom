@@ -1,0 +1,26 @@
+##[group]Run actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+with:
+  fetch-depth: 0
+  persist-credentials: false
+##[endgroup]
+##[group]Run actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+with:
+  node-version: '22.22.3'
+  cache: npm
+##[endgroup]
+##[group]Run npm ci
+npm ci
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+added 418 packages in 12s
+##[group]Run mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)
+mapfile -t files < <(node .github/scripts/select-docs-markdown-tests.mjs)
+if [ "${#files[@]}" -eq 0 ]; then echo "no Markdown-reading tests found" >&2; exit 1; fi
+npm run test:ci -- "${files[@]}"
+shell: /usr/bin/bash -e {0}
+env:
+  ASHLR_CANDIDATE_SHA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+##[endgroup]
+no Markdown-reading tests found
+no Markdown-reading tests found
+##[error]Process completed with exit code 1.
