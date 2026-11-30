@@ -48,14 +48,14 @@ it.each(['posted', 'duplicate'] as const)('reopens a failed ingress and %s retry
   const result = read();
   expect(result.sources).toEqual({ journal: 'ok', sends: 'ok' });
   expect(result.asOf).toBe(now.toISOString());
-  expect(result.rows.map(r => [r.messageTs, r.ingress, r.outcome, r.replyTs])).toEqual([
-    [target, 'failed', 'bus-failed', targetReply],
-    [target, bus, 'answered', targetReply],
-    ['1700000002.000000', 'unknown', 'unanswered', undefined],
-    [sibling, 'posted', 'answered', siblingReply],
-    ['1700000003.000000', 'posted', 'unanswered', undefined],
+  expect(result.rows.map(r => [r.messageTs, r.ingress, r.outcome, r.replyTs, r.evidence])).toEqual([
+    [target, 'failed', 'bus-failed', targetReply, undefined],
+    [target, bus, 'answered', targetReply, undefined],
+    ['1700000002.000000', 'unknown', 'unanswered', undefined, undefined],
+    [sibling, 'posted', 'answered', siblingReply, undefined],
+    ['1700000003.000000', 'posted', 'uncertain', undefined, 'unverified'],
   ]);
-  expect(result.counts).toEqual({ total: 5, answered: 2, uncertain: 0, busFailed: 1, unanswered: 2 });
+  expect(result.counts).toEqual({ total: 5, answered: 2, uncertain: 1, busFailed: 1, unanswered: 1 });
   expect(read()).toEqual(result);
   expect([readFileSync(journalPath), readFileSync(storePath)]).toEqual(before);
   // These fields describe the local evidence snapshot, not live ownership or execution.
@@ -65,8 +65,11 @@ it.each(['posted', 'duplicate'] as const)('reopens a failed ingress and %s retry
   rmSync(storePath);
   const missing = read();
   expect(missing.sources).toEqual({ journal: 'ok', sends: 'missing' });
-  expect(missing.counts).toEqual({ total: 5, answered: 0, uncertain: 0, busFailed: 1, unanswered: 4 });
+  expect(missing.counts).toEqual({ total: 5, answered: 0, uncertain: 1, busFailed: 1, unanswered: 3 });
   expect(missing.rows.every(r => r.replyTs === undefined)).toBe(true);
+  expect(missing.rows.filter(r => r.evidence === 'unverified').map(r => [r.messageTs, r.outcome])).toEqual([
+    ['1700000003.000000', 'uncertain'],
+  ]);
   expect(read()).toEqual(missing);
   expect(readFileSync(journalPath)).toEqual(before[0]);
 });

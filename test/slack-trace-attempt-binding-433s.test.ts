@@ -47,9 +47,13 @@ describe('Slack attempt temporal evidence', () => {
     for (const receipt of [{ ...attempt, key: undefined }, { ...attempt, key: 'f'.repeat(64) }, { ...attempt, channel: 'bad', key: 'f'.repeat(64) }]) {
       expect(trace([entry()], [receipt]).rows[0]?.outcome).toBe('unanswered');
     }
-    // Rows with unusable ingress time are rejected and future-dated rows are dropped, so neither can be marked.
-    expect(trace([entry('invalid'), entry('2025-11-07T19:00:00.000Z')], [attempt]).rows.map(r => r.outcome))
-      .toEqual(['unanswered', 'unanswered']);
+    // The trace retains both observations. Their receive times cannot support a reply verdict.
+    const invalidIngress = trace([entry('invalid'), entry('2025-11-07T19:00:00.000Z')], [attempt]);
+    expect(invalidIngress.rows.map(({ outcome, evidence }) => ({ outcome, evidence }))).toEqual([
+      { outcome: 'uncertain', evidence: 'unverified' },
+      { outcome: 'uncertain', evidence: 'unverified' },
+    ]);
+    for (const row of invalidIngress.rows) expect(row).not.toHaveProperty('replyTs');
   });
 
   it('preserves bus failure and sent-receipt precedence', () => {
