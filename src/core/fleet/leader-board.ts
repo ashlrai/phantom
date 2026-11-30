@@ -256,9 +256,7 @@ function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoar
     const at = Date.parse(sample.at);
     if (Number.isFinite(at) && at < nowMs) samples.set(at, sample);
   }
-  return [...samples.keys()].sort((a, b) => a - b)
-    .map(at => samples.get(at)!)
-    .slice(-MAX_HISTORY);
+  return [...samples.entries()].sort(([a], [b]) => a - b).slice(-MAX_HISTORY).map(([, sample]) => sample);
 }
 
 // ---------------------------------------------------------------------------

@@ -132,7 +132,8 @@ trend compares the current count with the oldest retained earlier observation.
 History keeps one observation per timestamp in chronological order, so a
 retried tick replaces its sample and future observations are discarded after a
 clock rollback. Without an earlier observation or a readable current queue,
-the delta is null and the trend is unknown.
+the delta is null and the trend is unknown. An unavailable ready queue leaves
+the current conflict count and trend unknown.
 
 | Method | Path | Query | Response type / source | Handler | Curl example |
 | --- | --- | --- | --- | --- | --- |
