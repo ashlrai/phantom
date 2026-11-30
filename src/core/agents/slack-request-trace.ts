@@ -111,8 +111,9 @@ export function traceSlackRequests(input: {
       ingress: entry.bus ?? 'unknown',
     });
   }
-  // Bind all observations before filtering output: a conflicting location in a
-  // different ingress state or thread must not certify this request as answered.
+  // Bind all observations before filtering output: a conflicting location or
+  // identity in a different ingress state or thread must not certify this
+  // request as answered, including when one observation failed its bus append.
   const binding = bindSlackReplies({ requests: pending.map((p) => p.req), receipts, now });
   const nowMs = now.getTime();
   const eligible = (req: InboundRequest): boolean =>
