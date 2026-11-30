@@ -267,6 +267,17 @@ and a held node reports
 reading wrongly ready. A `--capacity`
 value that is not one JSON object in that shape is refused as `bad-capacity`
 (exit 2) before the beat is recorded; its fix prints the `measure` command.
+Within a session, a delayed beat with an older sample leaves the newer capacity
+and its slot budget in place while refreshing the heartbeat. A stored sample
+dated in the future can be replaced by a subsequent beat so a clock correction
+can restore capacity reporting. A standalone `--slots` report still updates
+the slot bound.
+When one beat carries both `--capacity` and `--slots`, the explicit `--slots`
+is the advertised bound and wins over an accepted sample's measured `slots` —
+the sample still stores its host evidence — except that a fresh sample reporting
+a hold still advertises zero. A sample too old or future-dated to store leaves
+a bound already in place, and applies the explicit `--slots` only when the node
+has not advertised one yet.
 
 A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:
