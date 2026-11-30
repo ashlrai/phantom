@@ -135,6 +135,10 @@ clock rollback. Without an earlier observation or a readable current queue,
 the delta is null and the trend is unknown. An unavailable ready queue leaves
 the current conflict count and trend unknown.
 
+The Leader board orders its conflict history by observation time and excludes
+samples dated after the current tick. A measured tick replaces any sample at
+the same time. The conflict delta requires an earlier distinct observation.
+
 | Method | Path | Query | Response type / source | Handler | Curl example |
 | --- | --- | --- | --- | --- | --- |
 | GET | `/api/verse/leader` | none | [LeaderStateV1](../src/core/vision/leader-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/verse/leader'` |
