@@ -101,6 +101,21 @@ describe('node contributor verbs while the broker is absent', () => {
       reason: 'no-contributor-session', broker: 'not-deployed',
     });
   });
+
+  it('status and leave name the working-today paths, not a dead end', async () => {
+    const { log } = capture();
+    expect(await cmdNode(['contributor', 'status'])).toBe(0);
+    const status = log.mock.calls.map(([line]) => line).join('\n');
+    expect(status).toContain('enrolled:false');
+    expect(status).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(status).toContain('docs/add-a-computer.md');
+    expect(status).toContain('docs/NODES.md');
+    log.mockClear();
+    expect(await cmdNode(['contributor', 'leave'])).toBe(0);
+    const leave = log.mock.calls.map(([line]) => line).join('\n');
+    expect(leave).toContain('no contributor session');
+    expect(leave).toContain('phm node contributor --json');
+  });
 });
 
 describe('node contributor argument handling', () => {
