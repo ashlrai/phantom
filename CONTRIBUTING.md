@@ -79,13 +79,15 @@ full walkthrough and recovery steps.
    asks for the commands you ran and includes the safety checklist for changes
    to the autonomous path.
 
-6. **What hosted CI requires.** Pull requests and merge-queue commits run only
-   the Ubuntu fast gate. `Merge Gate` is the one required check, and it passes
-   when the two secret scans, lane classification, the generated-file check
-   and the fast gate (typecheck plus affected tests) succeed. Quick typecheck
-   and the authority-drift check also run but are advisory. macOS, Windows and exhaustive suites run on master's six-hour
-   schedule after merge; a red full run opens a fix-forward issue for the
-   failing commit. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
+6. **What hosted CI requires.** Pull requests and merge-queue commits run
+   the Ubuntu fast gate. CI also selects targeted macOS and Windows fast checks
+   for OS-sensitive changes and install smoke tests for cross-platform install
+   changes. `Merge Gate` is the one required check, and it passes when the two
+   secret scans, lane classification, the generated-file check and the Ubuntu
+   fast gate (typecheck plus affected tests) succeed. Quick typecheck and the
+   authority-drift check also run but are advisory. Exhaustive suites run on
+   master's six-hour schedule after merge; a red full run opens a fix-forward
+   issue for the failing commit. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
    for details. GitHub may hold workflow runs on a first-time contributor's
    fork pull request until a maintainer approves them.
 
