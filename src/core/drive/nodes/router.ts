@@ -231,9 +231,10 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 }
 
 /** Deterministic plan: pools rank measured free host slots per observed execution millisecond;
- * a flexible job leaves room on a host that later jobs can use only there, and
- * workers on the same host prefer fewer active and planned claims. Standalone
- * legacy queues retain their load policy. Remaining ties break by node ID.
+ * a flexible job leaves room on a host that later jobs can use only there.
+ * Equal scores prefer the worker with lower load, including held claims and
+ * planned assignments. Standalone legacy queues rank by load alone. Remaining
+ * ties break by node ID.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed, so a legacy job cannot leak across scopes.
  */
@@ -334,10 +335,9 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       const score = state.pool && host
         ? room / Math.max(1, host.latency.medianMs ?? neutralLatency)
         : -load.get(node.nodeId)!;
-      const fewerClaims = best !== null && state.pool !== undefined && host === hosts.get(best.nodeId) &&
-        claims.get(node.nodeId)! < claims.get(best.nodeId)!;
+      const lighter = best !== null && load.get(node.nodeId)! < load.get(best.nodeId)!;
       if (!best || (bestProtected && !protectedSlot) ||
-          (protectedSlot === bestProtected && (score > bestScore || (score === bestScore && fewerClaims)))) {
+          (protectedSlot === bestProtected && (score > bestScore || (score === bestScore && lighter)))) {
         best = node;
         bestProtected = protectedSlot;
         bestScore = score;

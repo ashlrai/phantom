@@ -67,6 +67,22 @@ test.each([1, 2])('pool protects a specialist host with %i shared slot(s) only a
   expect(nodes.pull(specialist)?.job.id).toBe('specialized');
 });
 
+test('pool pull favors an idle sibling when the other worker already holds a claim', () => {
+  const f = fixture();
+  const a = f.add('a', { hostId: 'mac', slots: 2 });
+  const b = f.add('b', { hostId: 'mac', slots: 2 });
+  const pull = (node: typeof a) => f.run('pull', ['--node', node.nodeId, '--session', String(node.session)]);
+  f.enqueue('first');
+  f.enqueue('second');
+  f.enqueue('overflow');
+
+  expect(pull(a).pulled).toBe(true);
+  expect(f.plan().map(r => [r.jobId, r.nodeId])).toEqual([['second', 'b'], ['overflow', null]]);
+  expect(pull(b).pulled).toBe(true);
+  expect(f.state.jobs[1]?.claim?.nodeId).toBe('b');
+  expect(f.plan()[0]).toMatchObject({ jobId: 'overflow', nodeId: null });
+});
+
 test('unknown, stale, future and expired reports never become pool capacity; exact two-interval boundary is fresh', () => {
   const f = fixture(); const n = f.add('node'); f.enqueue();
   f.advance(6000); expect(f.plan()[0]?.nodeId).toBe('node');

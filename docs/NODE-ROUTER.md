@@ -495,9 +495,9 @@ mean of positive measured medians from hosts with at least one worker eligible
 for that job and slots left after earlier assignments. Each eligible host
 contributes once. Without a positive measured median, hosts with missing
 latency receive equal latency weights. Unknown duration is never
-reported as zero. Among eligible workers on the same host, placement prefers
-the worker with fewer active claims and assignments already reserved in the
-current plan. Remaining ties use node ID. Owner, capability, local-auth and
+reported as zero. Equal placement scores favor the worker with lower load,
+including held claims and planned assignments, on the same host or across
+hosts. Remaining ties use node ID. Owner, capability, local-auth and
 fencing checks still apply.
 
 `phm node status --json` exposes scoped capacity samples. `phm fleet status-api
