@@ -397,11 +397,13 @@ async function readOne(channel: ChannelName, src: ChannelSource, now: Date, host
     return {
       ...base,
       state: 'UNKNOWN',
-      missing: [evidence.store === 'missing' ? `${channel} inbound journal missing` : `${channel} receipt source unreadable`],
+      missing: [evidence.store === 'missing' ? `${channel} inbound journal missing` : `${channel} receipt source unreadable`,
+        ...(invalidInboundTime ? [`${channel} invalid inbound timestamp evidence`] : [])],
     };
   }
   if (base.processAlive === 'unknown') {
-    return { ...base, state: 'UNKNOWN', missing: [`${channel} bridge process liveness unverifiable`] };
+    return { ...base, state: 'UNKNOWN', missing: [`${channel} bridge process liveness unverifiable`,
+      ...(invalidInboundTime ? [`${channel} invalid inbound timestamp evidence`] : [])] };
   }
   const reasons: string[] = [];
   if (evidence?.projectionOmitted) reasons.push(`${channel} inbound journal projection incomplete`);
