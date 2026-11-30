@@ -9,6 +9,8 @@ import { BUS_SCATTER_DEFAULT_CONCURRENCY, BUS_SCATTER_DEFAULT_TIMEOUT_MS, BUS_SC
   BUS_SCATTER_MAX_BYTES, BUS_SCATTER_MAX_CONCURRENCY, BUS_SCATTER_MAX_TIMEOUT_MS, BUS_SCATTER_MIN_CONCURRENCY,
   BUS_SCATTER_MIN_TIMEOUT_MS, parseBusScatterFile, previewBusScatter, scatterBusRequests,
   type BusScatterReport, type ScatterDependencies } from '../core/fleet/bus-scatter-request.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameCommsBusRead } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { fsyncDirectory } from '../core/util/durability.js';
 import { writePrivateFileAtomically } from '../core/util/private-file-write.js';
@@ -17,12 +19,13 @@ import { readStableRegularFile } from '../core/util/stable-file-read.js';
 
 interface Dependencies extends ScatterDependencies { output?: (text: string) => void; input?: Readable & { isTTY?: boolean } }
 
-const usage = `Usage: ashlr fleet bus-scatter (--file <absolute JSON file> | --stdin) [--output <absolute new file>] [--apply] [--timeout-ms <1..60000>] [--concurrency <1..8>] [--json]
+const usage = `Usage: ashlr fleet bus-scatter (--file <absolute JSON file> | --stdin) [--output <absolute new file>] [--apply] [--timeout-ms <1..60000>] [--concurrency <1..8>] [--frame <cli>] [--json]
 Input is {"version":1,"requests":[<envelope>...]} with 1..16 requests (at most 256 KiB). Without --apply the batch is
 validated and routing metadata is shown; no posts are made. Apply posts every request under one shared deadline.
 --stdin reads one UTF-8 JSON batch, requires EOF, and shares the timeout deadline with execution.
 Routing labels and correlation are untrusted; reply bodies are never executed.
 --output saves the sanitized JSON report in a new private file under a private directory.
+--frame <cli> (${BUS_CLIS.join(', ')}) marks every peer-authored reply the report carries: the replied rows' receipts render as one bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES block — the same scrub and 32 KiB clip bound comms bus read --frame produces — appended after the text report and carried as the framed field beside the --json result (never inside the --output file, which stays a plain fleet.bus-scatter.v1 report), so the answers a next turn acts on are marked untrusted data exactly like every bus read; rows without a reply frame nothing.
 Handled SIGINT/SIGTERM save partial results; abrupt process death can leave an empty reservation without a report.`;
 
 /** Wait for EOF without retaining bytes beyond the batch limit or owning the stream. */
@@ -176,7 +179,15 @@ export async function cmdFleetBusScatter(args: string[], options: BusInboxOption
         try { saveReport(reservation, JSON.stringify(safe)); }
         catch { saveFailed = true; console.error('bus-scatter: failed to save output report'); }
       }
-      output(json || report.status === 'invalid-input' ? JSON.stringify(safe) : formatScatterText(safe));
+      const frameArg = values['--frame'];
+      const replies = frameArg === undefined ? [] : safe.requests.flatMap(row => {
+        const reply = row.result?.reply;
+        return reply ? [reply] : [];
+      });
+      const framed = replies.length === 0 ? undefined : frameCommsBusRead(frameArg as BusCli, replies);
+      output(json || report.status === 'invalid-input'
+        ? JSON.stringify(framed === undefined ? safe : { ...safe, framed })
+        : framed === undefined ? formatScatterText(safe) : `${formatScatterText(safe)}\n${framed}`);
       if (saveFailed) return 1;
     } catch { return 1; }
     return report.status === 'preview' || report.status === 'all-replied' ? 0 : report.status === 'invalid-input' ? 2 : 1;
@@ -192,7 +203,7 @@ export async function cmdFleetBusScatter(args: string[], options: BusInboxOption
     if (arg === '--json' && !json) { json = true; continue; }
     if (arg === '--apply' && !apply) { apply = true; continue; }
     if (arg === '--stdin' && !stdin) { stdin = true; continue; }
-    const match = /^(--file|--output|--timeout-ms|--concurrency)(?:=(.*))?$/.exec(arg);
+    const match = /^(--file|--output|--timeout-ms|--concurrency|--frame)(?:=(.*))?$/.exec(arg);
     if (!match || Object.hasOwn(values, match[1]!)) return emit(report('invalid-input'));
     const value = match[2] ?? args[++i];
     if (!value || value.startsWith('--')) return emit(report('invalid-input'));
@@ -201,12 +212,13 @@ export async function cmdFleetBusScatter(args: string[], options: BusInboxOption
   const number = (value: string | undefined): number => value && /^\d+$/.test(value) ? Number(value) : NaN;
   const timeout = values['--timeout-ms'] === undefined ? BUS_SCATTER_DEFAULT_TIMEOUT_MS : number(values['--timeout-ms']);
   const concurrency = values['--concurrency'] === undefined ? BUS_SCATTER_DEFAULT_CONCURRENCY : number(values['--concurrency']);
-  const file = values['--file'];
+  const file = values['--file'], frameArg = values['--frame'];
   if (stdin === (file !== undefined) || file !== undefined && !isAbsolute(file) ||
       values['--output'] !== undefined && (!isAbsolute(values['--output']) || resolve(values['--output']) !== values['--output'] ||
         file !== undefined && values['--output'] === resolve(file)) ||
       !Number.isSafeInteger(timeout) || timeout < BUS_SCATTER_MIN_TIMEOUT_MS || timeout > BUS_SCATTER_MAX_TIMEOUT_MS ||
-      !Number.isSafeInteger(concurrency) || concurrency < BUS_SCATTER_MIN_CONCURRENCY || concurrency > BUS_SCATTER_MAX_CONCURRENCY) {
+      !Number.isSafeInteger(concurrency) || concurrency < BUS_SCATTER_MIN_CONCURRENCY || concurrency > BUS_SCATTER_MAX_CONCURRENCY ||
+      (frameArg !== undefined && !(BUS_CLIS as readonly string[]).includes(frameArg))) {
     return emit(report('invalid-input'));
   }
   if (!stdin && values['--output'] !== undefined) {

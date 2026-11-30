@@ -1,14 +1,15 @@
 import { validNodeTask } from './task.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
-import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { checkDriveExecutable } from '../script-bridge.js';
 import type { JobClaim } from './index.js';
 import { probeLocalModelCaps, type LocalLaneProbeDeps } from './local-model-caps.js';
 import { callPool, type PoolConfig } from './pool-host.js';
 import { NODE_HEARTBEAT_MS, isHostStats, validId } from './state.js';
 import { nodeRamSlots, readNodeCapacity, type NodeCapacity } from './capacity.js';
+import { nodeBeatCapacity } from './capacity-sample.js';
 import { hostSlots, type HostSlotLease } from './host-slots.js';
 import { localPhmVersion, versionCap } from './phm-version.js';
 import { lightRecipe, restockLight } from './light.js';
@@ -18,16 +19,42 @@ import { probeRunnerPacks } from './runner-packs.js';
 import type { JobView } from './index.js';
 import { sampleHostStats } from './capacity.js';
 
-/** Exit-code-only sign-in check of each provider's one resolved absolute binary. No PATH lookup or auth-file reads. */
-export function probeProviderBinaries(run: typeof spawnSync = spawnSync, binaryDeps: ProviderBinaryDeps = {}): ProviderBinaries {
+/** The per-provider verdict the bare join's reply names: `ok` the CLI's own
+ * status command exited 0; `failed` it ran to a nonzero exit — a real signed-out
+ * verdict; `unknown` it could not be spawned, was killed or timed out — never a
+ * verdict; `absent` no allowlisted binary exists, so the check never ran. */
+export type ProviderSignIn = 'ok' | 'failed' | 'unknown' | 'absent';
+export interface ProviderProbe {
+  provider: NodeProvider;
+  /** The resolved absolute binary the check ran against; null when absent. */
+  binary: string | null;
+  signIn: ProviderSignIn;
+}
+
+/** Exit-code-only sign-in state of each provider's one resolved absolute binary —
+ * the detailed form of probeProviderBinaries: same allowlist, same status
+ * commands, same timeout and env, but keeps every provider's verdict instead of
+ * dropping each non-ok lane. The join reply uses it to name a CLI that is
+ * installed but not signed in (the most common first-run gap) instead of letting
+ * "no sign-ins detected" read as "nothing installed". */
+export function probeProviderStates(run: typeof spawnSync = spawnSync, binaryDeps: ProviderBinaryDeps = {}): ProviderProbe[] {
   const statusArgs: Record<NodeProvider, string[]> = { codex: ['login', 'status'], claude: ['auth', 'status', '--json'] };
-  const found: ProviderBinaries = {};
-  for (const provider of NODE_PROVIDERS) {
+  return NODE_PROVIDERS.map(provider => {
     const binary = resolveProviderBinary(provider, binaryDeps);
-    if (!binary) continue;
+    if (binary === null) return { provider, binary: null, signIn: 'absent' as const };
     const result = run(binary, statusArgs[provider], { timeout: 5000, stdio: 'ignore', shell: false,
       env: { PATH: process.env['PATH'], HOME: homedir() } });
-    if (!result.error && result.status === 0) found[provider] = binary;
+    const signIn: ProviderSignIn = result.error || result.status === null ? 'unknown'
+      : result.status === 0 ? 'ok' : 'failed';
+    return { provider, binary, signIn };
+  });
+}
+
+/** Exit-code-only sign-in check of each provider's one resolved absolute binary. No PATH lookup or auth-file reads. */
+export function probeProviderBinaries(run: typeof spawnSync = spawnSync, binaryDeps: ProviderBinaryDeps = {}): ProviderBinaries {
+  const found: ProviderBinaries = {};
+  for (const probe of probeProviderStates(run, binaryDeps)) {
+    if (probe.signIn === 'ok' && probe.binary !== null) found[probe.provider] = probe.binary;
   }
   return found;
 }
@@ -57,10 +84,16 @@ export function classifyRunnerReply(code: number | null, fenced: boolean, stdout
   return reply && validId(reply['resultRef']) ? { kind: 'ok', resultRef: reply['resultRef'] as string } : { kind: 'stopped' };
 }
 
-/** Missing sentinels mean open; unreadable/unsafe control paths hold admission. */
+/** Missing sentinels mean open; unreadable/unsafe control paths hold admission.
+ * The runs root honors the fleet-wide ASHLR_RUNS_DIR override (absolute paths
+ * only) — the same resolution the pause reader, fleet switches and the node
+ * bridge's readiness check apply — so a relocated fleet's PAUSE/KILL still
+ * reaches this gate instead of only the default home's copies. */
 export function nodeStopped(): boolean {
+  const override = process.env['ASHLR_RUNS_DIR'];
+  const root = override !== undefined && isAbsolute(override) ? override : join(homedir(), '.ashlr-runs');
   for (const name of ['PAUSE', 'KILL']) {
-    try { lstatSync(join(homedir(), '.ashlr-runs', name)); return true; }
+    try { lstatSync(join(root, name)); return true; }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return true; }
   }
   return false;
@@ -97,14 +130,21 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     } catch { return []; }
   };
   let active = 0;
+  const activeClaims = new Map<string, string>();
+  const syncReplica = () => {
+    void import('../../fleet/fleet-replica.js')
+      .then(({ syncFleetReplica }) => syncFleetReplica({ claims: [...activeClaims.values()] }))
+      .catch(() => undefined);
+  };
   // Router slots include this session's active claims, not just the host's free slots.
   // A lease this attempt already owns is counted in both terms, so it is subtracted once.
   const routerSlots = (observed: NodeCapacity, owned = 0) => observed.held ? 0 : Math.min(capacity.slots, active + observed.slots - owned);
   // The pool's capacity sample does not accept CPU or host-slot holds yet. Those beats omit the
   // sample, so the router shows this host as unknown instead of refusing the whole heartbeat.
-  const capacityReport = (observed: NodeCapacity, slots: number) => observed.held && /^(?:cpu|host-slots)-/.test(observed.held) ? [] :
-    ['--capacity', JSON.stringify({ ...observed, slots,
-      hostId: hostname().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100), sampledAtMs: Date.now() })];
+  const capacityReport = (observed: NodeCapacity, slots: number) => {
+    const report = nodeBeatCapacity({ ...observed, slots });
+    return report.sample ? ['--capacity', JSON.stringify(report.sample)] : [];
+  };
   const usage = () => String(Math.min(1000, Math.round(active / capacity.slots * 1000)));
   const attempt = async (): Promise<Record<string, unknown>> => {
     const admission = capacityNow();
@@ -153,6 +193,8 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
       const child = spawn(runner, ['run'], { shell: false, detached: true,
         env: { PATH: process.env['PATH'], HOME: homedir() }, stdio: ['pipe', 'pipe', 'ignore'] });
       active++;
+      const lane = job.requires.find(cap => lanes.includes(cap));
+      if (lane) activeClaims.set(claim.jobId, lane);
       let fenced = false;
       const output: Buffer[] = [];
       let bytes = 0;
@@ -195,6 +237,7 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
       catch { stop(); } // Retain the host slot until close even if writing stdin fails synchronously.
     });
     active--;
+    activeClaims.delete(claim.jobId);
     if (reply.kind === 'stopped') return { completed: false, held: 'runner-stopped' };
     if (reply.kind === 'error') {
       // An error result returns the job to pending; the second consecutive failure hands it to another node.
@@ -207,6 +250,9 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     const completed = callPool(config, 'complete', [...lease, '--result', reply.resultRef]);
     return { jobId: claim.jobId, completed: completed.result['completed'] === true };
   };
+  syncReplica();
+  const replicaTimer = setInterval(syncReplica, 30_000);
+  replicaTimer.unref();
   try {
     // A short light batch may finish between restock ticks. Fill its isolated slice
     // after joining too, so recurring workers do not depend on that race.
@@ -226,6 +272,7 @@ export async function runNodeWorker(config: PoolConfig, runner: string, light = 
     const attempts = settled.map(result => result.status === 'fulfilled' ? result.value : { held: 'attempt-unavailable' });
     return attempts.length === 1 ? attempts[0]! : { slots: capacity.slots, attempts };
   } finally {
+    clearInterval(replicaTimer);
     try { callPool(config, 'leave', identity); } catch { /* expiry fences uncertain sessions */ }
   }
 }

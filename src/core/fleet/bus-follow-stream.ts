@@ -1,12 +1,14 @@
 /** Bounded resumable local observation only. Bodies are untrusted data, never dispatched. */
 import { performance } from 'node:perf_hooks';
 import { isAbsolute } from 'node:path';
-import { BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage } from './bus-inbox.js';
+import { BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxPage } from './bus-inbox.js';
+import { groupAddressTopicOf } from './bus-group.js';
 import { BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
   type BusEnvelope, type BusPriority, type BusProtocolKind } from './bus-envelope.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyThread } from '../agents/bus-v2-schema.js';
+import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES,
+  type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 
 export const BUS_FOLLOW_MAX_DURATION_MS = 3_600_000;
 export const BUS_FOLLOW_MIN_INTERVAL_MS = 100;
@@ -31,7 +33,12 @@ export interface BusFollowRequest {
    * stream sees the same pending set those reads report. A `--to` naming no
    * registered identity, membership in no channel, and an unreadable registry
    * keep exact-label matching, so unknown identity state never widens the
-   * stream. Filtering is not authentication. */
+   * stream. While the registry stays unreadable that degraded match is all
+   * the stream has, so a row only this matcher rejects may still be addressed
+   * mail once the registry recovers: the checkpoint then holds behind the
+   * first such row — later matches still emit and a resume replays the held
+   * span at-least-once — instead of checkpointing past mail that might be
+   * ours. Filtering is not authentication. */
   to?: string;
   /** Optional channel filter: keeps only envelopes addressed to
    * `group:<channel>:*` — the room's whole traffic under every topic, the
@@ -50,15 +57,19 @@ export interface BusFollowRequest {
    * `work.result`/`wake` body declaring the `jobId`, a `worker-handoff`
    * assigning that fleet job id through `taskId`, or a `note`/`context`
    * body carrying the `job:<id>` thread label. Every other body kind cites
-   * no job and never matches; checkpoints still advance past filtered rows
-   * exactly like `--to`, so a job-scoped stream resumes on the same cursor. */
+   * no job and never matches; a job citation never depends on the registry,
+   * so checkpoints still advance past these filtered rows and a job-scoped
+   * stream resumes on the same cursor. */
   job?: string;
   /** Optional sender filter: the same `agentRefAddressMatcher` rule
    * `agents bus inbox --from` and `comms bus read --from` apply — a handle,
    * `agent:` address, stable id or alias resolves through the registry to
    * every label of that identity; a sender resolving to no identity and an
    * unreadable registry keep exact-label matching, so unknown identity state
-   * never widens the stream. Filtering is not authentication. */
+   * never widens the stream, and the unreadable-registry checkpoint hold
+   * `to` describes applies: a row only this matcher rejects is never
+   * checkpointed past while the registry is down. Filtering is not
+   * authentication. */
   from?: string;
   /** Optional sender-exclusion filter: the same `agentRefAddressMatcher` rule
    * `comms bus read|watch --exclude-from` and `fleet_bus_inbox`'s `excludeFrom`
@@ -69,6 +80,23 @@ export interface BusFollowRequest {
    * matches is skipped while checkpoints still advance past it exactly like
    * every other filter. Filtering is not authentication. */
   excludeFrom?: string;
+  /** Optional peer filter: keeps only the two-way exchange the `--to` agent
+   * and one peer name — the same pairwise rule `agents bus inbox --with`,
+   * `agents bus follow --with`, `phm messages --with` and `agents
+   * conversations --with` apply. An envelope emits only when its `to` label
+   * is addressed to the `--to` ref's identity — the strict identity-label
+   * match that excludes the member-channel posts `--to` alone streams — and
+   * its `from` label matches every registered spelling of the `--with` peer,
+   * so "stream only our private pending thread with the reviewer" is one
+   * filtered follow instead of the room traffic `--to` also carries.
+   * `--with` requires `--to`: without an addressed agent there is no
+   * exchange for the pairwise rule to bind, so the combination is an invalid
+   * request, never a widened stream. An unresolvable ref on either side and
+   * an unreadable registry keep exact-label matching, so unknown identity
+   * state never widens the stream; filtering is not authentication.
+   * Checkpoints still advance past filtered rows exactly like every other
+   * filter, except the unreadable-registry hold `to` describes. */
+  with?: string;
   /** Optional priority filter: exact `BUS_PRIORITIES` match on
    * `envelope.priority`, the same field `agents bus inbox --priority` and
    * `channel read --priority` narrow on. */
@@ -126,6 +154,32 @@ export interface BusFollowRequest {
    * checkpoints still advance past filtered rows exactly like every other
    * filter. */
   topic?: string;
+  /** Exact topic component of a well-formed group address. */
+  groupTopic?: string;
+  /** Optional body-kind filter: only envelopes whose body carries that exact
+   * kind discriminator emit — the same `busBodyKind` own-field exact match
+   * `agents bus inbox --body-kind`, `agents bus channel read --body-kind`,
+   * `agents bus wakes --body-kind`, `agents conversations --body-kind` and
+   * `phm messages --body-kind` apply: the v2 `kind` field, else a
+   * bus-transport v1 `protocol.kind`, else the `type`/`schema` a kindless
+   * notice keys on, matched exactly and case-sensitively. A body carrying
+   * no discriminator never matches and an unrecognized but printable value
+   * is an honest empty stream, never an error and never a widened one;
+   * checkpoints still advance past filtered rows exactly like every other
+   * filter. */
+  bodyKind?: string;
+  /** Optional work-result outcome filter: only `work.result` bodies whose
+   * own `outcome` strictly equals this code emit — the same
+   * `busBodyResultOutcome` own-field match and `WORK_RESULT_OUTCOMES`
+   * vocabulary `phm messages --result`, `agents messages --result`,
+   * `fleet messages`, `bus recent`, `fleet_agent_messages`'s `result` and
+   * the work feed's `--result` share. Every other body kind — including a
+   * `work.release` body's own `released`/`completed` outcome, a different
+   * vocabulary — and a `work.result` carrying no outcome never match, so
+   * "stream only the failed result receipts" is one filtered follow;
+   * checkpoints still advance past filtered rows exactly like every other
+   * filter. */
+  result?: WorkResultOutcome;
   intervalMs?: number;
   /** Selects an existing local store; never creates or mutates inbox files. */
   root?: string;
@@ -139,6 +193,10 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
     (request.job === undefined || label(request.job)) &&
     (request.from === undefined || label(request.from)) &&
     (request.excludeFrom === undefined || label(request.excludeFrom)) &&
+    (request.with === undefined || label(request.with)) &&
+    // --with binds the --to agent's stream to one peer's exchange; with no
+    // --to there is no addressed agent for the pairwise rule to name.
+    (request.with === undefined || request.to !== undefined) &&
     (request.priority === undefined || BUS_PRIORITIES.includes(request.priority)) &&
     (request.thread === undefined || label(request.thread)) &&
     (request.since === undefined || (Number.isSafeInteger(request.since) && request.since >= 0)) &&
@@ -148,6 +206,10 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
     (request.inReplyTo === undefined || label(request.inReplyTo)) &&
     (request.kind === undefined || (BUS_PROTOCOL_KINDS as readonly string[]).includes(request.kind)) &&
     (request.topic === undefined || isTopicPattern(request.topic)) &&
+    (request.groupTopic === undefined || agentChannelNameSchema.safeParse(request.groupTopic).success) &&
+    (request.bodyKind === undefined || label(request.bodyKind)) &&
+    (request.result === undefined ||
+      (WORK_RESULT_OUTCOMES as readonly string[]).includes(request.result)) &&
     (request.intervalMs === undefined || (Number.isSafeInteger(request.intervalMs) &&
       request.intervalMs >= BUS_FOLLOW_MIN_INTERVAL_MS && request.intervalMs <= BUS_FOLLOW_MAX_INTERVAL_MS)) &&
     (request.root === undefined || (isAbsolute(request.root) && !request.root.includes('\0')));
@@ -155,7 +217,13 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
 
 export type BusFollowRecord =
   | { type: 'message'; cursor: number; receivedAt: number; envelope: BusEnvelope }
-  | { type: 'checkpoint'; cursor: number };
+  | { type: 'checkpoint'; cursor: number;
+      /** Damaged retained rows the page scan behind this checkpoint skipped —
+       * the same verified count `scanBusInboxPage` reports as `skipped`,
+       * carried from the most recent successful page read (0 on a clean or
+       * verified-absent store). Absent only when no ok page ever ran, so a
+       * stream that never verified coverage never claims the clean 0. */
+      skipped?: number };
 
 export type BusFollowStatus = 'expired' | 'cancelled' | 'source-unavailable' | 'output-unavailable' | 'invalid';
 
@@ -166,12 +234,16 @@ export interface BusFollowResult {
   /** Message records accepted by the output stream. */
   delivered: number;
   elapsedMs: number;
+  /** Damaged retained rows the most recent successful page scan skipped —
+   * the same verified count every tolerant bus read reports as `skipped`;
+   * absent when no ok page ever ran. */
+  skipped?: number;
 }
 
 export interface BusFollowDependencies {
   /** Resolves when the record is accepted by the output stream; throws or rejects on failure. */
   emit: (record: BusFollowRecord) => void | Promise<void>;
-  list?: typeof listBusInboxAfter;
+  list?: typeof scanBusInboxPage;
   signal?: AbortSignal;
   /** Wall clock forwarded to the reader for TTL evaluation (defaults to Date.now). */
   now?: () => number;
@@ -201,10 +273,22 @@ function sanePage(page: OkPage, cursor: number): boolean {
 }
 
 /** Polls the retained local inbox until the duration expires, emitting each live
- * matching receipt once and a checkpoint whenever the scan position advances.
- * A checkpoint is offered only after every preceding message record was
- * accepted, so the returned cursor is always a safe at-least-once resume point.
- * Retryable contention is retried within the deadline; unavailable, invalid or
+ * matching receipt once and a checkpoint whenever the safe resume position
+ * advances. A checkpoint is offered only after every preceding message record
+ * was accepted, so the returned cursor is always a safe at-least-once resume
+ * point. The page read is the tolerant `scanBusInboxPage` walk every raw
+ * page read shares: a damaged retained row is skipped and counted in the
+ * page's `skipped` instead of failing the stream, and every checkpoint —
+ * including the final one an expired stream emits — and the result carry
+ * that verified count, 0 on a clean or verified-absent store and absent
+ * only until an ok page first verifies the store, so a stream parked on a
+ * partially damaged store never passes as complete coverage. While the
+ * identity registry is unreadable the include matchers
+ * (`--to`, `--from`, `--with`) degrade to exact labels, so a row only they
+ * reject may match after recovery: the checkpoint then holds behind the first
+ * such row — the scan still moves forward and later matches still emit —
+ * instead of advancing past mail a resume would never replay. Retryable
+ * contention is retried within the deadline; unavailable, invalid or
  * malformed pages fail closed without emitting a falsely advanced checkpoint. */
 export async function followBusStream(request: BusFollowRequest, deps: BusFollowDependencies): Promise<BusFollowResult> {
   const clock = deps.clock ?? (() => performance.now());
@@ -214,7 +298,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   }
   const deadline = started + request.durationMs;
   const interval = request.intervalMs ?? BUS_FOLLOW_DEFAULT_INTERVAL_MS;
-  const list = deps.list ?? listBusInboxAfter;
+  const list = deps.list ?? scanBusInboxPage;
   const options = { root: request.root, now: deps.now };
   const registryRead = readAgentRegistry({ root: request.root });
   const registry = registryRead.status === 'ok' ? registryRead.registry : undefined;
@@ -222,6 +306,14 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   const channelPrefix = request.channel === undefined ? undefined : `group:${request.channel}:`;
   const fromMatch = request.from === undefined ? undefined : agentRefAddressMatcher(request.from, registry);
   const excludeFromMatch = request.excludeFrom === undefined ? undefined : agentRefAddressMatcher(request.excludeFrom, registry);
+  // validBusFollowRequest refuses --with without --to, so request.to is set
+  // whenever exchangeMatch is built. The pairwise rule binds both ends
+  // through the same agentRefAddressMatcher identity-label matching --from
+  // and --exclude-from use: `to` must be a label of the --to agent's identity
+  // — never a member-channel post --to alone streams — and `from` must match
+  // the --with peer's registered labels.
+  const exchangeMatch = request.with === undefined ? undefined
+    : { to: agentRefAddressMatcher(request.to!, registry), from: agentRefAddressMatcher(request.with, registry) };
   // The request passed validBusFollowRequest, so the needle is normalized text or absent.
   const containsNeedle = busReadContains(request.contains) ?? undefined;
   const emit = async (record: BusFollowRecord): Promise<boolean> => {
@@ -230,6 +322,14 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   const aborted = (): boolean => deps.signal?.aborted === true;
   const pause = (): Promise<void> => wait(Math.max(0, Math.min(interval, deadline - clock())), deps.signal);
   let cursor = request.after, delivered = 0, status: BusFollowStatus = 'expired';
+  // The scan position and the resume checkpoint decouple while the registry
+  // is unreadable: holdCursor is the first row the degraded exact-label
+  // include matchers rejected, and every checkpoint stays behind it so a
+  // resume after recovery replays that span instead of skipping it.
+  let checkpointCursor = request.after, holdCursor: number | undefined;
+  // The damaged-row count the latest ok page verified; absent until one runs
+  // so an unverified stream never reports the clean 0 a verified scan does.
+  let skipped: number | undefined;
   try {
     for (;;) {
       if (aborted()) { status = 'cancelled'; break; }
@@ -238,22 +338,37 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
       if (aborted()) { status = 'cancelled'; break; }
       if (page.status === 'retryable') { await pause(); continue; }
       if (page.status !== 'ok' || !sanePage(page, cursor)) { status = 'source-unavailable'; break; }
+      skipped = page.skipped;
       let accepted = true;
       for (const row of page.messages) {
-        if (!addressedTo(row.envelope.to, row.envelope.from)) continue;
+        // Registry-free filters first: a row failing one can never match,
+        // whether or not the identity registry is readable.
         if (channelPrefix !== undefined && !row.envelope.to.startsWith(channelPrefix)) continue;
+        if (request.groupTopic !== undefined && groupAddressTopicOf(row.envelope.to) !== request.groupTopic) continue;
         if (request.id !== undefined && row.envelope.id !== request.id) continue;
         if (request.inReplyTo !== undefined && !busBodyInReplyToMatch(row.envelope.body, request.inReplyTo)) continue;
         if (request.job !== undefined && !busBodyJobMatch(row.envelope.body, request.job)) continue;
-        if (fromMatch !== undefined && !fromMatch(row.envelope.from)) continue;
-        if (excludeFromMatch !== undefined && excludeFromMatch(row.envelope.from)) continue;
         if (request.priority !== undefined && row.envelope.priority !== request.priority) continue;
         if (request.kind !== undefined && protocolOf(row.envelope.body)?.kind !== request.kind) continue;
         if (request.topic !== undefined && !topicMatches(request.topic, protocolOf(row.envelope.body)?.topic ?? '')) continue;
+        if (request.bodyKind !== undefined && busBodyKind(row.envelope.body) !== request.bodyKind) continue;
+        if (request.result !== undefined && busBodyResultOutcome(row.envelope.body) !== request.result) continue;
         if (request.thread !== undefined && busBodyThread(row.envelope.body) !== request.thread) continue;
         if (request.since !== undefined && row.receivedAt < request.since) continue;
         if (request.before !== undefined && row.receivedAt >= request.before) continue;
         if (containsNeedle !== undefined && !busReadContainsMatch(row.envelope.body, containsNeedle)) continue;
+        // An exact-label --exclude-from drop stays dropped once the registry
+        // recovers, so it never holds the checkpoint.
+        if (excludeFromMatch !== undefined && excludeFromMatch(row.envelope.from)) continue;
+        // The include matchers widen once the registry reads again, so a row
+        // only they reject is indeterminate while it is unreadable.
+        if (!addressedTo(row.envelope.to, row.envelope.from) ||
+            (fromMatch !== undefined && !fromMatch(row.envelope.from)) ||
+            (exchangeMatch !== undefined &&
+              !(exchangeMatch.to(row.envelope.to) && exchangeMatch.from(row.envelope.from)))) {
+          if (registry === undefined && holdCursor === undefined) holdCursor = row.cursor;
+          continue;
+        }
         if (!(await emit({ type: 'message', cursor: row.cursor, receivedAt: row.receivedAt, envelope: row.envelope }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           accepted = false;
@@ -262,18 +377,22 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
         delivered += 1;
       }
       if (!accepted) break;
-      if (page.nextCursor > cursor) {
-        const next = page.nextCursor;
-        if (!(await emit({ type: 'checkpoint', cursor: next }))) {
+      cursor = page.nextCursor;
+      const safeCursor = holdCursor === undefined ? page.nextCursor : holdCursor - 1;
+      if (safeCursor > checkpointCursor) {
+        if (!(await emit({ type: 'checkpoint', cursor: safeCursor,
+            ...(skipped === undefined ? {} : { skipped }) }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           break;
         }
-        cursor = next;
+        checkpointCursor = safeCursor;
       }
       if (page.messages.length === BUS_INBOX_MAX_READ) continue;
       await pause();
     }
   } catch { status = 'source-unavailable'; }
-  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor }))) status = 'output-unavailable';
-  return { status, cursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)) };
+  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor: checkpointCursor,
+      ...(skipped === undefined ? {} : { skipped }) }))) status = 'output-unavailable';
+  return { status, cursor: checkpointCursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)),
+    ...(skipped === undefined ? {} : { skipped }) };
 }

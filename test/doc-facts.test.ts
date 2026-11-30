@@ -2,8 +2,11 @@
  * Doc facts: the commands, verbs and flags that agent-facing docs show in
  * inline code must exist in the CLI.
  *
- * Every `phm …` / `ashlr …` code span, and every fenced line that starts with
- * the CLI, in the listed docs and website pages is checked against
+ * Every `phm …` / `ashlr …` code span — and the same argv spelled through the
+ * source runners (`npm run dev --`, `npx tsx src/cli/index.ts`) or the built
+ * entry points (`node bin/ashlr`, `node dist/cli/index.js`), which dispatch
+ * the same command table — plus every fenced line that starts with one of
+ * them, in the listed docs and website pages is checked against
  * the sources of truth: the top-level command must be in TOP_LEVEL_COMMANDS
  * (itself pinned to the dispatch switch by cli-registry-drift.test.ts), a
  * literal second word must be one of the verbs shell completion offers for
@@ -12,7 +15,7 @@
  * No network, no subprocesses.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TOP_LEVEL_COMMANDS, cmdCompletions } from '../src/cli/completions.js';
@@ -75,10 +78,8 @@ const DOCS = [
   'docs/contracts/CONTRACT-SELECTOR.md',
   'docs/verify-changed.md',
   // Operating guides AGENTS.md and README.md link to. Linked guides that are
-  // missing here name a verb completions SUBCOMMANDS does not offer: QUEUE
-  // (`queue yield`, whose --help exits 2, and a `phm foo bar` example),
-  // AGENT-BUS (`agents mesh status`, whose --help exits 2) and FLEET-API
-  // (`fleet merge-recover`, whose -h exits 2).
+  // missing here name a verb completions SUBCOMMANDS does not offer: AGENT-BUS
+  // (`agents mesh status`, whose --help exits 2).
   'docs/AGENT-APPS.md',
   'docs/AGENT-NETWORK-CHANNELS.md',
   'docs/AGENT-PROFILES.md',
@@ -97,6 +98,9 @@ const DOCS = [
   'docs/MEMORY.md',
   'docs/NODES.md',
   'docs/NODE-ROUTER.md',
+  // The shared work market guide: its queue verbs joined completions so every
+  // documented `phm queue <verb>` is now provable.
+  'docs/QUEUE.md',
   'docs/PAGES.md',
   'docs/RADAR.md',
   'docs/REPO-RANK.md',
@@ -123,15 +127,18 @@ const DOCS = [
   'docs/CAPABILITY-REGISTRY.md',
   'docs/CLOUD-LANES.md',
   'docs/COMPANY-CONTEXT.md',
+  'docs/COS.md',
   'docs/CROSS-REVIEW.md',
   'docs/DONE-CONTRACT.md',
   'docs/DRIVE.md',
   'docs/DRIVER.md',
+  'docs/FLEET-API.md',
   'docs/FLEET-MERGE-BATCH.md',
   'docs/FLEET-USAGE-PACING.md',
   'docs/GROUP-CHAT.md',
   'docs/GROWTH.md',
   'docs/IDEATION.md',
+  'docs/IMESSAGE.md',
   'docs/IMPACT-METRICS.md',
   'docs/JEV-INTEGRATION.md',
   'docs/JOB-COST.md',
@@ -158,13 +165,11 @@ const DOCS = [
   'docs/WORKER.md',
   'docs/WORKTREE-PRUNE.md',
   'docs/WORLD.md',
-  // Fleet operating guides, held out until completion offered the fleet verbs
-  // they document. COS.md and IMESSAGE.md wait on `fleet cos` and
-  // `fleet imessage-acks`, whose --help does not yet pass
-  // test/cli-help-no-side-effects.
+  // Fleet operating guides whose fleet verbs completions SUBCOMMANDS offers.
   'docs/BRIEF-SEND.md',
   'docs/DISK-MAINT.md',
   'docs/FLEET-EMPTIES.md',
+  'docs/FLEET-PROFILE.md',
   'docs/FLEET-MERGE-LATENCY.md',
   'docs/FLEET-MERGE-PLAN.md',
   'docs/FLEET-REBASE-PLAN.md',
@@ -175,7 +180,12 @@ const DOCS = [
   'docs/RESOURCE-EVIDENCE.md',
   'docs/VERSE.md',
   'docs/fleet-health.md',
+  'docs/fleet/conflict-risk.md',
+  'docs/fleet/lane-hold.md',
+  'docs/fleet/main-health.md',
   'docs/fleet/pr-hygiene.md',
+  'docs/fleet/superseded-route.md',
+  'docs/nodes/MUSE.md',
   // Guides held out until completion offered the job, leader, node, notify,
   // release, inbox, apps, mcp, daemon and authority verbs they document.
   'docs/APPS-CONTROL.md',
@@ -218,6 +228,16 @@ const SITE_PAGES = [
 
 const PRE_LINE = '\u0001';
 
+/** Every spelling a doc uses to hand argv to this CLI: the installed
+ * `phm`/`ashlr` names, the source runners (`npm run dev --`,
+ * `npx tsx src/cli/index.ts`) and the built entry points (`node bin/ashlr`,
+ * `node dist/cli/index.js`). All dispatch TOP_LEVEL_COMMANDS, so a span's
+ * arguments face the same checks whichever launcher spelled them. The prefix
+ * must open the span — `npm run dev -- <command>` placeholders, flag-only
+ * forms (`npm run dev -- --help`) and mid-sentence mentions stay unchecked,
+ * the same skip a `phm --help` span already gets. */
+const CLI_ARGS = /^(?:phm|ashlr|npm run dev --|npx tsx src\/cli\/index\.ts|node bin\/ashlr|node dist\/cli\/index\.js)\s+([a-z][\w-]*)(.*)$/;
+
 /** A doc's text; HTML is reduced to markdown-style code spans and marked <pre> lines. */
 function docText(file: string): string {
   const raw = readFileSync(join(ROOT, file), 'utf8');
@@ -238,6 +258,14 @@ function docText(file: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 }
+
+/** `node <path>` references that name a file in a companion repo's checkout,
+ * not this one — the doc says so (the Ashlr.AI Plugin's router "started as
+ * its manifest does"). Keyed file:path so a moved line still exempts the
+ * same reference. */
+const CROSS_REPO_NODE_SCRIPTS = new Set([
+  'docs/COMPANIONS.md:scripts/bootstrap.mjs',
+]);
 
 /** Every `--flag` spelled anywhere in src/ (code, help text, comments). */
 function sourceFlags(): Set<string> {
@@ -283,7 +311,7 @@ interface Invocation {
   flags: string[];
 }
 
-/** `phm`/`ashlr` invocations in a doc's inline code spans. */
+/** CLI invocations in a doc's inline code spans, under any launcher spelling (CLI_ARGS). */
 function invocations(file: string): Invocation[] {
   const out: Invocation[] = [];
   const lines = docText(file).split('\n');
@@ -302,7 +330,7 @@ function invocations(file: string): Invocation[] {
       : // Table cells escape `|` as `\|`; inside code it still means "or".
         [...text.replace(/\\\|/g, '|').matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
     for (const span of spans) {
-      const head = /^(?:phm|ashlr)\s+([a-z][\w-]*)(.*)$/.exec(span);
+      const head = CLI_ARGS.exec(span);
       if (!head) continue;
       const [, command, tail] = head as unknown as [string, string, string];
       // A literal second word (or an a|b / a/b list of them) right after the
@@ -321,12 +349,68 @@ function invocations(file: string): Invocation[] {
   return out;
 }
 
+interface NodeScriptRef {
+  file: string;
+  line: number;
+  span: string;
+  path: string;
+}
+
+/** A token that can only name a file inside this checkout: repo-relative,
+ * never a URL, absolute or home path, shell expansion, placeholder or
+ * parent-relative spelling. */
+function isRepoPath(token: string): boolean {
+  return token.includes('/')
+    && !token.startsWith('.')
+    && !token.startsWith('/')
+    && !token.startsWith('~')
+    && !token.includes('..')
+    && !/[<>"'`$*{}[\]|;&\\:]/.test(token)
+    && !token.endsWith('/');
+}
+
+/** Repo files a doc hands to `node` as the script to run
+ * (`node scripts/verify-changed.mjs`). The same spans invocations() walks are
+ * scanned; after each `node` the first non-flag token is the script slot, so
+ * later arguments — which may name files the script is expected to write —
+ * are never checked. `dist/` is build output the docs run only after
+ * `npm run build`, so a fresh checkout legitimately lacks it. */
+function nodeScriptRefs(file: string): NodeScriptRef[] {
+  const out: NodeScriptRef[] = [];
+  const lines = docText(file).split('\n');
+  let fenced = false;
+  lines.forEach((text, i) => {
+    if (/^\s*(```|~~~)/.test(text)) {
+      fenced = !fenced;
+      return;
+    }
+    const pre = text.lastIndexOf(PRE_LINE);
+    const spans = fenced || pre >= 0
+      ? [text.slice(pre + 1).replace(/\s+#.*$/, '').trim()]
+      : [...text.replace(/\\\|/g, '|').matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim());
+    for (const span of spans) {
+      for (const m of span.matchAll(/\bnode\s+/g)) {
+        const script = span
+          .slice(m.index + m[0].length)
+          .split(/\s+/)
+          .map((t) => t.replace(/^["'`]+|["'`.,;:!?)\]}>]+$/g, ''))
+          .find((t) => t !== '' && !t.startsWith('-'));
+        if (script !== undefined && isRepoPath(script) && !script.startsWith('dist/')) {
+          out.push({ file, line: i + 1, span, path: script });
+        }
+      }
+    }
+  });
+  return out;
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('agent docs name only real CLI commands, verbs and flags', () => {
   const all = [...DOCS, ...SITE_PAGES].flatMap(invocations);
+  const scriptRefs = [...DOCS, ...SITE_PAGES].flatMap(nodeScriptRefs);
 
   it('keeps companion server lists aligned with repo configuration', () => {
     // Read names only: never include server environment or credential values in diagnostics.
@@ -356,8 +440,45 @@ describe('agent docs name only real CLI commands, verbs and flags', () => {
     expect(bad, 'unknown npm script; fix the documented command').toEqual([]);
   });
 
+  it('keeps install steps on the npm package, not retired release tarballs', () => {
+    // The repo was renamed ashlr-hub -> phantom and the CLI ships as
+    // @ashlr/phantom (docs/QUICKSTART.md). An `npm i -g` aimed at a GitHub
+    // release tarball of the old repo name still resolves but installs a
+    // stale build; agent-facing install lines must name the npm package.
+    const bad: string[] = [];
+    for (const file of [...DOCS, ...SITE_PAGES]) {
+      readFileSync(join(ROOT, file), 'utf8').split('\n').forEach((line, i) => {
+        if (line.includes('ashlr-hub/releases/download')) bad.push(`${file}:${i + 1}: ${line.trim()}`);
+      });
+    }
+    expect(bad, 'retired ashlr-hub release URL; install with `npm install -g @ashlr/phantom`').toEqual([]);
+  });
+
   it('finds invocations to check', () => {
     expect(all.length).toBeGreaterThan(50);
+  });
+
+  it('finds node script references to check', () => {
+    // If the node-path pattern stops matching, documented `node <path>`
+    // commands go back to unchecked silently.
+    expect(scriptRefs.length).toBeGreaterThan(50);
+  });
+
+  it('every documented node script path exists', () => {
+    const bad = scriptRefs
+      .filter((ref) => !CROSS_REPO_NODE_SCRIPTS.has(`${ref.file}:${ref.path}`))
+      .filter((ref) => !existsSync(join(ROOT, ref.path)))
+      .map((ref) => `${ref.file}:${ref.line}: \`${ref.span}\` (${ref.path})`);
+    expect(bad, 'script path not found in the checkout; fix the doc line or the file').toEqual([]);
+  });
+
+  it('covers the source and built launchers contributor docs use', () => {
+    // The contributor path runs the CLI as `npm run dev -- …` from a checkout
+    // or `node bin/ashlr …` from a build, not only `phm …`; if a launcher
+    // spelling stops matching, those docs go back to unchecked silently.
+    const spans = all.map((inv) => inv.span);
+    expect(spans.some((s) => s.startsWith('npm run dev --'))).toBe(true);
+    expect(spans.some((s) => s.startsWith('node bin/ashlr'))).toBe(true);
   });
 
   it('every documented command is dispatched', () => {

@@ -55,9 +55,17 @@ describe('MCP coordination observations over a real isolated ledger', () => {
     const { tools } = await client.listTools();
     for (const name of names) {
       const tool = tools.find(t => t.name === name);
-      expect(tool?.inputSchema).toEqual({ type: 'object', properties: {}, additionalProperties: false });
       expect(tool?.annotations?.readOnlyHint).toBe(true);
+      expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     }
+    const claimsSchema = tools.find(t => t.name === names[0])?.inputSchema as
+      { properties?: Record<string, unknown> } | undefined;
+    expect(Object.keys(claimsSchema?.properties ?? {}).sort())
+      .toEqual(['agent', 'before', 'claim', 'contains', 'id', 'repo', 'since']);
+    const returnsSchema = tools.find(t => t.name === names[1])?.inputSchema as
+      { properties?: Record<string, unknown> } | undefined;
+    expect(Object.keys(returnsSchema?.properties ?? {}).sort())
+      .toEqual(['before', 'claim', 'contains', 'from', 'repo', 'result', 'since']);
     expect(tools.some(tool => tool.name === 'fleet_empties')).toBe(true);
     expect(readdirSync(root)).toEqual([]);
   });
@@ -85,6 +93,7 @@ describe('MCP coordination observations over a real isolated ledger', () => {
       const claims = await read(names[0]!);
       expect(claims).toMatchObject({ state: 'known', source: 'coordination-ledger',
         asOf: new Date(now).toISOString(), expiredClaims: 1,
+        coverage: { parsedTotal: 1, matched: 1, omitted: 0 },
         claims: [{ repo: 'ashlrai/phantom', agent: 'fixture', expiresInSeconds: 3599 }] });
       expect(claims.claims).toHaveLength(1);
       expect(claims.claims[0].task).toBe('Active synthetic task');

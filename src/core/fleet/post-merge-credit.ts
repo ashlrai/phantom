@@ -70,7 +70,6 @@ export {
 // Structural constants
 // ---------------------------------------------------------------------------
 
-export const POST_MERGE_CREDIT_POLICY_VERSION = 'post-merge-credit-v1' as const;
 /**
  * Operational release remains disabled until a positive, complete stability
  * witness exists. The current adverse-only ledger supports reporting, not

@@ -31,7 +31,7 @@ describe('Slack journal writer timestamps', () => {
     expect(recordSlackObservation({ at: 'invalid-date', decision: 'ignored' }, { runsDir })).toBe('failed');
     expect(readFileSync(slackJournalPath(runsDir))).toEqual(before);
     expect(recordSlackObservation(next, { runsDir })).toBe('recorded');
-    expect(readSlackJournal({ runsDir })).toEqual({ state: 'ok', entries: [next, prior] });
+    expect(readSlackJournal({ runsDir })).toEqual({ state: 'ok', entries: [next, prior], projectionOmitted: false, skipped: 0 });
   });
 
   it('refuses an already damaged predecessor without changing it', () => {

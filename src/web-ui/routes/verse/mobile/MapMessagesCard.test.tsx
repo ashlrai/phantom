@@ -8,7 +8,7 @@ import { json, renderMobile, stubFetch } from './mobile.test-support.js';
 function read(count: number): MapMessages {
   const messages = Array.from({ length: count }, (_, i) => ({ id: `m${i}`, from: 'claude', to: 'codex', fromNode: 'lane:claude', toNode: 'lane:codex',
     kind: 'ask' as const, summary: `question ${i}`, at: `2026-11-18T12:${String(59 - i).padStart(2, '0')}:00.000Z` }));
-  return { schema: 'fleet.map-messages.v1', version: 1, generatedAt: '2026-11-18T13:00:00.000Z', since: '2026-11-18T12:00:00.000Z', source: 'available', messages, matched: count, skipped: 0 };
+  return { schema: 'fleet.map-messages.v1', version: 1, generatedAt: '2026-11-18T13:00:00.000Z', since: '2026-11-18T12:00:00.000Z', source: 'available', messages, matched: count, omitted: count - messages.length, skipped: 0 };
 }
 afterEach(() => { evictAll(); vi.unstubAllGlobals(); });
 

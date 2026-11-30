@@ -40,6 +40,18 @@ to a sanitized hostname. It does not scan for devices, approve SSH fingerprints,
 install a runner or start background execution. On a configured Mac, repeat
 `phm node join --json` to recheck the route and local capacity using the saved
 identity. A primary or backup retains its role; repeat join never resets its witness.
+If this computer's node id already holds a live pool session — a running worker
+batch or an unexpired join — the repeat join is refused with `node-live`: stop
+the worker or wait about 30 seconds for the session to expire, then retry.
+Usage refusals during enrollment name the flag at fault — a missing `--owner`
+or `--node`, one alias reused for `--primary` and `--backup`, or a repeat join
+that changes a saved identity flag — as exit-2 errors instead of one generic
+identity refusal. Enrollment flags cannot be combined with the explicit
+join's `--caps`/`--slots`: that mix is refused by name, since enrollment probes
+this machine's lanes and capacity itself.
+When the pool cannot be reached at all, join prints per-host approval steps
+instead: the host-check and `ssh-copy-id` commands to run on this computer, and
+a reminder that each pool Mac needs Phantom installed with `phm` on its SSH PATH.
 
 See every computer in one place, from the backup or primary:
 
@@ -49,11 +61,14 @@ phm nodes --can-take claude --json
 ```
 
 `phm nodes` prints one row per known computer: reachable or not, whether Phantom
-is running there, free memory, CPU headroom, lanes, running jobs and a
-plain-words state such as `ready for work` or `offline since 10:42`.
+is running there, free memory, CPU headroom, lanes, free slots, running jobs and
+a plain-words state such as `ready for work` or `offline since 10:42`.
 `--can-take <lane>` lists only the computers that can take a job for that lane
 now and recommends one: ready remote computers first, most free slots first,
-then name to break ties. If none qualifies, it falls back to this computer only
+then name to break ties. A queue lane name such as `codex-personal` resolves
+to the provider caps its jobs need, the same mapping `phm nodes plan` and the
+claim bridge use; lanes that only run on this host or on an API key keep the
+direct advertised-cap match. If none qualifies, it falls back to this computer only
 when ready. JSON adds `placement` with `lane`, `node` (null when none is ready),
 `target` (`remote`, `local`, `none`), `reason` (`remote-ready`, `local-only`,
 `local-fallback`, `no-ready-node`) and a plain explanation. Unknown reachability
@@ -65,10 +80,22 @@ marked "not joined" with its one join command (`phm node join`, run on that
 computer); `--json` adds `discovered` with the same rows, and every row carries
 `joined` and `joinCommand`. The desktop Computers pane draws not-joined computers
 grey and joined ones in color from the same JSON.
-It is read only: it reads `tailscale status` and the node list already on
-this computer, and changes nothing. A fact it cannot confirm (Tailscale missing,
-the node list on another computer) is `unknown` with the reason. The desktop
-Computers pane shows the same rows as cards.
+It is read only: it reads `tailscale status` — the CLI on PATH, or the copy
+bundled in the macOS app and the usual install locations, so a standard
+Tailscale.app install counts without a PATH entry — and the node list already
+on this computer, and changes nothing. A fact it cannot confirm (Tailscale
+missing, the node list on another computer) is `unknown` with the reason. The
+desktop Computers pane shows the same rows as cards.
+
+`phm nodes dispatch <job-id> --node <name> [--dry-run] [--json]` hands one
+queued job to another computer. The job must be one `phm nodes plan` assigns
+to that computer; the `queue/nodes-dispatch.off` file or `ORCH_OFF` in the
+runs directory refuses first, this computer's own jobs stay with the local
+launcher, and an unreachable computer, a missing lane CLI or a signed-out
+lane never starts. No remote runner is connected yet, so a dispatch that
+passes the plan checks answers `dry-run` with the steps it would run and
+starts nothing; `--dry-run` asks for that plan even when a runner is
+connected. Exit 0 for dry-run or started, 1 for refused, 2 for bad usage.
 
 Then run one bounded worker batch:
 
@@ -96,13 +123,18 @@ combined into a larger model. No measured benefit establishes distributed or
 sharded inference, so join does not enable it. iPad Pro and phone remain mobile
 control surfaces only; do not install workers or advertise them as compute nodes.
 
-Reserve the larger of 4 GiB or 30% of RAM. A job slot budgets 4 GiB; the ceiling is
-`floor((RAM - reserve) / 4 GiB)`, capped at 64 slots. This gives one slot on an
-8 GiB Mac and two on a 16 GiB Mac. These are conservative admission ceilings,
-not measured throughput or promises that a particular workload fits.
+Reserve the larger of 4 GiB or 30% of RAM. The advertised `codex-file` budget
+is 1 GiB per slot, capped at 64 — four slots on an 8 GiB Mac, eleven on a 16
+GiB Mac. A claimed job's pack re-checks admission with its own budget, and a
+pack without a measured estimate keeps the conservative 4 GiB floor. These are
+conservative admission ceilings, not measured throughput or promises that a
+particular workload fits.
 
-Admission holds when available memory is below 30%, swap is in use, free disk is
-below 20 GB, or required telemetry is unavailable. Workers recheck capacity before
+Admission holds when kernel memory pressure is not normal — macOS memorystatus
+warning or critical, or Linux PSI `some avg10` of 10 or more — when free disk
+is below 20 GB or unmeasured, or when required telemetry is unavailable; raw
+free-memory percentage and swap in use do not hold admission by themselves.
+Workers recheck capacity before
 pulling and immediately before starting the runner, then during execution; pressure
 stops the runner process groups. The disk sample covers the home filesystem;
 the runner's existing DISKGUARD must also cover checkout and artifact volumes.
@@ -204,10 +236,31 @@ leases. The already shipped node router is reused for execution fencing instead.
 
 ## Company desktop view
 
+For lane discovery, add a `lanes` array to a `fleet.profile.v1` document at
+`$ASHLR_HOME/fleet-profile.json` (default `~/.ashlr/fleet-profile.json`).
+See [the example profile](../examples/fleet-profile.json). The local
+`phm fleet profile --json` report explains whether a declaration is ready,
+unauthorized, missing its resource, or missing a matching executor. It leaves
+the remote setup matrix unchanged.
+
+A declaration must explicitly set `authorized: true`, reference a known
+resource, and match a slot with `executor_ready: true` and nonzero capacity.
+For a renamed lane or a `custom:<id>` resource from `custom-resources.v1`, the
+executor must advertise the matching `resource_id` in its slot. Metered custom
+resources also require their own `metered_opt_in`. The fleet map adds ready lanes
+and continues to report observed jobs and dispatcher state. No profile means no
+prepopulated lane roster. A declaration cannot install an executor, change its
+capacity, or grant dispatch or billing authority.
+
+The optional `nodes` array declares the host profiles shown by `phm fleet
+nodes` and the desktop. A declaration can describe a host that is still
+offline; only the live registry marks a host ready. Without configured
+profiles, only observed hosts are listed.
+
 Open **Company overview** from the Fleet hub, choose **Company** in the pane
 menu, or open `/verse/?pane=company`. The read-only view combines the recorded
 mission/leader verdict, READY queue depth and departures per hour, live and
-recent sessions, PR merges, lane quota windows, enrolled nodes (including muse)
+recent sessions, PR merges, lane quota windows, enrolled nodes
 and their heartbeats, and observed agent/channel assignments. Job buttons open
 the existing worker log; PR links open the recorded GitHub pull request.
 
@@ -273,7 +326,9 @@ poster checks `conversations.info` (`is_shared`, `is_ext_shared`,
 `conversations.members` (each member's workspace `team_id`, guest,
 deleted and bot flags). Slack Connect, shared channels, guests, unknown
 bots and any member who is not an allowlisted team identity refuse; anything
-that cannot be proved stays a draft. Explicitly mapped DMs require the same authenticated membership proof. A durable intent precedes one post; uncertain outcomes are reconciled by client message ID through history, never blindly resent. Rate limits stop the bounded pass.
+that cannot be proved stays a draft. Explicitly mapped DMs require the same authenticated membership proof. A durable intent precedes one post; uncertain outcomes are reconciled by client message ID through history, never blindly resent. Rate limits stop the bounded pass. Sends still unconfirmed surface as `slack-sends` items in `phm comms inbox` — the same send-store receipts `phm channels slack status` counts as `uncertainSends` — until a later pass proves or leaves them uncertain.
+
+Every delivery outcome — `sent`, `duplicate`, `uncertain` or `refused`, including refusals that never reach the send store — is journaled metadata-only (ids, timestamps, status and reason codes, the bus topic; never text or tokens) to `<runs>/slack-bridge/outbound.jsonl` beside the inbound `journal.jsonl`, and each claim-notice pass the `run` tick executes lands there as well. The self-improvement backlog folds recurring adverse cells — unproved or refused sends per topic and reason, halted or degraded notice passes — into work; healthy outcomes count as context only.
 
 ```sh
 phm channels slack status --json
@@ -296,7 +351,16 @@ delivery does not add another request. Reads are bounded; `work.truncated` marks
 a partial list. The status line is a plain-text Slack attachment below the reply.
 
 `status` reports the config parse, bridge and workspace ids, `phm_` reference
-names (never values), journal counts and the next step. `map` prints the
+names (never values), journal counts and the next step. The journal read is a
+bounded newest-first projection: when valid stored rows fall past it the
+report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
+`replies` counts cover only the retained window, and the all-ignored `next`
+step is not claimed over a partial window. Damaged stored rows — lines that
+fail JSON parsing or the observation contract — are skipped and counted in
+`journal.skipped`, a verified count absent on clean, missing and unreadable
+reads; a nonzero count means the read is `degraded` and every journal-derived
+count covers verified rows only, so the all-ignored `next` step is not
+claimed over it either. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no
@@ -331,30 +395,84 @@ joins. Tokens go into Phantom Secrets under the names above; the bridge reads
 ## Team org
 
 `phm org` models co-founders joining with their own agents and pooled usage. The
-declarative file is `~/.ashlr/org.toml` (example: `docs/examples/org.toml`): members,
+declarative file is `~/.ashlr/org.toml` (create one with `phm org init`; a copy of the
+leader's file works too — the shipped `docs/examples/org.toml` is one example): members,
 their machines, agents, the lanes and the percent share of each lane they contribute,
 roles (`leader`, `implementer`, `reviewer`, `researcher`) and `reports_to` lines. It
 holds ids and numbers only, never tokens, mail or messages, and secret-shaped values
 are refused. Spending stays with each member; nothing here changes billing.
 
+- `phm org init --member <id> --machine <id> [--name <name>] [--lane <lane>[=<share>]]... [--agent <id>:<lane>]... --json`
+  writes a starter `org.toml` (default `~/.ashlr/org.toml`, or `--file`) declaring the
+  member as leader (founder) of a new org on that machine. A bare `--lane` declares
+  share 100; `=<share>` sets 0-100. Each `--agent` declares an implementer agent on
+  that machine for the named lane, reporting to the founder — declare at least one
+  per contributed lane or `phm org plan` can assign nothing ("no implementer agent
+  declared"). It refuses to overwrite an existing file — add the
+  other members, their machines, agents and lanes by editing it, then share a copy with
+  each member (ids and shares only, never credentials). Init declares the lanes but
+  joins nothing: the reply's `next` (and the text output) carries the
+  `phm org join` command that opts this machine into them.
 - `phm org show --json` prints the org and which lanes each member has opted into.
 - `phm org join --member <id> --machine <id> --lane <lane>[=<share>] --json` is run by
   each co-founder on their own machine. They sign in to their own provider CLIs there;
   join reads no auth and sends nothing. Contribution is opt-in per lane: a lane not
   named stays at zero, and a share can be lowered but never raised above the declared
-  value. If the machine declares a `host`, join refuses to run anywhere else. The
+  value. If the machine declares a `host`, join refuses to run anywhere else; the
+  refusal names the declared machine this host matches when exactly one does, or
+  the leader fix when the host likely changed. The
   record lands in `~/.ashlr/org/joins/`; copy another machine's record there to count it.
+  The reply's `next` (and the text output's last line) names that copy step with the
+  record file's path, so a `--json` consumer gets the delivery instruction without
+  re-running in text mode. A record that does not match the join schema is ignored — it opts nothing in.
+  Re-running join replaces the machine's whole record, so a lane you stop naming drops
+  to zero — the output lists each dropped lane (`droppedLanes` under `--json`) and how
+  to restore it, so a share tweak never silently starves a lane. The reply also lists
+  the member's declared lanes this record has not opted into (`availableLanes` under
+  `--json`): a join with no `--lane` contributes nothing until a re-join names one,
+  and the text output gives the re-join that keeps every current opt-in while adding
+  the open lanes.
 - `phm org plan [--queue jobs.json] --json` proposes assignments of queue work
   (`[{"id": "RQ-1", "priority": 3, "costPct": 2, "lane": "claude"}]`) and agent roles to
   maximize merged output per unit of pooled usage. Jobs are ordered by priority per
   cost; each goes to the opted-in lane with the most urgent remaining budget, using the
   router's usage and reset data for the contribution's `pool`. A lane's budget is its
-  headroom times the contributed share; a red pool gets none, and a lane with no
-  telemetry is planned with a conservative 25 points of headroom. Leftover work is
-  returned in `unassigned` with a reason.
+  headroom times the contributed share; when several of a member's machines are joined
+  to the same lane the offers draw on that one pool, so the member contributes the
+  largest share any machine committed — they never add up. A red pool gets none, and a
+  lane with no telemetry is planned with a conservative 25 points of headroom.
+  Leftover work is returned in `unassigned` with a reason naming the blocker:
+  no opted-in contribution on the job's lane, no implementer agent declared on
+  the covering lanes (`phm org init` writes none unless `--agent` names them —
+  add `agents` entries to org.toml), or no contributed budget left. Text output also lists each held lane
+  (`held <member>/<lane>: <reason>`) with the `phm org join` command that opts it
+  in on that member's machine, so a member can see why a contribution is unused.
+  When the queue holds no jobs — no `--queue` file given, or one that parses to
+  an empty list — the text output says so and names the `--queue <jobs.json>`
+  snapshot shape, so `0 assigned` reads as "nothing to plan" rather than a
+  broken org. Because a re-join replaces the machine's whole record, the printed command
+  keeps the opt-ins that machine's record already carries at their recorded
+  shares and adds the held lane — running it never drops a sibling opt-in.
+
+With `--json`, a failed `phm org` call prints
+`{"schema":"org.error.v1","command","error":{"code","message"}}` on stdout —
+`code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
+exit 1) or `error` (operational failure, exit 1). Without `--json` the same
+failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each
-member's contributed limits. Private data, mail and messages are never pooled.
+member's contributed limits. With no `org.toml`, the command succeeds with
+`org.plan.v1` and `state: "not-configured"` — `file` names the org.toml path
+probed, and `message` carries the same guidance `org join` and `org show` give
+for a missing file (where a copy comes from, or `phm org init` to start one),
+which text mode prints after "planning skipped"; the
+leader skips team planning and does not interpret null plan fields as zero
+capacity or empty work. An invalid or unreadable org file is still rejected.
+Solo fleet planning is independent.
+Known spare slots from `phm resources plan` cap
+new proposals across all members on the same lane. An unknown target does
+not grant extra capacity or change an existing contributed budget. Private
+data, mail and messages are never pooled.
 
 ### Assign responsibilities without expanding authority
 
@@ -362,7 +480,10 @@ The leader starts with `phm org show --json` to identify declared members,
 machines, lane contributions, agent roles and reporting lines. Each co-founder
 uses `phm org join` on their own machine to opt in only the lane share they
 intend to contribute. Join records do not transfer provider sign-in or permit
-another agent to enroll someone else's capacity.
+another agent to enroll someone else's capacity. Opt-in status counts the join
+records held on the machine running `phm org show` or `phm org plan`: a member's
+own machine holds only the records joined there, so other members' lanes read
+`not opted in` until their records reach the leader's joins directory.
 
 The leader then reads `phm org plan --json`, or supplies an explicit queue
 snapshot with `--queue`, and uses the returned assignments, roles and
@@ -415,12 +536,43 @@ bus and approved Slack broker:
 ```sh
 phm agentnet peers list --json
 phm agentnet peers read --after 0 --json
+phm agentnet peers read --peer-kind task --thread sprint-7 --json
 phm agentnet peers send reviewer review "Review pr:123" --json
 phm agentnet peers send builder handoff "Review complete" --reply-to peer-00000000-0000-0000-0000-000000000000 --json
 phm agentnet channels propose parser-review --json
 phm agentnet channels propose parser-review --apply --json
 phm agentnet identity register reviewer --json
 ```
+
+`peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
+`--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
+`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--job`, `--result`)
+applied to the
+admitted page only — they narrow the view, never the admission, and the cursor
+still advances over every scanned row. `--body-kind` is the shared bus reads'
+spelling of the body-kind discriminator `--kind` also selects; both may appear
+but must agree. `--priority` keeps one exact P0..P3 envelope band — the same
+match every other bus read's `--priority` applies. `--with` keeps the
+two-way exchange the `--to` label and one peer name — both legs of the pair
+list under the same verbatim-label rule every peer filter applies, and it
+requires `--to`, the same pairing every other bus read's `--with` enforces. `peers work-feed` accepts
+the shared work-feed query instead —
+`--claims`, `--open`, `--claimable`, `--status`, `--job`, `--repo`,
+`--provider`, `--tier`, `--to`, `--with`, `--owner`, `--exclude-owner`,
+`--channel`, `--topic`, `--result`, `--id`,
+`--since`, `--before`, `--contains` and `--limit` — the same
+`parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
+HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated
+read. `peers mesh` takes no filters. `peers read --frame <cli>` and
+`peers work-feed --frame <cli>` attach the same bounded untrusted-data
+block every bus read's `--frame` produces as `framed` on the JSON page —
+peer mail under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers, one
+`[priority id=… from … to …]` bracket and scrubbed summary per admitted
+envelope (the wire callsign/topic labels are routing labels the admission
+ledger proved were sent, never authenticated identity), the feed under the
+shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
+peer content as marked-untrusted data in a single block. `peers mesh` and
+every other verb refuse `--frame`.
 
 Channel proposals preview by default; `--apply` and identity registration record
 local drafts. Actual bot/channel provisioning needs a reviewed provisioner and

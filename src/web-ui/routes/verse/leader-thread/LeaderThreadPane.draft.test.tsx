@@ -87,7 +87,7 @@ describe('Leader pane kept draft', () => {
     const { box } = await open();
     fireEvent.change(box, { target: { value: 'Send this one' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Send this one' } }));
+    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Send this one', requestId: expect.stringMatching(/^req-/) } }));
     await waitFor(() => expect(box).toHaveValue(''));
     expect(kept()).toBeNull();
   });

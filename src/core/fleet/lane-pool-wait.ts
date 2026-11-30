@@ -35,7 +35,7 @@ export interface PoolWait {
 }
 
 /** True when the pool is used up and has not yet reset. A reset already past means the reading is stale. */
-export function poolUsedUp(usedPct: number | null, resetAt: string | null | undefined, nowMs: number): boolean {
+function poolUsedUp(usedPct: number | null, resetAt: string | null | undefined, nowMs: number): boolean {
   if (usedPct === null || usedPct < POOL_USED_UP_PCT) return false;
   const back = resetAt ? Date.parse(resetAt) : NaN;
   return !(Number.isFinite(back) && back <= nowMs);

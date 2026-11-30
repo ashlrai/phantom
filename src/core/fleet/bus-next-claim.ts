@@ -1,9 +1,11 @@
 /** One-shot local coordination; message labels do not authenticate or authorize execution. */
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from './bus-inbox.js';
 import { BUS_PRIORITIES, isClaimableWork, type BusPriority } from './bus-envelope.js';
+import { groupAddressTopicOf } from './bus-group.js';
 import { mutateBusWorkClaim, validBusClaimRequest } from './bus-work-claims.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
-import { busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
+import { busBodyInReplyToMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
+import { busBodyKind } from '../agents/bus-v2-schema.js';
 
 /** Printable routing labels — the same 1-128 char grammar every bus address and read filter carries. */
 const label = (value: string): boolean => /^[\x21-\x7e]{1,128}(?![\s\S])/.test(value);
@@ -34,6 +36,14 @@ export interface BusNextRequest {
    * next work in channel X" narrows the claimable set to one room's topics
    * the same way `work mine --channel` narrows its next section. */
   channel?: string;
+  /** Keep only receipts addressed to a well-formed `group:<room>:<topic>`
+   * label carrying this exact topic component — the same group-address
+   * topic match every bus read's `--topic` applies, decided on the raw `to`
+   * label with no registry dependence, so "claim the next deploy work in
+   * any of my rooms" narrows the claimable set the same way `--channel`
+   * narrows it to one room and the two compose into one room AND one
+   * topic. */
+  topic?: string;
   /** Keep only receipts one sender wrote — the same `agentRefAddressMatcher`
    * identity-label rule every bus read's `--from` applies: a ref resolving
    * through the registry matches every label of that identity, an
@@ -45,12 +55,48 @@ export interface BusNextRequest {
    * applies; it composes with `from` (a sender both included and excluded
    * matches nothing). */
   excludeFrom?: string;
+  /** Keep only the two-way exchange the `--to` address and one peer name —
+   * the same pairwise rule every bus read's `--with` applies through
+   * `agentRefAddressMatcher` on both endpoints: one side must carry a label
+   * of the `--to` ref (a member-channel `group:` address is a room, never
+   * the agent, so channel-addressed work drops exactly like it does under
+   * `inbox --with` and `work mine --with`) and the other a label of the
+   * peer's, in either direction; an unresolvable ref on either side keeps
+   * exact-label matching, so unknown identity state never widens the
+   * claim. `--from` alone would also take the peer's room posts, which
+   * this filter deliberately excludes — the claimable set stays exactly
+   * what `work mine --with`'s next section lists. */
+  with?: string;
+  /** Keep only the receipt whose own wire id is strictly equal — the same
+   * exact-envelope match every bus read's `--id` applies. With `--id` the
+   * candidate set is at most one receipt, so `empty`'s `candidates` is 0 or
+   * 1: the named envelope is absent or expired, not claimable work, not
+   * addressed to `--to`, fails another filter, or is held by a live claim.
+   * It composes with every other filter — a targeted claim still cannot
+   * pick work the matching read would hide. */
+  id?: string;
+  /** Keep only receipts whose object body cites this envelope id through its
+   * own `inReplyTo` field — the same own-property exact match every bus
+   * read's `--in-reply-to` applies via `busBodyInReplyToMatch`, never the
+   * `replyTo` alias or a substring. Claimable `kind:'work'` replies carry
+   * the citation (the reply-post convention `fleet work-trace` joins on),
+   * so "claim the next work answering X" is one filtered claim instead of
+   * a read followed by a claim-by-id. */
+  inReplyTo?: string;
+  /** Keep only receipts whose body carries this exact kind discriminator —
+   * the same `busBodyKind` own-field match every bus read's `--body-kind`
+   * applies. The claimable set splits cleanly on it: `work` keeps the
+   * legacy `{kind:'work'}` convention and `task` the protocol-v1 `task`
+   * envelopes, the two shapes `isClaimableWork` accepts. An unrecognized
+   * but printable value is an honest empty scan, never an error and never
+   * a widened claim. */
+  bodyKind?: string;
 }
 /** `empty` still means no receipt could be claimed, but now carries the honest
  * scan totals so a caller can tell a dry well from held work without a second
  * read: `candidates` is every live claimable envelope addressed to `--to` the
  * bounded scan found that also satisfies the request's `contains`/`since`/
- * `before`/`priority`/`channel`/`from`/`excludeFrom` filters, and `held` is how many of those answered `conflict` — a
+ * `before`/`priority`/`channel`/`topic`/`from`/`excludeFrom`/`with`/`id` filters, and `held` is how many of those answered `conflict` — a
  * live claim on the message id or an overlapping coordination key, which may
  * be the requester's own prior claim. `candidates - held` failed acquire for
  * other reasons (completed, expired, lost, missing, or a receipt that changed
@@ -74,33 +120,59 @@ export type BusNextResult = { status: 'acquired'; receipt: BusInboxReceipt; toke
  * `excludeFrom` sender filters resolve through the same one registry read
  * with `agentRefAddressMatcher` — the rule every bus read's sender filters
  * share — so an unresolvable ref or unreadable registry keeps exact-label
- * matching there too.
+ * matching there too. `with` builds the same pairwise exchange predicate
+ * `work mine --with`'s next section applies: `agentRefAddressMatcher` on
+ * the `--to` ref and on the peer, either endpoint satisfying one side and
+ * the other the peer — a `group:` room address resolves to no identity
+ * label on either side, so channel-addressed work never matches.
  */
 function claimAddressMatchers(request: BusNextRequest): {
   addressedTo: (to: string, from: string) => boolean;
   from?: (value: string) => boolean;
   excludeFrom?: (value: string) => boolean;
+  withExchange?: (to: string, from: string) => boolean;
 } {
   const read = readAgentRegistry({ root: request.root });
   const registry = read.status === 'ok' ? read.registry : undefined;
+  const withPeer = request.with === undefined ? undefined : agentRefAddressMatcher(request.with, registry);
+  const agentAddress = withPeer === undefined ? undefined : agentRefAddressMatcher(request.to, registry);
   return {
     addressedTo: agentPendingAddressMatcher(request.to, registry),
     ...(request.from === undefined ? {} : { from: agentRefAddressMatcher(request.from, registry) }),
     ...(request.excludeFrom === undefined ? {} : { excludeFrom: agentRefAddressMatcher(request.excludeFrom, registry) }),
+    ...(withPeer === undefined || agentAddress === undefined ? {} : { withExchange: (to: string, from: string) =>
+      (agentAddress(to) && withPeer(from)) || (withPeer(to) && agentAddress(from)) }),
   };
+}
+
+/**
+ * The read-filter half of a `BusNextRequest`, validated once for every claim
+ * surface: `claimNextBusWork` itself and the `validBusWaitClaimRequest` gate
+ * the bounded wait and the work loop/pool option validators share, so a
+ * malformed filter is `invalid` before any scan — never a widened claim and
+ * never a mid-loop `failed`. The rules are exactly the ones the claim scan
+ * applies below.
+ */
+export function validBusNextFilters(request: BusNextRequest): boolean {
+  return busReadContains(request.contains) !== null &&
+    (request.since === undefined || (Number.isSafeInteger(request.since) && request.since >= 0)) &&
+    (request.before === undefined || (Number.isSafeInteger(request.before) && request.before >= 0)) &&
+    (request.priority === undefined || BUS_PRIORITIES.includes(request.priority)) &&
+    (request.channel === undefined || agentChannelNameSchema.safeParse(request.channel).success) &&
+    (request.topic === undefined || agentChannelNameSchema.safeParse(request.topic).success) &&
+    (request.from === undefined || label(request.from)) &&
+    (request.excludeFrom === undefined || label(request.excludeFrom)) &&
+    (request.with === undefined || label(request.with)) &&
+    (request.id === undefined || label(request.id)) &&
+    (request.inReplyTo === undefined || label(request.inReplyTo)) &&
+    (request.bodyKind === undefined || label(request.bodyKind));
 }
 
 export function claimNextBusWork(request: BusNextRequest): BusNextResult {
   const claim = { action: 'acquire' as const, id: request.to, owner: request.owner, leaseMs: request.leaseMs, root: request.root };
   if (!validBusClaimRequest(claim)) return { status: 'invalid' };
   const containsNeedle = busReadContains(request.contains);
-  if (containsNeedle === null) return { status: 'invalid' };
-  if (request.since !== undefined && (!Number.isSafeInteger(request.since) || request.since < 0)) return { status: 'invalid' };
-  if (request.before !== undefined && (!Number.isSafeInteger(request.before) || request.before < 0)) return { status: 'invalid' };
-  if (request.priority !== undefined && !BUS_PRIORITIES.includes(request.priority)) return { status: 'invalid' };
-  if (request.channel !== undefined && !agentChannelNameSchema.safeParse(request.channel).success) return { status: 'invalid' };
-  if (request.from !== undefined && !label(request.from)) return { status: 'invalid' };
-  if (request.excludeFrom !== undefined && !label(request.excludeFrom)) return { status: 'invalid' };
+  if (containsNeedle === null || !validBusNextFilters(request)) return { status: 'invalid' };
   const matchers = claimAddressMatchers(request);
   const channelPrefix = request.channel === undefined ? undefined : `group:${request.channel}:`;
   const candidates: BusInboxReceipt[] = [];
@@ -116,19 +188,36 @@ export function claimNextBusWork(request: BusNextRequest): BusNextResult {
       // the same way: `since` is the inclusive receivedAt cutoff, `before` the
       // exclusive upper bound composing with it into one [since, before)
       // window, `priority` the exact band, `channel` the raw group:<name>:
-      // to-prefix, `from`/`excludeFrom` the sender identity-label match, and
-      // `contains` the scrubbed one-line summary — so a filtered claim can
+      // to-prefix, `topic` the exact topic component of a well-formed
+      // group:<room>:<topic> address, `from`/`excludeFrom` the sender
+      // identity-label match, `contains` the scrubbed one-line summary and
+      // `id` the exact wire id, `inReplyTo` the body's own reply citation
+      // and `bodyKind` the body's own kind discriminator, `with` the
+      // pairwise exchange the `--to` ref and one peer name — the same
+      // rule `work mine --with`'s next section and every bus read's
+      // `--with` apply, so a filtered claim can
       // never pick work the matching read would hide, including work newer
-      // than its window. Body-citation filters (job, thread, in-reply-to,
-      // protocol kind/topic) stay off: claimable bodies carry none of those
-      // citations, so they could only ever narrow to nothing.
+      // than its window. The remaining body-citation filters stay off:
+      // `job`, `thread` and `result` credit only body kinds claimable work
+      // never carries (work.post/work.status/work.result/wake jobIds,
+      // worker-handoff taskIds, note/context thread labels, work.result
+      // outcomes), and the protocol kind/topic pair is fixed by
+      // `isClaimableWork` itself — a protocol envelope claims only as
+      // `task` and its topic must equal the `to` address `--to`/`--channel`/
+      // `--topic` already scope — so they could only ever narrow to
+      // nothing or restate an existing filter.
       if (matchers.addressedTo(receipt.envelope.to, receipt.envelope.from) && isClaimableWork(receipt.envelope.body) &&
+          (request.id === undefined || receipt.envelope.id === request.id) &&
+          (request.inReplyTo === undefined || busBodyInReplyToMatch(receipt.envelope.body, request.inReplyTo)) &&
+          (request.bodyKind === undefined || busBodyKind(receipt.envelope.body) === request.bodyKind) &&
           (request.since === undefined || receipt.receivedAt >= request.since) &&
           (request.before === undefined || receipt.receivedAt < request.before) &&
           (request.priority === undefined || receipt.envelope.priority === request.priority) &&
           (channelPrefix === undefined || receipt.envelope.to.startsWith(channelPrefix)) &&
+          (request.topic === undefined || groupAddressTopicOf(receipt.envelope.to) === request.topic) &&
           (matchers.from === undefined || matchers.from(receipt.envelope.from)) &&
           (matchers.excludeFrom === undefined || !matchers.excludeFrom(receipt.envelope.from)) &&
+          (matchers.withExchange === undefined || matchers.withExchange(receipt.envelope.to, receipt.envelope.from)) &&
           (containsNeedle === undefined || busReadContainsMatch(receipt.envelope.body, containsNeedle))) {
         candidates.push(receipt);
       }
