@@ -259,14 +259,20 @@ describe('drive node leases', () => {
     f.advance(20); // old worker still believes it leads, and its claim has not expired
     const newLeader = f.b.heartbeat(f.bob)!.leader!;
     expect(f.a.complete(oldClaim, 'before replacement claim')).toBe(false);
-    const newClaim = f.b.claim(newLeader, f.bob, 'job')!;
+    // The new epoch fences the old claim at once, but the job itself stays
+    // fenced until the claim lease lapses — claim waits it out, like pull.
+    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    f.advance(19);
+    const renewedLeader = f.b.heartbeat(f.bob)!.leader!;
+    f.advance(1);
+    const newClaim = f.b.claim(renewedLeader, f.bob, 'job')!;
     expect(newClaim.token).toBeGreaterThan(oldClaim.token);
     expect(f.a.renewClaim(oldClaim)).toBeNull();
     expect(f.a.complete(oldClaim, 'stale')).toBe(false);
     expect(f.b.complete(newClaim, 'winner')).toBe(true);
     expect(f.a.complete(oldClaim, 'overwrite')).toBe(false);
     expect(f.b.complete(newClaim, 'duplicate')).toBe(false);
-    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    expect(f.b.claim(renewedLeader, f.bob, 'job')).toBeNull();
     expect(f.b.enqueue('job')).toBe(false);
     expect(f.a.snapshot().jobs[0].result).toBe('winner');
   });
@@ -291,7 +297,12 @@ describe('drive node leases', () => {
     const old = f.a.claim(leader, f.bob, 'job')!;
     f.b.leave(f.bob);
     expect(f.a.complete(old, 'stale')).toBe(false);
-    const next = f.a.claim(leader, f.alice, 'job')!;
+    // Departure fences the claim at once, but the job stays fenced until the
+    // claim lease lapses — reassignment waits it out like a lapsed claim.
+    expect(f.a.claim(leader, f.alice, 'job')).toBeNull();
+    f.advance(40);
+    const renewed = f.a.heartbeat(f.alice)!.leader!;
+    const next = f.a.claim(renewed, f.alice, 'job')!;
     expect(next.token).toBeGreaterThan(old.token);
   });
 
