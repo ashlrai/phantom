@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 3.30.103 |
-| Latest dated changelog release (2026-11-29) | 3.30.103 |
+| Source package | 3.30.104 |
+| Latest dated changelog release (2026-11-30) | 3.30.104 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -168,6 +168,21 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [3.30.104] - 2026-11-30
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795992897-N17:** ([#11423](https://github.com/ashlrai/phantom/issues/11423)) ([bf88d51](https://github.com/ashlrai/phantom/commit/bf88d514c8646f3219b4ce4ef4e6da1df4b89847))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795993586-N17:** ([#11417](https://github.com/ashlrai/phantom/issues/11417)) ([6d96c72](https://github.com/ashlrai/phantom/commit/6d96c721c134a20fbd557256f6cb48387bc5876a))
+* **RQ-DEVINCLOUD-RQ-DVL-BUS-1795995964-N17:** ([#11419](https://github.com/ashlrai/phantom/issues/11419)) ([996713c](https://github.com/ashlrai/phantom/commit/996713cbc389b006c0e8c7cdcb34089f356b3eb8))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795993828-N17:** ([#11424](https://github.com/ashlrai/phantom/issues/11424)) ([f316c02](https://github.com/ashlrai/phantom/commit/f316c027479c550c72bb9a9ae98706263e5721c8))
+* **RQ-DEVINCLOUD-RQ-DVL-FLEET-1795996340-N17:** ([#11426](https://github.com/ashlrai/phantom/issues/11426)) ([f405ed5](https://github.com/ashlrai/phantom/commit/f405ed55a6aee76cc9e8a48f94f82e25960f3690))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795990326-N17:** ([#11416](https://github.com/ashlrai/phantom/issues/11416)) ([45a09f0](https://github.com/ashlrai/phantom/commit/45a09f0b2d2806ee8f18cbe476285edeba6e9881))
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1795995437-N17:** ([#11422](https://github.com/ashlrai/phantom/issues/11422)) ([52e0941](https://github.com/ashlrai/phantom/commit/52e09414adf506d37be57ae92c2bba44a7ad1b11))
+* **RQ-PHX-OWNERHELLOBIND1092S:** Owner hello binding ([#11427](https://github.com/ashlrai/phantom/issues/11427)) ([cbec459](https://github.com/ashlrai/phantom/commit/cbec459161db5c58b4b531306861680a84c09439))
+* **RQ-PHX-RECUTMCPN29J:** MCP N29J recut ([#11425](https://github.com/ashlrai/phantom/issues/11425)) ([e3880cd](https://github.com/ashlrai/phantom/commit/e3880cdc960c114427950a067964e0b5f4ae6cd2))
 
 ## [3.30.103] - 2026-11-29
 
