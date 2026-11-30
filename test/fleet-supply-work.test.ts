@@ -35,6 +35,44 @@ describe('fleet supply work', () => {
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
   });
 
+  it('reads an absent ROADMAP.md as an empty source, not an unknown one', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-'));
+    try {
+      // No ROADMAP.md at all: the checkout verifiably has zero unchecked
+      // roadmap items, so the source is ok with count 0 — the same
+      // missing-vs-degraded split an absent router-queue.md gets.
+      expect(await readRoadmap(root)).toEqual([]);
+      // A directory at the path is not absence: the read fails and the
+      // source stays unknown rather than claiming an empty roadmap.
+      mkdirSync(join(root, 'ROADMAP.md'));
+      await expect(readRoadmap(root)).rejects.toThrow();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the roadmap source ok with count 0 on a checkout that has none', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      mkdirSync(join(checkout, 'src'), { recursive: true });
+      writeFileSync(join(checkout, 'package.json'), JSON.stringify({ name: '@ashlr/phantom' }));
+      // The real readers run here: no ROADMAP.md and no TODO comments, so
+      // both checkout-local sources report ok with count 0 — not unknown.
+      const { code, report } = await runSupply({
+        runsDir: root,
+        readIssues: async () => [],
+        checkoutRoot: async () => checkout,
+      });
+      expect(code).toBe(0);
+      expect(report.sources.roadmap).toEqual({ status: 'ok', count: 0 });
+      expect(report.sources.todos).toEqual({ status: 'ok', count: 0 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+
   it('resolves the phantom checkout containing the working directory, never a foreign repo', async () => {
     const base = mkdtempSync(join(tmpdir(), 'supply-checkout-'));
     try {

@@ -1607,8 +1607,10 @@ reads it as letters and hyphens only, so `pool=lane2` would route as `lane`),
 so those lines carry the name as `preferred_lane=` with `pool=any`; every
 other name stays a `pool=` tag. The JSON
 reports the requested count, emitted lines, gap and each source's status. An
-unavailable source is `unknown`;
-if the queue file exists but cannot be read — unreadable or over the 32 MiB
+unavailable source is `unknown` — though an absent root `ROADMAP.md` is not
+unavailable: it is a positive read of zero unchecked items (`ok`, count 0),
+the same missing-file split an absent `router-queue.md` gets below; if the
+queue file exists but cannot be read — unreadable or over the 32 MiB
 read bound — no lines are emitted because deduplication cannot
 be verified. An absent `router-queue.md` is an empty queue (nothing was ever
 proposed), so a first run still emits its candidates. The issue scan reads open issues through the public issue-search
