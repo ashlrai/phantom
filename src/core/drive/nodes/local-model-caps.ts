@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ashlrHome, ashlrHomePath } from '../../cloud/store.js';
+import { endpointPermitted } from '../../policy/local-only.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../../run/host-headroom.js';
 import {
   LANE_MAX_SLOTS, OMLX_MODEL_CATALOG, planOmlxLocalLanes,
@@ -101,6 +102,9 @@ export interface LocalLaneProbeDeps {
   headroom?: () => HostHeadroom | null;
   totalBytes?: () => number;
   platform?: string;
+  /** Test seam for the endpoint check `phm node lanes` runs when the plan
+   * advertises caps; defaults to a real loopback GET of the oMLX /v1/models. */
+  endpoint?: OmlxEndpointDeps;
 }
 
 /** The node's lane plan as it stands right now: config, RAM class and live headroom. */
@@ -138,4 +142,53 @@ export function localLaneInitHint(probe: Pick<LocalLaneProbe, 'config' | 'config
   return probe.plan.backoff === 'disabled' && probe.config === null && probe.configError === null
     ? ' — or run: phm node lanes --init'
     : '';
+}
+
+/** The oMLX server's OpenAI-compatible catalog endpoint — the same origin and
+ * path family the node runner's omlx-chat pack posts completions to
+ * (drive/nodes/runner.ts OMLX_URL) and the commissioning doc verifies with
+ * curl. Loopback only; nothing leaves the machine. */
+export const OMLX_ENDPOINT_URL = 'http://127.0.0.1:8000/v1/models';
+
+/** What the endpoint check could prove about the advertised omlx caps:
+ * 'up' an OpenAI models list answered, 'down' the connection was refused —
+ * nothing is listening — and 'unknown' everything else (a timeout, a reset,
+ * a non-2xx or non-list answer), which never reads as either verdict. */
+export type OmlxEndpointState = 'up' | 'down' | 'unknown';
+export interface OmlxEndpointDeps {
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  url?: string;
+}
+
+/** Read-only GET of the oMLX /v1/models catalog. The plan itself stays
+ * deterministic (RAM, headroom, config — never ambient host state); this
+ * probe is the operator-facing honesty check `phm node lanes` runs only when
+ * the plan would advertise caps, so a local-lanes.json written before the
+ * server runs — `--init` included — cannot read as verified capacity. */
+export async function probeOmlxEndpoint(deps: OmlxEndpointDeps = {}): Promise<OmlxEndpointState> {
+  const url = deps.url ?? OMLX_ENDPOINT_URL;
+  if (!endpointPermitted(url).permitted) return 'unknown';
+  let res: Response;
+  try {
+    res = await (deps.fetch ?? fetch)(url, {
+      method: 'GET', redirect: 'error', credentials: 'omit',
+      signal: AbortSignal.timeout(deps.timeoutMs ?? 2000),
+    });
+  } catch (err) {
+    // ECONNREFUSED is the one definitive "no server listening" verdict; a
+    // timeout, reset or any other failure proves nothing either way. The
+    // system error rides err.cause under undici fetch, so walk the chain.
+    for (let e: unknown = err, depth = 0; e !== null && typeof e === 'object' && depth < 4;
+      e = (e as { cause?: unknown }).cause, depth++) {
+      if ((e as { code?: unknown }).code === 'ECONNREFUSED') return 'down';
+    }
+    return 'unknown';
+  }
+  if (!res.ok) return 'unknown';
+  try {
+    const body: unknown = await res.json();
+    return typeof body === 'object' && body !== null && Array.isArray((body as { data?: unknown }).data)
+      ? 'up' : 'unknown';
+  } catch { return 'unknown'; }
 }
