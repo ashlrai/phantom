@@ -3599,6 +3599,7 @@ import { orchestrationBacklogItems } from './orchestration-backlog.js';
 import { routerQueueBacklogItems } from './router-queue-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
+import { commsStoreBacklogItems } from './comms-store-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7806,6 +7807,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // since the ledger describes this install's drafts machinery and
   // carries no repository column.
   await feed('draftsBacklogItems', () => draftsBacklogItems({ repo }));
+  // Comms-agent store ledgers (<runs>/comms-agent/{drafts,send-log,
+  // archive,owner-thread}.jsonl): the Comms role's append-only records
+  // — reply drafts awaiting owner approval, completed-send audit
+  // entries, archived-message ids intake dedupes on, and the
+  // owner-notice trail rememberDraft appends per recorded draft (a
+  // ledger nothing reads). Every tolerant reader drops damaged lines
+  // into a point-in-time `skipped` count no surface trends, so a torn
+  // append, an off-contract writer or a replaced store makes pending
+  // approvals, send evidence, archive dedupe coverage and owner
+  // notices vanish with no signal. commsStoreBacklogItems emits one
+  // cell per ledger whose retained tail already holds three
+  // contract-violating lines — classifying each failure exactly as
+  // that ledger's reader gates do — plus an orphan cell counting
+  // owner notices whose draftId a verified-complete drafts read cannot
+  // produce (a truncated or unreadable drafts tail leaves orphaning
+  // unknown and the cell silent). Items land only for the fleet's own
+  // repository since the ledgers describe this install's comms
+  // machinery and carry no repository column; runs.jsonl is already
+  // folded by commsRunBacklogItems and inbox.json is an atomic
+  // document, so neither is covered here.
+  await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   return { items, errors };
 }
 
