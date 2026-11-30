@@ -1608,9 +1608,10 @@ so those lines carry the name as `preferred_lane=` with `pool=any`; every
 other name stays a `pool=` tag. The JSON
 reports the requested count, emitted lines, gap and each source's status. An
 unavailable source is `unknown`;
-if the queue is unavailable — missing, unreadable or over the 32 MiB read
-bound — no lines are emitted because deduplication cannot
-be verified. The issue scan reads open issues through the public issue-search
+if the queue file exists but cannot be read — unreadable or over the 32 MiB
+read bound — no lines are emitted because deduplication cannot
+be verified. An absent `router-queue.md` is an empty queue (nothing was ever
+proposed), so a first run still emits its candidates. The issue scan reads open issues through the public issue-search
 API — pull requests are excluded server-side, so the repo's open PRs cannot
 push real issues past the scan bound — and may be unavailable or incomplete.
 When the anonymous read fails — most often the shared per-IP search quota —

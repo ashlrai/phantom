@@ -71,7 +71,13 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   }
   const queuePath = join(deps.runsDir ?? defaultRunsDir(), 'queue', 'router-queue.md');
   const queueSource = await readSource(queuePath, ROUTER_QUEUE_MAX_BYTES, false);
-  const queue = queueSource.state === 'healthy' ? queueSource.text : null;
+  // 'missing' is a positive read — the file is absent, so the queue holds no
+  // proposals and the dedupe set is verifiably empty (a first run emits its
+  // candidates). 'degraded' means the file exists but cannot be read within
+  // the bound, so dedupe cannot be verified and no lines are suggested.
+  const queue = queueSource.state === 'healthy' ? queueSource.text
+    : queueSource.state === 'missing' ? ''
+    : null;
   sources.queue = { status: queue === null ? 'unknown' : 'ok', count: null };
   const lines = queue === null ? [] : planSupply(candidates, queue, lane, n);
   const report = { schema: 'fleet.supply-work.v1', requested: n, emitted: lines.length, gap: n - lines.length, sources, lines };
