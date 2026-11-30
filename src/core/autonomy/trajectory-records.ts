@@ -1677,6 +1677,9 @@ function listTrajectoryRecordsAt(
   for (const event of skillUses) {
     const observedMs = Date.parse(event.ts);
     if (!Number.isFinite(observedMs) || observedMs < sinceMs || observedMs > asOfMs) continue;
+    // A selection stamped after the snapshot is not yet evidence, even when
+    // the receipt's event time is already inside the window.
+    if (event.selectedAt !== undefined && eventMs(event.selectedAt) > asOfMs) continue;
     const aliases = aliasesFromIds({
       trajectoryId: cleanId(event.trajectoryId, 240),
       runId: cleanId(event.runId, 160),

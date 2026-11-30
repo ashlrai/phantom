@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -64,6 +64,31 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
           : '##[group]Run node <<\'NODE\'\nError: Secret scan (diff) concluded failure\n##[error]Process completed with exit code 1.\n';
         return success(gateLog);
       }
+      if (endpoint.includes('/jobs/31/') || endpoint.includes('/jobs/41/') || endpoint.includes('/jobs/141/')) {
+        // Per-OS gate jobs check out unpinned and only re-aggregate needs.
+        // On pull_request the checkout resolves to the merge commit.
+        const failed = !endpoint.includes('/jobs/31/');
+        return success([
+          '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+          'with:',
+          '  fetch-depth: 1',
+          '  persist-credentials: false',
+          '##[endgroup]',
+          '##[group]Determining the checkout info',
+          '##[endgroup]',
+          '[command]/usr/bin/git log -1 --format=%H',
+          'e'.repeat(40),
+          '##[group]Run node .github/scripts/ci-os-gate.mjs',
+          'node .github/scripts/ci-os-gate.mjs',
+          'shell: /usr/bin/bash -e {0}',
+          'env:',
+          '  GATE_NEEDS: {"fast-gate":{"result":"failure","outputs":{}}}',
+          '##[endgroup]',
+          failed ? 'fast-gate concluded failure' : 'OS gate passed: fast-gate=skipped, install-smoke-linux=skipped',
+          ...(failed ? ['##[error]Process completed with exit code 1.'] : []),
+          'Post job cleanup.',
+        ].join('\n'));
+      }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
       const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
@@ -88,7 +113,18 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
           ? `Bound candidate ${options.boundHead ?? sha} to event tree ${'e'.repeat(40)}\n`
           : `/usr/bin/git log -1 --format=%H\n${sha}\n`;
       }
-      return success(`${prefix}${fixture(name)}`);
+      const log = fixture(name);
+      // A later checkout clears earlier direct proof, so the synthetic
+      // receipt has to follow the fixture's opening checkout.
+      if (options.checkoutRef === undefined && log.startsWith('##[group]Run actions/checkout@')) {
+        const marker = '\n##[endgroup]\n';
+        const at = log.indexOf(marker);
+        if (at !== -1) {
+          const cut = at + marker.length;
+          return success(log.slice(0, cut) + prefix + log.slice(cut));
+        }
+      }
+      return success(`${prefix}${log}`);
     } else if (endpoint.includes('/jobs?')) {
       const isMaster = endpoint.includes('/runs/1/');
       const conclusion = isMaster && options.pass ? 'success' : 'failure';
@@ -98,6 +134,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
       } else {
         const jobs: { id: number; name?: string; conclusion: string; head_sha: string }[] = [{ id: isMaster ? 10 : secondPr ? 120 : 20, conclusion: (isMaster ? options.masterJobConclusion : options.prJobConclusion) ?? conclusion, head_sha }];
         if (options.gate) jobs.push({ id: isMaster ? 11 : secondPr ? 121 : 21, name: 'Merge Gate', conclusion: (isMaster ? options.masterJobConclusion : options.prJobConclusion) ?? conclusion, head_sha });
+        if (options.osGate) jobs.push({ id: isMaster ? 31 : secondPr ? 141 : 41, name: 'Gate (linux)', conclusion: isMaster ? 'success' : (options.prJobConclusion ?? 'failure'), head_sha });
         if (isMaster && options.extraMasterJob) jobs.push({ id: 30, conclusion: options.extraMasterJob, head_sha });
         if (!isMaster && options.extraPrJob) jobs.push({ id: secondPr ? 140 : 40, conclusion: options.extraPrJob, head_sha });
         value = { total_count: jobs.length, jobs };
@@ -174,7 +211,12 @@ describe('CI baseline evidence', () => {
     expect(pass.groups[0]?.action).toBe('rerun-failed');
     expect(pass.groups[0]?.runs).toEqual([{ pr: 1, head, runId: 2 }]);
     const fail = await analyzeCiBaseline('owner/repo', github({ count: 1 }).gh);
-    expect(fail.groups[0]?.action).toBe('unknown');
+    expect(fail.groups[0]).toMatchObject({
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1],
+    });
+    // A non-failure conclusion does not corroborate, even when the log parses.
+    const cancelled = await analyzeCiBaseline('owner/repo', github({ count: 1, masterJobConclusion: 'cancelled' }).gh);
+    expect(cancelled.groups[0]?.action).toBe('unknown');
   });
   it('uses the final master job verdict when its log includes a failed attempt', async () => {
     const { gh } = github({ count: 1, pass: true });
@@ -223,6 +265,29 @@ describe('CI baseline evidence', () => {
       const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
       base.total_count += 1;
       base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/release-please.yml' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    // The excluded run never entered evidence collection: no jobs or logs call.
+    expect(calls.some(c => (c[1] ?? '').includes('/runs/50/'))).toBe(false);
+  });
+  it('excludes pr-topology dispatch runs from master check evidence', async () => {
+    // pr-topology's workflow_dispatch lands on the default branch but checks
+    // out `ref: <default branch>` — a branch name that resolves at step
+    // time, never the head SHA — into a trusted-auditor dir, so its logs
+    // can only read unverifiable; counted as evidence a same-tip dispatch
+    // would mark masterKnown false. It is explicitly non-authoritative
+    // shadow telemetry, not a check of the ref's code.
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/pr-topology.yml', event: 'workflow_dispatch' });
       return { ok: true, stdout: JSON.stringify(base), stderr: '' };
     });
     expect(report.master).toEqual({ head: master, known: true });
@@ -598,6 +663,262 @@ describe('CI baseline evidence', () => {
     expect(report.master).toEqual({ head: master, known: true });
     expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
     expect(calls.some(c => (c[1] ?? '').includes('/runs/60/'))).toBe(false);
+  });
+  it('excludes pr-topology dispatch runs from master check evidence', async () => {
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 61, workflow_id: 89, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/pr-topology.yml', event: 'workflow_dispatch' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(calls.some(c => (c[1] ?? '').includes('/runs/61/'))).toBe(false);
+  });
+  it('excludes advisory workflow runs that cannot prove the head on pull_request', async () => {
+    const base = github({ count: 1, pass: true });
+    const seen: string[][] = [];
+    const advisory = (event: string | undefined, onlyAdvisory = false) => async (args: string[]) => {
+      seen.push(args);
+      const endpoint = args[1] ?? '';
+      if (endpoint.includes('/actions/runs?')) {
+        const params = new URLSearchParams(endpoint.split('?')[1]);
+        if (params.get('branch') !== 'feature') return base.gh(args);
+        const ciRun = { id: 2, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/ci.yml', event: 'pull_request' };
+        const smoke = { id: 3, workflow_id: 2, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/install-smoke.yml', ...(event !== undefined ? { event } : {}) };
+        const perf = { id: 4, workflow_id: 3, status: 'completed', conclusion: 'success', head_sha: head, path: '.github/workflows/perf-budget.yml', ...(event !== undefined ? { event } : {}) };
+        const topology = { id: 5, workflow_id: 4, status: 'completed', conclusion: 'failure', head_sha: head, path: '.github/workflows/pr-topology.yml', ...(event !== undefined ? { event } : {}) };
+        const runs = onlyAdvisory ? [smoke, perf, topology] : [ciRun, smoke, perf, topology];
+        return { ok: true, stdout: JSON.stringify({ total_count: runs.length, workflow_runs: runs }), stderr: '' };
+      }
+      if (/\/runs\/[345]\/jobs/.test(endpoint)) {
+        return { ok: true, stdout: JSON.stringify({ total_count: 1, jobs: [{ id: 50, conclusion: 'success', head_sha: head }] }), stderr: '' };
+      }
+      if (endpoint.includes('/jobs/50/logs')) {
+        return { ok: true, stdout: '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\nwith:\n  persist-credentials: false\n##[endgroup]\n', stderr: '' };
+      }
+      return base.gh(args);
+    };
+    const advisoryFetched = () => seen.some(c => /\/runs\/[345]\//.test(c[1] ?? ''));
+    const pr = await analyzeCiBaseline('owner/repo', advisory('pull_request'));
+    expect(pr.freshness.map(p => p.state)).toEqual(['fresh']);
+    expect(pr.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    expect(advisoryFetched()).toBe(false);
+    seen.length = 0;
+    const pushed = await analyzeCiBaseline('owner/repo', advisory('push'));
+    expect(pushed.freshness.map(p => p.state)).toEqual(['fresh']);
+    expect(seen.some(c => (c[1] ?? '').includes('/runs/3/jobs'))).toBe(true);
+    expect(seen.some(c => (c[1] ?? '').includes('/runs/5/'))).toBe(false);
+    seen.length = 0;
+    const only = await analyzeCiBaseline('owner/repo', advisory('pull_request', true));
+    expect(only.freshness).toMatchObject([{ pr: 1, head, state: 'unknown', reason: 'no-head-verifiable-runs' }]);
+    expect(advisoryFetched()).toBe(false);
+    seen.length = 0;
+    const missingEvent = await analyzeCiBaseline('owner/repo', advisory(undefined));
+    expect(seen.some(c => (c[1] ?? '').includes('/runs/3/jobs'))).toBe(true);
+    expect(missingEvent.freshness[0]?.state).toBe('unknown');
+  });
+  it('drops bare os-gate aggregator logs that cannot prove an unpinned PR checkout', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ osGate: true, prEvent: 'pull_request' }).gh);
+    expect(report.groups[0]).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', prs: [1, 2], master: 'fail' });
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const flake = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, osGate: true, prEvent: 'pull_request' }).gh);
+    expect(flake.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+  });
+  it('keeps os-gate-shaped logs carrying real evidence poisoning the run', async () => {
+    for (const extra of [
+      'FAIL  |unit| test/example.test.ts > owner status > reports delivery',
+      '##[group]Run npm test\n##[endgroup]',
+    ]) {
+      const { gh } = github({ osGate: true, prEvent: 'pull_request' });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        return /\/jobs\/(41|141)\/logs$/.test(args[1] ?? '')
+          ? { ...result, stdout: `${result.stdout}\n${extra}\n` }
+          : result;
+      });
+      expect(report.freshness.every(p => p.state === 'unknown')).toBe(true);
+      expect(report.groups.every(g => g.prs.length === 0)).toBe(true);
+    }
+  });
+  it('withholds freshness when an unbound aggregator is the only failed job', async () => {
+    const { gh } = github({ count: 1, gate: true, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      if (args[1]?.includes('/runs/2/jobs?')) {
+        return { ok: true, stderr: '', stdout: JSON.stringify({ total_count: 2, jobs: [
+          { id: 20, conclusion: 'success', head_sha: head },
+          { id: 21, conclusion: 'failure', head_sha: head },
+        ] }) };
+      }
+      return gh(args);
+    });
+    expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'unreadable-log-or-unverified-checkout' }]);
+    expect(report.groups).toEqual([]);
+  });
+  it('reads the job list for the observed attempt', async () => {
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (endpoint.includes('/actions/runs?') && !endpoint.includes('/jobs')) {
+        const result = await gh(args);
+        const data = JSON.parse(result.stdout) as { workflow_runs?: { run_attempt?: number }[] };
+        for (const run of data.workflow_runs ?? []) run.run_attempt = 3;
+        return { ...result, stdout: JSON.stringify(data) };
+      }
+      return gh(args);
+    });
+    expect(calls.some(c => (c[1] ?? '').includes('/attempts/3/jobs'))).toBe(true);
+    expect(report.freshness[0]?.state).toBe('fresh');
+  });
+  it('keeps evidence unknown when the listed attempt cannot be read', async () => {
+    const { gh } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (endpoint.includes('/attempts/')) return { ok: false, stdout: '', stderr: 'missing attempt' };
+      if (endpoint.includes('/actions/runs?') && !endpoint.includes('/jobs')) {
+        const result = await gh(args);
+        const data = JSON.parse(result.stdout) as { workflow_runs?: { run_attempt?: number }[] };
+        for (const run of data.workflow_runs ?? []) run.run_attempt = 2;
+        return { ...result, stdout: JSON.stringify(data) };
+      }
+      return gh(args);
+    });
+    expect(report.freshness.every(p => p.state === 'unknown')).toBe(true);
+    expect(report.master.known).toBe(false);
+  });
+  it('requires fresh proof after a later checkout', async () => {
+    for (const rebound of [false, true]) {
+      const { gh } = github({ count: 1, pass: true });
+      const report = await analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        if (!args[1]?.endsWith('/jobs/20/logs')) return result;
+        const [command, sha, ...failure] = result.stdout.split('\n');
+        const checkout = ['##[group]Run actions/checkout@v4', 'with:', `  ref: ${merged}`, '##[endgroup]'];
+        const binding = rebound ? [`Bound candidate ${head} to event tree ${'e'.repeat(40)}`] : [];
+        return { ...result, stdout: [command, sha, ...checkout, ...binding, ...failure].join('\n') };
+      });
+      expect(report.freshness, String(rebound)).toMatchObject([{ state: rebound ? 'fresh' : 'unknown' }]);
+      if (rebound) expect(report.groups).toMatchObject([{ action: 'rerun-failed' }]);
+      else expect(report.groups).toEqual([]);
+    }
+  });
+  it('ignores failing output from a neutral master job', async () => {
+    const { gh, calls } = github({ count: 1, masterJobConclusion: 'neutral' });
+    const report = await analyzeCiBaseline('owner/repo', gh);
+    expect(calls.some(c => (c[1] ?? '').includes('/jobs/10/logs'))).toBe(false);
+    expect(report.master.known).toBe(true);
+    expect(report.groups[0]?.action).toBe('unknown');
+  });
+  it('keeps PR freshness when a neutral sibling has no log', async () => {
+    const { gh } = github({ count: 1, extraPrJob: 'neutral', pass: true });
+    const report = await analyzeCiBaseline('owner/repo', args => args[1]?.endsWith('/jobs/40/logs')
+      ? Promise.resolve({ ok: false, stdout: '', stderr: 'missing' })
+      : gh(args));
+    expect(report.freshness.every(p => p.state === 'fresh')).toBe(true);
+  });
+  it('counts newly added ancestor toolchain configs as harness changes', async () => {
+    const contents = { 'test/example.test.ts': "import { it } from 'vitest';" };
+    const added = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, contents, touched: 'test/tsconfig.json' }).gh);
+    expect(added.groups[0]?.action).toBe('pr-caused');
+    const unrelated = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, contents, touched: 'test/other.ts' }).gh);
+    expect(unrelated.groups[0]?.action).toBe('rerun-failed');
+  });
+  it('keeps positive dependency matches when the PR file listing is partial', async () => {
+    const withCount = (changedFiles: number, touched: string) => {
+      const { gh } = github({ count: 1, pass: true, touched, imports: "import './helper.js';" });
+      return analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        if (args[0] !== 'pr') return result;
+        const prs = JSON.parse(result.stdout) as { changedFiles?: number }[];
+        for (const pr of prs) pr.changedFiles = changedFiles;
+        return { ...result, stdout: JSON.stringify(prs) };
+      });
+    };
+    const hit = await withCount(2, 'test/helper.ts');
+    expect(hit.groups[0]?.action).toBe('pr-caused');
+    const miss = await withCount(2, 'docs/README.md');
+    expect(miss.groups[0]?.action).toBe('unknown');
+  });
+  it('attributes PRs that add higher-priority import targets', async () => {
+    const contents = {
+      'test/example.test.ts': "import './helper.js';",
+      'test/helper.js': "import './panes';",
+      'test/panes/index.ts': 'export {};',
+    };
+    for (const touched of ['test/helper.ts', 'test/helper.tsx', 'test/panes.ts', 'test/panes.tsx']) {
+      const report = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, contents, touched }).gh);
+      expect(report.groups[0], touched).toMatchObject({ classification: 'pr-caused', unaffectedPrs: [] });
+    }
+    const lowerPriority = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, contents, touched: 'test/panes/index.tsx' }).gh);
+    expect(lowerPriority.groups[0]?.action).toBe('rerun-failed');
+  });
+  it('follows CommonJS dependencies and prefers literal files', async () => {
+    const contents = {
+      'test/example.test.ts': "import './helper.cjs';",
+      'test/helper.cjs': "module.exports = require('./support.js');",
+      'test/support.js': "module.exports = require('./data');",
+      'test/support.ts': 'export const unrelated = true;',
+      'test/data.json': '{}',
+    };
+    for (const touched of ['test/support.js', 'test/data.json']) {
+      const report = await analyzeCiBaseline('owner/repo', github({ contents, touched }).gh);
+      expect(report.groups[0]?.classification, touched).toBe('pr-caused');
+    }
+    const untouched = await analyzeCiBaseline('owner/repo', github({ contents, touched: 'test/support.ts' }).gh);
+    expect(untouched.groups[0]?.classification).toBe('shared-baseline');
+  });
+  it.each(["require(selected)", "require('./' + selected)", "require('./missing.cjs')"])(
+    'withholds independence when a CommonJS load cannot be resolved: %s',
+    async load => {
+      const contents = {
+        'test/example.test.ts': "import './helper.cjs';",
+        'test/helper.cjs': `module.exports = ${load};`,
+      };
+      const report = await analyzeCiBaseline('owner/repo', github({ contents, count: 1, pass: true }).gh);
+      expect(report.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    },
+  );
+  it('does not treat a named case as passed when the same file failed to load', async () => {
+    const analyze = (count: number, failedFile: string) => {
+      const { gh } = github({ pass: true, filePass: true, count, extraMasterJob: 'failure', masterRunConclusion: 'failure' });
+      return analyzeCiBaseline('owner/repo', async args => {
+        if (!args[1]?.endsWith('/jobs/30/logs')) return gh(args);
+        const log = fixture('suite-shared').replaceAll('test/example.test.ts', failedFile);
+        return { ok: true, stdout: `/usr/bin/git log -1 --format=%H\n${master}\n${log}`, stderr: '' };
+      });
+    };
+    const blocked = await analyze(1, 'test/example.test.ts');
+    expect(blocked.groups[0]?.action).not.toBe('rerun-failed');
+    const unrelated = await analyze(1, 'test/other.test.ts');
+    expect(unrelated.groups[0]?.action).toBe('rerun-failed');
+  });
+  it('treats head SHAs case-insensitively when counting unaffected PRs', async () => {
+    const { gh } = github({ pass: true });
+    const folded = head.toUpperCase();
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const result = await gh(args);
+      const endpoint = args[1] ?? '';
+      if (args[0] === 'pr') {
+        const prs = JSON.parse(result.stdout) as { headRefOid: string }[];
+        prs[1]!.headRefOid = folded;
+        return { ...result, stdout: JSON.stringify(prs) };
+      }
+      if (endpoint.includes('branch=second-feature') || endpoint.includes('/runs/102/')) {
+        const data = JSON.parse(result.stdout) as { workflow_runs?: { head_sha: string }[]; jobs?: { head_sha: string }[] };
+        for (const run of data.workflow_runs ?? []) run.head_sha = folded;
+        for (const job of data.jobs ?? []) job.head_sha = folded;
+        return { ...result, stdout: JSON.stringify(data) };
+      }
+      if (endpoint.includes('/jobs/120/logs') || endpoint.includes('/jobs/140/logs')) {
+        return { ...result, stdout: result.stdout.replaceAll(secondHead, folded) };
+      }
+      return result;
+    });
+    expect(report.groups[0]).toMatchObject({ classification: 'unknown', unaffectedPrs: [1, 2] });
   });
   it('does not infer independence with unresolved imports', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ imports: "import helper from '#helper';" }).gh);
@@ -1248,6 +1569,101 @@ describe('CI baseline evidence', () => {
     // npm fixpoint is the only audit shape that needs it.
     const broken = await analyzeCiBaseline('owner/repo', github({ auditOsv: true, contents: { '.github/dependency-audit-exceptions.json': 'not json' } }).gh);
     expect(broken.groups.map(g => g.testId)).toEqual(report.groups.map(g => g.testId));
+  });
+  it('parses cargo-audit vulnerability verdicts per audit run', () => {
+    const failures = parseBaselineFailures(fixture('cargo-audit'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit']);
+    expect(failures[0]).toMatchObject({ file: 'desktop/src-tauri/Cargo.lock', names: '(dependency-audit) cargo-audit' });
+    expect(failures[0]?.excerpt).toContain('error: 2 vulnerabilities found!');
+    expect(failures[0]?.excerpt).toContain('ID: RUSTSEC-2020-0071');
+    expect(failures[0]?.excerpt).toContain('ID: RUSTSEC-2023-0071');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('cargo-audit').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    // The singular verdict, the `cargo audit` spelling and a bare script
+    // echo (no ##[group]Run header) parse the same way.
+    for (const log of [
+      'cargo audit --file desktop/src-tauri/Cargo.lock\nID:        RUSTSEC-2020-0071\nerror: 1 vulnerability found!',
+      'cargo-audit audit --file desktop/src-tauri/Cargo.lock --ignore RUSTSEC-2024-0429\nerror: 9 vulnerabilities found!',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo').map(f => f.testId), log.slice(0, 40)).toEqual(['desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit']);
+    }
+    // A verdict with no advisory ids still groups: the count line is the
+    // failure identity.
+    expect(parseBaselineFailures('cargo-audit audit --file desktop/src-tauri/Cargo.lock\nerror: 1 vulnerability found!', 'owner/repo')).toHaveLength(1);
+    // Warning summaries, advisory-fetch and other `error:` diagnostics,
+    // a verdict with no preceding audit invocation, unsafe --file values
+    // and the pinned-archive download checks stay unparsed.
+    for (const bad of [
+      'cargo-audit audit --file desktop/src-tauri/Cargo.lock\nwarning: 12 allowed warnings found',
+      'cargo-audit audit --file desktop/src-tauri/Cargo.lock\nerror: failed to fetch advisory database',
+      'error: 1 vulnerability found!',
+      'cargo-audit audit --file ../outside/Cargo.lock\nerror: 1 vulnerability found!',
+      'cargo-audit audit --file /abs/Cargo.lock\nerror: 1 vulnerability found!',
+      'cargo-audit audit --file -\nerror: 1 vulnerability found!',
+      'cargo-audit.tgz: FAILED',
+      'cargo-audit audit --file desktop/src-tauri/Cargo.lock\nerror: 1 vulnerability found',
+    ]) {
+      expect(parseBaselineFailures(bad, 'owner/repo'), bad.slice(0, 60)).toEqual([]);
+    }
+    // A second audit step's group boundary ends the first run's window:
+    // a verdict echoed after a new ##[group] without its own invocation
+    // stays unattributed.
+    const twoRuns = [
+      'cargo-audit audit --file desktop/src-tauri/Cargo.lock',
+      'warning: 3 allowed warnings found',
+      '##[group]Run echo done',
+      'error: 1 vulnerability found!',
+    ].join('\n');
+    expect(parseBaselineFailures(twoRuns, 'owner/repo')).toEqual([]);
+    const secret = 'ghp_' + 'a'.repeat(36);
+    const leaky = parseBaselineFailures(`cargo-audit audit --file desktop/src-tauri/Cargo.lock\nID:        RUSTSEC-2020-0071 ${secret}\nerror: 1 vulnerability found!`, 'owner/repo');
+    expect(leaky[0]?.excerpt).not.toContain(secret);
+  });
+  it('groups cargo-audit failures and attributes the lockfile input set', async () => {
+    // Minimal gh double: one open PR pair plus a failing master run, the
+    // cargo-audit job log on both. The audit leg needs no exception file
+    // or harness discovery, so contents calls only see the exceptions
+    // lookup (absent -> no exceptions).
+    const masterSha = 'a'.repeat(40), headSha = 'b'.repeat(40);
+    const auditLog = (sha: string) => `/usr/bin/git log -1 --format=%H\n${sha}\n${fixture('cargo-audit')}`;
+    const cargoGithub = (touched: string) => {
+      const gh: CloudGh = async args => {
+        const endpoint = args[1] ?? '';
+        const json = (value: unknown) => ({ ok: true, stdout: JSON.stringify(value), stderr: '' });
+        const text = (stdout: string) => ({ ok: true, stdout, stderr: '' });
+        if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }]);
+        if (endpoint.includes('/branches/')) return json({ commit: { sha: masterSha } });
+        if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, conclusion: 'failure' }] });
+        if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: 2, workflow_id: 1, status: 'completed', head_sha: headSha, conclusion: 'failure' }] });
+        if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : headSha }] });
+        if (endpoint.includes('/jobs/10/logs')) return text(auditLog(masterSha));
+        if (endpoint.includes('/jobs/20/logs')) return text(auditLog(headSha));
+        if (endpoint.includes('/contents/')) return { ok: false, stdout: '', stderr: 'HTTP 404: Not Found' };
+        throw new Error(`unexpected call ${args.join(' ')}`);
+      };
+      return gh;
+    };
+    const report = await analyzeCiBaseline('owner/repo', cargoGithub('docs/README.md'));
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({
+      testId: 'desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit',
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2],
+    });
+    expect(report.groups[0]?.brief).toContain('desktop/src-tauri/Cargo.lock > (dependency-audit) cargo-audit');
+    // The lockfile, its manifest and the audit workflow are pr-caused;
+    // unrelated manifest and test-infra changes stay shared-baseline.
+    for (const [touched, action] of [
+      ['desktop/src-tauri/Cargo.lock', 'pr-caused'],
+      ['desktop/src-tauri/Cargo.toml', 'pr-caused'],
+      ['.github/workflows/dependency-audit.yml', 'pr-caused'],
+      ['package.json', 'queue-master-fix'],
+      ['test/example.test.ts', 'queue-master-fix'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', cargoGithub(touched));
+      expect(caused.groups[0]?.action, touched).toBe(action);
+    }
   });
   it('parses pack-smoke and hosted-artifact refusals as gate failures', () => {
     const failures = parseBaselineFailures(fixture('pack-shared'));
@@ -1965,6 +2381,85 @@ describe('CI baseline evidence', () => {
     // still leaves the group shared-baseline rather than pr-caused.
     const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared', touched: '.github/workflows/release-flow-metrics.yml' }).gh);
     expect(caused.groups.find(g => g.testId === '.github/scripts/ci-release-metrics.mjs > (release-metrics)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
+  it('parses native broker job step failures per step kind', () => {
+    const failures = parseBaselineFailures(fixture('native-broker-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['desktop/src-tauri/Cargo.toml > (native-test)']);
+    expect(failures[0]).toMatchObject({ file: 'desktop/src-tauri/Cargo.toml', names: '(native-test)' });
+    expect(failures[0]?.excerpt).toContain('test result: FAILED');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('native-broker-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // Each gate step groups under its own identity; env: metadata inside
+    // the block does not disturb attribution, and a step failure with no
+    // script output still groups under the marker.
+    expect(parseBaselineFailures(step(['set +e', 'rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs desktop/src-tauri/src/native_launchd_broker.rs desktop/src-tauri/src/native_updates.rs desktop/src-tauri/src/native_update_client.rs'], ['Diff in /src/lib.rs:12:'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/src/lib.rs > (native-fmt)']);
+    expect(parseBaselineFailures(step(['cargo check --manifest-path desktop/src-tauri/Cargo.toml', '--lib', '--locked'], ['error[E0308]: mismatched types'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/Cargo.toml > (native-check)']);
+    expect(parseBaselineFailures(step(['set +e', 'cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- -D warnings'], ['error: unused variable: `grant`'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/Cargo.toml > (native-clippy)']);
+    expect(parseBaselineFailures(step(['node <<\'NODE\'', 'const nativeInput = (file) => [', 'NODE'], ['Error: missing tracked native input'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/Cargo.toml > (native-fingerprint)']);
+    const cacheEnv = [
+      '##[group]Run node <<\'NODE\'',
+      'node <<\'NODE\'',
+      'const { EXPECTED_CARGO_CACHE_KEY: expected } = process.env;',
+      'NODE',
+      'shell: bash',
+      'env:',
+      '  EXPECTED_CARGO_CACHE_KEY: phantom-ci-broker-cargo-v1-aa-bb',
+      '##[endgroup]',
+      'Error: native compilation cache identity differs',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(cacheEnv).map(f => f.testId)).toEqual(['.github/workflows/ci.yml > (native-cache-identity)']);
+    expect(parseBaselineFailures(step(['HOST_TRIPLE=$(rustc -vV | sed -n \'s/^host: //p\')', 'mkdir -p -- "$RESOURCES"'], ['refusing unexpected resources fixture target: desktop/src-tauri/resources'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/tauri.conf.json > (native-sidecar-fixture)']);
+    expect(parseBaselineFailures(step(['if [[ "${ASHLR_TEST_SIDECAR_CREATED:-}" == "1" ]]; then', 'rmdir -- desktop/src-tauri/resources/public desktop/src-tauri/resources'], ['rmdir: desktop/src-tauri/resources: Directory not empty'])).map(f => f.testId))
+      .toEqual(['.github/workflows/ci.yml > (native-cleanup)']);
+    // A step qualifies only when its script hits exactly one signature:
+    // other cargo invocations, mixed native steps, other scripts,
+    // uses: actions, cancelled and passing steps stay unattributed.
+    for (const bad of [
+      step(['cargo test --manifest-path other/Cargo.toml'], ['test result: FAILED']),
+      step(['cargo build --manifest-path desktop/src-tauri/Cargo.toml'], ['error: could not compile']),
+      step(['cargo test --manifest-path desktop/src-tauri/Cargo.toml', 'cargo clippy --manifest-path desktop/src-tauri/Cargo.toml'], ['test result: FAILED']),
+      step(['set +e', 'rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs', 'cargo test --manifest-path desktop/src-tauri/Cargo.toml'], ['test result: FAILED']),
+      step(['make broker'], ['make: *** [all] Error 2']),
+      step(['actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809'], ['with:', '  path: desktop/src-tauri/target/']),
+      step(['cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- --nocapture'], ['test result: FAILED. 0 passed; 0 failed'], '##[error]The operation was canceled.'),
+      step(['cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- --nocapture'], ['test result: ok. 13 passed; 0 failed'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups native broker failures as master-observed shared-baseline evidence', async () => {
+    // native-macos-broker-foundation never runs on pull_request heads,
+    // so its failures are always master-observed groups: a red broker
+    // gate on master queues a master fix instead of leaving every open
+    // PR freshness-unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-broker-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const broker = report.groups.filter(g => g.testId.includes('native'));
+    expect(broker.map(g => g.testId)).toEqual(['desktop/src-tauri/Cargo.toml > (native-test)']);
+    expect(broker[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(broker[0]?.brief).toContain('desktop/src-tauri/Cargo.toml > (native-test)');
+    expect(broker[0]?.brief).toContain('master run no open pull request reproduced');
+    // The group is master-only evidence: the closed input list is
+    // documentary, so a PR touching the workflow or crate still leaves
+    // the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-broker-shared', touched: '.github/workflows/ci.yml' }).gh);
+    expect(caused.groups.find(g => g.testId === 'desktop/src-tauri/Cargo.toml > (native-test)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
   });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));

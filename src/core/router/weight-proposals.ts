@@ -1518,7 +1518,7 @@ export interface RouterWeightProposalReport {
   controller_quality_invalid_rows: number | null;
   /**
    * Health of the outside-PR outcome journal tail behind the
-   * community-seat tallies — merged non-fleet PRs per attributed agent
+   * community-seat tallies — non-fleet PR outcomes per attributed agent
    * (community-seats.ts). 'unreported' means the caller supplied no read —
    * distinct from 'missing' (no journal yet) and the degraded states.
    */
@@ -1530,8 +1530,10 @@ export interface RouterWeightProposalReport {
   /** Evidence window the seat tallies were folded under, in days; null unless state==='read'. */
   community_seats_window_days: number | null;
   /**
-   * Per attributed-agent outside-merge tallies — prs/reverted/kept/unknown
-   * inside the window plus the journaled open→merge latency
+   * Per attributed-agent outside-PR tallies — prs/reverted/kept/unknown
+   * merge verdicts plus closed/closed_ttc tallies for outside PRs closed
+   * without merging (superseded close→reopen→merge closures excluded)
+   * inside the window, plus the journaled open→merge latency
    * (`ttm_known`/`ttm_minutes_mean`), review-evidence
    * (`reviews_known`/`reviewed`/`unreviewed`/`approved`/
    * `changes_requested`/`review_required`), check-rollup CI-verdict
@@ -1539,8 +1541,8 @@ export interface RouterWeightProposalReport {
    * diff-size (`diff_known`/`diff_lines_mean`/`diff_files_mean`)
    * tallies, each with its own honest denominator; model always null
    * (gh records none). Null unless community_seats_state==='read'; an
-   * empty array then means no outside merges were journaled inside the
-   * window, a real measurement.
+   * empty array then means no outside merges or closures were journaled
+   * inside the window, a real measurement.
    */
   community_seats: CommunitySeatOutcome[] | null;
   /**

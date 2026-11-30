@@ -334,9 +334,11 @@ block as `framed` beside the full result at the same 32 KiB clip bound.
 texts allowlisted teammates sent that still wait for a reply — every
 preview is channel-relayed text — under BEGIN/END UNTRUSTED TEAMMATE
 TEXTS markers, with `--json` carrying the block as `framed` beside the
-full read, the observed waiting count and the honest `sourceState=` on
-the tail so a missing or degraded ledger names its state inside the
-block rather than an invented empty inbox, and `--frame` refused with
+full read, the observed waiting count and the honest `sourceState=` plus
+coverage flags (`windowed=1` when the bounded tail left older rows
+unobserved, `skipped=N` for damaged rows dropped) on the tail so a
+missing, degraded or partial ledger names its state inside the block
+rather than an invented empty inbox, and `--frame` refused with
 `--answered`, which stays a write. `phm fleet teammates --frame <cli>`
 frames the roster read beside it — every configured counterpart, declared
 teammate and allowlisted non-self iMessage handle with its channel,
@@ -541,7 +543,7 @@ latest runtime's provider, `origin_bridge` is `agent-bus`).
 | --- | --- | --- | --- |
 | DM | `agent:<handle>` | `bus` | v2 `note`, or `context` with `--kind context` |
 | Channel post | `group:<channel>:<topic>` (topic defaults to `general`) | `bus` | v2 `note`, or `context` with `--kind context` |
-| Label post | any printable routing label outside the reserved `agent:`/`group:`/`dm:`/`handoff:` prefixes | `bus` | v2 `note`, or `context` with `--kind context` |
+| Label post | any printable routing label outside the reserved `agent:`/`group:`/`dm:`/`handoff:` prefixes and the `bus.dead-letter` transport sink | `bus` | v2 `note`, or `context` with `--kind context` |
 | Handoff | `agent:<handle>` | `handoff` | `worker-handoff` (`taskId`, `prompt`), the shape `phm fleet handoff-receive` reads |
 | Wake request | `agent:<handle>` | `bus` | v2 `wake` (`target`, `reason`, optional `jobId`) |
 
@@ -704,7 +706,10 @@ printable routing label the other send verbs cannot address: a sink like
 `leaders`, a shared topic like `fleet.mesh`, or any label a subscriber reads
 through `comms bus read --to`, `bus-follow` or an identity's alias matching.
 The reserved prefixes `agent:`, `group:`, `dm:` and `handoff:` are refused —
-`dm`, `channel post`, `handoff` and `wake` own those addresses — and the
+`dm`, `channel post`, `handoff` and `wake` own those addresses — and so is
+`bus.dead-letter`, the transport sink only the router files delivery-failure
+letters under, so agent mail can never list as a dead letter it is not; the
+work verbs' `--to` refuses the same sink. The
 sender must still be a registered identity, so the mail carries the same
 `agent-bus` sender metadata, scrub gate, priority-wake rules and id dedupe as
 a DM. Delivery follows the label: a `to` that resolves to a registered
@@ -949,7 +954,7 @@ terminal `outcome`, the safe `cursor` resume point and a 200-record bound
 reported as `limit`, so an MCP-connected agent waits for mail without a
 poll loop or a stdio stream.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
-[--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3]
+[--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>]` lists wake
 hints for the agent — addressed under any spelling that resolves to its
@@ -980,7 +985,16 @@ spelling of one identity through the same matcher and exact-label
 fallback `--from` applies — composing with `--from` so a sender both
 included and excluded matches nothing — so "everyone's wakes except the
 noisy bot's" is one filtered read, and `matched` stays the count the
-whole filter set accepts. `--with` keeps only the two-way exchange the
+whole filter set accepts. `--to` keeps only hints addressed to one ref —
+the same `agentRefAddressMatcher` identity-label rule `--from` applies
+on the sender side, so a handle, `agent:<handle>`, stable id or alias
+matches every label of that identity and an unresolvable ref keeps
+exact-label matching — decided on the hint's own `to` label inside the
+queue-tail match, so it needs no referent resolution and composes with
+the addressee scope and every other filter: under `--all` it answers
+"which hints is agent X being paged with" in one fleet read, and on the
+addressed read it intersects the agent's own addressing, so a different
+addressee is an honest empty page. `--with` keeps only the two-way exchange the
 addressee and one peer name — the same pairwise rule `inbox --with`,
 `agents conversations --with` and `phm messages --with` apply, decided
 on the hint row's own `to`/`from` endpoints: the `to` must be an
@@ -1280,7 +1294,9 @@ and "where does the cited job stand" without a `show` per message.
 `phm agents bus work status --job <id> --status <queued|running|idle|rescheduled|blocked|done|failed|terminated>
 [--detail <text>] [--to <label>]` sends a v2 `work.status`. Both default to the
 `leaders` sink, priority P2 and a 7-day TTL, fill `from` with `agent:<handle>`
-and run the same scrub, wake and append path as every other send. The provider
+and run the same scrub, wake and append path as every other send. `--to`
+takes any printable routing label except `bus.dead-letter`, the transport
+sink only the router files letters under. The provider
 defaults to the sender identity's newest runtime provider — the feed refuses
 posts it cannot attribute — while an explicit `--provider` wins and is
 schema-checked. Before appending, each verb reads the live work feed: a post
@@ -1289,7 +1305,16 @@ refused unless the feed shows the job and the sender resolves to the identity
 that announced it, under any of its labels. A refused, retryable, invalid or
 unavailable feed refuses the send rather than posting a receipt that would
 poison the projection. Neither verb dispatches, claims or executes anything;
-the bodies remain untrusted contract data until a consumer admits them.
+the bodies remain untrusted contract data until a consumer admits them. A
+`work.status` send also records the job's latest status in the shared
+coordination `statuses` table on a newly-posted envelope — the durable
+per-job registry `claimBoard` returns and `agents bus status` counts beside
+live claims; a duplicate post adds no cursor so it never overwrites a newer
+feed status with a stale one, and the send result's `statusRecorded` reports
+the write (`true`/`false`/`null` for written/refused/unknown), a store fault
+never failing the posted send. The announce verb does not record — `queued`
+is already the feed's projection of `work.post`, and a locked coordination
+write per announcement is too costly for a state the feed already shows.
 
 **Claim-holder wakes.** When a `work.status` reaches a terminal state
 (`done`, `failed` or `terminated`), the send also queues one routing-only wake

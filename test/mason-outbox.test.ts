@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FLEET_RUNS_INBOX_MAX_CHARS } from '../src/core/verse/fleet-runs-types.js';
-import { parseOutbox, readOutboxEntries } from '../src/core/fleet/mason-outbox.js';
+import { parseOutbox, readLeaderReplies, readOutboxEntries, readPlanLogReplies } from '../src/core/fleet/mason-outbox.js';
 
 let runsDir: string;
 const outboxPath = (): string => join(runsDir, 'leader', 'MASON-OUTBOX.md');
@@ -100,5 +100,32 @@ describe('readOutboxEntries', () => {
     await write('## 2026-11-04 09:00\nfirst\n');
     await readOutboxEntries({ runsDir });
     await expect(readFile(outboxPath(), 'utf8')).resolves.toBe('## 2026-11-04 09:00\nfirst\n');
+  });
+
+  it('reports windowed when a journal exceeds the tail bound, absent when it does not', async () => {
+    // PLAN-LOG.md larger than the 256 KiB tail: the read sees only the
+    // newest slice and `windowed` says so rather than passing it off as
+    // the whole journal.
+    const planPath = join(runsDir, 'leader', 'PLAN-LOG.md');
+    await mkdir(join(runsDir, 'leader'), { recursive: true });
+    await writeFile(planPath,
+      `## 2026-11-16 ~08:00 ET\n${'- plan note\n'.repeat(25000)}## 2026-11-17 ~10:00 ET\n**Reply for Mason** (for OUTBOXFALLBACK to copy): "Newest."\n`, 'utf8');
+    const read = await readOutboxEntries({ runsDir });
+    expect(read.sourceState).toBe('healthy');
+    expect(read.windowed).toBe(true);
+    expect(read.entries.map(entry => entry.text)).toEqual(['Newest.']);
+    const planReplies = await readPlanLogReplies({ file: planPath });
+    expect(planReplies.sourceState).toBe('healthy');
+    expect(planReplies.windowed).toBe(true);
+    expect(planReplies.entries.map(entry => entry.text)).toEqual(['Newest.']);
+    const leaderReplies = await readLeaderReplies({ file: planPath });
+    expect(leaderReplies.windowed).toBe(true);
+    expect(leaderReplies.replies.map(reply => reply.text)).toEqual(['Newest.']);
+    // A journal inside its bound reports no windowed flag at all.
+    await write('# Answers\n\n## 2026-11-04 09:00\nfirst\n');
+    await writeFile(planPath, '## 2026-11-17 ~10:00 ET\n**Reply for Mason** (for OUTBOXFALLBACK to copy): "Small."\n', 'utf8');
+    expect((await readOutboxEntries({ runsDir })).windowed).toBeUndefined();
+    expect((await readPlanLogReplies({ file: planPath })).windowed).toBeUndefined();
+    expect((await readLeaderReplies({ file: planPath })).windowed).toBeUndefined();
   });
 });

@@ -30,6 +30,10 @@ export interface LeaderRepliesV1 {
   /** The plan log: read, absent, or unreadable. */
   sourceState: 'healthy' | 'missing' | 'unknown';
   reason?: string;
+  /** A reply journal exceeded its tail bound, so older replies may sit
+   * unscanned above it — `replies`/`entries` are the newest slice, never
+   * claimed complete. Present only when true. */
+  windowed?: true;
   /** Newest first, identical text once, each at most LEADER_REPLY_MAX_CHARS. */
   replies: LeaderReply[];
   /** Dated plan-log replies only, newest first, with the stable ids `replies sync` posts under. */
@@ -173,8 +177,11 @@ export function replyTextHash(text: string): string {
   return createHash('sha256').update(text.trim()).digest('hex');
 }
 
-/** Bounded, read-only tail; never expose a partial first line. */
-async function readTail(path: string, maxBytes = MAX_READ_BYTES): Promise<string> {
+/** Bounded, read-only tail; never expose a partial first line. `truncated`
+ * reports the file exceeding the byte window — older entries may sit
+ * unscanned above it, so a windowed read is a slice, never the whole
+ * journal. */
+async function readTail(path: string, maxBytes = MAX_READ_BYTES): Promise<{ text: string; truncated: boolean }> {
   const handle = await open(path, 'r');
   try {
     const { size } = await handle.stat();
@@ -191,21 +198,25 @@ async function readTail(path: string, maxBytes = MAX_READ_BYTES): Promise<string
       const firstNewline = markdown.indexOf('\n');
       markdown = firstNewline < 0 ? '' : markdown.slice(firstNewline + 1);
     }
-    return markdown;
+    return { text: markdown, truncated: offset > 0 };
   } finally {
     await handle.close().catch(() => undefined);
   }
 }
 
-/** Read both journals without modifying them; dedupe before taking the newest replies. */
-export async function readOutboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: OutboxEntry[] }> {
+/** Read both journals without modifying them; dedupe before taking the newest replies.
+ * `windowed` marks a journal whose file exceeded the tail bound — `entries`
+ * is then the newest slice of that journal, never claimed complete. */
+export async function readOutboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: OutboxEntry[]; windowed?: true }> {
   const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   let sourceState: 'healthy' | 'missing' | 'degraded' = 'missing';
+  let windowed = false;
   const entries: OutboxEntry[] = [];
   for (const name of ['MASON-OUTBOX.md', 'PLAN-LOG.md']) {
     try {
-      const markdown = await readTail(join(runsDir, 'leader', name));
-      entries.push(...(name === 'PLAN-LOG.md' ? parsePlanLog(markdown).map(({ at, text }) => ({ at, text })) : parseOutbox(markdown, Number.MAX_SAFE_INTEGER)));
+      const tail = await readTail(join(runsDir, 'leader', name));
+      if (tail.truncated) windowed = true;
+      entries.push(...(name === 'PLAN-LOG.md' ? parsePlanLog(tail.text).map(({ at, text }) => ({ at, text })) : parseOutbox(tail.text, Number.MAX_SAFE_INTEGER)));
       if (sourceState !== 'degraded') sourceState = 'healthy';
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') sourceState = 'degraded';
@@ -221,7 +232,7 @@ export async function readOutboxEntries(opts: { runsDir?: string; limit?: number
     return true;
   }).sort((a, b) => (replyTime(a.at) || 0) - (replyTime(b.at) || 0));
   const limit = opts.limit ?? 30;
-  return { sourceState, entries: Number.isFinite(limit) && limit > 0 ? unique.slice(-Math.floor(limit)) : [] };
+  return { sourceState, entries: Number.isFinite(limit) && limit > 0 ? unique.slice(-Math.floor(limit)) : [], ...(windowed ? { windowed: true as const } : {}) };
 }
 
 /**
@@ -252,12 +263,15 @@ const planLogFailure = (error: unknown, path: string): { sourceState: 'missing' 
   return { sourceState: missing ? 'missing' : 'unknown', reason: missing ? `No PLAN-LOG file at ${path}, so there are no replies yet.` : `Could not read the PLAN-LOG at ${path}.` };
 };
 
-/** Explicit PLAN-LOG replies: dated/text-deduped by default, or latest file entries with fileOrder. */
-export async function readPlanLogReplies(opts: { limit?: number; file?: string; planLog?: string; fileOrder?: boolean } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'unknown'; entries: OutboxEntry[]; reason?: string }> {
+/** Explicit PLAN-LOG replies: dated/text-deduped by default, or latest file entries with fileOrder.
+ * `windowed` marks a plan log that exceeded the tail bound — `entries` is
+ * then the newest slice, never claimed complete. */
+export async function readPlanLogReplies(opts: { limit?: number; file?: string; planLog?: string; fileOrder?: boolean } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'unknown'; entries: OutboxEntry[]; reason?: string; windowed?: true }> {
   const path = planLogPath(opts.file, opts.planLog);
   try {
-    const parsed = parsePlanLog(await readTail(path));
-    return { sourceState: 'healthy', entries: opts.fileOrder ? parsed.slice(-(opts.limit ?? 30)) : datedPlanReplies(parsed, opts.limit ?? 30) };
+    const tail = await readTail(path);
+    const parsed = parsePlanLog(tail.text);
+    return { sourceState: 'healthy', entries: opts.fileOrder ? parsed.slice(-(opts.limit ?? 30)) : datedPlanReplies(parsed, opts.limit ?? 30), ...(tail.truncated ? { windowed: true as const } : {}) };
   } catch (error) {
     return { ...planLogFailure(error, path), entries: [] };
   }
@@ -318,19 +332,26 @@ export async function readLeaderReplies(opts: { limit?: number; file?: string; p
   const path = planLogPath(opts.file, opts.planLog);
   const limit = opts.limit ?? 10;
   const ranked: RankedReply[] = [];
+  let windowed = false;
   if (!opts.file) {
     // The outbox is optional: when it is absent or unreadable the plan log still answers.
-    try { ranked.push(...rankReplies(parseOutbox(await readTail(join(dirname(path), 'MASON-OUTBOX.md'), LEADER_REPLIES_TAIL_BYTES), Number.MAX_SAFE_INTEGER), 'outbox')); } catch { /* optional */ }
+    try {
+      const tail = await readTail(join(dirname(path), 'MASON-OUTBOX.md'), LEADER_REPLIES_TAIL_BYTES);
+      if (tail.truncated) windowed = true;
+      ranked.push(...rankReplies(parseOutbox(tail.text, Number.MAX_SAFE_INTEGER), 'outbox'));
+    } catch { /* optional */ }
   }
   let state: Pick<LeaderRepliesV1, 'sourceState' | 'reason'> = { sourceState: 'healthy' };
   let entries: OutboxEntry[] = [];
   try {
-    const parsed = parsePlanLog(await readTail(path, LEADER_REPLIES_TAIL_BYTES));
+    const tail = await readTail(path, LEADER_REPLIES_TAIL_BYTES);
+    if (tail.truncated) windowed = true;
+    const parsed = parsePlanLog(tail.text);
     // After the outbox, so the plan log's copy wins a tie.
     ranked.push(...rankReplies(parsed, 'plan-log'));
     entries = datedPlanReplies(parsed, limit).reverse();
   } catch (error) {
     state = planLogFailure(error, path);
   }
-  return { schema: 'leader.replies.v1', version: 1, ...state, replies: newestReplies(ranked, limit), entries };
+  return { schema: 'leader.replies.v1', version: 1, ...state, ...(windowed ? { windowed: true as const } : {}), replies: newestReplies(ranked, limit), entries };
 }

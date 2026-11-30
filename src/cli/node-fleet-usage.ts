@@ -58,8 +58,13 @@ task (the pack's only input is the task text), and the two flags together or
 neither — enqueue refuses the pair split either way.
 
 \`beat --watch\` repeats the beat every --every seconds (default 10, at most 25 — sessions
-expire 30 s after the last beat) until Ctrl-C, re-measuring capacity and host stats on this
-machine each pass unless those flags were given explicitly. \`renew --watch\` repeats the
+expire 30 s after the last beat) until Ctrl-C. Every standalone beat — a paced single beat or a
+watch pass — re-measures capacity and host stats on this machine unless those flags were given
+explicitly, so a beater that paces itself reports the same honest samples without a separate
+\`phm node measure\` per beat and can send \`--host-stats\` it had no manual form for. On the standalone registry a
+lapsed session is rejoined automatically — the watch adopts the live session or re-joins
+under the node's last advertised profile, refreshed like \`join\`, and keeps beating; a
+node that left stays left and any other failure still stops the watch. \`renew --watch\` repeats the
 renew on the same interval so a pulled job's 30-second claim lease — and this node's
 session — survives real work; each renew re-arms both (and the leader lease when this
 node holds it), so no parallel beat watch is needed. The watch flags never reach either

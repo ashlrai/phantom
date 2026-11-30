@@ -34,7 +34,7 @@ export interface SlackTraceRow {
   outcome: SlackTraceOutcome;
   /** `sent` receipt ts bound by exact reply key; on bus failure this does not prove execution. */
   replyTs?: string;
-  /** `unverified` when the row has no reply identity, so no answer can be proven or ruled out. */
+  /** `unverified` when identity or receive time cannot establish an eligible request. */
   evidence?: 'unverified';
 }
 
@@ -73,6 +73,16 @@ export interface SlackRequestTraceOptions {
 
 const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
+// Only use this comparison for selection; retain the journal's original identity.
+function sameThread(a: string, b: string): boolean {
+  if (!isSlackTs(a) || !isSlackTs(b)) return false;
+  const canonical = (ts: string): string => {
+    const [seconds, fraction] = ts.split('.');
+    return `${seconds.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`;
+  };
+  return canonical(a) === canonical(b);
+}
+
 /**
  * Pure evidence join. Ingested entries missing channel/message/thread ids are
  * skipped (the same rule slackInboundRequests uses: they cannot be bound).
@@ -91,7 +101,7 @@ export function traceSlackRequests(input: {
   const pending: Pending[] = [];
   for (const entry of entries) {
     if (entry.decision !== 'ingested' || !entry.channelId || !entry.messageTs || !entry.threadTs) continue;
-    if (input.thread !== undefined && entry.threadTs !== input.thread) continue;
+    if (input.thread !== undefined && !sameThread(entry.threadTs, input.thread)) continue;
     pending.push({
       req: { at: entry.at, channelId: entry.channelId, messageTs: entry.messageTs, threadTs: entry.threadTs,
         ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}) },
@@ -114,23 +124,25 @@ export function traceSlackRequests(input: {
     const { req, ingress } = p;
     const { requestId, ...evidence } = req;
     const row: SlackTraceRow = { ...evidence, ingress, outcome: 'unanswered' };
-    const found = requestId !== undefined && eligible(req)
+    const verified = requestId !== undefined && eligible(req);
+    const found = verified
       ? (ingress === 'failed' ? failedBinding : binding).byRequestId.get(requestId) : undefined;
     if (ingress === 'failed') {
       row.outcome = 'bus-failed';
       if (found?.replyTs !== undefined) row.replyTs = found.replyTs;
-      if (requestId === undefined) row.evidence = 'unverified';
-    } else if (requestId === undefined) {
-      // No reply identity (legacy, peer path, or not Leader-routed): neither
-      // answered nor certified unanswered.
+      if (!verified) row.evidence = 'unverified';
+    } else if (!verified) {
+      // Missing identity or invalid ingress cannot prove or rule out a reply.
       row.outcome = 'uncertain';
       row.evidence = 'unverified';
-    } else if (found?.verdict === 'answered' && (ingress === 'posted' || ingress === 'duplicate')) {
+    } else if (ingress === 'unknown') {
+      // Send evidence cannot establish whether the request was admitted.
+      row.outcome = 'uncertain';
+    } else if (found?.verdict === 'answered') {
       row.outcome = 'answered';
       row.replyTs = found.replyTs!;
-    } else if (found?.verdict === 'uncertain' || found?.verdict === 'answered') {
-      // Exact-key attempt, inconsistent stored evidence, or a send whose
-      // ingress was never durably recorded: transport cannot prove it.
+    } else if (found?.verdict === 'uncertain') {
+      // Exact-key attempt or inconsistent stored evidence cannot prove a reply.
       row.outcome = 'uncertain';
     }
     counts.total++;
