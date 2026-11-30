@@ -127,30 +127,17 @@ unavailable or the `router-queue.md` read is degraded. When `router-queue.md`
 is absent, five-column rows use the lane column as a fallback. Conflict
 counts use job IDs from `ready.tsv` and remain available when that file is readable.
 
-The Leader board's conflicting-PR trend uses distinct observations in
-timestamp order. A new tick drops stored samples at or after its timestamp,
-so a repeated timestamp or a clock correction cannot skew the trend.
-
 The Leader board and Fleet lane console share merge attribution. When a merge
 receipt lacks a lane and attribution falls back to the job's ledger history,
 events with an observation or merge timestamp after report time are excluded.
-The board's conflicting-PR history uses the newest distinct observation times
-at or before report time, in chronological order. A repeated observation at
-the same time replaces the earlier count. With fewer than two distinct
-observations or an unreadable ready queue, the conflict trend stays unknown.
 
-The Leader board tracks distinct PRs in the local rebase queue. Its conflict
-delta compares the current count with the latest earlier observation. The
-trend compares the current count with the oldest retained earlier observation.
-History keeps one observation per timestamp in chronological order, so a
-retried tick replaces its sample and future observations are discarded after a
-clock rollback. Without an earlier observation or a readable current queue,
-the delta is null and the trend is unknown. An unavailable ready queue leaves
-the current conflict count and trend unknown.
-
-The Leader board orders its conflict history by observation time and excludes
-samples dated after the current tick. A measured tick replaces any sample at
-the same time. The conflict delta requires an earlier distinct observation.
+The Leader board orders conflict observations by timestamp and excludes
+future observations. A new count replaces any count at the same timestamp.
+Delta compares the current count with the immediately preceding observation.
+Trend compares it with the oldest retained observation. Both require a count
+from a strictly earlier timestamp. History keeps one observation per timestamp,
+so a retried tick replaces its sample. An unreadable ready queue leaves the
+current conflict count and trend unknown.
 
 | Method | Path | Query | Response type / source | Handler | Curl example |
 | --- | --- | --- | --- | --- | --- |
@@ -167,12 +154,6 @@ the same time. The conflict delta requires an earlier distinct observation.
 | GET | `/api/verse/leader/questions/` (QUESTION_PATH_RE or ANSWER_PATH_RE) + {questionId} | none | [inline {question: LeaderQuestionProjection, typedQuestionsSupported}](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/verse/leader/questions/example-question'` |
 | POST | `/api/verse/leader/questions/` (QUESTION_PATH_RE or ANSWER_PATH_RE) + {questionId} + /answer | none | [AnswerLeaderQuestionResult or SubmitLeaderQuestionResult](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{"text":"Proceed"}' 'http://127.0.0.1:7777/api/verse/leader/questions/example-question/answer'` |
 | POST | `/api/verse/leader/actions/` (APPROVE_PATH_RE) + {actionId} + /approve | none | [ApproveLeaderActionResult](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{}' 'http://127.0.0.1:7777/api/verse/leader/actions/example-action/approve'` |
-
-The Leader board's conflict delta compares the current count with the latest
-earlier observation. The trend compares it with the oldest retained observation.
-History is ordered by timestamp and keeps one sample per tick. A successful
-retry replaces that tick's sample, and future-dated samples are excluded after a
-clock rollback. With no earlier observation, the delta and trend stay unknown.
 
 Usage history charts readings that name the current quota reset and were
 observed from the window start up to, but excluding, that reset. Pace and

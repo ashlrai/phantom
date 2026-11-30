@@ -253,13 +253,13 @@ function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoar
   for (const sample of board.conflictingPrs.history) {
     if (sample === null || typeof sample !== 'object' || typeof sample.at !== 'string'
       || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
-    const time = Date.parse(sample.at);
-    if (Number.isFinite(time) && time <= nowMs) samples.set(time, sample);
+    const at = Date.parse(sample.at);
+    if (Number.isFinite(at) && at <= nowMs) samples.set(at, sample);
   }
   return [...samples.entries()]
     .sort(([a], [b]) => a - b)
-    .slice(-MAX_HISTORY)
-    .map(([, sample]) => sample);
+    .map(([, sample]) => sample)
+    .slice(-MAX_HISTORY);
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +301,7 @@ async function buildLeaderBoard(runsDir: string, nowMs: number, previous: Leader
 
   const conflictCount = readySource.state === 'healthy' ? conflictingPrIds(readySource.text).size : null;
   const history = conflictCount === null ? previous : [
-    ...previous.filter(sample => Date.parse(sample.at) < nowMs),
+    ...previous.filter((sample) => Date.parse(sample.at) < nowMs),
     { at: at.toISOString(), count: conflictCount },
   ].slice(-MAX_HISTORY);
   // An unmeasured count reports unknown — never a trend computed on stale samples.
