@@ -13,7 +13,8 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import { AGENT_COMMANDS, cmdHelp, HELP_ENTRIES, searchHelpEntries } from '../src/cli/help.js';
-import { NODE_FLEET_VERBS } from '../src/cli/node-fleet-usage.js';
+import { NODE_FLEET_USAGE, NODE_FLEET_VERBS } from '../src/cli/node-fleet-usage.js';
+import { NODE_FLEET_FLAGS } from '../src/core/drive/nodes/commands.js';
 
 /**
  * Verbs cmdNode routes outside the fleet block (node.ts): bootstrap and the
@@ -95,5 +96,45 @@ describe('phm help node end to end', () => {
   it('surfaces node capacity for a capacity search', async () => {
     expect(await cmdHelp(['--search', 'capacity'])).toBe(0);
     expect(captured.join('\n')).toContain('node capacity');
+  });
+});
+
+describe('fleet usage synopsis covers the accepted flag set', () => {
+  const usageLines = NODE_FLEET_USAGE.split('\n\n')[0]!.split('\n').map(line => line.trim());
+  // `list` and `status` share one synopsis line (`phm node list|status`).
+  const synopsisFor = (verb: string): string => {
+    const needle = verb === 'list' || verb === 'status' ? 'list|status' : verb;
+    const line = usageLines.find(candidate => candidate.replace(/^Usage:\s*/, '').startsWith(`phm node ${needle} `));
+    expect(line, `NODE_FLEET_USAGE has no synopsis line for 'phm node ${verb}'`).toBeDefined();
+    return line!;
+  };
+  const namedFlags = (line: string): Set<string> => new Set(line.match(/--[a-z][a-z0-9-]*/g) ?? []);
+  const parserFlags = (verb: string): string[] => [
+    ...NODE_FLEET_FLAGS[verb]!.value,
+    ...(NODE_FLEET_FLAGS[verb]!.boolean ?? []),
+  ];
+  // Flags a synopsis may name that the verb parser never sees: --json is
+  // universal, and --watch/--every are stripped by the keep-alive wrappers on
+  // exactly the three verbs whose synopses nest them.
+  const acceptedFlags = (verb: string): Set<string> => new Set([
+    ...parserFlags(verb),
+    '--json',
+    ...(verb === 'join' || verb === 'beat' || verb === 'renew' ? ['--watch', '--every'] : []),
+  ]);
+
+  it('names every flag the fleet parser accepts', () => {
+    for (const verb of NODE_FLEET_VERBS) {
+      const named = namedFlags(synopsisFor(verb));
+      const missing = parserFlags(verb).filter(flag => !named.has(flag));
+      expect(missing, `'phm node ${verb}' accepts ${missing.join(', ')} but its usage line does not name it`).toEqual([]);
+    }
+  });
+
+  it('names no flag the fleet parser would reject', () => {
+    for (const verb of NODE_FLEET_VERBS) {
+      const named = namedFlags(synopsisFor(verb));
+      const rejected = [...named].filter(flag => !acceptedFlags(verb).has(flag));
+      expect(rejected, `'phm node ${verb}' usage line names ${rejected.join(', ')}, which the verb rejects`).toEqual([]);
+    }
   });
 });
