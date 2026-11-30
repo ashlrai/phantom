@@ -113,6 +113,37 @@ describe('githubContractSuites', () => {
     // A deleted suite selects nothing through the dependents edge either.
     expect(githubContractSuites(['.github/scripts/ci-os-gate.mjs'], () => false, dependents)).toEqual([]);
   });
+
+  it('selects suites that name a changed workflow or other .github file', () => {
+    // release-train scans '../workflows/' wholesale; ci-os-gates reads
+    // '../path-filters/phantom.yml' — neither has a stem mapping, so the
+    // dependents edge is their only verdict, same as Merge Gate's fast gate.
+    const dependents = new Map([
+      ['.github/workflows/ci.yml', ['.github/tests/ci-pack-smoke.test.mjs']],
+      ['.github/workflows/', ['.github/tests/release-train.test.mjs']],
+      ['.github/path-filters/phantom.yml', ['.github/tests/ci-os-gates.test.mjs']],
+    ]);
+    const all = new Set([
+      ...repo,
+      '.github/tests/ci-pack-smoke.test.mjs',
+      '.github/tests/release-train.test.mjs',
+      '.github/tests/ci-os-gates.test.mjs',
+    ]);
+    const exists = (path: string) => all.has(path);
+    expect(githubContractSuites(['.github/workflows/ci.yml'], exists, dependents)).toEqual([
+      '.github/tests/ci-pack-smoke.test.mjs',
+      '.github/tests/release-train.test.mjs',
+    ]);
+    // A workflow no suite names still selects the directory scanner.
+    expect(githubContractSuites(['.github/workflows/release.yml'], exists, dependents)).toEqual([
+      '.github/tests/release-train.test.mjs',
+    ]);
+    expect(githubContractSuites(['.github/path-filters/phantom.yml'], exists, dependents)).toEqual([
+      '.github/tests/ci-os-gates.test.mjs',
+    ]);
+    // A .github file nothing reads selects nothing.
+    expect(githubContractSuites(['.github/CODEOWNERS'], exists, dependents)).toEqual([]);
+  });
 });
 
 describe('githubSuiteScriptRefs', () => {
@@ -138,6 +169,25 @@ describe('githubSuiteScriptRefs', () => {
       '`${{ github.workspace }}/.github/scripts/fixture.mjs`',
     ].join('\n');
     expect(githubSuiteScriptRefs(suite, text)).toEqual(new Set());
+  });
+
+  it('resolves every .github subtree and directory scans, but not repo-root trees', () => {
+    const suite = '.github/tests/x.test.mjs';
+    const text = [
+      "readFileSync(new URL('../workflows/ci.yml', import.meta.url));",
+      "readFileSync(new URL('../path-filters/phantom.yml', import.meta.url));",
+      "readdirSync(new URL('../workflows/', import.meta.url));",
+      'const read = name => readFileSync(new URL(`../workflows/${name}`, import.meta.url));',
+      "import '../../test/config/weighted-sequencer.mjs';",
+      "import '../../src/core/authority/repository-binding.ts';",
+      "'../../scripts/build-sea.mjs'",
+    ].join('\n');
+    expect([...githubSuiteScriptRefs(suite, text)].sort()).toEqual([
+      '.github/path-filters/phantom.yml',
+      '.github/workflows/',
+      '.github/workflows/ci.yml',
+      'scripts/build-sea.mjs',
+    ]);
   });
 });
 
