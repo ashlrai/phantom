@@ -7346,7 +7346,7 @@ function fdRenderVisibilityPanel(snap) {
   );
   const escalationCls = (director.escalationCount ?? 0) > 0 ? 'fd-meta-val--warn' : 'fd-meta-val--ok';
   directorGrid.appendChild(mkMeta('Posture', director.resourcePosture ?? 'unknown'));
-  directorGrid.appendChild(mkMeta('Escalations', String(director.escalationCount ?? 0), escalationCls));
+  directorGrid.appendChild(mkMeta('Escalations', director.escalationCount == null ? 'unknown' : String(director.escalationCount) + (director.escalationWindowed ? '+' : ''), escalationCls));
   directorGrid.appendChild(mkMeta('Focus', director.topGoalObjective ?? '—'));
   directorGrid.appendChild(mkMeta('Last run', director.lastRunAt ? fmtRelative(director.lastRunAt) : '—'));
   body.appendChild(directorGrid);

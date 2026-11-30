@@ -483,9 +483,23 @@ export async function runMergeAutopilot(opts: MergeAutopilotOptions = {}): Promi
     if (!['held', 'moved', 'closed', 'unknown'].includes(row.class)) {
       if (!apply) row.devinReview = { state: 'planned' };
       else {
+        let signal: import('../devin/pr-review.js').DevinReviewSignal;
         try {
-          row.devinReview = await (deps.devinReview ?? (async r => (await import('../devin/pr-review.js')).fleetDevinReview(r, host)))(row);
-        } catch { row.devinReview = { state: 'refused', reason: 'request-failed' }; }
+          signal = await (deps.devinReview ?? (async r => (await import('../devin/pr-review.js')).fleetDevinReview(r, host)))(row);
+        } catch { signal = { state: 'refused', reason: 'request-failed' }; }
+        row.devinReview = signal;
+        // Journal the observation (findings count + producer attribution)
+        // as self-improvement evidence; capture never breaks the sweep.
+        try {
+          const { recordDevinReviewSignal } = await import('../devin/review-signal.js');
+          recordDevinReviewSignal({
+            repo: row.repo,
+            number: row.number,
+            headSha: row.headSha,
+            signal,
+            producer: record.producer,
+          }, { now: new Date(nowMs) });
+        } catch { /* best-effort evidence capture */ }
       }
     }
     const action = await act(row, record, apply, enqueue, host, nowMs);

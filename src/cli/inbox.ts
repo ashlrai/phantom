@@ -18,6 +18,8 @@
  * Flags:
  *   --yes    Skip interactive confirm prompt (approve only; non-TTY w/o --yes refuses).
  *   --json   Emit JSON for list / show / approve / submit / automerge results.
+ *   --frame  Print the list or show read as one bounded block marked untrusted
+ *            (claude, codex, devin, cursor, grok; read verbs only).
  *
  * Non-TTY: approve without --yes refuses (no auto-approve, ever).
  * READ-ONLY except for approve and submit. Submit routes through the existing
@@ -26,6 +28,8 @@
 
 import { makeColors, pad } from './ui.js';
 import { parsePositiveInt } from './args.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameInboxProposals } from '../core/agents/bus-cli-adapters.js';
 import type { Proposal, ProposalStatus } from '../core/types.js';
 
 // ---------------------------------------------------------------------------
@@ -109,7 +113,6 @@ export function buildProposalMarkdown(p: Proposal): string {
 type ListProposalsFn  = (filter?: { status?: ProposalStatus }) => Proposal[];
 type LoadProposalFn   = (id: string) => Proposal | null;
 type SetStatusFn      = (id: string, status: ProposalStatus, result?: string) => boolean | void;
-type PendingCountFn   = () => number;
 type ApplyProposalFn  = (id: string, opts: { confirmed: boolean }) => Promise<import('../core/types.js').ApplyResult>;
 type AutoMergeResult  = {
   ok: boolean;
@@ -130,7 +133,6 @@ type SubmitProtectedPrFn = (
 let _listProposals:  ListProposalsFn  | null | undefined;
 let _loadProposal:   LoadProposalFn   | null | undefined;
 let _setStatus:      SetStatusFn      | null | undefined;
-let _pendingCount:   PendingCountFn   | null | undefined;
 let _applyProposal:  ApplyProposalFn  | null | undefined;
 let _autoMerge:      AutoMergeFn      | null | undefined;
 let _submitProtectedPr: SubmitProtectedPrFn | null | undefined;
@@ -142,20 +144,34 @@ async function loadStoreModule(): Promise<boolean> {
         listProposals:  ListProposalsFn;
         loadProposal:   LoadProposalFn;
         setStatus:      SetStatusFn;
-        pendingCount:   PendingCountFn;
       };
       _listProposals = mod.listProposals;
       _loadProposal  = mod.loadProposal;
       _setStatus     = mod.setStatus;
-      _pendingCount  = mod.pendingCount;
     } catch {
       _listProposals = null;
       _loadProposal  = null;
       _setStatus     = null;
-      _pendingCount  = null;
     }
   }
   return _listProposals !== null;
+}
+
+async function loadInboxConfig(
+  jsonMode: boolean,
+  col: ReturnType<typeof makeColors>,
+): Promise<import('../core/types.js').AshlrConfig | null> {
+  try {
+    const { loadConfig } = await import('../core/config.js') as {
+      loadConfig: () => import('../core/types.js').AshlrConfig;
+    };
+    return loadConfig();
+  } catch {
+    const msg = 'could not load config (src/core/config.ts).';
+    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
+    else console.error(col.red('error: ') + msg);
+    return null;
+  }
 }
 
 async function loadApplyModule(): Promise<boolean> {
@@ -323,16 +339,13 @@ function printTable(proposals: Proposal[], tty: boolean): void {
 /** Print a status summary line: counts by status. */
 function printStatusCounts(proposals: Proposal[], tty: boolean): void {
   const col = makeColors(tty);
-  const counts: Partial<Record<ProposalStatus, number>> = {};
-  for (const p of proposals) {
-    counts[p.status] = (counts[p.status] ?? 0) + 1;
-  }
+  const counts = buildCounts(proposals);
 
   const all: ProposalStatus[] = ['pending', 'approved', 'rejected', 'awaiting-host-merge', 'applied', 'failed'];
   const parts = all
-    .filter(s => (counts[s] ?? 0) > 0)
+    .filter(s => counts[s] > 0)
     .map(s => {
-      const n = counts[s] ?? 0;
+      const n = counts[s];
       const colorFn = col[STATUS_COLORS[s]] as (s: string) => string;
       return colorFn(`${n} ${s}`);
     });
@@ -343,6 +356,80 @@ function printStatusCounts(proposals: Proposal[], tty: boolean): void {
     console.log('  ' + col.bold('Counts:') + '  ' + parts.join(col.dim('  ·  ')));
   }
   console.log('');
+}
+
+// ---------------------------------------------------------------------------
+// --frame read lines: the same fields the human reads print, one row each,
+// pre-clipped so a single stored line can never fill the shared 32 KiB block.
+// ---------------------------------------------------------------------------
+
+/** Per-line clip for proposal free text inside a frame row. */
+const INBOX_FRAME_LINE_MAX = 2000;
+/** Title clip inside a frame row — wider than the table's 55-char column. */
+const INBOX_FRAME_TITLE_MAX = 500;
+
+function frameClip(line: string, max: number): string {
+  return line.length > max ? line.slice(0, max - 1) + '…' : line;
+}
+
+const INBOX_COUNT_ORDER: readonly ProposalStatus[] =
+  ['pending', 'approved', 'rejected', 'awaiting-host-merge', 'applied', 'failed'];
+
+/** `inbox list` frame rows: honest filter/total head, one row per shown
+ * proposal, then the whole-store status counts — the same facts the human
+ * read prints, with matched/shown/total kept distinct so a --limit cut is
+ * never mistaken for the store's size. */
+function inboxListFrameLines(
+  shown: Proposal[], matchedCount: number, all: Proposal[],
+  effectiveStatus: ProposalStatus | 'all', opts: InboxListOptions,
+): string[] {
+  const lines = [
+    `inbox list status=${effectiveStatus} since=${opts.sinceRaw ?? '-'} ` +
+      `limit=${opts.limit ?? '-'} shown=${shown.length} matched=${matchedCount} total=${all.length}`,
+  ];
+  for (const p of shown) {
+    lines.push(`[${p.id.slice(0, 12)}] ${p.kind} ${p.status} ${shortRepo(p.repo)} ` +
+      `${relAge(p.createdAt)} — ${frameClip(p.title, INBOX_FRAME_TITLE_MAX)}`);
+  }
+  const counts = buildCounts(all);
+  lines.push(`counts ${INBOX_COUNT_ORDER.map(s => `${s}=${counts[s]}`).join(' ')}`);
+  return lines;
+}
+
+/** `inbox show` frame rows: the proposal card fields the human read prints
+ * (plus the decision reason and engine provenance an agent needs to weigh
+ * the candidate), then summary and diff line by line. */
+function inboxShowFrameLines(p: Proposal): string[] {
+  const lines = [
+    `proposal ${p.id} kind=${p.kind} status=${p.status} origin=${p.origin}` +
+      ` repo=${shortRepo(p.repo)} created=${p.createdAt} (${relAge(p.createdAt)})` +
+      (p.isPartial === true ? ' partial=yes' : ''),
+    `title: ${frameClip(p.title, INBOX_FRAME_TITLE_MAX)}`,
+  ];
+  if (p.engineModel !== undefined || p.engineTier !== undefined) {
+    lines.push(`engine: ${p.engineModel ?? '-'} tier=${p.engineTier ?? '-'}`);
+  }
+  if (p.decidedAt !== undefined) {
+    lines.push(`decided: ${p.decidedAt} (${relAge(p.decidedAt)})`);
+  }
+  if (p.sandboxId !== undefined) lines.push(`sandbox: ${p.sandboxId}`);
+  if (p.result) lines.push(`result: ${frameClip(p.result, INBOX_FRAME_LINE_MAX)}`);
+  if (p.decisionReason) {
+    lines.push(`decision: ${frameClip(p.decisionReason, INBOX_FRAME_LINE_MAX)}`);
+  }
+  lines.push('summary:');
+  for (const line of p.summary.split('\n')) {
+    lines.push(frameClip(line, INBOX_FRAME_LINE_MAX));
+  }
+  if (p.diff !== undefined && p.diff !== '') {
+    lines.push('diff:');
+    for (const line of p.diff.split('\n')) {
+      lines.push(frameClip(line, INBOX_FRAME_LINE_MAX));
+    }
+  } else {
+    lines.push('(no diff attached)');
+  }
+  return lines;
 }
 
 /** Interactive readline confirm (y/N). Resolves false if stdin is not a TTY. */
@@ -372,7 +459,7 @@ const INBOX_STATUS_FILTERS = new Set<ProposalStatus | 'all'>([
 ]);
 
 /** Options accepted by `ashlr inbox [list]` — see cmdInbox's flag parsing. */
-export interface InboxListOptions {
+interface InboxListOptions {
   /** Explicit --status filter. Omitted → default (pending, unless --since narrows to history). */
   status?: ProposalStatus | 'all';
   /** Epoch-ms lower bound from --since (records with createdAt < this are dropped). */
@@ -381,6 +468,8 @@ export interface InboxListOptions {
   sinceRaw?: string;
   /** --limit N, applied AFTER filtering (newest-N-matching, mirrors `ashlr audit`). */
   limit?: number;
+  /** --frame <cli>: print the read as one bounded block marked untrusted. */
+  frame?: BusCli;
   json: boolean;
 }
 
@@ -389,7 +478,7 @@ async function cmdInboxList(opts: InboxListOptions): Promise<number> {
   const col = makeColors(tty);
 
   const storeOk = await loadStoreModule();
-  if (!storeOk || !_listProposals || !_pendingCount) {
+  if (!storeOk || !_listProposals) {
     console.error(col.red('error: ') + 'inbox requires src/core/inbox/store.ts (M23 module not yet built).');
     return 1;
   }
@@ -413,6 +502,10 @@ async function cmdInboxList(opts: InboxListOptions): Promise<number> {
   }
   const shown = opts.limit !== undefined ? matched.slice(0, opts.limit) : matched;
 
+  const framed = opts.frame === undefined ? undefined
+    : frameInboxProposals(opts.frame,
+      inboxListFrameLines(shown, matched.length, all, effectiveStatus, opts));
+
   if (opts.json) {
     console.log(JSON.stringify({
       proposals: shown,
@@ -422,7 +515,13 @@ async function cmdInboxList(opts: InboxListOptions): Promise<number> {
         since: opts.sinceRaw ?? null,
         limit: opts.limit ?? null,
       },
+      ...(framed === undefined ? {} : { framed }),
     }, null, 2));
+    return 0;
+  }
+
+  if (framed !== undefined) {
+    console.log(framed);
     return 0;
   }
 
@@ -493,7 +592,7 @@ function buildCounts(proposals: Proposal[]): Record<ProposalStatus, number> {
 // Subcommand: show <id>
 // ---------------------------------------------------------------------------
 
-async function cmdInboxShow(id: string, jsonMode: boolean, openMd: boolean): Promise<number> {
+async function cmdInboxShow(id: string, jsonMode: boolean, openMd: boolean, frame?: BusCli): Promise<number> {
   const tty = process.stdout.isTTY === true;
   const col = makeColors(tty);
 
@@ -518,8 +617,16 @@ async function cmdInboxShow(id: string, jsonMode: boolean, openMd: boolean): Pro
     return 1;
   }
 
+  const framed = frame === undefined ? undefined
+    : frameInboxProposals(frame, inboxShowFrameLines(p));
+
   if (jsonMode) {
-    console.log(JSON.stringify(p, null, 2));
+    console.log(JSON.stringify(framed === undefined ? p : { ...p, framed }, null, 2));
+    return 0;
+  }
+
+  if (framed !== undefined) {
+    console.log(framed);
     return 0;
   }
 
@@ -684,18 +791,8 @@ async function cmdInboxSubmit(id: string, yes: boolean, jsonMode: boolean): Prom
     return 1;
   }
 
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await import('../core/config.js') as {
-      loadConfig: () => import('../core/types.js').AshlrConfig;
-    };
-    cfg = loadConfig();
-  } catch {
-    const msg = 'could not load config (src/core/config.ts).';
-    if (jsonMode) console.log(JSON.stringify({ ok: false, error: msg }));
-    else console.error(col.red('error: ') + msg);
-    return 1;
-  }
+  const cfg = await loadInboxConfig(jsonMode, col);
+  if (!cfg) return 1;
 
   if (!jsonMode) process.stdout.write(col.dim(observingExisting
     ? '  Rechecking existing protected PR handoff…'
@@ -970,21 +1067,8 @@ async function cmdInboxAutoMerge(id: string, jsonMode: boolean): Promise<number>
   }
 
   // Load the active config so the gate can read cfg.foundry.autoMerge / mergeAuthority.
-  let cfg: import('../core/types.js').AshlrConfig;
-  try {
-    const { loadConfig } = await import('../core/config.js') as {
-      loadConfig: () => import('../core/types.js').AshlrConfig;
-    };
-    cfg = loadConfig();
-  } catch {
-    const msg = 'could not load config (src/core/config.ts).';
-    if (jsonMode) {
-      console.log(JSON.stringify({ ok: false, error: msg }));
-    } else {
-      console.error(col.red('error: ') + msg);
-    }
-    return 1;
-  }
+  const cfg = await loadInboxConfig(jsonMode, col);
+  if (!cfg) return 1;
 
   if (!jsonMode) {
     process.stdout.write(col.dim('  Evaluating auto-merge gates…') + (tty ? '\r' : '\n'));
@@ -1058,8 +1142,8 @@ function resolveProposal(idOrPrefix: string): Proposal | null {
 
 const INBOX_USAGE: Record<'list' | 'show' | 'approve' | 'submit' | 'reject' | 'automerge', string> = {
   list: 'Usage: ashlr inbox [list] [--status <pending|approved|rejected|awaiting-host-merge|applied|failed|all>]\n' +
-    '                    [--since <ISO|YYYY-MM-DD>] [--limit N] [--json]',
-  show: 'Usage: ashlr inbox show <id> [--open] [--json]',
+    '                    [--since <ISO|YYYY-MM-DD>] [--limit N] [--frame <cli>] [--json]',
+  show: 'Usage: ashlr inbox show <id> [--open] [--frame <cli>] [--json]',
   approve: 'Usage: ashlr inbox approve <id> [--yes] [--json]',
   submit: 'Usage: ashlr inbox submit <id> [--yes] [--json]',
   reject: 'Usage: ashlr inbox reject <id> [--json]',
@@ -1082,6 +1166,8 @@ Flags:
   --limit N       Cap to the newest N matching proposals (list only)
   --yes           Skip interactive confirm (approve only)
   --open, --md    Open in the ashlr-md viewer (show only)
+  --frame <cli>   Print the list/show read as one bounded block marked untrusted
+                  (claude, codex, devin, cursor, grok; list and show only)
   --json          Emit raw JSON
 
 Run \`ashlr inbox <subcommand> --help\` for subcommand usage.`;
@@ -1097,7 +1183,7 @@ export async function cmdInbox(args: string[]): Promise<number> {
   const col = makeColors(process.stdout.isTTY === true);
 
   // ── Parse args ─────────────────────────────────────────────────────────
-  let subcmd = 'list';
+  let subcmd: keyof typeof INBOX_USAGE = 'list';
   let targetId = '';
   let yes = false;
   let jsonMode = false;
@@ -1107,6 +1193,7 @@ export async function cmdInbox(args: string[]): Promise<number> {
   let sinceMs: number | undefined;
   let sinceRaw: string | undefined;
   let limit: number | undefined;
+  let frameArg: string | undefined;
   const positionals: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -1144,6 +1231,13 @@ export async function cmdInbox(args: string[]): Promise<number> {
         return 2;
       }
       limit = parsed.n;
+    } else if (a === '--frame' || a?.startsWith('--frame=')) {
+      const v = a === '--frame' ? args[++i] : a.slice('--frame='.length);
+      if (frameArg !== undefined || v === undefined || v === '' || v.startsWith('--')) {
+        console.error(col.red('error: ') + `--frame requires one of: ${BUS_CLIS.join(', ')}`);
+        return 2;
+      }
+      frameArg = v;
     } else if (a?.startsWith('-')) {
       console.error(col.red('error: ') + `Unknown flag: ${a}`);
       console.error(col.dim(INBOX_USAGE.list));
@@ -1169,15 +1263,31 @@ export async function cmdInbox(args: string[]): Promise<number> {
   if (wantsHelp) {
     console.log(subcmd === 'list' && positionals[0] !== 'list'
       ? INBOX_TOP_LEVEL_USAGE
-      : INBOX_USAGE[subcmd as keyof typeof INBOX_USAGE]);
+      : INBOX_USAGE[subcmd]);
     return 0;
   }
 
+  // --frame is a read flag: it names one of the session CLIs and applies to
+  // the list and show reads only — the same rule every bus read's --frame
+  // enforces, so a write verb or an unknown CLI is an argument error.
+  if (frameArg !== undefined) {
+    if (!(BUS_CLIS as readonly string[]).includes(frameArg)) {
+      console.error(col.red('error: ') + `--frame requires one of: ${BUS_CLIS.join(', ')}`);
+      return 2;
+    }
+    if (subcmd !== 'list' && subcmd !== 'show') {
+      console.error(col.red('error: ') + '--frame applies to the list and show reads only.');
+      console.error(col.dim(INBOX_USAGE[subcmd]));
+      return 2;
+    }
+  }
+  const frame = frameArg as BusCli | undefined;
+
   switch (subcmd) {
     case 'list':
-      return cmdInboxList({ status: statusFilter, sinceMs, sinceRaw, limit, json: jsonMode });
+      return cmdInboxList({ status: statusFilter, sinceMs, sinceRaw, limit, frame, json: jsonMode });
     case 'show':
-      return cmdInboxShow(targetId, jsonMode, openMd);
+      return cmdInboxShow(targetId, jsonMode, openMd, frame);
     case 'approve':
       return cmdInboxApprove(targetId, yes, jsonMode);
     case 'submit':
@@ -1186,9 +1296,5 @@ export async function cmdInbox(args: string[]): Promise<number> {
       return cmdInboxReject(targetId, jsonMode);
     case 'automerge':
       return cmdInboxAutoMerge(targetId, jsonMode);
-    default:
-      console.error(col.red('error: ') + `Unknown inbox subcommand: ${subcmd}`);
-      console.error(col.dim(INBOX_TOP_LEVEL_USAGE));
-      return 2;
   }
 }

@@ -58,7 +58,7 @@ describe('conversations from messages', () => {
     expect(c!.participants).toEqual([{ name: 'someone', label: 'unknown agent', known: false, node: null },
       { name: 'claude', label: 'claude', known: true, node: 'lane:claude' }]);
     expect(c!.waiting?.on).toBe('claude');
-    expect(formatAgentConversationsText({ schema: 'agents.conversations.v1', version: 1, generatedAt: '', source: 'available', conversations: [c!], matched: 1, waiting: 1, skipped: 0 }))
+    expect(formatAgentConversationsText({ schema: 'agents.conversations.v1', version: 1, generatedAt: '', source: 'available', conversations: [c!], matched: 1, omitted: 0, waiting: 1, skipped: 0 }))
       .toContain('unknown agent (someone)');
   });
 
@@ -197,6 +197,34 @@ describe('conversations from messages', () => {
     expect(filterConversations(list, { inReplyTo: 'env-9', agent: 'grok' })).toEqual([]);
   });
 
+  it('id keeps the whole thread one member message\'s wire id strictly equals', () => {
+    const list = buildConversations([
+      say('a', 'leader', 'claude', 0, { kind: 'ask' }),
+      say('b', 'claude', 'leader', 1, { kind: 'reply', replyTo: 'a' }),
+      say('c', 'grok', 'zai', 2, { kind: 'status' }),
+      say('d', 'zai', 'grok', 3, { kind: 'reply', replyTo: 'c' }),
+      say('e', 'peer-a', 'peer-b', 4, { kind: 'status', thread: 't-x' }),
+      say('f', 'peer-b', 'peer-a', 5, { kind: 'reply', replyTo: 'e', thread: 't-x' }),
+    ], NOW);
+    // 'b' is a member of thread 'a' — the read returns the whole thread where
+    // `phm messages --id b` would report only the one row.
+    expect(filterConversations(list, { id: 'b' }).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { id: 'b' })[0]!.messageCount).toBe(2);
+    // The thread root finds the same thread.
+    expect(filterConversations(list, { id: 'a' }).map(c => c.id)).toEqual(['a']);
+    // A declared bucket is no member id: 't-x' names the conversation, never
+    // a wire id — but member 'f' of that bucket still finds it whole.
+    expect(filterConversations(list, { id: 't-x' })).toEqual([]);
+    expect(filterConversations(list, { id: 'f' }).map(c => c.id)).toEqual(['t-x']);
+    // Exact and case-sensitive like every bus read: a case variant or an id
+    // nothing carries is an honest empty list, never a widened one.
+    expect(filterConversations(list, { id: 'B' })).toEqual([]);
+    expect(filterConversations(list, { id: 'env-9' })).toEqual([]);
+    // It composes with the other filters like every flag here.
+    expect(filterConversations(list, { id: 'b', state: 'answered' }).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { id: 'b', agent: 'grok' })).toEqual([]);
+  });
+
   it('channel keeps whole threads where a member message is addressed to the room', () => {
     const list = buildConversations([
       say('a', 'leader', 'group:dev:deploy', 0, { kind: 'ask' }),
@@ -213,6 +241,31 @@ describe('conversations from messages', () => {
     // It composes with the other filters like every flag here.
     expect(filterConversations(list, { channel: 'dev', agent: 'claude' }).map(c => c.id)).toEqual(['a']);
     expect(filterConversations(list, { channel: 'dev', agent: 'grok' })).toEqual([]);
+  });
+
+  it('topic keeps whole threads where a member message carries that parsed topic', () => {
+    const list = buildConversations([
+      say('a', 'leader', 'group:dev:deploy', 0, { kind: 'ask', topic: 'deploy' }),
+      say('b', 'claude', 'group:dev:deploy', 1, { kind: 'reply', replyTo: 'a', topic: 'deploy' }),
+      say('c', 'grok', 'group:ops:alerts', 2, { kind: 'status', topic: 'alerts' }),
+      say('d', 'zai', 'leader', 3, { kind: 'status' }),
+      // A member addressed to the bare room carries no provable topic and never matches.
+      say('e', 'peer-a', 'group:dev', 4, { kind: 'status' }),
+    ], NOW);
+    // 'a'+'b' sit under deploy; 'c' under alerts; 'd' is agent mail; 'e' has no topic.
+    expect(filterConversations(list, { topic: 'deploy' }).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { topic: 'alerts' }).map(c => c.id)).toEqual(['c']);
+    expect(filterConversations(list, { topic: 'missing' })).toEqual([]);
+    // Exact and case-sensitive like every bus read: a case variant never matches.
+    expect(filterConversations(list, { topic: 'DEPLOY' })).toEqual([]);
+    // It composes with channel into one room AND one topic: 'dev'+'deploy'
+    // keeps 'a', 'dev'+'alerts' and 'ops'+'deploy' are honest empties.
+    expect(filterConversations(list, { channel: 'dev', topic: 'deploy' }).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { channel: 'dev', topic: 'alerts' })).toEqual([]);
+    expect(filterConversations(list, { channel: 'ops', topic: 'deploy' })).toEqual([]);
+    // It composes with the other filters like every flag here.
+    expect(filterConversations(list, { topic: 'deploy', agent: 'claude' }).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { topic: 'deploy', agent: 'grok' })).toEqual([]);
   });
 
   it('priority keeps whole threads where a member message carries that band', () => {
@@ -256,6 +309,71 @@ describe('conversations from messages', () => {
     const same = (label: string) => ['leader', 'agt_lead'].includes(label) ? 'agt_lead' : undefined;
     expect(filterConversations(list, { from: 'agt_lead' }, same).map(c => c.id)).toEqual(['a']);
     expect(filterConversations(list, { excludeFrom: 'agt_lead' }, same).map(c => c.id).sort()).toEqual(['c', 'd']);
+  });
+
+  it('with keeps threads holding the pairwise exchange agent names, in either direction', () => {
+    const list = buildConversations([
+      say('a', 'leader', 'claude', 0, { kind: 'ask' }),
+      say('b', 'claude', 'leader', 1, { kind: 'reply', replyTo: 'a' }),
+      say('c', 'grok', 'zai', 2, { kind: 'ask' }),
+      say('d', 'zai', 'grok', 3, { kind: 'reply', replyTo: 'c' }),
+      say('e', 'peer-a', 'peer-b', 4, { kind: 'status' }),
+      say('f', 'peer-b', 'peer-c', 5, { kind: 'status' }),
+      // 'g'+'h' share thread t-x: leader and claude are both in it, but
+      // each only ever addresses grok — never each other.
+      say('g', 'leader', 'grok', 6, { kind: 'status', thread: 't-x' }),
+      say('h', 'claude', 'grok', 7, { kind: 'status', thread: 't-x' }),
+    ], NOW);
+    // Threads: 'a' leader<->claude, 'c' grok<->zai, 'e' peer-a->peer-b,
+    // 'f' peer-b->peer-c, 't-x' leader+claude via grok — 'd' replies into 'c'.
+    expect(filterConversations(list, { agent: 'leader', with: 'claude' }).map(c => c.id)).toEqual(['a']);
+    // Either direction counts: agent=claude with=leader finds the same thread.
+    expect(filterConversations(list, { agent: 'claude', with: 'leader' }).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { agent: 'grok', with: 'zai' }).map(c => c.id)).toEqual(['c']);
+    // A pair that never exchanges directly never passes: leader and zai
+    // share no thread at all, so the pairwise read is an honest empty.
+    expect(filterConversations(list, { agent: 'leader', with: 'zai' })).toEqual([]);
+    expect(filterConversations(list, { agent: 'peer-a', with: 'peer-b' }).map(c => c.id)).toEqual(['e']);
+    expect(filterConversations(list, { agent: 'peer-b', with: 'peer-c' }).map(c => c.id)).toEqual(['f']);
+    // with means nothing without agent: an honest empty list, never widened.
+    expect(filterConversations(list, { with: 'claude' })).toEqual([]);
+    // Both agents in one thread is not the exchange: 't-x' holds leader and
+    // claude as participants yet no member runs leader<->claude, so --agent
+    // leader alone keeps it while --with claude drops it — 'a' stays.
+    expect(filterConversations(list, { agent: 'leader' }).map(c => c.id).sort()).toEqual(['a', 't-x']);
+    expect(filterConversations(list, { agent: 'leader', with: 'claude' }).map(c => c.id)).toEqual(['a']);
+    // It composes with the other filters like every flag here.
+    expect(filterConversations(list, { agent: 'leader', with: 'claude', state: 'answered' }).map(c => c.id)).toEqual(['a']);
+    // The identity resolver folds both refs' labels the same way `agent` does.
+    const same = (label: string) => ['leader', 'agt_lead'].includes(label) ? 'agt_lead' : undefined;
+    expect(filterConversations(list, { agent: 'agt_lead', with: 'claude' }, same).map(c => c.id)).toEqual(['a']);
+  });
+
+  it('to keeps threads a member message was addressed to, through the caller predicate', () => {
+    const list = buildConversations([
+      say('a', 'claude', 'leader', 0, { kind: 'ask' }),
+      say('b', 'leader', 'claude', 1, { kind: 'reply', replyTo: 'a' }),
+      say('c', 'grok', 'zai', 2, { kind: 'status' }),
+      say('d', 'peer-a', 'peer-b', 3, { kind: 'status' }),
+      say('e', 'peer-b', 'group:eng:general', 4, { kind: 'status' }),
+    ], NOW);
+    // 'a'+'b' are one thread (b replies to a); 'c', 'd', 'e' stand alone.
+    const addressed = (wanted: string) => (value: string) => value === wanted;
+    // 'to' decides on each member's to label — thread 'a' carries mail to
+    // 'leader' (a) and 'claude' (b), so both addressed reads keep it while
+    // 'zai', 'peer-b' and the room address each keep only their own thread.
+    expect(filterConversations(list, { to: 'leader' }, undefined, undefined, undefined, addressed('leader')).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { to: 'claude' }, undefined, undefined, undefined, addressed('claude')).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { to: 'zai' }, undefined, undefined, undefined, addressed('zai')).map(c => c.id)).toEqual(['c']);
+    expect(filterConversations(list, { to: 'group:eng:general' }, undefined, undefined, undefined, addressed('group:eng:general')).map(c => c.id)).toEqual(['e']);
+    // An unresolvable ref keeps exact-label matching — 'missing' names no to.
+    expect(filterConversations(list, { to: 'missing' }, undefined, undefined, undefined, addressed('missing'))).toEqual([]);
+    // `to` set with no resolved predicate matches nothing, never widened.
+    expect(filterConversations(list, { to: 'leader' })).toEqual([]);
+    // It composes with the other filters like every flag here.
+    expect(filterConversations(list, { to: 'leader', from: 'claude' }, undefined, undefined, undefined, addressed('leader')).map(c => c.id)).toEqual(['a']);
+    expect(filterConversations(list, { to: 'leader', from: 'grok' }, undefined, undefined, undefined, addressed('leader'))).toEqual([]);
+    expect(filterConversations(list, { to: 'leader', kind: 'reply' }, undefined, undefined, undefined, addressed('leader')).map(c => c.id)).toEqual(['a']);
   });
 
   it('an identity resolver matches every label of one agent, an unresolvable side stays strict', () => {
@@ -410,6 +528,54 @@ describe('v2 work threads', () => {
     expect(list.map(x => [x.id, x.messageCount]).sort()).toEqual([['job:RQ-X1', 2], ['job:RQ-X2', 1]]);
   });
 
+  it('kind keeps the whole threads holding a member of that classified kind', () => {
+    const root = bus(WORK);
+    const read = (query: Parameters<typeof readAgentConversations>[0]) =>
+      readAgentConversations(query, { root, now: () => NOW }).conversations!.map(c => c.id);
+    // kind reads each member's classified kind: both job threads hold an
+    // ask (their work.post) and a reply (the note's replyTo, the complete
+    // result); only RQ-PEER9's failed result classifies a blocker and only
+    // RQ-PEER10's work.release reads status.
+    expect(read({ kind: 'ask' }).sort()).toEqual(['job:RQ-PEER10', 'job:RQ-PEER9']);
+    expect(read({ kind: 'reply' }).sort()).toEqual(['job:RQ-PEER10', 'job:RQ-PEER9']);
+    expect(read({ kind: 'blocker' })).toEqual(['job:RQ-PEER9']);
+    expect(read({ kind: 'status' })).toEqual(['job:RQ-PEER10']);
+    expect(read({ kind: 'handoff' })).toEqual([]);
+    // It composes like every other member-level filter: each test keeps
+    // whole threads, so a thread passes when any member satisfies each.
+    expect(read({ kind: 'blocker', job: 'RQ-PEER10' })).toEqual([]);
+    expect(read({ kind: 'reply', job: 'RQ-PEER9' })).toEqual(['job:RQ-PEER9']);
+    // The member items carry the classified kind the filter reads.
+    const nine = readAgentConversations({ job: 'RQ-PEER9' }, { root, now: () => NOW }).conversations![0]!;
+    expect(nine.messages.map(m => m.kind)).toEqual(['ask', 'reply', 'blocker']);
+    const ten = readAgentConversations({ job: 'RQ-PEER10' }, { root, now: () => NOW }).conversations![0]!;
+    expect(ten.messages.map(m => m.kind)).toEqual(['ask', 'reply', 'status']);
+  });
+
+  it('result keeps the whole threads holding a member work.result of that outcome', () => {
+    const root = bus(WORK);
+    const read = (query: Parameters<typeof readAgentConversations>[0]) =>
+      readAgentConversations(query, { root, now: () => NOW }).conversations!.map(c => c.id);
+    // result reads each member's own work.result outcome: RQ-PEER9's receipt
+    // failed, RQ-PEER10's completed; the work.release body's own
+    // 'completed' outcome is a different body kind and never matches, and a
+    // work.post or note carries no outcome at all.
+    expect(read({ result: 'failed' })).toEqual(['job:RQ-PEER9']);
+    expect(read({ result: 'complete' })).toEqual(['job:RQ-PEER10']);
+    expect(read({ result: 'reserved' })).toEqual([]);
+    expect(read({ result: 'admitted' })).toEqual([]);
+    // It composes like every other member-level filter: each test keeps
+    // whole threads, so a thread passes when any member satisfies each.
+    expect(read({ result: 'failed', job: 'RQ-PEER10' })).toEqual([]);
+    expect(read({ result: 'complete', job: 'RQ-PEER10' })).toEqual(['job:RQ-PEER10']);
+    // The member items carry the outcome the filter reads; every other
+    // body kind and an outcome-less body stays absent.
+    const nine = readAgentConversations({ job: 'RQ-PEER9' }, { root, now: () => NOW }).conversations![0]!;
+    expect(nine.messages.map(m => m.result ?? null)).toEqual([null, null, 'failed']);
+    const ten = readAgentConversations({ job: 'RQ-PEER10' }, { root, now: () => NOW }).conversations![0]!;
+    expect(ten.messages.map(m => m.result ?? null)).toEqual([null, 'complete', null]);
+  });
+
   it('the CLI --job prints only that job\'s threads and refuses a bad id', async () => {
     const root = bus(WORK), lines: string[] = [], errors: string[] = [];
     const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
@@ -418,6 +584,57 @@ describe('v2 work threads', () => {
     expect(printed.conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-PEER9']);
     expect(await run(['--job', 'has space'])).toBe(2);
     expect(errors.pop()).toContain('--job takes a job id');
+  });
+
+  it('the CLI --kind filters threads and refuses a bad value', async () => {
+    const root = bus(WORK), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    expect(await run(['--kind', 'blocker', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-PEER9']);
+    expect(await run(['--kind', 'bogus'])).toBe(2);
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the CLI --result filters threads and refuses a bad value', async () => {
+    const root = bus(WORK), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    expect(await run(['--result', 'failed', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-PEER9']);
+    expect(await run(['--result', 'complete', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-PEER10']);
+    // 'completed' is no WORK_RESULT_OUTCOMES code — the work.release
+    // vocabulary, not the work.result one — so it is a usage error like
+    // every other bad value; an outcome nothing reports is an honest
+    // empty page.
+    expect(await run(['--result', 'completed', '--json'])).toBe(2);
+    expect(await run(['--result', 'reserved', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations).toEqual([]);
+    expect(await run(['--result', 'bogus'])).toBe(2);
+    expect(errors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('the CLI --frame prints the rollup as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const root = bus(CHAT), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    // The human read is the bare framed block under its own markers.
+    expect(await run(['--frame', 'claude'])).toBe(0);
+    const block = lines.join('\n');
+    expect(block).toContain('BEGIN UNTRUSTED AGENT BUS CONVERSATIONS');
+    expect(block).toContain('need the docs?');
+    expect(block).toContain('leader, claude');
+    expect(block).toContain('END UNTRUSTED AGENT BUS CONVERSATIONS');
+    expect(block).not.toContain('"schema"');
+    // --json carries the block as `framed` beside the full projection.
+    lines.length = 0;
+    expect(await run(['--frame', 'grok', '--json'])).toBe(0);
+    const parsed = JSON.parse(lines.pop()!) as { schema: string; framed: string };
+    expect(parsed.schema).toBe('agents.conversations.v1');
+    expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS CONVERSATIONS');
+    expect(parsed.framed).toContain('need the docs?');
+    // A bad cli or a repeated flag is a usage error.
+    expect(await run(['--frame', 'gemini'])).toBe(2);
+    expect(await run(['--frame', 'claude', '--frame', 'grok'])).toBe(2);
+    expect(await run(['--frame'])).toBe(2);
   });
 });
 
@@ -492,8 +709,8 @@ describe('--waiting-on', () => {
 describe('phm agents conversations --json', () => {
   it('has a stable shape and reads the bus', () => {
     const result = readAgentConversations({}, { root: bus(CHAT), now: () => NOW });
-    expect(Object.keys(result)).toEqual(['schema', 'version', 'generatedAt', 'source', 'conversations', 'matched', 'waiting', 'skipped']);
-    expect(result).toMatchObject({ schema: 'agents.conversations.v1', version: 1, source: 'available', matched: 2, waiting: 1, skipped: 0 });
+    expect(Object.keys(result)).toEqual(['schema', 'version', 'generatedAt', 'source', 'conversations', 'matched', 'omitted', 'waiting', 'skipped']);
+    expect(result).toMatchObject({ schema: 'agents.conversations.v1', version: 1, source: 'available', matched: 2, omitted: 0, waiting: 1, skipped: 0 });
     expect(Object.keys(result.conversations![0]!)).toEqual(['id', 'participants', 'subject', 'messageCount', 'lastAt', 'state', 'stateText', 'waiting', 'jobs', 'links', 'messages']);
     expect(result.conversations!.map(c => [c.id, c.state])).toEqual([['m3', 'waiting'], ['m1', 'answered']]);
     // Every member item carries its envelope band; a body `inReplyTo` citation
@@ -510,6 +727,7 @@ describe('phm agents conversations --json', () => {
     // Longest-waiting first is the kept order: the waiting thread shows.
     expect(capped.conversations!.map(c => c.id)).toEqual(['m3']);
     expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
     // The filter and the cap compose: --state narrows, then limit cuts.
     const answered = readAgentConversations({ state: 'answered', limit: 5 }, { root, now: () => NOW });
     expect(answered.matched).toBe(1);
@@ -559,7 +777,7 @@ describe('phm agents conversations --json', () => {
 
   it('an empty bus is source missing with no conversations', () => {
     expect(readAgentConversations({}, { root: bus(), now: () => NOW })).toEqual({ schema: 'agents.conversations.v1', version: 1,
-      generatedAt: '2026-11-18T12:30:00.000Z', source: 'missing', conversations: [], matched: 0, waiting: 0, skipped: 0 });
+      generatedAt: '2026-11-18T12:30:00.000Z', source: 'missing', conversations: [], matched: 0, omitted: 0, waiting: 0, skipped: 0 });
   });
 
   it('matches --agent through the identity registry and stays strict without one', () => {
@@ -584,6 +802,53 @@ describe('phm agents conversations --json', () => {
     // the literal participant-name match, never the identity's other labels.
     expect(readAgentConversations({ agent: 'Atlas' }, { root, now: () => NOW }).conversations!.map(c => c.id)).toEqual(['m1']);
     expect(readAgentConversations({ agent: 'DEVIN-CLOUD' }, { root, now: () => NOW }).conversations!.map(c => c.id)).toEqual(['m3']);
+  });
+
+  it('matches --to through the identity registry and stays strict without one', () => {
+    const rows: [number, string, string, string, Record<string, unknown>][] = [
+      [T0, 'm1', 'leader', 'agent:atlas', { text: 'can you look?' }],
+      [T0 + MIN, 'm2', 'agent:atlas', 'leader', { text: 'yes', replyTo: 'm1' }],
+      [T0 + 2 * MIN, 'm3', 'devin-cloud', 'grok', { text: 'alias lane note' }],
+      [T0 + 3 * MIN, 'm4', 'zai', 'claude', { text: 'unrelated' }],
+    ];
+    const ids = (root: string, to: string) =>
+      readAgentConversations({ to }, { root, now: () => NOW }).conversations!.map(c => c.id);
+    const bare = bus(rows);
+    // No registry: member `to` is the normalized name — 'atlas' finds the
+    // thread mail addressed to agent:atlas sits in, 'agent:atlas' names no
+    // normalized to and stays an honest empty, the same exact-label
+    // degradation every member-level filter applies without a registry.
+    expect(ids(bare, 'atlas')).toEqual(['m1']);
+    expect(ids(bare, 'agent:atlas')).toEqual([]);
+    const root = bus(rows);
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['devin-cloud'] }, { root }).status).toBe('created');
+    // Every label of the atlas identity — handle, agent: address and alias —
+    // keeps the thread carrying mail addressed to any of them; 'grok' and
+    // 'claude' keep only their own threads, 'missing' is an honest empty.
+    for (const to of ['atlas', 'agent:atlas', 'devin-cloud']) expect(ids(root, to)).toEqual(['m1']);
+    expect(ids(root, 'grok')).toEqual(['m3']);
+    expect(ids(root, 'leader')).toEqual(['m1']);
+    expect(ids(root, 'missing')).toEqual([]);
+    // `to` is the addressed-to read, not the participant read: 'devin-cloud'
+    // is atlas's alias, so --to finds only the thread mail was addressed to
+    // atlas in (m1) while --agent also keeps m3, which atlas only sent from.
+    expect(readAgentConversations({ agent: 'devin-cloud' }, { root, now: () => NOW }).conversations!.map(c => c.id).sort())
+      .toEqual(['m1', 'm3']);
+  });
+
+  it('the CLI --to prints that JSON and refuses a missing value', async () => {
+    const root = bus(CHAT), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    // CHAT: m1 leader->claude and m2 claude->leader share thread m1; m3 grok->zai stands alone.
+    expect(await run(['--to', 'claude', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    expect(await run(['--to', 'zai', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['m3']);
+    expect(await run(['--to', 'nobody', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations).toEqual([]);
+    expect(await run(['--to'])).toBe(2);
+    expect(await run(['--to', '--json'])).toBe(2);
+    expect(errors.pop()).toContain('Usage: phm agents conversations');
   });
 
   it('a slack-coordination request waits for a reply; declared types set the state', () => {
@@ -681,6 +946,89 @@ describe('phm agents conversations --json', () => {
     expect(read({ channel: 'dev', priority: 'P0' })).toEqual([]);
     expect(read({ inReplyTo: 'r1', from: 'claude' })).toEqual(['r1']);
     expect(read({ inReplyTo: 'r1', from: 'grok' })).toEqual([]);
+  });
+
+  it('topic parses off the raw to label and keeps the whole threads it marks', () => {
+    const root = bus([
+      [T0, 't1', 'leader', 'group:dev:deploy', { kind: 'note', text: 'ship it?' }],
+      [T0 + MIN, 't2', 'claude', 'group:dev:deploy', { kind: 'note', text: 'on it', replyTo: 't1' }],
+      [T0 + 2 * MIN, 't3', 'grok', 'group:ops:alerts', { kind: 'note', text: 'paging' }],
+      [T0 + 3 * MIN, 't4', 'zai', 'group:dev', { kind: 'note', text: 'bare room' }],
+      [T0 + 4 * MIN, 't5', 'peer-a', 'group:dev:Bad_Topic', { kind: 'note', text: 'malformed' }],
+      [T0 + 5 * MIN, 't6', 'peer-b', 'claude', { kind: 'note', text: 'agent mail' }],
+    ]);
+    const read = (query: Parameters<typeof readAgentConversations>[0]) =>
+      readAgentConversations(query, { root, now: () => NOW }).conversations!.map(c => c.id);
+    // The raw-label parse: t1+t2 sit under deploy, t3 under alerts; the bare
+    // room t4, the malformed t5 and the agent-addressed t6 carry no topic.
+    expect(read({ topic: 'deploy' })).toEqual(['t1']);
+    expect(read({ topic: 'alerts' })).toEqual(['t3']);
+    expect(read({ topic: 'missing' })).toEqual([]);
+    // The member items carry the parsed topic verbatim, absent where none parses.
+    const thread = readAgentConversations({ topic: 'deploy' }, { root, now: () => NOW }).conversations![0]!;
+    expect(thread.messages.map(m => m.topic)).toEqual(['deploy', 'deploy']);
+    expect(readAgentConversations({ id: 't4' }, { root, now: () => NOW }).conversations![0]!.messages[0]!.topic).toBeUndefined();
+    // It composes with channel into one room AND one topic, and with the
+    // other member-field filters like every flag here.
+    expect(read({ channel: 'dev', topic: 'deploy' })).toEqual(['t1']);
+    expect(read({ channel: 'dev', topic: 'alerts' })).toEqual([]);
+    expect(read({ channel: 'ops', topic: 'deploy' })).toEqual([]);
+    expect(read({ topic: 'deploy', from: 'leader' })).toEqual(['t1']);
+    expect(read({ topic: 'deploy', from: 'grok' })).toEqual([]);
+  });
+
+  it('thread keeps the declared bucket and bodyKind the member discriminator, whole threads', () => {
+    const root = bus([
+      [T0, 't1', 'leader', 'claude', { kind: 'note', text: 'ship it?', thread: 'release-1' }],
+      [T0 + MIN, 't2', 'claude', 'leader', { kind: 'note', text: 'on it', replyTo: 't1' }],
+      [T0 + 2 * MIN, 't3', 'grok', 'zai', { text: 'unrelated ping' }],
+      [T0 + 3 * MIN, 't4', 'peer-a', 'peer-b', { kind: 'work.post', jobId: 'RQ-T1', title: 'Fix', repo: 'a/b', claimKeys: ['repo:a/b'] }],
+    ]);
+    const read = (query: Parameters<typeof readAgentConversations>[0]) =>
+      readAgentConversations(query, { root, now: () => NOW }).conversations!.map(c => c.id);
+    // t1 declares release-1 and t2 inherits the bucket through replyTo: one thread.
+    expect(read({ thread: 'release-1' })).toEqual(['release-1']);
+    // The match is exact, never a substring or a reply-chain root.
+    expect(read({ thread: 'release' })).toEqual([]);
+    expect(read({ thread: 't1' })).toEqual([]);
+    // A job:<id> bucket is a declared key too; an undeclared chain's root
+    // envelope id stays --id's match, never --thread's.
+    expect(read({ thread: 'job:RQ-T1' })).toEqual(['job:RQ-T1']);
+    expect(read({ thread: 't3' })).toEqual([]);
+    expect(read({ id: 't3' })).toEqual(['t3']);
+    // bodyKind reads each member's own discriminator: t1/t2 are notes,
+    // t4 is a work.post, t3's kindless body names no provable kind.
+    expect(read({ bodyKind: 'note' })).toEqual(['release-1']);
+    expect(read({ bodyKind: 'work.post' })).toEqual(['job:RQ-T1']);
+    expect(read({ bodyKind: 'context' })).toEqual([]);
+    // They compose like every other member-level filter.
+    expect(read({ thread: 'release-1', bodyKind: 'note' })).toEqual(['release-1']);
+    expect(read({ thread: 'release-1', bodyKind: 'work.post' })).toEqual([]);
+    expect(read({ bodyKind: 'note', from: 'leader' })).toEqual(['release-1']);
+    expect(read({ bodyKind: 'note', from: 'grok' })).toEqual([]);
+    // The member items carry the fields the filters read, verbatim.
+    const thread = readAgentConversations({ thread: 'release-1' }, { root, now: () => NOW }).conversations![0]!;
+    expect(thread.messages.map(m => m.thread)).toEqual(['release-1', 'release-1']);
+    expect(thread.messages.map(m => m.bodyKind)).toEqual(['note', 'note']);
+  });
+
+  it('the CLI --thread and --body-kind filter and refuse bad values', async () => {
+    const root = bus([
+      [T0, 't1', 'leader', 'claude', { kind: 'note', text: 'ship it?', thread: 'release-1' }],
+      [T0 + MIN, 't2', 'claude', 'leader', { kind: 'note', text: 'on it', replyTo: 't1' }],
+      [T0 + 2 * MIN, 't3', 'grok', 'zai', { kind: 'work.status', jobId: 'RQ-T2', status: 'running', text: 'working' }],
+    ]);
+    const lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    expect(await run(['--thread', 'release-1', '--json'])).toBe(0);
+    const byThread = JSON.parse(lines.pop()!);
+    expect(byThread.conversations.map((c: { id: string }) => c.id)).toEqual(['release-1']);
+    expect(byThread.matched).toBe(1);
+    expect(await run(['--body-kind', 'work.status', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-T2']);
+    expect(await run(['--thread'])).toBe(2);
+    expect(await run(['--body-kind', '--json'])).toBe(2);
+    expect(errors.length).toBeGreaterThanOrEqual(2);
   });
 
   it('the CLI prints that JSON, filters, and refuses unknown flags', async () => {
@@ -814,6 +1162,84 @@ describe('phm agents conversations --json', () => {
     expect(errors.length).toBeGreaterThanOrEqual(4);
   });
 
+  it('the CLI --with narrows --agent to the pairwise exchange and needs --agent', async () => {
+    const root = bus(CHAT), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    // CHAT: m1 leader<->claude answered, m3 grok->zai waiting.
+    expect(await run(['--agent', 'leader', '--with', 'claude', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    expect(await run(['--agent', 'claude', '--with', 'leader', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    // A pair that never exchanges is an honest empty page.
+    expect(await run(['--agent', 'leader', '--with', 'zai', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations).toEqual([]);
+    // --with without --agent is a usage error, never a widened read.
+    expect(await run(['--with', 'claude'])).toBe(2);
+    expect(errors.pop()).toContain('--with takes the other agent and needs --agent');
+    expect(await run(['--with'])).toBe(2);
+    expect(await run(['--agent', 'leader', '--with', 'has space'])).toBe(2);
+  });
+
+  it('the CLI --id keeps the thread the envelope belongs to and refuses a bad id', async () => {
+    const root = bus(CHAT), lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    // CHAT: m1 leader->claude, m2 claude->leader replyTo m1 (thread m1), m3 grok->zai (thread m3).
+    // m2 is a member of thread m1 — the read returns the whole thread where
+    // `phm messages --id m2` would report only the one row.
+    expect(await run(['--id', 'm2', '--json'])).toBe(0);
+    const hit = JSON.parse(lines.pop()!);
+    expect(hit.conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    expect(hit.conversations[0].messageCount).toBe(2);
+    expect(hit.matched).toBe(1);
+    expect(await run(['--id', 'm3', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['m3']);
+    // An id nothing on the bus carries is an honest empty page, matched 0.
+    expect(await run(['--id', 'env-9', '--json'])).toBe(0);
+    const none = JSON.parse(lines.pop()!);
+    expect(none.conversations).toEqual([]);
+    expect(none.matched).toBe(0);
+    // It composes with the other filters like every flag here.
+    expect(await run(['--id', 'm2', '--agent', 'grok', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations).toEqual([]);
+    // Bad values are usage errors, never a silent default.
+    expect(await run(['--id', 'has space'])).toBe(2);
+    expect(await run(['--id'])).toBe(2);
+    expect(errors.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('the CLI --topic keeps threads under that group topic and refuses a bad topic', async () => {
+    const root = bus([
+      [T0, 't1', 'leader', 'group:dev:deploy', { kind: 'note', text: 'ship it?' }],
+      [T0 + MIN, 't2', 'claude', 'group:dev:deploy', { kind: 'note', text: 'on it', replyTo: 't1' }],
+      [T0 + 2 * MIN, 't3', 'grok', 'group:ops:alerts', { kind: 'note', text: 'paging' }],
+      [T0 + 3 * MIN, 't4', 'zai', 'group:dev', { kind: 'note', text: 'bare room' }],
+    ]);
+    const lines: string[] = [], errors: string[] = [];
+    const run = (args: string[]) => runAgentsConversationsCli(args, text => lines.push(text), text => errors.push(text), { root, now: () => NOW });
+    // t1+t2 are one deploy thread; t3 sits under alerts; t4's bare room has no topic.
+    expect(await run(['--topic', 'deploy', '--json'])).toBe(0);
+    const hit = JSON.parse(lines.pop()!);
+    expect(hit.conversations.map((c: { id: string }) => c.id)).toEqual(['t1']);
+    expect(hit.matched).toBe(1);
+    expect(await run(['--topic', 'alerts', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['t3']);
+    // A topic nothing carries is an honest empty page, matched 0.
+    expect(await run(['--topic', 'missing', '--json'])).toBe(0);
+    const none = JSON.parse(lines.pop()!);
+    expect(none.conversations).toEqual([]);
+    expect(none.matched).toBe(0);
+    // It composes with --channel into one room AND one topic.
+    expect(await run(['--channel', 'dev', '--topic', 'deploy', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations.map((c: { id: string }) => c.id)).toEqual(['t1']);
+    expect(await run(['--channel', 'dev', '--topic', 'alerts', '--json'])).toBe(0);
+    expect(JSON.parse(lines.pop()!).conversations).toEqual([]);
+    // Bad values are usage errors, never a silent default.
+    expect(await run(['--topic', 'has space'])).toBe(2);
+    expect(await run(['--topic', 'Bad_Topic'])).toBe(2);
+    expect(await run(['--topic'])).toBe(2);
+    expect(errors.length).toBeGreaterThanOrEqual(3);
+  });
+
   it('the API serves the same read behind a read session and checks its query', async () => {
     const root = bus(CHAT);
     const serve = (module: ReturnType<typeof createFleetLiveMapApi>) =>
@@ -869,6 +1295,38 @@ describe('phm agents conversations --json', () => {
     expect(found.status).toBe(200);
     expect(found.body.conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
     expect(found.body.matched).toBe(1);
+    // with narrows agent to the pairwise exchange; it needs agent and a bad value is refused.
+    const pair = await call(`${AGENT_CONVERSATIONS_PATH}?agent=leader&with=claude`);
+    expect(pair.status).toBe(200);
+    expect(pair.body.conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    const none = await call(`${AGENT_CONVERSATIONS_PATH}?agent=leader&with=zai`);
+    expect(none.status).toBe(200);
+    expect(none.body.conversations).toEqual([]);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?with=claude`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?agent=leader&with=`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?agent=leader&with=a&with=b`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?agent=leader&with=has%20space`)).status).toBe(400);
+    // to keeps the threads a member message was addressed to; bad values are refused.
+    const addressed = await call(`${AGENT_CONVERSATIONS_PATH}?to=claude`);
+    expect(addressed.status).toBe(200);
+    expect(addressed.body.conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    const zai = await call(`${AGENT_CONVERSATIONS_PATH}?to=zai`);
+    expect(zai.status).toBe(200);
+    expect(zai.body.conversations.map((c: { id: string }) => c.id)).toEqual(['m3']);
+    const nowhere = await call(`${AGENT_CONVERSATIONS_PATH}?to=nobody`);
+    expect(nowhere.status).toBe(200);
+    expect(nowhere.body.conversations).toEqual([]);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?to=`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?to=a&to=b`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?to=has%20space`)).status).toBe(400);
+    // id keeps the thread the named envelope belongs to; bad values are refused.
+    const member = await call(`${AGENT_CONVERSATIONS_PATH}?id=m2`);
+    expect(member.status).toBe(200);
+    expect(member.body.conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    expect(member.body.matched).toBe(1);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?id=`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?id=a&id=b`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?id=has%20space`)).status).toBe(400);
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?contains=`)).status).toBe(400);
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?contains=%20%20`)).status).toBe(400);
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?contains=a&contains=b`)).status).toBe(400);
@@ -885,6 +1343,64 @@ describe('phm agents conversations --json', () => {
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?blocked=`)).status).toBe(400);
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?blocked=2`)).status).toBe(400);
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?blocked=1&blocked=0`)).status).toBe(400);
+    // kind keeps threads holding a member of that classified kind; bad
+    // values are refused.
+    const replyKind = await call(`${AGENT_CONVERSATIONS_PATH}?kind=reply`);
+    expect(replyKind.status).toBe(200);
+    expect(replyKind.body.conversations.map((c: { id: string }) => c.id)).toEqual(['m1']);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?kind=bogus`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?kind=`)).status).toBe(400);
+    expect((await call(`${AGENT_CONVERSATIONS_PATH}?kind=a&kind=b`)).status).toBe(400);
+    // result keeps threads holding a member work.result of that outcome —
+    // the same own-field match --result applies — and bad values are refused.
+    const resultRoot = bus([
+      [T0, 'r1', 'peer-a', 'peer-b', { kind: 'work.post', jobId: 'RQ-R1', title: 'Fix', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom'] }],
+      [T0 + MIN, 'r2', 'peer-b', 'peer-a', { kind: 'work.result', jobId: 'RQ-R1', claimKey: 'repo:ashlrai/phantom',
+        queueId: 'peer-work-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', receiptId: 'pw-ffffffffffffffffffffffffffffffff',
+        outcome: 'failed' }],
+      [T0 + 2 * MIN, 'r3', 'peer-c', 'peer-d', { kind: 'work.post', jobId: 'RQ-R2', title: 'Docs', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom'] }],
+      [T0 + 3 * MIN, 'r4', 'peer-d', 'peer-c', { kind: 'work.result', jobId: 'RQ-R2', claimKey: 'repo:ashlrai/phantom',
+        queueId: 'peer-work-99999999999999999999999999999999', receiptId: 'pw-88888888888888888888888888888888',
+        outcome: 'complete' }],
+    ]);
+    const resultCall = serve(createFleetLiveMapApi(undefined, undefined, undefined,
+      query => readAgentConversations(query, { root: resultRoot, now: () => NOW })));
+    const failed = await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=failed`);
+    expect(failed.status).toBe(200);
+    expect(failed.body.conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-R1']);
+    const done = await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=complete`);
+    expect(done.status).toBe(200);
+    expect(done.body.conversations.map((c: { id: string }) => c.id)).toEqual(['job:RQ-R2']);
+    expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=bogus`)).status).toBe(400);
+    expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=`)).status).toBe(400);
+    expect((await resultCall(`${AGENT_CONVERSATIONS_PATH}?result=a&result=b`)).status).toBe(400);
+    // topic keeps threads under that group topic — the same raw-label parse
+    // --topic applies — composing with channel into one room AND one topic;
+    // bad values are refused.
+    const topicRoot = bus([
+      [T0, 't1', 'leader', 'group:dev:deploy', { kind: 'note', text: 'ship it?' }],
+      [T0 + MIN, 't2', 'claude', 'group:dev:deploy', { kind: 'note', text: 'on it', replyTo: 't1' }],
+      [T0 + 2 * MIN, 't3', 'grok', 'group:ops:alerts', { kind: 'note', text: 'paging' }],
+      [T0 + 3 * MIN, 't4', 'zai', 'group:dev', { kind: 'note', text: 'bare room' }],
+    ]);
+    const topicCall = serve(createFleetLiveMapApi(undefined, undefined, undefined,
+      query => readAgentConversations(query, { root: topicRoot, now: () => NOW })));
+    const deploy = await topicCall(`${AGENT_CONVERSATIONS_PATH}?topic=deploy`);
+    expect(deploy.status).toBe(200);
+    expect(deploy.body.conversations.map((c: { id: string }) => c.id)).toEqual(['t1']);
+    expect(deploy.body.matched).toBe(1);
+    const roomTopic = await topicCall(`${AGENT_CONVERSATIONS_PATH}?channel=dev&topic=deploy`);
+    expect(roomTopic.status).toBe(200);
+    expect(roomTopic.body.conversations.map((c: { id: string }) => c.id)).toEqual(['t1']);
+    const miss = await topicCall(`${AGENT_CONVERSATIONS_PATH}?channel=dev&topic=alerts`);
+    expect(miss.status).toBe(200);
+    expect(miss.body.conversations).toEqual([]);
+    expect((await topicCall(`${AGENT_CONVERSATIONS_PATH}?topic=`)).status).toBe(400);
+    expect((await topicCall(`${AGENT_CONVERSATIONS_PATH}?topic=a&topic=b`)).status).toBe(400);
+    expect((await topicCall(`${AGENT_CONVERSATIONS_PATH}?topic=has%20space`)).status).toBe(400);
+    expect((await topicCall(`${AGENT_CONVERSATIONS_PATH}?topic=Bad_Topic`)).status).toBe(400);
     expect((await call(`${AGENT_CONVERSATIONS_PATH}?extra=1`)).status).toBe(400);
     expect((await call(AGENT_CONVERSATIONS_PATH, null)).status).toBe(401);
     // blocked=1 keeps only the blocked threads, same as --blocked.

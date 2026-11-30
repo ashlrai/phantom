@@ -1,8 +1,14 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { compareVersions, planNodeSelfUpdate, versionCap, versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNodeSelfUpdate } from '../src/cli/node-self-update.js';
+import type { NodeView } from '../src/core/drive/nodes/index.js';
 
-const node = (nodeId: string, caps: string[], slots?: number) => ({ nodeId, live: true, caps, ...(slots === undefined ? {} : { slots }) });
+// planNodeSelfUpdate reads only nodeId/live/caps/slots, but the CLI dep hands
+// back full NodeViews, so the fixture carries every required field.
+const node = (nodeId: string, caps: string[], slots?: number): NodeView => ({
+  nodeId, live: true, caps, owners: ['ashlr'], lanes: [], usage: null, auth: 'unknown',
+  heartbeatAt: 0, expiresAt: 0, ...(slots === undefined ? {} : { slots }),
+});
 
 describe('node phm version reporting and drift plan', () => {
   it('round-trips a version through a valid capability and rejects junk', () => {
@@ -24,9 +30,55 @@ describe('node phm version reporting and drift plan', () => {
     expect(plan.drifted).toEqual(['w2', 'w3']);
     expect(plan).toMatchObject({ dryRun: true, executable: false });
   });
-  it('reports no drift for an empty or matching pool', () => {
-    expect(planNodeSelfUpdate([], '3.30.34').drifted).toEqual([]);
+  it('reports drift unmeasured, never no-drift, for an empty pool', () => {
+    const plan = planNodeSelfUpdate([], '3.30.34');
+    expect(plan.nodes).toEqual([]);
+    expect(plan.drifted).toEqual([]);
+    const steps = plan.steps.join(' ');
+    expect(steps).toContain('unmeasured');
+    expect(steps).toContain('phm node join');
+    expect(steps).not.toContain('matches the target');
+  });
+  it('reports no drift for a matching pool', () => {
     expect(planNodeSelfUpdate([node('a', ['phm-3.30.34'])], '3.30.34').steps).toEqual(['No drift: every reporting node matches the target.']);
+  });
+  it('reads reported versions unknown, never current, when no target can be judged', () => {
+    const plan = planNodeSelfUpdate([
+      node('w1', ['codex', 'phm-3.30.1'], 4), node('w2', ['codex']), node('w3', ['phm-3.30.34']),
+    ], null);
+    expect(plan.nodes.map(n => n.status)).toEqual(['unknown', 'unreported', 'unknown']);
+    expect(plan.drifted).toEqual(['w2']);
+    const steps = plan.steps.join(' ');
+    expect(steps).toContain('--target');
+    expect(steps).not.toContain('matches the target');
+    expect(planNodeSelfUpdate([node('a', ['phm-3.30.34'])], null).steps.join(' ')).not.toContain('No drift');
+  });
+  it('treats a target compareVersions cannot order as unjudgeable, not equal', () => {
+    for (const target of ['not-a-version', '3.30.34-RC1']) {
+      const plan = planNodeSelfUpdate([node('w1', ['phm-3.30.34'])], target);
+      expect(plan.nodes[0]!.status).toBe('unknown');
+      expect(plan.steps.join(' ')).toContain('not a comparable release version');
+    }
+  });
+  it('keeps pool witness ordering in the default drift steps', () => {
+    const steps = planNodeSelfUpdate([node('w1', ['phm-3.30.20'])], '3.30.34').steps.join(' ');
+    expect(steps).toContain('primary and backup');
+    expect(steps).toContain('worker join');
+  });
+  it('names this host and node join, never pool hosts, in standalone drift steps', () => {
+    const plan = planNodeSelfUpdate([node('n1', ['phm-3.30.20'])], '3.30.34', 'standalone');
+    expect(plan.drifted).toEqual(['n1']);
+    const steps = plan.steps.join(' ');
+    expect(steps).toContain('this machine');
+    expect(steps).toContain('phm node join');
+    expect(steps).not.toContain('primary and backup');
+    expect(steps).not.toContain('worker join');
+    expect(steps).not.toContain('worker host');
+  });
+  it('says re-join, not worker join, for unreported nodes on a standalone registry', () => {
+    const steps = planNodeSelfUpdate([node('n1', ['codex'])], null, 'standalone').steps.join(' ');
+    expect(steps).toContain('re-join');
+    expect(steps).not.toContain('worker join');
   });
 });
 
@@ -52,6 +104,59 @@ describe('phm node self-update', () => {
       expect(code).toBe(2);
       expect(nodesFn).not.toHaveBeenCalled();
     }
+  });
+  it('reports unknown drift, not current, when the local version is undeterminable', async () => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    const nodesFn = vi.fn(async () => [node('w1', ['phm-3.30.1'], 1), node('w2', ['codex'])]);
+    const code = await cmdNodeSelfUpdate(['--owner', 'ashlr', '--json'], { nodes: nodesFn, localVersion: () => null });
+    expect(code).toBe(0);
+    const plan = JSON.parse(out.join('\n'));
+    expect(plan.target).toBeNull();
+    expect(plan.nodes.map((n: { status: string }) => n.status)).toEqual(['unknown', 'unreported']);
+    expect(plan.drifted).toEqual(['w2']);
+    expect(plan.steps.join(' ')).not.toContain('matches the target');
+  });
+  it('tells a first-run scope drift is unmeasured and names the join, in text and JSON', async () => {
+    const { code, out } = await run(['--owner', 'ashlr'], []);
+    expect(code).toBe(0);
+    expect(out).toContain('unmeasured');
+    expect(out).toContain('phm node join --owner <scope> --watch');
+    expect(out).not.toContain('matches the target');
+    const { code: jsonCode, out: jsonOut } = await run(['--owner', 'ashlr', '--json'], []);
+    expect(jsonCode).toBe(0);
+    const plan = JSON.parse(jsonOut);
+    expect(plan.nodes).toEqual([]);
+    expect(plan.drifted).toEqual([]);
+    expect(plan.steps.join(' ')).toContain('unmeasured');
+  });
+  it('prints the advertised slot bound in text mode: a number, or unbounded — never the empty-list dash', async () => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+    const nodesFn = vi.fn(async () => [
+      node('bounded', ['phm-3.30.34'], 4), node('open', ['phm-3.30.34']),
+    ]);
+    const code = await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: nodesFn, localVersion: () => '3.30.34' });
+    expect(code).toBe(0);
+    const lines = out.join('\n').split('\n');
+    expect(lines.some(l => l.includes('node bounded live') && l.includes('slots=4'))).toBe(true);
+    // An absent bound is legacy unbounded routing, the same word `phm node
+    // status` prints — not '-' (which reads as an empty list / held node).
+    expect(lines.some(l => l.includes('node open live') && l.includes('slots=unbounded'))).toBe(true);
+    expect(lines.some(l => l.includes('slots=-'))).toBe(false);
+  });
+  it('prints standalone rejoin steps when the dep declares a local registry', async () => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+    const nodesFn = vi.fn(async () => [node('n1', ['phm-3.30.1'], 1)]);
+    const code = await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: nodesFn, localVersion: () => '3.30.34', topology: 'standalone' });
+    expect(code).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('phm node join');
+    expect(text).not.toContain('primary and backup');
+    expect(text).not.toContain('worker join');
   });
   it('returns a fixed error when the registry cannot be read', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});

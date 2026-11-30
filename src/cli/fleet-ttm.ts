@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { runsRoot } from '../core/metrics/loop-collect.js';
 
 const usage = 'Usage: ashlr fleet ttm [--hours 24] [--json]';
 type Row = Record<string, unknown>;
@@ -54,18 +54,27 @@ export async function cmdFleetTtm(args: string[], deps: FleetTtmDependencies = {
   read: path => readFile(path, 'utf8'), now: Date.now,
 }): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    console.log(`${usage}\nTime to merge in seconds by repo and lane. Counts latest OPEN outcomes older than 30 minutes across all ages.`);
+    console.log(`${usage}\nTime to merge in seconds by repo and lane. Counts latest OPEN outcomes older than 30 minutes across all ages.\nReads <runs dir>/metrics/jobs.jsonl — ASHLR_RUNS_DIR override, else ~/.ashlr-runs.`);
     return 0;
   }
   let hours = 24, json = false, seenHours = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--hours' && !seenHours && args[i + 1] && Number.isFinite(Number(args[i + 1])) && Number(args[i + 1]) > 0) {
-      hours = Number(args[++i]); seenHours = true;
-    } else { console.error(usage); return 2; }
+    const arg = args[i]!;
+    if (arg === '--json' && !json) { json = true; continue; }
+    // --hours=<N> spells the same flag as --hours <N> — the form the node, org
+    // and fleet unfed parsers already take.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== '--hours' || seenHours) { console.error(usage); return 2; }
+    const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
+    const value = raw === undefined ? NaN : Number(raw);
+    if (!Number.isFinite(value) || value <= 0) { console.error(usage); return 2; }
+    if (eq === -1) i++;
+    hours = value;
+    seenHours = true;
   }
   try {
-    const report = fleetTtm(await deps.read(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl')), hours, deps.now());
+    const report = fleetTtm(await deps.read(join(runsRoot(), 'metrics', 'jobs.jsonl')), hours, deps.now());
     console.log(json ? JSON.stringify(report) : [
       `Time to merge (last ${hours} hours, seconds)`,
       ...(['by_repo', 'by_lane'] as const).flatMap(key => [key === 'by_repo' ? 'By repo' : 'By lane',

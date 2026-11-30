@@ -340,4 +340,79 @@ describe('bounded peer work feed dispatch', () => {
     expect(read.messages).toHaveLength(1);
     expect((read.messages[0]!.envelope.body as { kind?: string }).kind).toBe('note');
   });
+  it('narrows the work.post candidate set with the shared peer read filters', async () => {
+    admit();
+    admit({ ...work(), jobId: 'RQ-TEST', title: 'Add coverage',
+      claimKeys: ['queue:RQ-TEST', 'path:ashlrai/phantom:docs/AGENT-BUS.md'],
+      dispatch: { tier: 'fast' as const, scope: 'Add coverage.', acceptance: 'Tests pass.' } });
+    // Unfiltered still sees both proposals; `admitted`/`matched` report the page's
+    // pre-filter and post-filter candidate totals — here they agree.
+    expect(await consumePeerWork(session(1), {}, options())).toMatchObject({ dryRun: true, admitted: 2, matched: 2 });
+    // --job selects exactly the named proposal through the same citation peers read uses;
+    // admitted stays the pre-filter total while matched narrows to the one kept.
+    expect(await consumePeerWork(session(1), { filters: { job: 'RQ-DOCS' } }, options()))
+      .toMatchObject({ dryRun: true, admitted: 2, matched: 1, results: [{ status: 'proposed' }] });
+    // --contains reads the same scrubbed body summary every bus read's filter does.
+    expect(await consumePeerWork(session(1), { filters: { contains: 'coverage' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 1 });
+    // A --from filter naming a sender the page carried no proposals from matches
+    // nothing yet still reports admitted 2 — "work arrived, your filter held it
+    // back" is never the same lie as a genuinely dry admitted 0 page.
+    expect(await consumePeerWork(session(1), { filters: { from: 'agent2' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 0, results: [] });
+    // A malformed filter refuses the whole call before the lock, journal or queue write.
+    expect(await consumePeerWork(session(1), { apply: true, filters: { priority: 'P9' } }, options()))
+      .toMatchObject({ status: 'refused', reason: 'invalid-filter' });
+    expect(existsSync(store.path)).toBe(false);
+    expect(existsSync(join(root, 'agentnet/work-dispatch.json'))).toBe(false);
+  });
+  it('applies the filters to selective consume: the match admits, the rest stay pending', async () => {
+    admit();
+    admit({ ...work(), jobId: 'RQ-TEST', title: 'Add coverage',
+      claimKeys: ['queue:RQ-TEST', 'path:ashlrai/phantom:docs/AGENT-BUS.md'],
+      dispatch: { tier: 'fast' as const, scope: 'Add coverage.', acceptance: 'Tests pass.' } });
+    expect(await consumePeerWork(session(1), { apply: true, filters: { job: 'RQ-DOCS' } }, options()))
+      .toMatchObject({ matched: 1, results: [{ status: 'admitted' }] });
+    // Only the matched proposal became a queue job — the filtered-out one was never a candidate.
+    const jobs = (await store.read()).jobs;
+    expect(jobs).toHaveLength(1);
+    // The queue job wraps the peer's scope in the untrusted-work envelope; the RQ-DOCS
+    // text is present and the filtered-out RQ-TEST proposal's is not.
+    expect(jobs[0]!.scope).toContain('Fix spelling in the bus guide.');
+    expect(jobs[0]!.scope).not.toContain('Add coverage');
+    // The unmatched proposal is still pending on the bus: an unfiltered apply admits it next,
+    // and the already-journaled match reports duplicate rather than claiming twice.
+    expect((await consumePeerWork(session(1), { apply: true }, options())).results.map(r => r.status))
+      .toEqual(['duplicate', 'admitted']);
+    expect((await store.read()).jobs).toHaveLength(2);
+  });
+  it('wires the dispatch read-filter subset through the CLI and refuses the rest', async () => {
+    admit();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdAgentnet(['peers', 'dispatch', '--job', 'RQ-DOCS', '--json'], options(), session(1))).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 1 });
+    // kind/peer-kind/result/thread are dimensions a work.post never carries — refused, not silently empty.
+    for (const flag of [['--kind', 'work.post'], ['--peer-kind', 'task'], ['--result', 'admitted'], ['--thread', 't1']]) {
+      expect(await cmdAgentnet(['peers', 'dispatch', ...flag, '--json'], options(), session(1))).toBe(2);
+    }
+  });
+  it('reports the skipped damaged-row coverage the tolerant bus scan proved', async () => {
+    admit();
+    // A second retained row that is never admitted — the row corrupted below.
+    expect(appendBusInbox({ id: `peer-${randomUUID()}`, from: 'agent0', to: 'agent1',
+      priority: 'P2' as const, ttl: 86_400_000, body: { kind: 'note', text: 'unadmitted filler' } },
+      { root, now: () => now }).status).toBe('posted');
+    // Clean store: the verified zero rides the same ok page.
+    expect(await consumePeerWork(session(1), {}, options()))
+      .toMatchObject({ status: 'ok', skipped: 0, admitted: 1, matched: 1 });
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    // The damaged row is skipped and counted, never fatal: the surviving
+    // work.post still proposes and `skipped` reports the verified coverage.
+    expect(await consumePeerWork(session(1), {}, options()))
+      .toMatchObject({ status: 'ok', dryRun: true, skipped: 1, admitted: 1, matched: 1,
+        results: [{ status: 'proposed' }] });
+  });
 });

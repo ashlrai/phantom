@@ -1,0 +1,26 @@
+##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+with:
+  persist-credentials: false
+##[endgroup]
+##[group]Run swift test --package-path tools/custody
+swift test --package-path tools/custody
+shell: /bin/bash -e {0}
+##[endgroup]
+[0/1] Planning build
+Building for debugging...
+[3/8] Compiling CustodyCore GrantContract.swift
+[4/8] Compiling CustodyCore StrictJSON.swift
+[5/8] Compiling CustodyCore Reauthorization.swift
+[6/8] Compiling CustodySecurity LegacyAccess.swift
+Build complete! (4.21s)
+Test Suite 'All tests' started at 2026-11-20 10:14:03.512
+Test Suite 'CustodyCoreTests.xctest' started at 2026-11-20 10:14:03.513
+Test Case '-[CustodyCoreTests.ReauthorizationTests testExpiredGrantRefuses]' started.
+/Users/runner/work/phantom/phantom/tools/custody/Tests/CustodyCoreTests/ReauthorizationTests.swift:41: error: -[CustodyCoreTests.ReauthorizationTests testExpiredGrantRefuses] : XCTAssertFalse failed
+Test Case '-[CustodyCoreTests.ReauthorizationTests testExpiredGrantRefuses]' failed (0.013 seconds).
+Test Suite 'CustodyCoreTests.xctest' failed at 2026-11-20 10:14:03.881
+	 Executed 14 tests, with 1 failure (0 unexpected) in 0.214 (0.215) seconds
+Test Suite 'All tests' failed at 2026-11-20 10:14:03.881
+	 Executed 14 tests, with 1 failure (0 unexpected) in 0.214 (0.216) seconds
+✘ Test run with 1 issue(s) failed after 0.219 seconds
+##[error]Process completed with exit code 1.

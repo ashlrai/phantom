@@ -18,6 +18,15 @@ export interface QuotaEvidence {
   maxAgeMs: number;
 }
 const time = (value: string | null): number => value === null ? NaN : Date.parse(value);
+/** Budget overrides can carry ISO timestamps or Unix seconds. A tick is never the quota's capture time. */
+export function budgetTimestamp(value: unknown): string | null {
+  if (typeof value === 'string') {
+    return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)$/.test(value) && Number.isFinite(Date.parse(value))
+      ? value : null;
+  }
+  const at = typeof value === 'number' ? value * 1000 : NaN;
+  return Number.isFinite(at) && at > 0 && at <= 8.64e15 ? new Date(at).toISOString() : null;
+}
 const valid = (row: QuotaMeasurement | null): row is QuotaMeasurement =>
   row !== null && row.window === 'weekly' && row.usedPct !== null && Number.isFinite(row.usedPct) && row.usedPct >= 0;
 
@@ -44,11 +53,13 @@ export function quotaEvidence(
   }
   evidence.state = row.usedPct! >= 100 ? 'exhausted' : 'observed-headroom';
   evidence.reason = 'measured-quota';
+  const statusAt = status ? time(status.observedAt) : NaN;
+  const statusReset = status ? time(status.resetAt) : NaN;
   if (valid(status) && status.lane === measured.lane && status.usedPct! >= 100 && measured.usedPct! < 100 &&
-      Number.isFinite(time(status.observedAt)) && time(status.observedAt) < at &&
-      Number.isFinite(reset) && reset > at && Number.isFinite(time(status.resetAt)) &&
+      Number.isFinite(statusAt) && statusAt < at &&
+      Number.isFinite(statusReset) && statusAt < statusReset && Number.isFinite(reset) && reset > at &&
       // Equal boundaries permit early/manual resets; advancing boundaries permit scheduled resets.
-      reset >= time(status.resetAt)) {
+      reset >= statusReset) {
     evidence.reason = 'quota-recovered';
     if (held === true) evidence.holdConflict = 'recovered-quota-while-held';
   }
