@@ -278,8 +278,14 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
   await writeInbox(options.runsDir, triage.kept, inbox.rows);
   // A draft already marked sent — by an approved pass or an earlier run —
   // resolves its message without another delivery attempt; the sent record
-  // is the only per-reply delivery evidence this store keeps.
-  const sentDraftIds = new Set((await listDrafts(options.runsDir)).drafts
+  // is the only per-reply delivery evidence this store keeps. The read's
+  // `skipped` count is the coverage behind that evidence: a damaged
+  // drafts.jsonl row could be the 'sent' mark a reply dedupes on, so a
+  // journal that cannot be fully read never authorizes a fresh delivery
+  // attempt — an unverified reply waits for a clean pass rather than risk
+  // a second send to a recipient the owner already answered.
+  const draftsStore = await listDrafts(options.runsDir);
+  const sentDraftIds = new Set(draftsStore.drafts
     .filter(draft => draft.status === 'sent').map(draft => draft.id));
   const resolved = new Set<string>();
   const sends: CommsRunReport['sends'] = [];
@@ -294,6 +300,15 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
     if (sentDraftIds.has(draftId(attempt))) {
       resolved.add(draft.messageId);
       sends.push({ transport: attempt.transport, recipient: attempt.recipient, status: 'sent', reason: 'Reply already delivered; resolved without resending.' });
+      continue;
+    }
+    if (draftsStore.skipped > 0) {
+      sends.push({
+        transport: attempt.transport,
+        recipient: attempt.recipient,
+        status: 'refused',
+        reason: 'Drafts journal has unreadable rows; reply delivery state is unproven.',
+      });
       continue;
     }
     const outcome = await executeSend(attempt, {
