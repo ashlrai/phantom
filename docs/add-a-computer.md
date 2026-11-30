@@ -60,9 +60,15 @@ too when its login check reports no login (`gh auth login` is the fix);
 its `unknown` verdict stays unreported because it cannot tell an absent
 `gh` from a failed check. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
-yourself — an explicit list replaces the sign-in detection entirely
+yourself — an explicit list replaces the sign-in detection
 (local-model and version caps still merge in), and a `--caps` that names no
 capability is refused: omit the flag to auto-detect or name at least one.
+One check still runs on an explicit list: when it names a provider lane —
+`codex`, `claude` or a provider pack cap such as `pack:codex-file`, which
+executes that provider's CLI — the join pays the same per-provider sign-in
+probe once and reports a failed or unverifiable check under `providerSignIn`
+exactly as a bare join does, since the cap would otherwise advertise a lane
+whose CLI cannot serve. A `--caps` naming no provider lane pays nothing.
 The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other

@@ -1,7 +1,7 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
 import { hostname } from 'node:os';
 import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
-import { PROVIDER_LOGIN_COMMANDS, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import { PROVIDER_LOGIN_COMMANDS, providerLaneCap, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
@@ -53,13 +53,17 @@ export interface NodeFleetDeps {
   /** Test seam for the bare join's sign-in lane probe (provider CLIs plus the
    * gh login check, exit codes only); defaults to this machine's real probe.
    * An explicit --caps skips the lane probe — though a --caps that advertises
-   * gh still pays the one gh login check the reply reports as ghAuth. */
+   * gh still pays the one gh login check the reply reports as ghAuth, and one
+   * naming a provider lane pays the per-provider sign-in check providerStates
+   * details. */
   providerLanes?: () => string[];
-  /** Test seam for the bare join's per-provider sign-in detail — the verdicts
+  /** Test seam for the join's per-provider sign-in detail — the verdicts
    * behind the lane probe that name an installed CLI whose sign-in check did
-   * not pass; defaults to this machine's real probe. Consulted only on a bare
-   * join; an injected providerLanes without this seam reports no detail, the
-   * same "machine probe stubbed" boundary installedClis follows. */
+   * not pass; defaults to this machine's real probe. Consulted on a bare
+   * join and on an explicit --caps that names a provider lane (codex, claude
+   * or a provider pack cap); an injected providerLanes without this seam
+   * reports no detail, the same "machine probe stubbed" boundary
+   * installedClis follows. */
   providerStates?: () => ProviderProbe[];
   /** Test seam for the bare join's installed-agent-CLI probe (file presence at
    * allowlisted paths only — no execution, no sign-in check, no credential
@@ -334,20 +338,35 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       lines.push(`  ${joinHintCommand(String(out['nodeId']), { owners, caps: all,
         ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
     }
-    // A provider CLI installed but not signed in never reached autoCaps — the
-    // probe dropped it silently, so name it with its verdict and login fix:
-    // the most common first-run gap is a CLI installed but never logged in,
-    // and "no sign-ins detected" alone would read as "nothing installed".
-    // 'signed-out' is the CLI's own refusal; 'unknown' is a check that could
-    // not complete — never a verdict. Either way a re-join is the fix, since
-    // caps are advertised at join time only.
+    // A provider CLI installed but not signed in is named with its verdict
+    // and login fix: on a bare join it never reached autoCaps — the probe
+    // dropped it silently, so name it before "no sign-ins detected" reads as
+    // "nothing installed"; on an explicit --caps naming a provider lane the
+    // cap may already advertise a CLI that cannot serve, so the fix is the
+    // login itself rather than another join. 'signed-out' is the CLI's own
+    // refusal; 'unknown' is a check that could not complete — never a
+    // verdict. Either way caps are advertised at join time only, so a
+    // provider the advertisement does not claim still gets the re-join hint.
     const providerSignIn = out['providerSignIn'] as Record<string, string> | undefined;
     if (providerSignIn !== undefined) {
       for (const [provider, verdict] of Object.entries(providerSignIn)) {
         const login = JOIN_LOGIN_COMMANDS[provider] ?? `${provider} login`;
-        lines.push(verdict === 'signed-out'
-          ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
-          : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
+        if (auto === undefined) {
+          const claimed = caps.some(cap => providerLaneCap(cap) === provider);
+          if (verdict === 'signed-out') {
+            lines.push(claimed
+              ? `${provider} is installed but not signed in — run \`${login}\` here; jobs that need it will fail until it signs in.`
+              : `${provider} is installed but not signed in — run \`${login}\` here, then re-join with --caps naming it to advertise its lane.`);
+          } else {
+            lines.push(claimed
+              ? `${provider} is installed but its sign-in check could not complete — jobs that need it may fail; if it is signed out run \`${login}\` and re-join.`
+              : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and re-join naming it in --caps.`);
+          }
+        } else {
+          lines.push(verdict === 'signed-out'
+            ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
+            : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
+        }
       }
     }
     // gh is advertised but this machine's login is not verified ok: name the
@@ -823,10 +842,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // The community agent CLIs installed on this machine that the sign-in
     // probe does not cover, named in the reply as --caps candidates.
     let installedClis: string[] | undefined;
-    // The per-provider sign-in verdicts the bare join's probe already paid
-    // for, kept for the reply: a CLI installed but not signed in never
-    // reaches autoCaps, and naming it with its login fix beats letting "no
-    // sign-ins detected" read as "nothing installed".
+    // The per-provider sign-in verdicts the join's probe paid for, kept for
+    // the reply: on a bare join a CLI installed but not signed in never
+    // reaches autoCaps, and on an explicit --caps naming a provider lane the
+    // cap may already advertise a CLI that cannot serve — naming it with its
+    // login fix beats letting the advertisement read as verified either way.
     let providerProbes: ProviderProbe[] | undefined;
     // The gh login verdict the bare join's sign-in probe already paid for;
     // joinAuth reuses it for the record and the reply instead of probing
@@ -939,6 +959,21 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
           try { joinAuth = (deps.probeAuth ?? probeLocalAuth)(); } catch { joinAuth = 'unknown'; }
         }
       }
+      // An explicit --caps that names a provider lane — codex or claude, or
+      // a pack cap that executes one — claims sign-in-gated work the same
+      // way a bare join's auto-detected lane does, but the lane probe was
+      // skipped. Pay the same per-provider sign-in check here, once, so the
+      // reply names an installed CLI whose check did not pass under
+      // providerSignIn exactly as a bare join does; a --caps with no
+      // provider lane pays nothing. 'absent' stays with unverifiedCliCaps,
+      // which already names a missing binary. The providerLanes seam marks
+      // a stubbed machine probe: without providerStates the check stays
+      // unrun, the same boundary the bare join's providerProbes follow.
+      if (autoCaps === undefined && advertised.caps.some(cap => providerLaneCap(cap) !== null)) {
+        const { probeProviderStates } = await import('../core/drive/nodes/worker.js');
+        providerProbes = deps.providerStates?.() ??
+          (deps.providerLanes === undefined ? probeProviderStates() : undefined);
+      }
     }
     // rejoinWatch: this path only runs with no pool config (or an injected
     // store), so a session-expired fix may name `join --watch` — the command
@@ -996,28 +1031,31 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
           // operator still chooses which of them to advertise.
           out['capsHint'] = [...new Set([...autoCaps, ...installedClis])].sort().join(',');
         }
-        // A provider CLI that is installed but whose sign-in check did not
-        // pass never reached autoCaps — the lane probe dropped it silently, so
-        // "no sign-ins detected" would read as "nothing installed". Name each
-        // one with its verdict: 'signed-out' is the CLI's own refusal (its
-        // login command fixes it, then join again), 'unknown' is a check that
-        // could not complete — never a verdict. Providers with no allowlisted
-        // binary stay unlisted; the autoCaps/installedClis lines already cover
-        // "nothing installed", and 'ok' providers are the autoCaps themselves.
-        const signIn: [string, string][] = (providerProbes ?? [])
-          .filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
-          .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown']);
-        // gh's verdict rides joinGhAuth, not providerProbes: 'missing' means
-        // the gh binary ran `auth status` and reported no login — installed
-        // but not signed in, the same 'signed-out' case a provider CLI gets,
-        // and the same first-run gap. 'unknown' stays unlisted: it cannot
-        // tell an absent gh from a failed check, and naming it "installed"
-        // would be a lie. An advertised gh reports under ghAuth instead.
-        if (joinGhAuth === 'missing' && !(out['caps'] as string[] | undefined)?.includes('gh')) {
-          signIn.push(['gh', 'signed-out']);
-        }
-        if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
       }
+      // A provider CLI that is installed but whose sign-in check did not
+      // pass is named with its verdict: 'signed-out' is the CLI's own
+      // refusal (its login command fixes it), 'unknown' a check that could
+      // not complete — never a verdict. On a bare join the lane probe
+      // dropped it from autoCaps, so "no sign-ins detected" would otherwise
+      // read as "nothing installed"; on an explicit --caps naming a provider
+      // lane the same check ran once at join and the cap may already
+      // advertise a CLI that cannot serve. Providers with no allowlisted
+      // binary stay unlisted — 'absent' never reaches this list, and
+      // unverifiedCliCaps names the missing binary on explicit joins — and
+      // 'ok' providers need no line.
+      const signIn: [string, string][] = (providerProbes ?? [])
+        .filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
+        .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown']);
+      // gh's verdict rides joinGhAuth, not providerProbes: 'missing' means
+      // the gh binary ran `auth status` and reported no login — installed
+      // but not signed in, the same 'signed-out' case a provider CLI gets,
+      // and the same first-run gap. 'unknown' stays unlisted: it cannot
+      // tell an absent gh from a failed check, and naming it "installed"
+      // would be a lie. An advertised gh reports under ghAuth instead.
+      if (joinGhAuth === 'missing' && !(out['caps'] as string[] | undefined)?.includes('gh')) {
+        signIn.push(['gh', 'signed-out']);
+      }
+      if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
       // The node joined without its lane caps; name the broken file so the
       // first-run output says why instead of looking never-configured.
       if (localLaneError !== null) {
