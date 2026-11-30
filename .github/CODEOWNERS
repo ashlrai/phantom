@@ -345,6 +345,7 @@
 /test/context-compiler-improve.test.ts @masonwyatt23
 /test/context-pack-exact-preservation-200s.test.ts @masonwyatt23
 /test/context-pack-preserved-181s.test.ts @masonwyatt23
+/test/context-reply-gate-blocker-912s.test.ts @masonwyatt23
 /test/core-recut-s1-c212.test.ts @masonwyatt23
 /test/cos-peer-plan-loop.test.ts @masonwyatt23
 /test/count-preferences.test.ts @masonwyatt23
@@ -1607,6 +1608,7 @@
 /test/universe-supervisor-enrollment-stop.test.ts @masonwyatt23
 /test/universe-value-allocation-store.test.ts @masonwyatt23
 /test/universe-value-allocation.test.ts @masonwyatt23
+/test/update-doctor.test.ts @masonwyatt23
 /test/update-why.test.ts @masonwyatt23
 /test/usage-sensors.test.ts @masonwyatt23
 /test/verify-changed-router-check.test.ts @masonwyatt23
