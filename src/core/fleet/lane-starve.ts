@@ -226,13 +226,14 @@ export function findStarvedLanes(
   const out: StarvedLane[] = [];
   const paused = data.paused === true || (typeof data.paused === 'string' && data.paused.trim().length > 0);
   const admissionClosed = paused || dispatcherAdmissionHeadroom(data.admission, data.last_tick) === 0;
+  const operatorHolds = new Set((market?.hold ?? '').split(/\s+/u).filter(Boolean));
   for (const [lane, value] of Object.entries(data.lanes)) {
     if (!isRecord(value) || !count(value.running) || !count(value.target) || !count(value.queued)) {
       throw new Error('invalid lane');
     }
     // A shed lane at its launch ceiling has no free capacity.
     const target = laneLaunchTarget(value.target, count(value.effective_target) ? value.effective_target : null);
-    if (admissionClosed || value.held === true || value.running >= target || value.queued === 0) continue;
+    if (admissionClosed || operatorHolds.has(lane) || value.held === true || value.running >= target || value.queued === 0) continue;
     const { filler, real } = split.get(lane) ?? { filler: 0, real: 0 };
     let blocked: Record<string, number> | null = null;
     let scored: number | null = null;

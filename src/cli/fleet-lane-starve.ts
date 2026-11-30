@@ -42,7 +42,7 @@ export interface LaneStarveReport {
 const USAGE = `Usage: ashlr fleet lane-starve [--json]
 List lanes running below their launch target (the configured target tightened by the controller's effective_target shed) with work queued, and split each lane's queue/ready.tsv rows into filler and real. Dispatcher rows count toward the lane the work market's hint resolves to; lane-open rows are shared supply reported once. When the market inputs (queue/slots.json, models.json, queue/budget-overrides.json, queue/adaptive.json, HOLD) are readable, each lane also reports the work-market reason codes its own ready rows are blocked by; blocked and scored stay null when they are not. Each lane also counts its market-evaluated ready rows carrying the dispatcher's .diskguard mark in queue/run/ — jobs its disk reuse-only gate deferred before market selection and has not launched since (the mark clears on launch); diskguarded and disk_guarded_rows stay null when the directory cannot be listed. The report also carries disk_gate, the measured runs-volume reading (free_gb, reuse_only_below_gb, reuse_only) behind the marks — a carried mark is live deferral evidence only while reuse_only holds, so marks on a recovered volume are stale leftovers, not a live block. Says when queue/FILLER_HOLD exists. Read-only.
 Parked rows are not runnable work and are not counted.
-Lane alerts are suppressed when the dispatcher is paused or fleet admission is closed.
+Lane alerts honor operator HOLD entries, dispatcher pauses and closed fleet admission.
 Reads ~/.ashlr-runs (override with ASHLR_RUNS_DIR). Exit 1 when any lane is starved; missing, unreadable, invalid or stale dispatcher status exits 2.`;
 
 export interface LaneStarveIo {
@@ -138,14 +138,19 @@ export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defa
   } catch {
     return fail(`Cannot read queue data: ${join(queue, 'FILLER_HOLD')} exists but cannot be read.`);
   }
-  const [ready, routerQueue, slots, models, budget, adaptive, operatorHold, runEntries, gate] = await Promise.all([
+  let operatorHold: string | null;
+  try {
+    operatorHold = await io.read(join(root, 'HOLD'), 64 * 1024);
+  } catch {
+    return fail('Cannot read current lane status or queue inputs. Expected lane counts and a last_tick at most 60 seconds old in queue/status.json and a readable HOLD file if present.');
+  }
+  const [ready, routerQueue, slots, models, budget, adaptive, runEntries, gate] = await Promise.all([
     optional(join(queue, 'ready.tsv')),
     optional(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
     optional(join(queue, 'slots.json')),
     optional(join(root, 'models.json')),
     optional(join(queue, 'budget-overrides.json')),
     optional(join(queue, 'adaptive.json')),
-    optional(join(root, 'HOLD')),
     // The .diskguard marks are optional diagnostics like the market
     // inputs: an unlistable queue/run degrades the counts to null.
     io.list ? io.list(join(queue, 'run')).catch(() => null) : Promise.resolve(null),

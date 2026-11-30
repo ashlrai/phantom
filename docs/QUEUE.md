@@ -1189,7 +1189,9 @@ marks as evidence. The text output adds a per-lane `disk-guarded N`
 clause plus a footer explaining the mark when any row carries one.
 Tolerant ready.tsv dialects are not dispatcher jobs and never count, and
 the mark counts stay `null` when `queue/run` cannot be listed.
-Lanes with `held: true` in the dispatcher snapshot are excluded.
+The report excludes lanes held in the dispatcher snapshot or named in the
+runs root's whitespace-separated `HOLD` file. Operator holds take effect
+between ticks. If the file exists but cannot be read, the command exits 2.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is
 still reported. Legacy snapshots without usable fleet admission evidence
