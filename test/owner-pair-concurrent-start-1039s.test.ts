@@ -8,6 +8,7 @@ const roots: string[] = [];
 const dir = () => { const d = mkdtempSync(join(tmpdir(), 'pair-flight-')); roots.push(d); return d; };
 afterEach(() => roots.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; };
+const pending = (configDir: string) => { const read = readPairState(configDir); return read.status === 'unavailable' ? undefined : read.state.pending; };
 const bridge = (discovery: Promise<string[]>): PairBridge => ({
   ownHandles: vi.fn(() => discovery), baseline: vi.fn(async () => 7),
   send: vi.fn(async () => true), replies: vi.fn(async () => []),
@@ -25,7 +26,7 @@ it('shares overlapping automatic starts, including ticks and equivalent paths', 
   expect((await second).action).toBe('started');
   expect(fake.baseline).toHaveBeenCalledTimes(1);
   expect(fake.send).toHaveBeenCalledTimes(1);
-  expect(readPairState(configDir).state?.pending?.handles).toEqual(['fake@example.com']);
+  expect(pending(configDir)?.handles).toEqual(['fake@example.com']);
 });
 
 it('allows independent directories to start concurrently', async () => {

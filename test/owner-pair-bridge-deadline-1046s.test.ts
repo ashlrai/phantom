@@ -20,6 +20,7 @@ const bridge = (): PairBridge => ({
 const deps = (b: PairBridge) => ({ configDir, bridge: b, bridgeDeadlineMs: 100, now: () => 1_800_000_000_000 });
 const expire = async () => { await vi.advanceTimersByTimeAsync(100); };
 const snapshot = () => ['comms/owner-pair.json', 'agent-network.toml', 'comms.toml'].map(f => existsSync(join(configDir, f)) ? readFileSync(join(configDir, f), 'utf8') : null);
+const pending = () => { const read = readPairState(configDir); return read.status === 'unavailable' ? undefined : read.state.pending; };
 
 beforeEach(() => { vi.useFakeTimers(); configDir = mkdtempSync(join(tmpdir(), 'pair-deadline-')); });
 afterEach(() => { expect(vi.getTimerCount()).toBe(0); vi.useRealTimers(); rmSync(configDir, { recursive: true, force: true }); });
@@ -34,7 +35,7 @@ it.each(['discovery', 'baseline'] as const)('bounds %s without sending or writin
   await expire();
   expect(await result).toEqual({ action: 'none', detail: 'messages-unreadable' });
   expect(b.send).not.toHaveBeenCalled();
-  expect(readPairState(configDir).state?.pending).toBeNull();
+  expect(pending()).toBeNull();
   const before = snapshot();
   late.resolve(['synthetic-a']); lateBaseline.reject(new Error('late baseline'));
   // The unused deferred promise has no consumer in the discovery case.
@@ -50,7 +51,7 @@ it('reports uncertain first send, defers automatic retry, and ignores late rejec
   const result = pairTick(deps(b));
   await expire();
   expect(await result).toEqual({ action: 'none', detail: 'send-failed; invitation delivery is uncertain; automatic retry deferred' });
-  expect(readPairState(configDir).state?.pending).toBeNull();
+  expect(pending()).toBeNull();
   const before = snapshot();
   expect(await pairTick(deps(b))).toEqual({ action: 'none', detail: 'too-soon' });
   late.reject(new Error('late send'));
@@ -66,7 +67,7 @@ it('retains the first invitation when the second send stalls', async () => {
   const result = startOwnerPair(deps(b));
   await expire();
   expect(await result).toEqual({ status: 'pending', handles: ['synthetic-a'], since: deps(b).now(), uncertainSend: true });
-  expect(readPairState(configDir).state?.pending?.handles).toEqual(['synthetic-a']);
+  expect(pending()?.handles).toEqual(['synthetic-a']);
   const before = snapshot();
   late.resolve(true);
   await Promise.resolve();

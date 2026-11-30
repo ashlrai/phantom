@@ -253,7 +253,7 @@ describe('readOwnerPairPending', () => {
     await startOwnerPair(s.deps);
     const r = readOwnerPairPending(s.dir);
     expect(r).toMatchObject({ status: 'ok', paired: false });
-    const startedAt = s.deps.now();
+    const startedAt = (s.deps.now ?? Date.now)();
     expect(r.status === 'ok' && r.pending).toEqual({ sent: 1, startedAt, expiresAt: startedAt + PAIR_TTL_MS });
     // The handles stay in the store: the summary reports only the count.
     expect(JSON.stringify(r)).not.toContain('mason-test');
