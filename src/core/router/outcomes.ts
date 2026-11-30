@@ -310,6 +310,32 @@ export interface RouterOutcome {
   lane_hint: string | null;
   lane_override: string | null;
   /**
+   * The job's recorded dispatch-side labels — the tags
+   * contrib/mac/dispatchd.py's metric() stamps on every jobs.jsonl row
+   * it writes for the job. `sublane` is the fleet's recorded sublane
+   * word (`fable` when the job's .base.meta declares
+   * `SUBLANE claude:fable` — the claude pool's recorded fable share).
+   * `ab` and `arm` copy the
+   * router-queue line's `ab=`/`arm=` attributes — the A/B experiment
+   * tag and arm name the TERRA-AB-1 experiment vocabulary carries.
+   * Each joins only in a bounded identifier shape that admits the
+   * producers' mixed-case vocabulary (experiment ids like
+   * `TERRA-AB-1` are uppercase, unlike the lowercase ledger-label
+   * shape), with the newest recognized value winning like
+   * `model`/`tier`: a row without the field or with a value outside
+   * the shape leaves the standing record, never recorded raw. `arm`
+   * doubles as a lane alias in this dialect — the lane read tries
+   * `lane|pool|arm` — so it joins as the experiment-arm label only on
+   * rows that also record an explicit `lane` or `pool`, where it
+   * cannot have served as the lane stand-in; on rows where `arm` was
+   * the lane fallback the label stays untouched and `lane` already
+   * carries the value. All three stay null when no retained row
+   * recorded a bounded value — unknown, never "no experiment".
+   */
+  sublane: string | null;
+  ab: string | null;
+  arm: string | null;
+  /**
    * true on explicit MERGED merge evidence — a MERGED terminal phase across
    * phase|state|outcome|status|result|conclusion, or a 'merged' event name
    * when no phase field resolves — or merged:true; false on CLOSED evidence
@@ -1230,6 +1256,19 @@ const repoLabel = (r: Row): string | null => {
   return v !== null && REPO_LABEL.test(v) ? v : null;
 };
 
+/**
+ * The dispatch-stamped job labels (`sublane`/`ab`/`arm`) join in a
+ * bounded identifier shape that admits mixed case — the A/B experiment
+ * vocabulary writes uppercase ids like `TERRA-AB-1`, unlike the
+ * lowercase ledger-label shape failure_class and the usage provenance
+ * labels use. Anything else is skipped, never recorded raw.
+ */
+const JOB_TAG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const jobTag = (r: Row, key: string): string | null => {
+  const v = str(r, key);
+  return v !== null && JOB_TAG.test(v) ? v : null;
+};
+
 function rewardForOutcome(
   outcome: RouterOutcome,
   rewards: ReadonlyMap<string, RewardOutcomeEvidence> | undefined,
@@ -2024,6 +2063,7 @@ function foldRouterOutcomesWithCiCoverage(
       schema: 'router.outcome.v1', job_id: j, lane: null, model: null, tier: null, work_class: null,
       repo: null,
       lane_hint: null, lane_override: null,
+      sublane: null, ab: null, arm: null,
       merged: null, reverted: null, ci_first_pass: null, review_findings: null, cost_usd: null, pool_pct_used: null, wall_s: null,
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
       tokens_cache_read: null, tokens_cache_write: null,
@@ -2055,6 +2095,16 @@ function foldRouterOutcomesWithCiCoverage(
     o.tier = str(r, 'tier') ?? o.tier;
     o.work_class = recordedWorkClass(str(r, 'work_class')) ?? o.work_class;
     o.repo = repoLabel(r) ?? o.repo;
+    o.sublane = jobTag(r, 'sublane') ?? o.sublane;
+    o.ab = jobTag(r, 'ab') ?? o.ab;
+    // `arm` doubles as a lane alias in this dialect — the lane read tries
+    // lane|pool|arm — so it joins as the experiment-arm label only on rows
+    // that also record an explicit lane or pool, where it cannot have
+    // served as the lane stand-in. On rows where `arm` was the lane
+    // fallback the label stays untouched; `o.lane` already carries it.
+    if (str(r, 'lane') !== null || str(r, 'pool') !== null) {
+      o.arm = jobTag(r, 'arm') ?? o.arm;
+    }
     // The claim rows are the job's routing decisions: the newest one
     // stands, so a later claim that ran on its hint clears an earlier
     // override, and every non-claim row leaves the pair alone. A
