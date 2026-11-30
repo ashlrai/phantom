@@ -41,6 +41,35 @@ it('saves an all-replied report from the real bus', async () => {
   expect(h.saved()).toMatchObject({ status: 'all-replied', counts: { replied: 2 } });
 });
 
+it('carries the framed replies on stdout while the saved report stays plain', async () => {
+  const h = setup();
+  const answered = new Set<string>();
+  const timer = setInterval(() => {
+    const page = listBusInboxAfter(0, 100, h.options);
+    if (page.status !== 'ok') return;
+    for (const id of ['a', 'b']) {
+      if (!answered.has(id) && page.messages.some(row => row.envelope.id === id)) {
+        const posted = appendBusInbox({ ...envelope(`reply-${id}`), from: `agent-${id}`, to: 'planner',
+          body: { inReplyTo: id, note: 'done' } }, h.options);
+        if (posted.status === 'posted') answered.add(id);
+      }
+    }
+  }, 20);
+  try { expect(await h.run(['--apply', '--timeout-ms', '20000', '--frame', 'claude'])).toBe(0); }
+  finally { clearInterval(timer); }
+  const stdout = JSON.parse(String(h.output.mock.lastCall![0])) as Record<string, unknown>;
+  expect(stdout.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(stdout.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(stdout.framed).toContain('id=reply-a');
+  expect(stdout.framed).toContain('id=reply-b');
+  // The saved document is the plain report a later bus-scatter-retry consumes.
+  const saved = h.saved() as Record<string, unknown>;
+  expect(saved).not.toHaveProperty('framed');
+  expect(saved).toMatchObject({ status: 'all-replied', counts: { replied: 2 } });
+  const { framed: _framed, ...rest } = stdout;
+  expect(saved).toEqual(rest);
+});
+
 it('writes the same sanitized JSON and real partial replies to a private file', async () => {
   const h = setup();
   const timer = setInterval(() => {
@@ -108,7 +137,7 @@ it.each(['SIGINT', 'SIGTERM'] as const)('persists the handled %s cancellation wi
   const h = setup();
   let stop: (() => void) | undefined;
   const on = process.on.bind(process);
-  vi.spyOn(process, 'on').mockImplementation(((event: string, listener: (...args: never[]) => void) => {
+  vi.spyOn(process, 'on').mockImplementation(((event: string, listener: (...args: any[]) => void) => {
     if (event === signalName) stop = listener;
     return on(event, listener);
   }) as typeof process.on);

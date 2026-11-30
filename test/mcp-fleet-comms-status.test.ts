@@ -59,6 +59,7 @@ const status = (over: Partial<OwnerCommsStatus> = {}): OwnerCommsStatus => ({
   messages: 4,
   awaitingReply: 1,
   undeliveredReplies: 0,
+  pendingMirrors: 0,
   adapters: [{
     id: 'desktop', configured: true, enabled: true, halted: false,
     secretHandle: null, reason: 'Native desktop thread is configured.', nextStep: null,

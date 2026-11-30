@@ -8,6 +8,9 @@ for team devices. No DNS registration, paid service, discovery broadcast, provid
 auth transfer or agent forwarding is added. See [Agent network](AGENT-NETWORK.md)
 for complete setup and the runner contract.
 
+Use the [fleet profile](FLEET-PROFILE.md) to compare and provision the Macs'
+software and agent settings before enrollment. The profile does not enroll nodes.
+
 The primary keeps queue input and publication custody. The backup durably records
 every node-router transition as its replica and fencing witness. It accepts no
 backup-origin admissions while the primary is live. Every primary admission must
@@ -29,18 +32,25 @@ recover an unavailable witness.
 Secondary workers probe their own native Codex and Claude CLI sign-in status,
 advertise only those lanes, pull fenced owner-scoped jobs and return result
 references. Provider binaries are resolved without a `PATH` lookup: the first
-executable regular file among `/opt/homebrew/bin`, `/usr/local/bin`,
-`~/.local/bin`, `~/.npm-global/bin` and the running Node's `bin` directory
-(`resolveProviderBinary` in `src/core/drive/nodes/provider-binary.ts`). A lane is
+executable regular file in the ordered allowlist `binaryCandidates` builds
+(`resolveProviderBinary` in `src/core/drive/nodes/provider-binary.ts`) —
+macOS package prefixes, user-level and Node-prefix bins, version-manager
+shims, community-CLI install homes, then OS package locations: Linuxbrew's
+prefix, the Nix and Guix profiles, per-user Snap and Flatpak exports, and
+the system bins `/usr/bin`, `/bin`, `/snap/bin`. The later directories only
+resolve when nothing earlier exists, so an existing installation keeps its
+precedence. A lane is
 advertised only when that exact path exits 0 for `login status` (Codex) or
-`auth status --json` (Claude); output and auth files are never read. They check host-local PAUSE and KILL and stop the runner process group
+`auth status --json` (Claude); output and auth files are never read. They check the host-local PAUSE and KILL
+sentinels in the runs directory (`ASHLR_RUNS_DIR`, else `~/.ashlr-runs`) and stop the runner process group
 when a lease cannot be renewed. Auth stays device-bound: never copy `~/.codex`,
 `~/.claude` or any auth directory. Publication remains exclusively on the primary
 through the existing `publish.sh` path. Backup promotion grants compute admission,
 not publication authority.
 
 `phm node list --json` and `phm node status --json` on a configured Mac show the
-configured team scope, per-node lanes, load (`usage`, permille), heartbeat and
+configured team scope, per-node lanes, load (`usage`, permille; `null` until a
+heartbeat reports one, never a fabricated 0), heartbeat and
 expiry timestamps, plus the active runner and fencing epoch. Expired nodes remain
 visible. Unknown local sign-in never qualifies a provider lane.
 
@@ -151,9 +161,16 @@ install a runner.
 
 Reserve at least 4 GiB or 30% of RAM, whichever is larger. The advertised
 `codex-file` budget is 1 GiB per slot (11 slots at 16 GiB; 4 at 8 GiB), capped
-at 64; unknown pack RAM estimates remain 4 GiB. Kernel memory pressure must be
-normal, free-memory/swap readings must be measured, and disk must have at least
-20 GB free. Unknown telemetry holds admission; runtime pressure stops the worker.
+at 64; unknown pack RAM estimates remain 4 GiB. A claimed job's pack sets the
+admission floor the same way: an unmeasured pack needs one 4 GiB slot to fit,
+while advertised slots stay in the shared codex-file lease currency. Kernel
+memory pressure must be normal, free-memory/swap readings must be measured,
+and disk must have at least 20 GB free. Unknown telemetry holds admission;
+runtime pressure stops the worker.
+On macOS the kernel reading is vm_stat/sysctl; on Linux it is /proc/meminfo
+(MemAvailable and used swap) plus /proc/pressure/memory PSI `some avg10`, where
+under 10 is normal and 10 or more holds admission as memory pressure. A platform
+with no reader reports `memory-unmeasured` and stays held.
 A worker launches one bounded batch
 of up to its RAM slot ceiling concurrently under one session, waits for every
 started slot, then leaves. No permanent supervisor is installed. Disk telemetry
@@ -166,7 +183,10 @@ iPad Pro and phone are mobile control surfaces, not compute nodes.
 Worker identities on the same OS account share that physical host budget through
 atomic slot leases, even with different `ASHLR_HOME` directories. The registry is
 `~/.ashlr-runs/node-host-slots/<hardware-digest>/<boot-uuid>/`, using the OS account
-home rather than the process `HOME`. New directories are 0700 and lease files 0600;
+home rather than the process `HOME`. The hardware digest and boot UUID come from
+the macOS IOPlatformUUID and boot-session readers or, on Linux, the machine-id
+(`/etc/machine-id`, falling back to the D-Bus copy) and kernel boot_id, under
+separate digest domains so the platforms never alias one machine record. New directories are 0700 and lease files 0600;
 symlinks, ambiguous identity, malformed state and unsafe permissions hold admission.
 The lowest free slot is leased before pull and released only after runner close.
 Exhaustion reports `slots: 0, held: host-slots-exhausted`; unmeasured registry state

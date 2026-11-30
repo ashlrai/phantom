@@ -27,11 +27,11 @@ it('scans multiple empty pages and preserves the cursor across expired and live 
     expect(await cmdCommsBus(['read', '--id', 'target', '--limit', '1', '--after', String(after)], { ...options, now: () => 150 })).toBe(0);
     return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
   };
-  expect(await read(0)).toEqual({ status: 'ok', messages: [], nextCursor: 2 });
-  expect(await read(2)).toEqual({ status: 'ok', messages: [], nextCursor: 3 });
+  expect(await read(0)).toEqual({ status: 'ok', messages: [], nextCursor: 2, skipped: 0 });
+  expect(await read(2)).toEqual({ status: 'ok', messages: [], nextCursor: 3, skipped: 0 });
   expect(await read(3)).toMatchObject({ status: 'ok', messages: [{ cursor: 4, envelope: { id: 'target' } }], nextCursor: 4 });
-  expect(await read(4)).toEqual({ status: 'ok', messages: [], nextCursor: 5 });
-  expect(await read(5)).toEqual({ status: 'ok', messages: [], nextCursor: 5 });
+  expect(await read(4)).toEqual({ status: 'ok', messages: [], nextCursor: 5, skipped: 0 });
+  expect(await read(5)).toEqual({ status: 'ok', messages: [], nextCursor: 5, skipped: 0 });
 });
 
 it('intersects the ID with every other filter and keeps default reads unchanged', async () => {
@@ -65,7 +65,7 @@ it('watch advances past unmatched pages and retries contention at the same curso
     .mockImplementationOnce(inbox.listBusInboxAfter).mockReturnValueOnce({ status: 'retryable' })
     .mockImplementation(inbox.listBusInboxAfter);
   const run = cmdCommsBus(['watch', '--id', 'target', '--from', 'alice', '--to', 'worker', '--priority', 'P0', '--limit', '1', '--interval-ms', '100', '--max-pages', '3'], options,
-    { list, emit: json => pages.push(JSON.parse(json)) });
+    { list, emit: json => { pages.push(JSON.parse(json)); } });
   expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 1 }]);
   await vi.advanceTimersByTimeAsync(300);
   expect(await run).toBe(0);

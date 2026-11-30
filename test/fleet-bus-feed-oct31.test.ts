@@ -49,7 +49,8 @@ describe('fleet bus feed reader', () => {
   it('reports missing and degraded sources independently without throwing', async () => {
     const opts = await fixture();
     expect(await readFleetBusFeed(opts)).toEqual({ v: 1, hops: [], hopsDropped: 0, lastHopAt: null,
-      events: [], sources: { hops: 'missing', events: 'missing' } });
+      events: [], eventsOmitted: 0, eventsWindowed: false,
+      sources: { hops: 'missing', events: 'missing' } });
     expect((await readFleetBusFeed({ ...opts, hopsFile: opts.runsDir })).sources).toEqual({ hops: 'degraded', events: 'missing' });
   });
 
@@ -65,6 +66,28 @@ describe('fleet bus feed reader', () => {
     expect(result.events.map((row) => row.kind)).toEqual(['launch']);
     // The oversized hop log was cut at the read window, so its history is incomplete (bus-feed-canonical-31t1).
     expect(result.sources).toEqual({ hops: 'degraded', events: 'healthy' });
+    // The events log was cut at the same window: older events were never
+    // observed, so the feed reports the window even though the state stays
+    // healthy — the bounded tail is designed, not a read failure.
+    expect(result.eventsWindowed).toBe(true);
+    expect(result.eventsOmitted).toBe(0);
+  });
+
+  it('counts parsed events the limit slice omitted and nulls coverage on an unreadable source', async () => {
+    const opts = await fixture();
+    await writeFile(join(opts.runsDir, 'dispatch-events.log'),
+      Array.from({ length: 7 }, (_, i) => event('INBOX', String(i))).join('\n') + '\n');
+    const cut = await readFleetBusFeed({ ...opts, limit: 3 });
+    expect(cut.events.map((row) => row.text)).toEqual(['INBOX 4', 'INBOX 5', 'INBOX 6']);
+    expect(cut.eventsOmitted).toBe(4);
+    expect(cut.eventsWindowed).toBe(false);
+    const full = await readFleetBusFeed({ ...opts, limit: 50 });
+    expect(full.eventsOmitted).toBe(0);
+    // A path that cannot be read as a file leaves coverage unknown — null,
+    // never a guessed 0 — while the source still reports degraded.
+    const unreadable = await readFleetBusFeed({ ...opts, eventsFile: opts.runsDir });
+    expect(unreadable).toMatchObject({ events: [], eventsOmitted: null, eventsWindowed: null,
+      sources: { events: 'degraded' } });
   });
 
   it('defaults and clamps limits, keeping newest rows last', async () => {

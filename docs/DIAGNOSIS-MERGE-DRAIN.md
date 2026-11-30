@@ -350,7 +350,7 @@ the one attempt on a base that is about to move.
 
 ## Captured merge throughput diagnostic
 
-Run `npm run dev -- fleet merge-throughput --input snapshot.json --json`
+Run `npx tsx src/cli/index.ts fleet merge-throughput --input snapshot.json --json`
 (or `telemetry merge-throughput`) to diagnose a captured window without config,
 credentials, network access or mutations. This does not collect GitHub evidence.
 The collector must supply exhaustive merge history for the stated window and

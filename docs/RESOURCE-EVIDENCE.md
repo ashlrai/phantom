@@ -26,6 +26,11 @@ in-flight reservations from the Lightning/Flash preview expiry; absent preview
 pricing evidence is unknown, never assumed free. API USD credit pools are
 tagged `api-credit`; local or unrecognized router cost classes stay unknown.
 
+Custom resource cards use the provider's mark from the brand catalog. A
+`custom-resources.v1` entry can override it with a `logo` containing an embedded
+PNG data URL (at most 4,096 characters). Remote URLs and SVGs are ignored; the
+card falls back to the catalog mark, or to a monogram for an unknown provider.
+
 ## Lane history
 
 `phm usage history --lane devin --json` reads full-resolution measured points;
@@ -37,6 +42,17 @@ polls add nothing. Devin weekly readings feed the `devin` allowance automaticall
 The Resources rail selects the last real point per hour and leaves gaps unconnected.
 Burn requires at least fifteen minutes of contiguous measurements within six hours
 in one reset window; a decrease or gap over thirty minutes breaks the window.
+
+Each lane row in the rail draws its window on the same bar as the Pools and Usage
+boards. The solid part is the share used: the amount used over the lane's limit, or
+over 100 for a percent reading. The lighter part is what the measured burn adds in
+the hours left before the reset, and the outlined part is what is left unused then.
+That projection is drawn only when the lane's reading carries its burn, its reset
+and the sensor's own forecast verdict; without them the bar stops at the share used
+and the row says `not projected`. A lane forecast to run out early fills to the end
+in amber, and a lane at its limit is red. A lane with no usage reading, a stale one,
+or usage with no limit to divide it by is hatched and shows no percentage. The
+collapsed rail draws the used and projected parts as a thin rule under each mark.
 
 Phantom keeps each account's subscription windows, native credit units, captured dollar balances, and operator estimates separate. The resource sidebar uses the same live capacity model as the resource drawer. Refreshing a reading does not renew its original observation or expiration.
 
@@ -225,9 +241,11 @@ Credit records project only their account ID, pool kind, exact amount, original 
 
 The endpoint reads fixed local stores. Opening it does not start a model, provider probe, cloud scheduler, or dispatch. Missing records mean **unknown**, not zero dollars. A recorded deadline passing does not establish a newly refreshed balance or prove that a provider actually expired a grant.
 
+In the Resources drawer the open disclosure draws one card per recorded balance: the provider mark beside the kind of balance, the account, the recorded figure, and the same usage bar the lane allowance and pool cards use. The bar's filled share is the part of the recorded grant that was gone when the balance was captured, and a sentence under it says so ("75% of the recorded grant was gone at capture"); a subscription window draws the share recorded as used. The share comes only from the two recorded figures. A balance whose grant or total is not recorded gets no bar and the line "No total is recorded, so the share spent is unknown"; a balance that is unknown, or hidden because the account is not verified, keeps its card with a hatched bar and no value. Each card counts down to its recorded deadline beside the local time, gives the age of the capture, and draws the bar faint once the deadline has passed. An API promotion counts down to the time Phantom stops new API work, and says "stopped" after it. Above the cards one line counts the balances that carry a figure out of those listed and names the first credit deadline ahead; a subscription reset is not counted as a credit deadline, and balances are never added together.
+
 ## Every-resource usage aggregate
 
-The console's **Every resource** panel (desktop Usage section and mobile Fleet screen) reads one authorized GET, `/api/verse/usage-resources`, accepting no query parameters or mutations. It returns the twelve fixed operator resources — Ultra (Cursor + Grok pool), Claude Max, claude-api gift, claude-api monthly, codex-cmp, codex-personal, Devin, zai, agy, Gemini (Workspace), local and Stacksync — each with used, limit, unit, resets-at, source and as-of, or an explicit state: `ok`, `no-reading` (a reader ran but measured nothing), `no-reader` (nothing in the repo reads that resource yet) or `unavailable` (the read failed, errored, or beat its deadline).
+The console's **Every resource** panel (desktop Usage section and mobile Fleet screen) reads one authorized GET, `/api/verse/usage-resources`, accepting no query parameters or mutations. It returns the eleven built-in resources — Ultra (Cursor + Grok pool), Claude Max, claude-api gift, claude-api monthly, codex-personal, Devin, zai, agy, Gemini (Workspace), local and Stacksync — each with used, limit, unit, resets-at, source and as-of, or an explicit state: `ok`, `no-reading` (a reader ran but measured nothing), `no-reader` (nothing in the repo reads that resource yet) or `unavailable` (the read failed, errored, or beat its deadline).
 
 Each resource is one `UsageResourceReader` in `src/core/usage/resource-usage.ts`: a small function returning the shared `UsageResourceReading` shape, or `null`. Adding a reader for an uncovered pool is a one-function change. Reader returns are boundary-checked — only finite non-negative amounts, ISO instants, and bounded printable source labels reach the wire; a malformed or oversized return degrades to `unavailable`. Reader failures are states, never thrown errors, and provider error text is never echoed. A resource with no measured value reports nulls, never a fabricated percentage or limit.
 
@@ -263,9 +281,17 @@ Run `phm capacity publish --json` on each node to refresh its local capacity
 snapshot once with that node's own local CLI authentication. Only usage metadata
 is published; credentials stay local. Exit 0 means published or already fresh,
 1 means unavailable (follow the returned recovery instruction), and 2 means bad
-arguments or configuration. Unknown usage remains ineligible; publishing does
+arguments or configuration. The JSON `state` names the outcome: `published`,
+`published-shared`, `fresh` or `dormant` on success; `unconfigured` when this
+node has no account configuration yet (a first-run state, not a lease
+conflict), and `idle`, `lease-held-elsewhere`, `sample-timeout` or `failed`
+otherwise.
+Unknown usage remains ineligible; publishing does
 not guarantee a seat qualifies. Resident daemons start the publisher at startup
-and check every minute outside tick dispatch, sampling at most every five minutes.
+and check every minute outside tick dispatch. The daemon normally waits five
+minutes between its own samples. A snapshot dated after the local clock triggers
+a fresh collection attempt through the existing lease checks. That future-dated
+snapshot is ineligible for the daemon's capacity history.
 `ASHLR_DAEMON_CAPACITY_PUBLISHER=0` disables automatic daemon publication.
 
 The Resources rail reads `<runs>/state/resource-live.json`, not `capacity.json`.
@@ -285,9 +311,8 @@ Configure `usage.liveSources` in `~/.ashlr/config.json`:
 {
   "usage": { "liveSources": {
     "codexPersonalHome": "/absolute/pool-personal",
-    "codexCmpHome": "/absolute/pool-company",
     "accountsRoot": "/absolute/accounts",
-    "codexSeatMap": { "personal-seat-id": "codex-personal", "company-seat-id": "codex-cmp" },
+    "codexSeatMap": { "personal-seat-id": "codex-personal" },
     "anthropicCost": { "adminKeyHandle": "ANTHROPIC_ADMIN_KEY", "creditUsd": 50, "windowStart": "2026-11-01T00:00:00Z" },
     "operatorPageFallback": false
   } }
@@ -298,7 +323,7 @@ Seat IDs come from configured native accounts; labels never infer billing
 identity. Multiple matching seats are ambiguous and stay unknown. Claude uses
 the single Claude seat's `seven_day` window; Codex uses the most-used native
 account window. Pool homes must pass the existing isolated-home checks.
-`PHANTOM_SENSOR_CODEX_PERSONAL_HOME`, `PHANTOM_SENSOR_CODEX_CMP_HOME` and
+`PHANTOM_SENSOR_CODEX_PERSONAL_HOME` and
 `PHANTOM_RESOURCE_LIVE_ACCOUNTS_ROOT` override the corresponding config paths.
 
 Anthropic's [cost report](https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve)
@@ -315,8 +340,8 @@ lag, and Priority Tier costs are excluded by this endpoint. The legacy endpoint
 is retained as requested; Anthropic recommends its analytics API for new clients.
 This is advisory cost evidence, not promotion attribution or permission to spend.
 
-Codex personal/CMP are ChatGPT plans: OpenAI organization costs do not measure
-their subscription allowance, so their official source is `codex-app-server`.
+Personal Codex is a ChatGPT plan: OpenAI organization costs do not measure
+its subscription allowance, so its official source is `codex-app-server`.
 Claude native evidence is `claude-usage`; admin costs are `anthropic-admin-cost`.
 Cursor has no supported resource-live source. Grok already has a native account
 probe and separate runway/app/manual evidence; no new Cursor/Grok CLI reader is
@@ -375,3 +400,10 @@ The free-preview Devin CLI models (SWE-2 Lightning and Flash) are the
 without a grant or fresh reading the projection is unknown. Home's Pools card
 uses these same rows (also on the phone) through the existing runway refresh.
 Solid is used, light is projected use, and the right mark is reset or expiry.
+
+`phm fleet usage-history` requires a quota measurement timestamp for each
+point. Dispatcher ticks can republish cached values. Status quotas with a
+missing measurement timestamp or a stale or estimated flag contribute no
+new point. Stored history and the live overlay both exclude observations
+timestamped after the report time. Prior measured history retains its original
+timestamps.

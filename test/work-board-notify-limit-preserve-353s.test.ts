@@ -109,8 +109,11 @@ describe('board notifier preserves out-of-page baselines across bounded reads (3
     // in-page item, and the snapshot must retain A and B's RECEIVED
     // baselines — a truncated read is a projection, not proof they vanished.
     pass = await run(MAPPED, ['--limit', '1']);
-    expect(pass.code).toBe(0);
-    expect(pass.report).toMatchObject({ status: 'completed', transitions: 1, planned: 1, sent: 1, queued: 1, pending: 0 });
+    expect(pass.code).toBe(1);
+    expect(pass.report).toMatchObject({
+      status: 'completed', reason: 'scan-incomplete', transitions: 1, planned: 1, sent: 1, queued: 1, pending: 0,
+      coverage: { truncated: true, inspected: 1, complete: false },
+    });
     expect(pass.report.deliveries).toEqual([
       { itemId: ID_C, state: 'BLOCKED', status: 'sent',
         evidence: 'slack-bus-note-enqueued', transport: 'unconfirmed', duplicate: false },

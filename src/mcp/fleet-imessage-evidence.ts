@@ -10,7 +10,8 @@
  *
  * Path evidence keeps its fixed owner-only transport and unsupported
  * collaborator-delivery states verbatim. Ack evidence keeps its sourceState,
- * malformedRows and deliveryProof:false verbatim: an accepted or duplicate
+ * malformedRows, matched/omitted/tailTruncated coverage and deliveryProof:false
+ * verbatim: an accepted or duplicate
  * acknowledgement is only a recorded intake receipt and never means a message
  * was sent or delivered. A throwing collector degrades to fixed unavailable
  * evidence — never raw exception text and never an invented healthy result.
@@ -126,7 +127,8 @@ export async function readFleetImessagePath(
 /**
  * Delegates to readImessageAckEvidence at the server-owned runs root and
  * returns its evidence verbatim — sourceState (ok, missing, unreadable), the
- * bounded row projection, malformedRows and deliveryProof:false. A recorded
+ * bounded row projection, malformedRows, the matched/omitted/tailTruncated
+ * coverage of the scanned window and deliveryProof:false. A recorded
  * 'accepted' or 'duplicate' acknowledgement is intake evidence only and never
  * proves a send. A throwing collector degrades to sourceState 'unavailable'
  * with null ackEvidence rather than an invented empty tail or raw error text.
