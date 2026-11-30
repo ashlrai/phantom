@@ -142,6 +142,12 @@ events with an observation or merge timestamp after report time are excluded.
 | POST | `/api/verse/leader/questions/` (QUESTION_PATH_RE or ANSWER_PATH_RE) + {questionId} + /answer | none | [AnswerLeaderQuestionResult or SubmitLeaderQuestionResult](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{"text":"Proceed"}' 'http://127.0.0.1:7777/api/verse/leader/questions/example-question/answer'` |
 | POST | `/api/verse/leader/actions/` (APPROVE_PATH_RE) + {actionId} + /approve | none | [ApproveLeaderActionResult](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{}' 'http://127.0.0.1:7777/api/verse/leader/actions/example-action/approve'` |
 
+The Leader board's conflict delta compares the current count with the latest
+earlier observation. The trend compares it with the oldest retained observation.
+History is ordered by timestamp and keeps one sample per tick. A successful
+retry replaces that tick's sample, and future-dated samples are excluded after a
+clock rollback. With no earlier observation, the delta and trend stay unknown.
+
 Usage history charts readings that name the current quota reset and were
 observed from the window start up to, but excluding, that reset. Pace and
 runway need at least two distinct observation times from that window. When
@@ -229,6 +235,14 @@ from the runs leader inbox above. See the [fleet CLI](../src/cli/fleet.ts) and
 `phm fleet status` also reports disk use and the ten largest proven cleanup
 candidates. `--json` adds typed `disk` data (`fleet.disk-attribution.v1`):
 categories, per-job entries, source health and ranked `cleanupCandidates`.
+Each category's `reclaimable` gives `bytes`, `provenBytes`, `candidates` and
+`complete`. Totals cover every candidate, including those beyond the top ten.
+Incomplete safety evidence or sizes leave `bytes: null`; `provenBytes` counts
+only fully measured safe candidates. Artifact eligibility is not assessed,
+so its reclaimable total stays unknown. Each candidate's typed `via` names
+the existing `reap-one` or `worktree-remove` mechanism; retained entries have
+`via: null`. Preview standing cleanup with `phm disk-maint --json`; it checks
+its own policy before any later apply. Status never starts a cleanup.
 Sizes are logical bytes, not promised physical savings; missing or partial
 totals are `null` with a measured lower bound. Worktrees use the census safety
 checks; job logs, publish results, prompts and notes are measured by metadata
@@ -398,6 +412,9 @@ Load per CPU uses the one-minute load average and CPU count; the Machine card
 warns above four times the CPU count. Swap and free disk are in GB. Missing or
 invalid measurements are `null` in JSON and shown as “unknown” in the card.
 Worktrees are the dispatcher's active worker worktrees, not all Git worktrees.
+Machine measurements require a readable dispatcher `last_tick` at most 60
+seconds old and at or before report time. If the admission record includes
+`ts`, it must match `last_tick`. Otherwise all measurements are unknown.
 
 The Fleet Operations deck and `phm fleet vitals` show the launch guard's reason
 from the selected runs directory's `queue/admission-ctl.json`. Missing, invalid,

@@ -118,7 +118,10 @@ export function formatOrdersReply(input: OrdersReplyInput): string {
   });
   const notes: string[] = [];
   const inbox = trace?.sources?.inbox ?? 'unknown';
-  if (inbox !== 'healthy') notes.push(`Orders: unknown (inbox ${scrub(inbox)})`);
+  // A tail-truncated inbox read still lists the orders it observed — the note
+  // names the bound as "may be incomplete" rather than claiming unknown.
+  if (trace?.inboxTailTruncated === true) notes.push('Orders may be incomplete: the inbox read covered only the recent tail.');
+  else if (inbox !== 'healthy') notes.push(`Orders: unknown (inbox ${scrub(inbox)})`);
   else if (orders.length === 0) notes.push('Orders: none');
   if (input.liveState === 'unavailable') notes.push('RUNNING not checked (live workers unavailable)');
   if (input.lanesState === 'unavailable') notes.push('BLOCKED not checked (lane holds unavailable)');

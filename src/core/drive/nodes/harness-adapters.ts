@@ -100,7 +100,7 @@ export interface HarnessSession {
 const BROWSER_ANCESTOR = /(?:^|[^a-z0-9])(?:google[ _-]?chrome|chrome|chromium|firefox|safari|microsoft[ _-]?edge|msedge|brave(?:[ _-]?browser)?|opera|vivaldi|arc|dia|comet|epiphany|librewolf|waterfox|floorp)(?=$|[^a-z0-9])/i;
 
 /** True when the session root's ancestor chain passes through a browser.
- * Rows without ppid (the pgrep+footprint fallback) cannot prove ancestry and
+ * Rows without ppid (the pgrep fallbacks) cannot prove ancestry and
  * keep the session; a missing ancestor row means the same. */
 function spawnedByBrowser(rootPid: number, byPid: ReadonlyMap<number, ProcessRow>): boolean {
   const seen = new Set<number>([rootPid]);

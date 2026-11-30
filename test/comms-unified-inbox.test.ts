@@ -227,6 +227,23 @@ describe('readUnifiedInbox sources', () => {
     expect((await read()).items.filter(i => i.source === 'imessage')).toHaveLength(0);
   });
 
+  it('degrades the imessage source when the teammate-texts read was windowed', async () => {
+    // The bounded tail left older unanswered texts unobserved: the items it
+    // did find still list, but pending is a proven floor — degraded, never
+    // a complete count passed off as fact. `sourceState` itself stays
+    // healthy for the worker/overdue circuit breakers.
+    const inbox = await read({
+      readTexts: () => ({ sourceState: 'healthy', windowed: true as const, texts: [
+        { at: new Date(now - 60_000).toISOString(), rowid: 50, senderId: 'imessage:fake0000', text: 'still waiting?', ageMinutes: 1 },
+      ] }),
+    });
+    expect(inbox.sources['imessage']).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'imessage').map(i => i.id)).toEqual(['imessage:teammate-50']);
+    // A clean read carries no coverage flags and stays healthy.
+    const clean = await read({ readTexts: () => ({ sourceState: 'healthy', texts: [] }) });
+    expect(clean.sources['imessage']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
   it('lists pending drafts only, with show/approve/reject links and no body', async () => {
     const pending = await createDraft({ to: 'ops@example.com', subject: 'fake subject', body: 'fake body must not appear', source: 'outbox/fake.eml' }, runsDir);
     const decided = await createDraft({ to: 'other@example.com', subject: 'fake other', body: 'fake body', source: 'outbox/other.eml' }, runsDir);
@@ -6890,7 +6907,7 @@ describe('readUnifiedInbox inbox acks', () => {
     state: 'pending', reason: 'no leader reply after this entry yet', ...over,
   });
   const acksRead = (entries: InboxAckReportRow[], over: Partial<InboxAcksRead> = {}): InboxAcksRead => ({
-    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', entries, malformedLedgerRows: 0,
+    inbox: 'healthy', ledger: 'healthy', replies: 'healthy', repliesWindowed: false, entries, malformedLedgerRows: 0,
     matched: entries.length, omitted: 0, tailTruncated: false, ...over,
   });
   const readAcks = (result: InboxAcksRead, extra: Partial<UnifiedInboxOptions> = {}) =>

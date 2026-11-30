@@ -283,22 +283,50 @@ describe('repeatable Mac enrollment', () => {
   });
   it('names why a registered join is not ready when no sign-in lanes were detected', async () => {
     deps.lanes.mockReturnValue([]);
-    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
     const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(out).toMatchObject({ registered: true, ready: false, lanes: [] });
     expect(out.note).toContain('no capabilities');
     expect(out.note).toContain('phm node join --json');
   });
+  it('names installed community CLIs and the explicit --caps join when no lanes were detected', async () => {
+    // A member whose only agent tools are community harnesses (aider, gemini,
+    // ...) still has a way onto the pool: an explicit join advertises exactly
+    // the caps it names. The enrollment reply names the installed CLIs — the
+    // same installedClis field the standalone join reports — and the note
+    // prints that join instead of leaving provider sign-in as the only fix.
+    deps.lanes.mockReturnValue([]);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => ['aider', 'gemini'] })).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: false, lanes: [], installedClis: ['aider', 'gemini'] });
+    expect(out.note).toContain('aider, gemini');
+    expect(out.note).toContain('phm node join --node air --caps aider,gemini --slots 2 --json');
+    expect(out.note).toContain('phm node join --json');
+  });
+  it('still names the generic --caps path when no community CLI is installed', async () => {
+    deps.lanes.mockReturnValue([]);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: false });
+    expect(out.installedClis).toBeUndefined();
+    expect(out.note).toContain('phm node join --node air --caps <cap[,cap]> --slots 2 --json');
+  });
+  it('reports installedClis on a ready join without a readiness note', async () => {
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => ['goose'] })).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: true, installedClis: ['goose'] });
+    expect(out.note).toBeUndefined();
+  });
   it('names the capacity hold keeping a registered join from taking work', async () => {
     deps.capacity.mockReturnValue({ slots: 0, held: 'memory-pressure' });
-    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
     const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(out).toMatchObject({ registered: true, ready: false });
     expect(out.note).toContain('memory pressure');
     expect(out.note).toContain('phm node measure');
   });
   it('keeps a ready join quiet and still warns when the probe release fails', async () => {
-    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
     const ready = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(ready).toMatchObject({ registered: true, ready: true });
     expect(ready.note).toBeUndefined();
@@ -307,9 +335,32 @@ describe('repeatable Mac enrollment', () => {
       return { demoted: false, result: verb === 'join' ? { session: 3 } : { nodes: [] } };
     });
     deps.lanes.mockReturnValue([]);
-    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--json'], { installedClis: () => [] })).toBe(0);
     const both = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
     expect(both.note).toContain('node-already-live once');
     expect(both.note).toContain('no capabilities');
+  });
+  it('names the reviewed-runner recipe on first enrollment and on a runner-less worker call', async () => {
+    // `next` prints a placeholder --runner path; first enrollment is the
+    // moment the runner question exists, so the note names the recipe doc
+    // instead of leaving the command unrunnable for a new contributor.
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(0);
+    const first = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(first).toMatchObject({ registered: true });
+    expect(first.note).toContain('docs/NODES.md');
+    expect(first.note).toContain('--runner');
+    // A repeat join on a configured Mac does not repeat the setup note.
+    deps.read.mockReturnValue(config);
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const again = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(again).toMatchObject({ registered: true, ready: true });
+    expect(again.note).toBeUndefined();
+    // The worker refusal names the same recipe rather than the bare flag.
+    expect(await cmdNodePool('worker', ['--json'])).toBe(2);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out.error.code).toBe('usage');
+    expect(out.error.message).toContain('--runner');
+    expect(out.error.message).toContain('docs/NODES.md');
   });
 });

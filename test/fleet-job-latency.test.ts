@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,13 +12,15 @@ const fixture = 'test/fixtures/job-latency/jobs.jsonl';
 const gitFixture = 'test/fixtures/job-latency/git-observations.jsonl';
 afterEach(() => vi.restoreAllMocks());
 
-it('reads observations from real local Git calls and reports a held index lock', async () => {
+it.each([undefined, '   ', 'configured'])('reads local Git observations with ASHLR_RUNS_DIR %j', async (runsSetting) => {
   const cwd = await mkdtemp(join(tmpdir(), 'phantom-git-observations-'));
   const wt = join(cwd, 'wt');
   const git = async (...args: string[]) => (await defaultGitRunner('git', args, { cwd })).code;
   const home = await mkdtemp(join(tmpdir(), 'phantom-git-observations-home-'));
+  const defaultRuns = join(home, '.ashlr-runs');
+  const configuredRuns = join(home, 'fleet-runs');
   vi.stubEnv('HOME', home);
-  vi.stubEnv('ASHLR_RUNS_DIR', undefined);
+  vi.stubEnv('ASHLR_RUNS_DIR', runsSetting === 'configured' ? configuredRuns : runsSetting);
   try {
     expect(await git('init', '-q')).toBe(0);
     expect(await git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--allow-empty', '-m', 'initial')).toBe(0);
@@ -28,6 +30,9 @@ it('reads observations from real local Git calls and reports a held index lock',
     expect(await git('push', '.', 'HEAD:refs/heads/observed')).toBe(0);
     await writeFile(join(cwd, '.git', 'index.lock'), '');
     expect(await git('add', '.')).not.toBe(0);
+    const runsDir = runsSetting === 'configured' ? configuredRuns : defaultRuns;
+    await access(join(runsDir, 'metrics', 'jobs.jsonl'));
+    if (runsSetting === 'configured') await expect(access(defaultRuns)).rejects.toMatchObject({ code: 'ENOENT' });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetJobLatency(['--json'])).toBe(0);
     const report: ReturnType<typeof jobLatency> = JSON.parse(log.mock.calls[0]![0] as string);
@@ -38,6 +43,10 @@ it('reads observations from real local Git calls and reports a held index lock',
       { operation: 'fetch', timed_samples: 1, retries: { samples: 1, total: 0 } },
       { operation: 'push', timed_samples: 1, retries: { samples: 1, total: 0 } },
     ]);
+    expect(await cmdPulse(['merge-latency', '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'pulse.merge-latency.v1', known: true });
+    expect(await cmdFleetJobLatency(['--jobs', fixture, '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ jobs: 3 });
   } finally {
     vi.unstubAllEnvs();
     await rm(cwd, { recursive: true, force: true });
@@ -218,6 +227,25 @@ it('preserves repeated Git-operation measurements without a timestamp', () => {
 });
 
 const start = '2026-01-01T00:00:00Z', end = '2026-01-01T00:01:00Z';
+it('excludes no-launch receipts from both latency reports', () => {
+  const rows = [
+    event('launch', start),
+    event('finish', end),
+    event('publish', end),
+    event('merged', '2026-01-01T00:02:00Z'),
+  ];
+  const skipped = { event: 'outcome', state: 'DONE-NOOP', launched: false, ts: start };
+  const ledger = (entries: readonly object[]) => entries.map(row => JSON.stringify(row)).join('\n');
+  const actual = ledger([
+    ...rows,
+    { ...skipped, job: 'retired-before-launch' },
+    { ...rows[0], ...skipped },
+  ]);
+  for (const report of [jobLatency, mergeQueueLatency]) {
+    expect(report(actual)).toEqual(report(ledger(rows)));
+  }
+});
+
 it('keeps phases that span a recorded relaunch unmeasured', () => {
   const firstLaunch = event('launch', start);
   const relaunch = event('launch', end);
@@ -419,6 +447,35 @@ it('uses actual merge time, aliases and shuffled events without counting duplica
     ['check_wait', 60, 1, 0], ['ci', 60, 1, 0], ['merge', 60, 1, 0], ['open_to_merge', 180, 1, 0],
   ]);
   expect(mergeQueueLatency([event('ci_start', start), event('ci_complete', start)].map(row => JSON.stringify(row)).join('\n')).phases[1]?.total_seconds).toBe(0);
+});
+
+it.each([
+  { type: 'published' },
+  { source: 'metrics-outcomes-reconciler', mergedAt: 'invalid-date' },
+])('does not use the publish timestamp of a terminal receipt (%j)', terminal => {
+  const prUrl = 'https://github.com/acme/phantom/pull/1';
+  const text = [
+    { ...event('publish', start), prUrl },
+    { ...event('ci_complete', start), prUrl },
+    { job: 'attempt-1', outcome: 'MERGED', ts: start, prUrl, ...terminal },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  for (const report of [jobLatency(text), mergeQueueLatency(text)]) {
+    for (const phase of report.phases.filter(row => ['merge', 'open_to_merge'].includes(row.phase))) {
+      expect(phase).toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+    }
+  }
+});
+
+it('retains undated close receipts as possible intervening PR evidence', () => {
+  const text = [
+    { ...event('publish', start), url: 'https://github.com/acme/phantom/pull/1' },
+    { ...event('publish', '2025-12-31T23:59:59Z'), outcome: 'CLOSED', url: 'https://github.com/acme/phantom/pull/2' },
+    event('merged', end),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  expect(mergeQueueLatency(text).phases.find(phase => phase.phase === 'open_to_merge'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
 });
 
 it('withholds phases whose boundaries name different pull requests', () => {

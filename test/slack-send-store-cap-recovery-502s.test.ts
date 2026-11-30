@@ -32,7 +32,12 @@ describe('Slack send-store cap recovery preserves exact request evidence', () =>
         ts: `179452000${i + 3}.000001`, digest: payloads[1], clientId: payloads[1] }));
       const messages: Record<string, unknown> = Object.fromEntries(keys.map((key, i) => [key, replies[i]]));
       if (cap === 'rows') {
-        for (let i = 0; i < 1022; i++) messages[i.toString(16).padStart(64, '0')] = replies[0];
+        // Fill the store with distinct physical replies so this case isolates the row cap.
+        for (let i = 0; i < 1022; i++) {
+          messages[i.toString(16).padStart(64, '0')] = {
+            ...replies[0], ts: `1794520003.${String(i + 2).padStart(6, '0')}`,
+          };
+        }
       }
       const save = (rows: Record<string, unknown>, padding = '') => {
         const bytes = JSON.stringify({ version: 1, messages: rows, padding });
@@ -56,7 +61,7 @@ describe('Slack send-store cap recovery preserves exact request evidence', () =>
       expect(boundary.sends.receipts).toHaveLength(cap === 'rows' ? 1024 : 2);
       expect(boundary.trace.rows.map(row => [row.outcome, row.replyTs])).toEqual(replies.map(row => ['answered', row.ts]));
       if (cap === 'rows') {
-        messages['f'.repeat(64)] = replies[1];
+        messages['f'.repeat(64)] = { ...replies[1], ts: '1794520004.000002' };
         expect(Object.keys(messages)).toHaveLength(1025);
         expect(save(messages)).toBeLessThan(1024 * 1024);
       } else {

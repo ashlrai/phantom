@@ -3691,8 +3691,225 @@ export function verifyForceRequested(argv, env = process.env) {
   return /^(?:1|true|yes|on)$/i.test(env.PHANTOM_VERIFY_FORCE ?? '');
 }
 
+/**
+ * Build one spawn-check spec. `preflight(ctx)` returns the interpreter gate
+ * ({ok, reason} or {ok, exe}/{ok, preprocess}/null when the check needs no
+ * probe); a failed gate prints the same SKIP line the inline blocks did and
+ * counts as a pass. `run(ctx, gate)` is the check itself.
+ */
+function spawnSyntaxSpec(id, filesKey, label, emptyReason, shardable, preflight, run) {
+  const spec = {
+    id,
+    filesKey,
+    shardable: shardable === true,
+    label,
+    emptyLine: `PASS ${label} skipped: ${emptyReason}`,
+    passLine: `PASS ${label}`,
+  };
+  spec.run = (ctx) => {
+    if (ctx.files.length === 0) {
+      console.log(spec.emptyLine);
+      return true;
+    }
+    const gate = preflight(ctx);
+    if (gate && !gate.ok) {
+      console.log(`SKIP ${spec.label}: ${gate.reason}`);
+      return true;
+    }
+    return run(ctx, gate ?? {});
+  };
+  return spec;
+}
+
+// Canonical print order: main() has always emitted these checks in this
+// sequence, and the parallel path replays merged results in the same order.
+const SYNTAX_SPAWN_CHECKS = [
+  spawnSyntaxSpec('python', 'python', 'python syntax check', 'no python change', false,
+    () => pythonPreflight(), ({ root, files }) => runPythonSyntaxCheck(root, files)),
+  spawnSyntaxSpec('shell', 'shell', 'shell syntax check', 'no shell change', false,
+    () => shellPreflight(), ({ root, files }) => runShellSyntaxCheck(root, files)),
+  spawnSyntaxSpec('perl', 'perl', 'perl syntax check', 'no perl change', true,
+    () => perlPreflight(), ({ root, files }) => runPerlSyntaxCheck(root, files)),
+  spawnSyntaxSpec('powershell', 'powershell', 'powershell syntax check', 'no powershell change', true,
+    () => powershellPreflight(), ({ root, files }, gate) => runPowerShellSyntaxCheck(root, files, gate.exe)),
+  spawnSyntaxSpec('node', 'node', 'node syntax check', 'no node-shebang script changed', true,
+    () => null, ({ root, files }) => runNodeSyntaxCheck(root, files)),
+  spawnSyntaxSpec('bats', 'bats', 'bats syntax check', 'no bats change', true,
+    () => batsPreflight(), ({ root, files }, gate) => runBatsSyntaxCheck(root, files, gate.preprocess)),
+  spawnSyntaxSpec('detached', 'detached', 'detached script syntax check', 'no script change under src/raycast/ or examples/universe-site/', false,
+    ({ root }) => parserPackagePreflight(root, 'typescript'), ({ root, files }) => runDetachedScriptCheck(root, files)),
+  spawnSyntaxSpec('xml', 'xml', 'xml syntax check', 'no xml, plist or svg change', false,
+    () => pythonPreflight(spawnSync, 'changed XML files'), ({ root, files }) => runXmlSyntaxCheck(root, files)),
+  spawnSyntaxSpec('rust', 'rust', 'rust syntax check', 'no rust change', true,
+    () => rustPreflight(), ({ root, files }) => runRustSyntaxCheck(root, files)),
+  spawnSyntaxSpec('swift', 'swift', 'swift syntax check', 'no swift change', true,
+    () => swiftPreflight(), ({ root, files }) => runSwiftSyntaxCheck(root, files)),
+  spawnSyntaxSpec('yaml', 'yaml', 'yaml syntax check', 'no yaml or cff change', false,
+    ({ root }) => parserPackagePreflight(root, 'yaml'), ({ root, files }) => runYamlSyntaxCheck(root, files)),
+  spawnSyntaxSpec('toml', 'toml', 'toml syntax check', 'no toml or Cargo.lock change', false,
+    ({ root }) => parserPackagePreflight(root, 'smol-toml'), ({ root, files }) => runTomlSyntaxCheck(root, files)),
+  spawnSyntaxSpec('css', 'css', 'css syntax check', 'no css change', false,
+    ({ root }) => cssParserPreflight(root), ({ root, files }) => runCssSyntaxCheck(root, files)),
+  spawnSyntaxSpec('patch', 'patch', 'patch syntax check', 'no patch or diff change', true,
+    () => null, ({ root, files }) => runPatchSyntaxCheck(root, files)),
+  spawnSyntaxSpec('html', 'html', 'html payload syntax check', 'no html change', false,
+    ({ root }) => htmlPayloadPreflight(root), ({ root, files }) => runHtmlPayloadCheck(root, files)),
+  spawnSyntaxSpec('mdc', 'mdc', 'mdc frontmatter syntax check', 'no .mdc change', false,
+    ({ root }) => parserPackagePreflight(root, 'yaml'), ({ root, files }) => runMdcSyntaxCheck(root, files)),
+];
+
+const SYNTAX_SPAWN_CHECKS_BY_ID = Object.fromEntries(SYNTAX_SPAWN_CHECKS.map((spec) => [spec.id, spec]));
+
+/** Parallel syntax workers: enough to overlap interpreter startups, bounded so a polyglot diff cannot stampede the host. */
+const SYNTAX_CHECK_WORKER_CONCURRENCY = 6;
+/** A shard bigger than this many files splits again; below it worker startup costs more than the serial loop saves. */
+const SYNTAX_SHARD_MIN_FILES = 8;
+const SYNTAX_SHARD_MAX = 6;
+/** A wedged interpreter must not stall verification forever; the per-spawn timeouts inside each check still apply first. */
+const SYNTAX_CHILD_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Split a shardable check's file list into contiguous chunks. Non-shardable
+ * checks and short lists stay whole; longer lists fan out to at most
+ * SYNTAX_SHARD_MAX chunks so per-file interpreter spawns (swiftc -parse,
+ * pwsh, perl -c, node --check, rustfmt, git apply --stat, bats preprocess)
+ * overlap instead of serializing.
+ */
+export function planSyntaxShards(files, shardable) {
+  if (!shardable || files.length < SYNTAX_SHARD_MIN_FILES) return [files];
+  const count = Math.min(SYNTAX_SHARD_MAX, Math.ceil(files.length / SYNTAX_SHARD_MIN_FILES));
+  const size = Math.ceil(files.length / count);
+  const shards = [];
+  for (let index = 0; index < files.length; index += size) shards.push(files.slice(index, index + size));
+  return shards;
+}
+
+/**
+ * Merge one shardable check's per-shard child results into the verdict the
+ * serial run would have printed: identical SKIP lines collapse to one (the
+ * preflight is deterministic, so every shard reports the same skip), per-file
+ * PASS lines collapse to a single trailing PASS when every shard passed, and
+ * FAIL lines — already path-qualified — are kept from every failing shard.
+ * A skipped check never earns the PASS line.
+ */
+export function mergeSyntaxShardResults(spec, shardResults) {
+  const ok = shardResults.every((result) => result.ok);
+  const entries = [];
+  const seenSkips = new Set();
+  for (const result of shardResults) {
+    for (const entry of result.entries) {
+      if (entry.text === spec.passLine) continue;
+      if (entry.stream === 'log' && entry.text.startsWith('SKIP ')) {
+        if (seenSkips.has(entry.text)) continue;
+        seenSkips.add(entry.text);
+      }
+      entries.push(entry);
+    }
+  }
+  const skipped = entries.some((entry) => entry.stream === 'log' && entry.text.startsWith('SKIP '));
+  if (ok && !skipped) entries.push({ stream: 'log', text: spec.passLine });
+  return { ok, entries };
+}
+
+/** Read the worker task JSON ({root, files}) from stdin. */
+function readSyntaxWorkerInput() {
+  return new Promise((resolvePromise, reject) => {
+    let data = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      data += chunk;
+      if (data.length > 8 * 1024 * 1024) {
+        process.stdin.destroy();
+        reject(new Error('syntax worker input exceeds 8 MiB'));
+      }
+    });
+    process.stdin.on('end', () => resolvePromise(data));
+    process.stdin.on('error', reject);
+  });
+}
+
+/**
+ * `--syntax-worker --check=<id>` mode: run one spec's syntax check on the
+ * file list read from stdin and exit 0/1. The child's stdout/stderr are the
+ * check's own output streams, so the parent replays them verbatim — this is
+ * the same code path the sequential run uses, just in a child process.
+ */
+async function runSyntaxWorkerMode() {
+  const id = process.argv.find((arg) => arg.startsWith('--check='))?.slice('--check='.length);
+  const spec = SYNTAX_SPAWN_CHECKS_BY_ID[id];
+  if (!spec || typeof spec.run !== 'function') {
+    console.error(`FAIL syntax worker: unknown check '${id ?? ''}'`);
+    process.exitCode = 2;
+    return;
+  }
+  let input;
+  try {
+    input = JSON.parse(await readSyntaxWorkerInput());
+  } catch (error) {
+    console.error(`FAIL syntax worker: bad task input: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 2;
+    return;
+  }
+  const files = Array.isArray(input?.files) ? input.files.filter((file) => typeof file === 'string') : [];
+  const root = typeof input?.root === 'string' && input.root.length > 0 ? input.root : process.cwd();
+  let ok = true;
+  try {
+    ok = Boolean(spec.run({ root, files }));
+  } catch (error) {
+    console.error(`FAIL ${spec.label}: ${error?.stack ?? error}`);
+    ok = false;
+  }
+  if (!ok) process.exitCode = 1;
+}
+
+/**
+ * Run one syntax-check task in a child verify-changed process and return its
+ * verdict as pool entries. stdout lines become 'log' entries and stderr lines
+ * 'err' entries — the same stream split spawnResultEntries applies to the
+ * typecheck jobs. A spawn failure or empty failed run still reports FAIL so a
+ * dead worker can never pass silently.
+ */
+function runSyntaxChild(root, task) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--syntax-worker', `--check=${task.spec.id}`], {
+      cwd: root, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    }, SYNTAX_CHILD_TIMEOUT_MS);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const finish = (ok, extra = []) => {
+      clearTimeout(timer);
+      const toLines = (text, stream) => {
+        const trimmed = text.trimEnd();
+        return trimmed.length === 0 ? [] : trimmed.split('\n').map((line) => ({ stream, text: line }));
+      };
+      const entries = [
+        ...toLines(stdout, 'log'),
+        ...toLines(stderr, 'err'),
+        ...extra,
+      ];
+      if (!ok && entries.length === 0) entries.push({ stream: 'log', text: `FAIL ${task.spec.label}` });
+      resolvePromise({ ok, entries });
+    };
+    child.on('error', (error) => finish(false, [{ stream: 'err', text: error.message }]));
+    child.on('close', (code) => finish(code === 0));
+    child.stdin.on('error', () => { /* child died before reading; close reports the failure */ });
+    child.stdin.end(JSON.stringify({ root, files: task.files }));
+  });
+}
+
 async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  if (process.argv.includes('--syntax-worker')) {
+    await runSyntaxWorkerMode();
+    return;
+  }
   let comparison;
   let dedupe = null;
   try {
@@ -3818,6 +4035,52 @@ async function main() {
       }
     }
   }
+  // The spawn-based syntax checks below are independent read-only probes.
+  // When two or more have files to check, run them as parallel child
+  // processes — shardable per-file checks (swiftc, pwsh, perl -c, node
+  // --check, rustfmt, git apply --stat, bats) fan out per file chunk —
+  // started here so their interpreter startups overlap the docs, lint and
+  // inline-check work ahead of the typecheck phase. With zero or one
+  // applicable check the sequential path below runs byte-identically to
+  // before, and empty checks always keep their inline skip lines.
+  const syntaxFiles = {
+    python: pythonFiles,
+    shell: shellFiles,
+    perl: perlFiles,
+    powershell: powershellFiles,
+    node: nodeFiles,
+    bats: selection.batsFiles,
+    detached: selection.detachedScriptFiles,
+    xml: selection.xmlFiles,
+    rust: selection.rustFiles,
+    swift: selection.swiftFiles,
+    yaml: selection.yamlFiles,
+    toml: selection.tomlFiles,
+    css: selection.cssFiles,
+    patch: selection.patchFiles,
+    html: selection.htmlFiles,
+    mdc: selection.mdcFiles,
+  };
+  const syntaxPlan = SYNTAX_SPAWN_CHECKS
+    .map((spec) => ({ spec, files: syntaxFiles[spec.filesKey], shards: planSyntaxShards(syntaxFiles[spec.filesKey], spec.shardable) }))
+    .filter((entry) => entry.files.length > 0);
+  const syntaxParallel = syntaxPlan.length >= 2;
+  const syntaxPool = syntaxParallel
+    ? runCheckPool(
+        syntaxPlan.flatMap((entry) => entry.shards.map((files) => ({ spec: entry.spec, files })))
+          .map((task) => ({
+            label: `syntax ${task.spec.id}`,
+            run: () => runSyntaxChild(root, task),
+          })),
+        SYNTAX_CHECK_WORKER_CONCURRENCY,
+      )
+    : null;
+  /** Sequential path: run the spec inline (prints at its canonical position); parallel path defers non-empty checks to the pool. */
+  const spawnSyntaxStep = (spec) => {
+    const files = syntaxFiles[spec.filesKey];
+    if (syntaxParallel && files.length > 0) return;
+    if (!spec.run({ root, files })) process.exitCode = 1;
+  };
   if (selection.docsCheck) {
     const docsPreflight = docsCheckPreflight(root);
     if (!docsPreflight.ok) {
@@ -3872,71 +4135,13 @@ async function main() {
   } else {
     console.log('PASS eslint skipped: no lintable file changed');
   }
-  if (pythonFiles.length === 0) {
-    console.log('PASS python syntax check skipped: no python change');
-  } else {
-    const python = pythonPreflight();
-    if (!python.ok) {
-      console.log(`SKIP python syntax check: ${python.reason}`);
-    } else if (!runPythonSyntaxCheck(root, pythonFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (shellFiles.length === 0) {
-    console.log('PASS shell syntax check skipped: no shell change');
-  } else {
-    const shell = shellPreflight();
-    if (!shell.ok) {
-      console.log(`SKIP shell syntax check: ${shell.reason}`);
-    } else if (!runShellSyntaxCheck(root, shellFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (perlFiles.length === 0) {
-    console.log('PASS perl syntax check skipped: no perl change');
-  } else {
-    const perl = perlPreflight();
-    if (!perl.ok) {
-      console.log(`SKIP perl syntax check: ${perl.reason}`);
-    } else if (!runPerlSyntaxCheck(root, perlFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (powershellFiles.length === 0) {
-    console.log('PASS powershell syntax check skipped: no powershell change');
-  } else {
-    const powershell = powershellPreflight();
-    if (!powershell.ok) {
-      console.log(`SKIP powershell syntax check: ${powershell.reason}`);
-    } else if (!runPowerShellSyntaxCheck(root, powershellFiles, powershell.exe)) {
-      process.exitCode = 1;
-    }
-  }
-  if (nodeFiles.length === 0) {
-    console.log('PASS node syntax check skipped: no node-shebang script changed');
-  } else if (!runNodeSyntaxCheck(root, nodeFiles)) {
-    process.exitCode = 1;
-  }
-  if (selection.batsFiles.length === 0) {
-    console.log('PASS bats syntax check skipped: no bats change');
-  } else {
-    const bats = batsPreflight();
-    if (!bats.ok) {
-      console.log(`SKIP bats syntax check: ${bats.reason}`);
-    } else if (!runBatsSyntaxCheck(root, selection.batsFiles, bats.preprocess)) {
-      process.exitCode = 1;
-    }
-  }
-  if (selection.detachedScriptFiles.length === 0) {
-    console.log('PASS detached script syntax check skipped: no script change under src/raycast/ or examples/universe-site/');
-  } else {
-    const detached = parserPackagePreflight(root, 'typescript');
-    if (!detached.ok) {
-      console.log(`SKIP detached script syntax check: ${detached.reason}`);
-    } else if (!runDetachedScriptCheck(root, selection.detachedScriptFiles)) {
-      process.exitCode = 1;
-    }
-  }
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.python);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.shell);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.perl);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.powershell);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.node);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.bats);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.detached);
   if (selection.jsonFiles.length === 0) {
     console.log('PASS json syntax check skipped: no json, webmanifest or tsbuildinfo change');
   } else if (!runJsonSyntaxCheck(root, selection.jsonFiles)) {
@@ -3952,101 +4157,25 @@ async function main() {
   } else if (!runEncodedPayloadCheck(root, selection.encodingFiles)) {
     process.exitCode = 1;
   }
-  if (selection.xmlFiles.length === 0) {
-    console.log('PASS xml syntax check skipped: no xml, plist or svg change');
-  } else {
-    const python = pythonPreflight(spawnSync, 'changed XML files');
-    if (!python.ok) {
-      console.log(`SKIP xml syntax check: ${python.reason}`);
-    } else if (!runXmlSyntaxCheck(root, selection.xmlFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (selection.rustFiles.length === 0) {
-    console.log('PASS rust syntax check skipped: no rust change');
-  } else {
-    const rust = rustPreflight();
-    if (!rust.ok) {
-      console.log(`SKIP rust syntax check: ${rust.reason}`);
-    } else if (!runRustSyntaxCheck(root, selection.rustFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (selection.swiftFiles.length === 0) {
-    console.log('PASS swift syntax check skipped: no swift change');
-  } else {
-    const swift = swiftPreflight();
-    if (!swift.ok) {
-      console.log(`SKIP swift syntax check: ${swift.reason}`);
-    } else if (!runSwiftSyntaxCheck(root, selection.swiftFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (selection.yamlFiles.length === 0) {
-    console.log('PASS yaml syntax check skipped: no yaml or cff change');
-  } else {
-    const yaml = parserPackagePreflight(root, 'yaml');
-    if (!yaml.ok) {
-      console.log(`SKIP yaml syntax check: ${yaml.reason}`);
-    } else if (!runYamlSyntaxCheck(root, selection.yamlFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (selection.tomlFiles.length === 0) {
-    console.log('PASS toml syntax check skipped: no toml or Cargo.lock change');
-  } else {
-    const toml = parserPackagePreflight(root, 'smol-toml');
-    if (!toml.ok) {
-      console.log(`SKIP toml syntax check: ${toml.reason}`);
-    } else if (!runTomlSyntaxCheck(root, selection.tomlFiles)) {
-      process.exitCode = 1;
-    }
-  }
-  if (selection.cssFiles.length === 0) {
-    console.log('PASS css syntax check skipped: no css change');
-  } else {
-    const css = cssParserPreflight(root);
-    if (!css.ok) {
-      console.log(`SKIP css syntax check: ${css.reason}`);
-    } else if (!runCssSyntaxCheck(root, selection.cssFiles)) {
-      process.exitCode = 1;
-    }
-  }
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.xml);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.rust);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.swift);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.yaml);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.toml);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.css);
   if (selection.snapFiles.length === 0) {
     console.log('PASS snap syntax check skipped: no snapshot change');
   } else if (!runSnapSyntaxCheck(root, selection.snapFiles)) {
     process.exitCode = 1;
   }
-  if (selection.patchFiles.length === 0) {
-    console.log('PASS patch syntax check skipped: no patch or diff change');
-  } else if (!runPatchSyntaxCheck(root, selection.patchFiles)) {
-    process.exitCode = 1;
-  }
-  if (selection.htmlFiles.length === 0) {
-    console.log('PASS html payload syntax check skipped: no html change');
-  } else {
-    const html = htmlPayloadPreflight(root);
-    if (!html.ok) {
-      console.log(`SKIP html payload syntax check: ${html.reason}`);
-    } else if (!runHtmlPayloadCheck(root, selection.htmlFiles)) {
-      process.exitCode = 1;
-    }
-  }
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.patch);
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.html);
   if (selection.seatbeltFiles.length === 0) {
     console.log('PASS seatbelt syntax check skipped: no .sb change');
   } else if (!runSeatbeltSyntaxCheck(root, selection.seatbeltFiles)) {
     process.exitCode = 1;
   }
-  if (selection.mdcFiles.length === 0) {
-    console.log('PASS mdc frontmatter syntax check skipped: no .mdc change');
-  } else {
-    const mdc = parserPackagePreflight(root, 'yaml');
-    if (!mdc.ok) {
-      console.log(`SKIP mdc frontmatter syntax check: ${mdc.reason}`);
-    } else if (!runMdcSyntaxCheck(root, selection.mdcFiles)) {
-      process.exitCode = 1;
-    }
-  }
+  spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.mdc);
   if (selection.binaryFiles.length === 0) {
     console.log('PASS binary asset check skipped: no binary asset change');
   } else if (!runBinaryAssetCheck(root, selection.binaryFiles)) {
@@ -4105,6 +4234,23 @@ async function main() {
   } catch (error) {
     console.error(`FAIL tsc cache: ${error.message}`);
     process.exitCode = 1;
+  }
+  // Deferred spawn-check verdicts print here — after the typecheck phase they
+  // overlapped — in the checks' canonical order. Shardable checks merge their
+  // per-file chunks back into the single PASS/FAIL verdict the serial run
+  // printed; every other check replays its child's own output verbatim.
+  if (syntaxPool) {
+    const results = await syntaxPool;
+    let cursor = 0;
+    for (const entry of syntaxPlan) {
+      const shardResults = results.slice(cursor, cursor + entry.shards.length);
+      cursor += entry.shards.length;
+      const merged = entry.shards.length === 1
+        ? shardResults[0]
+        : mergeSyntaxShardResults(entry.spec, shardResults);
+      printCheckEntries(merged.entries);
+      if (!merged.ok) process.exitCode = 1;
+    }
   }
   if (dedupe && !process.exitCode) {
     try {

@@ -303,11 +303,14 @@ pass, never a guessed deadline. Coverage is the same bounded tail
 recorded, nothing owed); an unreadable inbox or ack ledger `unavailable`
 — pending is unknown, never an empty ack state passed off as fact; a
 partially readable reply journal `degraded` — pending rows may include
-entries a leader reply already answered, so the set is an upper bound.
-The shared read states its own window: `matched` counts the tail entries
-before `--limit`, `omitted` the ones beyond the shown page and
-`tailTruncated` whether the 256 KiB tail bound cut older history — each
-null when its store is unreadable, never an invented count.
+entries a leader reply already answered, so the set is an upper bound; a
+reply journal whose own tail bound cut older replies degrades the same
+way, with `repliesWindowed` keeping the windowed-vs-unreadable
+distinction. The shared read states its own window: `matched` counts the
+tail entries before `--limit`, `omitted` the ones beyond the shown page,
+`tailTruncated` whether the 256 KiB tail bound cut older inbox history and
+`repliesWindowed` whether a reply journal's tail bound cut older replies —
+each null when its store is unreadable, never an invented count.
 Deep links `phm fleet inbox-acks --flush`, `phm fleet inbox-acks` and
 `phm comms inbox read`,
 outbound drafts awaiting approval — `phm drafts` items plus pending
@@ -574,7 +577,8 @@ Gmail archive-plan overages, LinkedIn messages saved as
 JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
 comms questions/approvals from the request queue (`~/.ashlr/comms/requests.jsonl`,
-the same store `phm comms status` counts — a sent one is the single
+the same store `phm comms status` counts and `phm comms requests` reads in
+full — answered, expired and report rows included — a sent one is the single
 outstanding slot Mason's numbered reply or button tap resolves and lists as a
 blocking warn, a pending one is queued behind it; informational reports never
 await a reply and never list, and `expiresAt` is the real TTL deadline
