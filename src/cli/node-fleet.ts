@@ -581,9 +581,17 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       job?.secrets?.length ? `secrets ${job.secrets.join(',')}` : null,
     ].filter((fact): fact is string => fact !== null);
     const lease = `--job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
+    // A one-shot renew only buys the 30-second lease. Real work (a pack or
+    // embedded task) names `renew --watch` on the lease line and again as its
+    // own hint. A connectivity ping finishes inside the window, so neither
+    // line mentions --watch.
+    const hasWork = job?.pack !== undefined || (typeof job?.task?.text === 'string' && job.task.text.length > 0);
+    const expiry = `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}.`;
     const lines = [
       `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
-      `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry; pass the token to every effect.`,
+      hasWork
+        ? `${expiry} The claim lapses 30 seconds after the last renew — add --watch to the renew command below to keep it (and this session) alive while the job runs. Pass the token to every effect.`
+        : `${expiry} Renew before expiry; pass the token to every effect.`,
     ];
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
@@ -599,12 +607,6 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // this session; a temporary one releases plainly and stays retryable.
     lines.push('', `Run: phm node renew ${lease}`, `Done? Run: phm node complete ${lease} --result <text>`,
       `Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
-    // A one-shot renew only buys the 30-second lease: the claim and this node's
-    // session both lapse without another, so real work needs the keep-alive
-    // form — the same `renew --watch` docs/add-a-computer.md names for work
-    // over the lease window. The connectivity ping finishes inside it and
-    // skips the hint; a job with a pack or embedded task is real work.
-    const hasWork = job?.pack !== undefined || (typeof job?.task?.text === 'string' && job.task.text.length > 0);
     if (hasWork) lines.push(`Work taking over 30 seconds? Keep the lease and this session alive in a spare terminal: phm node renew ${lease} --watch`);
     return lines.join('\n');
   }
