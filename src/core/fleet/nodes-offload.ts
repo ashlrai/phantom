@@ -50,16 +50,16 @@ export const NODES_OFFLOAD_EVENT_SCHEMA = 'phantom.nodes-offload-event.v1';
 const NODES_OFFLOAD_SETTING_SCHEMA = 'phantom.nodes-offload-setting.v1';
 
 export type HoldReason = 'load' | 'memory';
-export interface HostGuard {
+interface HostGuard {
   /** busy: this computer would hold a launch. fine: it would launch. unknown: a reading is missing and nothing says busy. */
   state: 'busy' | 'fine' | 'unknown';
   reasons: HoldReason[];
   /** Plain words. */
   why: string;
 }
-export interface OffloadMove { job: string; lane: string; node: string; reasons: HoldReason[]; why: string }
-export interface OffloadStay { job: string; lane: string; why: string }
-export interface NodesOffload {
+interface OffloadMove { job: string; lane: string; node: string; reasons: HoldReason[]; why: string }
+interface OffloadStay { job: string; lane: string; why: string }
+interface NodesOffload {
   schema: typeof NODES_OFFLOAD_SCHEMA;
   schemaVersion: 1;
   asOf: string;
@@ -77,7 +77,7 @@ export interface NodesOffload {
   /** Gaps in the evidence, in plain words. */
   reasons: string[];
 }
-export interface NodesOffloadEvent {
+interface NodesOffloadEvent {
   schema: typeof NODES_OFFLOAD_EVENT_SCHEMA;
   schemaVersion: 1;
   at: string;
@@ -110,7 +110,7 @@ export function assessHostGuard({ load, admission, memory }: HostGuardInputs): H
 
 // ── Pure: which ready jobs would move, and where ───────────────────────────────────────────────────────────
 
-export interface OffloadInputs {
+interface OffloadInputs {
   host: HostGuard;
   view: NodesView;
   doctor: NodesDoctor;

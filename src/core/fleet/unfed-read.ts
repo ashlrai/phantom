@@ -60,7 +60,7 @@ async function listOptional(dir: string): Promise<string[] | null> {
   }
 }
 
-export interface UnfedReadOptions {
+interface UnfedReadOptions {
   /** Runs root holding queue/ and metrics/. Default: ASHLR_RUNS_DIR, then ~/.ashlr-runs (as the CLI resolves it). */
   runsDir?: string;
   /** Fold window in hours for the history/override/claims/outcome/rejection/reroute sections. Default 24. */
