@@ -1,0 +1,24 @@
+##[group]Run node .github/scripts/ci-qualification-lane.mjs web
+node .github/scripts/ci-qualification-lane.mjs web
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+ Test Files  412 passed (412)
+      Tests  5210 passed | 3 skipped (5213)
+Vitest case totals disagree
+##[error]Process completed with exit code 1.
+##[group]Run node .github/scripts/ci-qualification-lane.mjs mac-isolated
+node .github/scripts/ci-qualification-lane.mjs mac-isolated
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+[test-ci] heartbeat: elapsed 60000ms; child silent 2000ms; hard cap remaining 1740000ms. Waiting for Vitest output.
+[test-ci] idle-timeout after 300000ms without output. Vitest had not emitted its final summary; this indicates a stalled or silent run, not proven leaked handles. Last output: "RUN  v4.1.0 /home/runner/work/phantom/phantom"
+Qualification command failed (1)
+##[error]Process completed with exit code 1.
+##[group]Run node .github/scripts/ci-qualification-lane.mjs mac-general-2
+node .github/scripts/ci-qualification-lane.mjs mac-general-2
+shell: /usr/bin/bash -e {0}
+##[endgroup]
+ Test Files  388 passed (388)
+      Tests  4901 passed (4901)
+Test case passed only after a failed attempt (flaky): test/example.test.ts > owner status reports delivery
+##[error]Process completed with exit code 1.

@@ -569,15 +569,22 @@ preamble, a `node --test` invocation or one whitelisted gate script,
 all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
-`ci-green-reuse` and `ci-mcp-selection` group under
-`.github/scripts/<script> > (<gate>)`. Mixed bash, `uses:` actions,
-non-whitelisted scripts and ambiguous multi-script steps stay
-unattributed, and a `not ok` or vitest `FAIL` line in the step's own
-output means the companion test runner owns the failure -- the gate
-group is suppressed. Each gate's inputs are the script, its import
-closure and `.github/workflows/ci.yml` (the step definition), with no
-vitest harness ambient set; like the other non-test identities these
-groups classify `shared-baseline`, `pr-caused` or `unknown` -- never
+`ci-green-reuse`, `ci-mcp-selection` and `ci-qualification-lane` group
+under `.github/scripts/<script> > (<gate>)`. Mixed bash, `uses:`
+actions, non-whitelisted scripts and ambiguous multi-script steps stay
+unattributed, and a `not ok`, vitest `FAIL`, `[test-ci]`/`[test-ci:
+sharded]` watchdog or qualification flaky-case line in the step's own
+output means a companion parser owns the failure -- the gate group is
+suppressed. Each gate's inputs are the script, its import closure and
+`.github/workflows/ci.yml` (the step definition), with no vitest
+harness ambient set; the qualification lane's import closure is node
+builtins only, so its inputs are seeded with the report-shaping
+surface instead -- the package and TypeScript manifests, the vitest
+configs, the `test-ci`/`test-ci-sharded` wrappers and shard plan, the
+progress reporter, the tool-path module, the lane-membership and
+sequencer modules, the setup files and the duration table its spawned
+runs execute under. Like the other non-test identities these groups
+classify `shared-baseline`, `pr-caused` or `unknown` -- never
 `probable-flake`. Scripts whose pure steps only appear in jobs the
 analyzer's evidence never sees (macOS/Windows lanes, release
 pipelines, merge-group-only attribution) are not listed.
@@ -660,6 +667,32 @@ job-memory, lifecycle (`started`/`exited`), aggregate
 (`FAIL (...)`/`PASS (...)`), usage and report-summary lines stay
 unparsed: `exited` lines fire on ordinary test failures and on the
 stop-others SIGTERM cascade, so they can never be runner identities.
+
+The windows portability 1/3 shard's "Test native path and lifecycle
+authority" step runs `node
+scripts/test-native-path-lifecycle.mjs -- <files> -t <selector>`: the
+wrapper validates its argv manifest against a closed file/selector
+contract, then spawns `scripts/test-ci.mjs` once per group under one
+aggregate hard-runtime cap. Its own verdicts -- `invalid native
+path/lifecycle test manifest` on an argv/contract drift (exit 2,
+before any test runs) and `[native-path-lifecycle] aggregate
+hard-runtime-cap reached after <N>ms` on a cap kill -- are the step's
+only failure output: a cap kill leaves the dot reporter's partial
+progress plus the verdict line, so without this shape a drifted
+manifest or a wedged run marked master evidence incomplete and left
+every open PR freshness-unknown. Verdicts group under
+`scripts/test-native-path-lifecycle.mjs > (native-path-lifecycle)`;
+the dependency set is a closed input list -- the wrapper, the ci.yml
+step whose argv is the manifest contract, the spawned `test-ci`
+runner, the reporter and vitest config surface it executes under, the
+lane-membership and sequencer modules, the setup files and the
+toolchain manifests -- minus the shard plan and duration table this
+step never runs, and test files never count as touched since a hang
+cannot name its suite. Inner test-ci watchdog verdicts and vitest FAIL
+lines still belong to their own parsers. Like the other non-test
+identities these groups can never resolve through a vitest pass line:
+`shared-baseline`, `pr-caused` or `unknown` -- never
+`probable-flake`.
 
 The scheduled companion smoke gets the same treatment.
 `.github/workflows/companion-smoke.yml` builds the ref and runs

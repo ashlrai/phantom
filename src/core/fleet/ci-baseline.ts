@@ -696,6 +696,23 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // definition is a direct input alongside the script's import closure
   // (node builtins only, so the closure adds nothing).
   '.github/scripts/ci-unrelated-recover.mjs': ['.github/workflows/unrelated-pr-recover.yml'],
+  // ci-qualification-lane.mjs spawns `npm run test:web` /
+  // `npm run test:ci:sharded` rather than importing the suite, so its
+  // import closure adds nothing beyond the script itself; the reports
+  // it validates are shaped by the workflow step, the package script
+  // definitions, the vitest configs and the test-ci wrappers that
+  // produce them — all seeded here, mirroring the runner input lists.
+  '.github/scripts/ci-qualification-lane.mjs': [
+    '.github/workflows/ci.yml',
+    'package.json', 'package-lock.json', 'tsconfig.json',
+    'vitest.config.ts', 'vitest.config.mock-compat.ts', 'vitest.config.web.ts',
+    'scripts/test-ci.mjs', 'scripts/test-ci-sharded.mjs', 'scripts/test-shard-plan.mjs',
+    'scripts/vitest-progress-reporter.mjs', 'src/core/run/tool-path.ts',
+    'test/setup/home.ts', 'test/setup/home-isolation-guard.ts',
+    'test/config/realio-lane-membership.mjs', 'test/config/serial-cpu-lane-membership.mjs',
+    'test/config/weighted-sequencer.mjs',
+    'test/helpers/test-durations.json',
+  ],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1520,6 +1537,20 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fast-inputs.mjs': '(fast-inputs)',
   'ci-green-reuse.mjs': '(green-reuse)',
   'ci-mcp-selection.mjs': '(mcp-selection)',
+  // ci-qualification-lane.mjs wraps the `ci` job's web lane and the
+  // mac-general/mac-isolated lanes on the schedule/dispatch runs the
+  // analyzer's master evidence sees. Its integrity and environment
+  // verdicts -- a malformed or missing Vitest report, a case that
+  // passed only after a retry (that one keeps its own test-attributed
+  // parser), dirty source identity, a report that changed mid-read, a
+  // missing step output -- print only error.message plus the runner's
+  // step-failure marker, so without the group a broken lane marks
+  // masterKnown false and leaves every open PR freshness-unknown. Its
+  // step is a single `node` invocation, so the step attribution applies;
+  // inner vitest FAIL, TAP, [test-ci]/[test-ci:sharded] and flaky
+  // verdicts in the same step output suppress the group because those
+  // parsers own those failures.
+  'ci-qualification-lane.mjs': '(qualification-lane)',
   // release-flow-metrics.yml's weekly "Record the window" step is a
   // single `node .github/scripts/ci-release-metrics.mjs --write ...`
   // invocation on master schedule/dispatch runs: its assert and gh-api
@@ -1643,7 +1674,12 @@ function parseCiScriptGateFailures(log: string): Failure[] {
         phase = 'idle'; gate = null; suppressed = false; recent = [];
         continue;
       }
-      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line)) suppressed = true;
+      // Companion-runner evidence owns the step's failure: vitest FAIL and
+      // suite-load lines, TAP `not ok`, the test runners' watchdog verdicts
+      // and the qualification lane's flaky-case verdict (all declared with
+      // their parsers below) suppress the gate group.
+      if (FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) || /^not ok\b/.test(line) ||
+          TEST_CI_VERDICT.test(line) || TEST_CI_SHARDED_VERDICT.test(line) || QUALIFICATION_FLAKY_LINE.test(line)) suppressed = true;
       if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
     }
   }
@@ -2621,6 +2657,40 @@ function parseTestRunnerFailures(log: string): Failure[] {
   return out;
 }
 
+// The windows portability 1/3 shard's "Test native path and lifecycle
+// authority" step runs `node scripts/test-native-path-lifecycle.mjs --
+// <files> -t <selector>`: the wrapper validates its argv manifest
+// against a closed file/selector contract, then spawns scripts/test-ci.mjs
+// once per group under one aggregate hard-runtime cap
+// (ASHLR_TEST_CI_TIMEOUT_MS, 15 minutes by default). Its own verdicts --
+// `invalid native path/lifecycle test manifest` on an argv/contract
+// drift and the bracketed `[native-path-lifecycle] aggregate
+// hard-runtime-cap reached after <N>ms` on a cap kill -- are the step's
+// only failure output: the manifest check exits before any test runs,
+// and a cap kill leaves only the dot reporter's partial progress plus
+// the verdict line, so without this shape a drifted manifest or a
+// wedged run marks masterKnown false and leaves every open PR unknown.
+// Inner test-ci watchdog verdicts and vitest FAIL lines still belong to
+// their own parsers -- the wrapper exits silently with the child's
+// status, so it never prints a second verdict beside them. Like the
+// other non-test identities these groups can never resolve through a
+// vitest pass line: shared-baseline, pr-caused or unknown -- never
+// probable-flake.
+const NATIVE_PATH_FILE = 'scripts/test-native-path-lifecycle.mjs';
+const NATIVE_PATH_NAMES = '(native-path-lifecycle)';
+const NATIVE_PATH_MAX = 4;
+const NATIVE_PATH_VERDICT = /^(?:invalid native path\/lifecycle test manifest|\[native-path-lifecycle\] aggregate hard-runtime-cap reached after \d+ms)$/;
+
+function parseNativePathLifecycleFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  for (const line of lines(log)) {
+    if (out.length >= NATIVE_PATH_MAX) break;
+    if (!NATIVE_PATH_VERDICT.test(line)) continue;
+    out.push({ file: NATIVE_PATH_FILE, names: NATIVE_PATH_NAMES, testId: `${NATIVE_PATH_FILE} > ${NATIVE_PATH_NAMES}`, excerpt: clean(line) });
+  }
+  return out;
+}
+
 // The scheduled companion-smoke workflow (.github/workflows/
 // companion-smoke.yml) builds the ref and runs
 // `node scripts/companion-workflow-smoke.mjs --published`, which prints
@@ -2699,6 +2769,27 @@ const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
 // the script and the workflow step that invokes it.
 const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
   [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
+};
+
+// The native path/lifecycle wrapper's failure file is the wrapper script
+// itself. Its manifest verdict is decided by the argv contract the ci.yml
+// step spells out; its hard-cap verdict is a wall-clock bound over the
+// test-ci runs that step spawns, so the runner script, the reporter and
+// vitest config surface it executes under, the lane-membership and
+// sequencer modules those configs load, the setup files and the
+// toolchain manifests are the closed input list -- the same surface the
+// (test-ci) identity claims, minus the shard plan this step never runs.
+// A hang is usually caused by test content the wrapper cannot name, so
+// test files never count as touched.
+const NATIVE_PATH_INPUTS: Record<string, readonly string[]> = {
+  [NATIVE_PATH_FILE]: [
+    NATIVE_PATH_FILE,
+    '.github/workflows/ci.yml',
+    TEST_CI_FILE,
+    'scripts/vitest-progress-reporter.mjs',
+    'src/core/run/tool-path.ts',
+    ...TEST_RUNNER_COMMON_INPUTS,
+  ],
 };
 
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
@@ -2823,6 +2914,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseTestRunnerFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseNativePathLifecycleFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -3359,7 +3454,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? NATIVE_PATH_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

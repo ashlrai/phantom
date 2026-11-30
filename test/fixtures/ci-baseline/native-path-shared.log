@@ -1,0 +1,7 @@
+[native-path-lifecycle] aggregate hard-runtime-cap reached after 900000ms
+##[error]Process completed with exit code 124.
+..................
+invalid native path/lifecycle test manifest
+##[error]Process completed with exit code 2.
+[test-ci] idle-timeout after 300000ms without output. Vitest had not emitted its final summary; this indicates a stalled or silent run, not proven leaked handles. Last output: "RUN  v4.1.0 /home/runner/work/phantom/phantom"
+##[error]Process completed with exit code 1.
