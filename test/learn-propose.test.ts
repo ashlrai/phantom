@@ -1,0 +1,149 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { automationTemplate, parseRrule } from '../src/core/automations/index.js';
+import { cmdLearnPropose } from '../src/cli/learn-propose.js';
+import type { HarnessConfigV1 } from '../src/core/learn/harness-types.js';
+import {
+  clusterFailures, foldOutcomes, failureTheme, hypothesisFor, laneEngine, MAX_HYPOTHESES, proposeHarnessChanges, validateProposals,
+} from '../src/core/learn/propose.js';
+
+// Tier-1 registry modules are not imported here (that would make this suite an owner-lane test); the state file is read directly.
+const BASELINE_HARNESS_CONFIG: HarnessConfigV1 = {
+  v: 1, prompts: {}, effort: {}, sampling: {},
+  routing: { lambdaCost: 1, lambdaPressure: 1, lambdaLatency: 0.25, bonThreshold: 'high' }, skills: [],
+};
+const harnessDir = (): string => join(homedir(), '.ashlr', 'learn', 'harness');
+const loadHarnessState = (): { experiments: { id: string; status: string }[]; activeId: string | null } =>
+  JSON.parse(readFileSync(join(harnessDir(), 'state.json'), 'utf8'));
+
+const NOW = new Date('2026-11-27T12:00:00Z');
+const DAY = 86_400_000;
+const at = (daysAgo: number): string => new Date(NOW.getTime() - daysAgo * DAY).toISOString();
+
+function rows(spec: { n: number; lane: string; tier: string; state: string; reason?: string; daysAgo?: number; prefix: string }): string[] {
+  return Array.from({ length: spec.n }, (_, i) => JSON.stringify({
+    job: `${spec.prefix}-${i}`, lane: spec.lane, tier: spec.tier, outcome: spec.state, reason: spec.reason, ts: at(spec.daysAgo ?? 1),
+  }));
+}
+
+/** Four failure clusters plus merges and rows that must be ignored. */
+const LEDGER = [
+  ...rows({ n: 5, lane: 'claude', tier: 'work', state: 'FAILED', reason: 'timed out after 40m', prefix: 'a' }),
+  ...rows({ n: 4, lane: 'codex', tier: 'work', state: 'EMPTY', prefix: 'b' }),
+  ...rows({ n: 3, lane: 'grok', tier: 'fix', state: 'FAILED', reason: '429 rate limit', prefix: 'c' }),
+  ...rows({ n: 3, lane: 'devin', tier: 'fix', state: 'CLOSED', reason: 'ci checks failed', prefix: 'd' }),
+  ...rows({ n: 2, lane: 'local', tier: 'work', state: 'FAILED', reason: 'malformed json', prefix: 'e' }),
+  ...rows({ n: 6, lane: 'claude', tier: 'work', state: 'MERGED', prefix: 'm' }),
+  ...rows({ n: 9, lane: 'claude', tier: 'work', state: 'FAILED', reason: 'timed out', daysAgo: 9, prefix: 'old' }),
+  'not json',
+  JSON.stringify({ lane: 'claude', outcome: 'FAILED', ts: at(1) }),
+].join('\n');
+
+describe('learn propose: ledger fold and clustering', () => {
+  it('maps lanes to engines and reasons to themes', () => {
+    expect(laneEngine('claude')).toBe('claude-cli');
+    expect(laneEngine('codex-local')).toBe('local');
+    expect(laneEngine('mystery')).toBeNull();
+    expect(failureTheme('Timed out after 40m')).toBe('timeout');
+    expect(failureTheme('HTTP 429')).toBe('capacity');
+    expect(failureTheme('???')).toBe('other');
+  });
+
+  it('keeps one fact per job inside the 7-day window and ignores torn or id-less rows', () => {
+    const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
+    expect(jobs.size).toBe(5 + 4 + 3 + 3 + 2 + 6);
+    expect([...jobs.keys()].some((k) => k.startsWith('old'))).toBe(false);
+  });
+
+  it('lets a merge win over an older failure for the same job', () => {
+    const text = [
+      JSON.stringify({ job: 'j', lane: 'claude', outcome: 'FAILED', ts: at(2) }),
+      JSON.stringify({ job: 'j', lane: 'claude', outcome: 'MERGED', ts: at(1) }),
+    ].join('\n');
+    const jobs = foldOutcomes([text], NOW.getTime(), 7 * DAY);
+    expect(jobs.get('j')?.merged).toBe(true);
+    expect([...clusterFailures(jobs, null)]).toHaveLength(0);
+  });
+
+  it('clusters by engine / tier / theme, worst first, weighting by lane error rate', () => {
+    const jobs = foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY);
+    const health = { lanes: [{ lane: 'grok-cli', errorRate: 1 }] } as never;
+    const clusters = clusterFailures(jobs, health);
+    expect(clusters[0]).toMatchObject({ key: 'grok-cli/fix/capacity', score: 6 });
+    expect(clusters[1]).toMatchObject({ key: 'claude-cli/work/timeout', failures: 5, score: 5 });
+    expect(clusters.find((c) => c.engine === 'grok-cli')).toMatchObject({ failures: 3, laneErrorRate: 1, score: 6 });
+    expect(clusters.find((c) => c.engine === 'claude-cli')?.laneErrorRate).toBeNull();
+  });
+});
+
+describe('learn propose: hypotheses', () => {
+  it('emits at most 3 validated hypotheses and refuses the overflow', async () => {
+    const report = await proposeHarnessChanges({ now: NOW, jobsText: LEDGER, eventsText: null });
+    expect(report.clusters.length).toBeGreaterThanOrEqual(5);
+    expect(report.hypotheses).toHaveLength(MAX_HYPOTHESES);
+    expect(report.refused.some((r) => /only 3 hypotheses/.test(r.reason))).toBe(true);
+    // The 2-failure cluster is below the evidence floor and never becomes a hypothesis.
+    expect(report.hypotheses.every((p) => p.clusterKey !== 'local/work/format')).toBe(true);
+    expect(report.hypotheses.map((p) => p.hypothesis.target)).toEqual(expect.arrayContaining(['prompt']));
+  });
+
+  it('writes nothing on a dry run', async () => {
+    const report = await proposeHarnessChanges({ now: NOW, jobsText: LEDGER, eventsText: null });
+    expect(report.applied).toBe(false);
+    expect(report.submitted).toEqual([]);
+    expect(existsSync(harnessDir())).toBe(false);
+  });
+
+  it('refuses invalid patches instead of clamping them', () => {
+    const cluster = clusterFailures(foldOutcomes([LEDGER], NOW.getTime(), 7 * DAY), null)[0]!;
+    const good = hypothesisFor(cluster, BASELINE_HARNESS_CONFIG, NOW) as { patch: unknown };
+    const oversized = { ...good, id: 'bad-1', target: 'prompt', patch: { prompts: { producer: 'x'.repeat(5000) } } };
+    const code = { ...good, id: 'bad-2', target: 'prompt', patch: { prompts: { producer: 'ok' }, code: 'rm -rf /' } };
+    const wide = { ...good, id: 'bad-3', target: 'routing', patch: { routing: { ...BASELINE_HARNESS_CONFIG.routing, lambdaPressure: 99 } } };
+    const noop = { ...good, id: 'bad-4', target: 'routing', patch: { routing: { ...BASELINE_HARNESS_CONFIG.routing } } };
+    const out = validateProposals([oversized, code, wide, noop, good].map((raw) => ({ raw, clusterKey: 'k' })), BASELINE_HARNESS_CONFIG);
+    expect(out.accepted).toHaveLength(1);
+    expect(out.refused.map((r) => r.id)).toEqual(['bad-1', 'bad-2', 'bad-3', 'bad-4']);
+  });
+
+  it('apply queues local-testable hypotheses through startExperiment and never adopts', async () => {
+    const report = await proposeHarnessChanges({ now: NOW, jobsText: LEDGER, eventsText: null, apply: true });
+    expect(report.applied).toBe(true);
+    const state = loadHarnessState();
+    expect(state.experiments.map((e) => e.id).sort()).toEqual(report.submitted.map((s) => s.experimentId).sort());
+    expect(state.experiments.every((e) => e.status === 'queued')).toBe(true);
+    expect(state.activeId).toBeNull();
+    // Whatever the evaluator cannot exercise is refused with a reason, not silently dropped.
+    const untestable = report.hypotheses.filter((p) => !p.exercisable).map((p) => p.hypothesis.id);
+    for (const id of untestable) expect(report.refused.some((r) => r.id === id)).toBe(true);
+    // Running again is idempotent: same candidates, no duplicate experiments.
+    await proposeHarnessChanges({ now: NOW, jobsText: LEDGER, eventsText: null, apply: true });
+    expect(loadHarnessState().experiments).toHaveLength(report.submitted.length);
+  });
+});
+
+describe('learn propose: CLI and schedule', () => {
+  it('prints JSON, rejects unknown flags, and defaults to a dry run', async () => {
+    const seen: boolean[] = [];
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (m: string) => { lines.push(m); };
+    try {
+      const propose = async (o: { apply?: boolean }) => { seen.push(o.apply === true); return proposeHarnessChanges({ now: NOW, jobsText: LEDGER, eventsText: null, ...o }); };
+      expect(await cmdLearnPropose(['--json'], { propose, laneHealth: async () => null })).toBe(0);
+      expect(seen).toEqual([false]);
+      expect(JSON.parse(lines[0]!).schema).toBe('learn.propose.v1');
+      expect(await cmdLearnPropose(['--bogus'], { propose })).toBe(2);
+    } finally { console.log = log; }
+  });
+
+  it('registers a disabled weekly automation template', () => {
+    const t = automationTemplate('weekly-harness-propose');
+    expect(t?.input.enabled).toBe(false);
+    expect(t?.input.spendCapUsd).toBe(0);
+    expect(t?.input.trigger.kind === 'schedule' && parseRrule(t.input.trigger.rrule).ok).toBe(true);
+    expect(t?.input.instructions).toMatch(/phm learn propose --json --apply/);
+  });
+});

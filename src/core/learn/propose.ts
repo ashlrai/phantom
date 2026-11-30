@@ -1,0 +1,352 @@
+/**
+ * Harness self-improvement loop v1: `phm learn propose`.
+ *
+ * Reads the last 7 days of fleet outcomes (metrics/jobs.jsonl and the dispatch
+ * event log) plus `phm lanes health`, clusters the failures by
+ * engine / tier / reason theme, and turns the worst clusters into at most
+ * MAX_HYPOTHESES bounded HarnessConfigV1 patch hypotheses (prompt overlay,
+ * effort, sampling, routing weights). Every hypothesis passes the registry's
+ * own validator (validateHarnessHypothesis) or is refused, never clamped.
+ *
+ * Authority: the dry run (default) reads only. `apply` hands each hypothesis
+ * to startExperiment() (queue-only, held-out paired A/B on free local slots).
+ * This module never adopts, never spends, and imports no authority surface;
+ * the adoption gate in the registry is unchanged.
+ *
+ * Honesty: a theme, engine or tier the ledger does not name is "unknown", and
+ * a cluster below MIN_CLUSTER_FAILURES is evidence too thin to act on.
+ */
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type { FleetEngine } from '../fleet/fleet-types.js';
+import type { LaneHealthV1 } from '../fleet/lane-health.js';
+import { readDispatchEventsLog } from '../fleet/dispatch-events-read.js';
+import { firstLedgerString, isPlainRecord, LEDGER_EVENT_KEYS, LEDGER_JOB_KEYS, LEDGER_LANE_KEYS, parseLedgerTs } from '../metrics/loop.js';
+import { LOCAL_EVAL_EXERCISABLE, startExperiment, unexercisableReason } from './experiments.js';
+import {
+  activeHarnessConfig,
+  applyHarnessPatch,
+  HARNESS_CONFIG_BOUNDS,
+  validateHarnessHypothesis,
+} from './harness-registry.js';
+import type { HarnessConfigPatch, HarnessConfigV1, HarnessEffort, HarnessHypothesis, HarnessTarget } from './harness-types.js';
+
+export const PROPOSE_SCHEMA = 'learn.propose.v1';
+export const PROPOSE_WINDOW_DAYS = 7;
+/** At most this many hypotheses per run (the Leader memo's own cap). */
+export const MAX_HYPOTHESES = 3;
+/** A cluster with fewer failures than this is noise, not a pattern. */
+export const MIN_CLUSTER_FAILURES = 3;
+/** Newest bytes of a ledger read; older rows are outside any 7-day window the fleet writes. */
+const LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type FailureTheme = 'timeout' | 'empty' | 'capacity' | 'checks' | 'format' | 'other';
+
+export interface ClusterSummary {
+  key: string;
+  engine: FleetEngine | null;
+  tier: string;
+  theme: FailureTheme;
+  failures: number;
+  /** Error rate of the engine's lane over the health window; null = unknown. */
+  laneErrorRate: number | null;
+  score: number;
+}
+
+export interface ProposedHypothesis {
+  hypothesis: HarnessHypothesis;
+  clusterKey: string;
+  /** Whether the local evaluator can exercise the patch (startExperiment refuses the rest). */
+  exercisable: boolean;
+}
+
+export interface ProposeReport {
+  schema: typeof PROPOSE_SCHEMA;
+  generatedAt: string;
+  window: { days: number; since: string; until: string };
+  applied: boolean;
+  totals: { jobs: number; merged: number; failed: number };
+  /** False when the lane-health read failed: error rates are unknown, not zero. */
+  laneHealthKnown: boolean;
+  clusters: ClusterSummary[];
+  hypotheses: ProposedHypothesis[];
+  refused: { id: string | null; reason: string }[];
+  submitted: { hypothesisId: string; experimentId: string }[];
+}
+
+// ---------------------------------------------------------------------------
+// Ledger fold (pure)
+// ---------------------------------------------------------------------------
+
+interface JobFact {
+  engine: FleetEngine | null;
+  tier: string;
+  at: number;
+  merged: boolean;
+  failed: boolean;
+  theme: FailureTheme;
+}
+
+const FAILED_STATES = new Set([
+  'FAILED', 'FAIL', 'FAILURE', 'ERROR', 'TIMEOUT', 'TIMED_OUT', 'TIMED-OUT', 'CRASHED', 'STUCK', 'ABORTED',
+  'CLOSED', 'REVERTED', 'REJECTED', 'EMPTY', 'DONE-NOOP', 'EMPTY_DONE', 'SKIPPED-EMPTY', 'NOOP',
+]);
+const STATE_KEYS = ['state', 'outcome', 'status', 'phase', 'result', 'conclusion'] as const;
+const TS_KEYS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt'] as const;
+const REASON_KEYS = ['reason', 'error', 'failure', 'failure_reason', 'cause', 'detail'] as const;
+const TIER_KEYS = ['tier', 'size'] as const;
+
+/** Ledger lane / pool names → the fleet engine that runs them; null when a lane names none. */
+export function laneEngine(lane: string | null): FleetEngine | null {
+  const l = (lane ?? '').toLowerCase();
+  if (l === '') return null;
+  if (l.includes('local')) return 'local';
+  if (l.startsWith('claude')) return 'claude-cli';
+  if (l.startsWith('codex')) return 'codex';
+  if (l.startsWith('grok')) return 'grok-cli';
+  if (l.startsWith('devin')) return 'devin-cli';
+  return null;
+}
+
+export function failureTheme(text: string): FailureTheme {
+  const t = text.toLowerCase();
+  if (/time.?out|timed.?out|stuck|deadline|hung/.test(t)) return 'timeout';
+  if (/empty|no.?op|no.?diff|nothing/.test(t)) return 'empty';
+  if (/rate.?limit|quota|capacity|overload|429|pool|pressure|throttl/.test(t)) return 'capacity';
+  if (/\bci\b|check|test|lint|typecheck|build|conflict|revert/.test(t)) return 'checks';
+  if (/format|parse|schema|malformed|invalid|json/.test(t)) return 'format';
+  return 'other';
+}
+
+function stateOf(row: Record<string, unknown>): string {
+  return (firstLedgerString(row, STATE_KEYS) ?? firstLedgerString(row, LEDGER_EVENT_KEYS) ?? '').toUpperCase();
+}
+
+function tsOf(row: Record<string, unknown>): number | null {
+  for (const key of TS_KEYS) {
+    const at = parseLedgerTs(row[key]);
+    if (at !== null) return at;
+  }
+  return null;
+}
+
+/**
+ * Fold ledger text (jobs.jsonl or the dispatch event log) into one fact per
+ * job inside (now - windowMs, now]. Newest terminal row wins, except that a
+ * merge is final. Rows without a job id, a stamp in the window, or a terminal
+ * state are skipped; so are torn lines.
+ */
+export function foldOutcomes(texts: readonly (string | null)[], now: number, windowMs: number): Map<string, JobFact> {
+  const jobs = new Map<string, JobFact>();
+  for (const text of texts) {
+    for (const line of (text ?? '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let raw: unknown;
+      try { raw = JSON.parse(line); } catch { continue; }
+      if (!isPlainRecord(raw)) continue;
+      const id = firstLedgerString(raw, LEDGER_JOB_KEYS);
+      const at = tsOf(raw);
+      if (id === null || at === null || at > now || at <= now - windowMs) continue;
+      const state = stateOf(raw);
+      const event = (firstLedgerString(raw, LEDGER_EVENT_KEYS) ?? '').toLowerCase();
+      const merged = state === 'MERGED' || event === 'merged';
+      const failed = !merged && (FAILED_STATES.has(state) || FAILED_STATES.has(event.toUpperCase()) || raw['empty'] === true);
+      if (!merged && !failed) continue;
+      const prev = jobs.get(id);
+      if (prev?.merged || (prev && prev.at > at)) continue;
+      const reason = firstLedgerString(raw, REASON_KEYS) ?? (raw['empty'] === true ? 'empty' : state.toLowerCase());
+      jobs.set(id, {
+        engine: laneEngine(firstLedgerString(raw, LEDGER_LANE_KEYS)) ?? prev?.engine ?? null,
+        tier: (firstLedgerString(raw, TIER_KEYS) ?? prev?.tier ?? 'unknown').toLowerCase().slice(0, 24),
+        at,
+        merged,
+        failed,
+        theme: failureTheme(reason),
+      });
+    }
+  }
+  return jobs;
+}
+
+/** Cluster failed jobs by engine / tier / theme; worst first (failures weighted by the lane's error rate). */
+export function clusterFailures(jobs: ReadonlyMap<string, JobFact>, health: LaneHealthV1 | null): ClusterSummary[] {
+  const byKey = new Map<string, ClusterSummary>();
+  for (const job of jobs.values()) {
+    if (!job.failed) continue;
+    const key = `${job.engine ?? 'unknown'}/${job.tier}/${job.theme}`;
+    const lane = job.engine === null ? undefined : health?.lanes.find((l) => l.lane === job.engine);
+    const cluster = byKey.get(key) ?? { key, engine: job.engine, tier: job.tier, theme: job.theme, failures: 0, laneErrorRate: lane?.errorRate ?? null, score: 0 };
+    cluster.failures += 1;
+    byKey.set(key, cluster);
+  }
+  for (const c of byKey.values()) c.score = Number((c.failures * (1 + (c.laneErrorRate ?? 0))).toFixed(3));
+  return [...byKey.values()].sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+}
+
+// ---------------------------------------------------------------------------
+// Hypothesis synthesis (pure)
+// ---------------------------------------------------------------------------
+
+const OVERLAYS: Readonly<Record<FailureTheme, string>> = {
+  timeout: 'Keep the change small and finish within the time budget: commit the smallest working slice instead of exploring further, and stop reading files you do not need.',
+  empty: 'Finish with a concrete diff. If the task seems already done, say which file and line prove it; never end a run with no change and no explanation.',
+  capacity: 'Prefer short, direct tool calls and avoid repeated full-file reads; capacity is scarce.',
+  checks: 'Before finishing, run the repository\'s own tests and lint on the files you changed, and fix what they report; never skip or weaken a check.',
+  format: 'Return exactly the requested output format, and re-read it once for well-formedness before finishing.',
+  other: 'Before finishing, re-read the task and confirm each stated requirement is met by the diff.',
+};
+
+function patchFor(cluster: ClusterSummary, base: HarnessConfigV1): { target: HarnessTarget; patch: HarnessConfigPatch; statement: string } {
+  const where = `${cluster.engine ?? 'unknown engine'} / ${cluster.tier}`;
+  const overlay = (): { target: HarnessTarget; patch: HarnessConfigPatch; statement: string } => ({
+    target: 'prompt',
+    patch: { prompts: { ...base.prompts, producer: OVERLAYS[cluster.theme].slice(0, HARNESS_CONFIG_BOUNDS.maxPromptBytes) } },
+    statement: `A producer prompt overlay cuts ${cluster.theme} failures (${cluster.failures} in ${PROPOSE_WINDOW_DAYS} d on ${where}).`,
+  });
+  const engine = cluster.engine;
+  if (engine === null) return overlay();
+  if (cluster.theme === 'timeout' && base.effort[engine] !== 'low') {
+    const effort: HarnessEffort = 'low';
+    return { target: 'effort', patch: { effort: { ...base.effort, [engine]: effort } }, statement: `Lower effort on ${engine} cuts timeouts (${cluster.failures} in ${PROPOSE_WINDOW_DAYS} d on ${where}).` };
+  }
+  if (cluster.theme === 'format') {
+    const prev = base.sampling[engine] ?? { temperature: null, topP: null, maxOutputTokens: null };
+    return { target: 'sampling', patch: { sampling: { ...base.sampling, [engine]: { ...prev, temperature: 0.2 } } }, statement: `Temperature 0.2 on ${engine} cuts malformed output (${cluster.failures} in ${PROPOSE_WINDOW_DAYS} d on ${where}).` };
+  }
+  if (cluster.theme === 'capacity') {
+    const lambdaPressure = Math.min(HARNESS_CONFIG_BOUNDS.lambdaMax, base.routing.lambdaPressure + 0.5);
+    return { target: 'routing', patch: { routing: { ...base.routing, lambdaPressure } }, statement: `Weighting lane pressure higher routes work off ${engine} when it is short of capacity (${cluster.failures} in ${PROPOSE_WINDOW_DAYS} d on ${where}).` };
+  }
+  return overlay();
+}
+
+/** Raw (untrusted-shaped) hypothesis for a cluster; the validator decides whether it stands. */
+export function hypothesisFor(cluster: ClusterSummary, base: HarnessConfigV1, now: Date): unknown {
+  const { target, patch, statement } = patchFor(cluster, base);
+  const digest = createHash('sha256').update(`${cluster.key}\n${JSON.stringify(patch)}`).digest('hex').slice(0, 10);
+  return {
+    v: 1,
+    id: `loop-${now.toISOString().slice(0, 10).replaceAll('-', '')}-${digest}`,
+    source: { kind: 'insight', ref: `learn.propose:${cluster.key}`.slice(0, 128) },
+    target,
+    patch,
+    statement,
+    metric: 'local-eval.pass-rate',
+    // Percentage points of paired pass-rate lift the cluster's share of failures could plausibly buy; capped small on purpose.
+    predictedDelta: Math.min(5, Math.max(1, cluster.failures / 10)),
+    createdAt: now.toISOString(),
+  };
+}
+
+/** Run candidates through the registry validator; keep the valid ones (≤ MAX_HYPOTHESES), report the refused. */
+export function validateProposals(
+  candidates: readonly { raw: unknown; clusterKey: string }[],
+  base: HarnessConfigV1,
+): { accepted: ProposedHypothesis[]; refused: { id: string | null; reason: string }[] } {
+  const accepted: ProposedHypothesis[] = [];
+  const refused: { id: string | null; reason: string }[] = [];
+  const seen = new Set<string>();
+  for (const { raw, clusterKey } of candidates) {
+    const checked = validateHarnessHypothesis(raw);
+    const id = isPlainRecord(raw) && typeof raw['id'] === 'string' ? raw['id'] : null;
+    if (!checked.ok) { refused.push({ id, reason: checked.reason }); continue; }
+    const h = checked.value;
+    const effective = JSON.stringify(applyHarnessPatch(base, h.patch));
+    if (effective === JSON.stringify(base)) { refused.push({ id: h.id, reason: 'patch changes nothing in force' }); continue; }
+    if (seen.has(effective)) { refused.push({ id: h.id, reason: 'duplicates another proposal' }); continue; }
+    if (accepted.length >= MAX_HYPOTHESES) { refused.push({ id: h.id, reason: `only ${MAX_HYPOTHESES} hypotheses per run` }); continue; }
+    seen.add(effective);
+    accepted.push({ hypothesis: h, clusterKey, exercisable: unexercisableReason(base, applyHarnessPatch(base, h.patch), LOCAL_EVAL_EXERCISABLE) === null });
+  }
+  return { accepted, refused };
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+export interface ProposeOptions {
+  apply?: boolean;
+  now?: Date;
+  runsDir?: string;
+  /** Lane health snapshot; null / absent = unknown. */
+  laneHealth?: LaneHealthV1 | null;
+  /** Ledger text overrides (tests); absent = read the runs dir. */
+  jobsText?: string | null;
+  eventsText?: string | null;
+  /** Base config override (tests); absent = the active harness. */
+  base?: HarnessConfigV1;
+}
+
+async function readTail(path: string): Promise<string | null> {
+  try {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size <= 0) return null;
+      const length = Math.min(info.size, LEDGER_TAIL_BYTES);
+      const bytes = Buffer.alloc(length);
+      let offset = 0;
+      while (offset < length) {
+        const { bytesRead } = await file.read(bytes, offset, length - offset, info.size - length + offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      const text = bytes.subarray(0, offset).toString('utf8');
+      return info.size > length ? text.slice(text.indexOf('\n') + 1) : text;
+    } finally { await file.close(); }
+  } catch { return null; }
+}
+
+/**
+ * Build the proposal report. Dry run (default) reads the ledgers and the
+ * active harness and writes nothing; `apply` additionally queues each
+ * accepted hypothesis through startExperiment().
+ */
+export async function proposeHarnessChanges(opts: ProposeOptions = {}): Promise<ProposeReport> {
+  const now = opts.now ?? new Date();
+  const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const [jobsText, eventsText] = await Promise.all([
+    opts.jobsText !== undefined ? opts.jobsText : readTail(join(runsDir, 'metrics', 'jobs.jsonl')),
+    opts.eventsText !== undefined ? opts.eventsText : readDispatchEventsLog(runsDir),
+  ]);
+  const windowMs = PROPOSE_WINDOW_DAYS * DAY_MS;
+  const jobs = foldOutcomes([jobsText, eventsText], now.getTime(), windowMs);
+  const health = opts.laneHealth ?? null;
+  const clusters = clusterFailures(jobs, health);
+  const base = opts.base ?? activeHarnessConfig();
+
+  const actionable = clusters.filter((c) => c.failures >= MIN_CLUSTER_FAILURES);
+  const candidates = actionable.map((c) => ({ raw: hypothesisFor(c, base, now), clusterKey: c.key }));
+  const checked = validateProposals(candidates, base);
+  // Hypotheses the local evaluator can run first, so --apply queues something real; score order within each group.
+  const hypotheses = [...checked.accepted].sort((a, b) => Number(b.exercisable) - Number(a.exercisable));
+
+  const submitted: ProposeReport['submitted'] = [];
+  const refused = [...checked.refused];
+  if (opts.apply === true) {
+    for (const p of hypotheses) {
+      const res = startExperiment({ hypothesis: p.hypothesis, requestedBy: 'daemon' }, { now });
+      if (res.ok) submitted.push({ hypothesisId: p.hypothesis.id, experimentId: res.experimentId });
+      else refused.push({ id: p.hypothesis.id, reason: res.reason });
+    }
+  }
+  let merged = 0, failed = 0;
+  for (const j of jobs.values()) { if (j.merged) merged += 1; else failed += 1; }
+  return {
+    schema: PROPOSE_SCHEMA,
+    generatedAt: now.toISOString(),
+    window: { days: PROPOSE_WINDOW_DAYS, since: new Date(now.getTime() - windowMs).toISOString(), until: now.toISOString() },
+    applied: opts.apply === true,
+    totals: { jobs: jobs.size, merged, failed },
+    laneHealthKnown: health !== null,
+    clusters,
+    hypotheses,
+    refused,
+    submitted,
+  };
+}
