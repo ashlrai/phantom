@@ -3658,12 +3658,12 @@ undefined for non-claim bodies so opaque mail still appends),
 `BusClaimJobRef` claim views share — id, announcer, status, title, newest
 detail and the `postId`/`statusId` receipt citations.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `job?`, `jobs?`, `limit?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
 not free), plus `asOf`. A malformed `key`, `owner`, `excludeOwner`,
-`contains`, `origin`, `job`, `since`, `before` or `limit` answers
+`contains`, `origin`, `repo`, `job`, `since`, `before` or `limit` answers
 `invalid`; a set
 `key` narrows the list through the same `coordinationRowBlocks` overlap rule
 an acquire applies, previewing the claims that would block it. A set `owner`
@@ -3689,7 +3689,13 @@ and never matches, the same "unknown stays out" rule every other section's
 missing timestamp follows. A set `origin` narrows to one claim class —
 `resource`, `message`, `team` or `board`, the `CoordinationOrigin` values
 `COORDINATION_ORIGINS` lists (queue path observations are never live and
-never list). With `jobs:true` each claim
+never list). A set `repo` narrows to claims scoped to one repo — an
+`owner/name` slug normalized through `busWorkFeedRepoKey`, the same
+lowercase key the work feed's `--repo` filter applies — matched against
+each claim's own scope: a `repo:`, `path:` or `pr:` claim key naming it,
+or a team claim whose recorded `repo` target equals it
+case-insensitively; `queue:` keys, `board:` keys and claims recording no
+repo name no provable repo and never match. With `jobs:true` each claim
 gains an optional
 `jobs` list of the announced work-feed jobs its keys block (`{id, owner,
 status, title, detail?, postId, statusId}` per job — `postId`/`statusId`

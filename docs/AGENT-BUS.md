@@ -3034,7 +3034,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1..1024>] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -3061,7 +3061,14 @@ keep `started` null) is unknown and never matches, the same "unknown stays
 out" rule every other section's missing timestamp follows — or by `--origin`
 to one claim class (`resource` work leases, `message` message-id claims,
 `team` leases, `board` claims; queue path observations are never live and
-never list) — or by `--job` to the live claims that block one announced
+never list) — or by `--repo` to claims scoped to one `owner/name` repo,
+the same slug grammar and lowercase key `work feed --repo` applies,
+matched against each claim's own scope: a `repo:`, `path:` or `pr:`
+claim key naming it, or a `team` claim whose recorded `repo` target
+equals it case-insensitively, while `queue:` keys, `board:` claims and
+rows recording no repo name no provable repo and never match — "which
+claims cover repo X" is one filtered read of the claim table itself —
+or by `--job` to the live claims that block one announced
 feed job: the same `coordinationRowBlocks` overlap the feed's holds join
 and `--key` apply, decided over every claim key the job's `work.post`
 announcement declared, so "which claims hold job X's scope" is one read of
@@ -3102,9 +3109,10 @@ projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
-`origin`, `since`, `before`, `job`, `jobs` and `limit` as its only
+`origin`, `repo`, `since`, `before`, `job`, `jobs` and `limit` as its only
 arguments — the same `parseClaimKey` grammar, printable-label owner bound,
-shared `--contains` bound, `COORDINATION_ORIGINS` class filter, feed
+shared `--contains` bound, `COORDINATION_ORIGINS` class filter, the
+`--repo` owner/name slug normalized through `busWorkFeedRepoKey`, feed
 `--job` printable-label grammar, shared
 `--since`/`--before` grammar resolved through `parseSince` onto the claim's
 recorded `started`, the job feed-scope filter and feed join

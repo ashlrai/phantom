@@ -650,6 +650,67 @@ describe('listBusClaims', () => {
     expect(listBusClaims({ root, now: NOW, origin: 'queue' as never })).toMatchObject({ status: 'invalid' });
   });
 
+  it('keeps claims scoped to the named repo and rejects a bad slug', () => {
+    const root = tempDir('v2claim-list-');
+    // repo: and pr: keys coexist on one repo (they never overlap); the path
+    // and team claims live on a second repo whose team target carries mixed
+    // case, and a third team claim sits on a repo neither filter names.
+    acquire('repo:ashlrai/phantom', 'dot-main', 600_000, 'op-1', root);
+    acquire('pr:ashlrai/phantom#7', 'reviewer', 600_000, 'op-2', root);
+    acquire('path:AshlrAI/Other:src/**', 'worker-1', 600_000, 'op-3', root);
+    acquire('pr:ashlrai/other#3', 'reviewer-2', 600_000, 'op-4', root);
+    expect(acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'AshlrAI/Other', path: 'docs' }), owner: 'team-lane',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-1',
+      teamTarget: { repo: 'AshlrAI/Other', path: 'docs' }, now: NOW }).status).toBe('acquired');
+    expect(acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'ashlrai/third', path: 'x' }), owner: 'team-lane-2',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-2',
+      teamTarget: { repo: 'ashlrai/third', path: 'x' }, now: NOW }).status).toBe('acquired');
+    // queue: keys, board: claims and message claims name no repo — a claim
+    // whose scope cannot be proven to sit inside the repo stays out.
+    acquire('queue:RQ-NO-REPO', 'queue-holder', 600_000, 'op-5', root);
+    expect(acquireCoordination({ root, origin: 'message', key: 'queue:env-msg-1',
+      owner: 'nova', leaseMs: 600_000, leaseUntil: NOW + 600_000,
+      sourceId: 'env-msg-1:1:1', now: NOW }).status).toBe('acquired');
+    expect(acquireCoordination({ root, origin: 'board', key: 'board:item-1',
+      owner: 'board-op', leaseMs: 600_000, leaseUntil: NOW + 600_000,
+      sourceId: 'item-1', now: NOW }).status).toBe('acquired');
+
+    // The filter normalizes through the same owner/name slug the feed's
+    // --repo applies: repo: and pr: keys naming the repo match, while the
+    // path claim, the team claims, the queue key, the message claim and the
+    // board claim never match — mixed case on the filter value resolves.
+    const phantom = listBusClaims({ root, now: NOW, repo: 'AshlrAI/Phantom' });
+    expect(phantom).toMatchObject({ status: 'ok', source: 'available' });
+    if (phantom.status !== 'ok') throw new Error('expected ok');
+    expect(phantom.claims.map(row => row.key).sort()).toEqual([
+      'pr:ashlrai/phantom#7', 'repo:ashlrai/phantom',
+    ]);
+    // path: keys match under either case and the team claim's recorded repo
+    // target compares case-insensitively.
+    const other = listBusClaims({ root, now: NOW, repo: 'ashlrai/other' });
+    expect(other).toMatchObject({ status: 'ok', source: 'available' });
+    if (other.status !== 'ok') throw new Error('expected ok');
+    expect(other.claims.map(row => row.key).sort()).toEqual([
+      'path:AshlrAI/Other:src/**', 'pr:ashlrai/other#3', 'team:ashlrai/other::docs',
+    ]);
+    expect(listBusClaims({ root, now: NOW, repo: 'ashlrai/missing' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // repo composes with the other row filters.
+    expect(listBusClaims({ root, now: NOW, repo: 'ashlrai/other', origin: 'team' }))
+      .toMatchObject({ status: 'ok', claims: [{ origin: 'team' }] });
+    expect(listBusClaims({ root, now: NOW, repo: 'ashlrai/other', origin: 'message' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    expect(listBusClaims({ root, now: NOW, repo: 'ashlrai/phantom', owner: 'queue-holder' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    // A value that is not an owner/name slug is invalid, never a silent
+    // empty list.
+    for (const bad of ['not-a-repo', 'a/b/c', '', ' has space ', 'x'.repeat(300)]) {
+      expect(listBusClaims({ root, now: NOW, repo: bad })).toMatchObject({ status: 'invalid' });
+    }
+  });
+
   it('drops one holder under excludeOwner, resolving every label of one identity', () => {
     const root = tempDir('v2claim-list-');
     expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, { root }).status).toBe('created');
@@ -1530,5 +1591,33 @@ describe('phm agents bus claim', () => {
     // Both new flags validate like the rest of the read.
     expect(await cli(['claim', 'list', '--exclude-owner', 'bad owner'])).toMatchObject({ code: 2 });
     expect(await cli(['claim', 'list', '--contains', ''])).toMatchObject({ code: 2 });
+  });
+
+  it('filters claim list by --repo and rejects a bad slug', async () => {
+    const now = Date.now();
+    const lease = { leaseMs: 600_000, leaseUntil: now + 600_000, now };
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'repo:ashlrai/phantom',
+      owner: 'dot-main', sourceId: 'res-1', ...lease }).status).toBe('acquired');
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'pr:ashlrai/phantom#9',
+      owner: 'reviewer', sourceId: 'res-2', ...lease }).status).toBe('acquired');
+    expect(acquireCoordination({ root: cliRoot, origin: 'resource', key: 'queue:RQ-CLI-RES',
+      owner: 'queue-holder', sourceId: 'res-3', ...lease }).status).toBe('acquired');
+    expect(acquireCoordination({ root: cliRoot, origin: 'board', key: 'board:cli-item',
+      owner: 'board-op', sourceId: 'cli-item', ...lease }).status).toBe('acquired');
+
+    const listed = await cli(['claim', 'list', '--repo', 'AshlrAI/Phantom']);
+    expect(listed.code).toBe(0);
+    expect(listed.json.claims.map((row: { key: string }) => row.key).sort())
+      .toEqual(['pr:ashlrai/phantom#9', 'repo:ashlrai/phantom']);
+
+    const human = await cli(['claim', 'list', '--repo', 'ashlrai/phantom'], {}, false);
+    expect(human.code).toBe(0);
+    expect(human.text).toContain('repo:ashlrai/phantom owner=dot-main');
+    expect(human.text).not.toContain('board:cli-item');
+
+    expect(await cli(['claim', 'list', '--repo', 'ashlrai/missing'])).toMatchObject({ code: 0 });
+    // A value that is not an owner/name slug is a usage error, like the feed's --repo.
+    expect(await cli(['claim', 'list', '--repo', 'not-a-repo'])).toMatchObject({ code: 2 });
+    expect(await cli(['claim', 'list', '--repo', 'a/b/c'])).toMatchObject({ code: 2 });
   });
 });

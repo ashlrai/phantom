@@ -86,6 +86,19 @@ export interface BusClaimsListOptions {
    */
   origin?: CoordinationOrigin;
   /**
+   * When set, keep only live claims scoped to this repo — an `owner/name`
+   * slug normalized through `busWorkFeedRepoKey`, the same lowercase key
+   * the work feed's `--repo` and `work claim-next --repo` filters apply:
+   * a `repo:`, `path:` or `pr:` claim key naming it, or a `team` claim
+   * whose recorded repo target equals it case-insensitively — the same
+   * comparison `teamHitsKey` applies between a team target and a bus
+   * claim key. `queue:` keys, `board:` keys and claims recording no repo
+   * name no provable repo and never match — a claim whose scope cannot be
+   * proven to sit inside the repo stays out rather than being guessed in.
+   * A value that is not an `owner/name` slug answers `invalid`.
+   */
+  repo?: string;
+  /**
    * When true, join each returned claim with the announced work-feed jobs its
    * keys block (the reverse of `work feed --claims`). Read-only; an
    * unreadable feed reports its state and leaves `jobs` absent — blocked work
@@ -295,7 +308,13 @@ export interface BusClaimsJobMatch {
  * With `origin`, the list narrows to one claim class — the same rows the
  * claim's own `origin` field reports — so "which message-id claims do I
  * hold" is one filtered read instead of paging every team's leases and
- * board claims. With `excludeOwner`, the list drops one holder under the
+ * board claims. With `repo`, the list narrows to claims scoped to one
+ * repo — the same lowercase `owner/name` key the work feed's `--repo`
+ * filter applies, matched against each claim's own scope: a `repo:`,
+ * `path:` or `pr:` claim key naming it, or a team claim whose recorded
+ * repo target equals it case-insensitively, while `queue:` keys, `board:`
+ * keys and claims recording no repo name no provable repo and never
+ * match. With `excludeOwner`, the list drops one holder under the
  * same identity-label rule `owner` applies, inverted — "what do the other
  * seats hold" is one read. With `contains`, the list keeps claims whose
  * rendered fields carry the needle under the shared bus `--contains` rule.
@@ -342,6 +361,21 @@ function busClaimRowContains(row: CoordinationView, needle: string): boolean {
     (row.path !== null && busReadContainsMatch(row.path, needle));
 }
 
+/**
+ * The `repo` filter's verdict for one claim row: true when the claim's own
+ * scope provably sits inside the named repo — a `repo:`/`path:`/`pr:` claim
+ * key whose parsed repo equals the normalized slug (`parseClaimKey` already
+ * lowercases it), or a team claim whose recorded `repo` target equals it
+ * case-insensitively, the same comparison `teamHitsKey` applies between a
+ * team target and a bus claim key. `queue:` keys, `board:` keys and claims
+ * recording no repo name no provable repo and never match.
+ */
+function busClaimRepoMatch(row: CoordinationView, repo: string): boolean {
+  const parsed = parseClaimKey(row.key);
+  if (parsed !== undefined && parsed.kind !== 'queue' && parsed.repo === repo) return true;
+  return row.repo !== null && row.repo.toLowerCase() === repo;
+}
+
 export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsListResult {
   const now = options.now ?? Date.now();
   const asOf = new Date(now).toISOString();
@@ -355,6 +389,8 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (containsNeedle === null) return { status: 'invalid', asOf };
   const origin = options.origin;
   if (origin !== undefined && !COORDINATION_ORIGINS.includes(origin)) return { status: 'invalid', asOf };
+  const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
+  if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
   const job = options.job;
   if (job !== undefined && !JOB_LABEL.test(job)) return { status: 'invalid', asOf };
   const since = options.since;
@@ -395,6 +431,7 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     live = live.filter(row => !(identity === undefined ? row.owner === excludeOwner : ownerId(row.owner) === identity));
   }
   if (origin !== undefined) live = live.filter(row => row.origin === origin);
+  if (repo !== undefined) live = live.filter(row => busClaimRepoMatch(row, repo));
   if (containsNeedle !== undefined) live = live.filter(row => busClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
     // A claim lists under a time window only when its recorded start lands
