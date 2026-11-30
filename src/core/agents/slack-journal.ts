@@ -125,13 +125,14 @@ function journalContents(path: string): string | null {
 
 /**
  * Serialize read/append/whole-row retention with the repository's process-owner
- * lock. Contention has a 250 ms retry budget; OS calls/probes add latency.
+ * lock. Contention has a 250 ms retry budget by default (`lockWaitMs` overrides
+ * it); OS calls/probes add latency.
  * Damaged predecessors are left untouched for inspection; no implicit repair.
  * Never throws -- journaling must not take the ingest path down.
  */
 export function recordSlackObservation(
   obs: SlackObservation,
-  options: { runsDir?: string } = {},
+  options: { runsDir?: string; lockWaitMs?: number } = {},
 ): 'recorded' | 'failed' {
   let lock: ReturnType<typeof acquireLocalStoreLock> = null;
   try {
@@ -140,7 +141,7 @@ export function recordSlackObservation(
     const dir = slackBridgeDir(options.runsDir);
     const path = slackJournalPath(options.runsDir);
     ensurePrivateDirectory(dir);
-    lock = acquireLocalStoreLock(`${path}.lock`, 250);
+    lock = acquireLocalStoreLock(`${path}.lock`, options.lockWaitMs ?? 250);
     if (lock === null) return 'failed';
     const existing = journalContents(path) ?? '';
     if (parseJournal(existing, 0).state === 'degraded') return 'failed';

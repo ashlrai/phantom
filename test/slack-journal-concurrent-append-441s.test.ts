@@ -38,6 +38,10 @@ afterEach(() => {
 // Only these synthetic child processes patch builtins. The first writer pauses
 // AFTER its predecessor read; peers report observing its actual lock. Releasing
 // all writers on a timer alone would not deterministically exercise the race.
+// The writers finish one after another, each paying lock identity probes and an
+// atomic write, so the production 250 ms contention budget would expire for the
+// last peer on a slow runner. Children wait up to 10 s: this test pins that no
+// observation is lost, not how long a peer is willing to wait.
 const CHILD = `
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -82,7 +86,7 @@ const result = recordSlackObservation({
   at: '2026-11-15T12:00:00.000Z', decision: 'ingested', bus: 'posted',
   eventId: 'Ev0FAKE441S-' + id, channelId: 'C0FAKE441S',
   messageTs: '1763200000.000200', threadTs: '1763200000.000100',
-}, { runsDir });
+}, { runsDir, lockWaitMs: 10000 });
 console.log(result);
 `;
 async function until(check: () => boolean): Promise<void> {
