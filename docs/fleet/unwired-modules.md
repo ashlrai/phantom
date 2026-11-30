@@ -25,5 +25,4 @@ deleting it, and keep its tests green either way.
 | `merge-bisect.ts` | Pure, probe-injected bisect planners for the merge pipeline: decides which revisions or subsets to probe; the caller runs the probes. |
 | `process-vitals.ts` | Process-vitals IO seam: ps-based owner and process sampling behind an injectable interface (home, uid, clock, run, read, signal). |
 | `signed-queue-scope.ts` | Pure: derives the signed queue's repo scope (sorted, deduped `owner/name` entries for propose/merge-stage `ashlrai/*` repos from effective repo policy, the namespace the Mac worktree launcher maps). Its queuegen freshness consumer is not wired yet. |
-| `signed-queue-scope.ts` | Pure: the signed repository scope queue work may be generated from — `ashlrai/*` repos at propose or merge stage, lowercased, deduped and sorted; empty when the policy is missing or has none. |
 | `status-grade.ts` | Pure grader for the status-reply contract: a reply may say RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED only when structured evidence proves it; every grade carries an as-of timestamp and the evidence source. |
