@@ -240,11 +240,13 @@ export async function startOwnerPair(deps: PairDeps, input: { handle?: string; a
   if (afterRowId === null || !Number.isSafeInteger(afterRowId) || afterRowId < 0) return { status: 'messages-unreadable' };
   const sent: string[] = [];
   for (const handle of targets) {
-    if (input.auto && readPairState(deps.configDir).autoOff) return { status: 'too-soon' };
+    const mid = readPairState(deps.configDir);
+    if (input.auto && mid.status !== 'unavailable' && mid.state.autoOff) return { status: 'too-soon' };
     if (await deps.bridge.send(handle, PAIR_TEXT)) sent.push(handle);
   }
   // An unpair during the last send must win over this attempt’s persistence.
-  if (input.auto && readPairState(deps.configDir).autoOff) return { status: 'too-soon' };
+  const after = readPairState(deps.configDir);
+  if (input.auto && after.status !== 'unavailable' && after.state.autoOff) return { status: 'too-soon' };
   if (sent.length === 0) return { status: 'send-failed' };
   writePairState(deps.configDir, { pending: { handles: sent, startedAt: now, expiresAt: now + PAIR_TTL_MS, afterRowId }, lastStartAt: now, autoOff: false,
     autoUnanswered: input.auto ? state.autoUnanswered : 0 });
@@ -267,10 +269,12 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
   const replyTime = clock(deps);
   if (pending.expiresAt <= replyTime) {
     const current = readPairState(deps.configDir);
-    const p = current.pending;
-    if (p && p.startedAt === pending.startedAt && p.expiresAt === pending.expiresAt && p.afterRowId === pending.afterRowId
-      && p.handles.length === pending.handles.length && p.handles.every((h, i) => h === pending.handles[i])) {
-      writePairState(deps.configDir, { ...current, pending: null });
+    if (current.status !== 'unavailable') {
+      const p = current.state.pending;
+      if (p && p.startedAt === pending.startedAt && p.expiresAt === pending.expiresAt && p.afterRowId === pending.afterRowId
+        && p.handles.length === pending.handles.length && p.handles.every((h, i) => h === pending.handles[i])) {
+        writePairState(deps.configDir, { ...current.state, pending: null });
+      }
     }
     return { status: 'expired' };
   }
