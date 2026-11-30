@@ -338,7 +338,13 @@ Within a session, a delayed beat with an older sample leaves the newer capacity
 and its slot budget in place while refreshing the heartbeat. A stored sample
 dated in the future can be replaced by a subsequent beat so a clock correction
 can restore capacity reporting. A standalone `--slots` report still updates
-the slot bound.
+the slot bound — for that beat only. A `--slots` passed at `join` (or `rejoin`)
+is the durable bound instead: a measured beat that carries no `--slots` of its
+own never lifts it, so the advertised bound stays at or under it — the lesser
+of the bound and the measured offer — until a rejoin replaces the profile.
+`join --slots 0` therefore keeps holding admission rather than silently
+reopening at the machine's measured count, and `join --slots 2` keeps a node
+from offering more than two concurrent claims however roomy the sample reads.
 When one beat carries both `--capacity` and `--slots`, the explicit `--slots`
 is the advertised bound and wins over an accepted sample's measured `slots` —
 the sample still stores its host evidence — except that a fresh sample reporting
