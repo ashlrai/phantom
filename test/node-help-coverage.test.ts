@@ -22,7 +22,7 @@ import { NODE_FLEET_VERBS } from '../src/cli/node-fleet-usage.js';
  * the same holds for join/beat/enqueue additions.
  */
 const EXTRA_NODE_VERBS = [
-  'bootstrap', 'bridge', 'capacity', 'lanes', 'light', 'measure', 'pool',
+  'bootstrap', 'bridge', 'capacity', 'contributor', 'lanes', 'light', 'measure', 'pool',
   'replica', 'route', 'rpc', 'run-once', 'self-update', 'task-digest',
   'watch', 'worker',
 ] as const;
