@@ -937,8 +937,13 @@ export function typecheckProjects(changed) {
     web: shared || changed.some((path) => path.startsWith('src/web-ui/')),
     // desktop/tsconfig.json extends src/web-ui/tsconfig.json, so the base
     // config and shared dependency manifests select it too — the same rule
-    // scripts/typecheck-fast.mjs applies.
-    desktop: shared || changed.some((path) => path.startsWith('desktop/') || path === 'src/web-ui/tsconfig.json'),
+    // scripts/typecheck-fast.mjs applies. Desktop sources import src/core
+    // (graph, routing, fleet, verse); src/web-ui files never reach the
+    // project, but the inherited tsconfig does. Widen this if a desktop
+    // source ever imports outside src/core.
+    desktop: shared || changed.some((path) => path.startsWith('desktop/')
+      || path.startsWith('src/core/')
+      || path === 'src/web-ui/tsconfig.json'),
   };
 }
 
@@ -3528,6 +3533,44 @@ export function buildTypecheckJobs(root, { selection, projects, timeout, spawnAs
   return jobs;
 }
 
+/**
+ * The desktop fleet-map suite's declared inputs: authored desktop TypeScript
+ * (the test file plus the modules it imports), the src/core/graph registry it
+ * exercises, and the dependency manifests that provide vitest/jsdom. Deleted
+ * paths still count — a missing module must fail the suite, not skip it.
+ */
+export function desktopSuiteInputs(changed) {
+  return changed.some((path) => /^desktop\/.+\.(?:[cm]?tsx?)$/.test(path)
+    || path.startsWith('src/core/graph/')
+    || /^package(?:-lock)?\.json$/.test(path));
+}
+
+/** Preflight for the desktop suite: the vitest entry and its jsdom environment must be installed. */
+export function desktopSuitePreflight(root, exists = existsSync) {
+  for (const entry of ['node_modules/vitest/vitest.mjs', 'node_modules/jsdom/package.json']) {
+    if (!exists(resolve(root, entry))) {
+      return { ok: false, reason: `${entry} is absent; run npm ci to restore it` };
+    }
+  }
+  return { ok: true };
+}
+
+/** Run the standalone desktop vitest config; false on any suite failure. */
+export function runDesktopSuite(root, spawn = spawnSync) {
+  const result = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', 'desktop/vitest.config.mts'], {
+    cwd: root, encoding: 'utf8', timeout: 120_000,
+  });
+  if (result.stdout) console.log(result.stdout.trimEnd());
+  if (result.error || result.signal || result.status !== 0) {
+    if (result.stderr) console.error(result.stderr.trimEnd());
+    if (result.error) console.error(result.error.message);
+    console.log('FAIL desktop vitest suite');
+    return false;
+  }
+  console.log('PASS desktop vitest suite');
+  return true;
+}
+
 /** Scope the guard's failing file lists while preserving unexpected failures. */
 export function runRealioCheck(root, changed, spawn = spawnSync) {
   const result = spawn(process.execPath, ['scripts/check-realio-lane-membership.mjs'], {
@@ -3631,6 +3674,8 @@ export function verifyDedupeInput(root, exec = execFileSync, exists = existsSync
     eslint: eslintPreflight(root, exists).ok ? version('eslint') : '',
     typescript: version('typescript'),
     tsgo: exists(resolve(root, 'node_modules/.bin/tsgo')),
+    vitest: version('vitest'),
+    jsdom: version('jsdom'),
     node: process.version,
     platform: process.platform,
   };
@@ -4205,6 +4250,16 @@ async function main() {
     console.log('PASS verse sync-I/O lint skipped: no verse route or checker change');
   } else {
     run('verse sync-I/O lint', 'scripts/check-verse-sync-io.mjs');
+  }
+  if (!desktopSuiteInputs(changed)) {
+    console.log('PASS desktop vitest suite skipped: no desktop TypeScript, graph registry or manifest change');
+  } else {
+    const suite = desktopSuitePreflight(root);
+    if (!suite.ok) {
+      console.log(`SKIP desktop vitest suite: ${suite.reason}`);
+    } else if (!runDesktopSuite(root)) {
+      process.exitCode = 1;
+    }
   }
   if (projects.backend || projects.web || projects.desktop || selection.contribTypecheck || selection.scriptsTypecheck || selection.testTypecheckFiles.length > 0 || selection.examplesTypecheckFiles.length > 0 || selection.rootTypecheckFiles.length > 0) try {
     const timeout = Number(process.env.PHANTOM_TSC_TIMEOUT_SECONDS ?? 900);

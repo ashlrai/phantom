@@ -414,8 +414,11 @@ describe('gate data files', () => {
     const specs = phaseASpecs({ nodeBin: 'node', npmCmd: 'npm', tscBin: 'TSC', eslintBin: 'ESLINT', gateDir: '.ashlr-gate' });
     // Exactly one typecheck step: the npm script that runs tsgo on all projects.
     expect(specs.filter((spec) => spec.name.includes('typecheck')).map((spec) => spec.name)).toEqual(['typecheck-fast']);
-    // No step invokes a compiler on the web tsconfig directly.
-    for (const spec of specs) expect(spec.args.join(' ')).not.toContain('src/web-ui/tsconfig.json');
+    // No step invokes a compiler on a project tsconfig directly.
+    for (const spec of specs) {
+      expect(spec.args.join(' ')).not.toContain('src/web-ui/tsconfig.json');
+      expect(spec.args.join(' ')).not.toContain('desktop/tsconfig.json');
+    }
     // And typecheck:fast itself still names the web and desktop projects, matching `npm run typecheck`.
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
     expect(pkg.scripts['typecheck:fast']).toContain('tsgo');

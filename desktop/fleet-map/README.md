@@ -15,3 +15,5 @@ Verify with `npx tsc --noEmit -p desktop/tsconfig.json` and
 `HOME=$(mktemp -d) npm run test:web` (the `desktop` project in
 `vitest.config.web.ts` collects this suite; `npx vitest run --config
 desktop/vitest.config.mts` still runs it standalone).
+`node scripts/verify-changed.mjs` runs the desktop typecheck and this suite
+automatically when their inputs change.
