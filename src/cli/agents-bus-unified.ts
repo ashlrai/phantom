@@ -52,7 +52,7 @@ ashlr agents bus handoff --to <agent> --task <job id> --prompt <text> [--from <a
 ashlr agents bus wake --to <agent> --reason <text> [--job <id>] [--from <agent>] [--priority P0..P3] [--id <id>] [--ttl <ms>]
 ashlr agents bus inbox [<agent>] [--after <cursor>] [--limit <1..100>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--matched] [--frame <cli>]
 ashlr agents bus follow [<agent>] [--after <cursor>] --duration-ms <1..3600000> [--interval-ms <100..60000>] [--thread <t>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--kind dm|channel|handoff|legacy] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--channel <name>] [--topic <topic>] [--contains <text>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] --json
-ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>]
+ashlr agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>]
 ashlr agents bus dead-letters [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--priority P0..P3] [--id <id>] [--reason <${BUS_DEAD_LETTER_REASONS.join('|')}>] [--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--channel <name>] [--topic <topic>] [--body-kind <kind>] [--limit <1-100>] [--frame <cli>]
 ashlr agents bus show <id> [--frame <cli>]
 ashlr agents bus thread <id> [--to <ref>] [--from <ref>] [--exclude-from <ref>] [--with <ref>] [--channel <name>] [--topic <topic>] [--job <id>] [--priority P0..P3] [--thread <t>] [--in-reply-to <id>] [--body-kind <kind>] [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-${BUS_THREAD_READ_LIMIT_MAX}>] [--frame <cli>]
@@ -79,9 +79,10 @@ Common: [--root <abs>] [--json]. <agent> is a handle, agent:<handle>, agt_ id or
 names, never authentication. Messages land in the one local bus store; P0 always
 wakes, P1 and handoffs wake by default, and wake always records its hint.
 post sends a v2 note (or context with --kind context) to any printable routing
-label outside the reserved agent:/group:/dm:/handoff: prefixes — the sink and
-topic mail dm, channel post and the work verbs cannot carry; the sender is
-still a registered identity under the same scrub and wake rules. --kind on
+label outside the reserved agent:/group:/dm:/handoff: prefixes and the
+bus.dead-letter transport sink — the sink and topic mail dm, channel post and
+the work verbs cannot carry, and the work verbs' --to refuses the same sink;
+the sender is still a registered identity under the same scrub and wake rules. --kind on
 dm, post and channel post picks the v2 conversational body kind — note by
 default, context for reference material; the delivery-kind enum inbox reads
 filter by is a different --kind.
@@ -189,7 +190,16 @@ wakes drops the addressee scope entirely — every hint in the bounded
 queue tail, registered identities' and bare coordination labels' alike,
 each row's own to naming its addressee — so a leader or comms pass sees
 who has pending hints in one read instead of one wakes call per
-identity; it takes no agent and the same filters apply. --channel on inbox
+identity; it takes no agent and the same filters apply. --to on wakes
+keeps only hints addressed to one ref — the same agentRefAddressMatcher
+identity-label rule --from applies on the sender side, so a handle,
+agent:<handle>, stable id or alias matches every label of that identity
+and an unresolvable ref keeps exact-label matching — decided on the
+hint's own to label inside the queue-tail match, so "which hints is
+agent X being paged with" is one filtered fleet read under --all and
+composes with every other filter; on the addressed read it intersects
+the agent's own addressing, so a different addressee is an honest empty
+page. --channel on inbox
 keeps only mail addressed to one registry
 channel's group:<name>:* addresses — channel posts and channel-addressed
 handoffs alike — so an agent in several rooms reads one room's pending
@@ -1566,7 +1576,8 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     }
     if (verb === 'wakes') {
       noExtra(2);
-      const filter = { job: one('--job'), from: one('--from'), excludeFrom: one('--exclude-from'), with: one('--with'),
+      const filter = { job: one('--job'), from: one('--from'), excludeFrom: one('--exclude-from'),
+        to: one('--to'), with: one('--with'),
         channel: one('--channel'), topic: one('--topic'), contains: one('--contains'), priority: priorityArg(), before: beforeArg(), id: one('--id'),
         thread: one('--thread'), inReplyTo: one('--in-reply-to'), bodyKind: one('--body-kind'), result: resultArg() };
       const since = sinceArg();
@@ -1943,8 +1954,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const holderNote = holders === undefined ? '' :
         ` claim-holders=${holders === null ? 'unknown' : holders}` +
         (typeof holderTotal === 'number' && holderTotal !== holders ? ` claim-holders-total=${holderTotal}` : '');
+      const recorded = 'id' in result ? result.statusRecorded : undefined;
+      const recordedNote = recorded === undefined ? '' :
+        ` status-recorded=${recorded === null ? 'unknown' : recorded ? 'yes' : 'no'}`;
       return finish(result, 'id' in result ?
-        `${result.status}: ${result.id} -> ${result.to} (wake ${result.wake})${holderNote}` : '');
+        `${result.status}: ${result.id} -> ${result.to} (wake ${result.wake})${holderNote}${recordedNote}` : '');
     }
     if (verb === 'claim') {
       if (sub === 'message') {

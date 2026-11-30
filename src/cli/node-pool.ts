@@ -7,6 +7,7 @@ import { ashlrHome } from '../core/cloud/store.js';
 import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
+import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
 import { poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
@@ -83,7 +84,7 @@ async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function cmdNodePool(verb: string, args: string[]): Promise<number> {
+export async function cmdNodePool(verb: string, args: string[], deps: { installedClis?: () => string[] } = {}): Promise<number> {
   const json = args.includes('--json');
   const emit = (value: unknown) => console.log(json ? JSON.stringify(value) : JSON.stringify(value, null, 2));
   try {
@@ -125,6 +126,11 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
       if (verb === 'join') {
         const capacity = readNodeCapacity();
         const lanes = probeNodeLanes();
+        // The same file-presence probe the standalone join pays: community
+        // agent CLIs (aider, gemini, ...) are --caps candidates an explicit
+        // join can advertise even when no codex/claude sign-in or local model
+        // lane was detected — installed is never signed in.
+        const installed = (deps.installedClis ?? installedAgentClis)();
         // A live session already held under this node id — a running worker or
         // an unexpired join — makes the pool refuse the join, and that refusal
         // is indistinguishable from a transport failure over SSH. Ask the
@@ -174,13 +180,20 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
         // A registered join that is not ready names why in the same note slot
         // the probe-release warning uses, so first-run operators are not left
         // reading bare `ready: false` with empty lanes or a held capacity.
-        const readiness = poolJoinReadinessNote(lanes, capacity);
+        const readiness = poolJoinReadinessNote(lanes, capacity, { installedClis: installed, nodeId: config.node });
         const notes = [
           ...(released ? [] : ['the probe session was not released; it expires within about 30 seconds — a worker started now may report node-already-live once']),
           ...(readiness === undefined ? [] : [readiness]),
+          // First enrollment is the moment the runner question exists: `next`
+          // prints a placeholder path, so name where the reviewed wrapper
+          // comes from instead of leaving the command unrunnable.
+          ...(!existing ? ['The worker needs a reviewed host-owned runner — build the wrapper per docs/NODES.md (Reference runner), then pass its absolute path to --runner.'] : []),
         ];
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ready: !capacity.held && lanes.length > 0,
+          // Same field name and meaning as the standalone join's reply:
+          // installed agent CLIs --caps can advertise, never advertised lanes.
+          ...(installed.length ? { installedClis: installed } : {}),
           ...(notes.length ? { note: notes.join(' ') } : {}),
           next: 'phm node worker --runner /absolute/host-owned-runner --json', ...result.result });
         return 0;
@@ -197,7 +210,14 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
       const leader = f.get('--leader');
       if (leader !== undefined && !validSshHost(leader)) throw new PoolUsageError('Use an explicit SSH config alias for --leader');
       const result = action === 'sync' ? await syncFleetReplica({ leader, force: true }) : fleetReplicaStatus();
-      emit({ schema: 'fleet.replica.status.v1', ...result });
+      // A sync with no configured leader returns before any SSH attempt, so
+      // every status field stays null and cannot explain the exit-1 failure:
+      // name the missing precondition and its fixes in-band instead.
+      const unsourced = action === 'sync' && result.leader === null;
+      emit({ schema: 'fleet.replica.status.v1', ...result,
+        ...(unsourced ? { error: { code: 'no-leader',
+          message: 'No fleet leader is configured on this computer, so replica sync has no snapshot source.',
+          fix: 'Pass --leader <ssh-alias> to name the fleet leader (saved for later syncs), or join a node pool whose primary supplies one; then retry: phm node replica sync --json' } } : {}) });
       return action === 'sync' && (!result.leader || result.lastError || result.source?.stale) ? 1 : 0;
     }
     if (verb === 'rpc') {
@@ -233,7 +253,7 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
     if (verb === 'worker') {
       const f = flags(args, ['--runner'], ['--light']);
       const runner = f.get('--runner');
-      if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner');
+      if (!runner) throw new PoolUsageError('Worker requires --runner /absolute/host-owned-runner — a reviewed, host-owned wrapper; build it per docs/NODES.md (Reference runner).');
       emit({ schemaVersion: 1, ...await runNodeWorker(config, runner, f.has('--light')) });
       return 0;
     }

@@ -50,9 +50,12 @@ import { FLEET_APPS } from './fleet/app-await.js';
 import { EVIDENCE_SCHEMAS, recordEvidence, validEvidenceArgs } from './intent/mcp-evidence.js';
 import { TEAM_TOOL_SCHEMAS } from './teams/tools.js';
 import { desktopOperatorTools } from './desktop/operator-mcp.js';
+import { selfSurfaceTools } from './desktop/self-surface-mcp.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, type OwnerThreadSettings } from './comms/owner-channel.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
-import type { CommsDraftsFilter, CommsDraftStatusFilter } from './comms-agent/run.js';
+import type { CommsDraftsFilter, CommsDraftStatusFilter, CommsInboxFilter } from './comms-agent/run.js';
+import type { CommsTransport } from './comms-agent/policy.js';
+import type { MailClass } from './comms-agent/triage.js';
 
 // Handler-only dependencies are imported lazily inside each handler so
 // `tools/list` pays for schemas and the safety gate only — not the ~300-file
@@ -1615,6 +1618,7 @@ const TOOLS: NativeToolImpl[] = [
     },
   },
   ...desktopOperatorTools,
+  ...selfSurfaceTools,
   {
     name: 'phm_wiki_map',
     description: 'Read a commit-pinned source map for an enrolled repo.',
@@ -1738,6 +1742,45 @@ const TOOLS: NativeToolImpl[] = [
         filter[key] = resolved;
       }
       return commsDrafts(commsRunsRoot(), filter);
+    },
+  },
+  {
+    name: 'ashlr_comms_agent_inbox',
+    description: 'List pending Comms inbox messages awaiting triage — the read `phm comms-agent inbox` serves; status only counts them and run mutates the store to surface them. Rows carry id, transport, sender, subject, the class a pass would file under, labels and a scrubbed body excerpt. transport, class, contains and limit narrow the page; pending keeps the store depth. Read-only: writes nothing, sends nothing, drafts nothing.',
+    inputSchema: { type: 'object', properties: {
+      transport: { type: 'string' },
+      class: { type: 'string', enum: ['owner', 'person', 'bulk', 'bot', 'unknown'] },
+      contains: { type: 'string' },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+    }, additionalProperties: false },
+    safety: 'read',
+    handler: async args => {
+      const { commsInbox, COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX } = await import('./comms-agent/run.js');
+      const { commsRunsRoot } = await import('./comms-agent/store.js');
+      const { isCommsTransport } = await import('./comms-agent/policy.js');
+      const { MAIL_CLASSES } = await import('./comms-agent/triage.js');
+      const transport = args.transport;
+      if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
+        throw new Error('transport must be a Comms transport.');
+      }
+      const mailClass = args.class;
+      if (mailClass !== undefined && (typeof mailClass !== 'string' || !(MAIL_CLASSES as readonly string[]).includes(mailClass))) {
+        throw new Error(`class must be one of: ${MAIL_CLASSES.join(', ')}.`);
+      }
+      const contains = args.contains;
+      if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+        throw new Error('contains must be a non-empty string.');
+      }
+      const limit = args.limit;
+      if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
+        throw new Error(`limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.`);
+      }
+      const filter: CommsInboxFilter = {};
+      if (transport !== undefined) filter.transport = transport as CommsTransport;
+      if (mailClass !== undefined) filter.class = mailClass as MailClass;
+      if (contains !== undefined) filter.contains = contains;
+      if (limit !== undefined) filter.limit = limit;
+      return commsInbox(commsRunsRoot(), {}, filter);
     },
   },
   {

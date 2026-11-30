@@ -17,6 +17,15 @@ export interface OrderTraceV1 {
   v: 1;
   generatedAt: string;
   sources: Record<'inbox' | 'prompts' | 'publishes' | 'queue', 'healthy' | 'missing' | 'degraded'>;
+  /** Present (true) only when the inbox read covered just the bounded 256 KiB
+   * tail of MASON-INBOX.md — `sources.inbox` then reports 'degraded' because
+   * orders built from entries older than the window were never observed, the
+   * same truncated-coverage rule the comms request queue applies. Absent on a
+   * read that saw the whole file, on a missing store and on a degraded read —
+   * `sources.inbox` already names those, and the unseen count stays unknown
+   * rather than an invented 0. Consumers that can still use the observed
+   * orders treat this as "may be incomplete", never as "could not be read". */
+  inboxTailTruncated?: true;
   orders: Array<{ at: string; source: string; alsoChannels?: string[]; requestId?: string; key: string; jobs: OrderTraceJob[] }>;
 }
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
@@ -102,7 +111,11 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
   ]);
   const result: OrderTraceV1 = {
     v: 1, generatedAt: new Date((opts.now ?? Date.now)()).toISOString(),
-    sources: { inbox: inbox.sourceState, prompts: 'healthy', publishes: 'healthy', queue: queued.state },
+    // A tail-truncated inbox read is degraded coverage, not a failed read:
+    // orders from the observed window still list while `inboxTailTruncated`
+    // lets consumers that can use partial data say "may be incomplete".
+    sources: { inbox: inbox.tailTruncated === true ? 'degraded' : inbox.sourceState, prompts: 'healthy', publishes: 'healthy', queue: queued.state },
+    ...(inbox.tailTruncated === true ? { inboxTailTruncated: true as const } : {}),
     orders: inbox.entries.flatMap(entry => {
       const key = orderKey(entry.at);
       return key ? [{ at: entry.at, source: entry.source, ...(entry.alsoChannels ? { alsoChannels: entry.alsoChannels } : {}), ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}), key, jobs: [] }] : [];
@@ -150,11 +163,19 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
           const emptyTs = Date.parse(tsText.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
           if (Number.isFinite(emptyTs) && emptyTs >= (empties.get(id) ?? -Infinity)) empties.set(id, emptyTs);
         }
+        if (normalized !== 'publish') {
+          const lifecycle = ['enqueue', 'enqueued', 'queued', 'launch', 'checkout_complete', 'finish', 'ci_start', 'ci_complete', 'outcome'];
+          const invalidEmpty = normalized === 'outcome' && row.empty === true &&
+            (id === null || !id.startsWith('RQ-') || tsText === null ||
+             !Number.isFinite(Date.parse(tsText.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'))));
+          if ((!lifecycle.includes(normalized ?? '') || invalidEmpty) && !merged) result.sources.publishes = 'degraded';
+          continue;
+        }
         const job = pickStr(row, JOB_LEDGER_KEYS);
         const url = pickStr(row, URL_LEDGER_KEYS);
-        if (normalized !== 'publish' || job === null || url === null || tsText === null ||
+        if (job === null || url === null || tsText === null ||
             !Number.isFinite(Date.parse(tsText))) {
-          if (!merged) result.sources.publishes = 'degraded';
+          result.sources.publishes = 'degraded';
           continue;
         }
         const ts = Date.parse(tsText);

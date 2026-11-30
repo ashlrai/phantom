@@ -184,15 +184,32 @@ keys and the router censor config — through synchronous bounded readers, and
 hands `routeSeat` the pooled penalty and a one-line provenance note via
 `LeaderSeatDeps.route` (`loadDefaultLeaderSeatDeps`) and via the budget
 surface's preview and shadow route calls (`routing/budget-api.ts`), so the
-Fleet Router pane ranks seats the way production dispatch does. The result
+Fleet Router pane ranks seats the way production dispatch does. The
+daemon's beside-dispatch shadow (`shadowSeatRouteBeside` in
+`daemon/loop.ts`) scores its `routeSeat` call with the same evidence, so
+the shadow decision recorded for non-standing dispatches ranks on the
+router configuration its evidence-bearing surfaces actually run — a
+learned reordering can no longer read as a router-vs-actual disagreement
+that never happened. The result
 is cached
+hands `routeSeat` the pooled penalty and a one-line provenance note. Two
+routeSeat consumers supply it: `LeaderSeatDeps.route`
+(`loadDefaultLeaderSeatDeps`, which the router gateway reuses) and the
+fleet tick's dispatch router (`LiveHooksDeps.learnedSeatEvidence`, default
+`learnedSeatRouteEvidence`, spread into the tick's `DispatchRouterContext`
+once per `beforeTick` so every `routeWorkItem` call — fleet job dispatch —
+ranks seats by the same record). The result is cached
 for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because planning calls
 `route` once per seat variant; a changed `ASHLR_RUNS_DIR` invalidates
 immediately. Every read failure degrades to `{ learnedPenalty: {} }` —
 missing, unreadable, oversized or non-regular files contribute nothing, so
 with no usable evidence the seat ranking is byte-identical to the weights
 alone and no note is appended. Penalty keys are fleet resource names; a seat
-whose id does not match a recorded resource simply takes no penalty.
+whose id does not match a recorded resource simply takes no penalty. The
+daemon's beside-dispatch shadow (`shadowSeatRouteBeside` in
+`src/core/daemon/loop.ts`) reads the same cached evidence so the shadow
+journal records the routeSeat configuration production routing actually
+runs; its rows carry the same provenance note when evidence exists.
 
 ## Improvement jobs
 

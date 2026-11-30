@@ -38,6 +38,26 @@ describe('leader board rebase members recovered from #7167', () => {
     expect([...ids].sort()).toEqual(['PHANTOM-4021', 'PHANTOM-4023', 'PHANTOM-7', 'PHANTOM-8']);
   });
 
+  it('counts rebase ids for repository names with dots, underscores or leading digits', () => {
+    const ids = conflictingPrIds([
+      'READY\tRQ-REBASE-my_repo-42-abcdef0\tdevin\twork',
+      'READY\tRQ-REBASE-repo.name-7-u3f2a1b\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-404page-7-8-abcdef\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-my.repo-9-10-1a2b3c\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-PHANTOM-4021-4023-a1b2c3\tdevin\twork',
+    ].join('\n'));
+    expect([...ids].sort()).toEqual([
+      '404PAGE-7',
+      '404PAGE-8',
+      'MY.REPO-10',
+      'MY.REPO-9',
+      'MY_REPO-42',
+      'PHANTOM-4021',
+      'PHANTOM-4023',
+      'REPO.NAME-7',
+    ]);
+  });
+
   it.each([
     'RQ-REBASE-BATCH-PHANTOM-7-8-abcdef-suffix',
     'RQ-REBASE-BATCH-PHANTOM-7-8-abcdefX',
@@ -71,5 +91,45 @@ describe('leader board rebase members recovered from #7167', () => {
       'Rebase batch\tcodex\tRQ-REBASE-BATCH-PHANTOM-10-11-abcdef\tPARKED-DEP.codex',
     ].join('\n'));
     expect([...ids]).toEqual(['PHANTOM-7', 'SECRETS-8', 'PHANTOM-10', 'PHANTOM-11']);
+  });
+
+  it('excludes historical and in-flight jobs from the queued conflict count', () => {
+    const ids = conflictingPrIds([
+      'LAND\tRQ-REBASE-PHANTOM-1-abcdef0\tcodex\twork',
+      'RUNNING\tRQ-REBASE-BATCH-PHANTOM-2-3-abcdef\tcodex\twork',
+      'job_id=RQ-REBASE-PHANTOM-4-abcdef0\tlane=codex\tstate=done',
+      'job_id=RQ-REBASE-PHANTOM-5-abcdef0\tlane=codex\tstatus=waiting',
+      'RQ-REBASE-PHANTOM-6-abcdef0\tphantom\tcodex\twork\tprompt.md',
+      'pool\tstate\tjob_id',
+      'codex\tCANCELLED\tRQ-REBASE-PHANTOM-7-abcdef0',
+      'codex\tPARKED-DEP.codex\tRQ-REBASE-PHANTOM-8-abcdef0',
+      'codex\tREADY\tRQ-REBASE-PHANTOM-9-abcdef0',
+    ].join('\n'));
+    expect([...ids]).toEqual(['PHANTOM-5', 'PHANTOM-6', 'PHANTOM-8', 'PHANTOM-9']);
+  });
+
+  it('excludes closed rebase rows in positional, keyed and headered exports', () => {
+    const ids = conflictingPrIds([
+      'MERGED\tRQ-REBASE-PHANTOM-7-abcdef0\tcodex\twork',
+      'job_id=RQ-REBASE-BATCH-PHANTOM-8-9-abcdef\tstate=failed\tlane=codex',
+      'READY\tRQ-REBASE-PHANTOM-7-fedcba0\tcodex\twork',
+      'title\tpool\tjob_id\tstatus',
+      'Completed batch\tcodex\tRQ-REBASE-BATCH-PHANTOM-10-11-abcdef\tDONE',
+      'Parked batch\tcodex\tRQ-REBASE-BATCH-PHANTOM-11-12-abcdef\tPARKED-DEP.codex',
+    ].join('\n'));
+    expect([...ids]).toEqual(['PHANTOM-7', 'PHANTOM-11', 'PHANTOM-12']);
+  });
+
+  it('counts queued conflicts across positional, keyed and header-based rows', () => {
+    const ids = conflictingPrIds([
+      'DONE\tRQ-REBASE-PHANTOM-7-abcdef0\tcodex\twork',
+      'job_id=RQ-REBASE-PHANTOM-8-abcdef0\tstate=RUNNING\tlane=codex',
+      'status=ready\tid=RQ-REBASE-PHANTOM-9-abcdef0\tpool=codex',
+      'job_id\tpool\tstate',
+      'RQ-REBASE-BATCH-PHANTOM-10-11-abcdef\tcodex\tCANCELLED',
+      'RQ-REBASE-BATCH-PHANTOM-12-13-abcdef\tcodex\tPARKED-DEP.codex',
+      'RQ-REBASE-PHANTOM-14-abcdef0\tcodex\tREADY',
+    ].join('\n'));
+    expect([...ids]).toEqual(['PHANTOM-9', 'PHANTOM-12', 'PHANTOM-13', 'PHANTOM-14']);
   });
 });

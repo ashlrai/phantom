@@ -144,6 +144,13 @@ describe('fleet coordination inbox read filters', () => {
     expect(proposalId.json.messages).toEqual([]);
     expect(proposalId.json.proposals.map((p: any) => p.id)).toEqual([otherProposal]);
 
+    const messagesOnly = await inbox('bob', ['--kind', 'message']);
+    expect(messagesOnly.json.messages.length).toBeGreaterThan(0);
+    expect(messagesOnly.json.proposals).toEqual([]);
+    const proposalsOnly = await inbox('bob', ['--kind', 'proposal']);
+    expect(proposalsOnly.json.messages).toEqual([]);
+    expect(proposalsOnly.json.proposals.map((p: any) => p.id).sort()).toEqual([...proposalIds].sort());
+
     // --exclude-from drops the named sender's posts; proposals record no
     // sender and stay listed, the same rule the board view applies.
     const excluded = await inbox('bob', ['--exclude-from', 'alice']);
@@ -190,6 +197,7 @@ describe('fleet coordination inbox read filters', () => {
       ['--from', 'bad label'],
       ['--exclude-from', 'bad label'],
       ['--id', 'bad id'],
+      ['--kind', 'claim'],
       ['--repo', 'not-a-repo'],
       ['--repo', 'ashlrai/'],
       ['--since', 'bogus'],

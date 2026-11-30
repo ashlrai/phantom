@@ -81,13 +81,13 @@ describe('fleet_agent_wakes argument parsing', () => {
   it('maps every shared wakes filter onto the read arguments', () => {
     const parsed = parseFleetAgentWakesArgs({
       agent: 'agent:planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9',
-      from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
+      from: 'agent:sender', excludeFrom: 'agent:bot', to: 'agent:lead', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
       contains: '  Parser   Fix ', id: 'm-9', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status',
       result: 'failed',
     });
     expect(parsed).toEqual({
       agent: 'agent:planner', since: 1800000000000, before: 1700000000000, job: 'RQ-9',
-      from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
+      from: 'agent:sender', excludeFrom: 'agent:bot', to: 'agent:lead', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P0',
       contains: 'parser fix', id: 'm-9', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status',
       result: 'failed',
     });
@@ -117,6 +117,7 @@ describe('fleet_agent_wakes argument parsing', () => {
       { agent: 'a', limit: 5 }, { agent: 'a', after: 0 }, { agent: 'a', matched: true },
       { agent: 'a', job: 'has space' }, { agent: 'a', job: '' }, { agent: 'a', job: 5 },
       { agent: 'a', from: 5 }, { agent: 'a', excludeFrom: null }, { agent: 'a', excludeFrom: 'has space' },
+      { agent: 'a', to: 'has space' }, { agent: 'a', to: '' }, { agent: 'a', to: 5 }, { agent: 'a', to: 'x'.repeat(129) },
       { agent: 'a', with: 5 }, { agent: 'a', with: null }, { agent: 'a', with: 'has space' },
       { agent: 'a', with: 'x'.repeat(129) },
       { agent: 'a', channel: 'Bad Name' }, { agent: 'a', channel: 'has space' }, { agent: 'a', channel: '' },
@@ -150,9 +151,9 @@ describe('fleet_agent_wakes reader', () => {
       return okPage({ matched: 3 });
     };
     const result = await readFleetAgentWakes(
-      parseFleetAgentWakesArgs({ agent: 'planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9', from: 'agent:sender', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete' })!,
+      parseFleetAgentWakesArgs({ agent: 'planner', since: '1800000000000', before: '1700000000000', job: 'RQ-9', from: 'agent:sender', to: 'agent:lead', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete' })!,
       { read });
-    expect(seen).toEqual([['planner', 1800000000000, {}, { job: 'RQ-9', from: 'agent:sender', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', before: 1700000000000, thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete' }]]);
+    expect(seen).toEqual([['planner', 1800000000000, {}, { job: 'RQ-9', from: 'agent:sender', to: 'agent:lead', with: 'agent:peer', channel: 'ops', topic: 'deploy', priority: 'P1', before: 1700000000000, thread: 'release-plan', inReplyTo: 'env-1', bodyKind: 'work.status', result: 'complete' }]]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       status: 'ok', agent: 'planner', scope: 'identity', matched: 3, truncated: false,
@@ -243,6 +244,8 @@ describe('fleet_agent_wakes MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] });
     expect(tool?.inputSchema.properties?.['contains'])
       .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
+    expect(tool?.inputSchema.properties?.['to'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['channel'])
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['topic'])
@@ -265,6 +268,7 @@ describe('fleet_agent_wakes MCP tool', () => {
     [{ agent: 'a', root: '/tmp/fake-root' }], [{ agent: 'a', path: '/tmp/x' }], [{ agent: 'a', cwd: '/tmp' }],
     [{ agent: 'a', limit: 5 }], [{ agent: 'a', after: 0 }], [{ agent: 'a', matched: true }],
     [{ agent: 'a', job: 'has space' }], [{ agent: 'a', from: 5 }], [{ agent: 'a', excludeFrom: null }],
+    [{ agent: 'a', to: 'has space' }], [{ agent: 'a', to: '' }],
     [{ agent: 'a', channel: 'Bad Name' }], [{ agent: 'a', channel: '' }], [{ agent: 'a', channel: 5 }],
     [{ agent: 'a', priority: 'P4' }], [{ agent: 'a', priority: 'high' }], [{ agent: 'a', priority: 5 }],
     [{ agent: 'a', since: 'never' }], [{ agent: 'a', since: 5 }], [{ agent: 'a', before: 'never' }], [{ agent: 'a', before: 5 }],

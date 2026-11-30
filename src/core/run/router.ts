@@ -66,6 +66,8 @@ import {
   explicitModelTier,
   modelTierForTask,
   codexDefaultForTask,
+  LEARNED_ROUTING_MIN_SAMPLES,
+  type EngineScore,
   type EngineScoreMap,
 } from './learned-router.js';
 export { modelTierForTask } from './learned-router.js';
@@ -82,9 +84,10 @@ import {
 // RQ-OT-P1-BANDIT: contextual Thompson sampler over the routing arm registry
 // (routing/arms.ts). Selection only; outcome recording is caller-driven via
 // routing/bandit.ts recordOutcome. Everything is gated on cfg.router.bandit.
-import { loadArmRegistry, type ArmKey } from '../routing/arms.js';
+import { armPrior, loadArmRegistry, type ArmKey, type ArmRegistry } from '../routing/arms.js';
 import {
   banditContextLabel,
+  contextualArmKey,
   createSeededRng,
   selectArm,
   type BanditContext,
@@ -683,6 +686,60 @@ function banditCandidateArms(
 }
 
 /**
+ * The M240 ship-rate evidence for one bandit arm: the exact
+ * `<engine>:<model>` score when the arm names a concrete catalog model,
+ * else the engine's aggregate across its scored models — the same
+ * exact-then-aggregate fallback engineScoreFor applies. 'default' arms
+ * name no concrete model, so they always take the aggregate. Undefined
+ * when the engine has no scored evidence at all.
+ */
+function banditArmScore(scores: EngineScoreMap, arm: ArmKey): EngineScore | undefined {
+  if (arm.model !== 'default') {
+    const exact = scores.get(`${arm.provider}:${arm.model}`);
+    if (exact !== undefined) return exact;
+  }
+  const provider = arm.provider as EngineId;
+  let ship = 0;
+  let samples = 0;
+  let found = false;
+  for (const s of scores.values()) {
+    if (s.engine !== provider) continue;
+    found = true;
+    ship += s.score * s.samples;
+    samples += s.samples;
+  }
+  if (!found) return undefined;
+  const score = samples >= LEARNED_ROUTING_MIN_SAMPLES
+    ? Math.min(1, Math.max(0, ship / samples))
+    : 0.5;
+  return { key: arm.provider, engine: provider, model: null, score, samples };
+}
+
+/**
+ * The registry selectArm samples: recorded posteriors verbatim, plus an
+ * armPrior() seeded from each candidate arm's verified M240 ship-rate for
+ * every contextual key the registry does not already hold. Seeds fill gaps
+ * only — a recorded outcome always wins — and null or empty scores return
+ * the loaded registry untouched, so absent evidence changes nothing.
+ */
+export function banditSeededArmRegistry(
+  registry: ArmRegistry,
+  ctx: BanditContext,
+  arms: readonly ArmKey[],
+  scores: EngineScoreMap | null,
+): ArmRegistry {
+  if (!scores || scores.size === 0) return registry;
+  const seeded: ArmRegistry = new Map(registry);
+  for (const arm of arms) {
+    const key = contextualArmKey(arm, ctx);
+    if (seeded.has(key)) continue;
+    const score = banditArmScore(scores, arm);
+    if (score !== undefined) seeded.set(key, armPrior(score));
+  }
+  return seeded;
+}
+
+/**
  * The bandit route, or null to defer to the static policy. Null when the flag
  * is off, when no candidate clears the hard gates, or on ANY error (including
  * an unreadable/corrupt arm registry) - routeTask never throws, so a broken
@@ -702,10 +759,22 @@ function routeTaskBandit(
     const registry = loadArmRegistry();
     const banditCtx = banditContextFor(item);
     const candidates = banditCandidateArms(item, cfg, ctx, claude5ExcludeIds(cfg, ctx.cappedModels));
+    const arms = candidates.map((c) => c.arm);
+    // M240's verified judge-outcome ship-rates seed each cold arm's prior,
+    // but only when the operator also enabled learned routing — the same
+    // evidence gate the static path applies, and
+    // operationalEngineScoresForRouting fails closed to an empty map
+    // without authenticated steering authority. Recorded posteriors always
+    // win; absent evidence leaves the pick byte-identical to today.
     const selection = selectArm(
-      registry,
+      banditSeededArmRegistry(
+        registry,
+        banditCtx,
+        arms,
+        cfg.foundry?.learnedRouting === true ? operationalEngineScoresForRouting(item.source) : null,
+      ),
       banditCtx,
-      candidates.map((c) => c.arm),
+      arms,
       createSeededRng(item.id),
     );
     if (!selection) return null;

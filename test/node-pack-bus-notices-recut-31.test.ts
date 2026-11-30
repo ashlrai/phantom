@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -62,7 +62,7 @@ function page(messages: BusInboxReceipt[], nextCursor = messages.at(-1)?.cursor 
   return { status: 'ok', messages, nextCursor };
 }
 /** Injected inbox reader serving the supplied pages in order, then empty pages. */
-function reader(pages: BusInboxPage[]): typeof listBusInboxAfter {
+function reader(pages: BusInboxPage[]) {
   const read = vi.fn<typeof listBusInboxAfter>();
   for (const next of pages) read.mockReturnValueOnce(next);
   read.mockImplementation((after = 0) => ({ status: 'ok', messages: [], nextCursor: after }));
@@ -248,6 +248,27 @@ describe('listNodeBusNotices against the real durable inbox', { timeout: 30_000 
     // The 'all' broadcast reaches every node, including someone else's.
     expect(listNodeBusNotices('fake-someone-else', 0, { options: later }).map(notice => notice.id))
       .toEqual(['fake-4', 'fake-3']);
+  });
+
+  it('still returns the valid notices when one retained row is damaged', () => {
+    const root = tempRoot();
+    const now = 1_762_000_000_000;
+    const options = { root, now: () => now };
+    const post = (env: BusEnvelope) => expect(appendBusInbox(env, options).status).toBe('posted');
+    post(envelope('fake-1', { priority: 'P0', body: 'fake first alert' }));
+    post(envelope('fake-2', { priority: 'P1', body: 'fake second alert' }));
+    post(envelope('fake-3', { priority: 'P0', body: 'fake third alert' }));
+    // Corrupt the middle retained row in place: the snapshot still parses and
+    // its version/highWater stay valid, but the row's envelope no longer
+    // validates, so the tolerant scan skips and counts it.
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ envelope: unknown }> };
+    snapshot.rows[1]!.envelope = { id: 'fake-corrupt' };
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    // The strict read fails the whole page on the damaged row; the tolerant
+    // page skips it, so both surviving P0/P1 alerts still reach the pack.
+    expect(listNodeBusNotices(NODE, 0, { options }).map(notice => notice.id))
+      .toEqual(['fake-3', 'fake-1']);
   });
 
   it('continues scanning across pages and stays newest-first', () => {

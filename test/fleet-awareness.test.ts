@@ -47,6 +47,8 @@ test('pool dispatch prefers measured free slots and shares one host budget acros
   expect(f.run('pull', ['--node', sibling.nodeId, '--session', String(sibling.session)])).toMatchObject({
     pulled: true, job: { id: 'j1' },
   });
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'mbp'))
+    .toMatchObject({ slots: 3, running: 2, freeSlots: 1 });
 });
 
 test('unknown, stale, future and expired reports never become pool capacity; exact two-interval boundary is fresh', () => {
@@ -61,6 +63,29 @@ test('unknown, stale, future and expired reports never become pool capacity; exa
   const legacy = fixture(); legacy.run('join', ['--node', 'legacy', '--slots', '64']); legacy.enqueue();
   expect(legacy.plan()[0]?.nodeId).toBeNull();
   expect(projectFleetAwareness(legacy.state, legacy.now()).hosts[0]?.freeSlots).toBeNull();
+});
+
+test('a slots-only zero heartbeat invalidates an older positive shared host budget', () => {
+  const f = fixture();
+  const a = f.add('a', { hostId: 'mac', slots: 2 });
+  const b = f.add('b', { hostId: 'mac', slots: 2 });
+  const other = f.add('other', { slots: 1 });
+  f.enqueue();
+  expect(f.plan()[0]?.nodeId).toBe('a');
+
+  f.advance(1);
+  f.run('beat', ['--node', a.nodeId, '--session', String(a.session), '--slots', '0']);
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'mac')).toMatchObject({
+    nodeIds: ['a', 'b'], state: 'unknown', slots: null, freeSlots: null,
+  });
+  expect(nodes.pull(b)).toBeNull();
+  expect(nodes.claim(f.state.leader!, b, 'job')).toBeNull();
+  expect(f.plan()[0]?.nodeId).toBe(other.nodeId);
+
+  f.beat('a', { hostId: 'mac', slots: 2 });
+  expect(f.plan()[0]?.nodeId).toBe('a');
+  expect(nodes.pull(a)?.claim.jobId).toBe('job');
 });
 
 test('late capacity reports cannot undo a host hold or hide its recovery', () => {
@@ -359,6 +384,444 @@ test('legacy completions without a recorded execution host do not affect host ra
     .toMatchObject({ samples: 0, medianMs: null });
 });
 
+test('a legacy completion without an execution host cannot bias placement after a worker moves', () => {
+  const f = fixture();
+  const worker = f.add('z-worker', { hostId: 'old-host', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.run('leave', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  const measured = f.add('a-worker', { slots: 1 });
+  f.enqueue('measured');
+  const claim = nodes.pull(measured)!;
+  f.advance(1000);
+  expect(nodes.complete(claim.claim, 'done')).toBe(true);
+  f.add('z-worker', { hostId: 'new-host', slots: 1 });
+  f.enqueue('next');
+
+  const report = projectFleetAwareness(f.state, f.now());
+  expect(report.hosts.find(h => h.hostId === 'new-host')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(f.plan()).toEqual([{ jobId: 'next', owner: 'mason', nodeId: 'a-worker' }]);
+});
+
+test('pool routing uses only eligible hosts to rank a host with unknown latency', () => {
+  const f = fixture();
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const unrelated = f.add('unrelated', { slots: 1 });
+  f.enqueue('unrelated-history');
+  const previous = nodes.pull(unrelated)!;
+  f.advance(5000);
+  expect(nodes.complete(previous.claim, 'done')).toBe(true);
+  f.beat('unrelated', { slots: 0, held: 'disk-pressure' });
+  const measured = f.add('measured', { slots: 1 });
+  f.enqueue('measured-history');
+  const sample = nodes.pull(measured)!;
+  f.advance(1000);
+  expect(nodes.complete(sample.claim, 'done')).toBe(true);
+  f.beat('measured', { slots: 1 });
+  const newcomer = f.add('newcomer', { slots: 2 });
+  f.enqueue('next');
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'newcomer')?.latency.medianMs).toBeNull();
+  expect(f.plan()).toEqual([{ jobId: 'next', owner: 'mason', nodeId: 'newcomer' }]);
+  expect(nodes.pull(newcomer)?.claim.jobId).toBe('next');
+});
+
+test('legacy pool completions do not steer routing toward a worker’s current host', () => {
+  const f = fixture();
+  const worker = f.add('z-worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+  f.beat('z-worker', { hostId: 'new-mac', slots: 0, held: 'disk-pressure' });
+
+  const other = f.add('a-worker', { hostId: 'other-mac', slots: 1 });
+  f.enqueue('measured');
+  const measured = nodes.pull(other)!;
+  f.advance(1000);
+  expect(nodes.complete(measured.claim, 'done')).toBe(true);
+  f.beat('z-worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('next');
+
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === 'other-mac')?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+  expect(f.plan()[0]?.nodeId).toBe('a-worker');
+});
+
+test.each(['offline', 'held', 'full'])('an %s host does not set the fallback latency for a new worker', unavailable => {
+  const f = fixture();
+  const fast = f.add('fast', { slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('fast-sample');
+  const first = nodes.pull(fast)!.claim;
+  f.advance(100);
+  expect(nodes.complete(first, 'done')).toBe(true);
+  f.advance(6001);
+  if (unavailable === 'held') f.beat('fast', { slots: 0, held: 'disk-pressure' });
+  if (unavailable === 'full') f.beat('fast', { slots: 0 });
+
+  const measured = f.add('a-measured', { slots: 1 });
+  f.enqueue('measured-sample');
+  const second = nodes.pull(measured)!.claim;
+  f.advance(1000);
+  expect(nodes.complete(second, 'done')).toBe(true);
+  f.add('z-new', { slots: 1 });
+  f.enqueue('next');
+
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'fast')?.latency.medianMs).toBe(100);
+  expect(hosts.find(h => h.hostId === 'z-new')?.latency.medianMs).toBeNull();
+  expect(f.plan()).toMatchObject([{ jobId: 'next', nodeId: 'a-measured' }]);
+});
+
+test('a legacy completion without a claim-time host does not bias pool placement', () => {
+  const f = fixture();
+  const first = f.add('a-worker', { slots: 1 });
+  f.enqueue('measured');
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const measured = nodes.pull(first)!;
+  f.advance(2000);
+  expect(nodes.complete(measured.claim, 'done')).toBe(true);
+
+  f.beat('a-worker', { slots: 0, held: 'memory-pressure' });
+  const second = f.add('z-worker', { slots: 1 });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(second)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs.find(job => job.id === 'legacy')!.executionHostId;
+  f.beat('z-worker', { hostId: 'new-mac', slots: 1 });
+  f.beat('a-worker', { slots: 1 });
+  f.enqueue('next');
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts.map(host => [host.hostId, host.latency.medianMs]))
+    .toEqual([['a-worker', 2000], ['new-mac', null]]);
+  expect(f.plan()[0]?.nodeId).toBe('a-worker');
+});
+
+test('an idle pool sibling can pull while a worker on the same host holds a claim', () => {
+  const f = fixture();
+  const busy = f.add('worker-a', { hostId: 'mac', slots: 2 });
+  const idle = f.add('worker-b', { hostId: 'mac', slots: 2 });
+  const pull = (worker: typeof busy) => f.run('pull', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  f.enqueue('first');
+  expect(pull(busy)).toMatchObject({ pulled: true, job: { id: 'first' } });
+  f.enqueue('second');
+  expect(f.plan()[0]).toMatchObject({ jobId: 'second', nodeId: idle.nodeId });
+  expect(pull(idle)).toMatchObject({ pulled: true, job: { id: 'second' } });
+  f.enqueue('third');
+  expect(pull(busy).pulled).toBe(false);
+  expect(pull(idle).pulled).toBe(false);
+});
+
+test('pool latency ignores legacy completions without a recorded execution host', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.beat('worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('measured');
+  const measured = nodes.pull(worker)!;
+  f.advance(1000);
+  expect(nodes.complete(measured.claim, 'done')).toBe(true);
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]).toMatchObject({
+    hostId: 'new-mac', latency: { samples: 1, medianMs: 1000 },
+  });
+
+  // Give the peer its own measured completion while the moved worker is full.
+  f.beat('worker', { hostId: 'new-mac', slots: 0 });
+  const peer = f.add('peer', { slots: 1 });
+  f.enqueue('peer-sample');
+  const peerSample = nodes.pull(peer)!;
+  f.advance(700);
+  expect(nodes.complete(peerSample.claim, 'done')).toBe(true);
+  f.beat('worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('next');
+  expect(f.plan()[0]?.nodeId).toBe('peer');
+});
+
+test.each(['held', 'stale', 'incompatible'] as const)('pool latency fallback excludes a %s host', unavailable => {
+  const f = fixture();
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const slow = f.add('slow', { slots: 1 });
+  f.enqueue('slow-sample');
+  const slowClaim = nodes.pull(slow)!.claim;
+  f.advance(4000);
+  expect(nodes.complete(slowClaim, 'ok')).toBe(true);
+  f.beat('slow', { slots: 0, held: 'disk-pressure' });
+
+  const fast = f.add('fast', { slots: 1 });
+  f.enqueue('fast-sample');
+  const fastClaim = nodes.pull(fast)!.claim;
+  f.advance(1000);
+  expect(nodes.complete(fastClaim, 'ok')).toBe(true);
+  f.advance(6001);
+  f.beat('fast', { slots: 1 });
+  const unmeasured = f.add('unmeasured', { slots: 2 });
+
+  if (unavailable === 'incompatible') {
+    slow.caps = ['claude'];
+    f.beat('slow', { slots: 1 });
+  } else if (unavailable === 'stale') {
+    f.beat('slow', { slots: 1, sampledAtMs: f.now() - 6001 });
+  } else {
+    f.beat('slow', { slots: 0, held: 'disk-pressure' });
+  }
+  f.enqueue('next');
+  expect(f.plan()[0]).toMatchObject({ jobId: 'next', nodeId: 'unmeasured' });
+  expect(nodes.pull(unmeasured)?.claim.jobId).toBe('next');
+});
+
+test('legacy completions without an execution host do not weight the worker’s current host', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac', slots: 1 });
+  f.enqueue('legacy');
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const { claim } = nodes.pull(worker)!;
+  f.advance(500);
+  expect(nodes.complete(claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.beat('worker', { hostId: 'new-mac', slots: 1 });
+  const peer = f.add('peer', { slots: 1 });
+  f.enqueue('measured');
+  const peerClaim = nodes.pull(peer)!.claim;
+  f.advance(1000);
+  expect(nodes.complete(peerClaim, 'done')).toBe(true);
+
+  f.enqueue('next');
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === 'peer')?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+  expect(f.plan()[0]).toMatchObject({ jobId: 'next', nodeId: 'peer' });
+});
+
+test('pool latency ignores legacy completions without a recorded execution host', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac' });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.beat('worker', { hostId: 'new-mac' });
+  f.enqueue('current');
+  const current = nodes.pull(worker)!;
+  f.advance(2000);
+  expect(nodes.complete(current.claim, 'done')).toBe(true);
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts).toEqual([
+    expect.objectContaining({ hostId: 'new-mac', latency: { samples: 1, medianMs: 2000, windowMs: 86_400_000 } }),
+  ]);
+});
+
+test('a legacy completion without a recorded host cannot improve the current host ranking', () => {
+  const f = fixture();
+  const worker = f.add('z-worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.beat('z-worker', { hostId: 'new-mac', slots: 0, held: 'disk-pressure' });
+  const peer = f.add('a-peer', { slots: 1 });
+  f.enqueue('measured');
+  const measured = nodes.pull(peer)!;
+  f.advance(1000);
+  expect(nodes.complete(measured.claim, 'done')).toBe(true);
+  f.beat('z-worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('next');
+
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === 'a-peer')?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+  expect(f.plan()[0]).toMatchObject({ jobId: 'next', nodeId: 'a-peer' });
+});
+
+test('a legacy completion without a host cannot change pool placement after a worker moves', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(4000);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId; // Legacy witness record.
+  f.beat('worker', { slots: 0, held: 'disk-pressure' });
+  const peer = f.add('z-peer', { slots: 1 });
+  f.enqueue('peer');
+  const observed = nodes.pull(peer)!;
+  f.advance(1000);
+  expect(nodes.complete(observed.claim, 'done')).toBe(true);
+  f.beat('worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('next');
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'new-mac')?.latency)
+    .toMatchObject({ samples: 0, medianMs: null });
+  expect(f.plan()[0]?.nodeId).toBe('worker');
+});
+
+test('missing host latency uses only the medians of hosts eligible for each job', () => {
+  const f = fixture();
+  const slow = f.add('a-slow', { slots: 1 });
+  f.enqueue('slow');
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const first = nodes.pull(slow)!;
+  f.advance(5000);
+  expect(nodes.complete(first.claim, 'done')).toBe(true);
+  slow.caps = ['other'];
+
+  const fast = f.add('b-fast', { slots: 1 });
+  f.enqueue('fast');
+  const second = nodes.pull(fast)!;
+  f.advance(1000);
+  expect(nodes.complete(second.claim, 'done')).toBe(true);
+  f.add('c-unmeasured', { slots: 2 });
+  f.enqueue('next');
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts.map(h => h.latency.medianMs)).toEqual([5000, 1000, null]);
+  expect(f.plan()).toEqual([expect.objectContaining({ jobId: 'next', nodeId: 'c-unmeasured' })]);
+});
+
+test('legacy completion without an execution host cannot skew placement after a worker moves', () => {
+  const f = fixture();
+  const worker = f.add('a-worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(1000);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+
+  f.beat('a-worker', { hostId: 'new-mac', slots: 0, held: 'disk-pressure' });
+  const peer = f.add('b-worker', { slots: 2 });
+  f.enqueue('measured');
+  const measured = nodes.pull(peer)!;
+  f.advance(4000);
+  expect(nodes.complete(measured.claim, 'done')).toBe(true);
+  f.beat('a-worker', { hostId: 'new-mac', slots: 1 });
+  f.beat('b-worker', { slots: 2 });
+  f.enqueue('next');
+
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === 'b-worker')?.latency).toMatchObject({ samples: 1, medianMs: 4000 });
+  expect(f.plan()[0]?.nodeId).toBe('b-worker');
+});
+
+test('unbound legacy completions cannot give a worker’s current host a placement advantage', () => {
+  const f = fixture();
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const legacy = f.add('z-worker', { hostId: 'old-mac', slots: 1 });
+  f.enqueue('legacy');
+  const first = nodes.pull(legacy)!;
+  f.advance(100);
+  expect(nodes.complete(first.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+  f.beat('z-worker', { hostId: 'new-mac', slots: 0, held: 'disk-pressure' });
+
+  const measured = f.add('a-worker', { slots: 1 });
+  f.enqueue('measured');
+  const second = nodes.pull(measured)!;
+  f.advance(1000);
+  expect(nodes.complete(second.claim, 'done')).toBe(true);
+  f.beat('z-worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('next');
+
+  const report = projectFleetAwareness(f.state, f.now());
+  expect(report.hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(report.hosts.find(h => h.hostId === 'a-worker')?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+  expect(f.plan()[0]?.nodeId).toBe('a-worker');
+});
+
+test('an unattributed completion cannot bias pool placement after a worker moves', () => {
+  const f = fixture();
+  const worker = f.add('a-worker', { hostId: 'old-mac', slots: 1 });
+  f.enqueue('legacy');
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'result:legacy')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId; // Completion persisted by a witness without host attribution.
+  f.beat(worker.nodeId, { hostId: 'new-mac', slots: 1 });
+
+  const other = f.add('z-worker', { slots: 2 });
+  f.enqueue('measured');
+  const measured = nodes.claim(f.state.leader!, other, 'measured')!;
+  f.advance(1000);
+  expect(nodes.complete(measured, 'result:measured')).toBe(true);
+
+  f.enqueue('next');
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === other.nodeId)?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+  expect(f.plan()[0]?.nodeId).toBe(other.nodeId);
+});
+
+test('pool latency ignores completions without a recorded execution host after a worker moves', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(500);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId; // Older persisted completion.
+
+  f.enqueue('recorded');
+  const recorded = nodes.pull(worker)!;
+  f.advance(1000);
+  expect(nodes.complete(recorded.claim, 'done')).toBe(true);
+  f.run('leave', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  f.add('worker', { hostId: 'new-mac', slots: 1 });
+  f.add('sibling', { hostId: 'old-mac', slots: 1 });
+
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === 'old-mac')?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+});
+
+test('hosts without free slots do not set the routing weight for unmeasured hosts', () => {
+  const f = fixture();
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const slow = f.add('slow', { slots: 1 });
+  f.enqueue('slow-sample');
+  const slowClaim = nodes.pull(slow)!.claim;
+  f.advance(5000);
+  expect(nodes.complete(slowClaim, 'done')).toBe(true);
+  f.beat('slow', { slots: 0, held: 'memory-pressure' });
+
+  const fast = f.add('fast', { slots: 1 });
+  f.enqueue('fast-sample');
+  const fastClaim = nodes.pull(fast)!.claim;
+  f.advance(1000);
+  expect(nodes.complete(fastClaim, 'done')).toBe(true);
+  const unmeasured = f.add('unmeasured', { slots: 2 });
+  f.enqueue('next');
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'slow'))
+    .toMatchObject({ freeSlots: 0, latency: { medianMs: 5000 } });
+  expect(f.plan()).toEqual([{ jobId: 'next', owner: 'mason', nodeId: 'unmeasured' }]);
+  expect(nodes.pull(fast)).toBeNull();
+  expect(nodes.pull(unmeasured)?.job.id).toBe('next');
+});
+
 test('a producer withdrawal is a fence, not latency evidence; accepted completions still count', () => {
   const f = fixture();
   const worker = f.add('worker', { hostId: 'mac', slots: 4 });
@@ -396,9 +859,38 @@ test('unattributed live claims hold capacity and executor identity binds latency
   f.advance(100); nodes.complete(pulled.claim, 'done');
   f.beat('worker', { hostId: 'new-mac' });
   expect(projectFleetAwareness(f.state, f.now()).hosts[0]!.latency.samples).toBe(0);
-  f.state.jobs[0]!.state = 'running'; delete f.state.jobs[0]!.executionHostId;
+  delete f.state.jobs[0]!.executionHostId;
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]!.latency).toMatchObject({
+    samples: 0, medianMs: null,
+  });
+  f.state.jobs[0]!.state = 'running';
   f.state.nodes[0]!.capacity = undefined; f.add('other');
   expect(projectFleetAwareness(f.state, f.now()).hosts.every(h => h.freeSlots === null)).toBe(true);
+});
+
+test('pool placement omits legacy latency after a node ID is reused by a new session', () => {
+  const f = fixture();
+  const worker = f.add('z-worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId;
+  expect(projectFleetAwareness(f.state, f.now()).hosts[0]?.latency.medianMs).toBe(100);
+
+  expect(nodes.leave(worker)).toBe(true);
+  const peer = f.add('a-peer', { slots: 1 });
+  f.enqueue('baseline');
+  const baseline = nodes.pull(peer)!;
+  f.advance(1000);
+  expect(nodes.complete(baseline.claim, 'done')).toBe(true);
+  f.add('z-worker', { hostId: 'new-mac', slots: 1 });
+  f.enqueue('next');
+
+  const host = projectFleetAwareness(f.state, f.now()).hosts.find(h => h.hostId === 'new-mac');
+  expect(host?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(f.plan()).toEqual([expect.objectContaining({ jobId: 'next', nodeId: 'a-peer' })]);
 });
 
 test('bounded projection reads actual fixture mirrors and rejects symlinks, oversized files and stale lanes', async () => {

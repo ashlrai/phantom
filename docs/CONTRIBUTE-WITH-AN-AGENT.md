@@ -51,6 +51,11 @@ npm ci
 Requires Node 22.15 or newer, git and the GitHub CLI (`gh`). If you run
 several agents in parallel worktrees on one machine, use
 `npm run install:worktree` instead of `npm ci`
+Requires Node 22.15 or newer, git, and the GitHub CLI signed in to the GitHub
+account that owns your fork — run `gh auth login` once; every `gh` step below
+(the issue and pull-request searches, `pr create`, `pr merge --auto`) goes
+through it. If you run several agents in parallel
+worktrees on one machine, use `npm run install:worktree` instead of `npm ci`
 in each worktree: it needs pnpm 10.28.2 and shares one dependency store
 across worktrees (details in [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md#shared-installs-for-trusted-local-worktrees)).
 Run the CLI from source with `npm run dev -- --help`. For `--json` output
@@ -310,8 +315,13 @@ and the fast gate never skips tests silently:
   set, never a smaller one.
 
 Tests that need the built `dist/`, and the slow real-I/O and serial suites
-picked up indirectly, are left to the scheduled `master` run. `npm run check:docs` is not part of the pull request
-gate, so run it yourself whenever you touch markdown.
+picked up indirectly, are left to the scheduled `master` run. The selector
+recognizes a dist-bound test by its `require-built-dist` helper import. Tests
+that run the compiled CLI or read `dist/` must call `requireBuiltDist()` from
+`test/helpers/require-built-dist.js`, because the fast gate never builds.
+Without that marker, a test can fail the fast gate when a pull request changes
+a file it names, even in a comment. `npm run check:docs` is not part of the pull
+request gate, so run it yourself whenever you touch markdown.
 
 To see the plan for your branch, commit and run:
 
@@ -402,7 +412,23 @@ Nothing in this flow weakens a test, bypasses a ruleset or uses an admin
 override; changes that try are refused. See the
 [safety invariants](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md#safety-invariants-contributors-must-never-weaken).
 
-## 8. The other ecosystem repositories
+## 8. Offer this computer's compute
+
+A pull request is not the only way to contribute. The same Phantom install
+can also make this computer a node: `phm node join` advertises the agent
+CLIs and local models it finds on the machine — file presence and exit-code
+sign-in checks only, no credential value is read or sent — and the node
+pulls queued jobs for the owner scopes it declares. Jobs name the secrets
+they need; each node resolves those names from its own sign-ins, so
+credentials never pool or travel. [Add a computer in 60
+seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
+walks the join, heartbeat and pull loop end to end, and the
+[node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
+explains capabilities, leases and owner scopes. Joining under your own
+`--owner` scope works standalone; membership in a shared fleet's scopes is
+arranged by that fleet's owner.
+
+## 9. The other ecosystem repositories
 
 Phantom is one of seven repositories the fleet works on. Each of the other six
 is a separate repository with its own `CONTRIBUTING.md` (setup, tests, checks)

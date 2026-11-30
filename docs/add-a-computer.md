@@ -20,7 +20,10 @@ phm node join --owner acme --caps build,gh --json
 
 Replace `acme` with your own owner scope, and pass `--node <id>` before
 `--owner` if you want a different node ID than the hostname. Choose
-capabilities for this computer's role (see below). Save the `nodeId` and
+capabilities for this computer's role (see below). When this store already
+knows other owner scopes the join reply names them under `knownScopes` (and
+in a plain-words line) — jobs under them will not route to this node, so a
+mistyped scope is worth catching here. Save the `nodeId` and
 `session` numbers from the output; use them in the commands below (shown as
 `<nodeId>` and `1`). The output's `next` field prints the keep-alive
 `beat --watch` command — the only beat form that keeps this session live —
@@ -46,12 +49,15 @@ the way a pool worker does (exit codes only; no credential is read or sent),
 then advertises those lanes plus any local-model caps. The join reply names
 the detected set under `autoCaps` in `--json` and in a plain-words line in
 text mode; a probe that finds no sign-ins reports `autoCaps: []` and says so,
-since the node then advertises no sign-in lanes. A provider CLI that is
+since the node then advertises no sign-in lanes. A sign-in lane that is
 installed but not signed in never reaches `autoCaps`, so the reply names it
 under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
 check refuses, `unknown` when the check could not complete) and in a
-plain-words line with the provider's login command — the most common
-first-run gap is a CLI installed but never logged in. Sign in to a provider CLI
+plain-words line with the lane's login command — the most common
+first-run gap is a CLI installed but never logged in. `gh` is named there
+too when its login check reports no login (`gh auth login` is the fix);
+its `unknown` verdict stays unreported because it cannot tell an absent
+`gh` from a failed check. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
 yourself — an explicit list replaces the sign-in detection entirely
 (local-model and version caps still merge in), and a `--caps` that names no
@@ -69,6 +75,12 @@ provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
 provider's CLI) is checked for the CLI's binary at the usual install
 locations (file presence only; nothing is executed and no sign-in is
 checked). The reply names any cap it cannot
+advertise them — the text reply prints that re-join as a ready `phm node
+join` command naming this node, its owners, the caps and `--watch`. An
+explicit `--caps` that names an agent CLI — `codex`,
+`claude` or a community harness such as `aider` or `gemini` — is checked for
+the CLI's binary at the usual install locations (file presence only; nothing
+is executed and no sign-in is checked). The reply names any cap it cannot
 find under `unverifiedCaps` in `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
 is installed, so install it or rejoin without the cap. `phm node status` and
@@ -94,18 +106,26 @@ the same exit-code-only check `--probe-auth` runs, paid once at join): an
 jobs cannot route here until `gh auth login` runs and a `--probe-auth`
 beat reports ok — text mode says so at join instead of letting the first
 unrouted plan discover it, and the keep-alive beat's `--probe-auth`
-refreshes the verdict.
+refreshes the verdict. When a bare join's gh check does not pass, the lane
+is simply not advertised — the reply names that skipped verdict under
+`ghSignIn` (`missing` or `unknown`) with the same `gh auth login` + rejoin
+fix, so an installed-but-logged-out gh never reads as "no sign-in detected".
+An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
+there — `ghAuth` still reports when the advertised caps include `gh`.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
 `$ASHLR_HOME/local-lanes.json` when `ASHLR_HOME` is set (the scratch-home
-setup above reads the latter) — containing
-`{"schemaVersion":1,"enabled":true}`. Check the plan with `phm node lanes`;
-when the lane is held its reason names the exact file to write. `phm node
+setup above reads the latter). `phm node lanes --init` writes the starter
+`{"schemaVersion":1,"enabled":true}` for you and prints the plan it produces;
+write the file by hand instead if you want to pin `model` or `maxSlots`. Check
+the plan any time with `phm node lanes`; when the lane is held its reason
+names the exact file to write. `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
 pool join or worker performs. A malformed `local-lanes.json` is named in the
 standalone join reply (`localLanes` under `--json`) instead of being skipped
-silently; `phm node lanes` prints the same parse error. See
+silently; `phm node lanes` prints the same parse error, and `--init` never
+overwrites an existing file. See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live
@@ -117,9 +137,25 @@ phm node beat --node <nodeId> --session 1 --probe-auth --json
 phm node status --owner acme --json
 ```
 
+Each beat measures this computer's capacity and host stats itself, so a paced
+beat reports them with nothing extra to pass — `--capacity` and `--host-stats`
+are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
+prints the same measurement the beat already runs). When the measured hold is
+one the sample cannot express, the beat advertises `--slots 0` itself — the same
+zero bound the worker sends — so the node holds admission rather than reading
+unbounded. See the [node router guide](NODE-ROUTER.md). Memory headroom is
+measured on macOS and Linux; on a platform with no reader the sample reports
+`memory-unmeasured`, so the router keeps work away from that node until one
+exists.
 To report measured capacity, generate the sample on this computer and pass it to
 each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
 the node is held; omit `--capacity` on that beat. See the
+[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS,
+Linux and Windows (one inbox PowerShell CIM snapshot per read); on a platform
+with no reader the sample reports `memory-unmeasured`, so
+the node is held; omit `--capacity` on that beat — the paste is still safe to
+keep, since an empty `--capacity` value reads as no sample, exactly like
+omitting the flag. See the
 [node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
 Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
 the router keeps work away from that node until one exists.
@@ -148,13 +184,21 @@ between 1 and 25) and re-measures capacity and host stats on this computer each 
 so do not also pass `--capacity` or `--host-stats` — an explicit flag wins and
 would freeze a stale sample. Keep any other flags (`--probe-auth`, `--usage`,
 `--json`) on the same command; they apply to every beat. Press Ctrl-C to stop;
-the session then expires on its own within 30 seconds. If a beat fails — for
-example the session expired — the watch stops and prints the beat's error.
+the session then expires on its own within 30 seconds. If the session lapses —
+laptop sleep is the usual cause — the watch rejoins it automatically: it adopts
+the live session when one exists, or re-joins under this node's last advertised
+owner scopes and caps (refreshed like `join`, so the version and local-lane
+caps stay current) and keeps beating on the new session number. A node that
+was `leave`d is never resurrected, and any other beat failure still stops the
+watch and prints the beat's error.
 
-If the session lapses anyway, join again and use the new session number — `beat`,
+If you stopped the watch or it ended another way and the session has lapsed,
+join again and use the new session number — `beat`,
 `pull` and the claim verbs (`renew`, `complete`, `release`) all answer
 `session-expired` once it lapses, and the error's `fix`
-prints the rejoin command with this node's last advertised owner and caps
+prints the rejoin command with this node's last advertised owner and caps —
+or, when the store holds no record for that node id (it never joined, or it
+left), says so and prints a first `join` instead
 (`phm nodes` and `phm node status` print the same hint ending in `--watch`, so
 the suggested rejoin also keeps the session live). For `beat` and `pull`, if
 the node already rejoined under a newer session the fix names that session and
@@ -200,6 +244,11 @@ included) — or
 still live — the node is busy, not idle, so keep working the held leases
 (`renew`, `complete` or `release` with the printed lease flags) rather than
 waiting for more work. Read the outcome back with:
+session — alive on its own (see
+[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
+asks for the next job on the same live session — run it to keep the loop
+going while work remains. If `plan` routed the job to a different
+node, pull on that node instead. Read the outcome back with:
 
 ```sh
 phm node result --job hello-1 --owner acme --json
@@ -259,6 +308,44 @@ phm fleet lane-slots --json
 Look for the leader's machine and observation time, and for "Governed by
 leader grant #…" in the lane slots. This is a read-only view, not authority to
 run the leader's lanes locally. See [One fleet across enrolled Macs](NODE-ROUTER.md#one-fleet-across-enrolled-macs) for automatic refresh and the offline behavior.
+
+## Run a job on it
+
+A live node takes jobs enqueued in its owner scope. This computer's standalone
+registry is local, so `enqueue`, `plan`, `pull`, `renew` and `complete` all run
+on this machine against the same state — a pool member's jobs instead arrive
+from the pool primary (see [NODES.md](NODES.md)). Keep the `beat --watch`
+above running in another terminal: `pull` and `renew` need the live session,
+which expires 30 seconds after the last beat.
+
+Queue one job and see where it routes:
+
+```sh
+phm node enqueue --job hello-1 --owner acme --json
+phm node plan --owner acme
+```
+
+`plan` names the node each pending job routes to, or prints the fix when no
+live node can take it. Then claim the job on this node — run `pull` without
+`--json` to see the claim, the lease tokens and expiry, and the exact
+`renew`/`complete` commands carrying this job's real numbers:
+
+```sh
+phm node pull --node <nodeId> --session 1
+phm node renew --job hello-1 --node <nodeId> --session 1 --token <token> --leader-token <leaderToken> --watch
+phm node complete --job hello-1 --node <nodeId> --session 1 --token <token> --leader-token <leaderToken> --result "done"
+phm node result --job hello-1 --owner acme
+```
+
+Use the current session number (it changes on rejoin) and the token numbers
+`pull` printed. A claim lapses 30 seconds after the last renew, so
+`renew --watch` repeats it every 10 seconds (or `--every <seconds>`, at most
+25) while the job runs; Ctrl-C stops the watch and the claim then expires on
+its own, after which the job can be pulled again. `--result` is the text
+`phm node result` reads back. A job's `--requires` caps must be ones the node
+advertised at join — enqueue without it and any live node in the scope can
+take the job. Jobs carry secret names only; each node resolves them from its
+own custody, so no credential ever travels with the work.
 
 ## Leave
 

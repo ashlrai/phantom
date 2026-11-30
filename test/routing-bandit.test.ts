@@ -12,7 +12,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 // ---------------------------------------------------------------------------
 // Route boundary mocks - must hoist before the router import (m128 pattern).
@@ -58,7 +58,10 @@ vi.mock('../src/core/resources/local-memory-fit.js', async (importOriginal) => {
   };
 });
 
-import type { AshlrConfig, WorkItem, WorkSource } from '../src/core/types.js';
+import type { AshlrConfig, EngineId, WorkItem, WorkSource } from '../src/core/types.js';
+import * as learnedRouter from '../src/core/run/learned-router.js';
+import type { EngineScore, EngineScoreMap } from '../src/core/run/learned-router.js';
+import { banditSeededArmRegistry, routeTask, type RoutingContext } from '../src/core/run/router.js';
 import {
   armKey,
   armPrior,
@@ -78,7 +81,6 @@ import {
   selectArm,
   updateArmWeighted,
 } from '../src/core/routing/bandit.js';
-import { routeTask, type RoutingContext } from '../src/core/run/router.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -265,6 +267,98 @@ describe('selectArm', () => {
 });
 
 // ---------------------------------------------------------------------------
+// banditSeededArmRegistry: M240 ship-rate evidence seeds cold arm priors
+// ---------------------------------------------------------------------------
+
+describe('banditSeededArmRegistry', () => {
+  const seedCtx = { tier: 'work', repo: 'phantom', diffClass: 'medium' };
+  const engineScore = (
+    key: string,
+    engine: EngineId,
+    model: string | null,
+    score: number,
+    samples: number,
+  ): EngineScore => ({ key, engine, model, score, samples });
+  const scoreMap = (...entries: EngineScore[]): EngineScoreMap =>
+    new Map(entries.map((e) => [e.key, e]));
+
+  it('returns the loaded registry untouched for null or empty scores', () => {
+    const registry: ArmRegistry = new Map();
+    expect(banditSeededArmRegistry(registry, seedCtx, [armA], null)).toBe(registry);
+    expect(banditSeededArmRegistry(registry, seedCtx, [armA], new Map())).toBe(registry);
+  });
+
+  it('seeds a cold arm prior from its exact engine:model ship-rate', () => {
+    const seeded = banditSeededArmRegistry(
+      new Map(),
+      seedCtx,
+      [armB],
+      scoreMap(engineScore('codex:gpt-6.1-terra', 'codex', 'gpt-6.1-terra', 0.9, 10)),
+    );
+    const prior = seeded.get(contextualArmKey(armB, seedCtx));
+    // armPrior: merge.alpha = 1 + samples*rate, merge.beta = 1 + samples*(1-rate).
+    expect(prior?.merge.alpha).toBeCloseTo(10);
+    expect(prior?.merge.beta).toBeCloseTo(2);
+    expect(prior?.cost).toEqual({ shape: 1, rate: 1 });
+    // Arms without evidence stay absent so selectArm falls back to armPrior().
+    expect(seeded.has(contextualArmKey(armA, seedCtx))).toBe(false);
+  });
+
+  it('never overwrites a recorded posterior', () => {
+    const registry: ArmRegistry = new Map();
+    const key = contextualArmKey(armB, seedCtx);
+    const recorded = updateArm(armPrior(), true, 4);
+    registry.set(key, recorded);
+    const seeded = banditSeededArmRegistry(
+      registry,
+      seedCtx,
+      [armB],
+      // Even hostile evidence cannot displace what the arm actually recorded.
+      scoreMap(engineScore('codex:gpt-6.1-terra', 'codex', 'gpt-6.1-terra', 0.05, 50)),
+    );
+    expect(seeded.get(key)).toEqual(recorded);
+  });
+
+  it('aggregates an engine’s scored models for default and unmatched arms', () => {
+    const defaultArm = { provider: 'codex', model: 'default', effort: 'medium' };
+    const unscoredArm = { provider: 'codex', model: 'unscored-tag', effort: 'medium' };
+    const seeded = banditSeededArmRegistry(
+      new Map(),
+      seedCtx,
+      [defaultArm, unscoredArm],
+      scoreMap(
+        engineScore('codex:gpt-6.1-terra', 'codex', 'gpt-6.1-terra', 0.8, 10),
+        engineScore('codex:gpt-5', 'codex', 'gpt-5', 0.4, 10),
+      ),
+    );
+    // Aggregate: ship = 0.8*10 + 0.4*10 = 12 over 20 samples → rate 0.6,
+    // the same exact-then-aggregate fallback engineScoreFor applies.
+    for (const arm of [defaultArm, unscoredArm]) {
+      const prior = seeded.get(contextualArmKey(arm, seedCtx));
+      expect(prior?.merge.alpha).toBeCloseTo(13);
+      expect(prior?.merge.beta).toBeCloseTo(9);
+    }
+  });
+
+  it('seeds a neutral prior below the sample floor and skips evidence-free engines', () => {
+    const seeded = banditSeededArmRegistry(
+      new Map(),
+      seedCtx,
+      [armA, armB, armC],
+      scoreMap(
+        engineScore('codex:gpt-6.1-terra', 'codex', 'gpt-6.1-terra', 0.9, 10),
+        // Sub-threshold claude evidence: armPrior treats it as no observed rate.
+        engineScore('claude:opus', 'claude', 'opus', 0.9, 2),
+      ),
+    );
+    expect(seeded.get(contextualArmKey(armA, seedCtx))).toEqual(armPrior());
+    expect(seeded.get(contextualArmKey(armB, seedCtx))?.merge.alpha).toBeCloseTo(10);
+    // local-coder has no scored evidence at all → no seed entry.
+    expect(seeded.has(contextualArmKey(armC, seedCtx))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // routeTask wiring: flag off is byte-identical, flag on samples constrained arms
 // ---------------------------------------------------------------------------
 
@@ -347,6 +441,86 @@ describe('routeTask + router.bandit', () => {
     } finally {
       rmSync(file, { force: true });
     }
+  });
+
+  describe('learnedRouting prior seeding', () => {
+    // learned-router and router import each other, so vi.mock cannot reach
+    // router.ts's binding through the cycle. spyOn patches the shared module
+    // namespace instead — vite resolves router's call through it at call time.
+    let scoresSpy: MockInstance<() => EngineScoreMap>;
+    beforeEach(() => {
+      scoresSpy = vi
+        .spyOn(learnedRouter, 'operationalEngineScoresForRouting')
+        .mockImplementation(() => new Map());
+    });
+    afterEach(() => {
+      scoresSpy.mockRestore();
+    });
+
+    const learnedCfg = () =>
+      ({ ...baseConfig(), router: { bandit: true }, foundry: { learnedRouting: true } }) as AshlrConfig;
+    const codexScore = () =>
+      new Map<string, EngineScore>([
+        [
+          'codex:gpt-6.1-terra',
+          {
+            key: 'codex:gpt-6.1-terra',
+            engine: 'codex',
+            model: 'gpt-6.1-terra',
+            score: 0.95,
+            samples: 40,
+          },
+        ],
+      ]);
+
+    it('seeds cold arm priors from verified engine ship-rates', () => {
+      scoresSpy.mockReturnValue(codexScore());
+      let codexWins = 0;
+      let seededPicks = 0;
+      let controlCodexWins = 0;
+      const ids = 24;
+      for (let i = 0; i < ids; i++) {
+        const item = { ...mediumTodo(), id: `seed-sweep-${i}` };
+        const seeded = routeTask(item, learnedCfg(), ROUTE_CTX);
+        expect(seeded.reason).toContain('bandit[');
+        // Every codex arm carries the seeded prior: gpt-6.1-terra by exact
+        // engine:model match, the rest by the engine aggregate — the same
+        // fallback engineScoreFor applies. armPrior(0.95 over 40 samples):
+        // merge alpha = 1+38, beta = 1+2.
+        if (seeded.reason.includes('merge a=39.0 b=3.0')) seededPicks++;
+        if (seeded.engine === 'codex') codexWins++;
+        // Same id, learnedRouting off: every arm keeps the flat Beta(1,1).
+        const control = routeTask(
+          item,
+          { ...baseConfig(), router: { bandit: true } } as AshlrConfig,
+          ROUTE_CTX,
+        );
+        if (control.engine === 'codex') controlCodexWins++;
+      }
+      expect(scoresSpy).toHaveBeenCalled();
+      expect(seededPicks).toBeGreaterThan(0);
+      // A seeded codex pick can only come from the seeded posterior.
+      expect(seededPicks).toBe(codexWins);
+      // Verified evidence must shift picks toward the evidenced engine, not
+      // just relabel them: strictly more codex picks than the unseeded control.
+      expect(codexWins).toBeGreaterThan(controlCodexWins);
+    });
+
+    it('never consults scores when learnedRouting is off', () => {
+      scoresSpy.mockReturnValue(codexScore());
+      const cfg = { ...baseConfig(), router: { bandit: true } } as AshlrConfig;
+      const decision = routeTask(mediumTodo(), cfg, ROUTE_CTX);
+      expect(decision.reason).toContain('bandit[');
+      // Every arm drew from the flat prior — no seed reached the sampler.
+      expect(decision.reason).toContain('merge a=1.0 b=1.0');
+      expect(scoresSpy).not.toHaveBeenCalled();
+    });
+
+    it('empty scores leave every prior flat', () => {
+      const decision = routeTask(mediumTodo(), learnedCfg(), ROUTE_CTX);
+      expect(decision.reason).toContain('bandit[');
+      expect(decision.reason).toContain('merge a=1.0 b=1.0');
+    });
   });
 });
 

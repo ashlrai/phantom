@@ -13,7 +13,7 @@ import {
 } from '../src/core/agents/bus-unified.js';
 import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
 import { readBusWorkMine } from '../src/core/agents/bus-work-mine.js';
-import { acquireCoordination } from '../src/core/agents/claim-store.js';
+import { acquireCoordination, listCoordination } from '../src/core/agents/claim-store.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import {
   attachBusCliSession, busAgentView, busSelfFromEnv, detectBusCli, frameAgentConversations, frameAgentMessages, frameBusChannelRead, frameBusInbox, frameBusShow, frameBusThread, frameBusWakes, getBusCliAdapter, listBusCliAdapters,
@@ -2285,7 +2285,24 @@ describe('label posts on the one bus store', () => {
     expect(await postLabelMessage({ from: 'atlas', to: 'fleet.mesh', text: '' }, options)).toMatchObject({ status: 'invalid' });
     expect(await postLabelMessage({ from: 'atlas', to: 'fleet.mesh', text: 'token ghp_' + 'b'.repeat(36) }, options))
       .toMatchObject({ status: 'refused' });
+    // bus.dead-letter belongs to the router's letter sink: agent mail there
+    // would list as a dead letter it never was.
+    for (const to of ['bus.dead-letter', 'Bus.Dead-Letter', 'BUS.DEAD-LETTER']) {
+      expect(await postLabelMessage({ from: 'atlas', to, text: 'x' }, options)).toMatchObject({ status: 'invalid' });
+    }
     // None of the refused sends reached the store.
+    const raw = listBusInboxAfter(0, 10, options);
+    expect(raw).toMatchObject({ status: 'ok', messages: [] });
+  });
+
+  it('refuses the transport dead-letter sink under any casing', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    // bus.dead-letter belongs to the router's letter sink: agent mail there
+    // would list as a dead letter it never was.
+    for (const to of ['bus.dead-letter', 'Bus.Dead-Letter', 'BUS.DEAD-LETTER']) {
+      expect(await postLabelMessage({ from: 'atlas', to, text: 'x' }, options)).toMatchObject({ status: 'invalid' });
+    }
     const raw = listBusInboxAfter(0, 10, options);
     expect(raw).toMatchObject({ status: 'ok', messages: [] });
   });
@@ -2502,6 +2519,13 @@ describe('v2 work announcements and statuses on the one bus store', () => {
       .toMatchObject({ status: 'posted', to: 'work-queue' });
     expect(await announceWork({ from: 'atlas', ...announce, jobId: 'RQ-W-4', to: 'bad address' }, options))
       .toMatchObject({ status: 'invalid' });
+    // The transport dead-letter sink refuses work mail under any casing too.
+    expect(await announceWork({ from: 'atlas', ...announce, jobId: 'RQ-W-4b', to: 'bus.dead-letter' }, options))
+      .toMatchObject({ status: 'invalid' });
+    expect(await announceWork({ from: 'atlas', ...announce, jobId: 'RQ-W-4c', to: 'Bus.Dead-Letter' }, options))
+      .toMatchObject({ status: 'invalid' });
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-W-3', status: 'running', to: 'bus.dead-letter' }, options))
+      .toMatchObject({ status: 'invalid' });
     expect(await announceWork({ from: 'atlas', ...announce, jobId: 'RQ-W-5',
       claimKeys: ['path:ashlrai/phantom:../escape'] }, options)).toMatchObject({ status: 'invalid' });
   });
@@ -2527,6 +2551,46 @@ describe('v2 work announcements and statuses on the one bus store', () => {
     writeFileSync(join(options.root!, 'bus-inbox', 'messages.json'), 'not json', { mode: 0o600 });
     expect(await announceWork({ from: 'atlas', ...announce, jobId: 'RQ-W-7' }, options))
       .toMatchObject({ status: 'unavailable' });
+  });
+
+  it('records each posted work status in the coordination statuses table', async () => {
+    const options = setup();
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    register(options, 'nova');
+    // The announce verb does not write a status row: `queued` is already the
+    // feed's projection of work.post, and a locked coordination write per
+    // announcement is too costly for a state the feed already shows.
+    const announced = await announceWork({ from: 'atlas', ...announce, jobId: 'RQ-STAT-1' }, options);
+    expect(announced).toMatchObject({ status: 'posted' });
+    expect('statusRecorded' in announced).toBe(false);
+    expect(listCoordination(options.root, options.now!()).statuses).toEqual([]);
+    // The first status move upserts the job's row into the shared registry.
+    const moved = await updateWorkStatus({ from: 'atlas', jobId: 'RQ-STAT-1', status: 'running', id: 'w-stat-run' }, options);
+    expect(moved).toMatchObject({ status: 'posted', statusRecorded: true });
+    let listed = listCoordination(options.root, options.now!());
+    expect(listed.statuses).toEqual([expect.objectContaining({ jobId: 'RQ-STAT-1', owner: 'agent:atlas',
+      provider: 'claude', repo: 'ashlrai/phantom', status: 'running',
+      claimKeys: ['repo:ashlrai/phantom'] })]);
+    // A status move upserts the same job row rather than adding a second.
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-STAT-1', status: 'done', id: 'w-stat-done' }, options))
+      .toMatchObject({ status: 'posted', statusRecorded: true });
+    listed = listCoordination(options.root, options.now!());
+    expect(listed.statuses).toHaveLength(1);
+    expect(listed.statuses[0]).toMatchObject({ jobId: 'RQ-STAT-1', status: 'done' });
+    // A reposted older status is a duplicate: it adds no cursor, so it must
+    // not drag the recorded status back from the newer one the feed shows.
+    const stale = await updateWorkStatus({ from: 'atlas', jobId: 'RQ-STAT-1', status: 'running', id: 'w-stat-run' }, options);
+    expect(stale.status).toBe('duplicate');
+    expect('statusRecorded' in stale).toBe(false);
+    listed = listCoordination(options.root, options.now!());
+    expect(listed.statuses).toHaveLength(1);
+    expect(listed.statuses[0]).toMatchObject({ status: 'done' });
+    // A conflicting announcement never reaches the record path.
+    expect(await announceWork({ from: 'nova', ...announce, jobId: 'RQ-STAT-1', provider: 'devin' }, options))
+      .toMatchObject({ status: 'conflict' });
+    listed = listCoordination(options.root, options.now!());
+    expect(listed.statuses).toHaveLength(1);
+    expect(listed.statuses[0]).toMatchObject({ status: 'done' });
   });
 });
 
@@ -3194,6 +3258,88 @@ describe('wake hint sender filter', () => {
     expect(readAgentWakes('nova', undefined, options, { excludeFrom: '' }))
       .toMatchObject({ status: 'invalid' });
     expect(readAgentWakes('nova', undefined, options, { excludeFrom: 'x'.repeat(129) }))
+      .toMatchObject({ status: 'invalid' });
+  });
+});
+
+describe('wake hint addressee filter', () => {
+  it('keeps only hints addressed to one ref under the identity-label rule', async () => {
+    const options = setup();
+    register(options, 'nova', 'orion');
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['lane-atlas'] }, options).status).toBe('created');
+    expect(await sendDirectMessage({ from: 'atlas', to: 'nova', text: 'a', id: 'w-atlas', priority: 'P0', wake: true }, options))
+      .toMatchObject({ status: 'posted' });
+    expect(await sendDirectMessage({ from: 'orion', to: 'nova', text: 'b', id: 'w-orion', priority: 'P0', wake: true }, options))
+      .toMatchObject({ status: 'posted' });
+    expect(await sendDirectMessage({ from: 'atlas', to: 'orion', text: 'c', id: 'w-orion-dm', priority: 'P0', wake: true }, options))
+      .toMatchObject({ status: 'posted' });
+    // Hints queued under bare addressee labels no identity claims.
+    enqueueBusWake({ kind: 'bus.send', id: 'w-bare', from: 'agent:atlas', to: 'fleet-watch' }, { root: options.runsRoot });
+    enqueueBusWake({ kind: 'bus.send', id: 'w-lane', from: 'agent:orion', to: 'lane-atlas' }, { root: options.runsRoot });
+
+    expect(readAllWakes(undefined, options)).toMatchObject({ status: 'ok', scope: 'fleet', matched: 5 });
+    // The handle, agent: address and stable id all name nova's identity, so
+    // every spelling keeps both of her hints and nothing else.
+    for (const to of ['nova', 'agent:nova', stableAgentId('nova')]) {
+      const page = readAllWakes(undefined, options, { to });
+      expect(page).toMatchObject({ status: 'ok', scope: 'fleet', matched: 2, truncated: false });
+      if (page.status !== 'ok') throw new Error('unreachable');
+      expect(page.wakes.map(row => row.id)).toEqual(['w-atlas', 'w-orion']);
+    }
+    // Atlas's alias names the same identity as her handle: the bare
+    // lane-atlas hint matches under every spelling of that identity.
+    for (const to of ['atlas', 'lane-atlas', 'agent:atlas']) {
+      const page = readAllWakes(undefined, options, { to });
+      expect(page).toMatchObject({ status: 'ok', matched: 1 });
+      if (page.status !== 'ok') throw new Error('unreachable');
+      expect(page.wakes.map(row => row.id)).toEqual(['w-lane']);
+    }
+    // An unresolvable addressee keeps exact-label matching on the hint's
+    // own to: only the literal fleet-watch row matches, never a widened set.
+    const bare = readAllWakes(undefined, options, { to: 'fleet-watch' });
+    expect(bare).toMatchObject({ status: 'ok', matched: 1 });
+    if (bare.status !== 'ok') throw new Error('unreachable');
+    expect(bare.wakes.map(row => row.id)).toEqual(['w-bare']);
+    expect(readAllWakes(undefined, options, { to: 'ghost' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    // A case-variant of a registered handle resolves to no identity:
+    // exact-label matching only, like 'ghost' — never the identity's labels.
+    for (const to of ['Nova', 'LANE-ATLAS', 'agent:Nova']) {
+      expect(readAllWakes(undefined, options, { to }))
+        .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    }
+    // The addressee filter composes with the sender filters inside the
+    // queue-tail match like every other.
+    expect(readAllWakes(undefined, options, { to: 'nova', from: 'atlas' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    expect(readAllWakes(undefined, options, { to: 'nova', excludeFrom: 'atlas' }))
+      .toMatchObject({ status: 'ok', matched: 1 });
+    expect(readAllWakes(undefined, options, { to: 'nova', from: 'orion', excludeFrom: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+
+    // On the addressed read the filter intersects the agent's own
+    // addressing: the same ref still matches, a different addressee is an
+    // honest empty page, and the bare label keeps its literal scope.
+    expect(readAgentWakes('nova', undefined, options, { to: 'nova' }))
+      .toMatchObject({ status: 'ok', matched: 2 });
+    expect(readAgentWakes('nova', undefined, options, { to: 'agent:nova' }))
+      .toMatchObject({ status: 'ok', matched: 2 });
+    expect(readAgentWakes('nova', undefined, options, { to: 'orion' }))
+      .toMatchObject({ status: 'ok', matched: 0, wakes: [] });
+    const label = readAgentWakes('fleet-watch', undefined, options);
+    expect(label).toMatchObject({ status: 'ok', scope: 'label', matched: 1 });
+    expect(readAgentWakes('fleet-watch', undefined, options, { to: 'fleet-watch' }))
+      .toMatchObject({ status: 'ok', scope: 'label', matched: 1 });
+    expect(readAgentWakes('fleet-watch', undefined, options, { to: 'nova' }))
+      .toMatchObject({ status: 'ok', scope: 'label', matched: 0, wakes: [] });
+    // The same validation the sender filter applies.
+    expect(readAllWakes(undefined, options, { to: '' }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readAllWakes(undefined, options, { to: 'x'.repeat(129) }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readAgentWakes('nova', undefined, options, { to: '' }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readAgentWakes('nova', undefined, options, { to: 'x'.repeat(129) }))
       .toMatchObject({ status: 'invalid' });
   });
 });
@@ -4035,6 +4181,15 @@ describe('CLI session adapters', () => {
       if (adapter.engine) expect(readFileSync(adapter.engine.module, 'utf8')).toContain(`export async function ${adapter.engine.entry}`);
     }
     expect(getBusCliAdapter('gemini')).toBeUndefined();
+  });
+
+  it('lets the zai and codex-local lanes attach with their real provider (RQ-TOOLPARITY-1)', () => {
+    const options = setup();
+    expect(attachBusCliSession({ handle: 'zed', cli: 'claude', provider: 'glm' }, {}, options)).toMatchObject({ status: 'created' });
+    expect(attachBusCliSession({ handle: 'zed', cli: 'codex', provider: 'local' }, {}, options)).toMatchObject({ status: 'updated' });
+    // Widening stays within each CLI: a lane cannot claim another CLI's provider.
+    expect(attachBusCliSession({ handle: 'zed', cli: 'codex', provider: 'glm' }, {}, options)).toMatchObject({ status: 'invalid' });
+    expect(attachBusCliSession({ handle: 'zed', cli: 'claude', provider: 'local' }, {}, options)).toMatchObject({ status: 'invalid' });
   });
 
   it('detects the CLI from an explicit setting or runtime markers, never guessing', () => {
