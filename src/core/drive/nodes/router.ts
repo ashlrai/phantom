@@ -1,6 +1,6 @@
 import { scrubSecrets } from '../../util/scrub.js';
 import { isVersionCap } from './phm-version.js';
-import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeRecord, type NodesState } from './state.js';
+import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
 
 /** Load added per claim a node already holds or is planned to receive (permille). */
@@ -227,10 +227,20 @@ function capacityFix(owner: string, blocks: ReadonlySet<CapacityBlock>, held: Re
  * when they carry it). A pool worker's auth is self-reported on its own beats,
  * and --probe-auth run from any other machine would read that machine's gh
  * login, not the node's, so the pool fix stays guidance without a command. */
-function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): string {
+function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authStates: ReadonlySet<NodeAuth | undefined>): string {
   const blocked = state.pool === undefined ? nodes.find(n =>
     n.owners?.includes(job.owner!) === true &&
     jobBlockers(n, job).length === 1 && jobBlockers(n, job)[0] === 'auth') : undefined;
+  // 'unknown' is the only state that proves the probe found no usable gh.
+  // 'missing' (signed out) and a node that never reported auth keep the login
+  // plus the runnable --probe-auth beat; a mix that includes either of those
+  // stays on that path, because login or the probe is the nearer unblock.
+  const ghMissing = authStates.size > 0 && [...authStates].every(s => s === 'unknown');
+  if (ghMissing) {
+    return blocked === undefined
+      ? `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
+      : `Nodes owned by '${job.owner}' could not confirm a gh login — the GitHub CLI may be missing on them. Install gh and run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
+  }
   return blocked === undefined
     ? `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on a machine running a node in that scope; its own beats report the login.`
     : `Nodes owned by '${job.owner}' lack local gh auth. Run 'gh auth login' on this computer, then: phm node beat --node ${blocked.nodeId} --session ${blocked.session} --probe-auth`;
@@ -257,12 +267,13 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
   for (const job of state.jobs) {
     if (!job.owner || !routable(job, now)) continue;
     const reasons = new Map<string, number>();
+    const authStates = new Set<NodeAuth | undefined>();
     const capacityBlocks = new Set<CapacityBlock>();
     const heldWhys = new Set<string>();
     let best: NodeRecord | null = null;
     for (const node of nodes) {
       const why = shortfall(node, job);
-      if (why) { reasons.set(why.split(':')[0]!, 1); continue; }
+      if (why) { reasons.set(why.split(':')[0]!, 1); if (why === 'auth') authStates.add(node.auth); continue; }
       if (node.slots !== undefined && claims.get(node.nodeId)! >= node.slots) {
         reasons.set('capacity', 1);
         // A zero bound a fresh measured hold produced is a hold, not an
@@ -327,14 +338,14 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     const fix = inScope.length === 0
       ? firstJoinFix(job, requires)
       : reasons.has('auth')
-        ? authFix(job, nodes, state)
+        ? authFix(job, nodes, state, authStates)
         : reasons.has('capacity')
           ? capacityFix(job.owner, capacityBlocks, heldWhys)
           : capsReady.length === 0
             ? capsRejoinFix(job, inScope)
             : reasons.has('declined')
               ? `Every eligible node released '${job.id}' unrun (it cannot execute the job). Enqueue a new job id with --requires naming a cap an eligible node advertises.`
-              : authFix(job, nodes, state);
+              : authFix(job, nodes, state, authStates);
     plan.push({ jobId: job.id, owner: job.owner, nodeId: null, fix });
   }
   return owner === undefined ? plan : plan.filter(assignment => assignment.owner === owner);

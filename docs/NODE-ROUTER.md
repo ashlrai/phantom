@@ -353,8 +353,11 @@ printed ahead of a capacity wait that only the already-eligible nodes could
 satisfy, and ahead of a caps rejoin when another node already advertises
 every required cap. The caps sentence is printed only when no live in-scope
 node advertises them all; a node that already had the caps and released the
-job unrun keeps the all-declined fix. The caps rejoin prefers a node that
-would not still refuse on `gh` auth after the rejoin. A capacity block names what actually refuses the job: a
+job unrun keeps the all-declined fix. The auth fix follows what those nodes
+reported: `gh auth login` plus the runnable `--probe-auth` beat when gh is
+installed but signed out or was never probed, and installing the GitHub CLI
+first when the probe reported that gh is missing. The caps rejoin prefers a
+node that would not still refuse on `gh` auth after the rejoin. A capacity block names what actually refuses the job: a
 measured-full host says it has no free job slots; a measured hold names the
 hold (memory or disk pressure, unmeasured); a node whose advertised bound is
 zero while nothing runs on it says it advertises zero job slots and points at
