@@ -30,8 +30,8 @@ describe('phm agents messages', () => {
   it('an empty bus: no messages, no lines, schema and version in stable key order', () => {
     const none = read(store());
     expect(none).toEqual({ schema: 'agents.messages.v1', version: 1, generatedAt: '2026-11-18T12:01:00.000Z', since: '2026-11-18T11:01:00.000Z',
-      source: 'missing', messages: [], pairs: [], matched: 0, skipped: 0 });
-    expect(Object.keys(none)).toEqual(['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'pairs', 'matched', 'skipped']);
+      source: 'missing', messages: [], pairs: [], matched: 0, omitted: 0, skipped: 0 });
+    expect(Object.keys(none)).toEqual(['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'pairs', 'matched', 'omitted', 'skipped']);
     expect(formatAgentsMessagesText(none)).toBe('No agent-to-agent messages since 2026-11-18 11:01 UTC.');
   });
 
@@ -63,7 +63,7 @@ describe('phm agents messages', () => {
     expect(read(root).matched).toBe(3);
     expect(read(root, { since: '3h' }).matched).toBe(4);
     expect(read(root, { since: '30s' }).matched).toBe(0);
-    expect(read(root, { limit: '1' })).toMatchObject({ matched: 3, messages: [{ summary: 'thanks, next the docs' }] });
+    expect(read(root, { limit: '1' })).toMatchObject({ matched: 3, omitted: 2, messages: [{ summary: 'thanks, next the docs' }] });
     expect(readAgentsMessages({ since: 'soon' }, { root })).toEqual({ ok: false, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' });
     expect(readAgentsMessages({ before: 'soon' }, { root })).toEqual({ ok: false, error: '--before takes 10m, 2h, 1d, epoch ms or an ISO time.' });
     expect(readAgentsMessages({ limit: '0' }, { root })).toEqual({ ok: false, error: '--limit takes 1..1024.' });
@@ -117,6 +117,11 @@ describe('phm agents messages', () => {
     // only bodies carrying that exact discriminator — the kindless mail
     // never matches.
     expect(summaries({ channel: 'build' })).toEqual(['build notes here']);
+    // --topic keeps only the well-formed group:<room>:<topic> address's topic
+    // component; composing with --channel narrows to one room AND one topic.
+    expect(summaries({ topic: 'general' })).toEqual(['build notes here']);
+    expect(summaries({ channel: 'build', topic: 'general' })).toEqual(['build notes here']);
+    expect(summaries({ topic: 'gone' })).toEqual([]);
     expect(summaries({ inReplyTo: 'm1' })).toEqual(['answering you']);
     expect(summaries({ id: 'm1' })).toEqual(['on it?']);
     expect(summaries({ id: 'm-gone' })).toEqual([]);
@@ -140,6 +145,8 @@ describe('phm agents messages', () => {
       .toEqual({ ok: false, error: '--body-kind takes a body kind (printable, 1-128 chars).' });
     expect(readAgentsMessages({ result: 'released' }, { root, now: () => NOW }))
       .toEqual({ ok: false, error: '--result takes one of reserved, admitted, complete, failed.' });
+    expect(readAgentsMessages({ topic: 'BAD TOPIC' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).' });
   });
 
   it('the --result filter keeps only work.result receipts reporting that outcome', () => {
@@ -186,7 +193,7 @@ describe('phm agents messages', () => {
 
   it('an unreadable bus is unknown, not zero', () => {
     const result = buildAgentsMessages({ source: 'unavailable', matched: [], skipped: 2 }, { since: T0 }, NOW);
-    expect(result).toMatchObject({ messages: null, pairs: null, matched: null, skipped: 2 });
+    expect(result).toMatchObject({ messages: null, pairs: null, matched: null, omitted: null, skipped: 2 });
     expect(formatAgentsMessagesText(result)).toBe('Agent messages: unknown (the agent bus could not be read).');
   });
 
@@ -201,6 +208,30 @@ describe('phm agents messages', () => {
     expect(err.at(-1)).toBe('--before takes 10m, 2h, 1d, epoch ms or an ISO time.');
     expect(await runAgentsMessagesCli(['--before'], () => {}, line => err.push(line))).toBe(2);
     expect(await runAgentsMessagesCli(['--before', '1h', '--before', '2h'], () => {}, line => err.push(line))).toBe(2);
+  });
+
+  it('the CLI --frame prints the timeline as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const root = store(chat);
+    const options = { root, now: () => NOW };
+    const out: string[] = [], err: string[] = [];
+    // The human read is the bare framed block.
+    expect(await runAgentsMessagesCli(['--frame', 'claude'], line => out.push(line), line => err.push(line), options)).toBe(0);
+    const block = out.join('\n');
+    expect(block).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).toContain('please look at the build');
+    expect(block).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).not.toContain('"schema"');
+    // --json carries the block as `framed` beside the full projection.
+    const json: string[] = [];
+    expect(await runAgentsMessagesCli(['--frame', 'grok', '--json'], line => json.push(line), line => err.push(line), options)).toBe(0);
+    const parsed = JSON.parse(json.join('\n')) as { schema: string; framed: string };
+    expect(parsed.schema).toBe('agents.messages.v1');
+    expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(parsed.framed).toContain('please look at the build');
+    // A bad cli or a repeated flag is a usage error before any store read.
+    expect(await runAgentsMessagesCli(['--frame', 'gemini'], () => {}, line => err.push(line), options)).toBe(2);
+    expect(await runAgentsMessagesCli(['--frame', 'claude', '--frame', 'grok'], () => {}, line => err.push(line), options)).toBe(2);
+    expect(await runAgentsMessagesCli(['--frame'], () => {}, line => err.push(line), options)).toBe(2);
   });
 
   it('the API serves the same read and refuses unknown params', async () => {

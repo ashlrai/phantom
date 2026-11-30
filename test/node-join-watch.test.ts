@@ -123,7 +123,7 @@ describe('phm node join --watch', () => {
     const { seen, run } = recorder(1, ac);
     capture();
     await cmdNodeFleet('join', [...joinArgs('build,gh', ['--watch', '--json'])],
-      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, watch: watchDeps(ac, { run }) });
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, probeAuth: () => 'ok', watch: watchDeps(ac, { run }) });
     expect(seen[0]).toContain('--probe-auth');
   });
 
@@ -141,7 +141,7 @@ describe('phm node join --watch', () => {
   });
 
   it('refuses a bad --every as join usage before the store is touched', async () => {
-    for (const args of [['--every'], ['--every', 'abc'], ['--every', '0'], ['--every', '26'], ['--every', '5', '--every', '6']]) {
+    for (const args of [['--every'], ['--every', 'abc'], ['--every', '0'], ['--every', '0.5'], ['--every', '26'], ['--every', '5', '--every', '6']]) {
       const store = new MemoryStore();
       const ac = new AbortController();
       const run = vi.fn(async () => 0);
@@ -170,7 +170,7 @@ describe('phm node join --watch', () => {
     const lines = capture();
     // No --owner: the join itself is refused, so no session exists to hold.
     expect(await cmdNodeFleet('join', ['--node', 'laptop', '--watch', '--json'],
-      { store, watch: watchDeps(ac, { run }) })).toBe(2);
+      { store, watch: watchDeps(ac, { run }), providerLanes: () => [] })).toBe(2);
     expect(run).not.toHaveBeenCalled();
     expect(store.state.nodes).toEqual([]);
     expect(lastJson(lines)).toMatchObject({ command: 'join', error: { code: 'missing-flag' } });

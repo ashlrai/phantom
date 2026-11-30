@@ -29,10 +29,11 @@ const digest = (
   asOf: '2026-01-01T00:00:00.000Z',
   claims: { status: 'ok', source: 'missing', claims: [],
     owner: { ref: 'planner', identity: 'agt_planner', registry: 'available' } },
-  jobs: { status: 'ok', holds: 'complete', open: 0, receipts: 0, truncated: false, jobs: [] },
-  announced: { status: 'ok', matched: 0, items: [], truncated: false },
-  next: { status: 'ok', holds: 'complete', matched: 0, items: [], truncated: false },
-  handoffs: { status: 'ok', holds: 'complete', matched: 0, items: [], truncated: false },
+  jobs: { status: 'ok', holds: 'complete', open: 0, receipts: 0, truncated: false, jobs: [], skipped: 0 },
+  announced: { status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 },
+  next: { status: 'ok', holds: 'complete', matched: 0, items: [], truncated: false, skipped: 0 },
+  handoffs: { status: 'ok', holds: 'complete', matched: 0, items: [], truncated: false, skipped: 0 },
+  deadLetters: { status: 'ok', matched: 0, items: [], truncated: false, skipped: 0 },
   threads: { status: 'ok', source: 'missing', matched: 0, items: [], truncated: false, skipped: 0 },
   awaiting: { status: 'ok', source: 'missing', matched: 0, items: [], truncated: false, skipped: 0 },
   blocked: { status: 'ok', source: 'missing', matched: 0, items: [], truncated: false, skipped: 0 },
@@ -42,6 +43,12 @@ const digest = (
   board: { status: 'ok', peers: [], claims: 'readable', threads: [],
     deliveries: { matched: 0, items: [], truncated: false },
     tasks: { matched: 0, items: [], truncated: false } },
+  workBoard: { status: 'ok', matched: 0, items: [], truncated: false },
+  sessions: { status: 'ok', source: 'missing', matched: 0, sessions: [], truncated: false, unreadable: 0 },
+  coordination: { status: 'ok', source: 'missing',
+    messages: { matched: 0, items: [], truncated: false },
+    proposals: { matched: 0, items: [], truncated: false },
+    returns: { matched: 0, items: [], truncated: false } },
   channels: { status: 'ok', source: 'missing', channels: [] },
   seats: { status: 'ok', matched: 0, seats: [], truncated: false },
   ...over,
@@ -111,15 +118,27 @@ describe('fleet_agent_work argument parsing', () => {
     }
   });
 
+  it('maps the shared group topic onto the read options', () => {
+    for (const topic of ['general', 'eng-1', 'alerts_2', 't'.repeat(32)]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', topic })).toEqual({ agent: 'a', topic });
+    }
+    for (const topic of ['General', 'has space', 'a'.repeat(33), '-lead', '', 5, null, true]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', topic })).toBeNull();
+    }
+  });
+
   it('maps the shared sender filters onto the read options', () => {
     for (const ref of ['ghost', 'agent:ghost', 'agt_123', 'ops-lead']) {
       expect(parseFleetAgentWorkArgs({ agent: 'a', from: ref })).toEqual({ agent: 'a', from: ref });
       expect(parseFleetAgentWorkArgs({ agent: 'a', excludeFrom: ref }))
         .toEqual({ agent: 'a', excludeFrom: ref });
+      expect(parseFleetAgentWorkArgs({ agent: 'a', with: ref }))
+        .toEqual({ agent: 'a', with: ref });
     }
     for (const ref of ['has space', 'café', 'x'.repeat(129), '', 5, null, true]) {
       expect(parseFleetAgentWorkArgs({ agent: 'a', from: ref })).toBeNull();
       expect(parseFleetAgentWorkArgs({ agent: 'a', excludeFrom: ref })).toBeNull();
+      expect(parseFleetAgentWorkArgs({ agent: 'a', with: ref })).toBeNull();
     }
   });
 
@@ -195,8 +214,11 @@ describe('fleet_agent_work argument parsing', () => {
       { agent: 'a', priority: 'P9' }, { agent: 'a', priority: 'urgent' }, { agent: 'a', priority: 5 },
       { agent: 'a', channel: 'Eng' }, { agent: 'a', channel: 'has space' },
       { agent: 'a', channel: 'a'.repeat(33) }, { agent: 'a', channel: '' }, { agent: 'a', channel: 5 },
+      { agent: 'a', topic: 'General' }, { agent: 'a', topic: 'has space' },
+      { agent: 'a', topic: 'a'.repeat(33) }, { agent: 'a', topic: '' }, { agent: 'a', topic: 5 },
       { agent: 'a', from: 'has space' }, { agent: 'a', from: '' }, { agent: 'a', from: 5 },
       { agent: 'a', excludeFrom: 'has space' }, { agent: 'a', excludeFrom: '' }, { agent: 'a', excludeFrom: 5 },
+      { agent: 'a', with: 'has space' }, { agent: 'a', with: '' }, { agent: 'a', with: 5 },
       { agent: 'a', id: 'has space' }, { agent: 'a', id: '' }, { agent: 'a', id: 5 },
       { agent: 'a', inReplyTo: 'has space' }, { agent: 'a', inReplyTo: '' }, { agent: 'a', inReplyTo: 5 },
       { agent: 'a', bodyKind: 'has space' }, { agent: 'a', bodyKind: '' }, { agent: 'a', bodyKind: 5 },
@@ -212,17 +234,18 @@ describe('fleet_agent_work reader', () => {
   it('runs the shared digest read with the parsed filters and returns it untouched', async () => {
     const seen: Array<[string, BusWorkMineOptions]> = [];
     const canned = digest({ job: 'RQ-9', contains: 'parser fix', since: '2027-01-14T22:13:20.000Z',
-      before: '2027-01-15T22:13:20.000Z', priority: 'P1', channel: 'eng' });
+      before: '2027-01-15T22:13:20.000Z', priority: 'P1', channel: 'eng', topic: 'general' });
     const mine = async (agent: string, options: BusWorkMineOptions): Promise<BusWorkMineResult> => {
       seen.push([agent, options]);
       return canned;
     };
     const result = await readFleetAgentWork(
       parseFleetAgentWorkArgs({ agent: 'planner', job: 'RQ-9', since: '1800000000000',
-        before: '1900000000000', contains: 'Parser Fix', priority: 'P1', channel: 'eng' })!,
+        before: '1900000000000', contains: 'Parser Fix', priority: 'P1', channel: 'eng',
+        topic: 'general' })!,
       { mine });
     expect(seen).toEqual([['planner', { job: 'RQ-9', since: 1800000000000, before: 1900000000000,
-      contains: 'parser fix', priority: 'P1', channel: 'eng' }]]);
+      contains: 'parser fix', priority: 'P1', channel: 'eng', topic: 'general' }]]);
     expect(result).toBe(canned);
   });
 
@@ -283,9 +306,13 @@ describe('fleet_agent_work MCP tool', () => {
       .toMatchObject({ type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] });
     expect(tool?.inputSchema.properties?.['channel'])
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
+    expect(tool?.inputSchema.properties?.['topic'])
+      .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['from'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['excludeFrom'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['with'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['id'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
@@ -308,8 +335,10 @@ describe('fleet_agent_work MCP tool', () => {
     [{ agent: 'a', contains: '' }], [{ agent: 'a', contains: 'x'.repeat(513) }],
     [{ agent: 'a', priority: 'P9' }], [{ agent: 'a', priority: 'urgent' }],
     [{ agent: 'a', channel: 'Eng' }], [{ agent: 'a', channel: 'has space' }], [{ agent: 'a', channel: 5 }],
+    [{ agent: 'a', topic: 'General' }], [{ agent: 'a', topic: 'has space' }], [{ agent: 'a', topic: 5 }],
     [{ agent: 'a', from: 'has space' }], [{ agent: 'a', from: '' }], [{ agent: 'a', from: 5 }],
     [{ agent: 'a', excludeFrom: 'has space' }], [{ agent: 'a', excludeFrom: '' }], [{ agent: 'a', excludeFrom: 5 }],
+    [{ agent: 'a', with: 'has space' }], [{ agent: 'a', with: '' }], [{ agent: 'a', with: 5 }],
     [{ agent: 'a', bodyKind: 'has space' }], [{ agent: 'a', bodyKind: '' }], [{ agent: 'a', bodyKind: 5 }],
     [{ agent: 'a', result: 'released' }], [{ agent: 'a', result: 'FAILED' }], [{ agent: 'a', result: '' }],
     [{ agent: 'a', result: 5 }],
@@ -328,10 +357,10 @@ describe('fleet_agent_work MCP tool', () => {
     const payload = digest({ job: 'RQ-9', contains: 'parser fix' });
     const agentWork = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentWork });
-    const { parsed } = await callWork(client, { agent: 'planner', job: 'RQ-9', contains: 'Parser Fix', since: '1800000000000', before: '1900000000000', priority: 'P2', channel: 'eng', from: 'ghost', excludeFrom: 'agent:bots', id: 'env-1', inReplyTo: 'env-0', bodyKind: 'work.result', result: 'failed', thread: 'eng-slice' });
+    const { parsed } = await callWork(client, { agent: 'planner', job: 'RQ-9', contains: 'Parser Fix', since: '1800000000000', before: '1900000000000', priority: 'P2', channel: 'eng', topic: 'general', from: 'ghost', excludeFrom: 'agent:bots', with: 'agent:peer', id: 'env-1', inReplyTo: 'env-0', bodyKind: 'work.result', result: 'failed', thread: 'eng-slice' });
     expect(agentWork).toHaveBeenCalledWith(expect.objectContaining({
       agent: 'planner', job: 'RQ-9', contains: 'parser fix', since: 1800000000000, before: 1900000000000,
-      priority: 'P2', channel: 'eng', from: 'ghost', excludeFrom: 'agent:bots', id: 'env-1', inReplyTo: 'env-0',
+      priority: 'P2', channel: 'eng', topic: 'general', from: 'ghost', excludeFrom: 'agent:bots', with: 'agent:peer', id: 'env-1', inReplyTo: 'env-0',
       bodyKind: 'work.result', result: 'failed', thread: 'eng-slice',
     }));
     expect(parsed).toEqual(payload);

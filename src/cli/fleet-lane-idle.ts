@@ -3,11 +3,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
+import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = `Usage: ashlr fleet lane-idle [--json]
 Explain why lanes are below their launch target (the configured target tightened by the controller's effective_target shed) from queue/status.json. Read-only.
-A lane is blocked by the global cap when it has queued work, is under its launch target, and global running is at the cap while admission is otherwise open.`;
+A lane is blocked by the global cap when it has queued work, is under its launch target, and global running is at the cap while admission is otherwise open.
+Missing, unreadable or invalid status exits 2.`;
 
 export type LaneIdleReader = (path: string) => Promise<string>;
 export type LaneIdleReason = 'held' | 'nothing queued' | 'admission closed' | 'blocked by the global cap' | 'queued work not launching';
@@ -84,15 +86,22 @@ export async function cmdFleetLaneIdle(
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
-  try {
-    const lanes = explainIdleLanes(JSON.parse(await reader(join(homedir(), '.ashlr-runs', 'queue', 'status.json'))));
+  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  // The whole report is this one read, so its failure is classified like the
+  // sibling lane reports (starved, lane-starve, launchable, ...): missing
+  // names the probed path and the no-fleet fix, unreadable and invalid say
+  // which — never one content-free sentence for all three.
+  const result = await readQueueStatusReport(statusPath, reader, status => explainIdleLanes(status));
+  if (!result.ok) {
+    const error = queueStatusFailureMessage('phm fleet lane-idle', statusPath, result.failure);
     console.log(args.includes('--json')
-      ? JSON.stringify(sanitizePublicJson({ schema: 'fleet.lane-idle.v1', readOnly: true, lanes }))
-      : sanitizePublicJson(lanes.map(lane => lane.line).join('\n') || 'No lanes below target.'));
-    return 0;
-  } catch {
-    const error = 'Queue status unavailable or invalid.';
-    console.log(args.includes('--json') ? JSON.stringify({ schema: 'fleet.lane-idle.v1', readOnly: true, error }) : error);
-    return 1;
+      ? JSON.stringify({ schema: 'fleet.lane-idle.v1', readOnly: true, error })
+      : error);
+    return 2;
   }
+  const lanes = result.report;
+  console.log(args.includes('--json')
+    ? JSON.stringify(sanitizePublicJson({ schema: 'fleet.lane-idle.v1', readOnly: true, lanes }))
+    : sanitizePublicJson(lanes.map(lane => lane.line).join('\n') || 'No lanes below target.'));
+  return 0;
 }

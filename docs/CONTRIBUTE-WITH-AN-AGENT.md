@@ -25,6 +25,21 @@ Clone the upstream repository as `origin` and add your fork as a second remote.
 `node scripts/verify-changed.mjs` diffs against `origin/master`, so `origin`
 must be `ashlrai/phantom`, not your fork.
 
+One-time GitHub setup on this machine — a person runs it once and every agent
+on the machine reuses the sign-in. The `gh` commands below and `git push fork`
+both need it, and the fork must exist before the remote can push:
+
+```sh
+gh auth login                              # sign in to GitHub on this machine
+gh auth setup-git                          # git push uses the gh sign-in (safe to re-run)
+gh repo fork ashlrai/phantom --clone=false # creates github.com/<you>/phantom if missing
+```
+
+Skip `gh repo fork` once your fork exists. Prefer SSH for pushes? Keep
+`git remote add fork` pointed at `git@github.com:<you>/phantom.git` with your
+own deploy key instead of running `gh auth setup-git`; the `gh` commands still
+need the sign-in above.
+
 ```sh
 git clone https://github.com/ashlrai/phantom.git
 cd phantom
@@ -33,13 +48,16 @@ git switch -c <topic-branch>
 npm ci
 ```
 
-Requires Node 22.15 or newer and git. If you run several agents in parallel
-worktrees on one machine, use `npm run install:worktree` instead of `npm ci`
+Requires Node 22.15 or newer, git and the GitHub CLI (`gh`). If you run
+several agents in parallel worktrees on one machine, use
+`npm run install:worktree` instead of `npm ci`
 in each worktree: it needs pnpm 10.28.2 and shares one dependency store
 across worktrees (details in [CONTRIBUTING.md](https://github.com/ashlrai/phantom/blob/master/CONTRIBUTING.md#shared-installs-for-trusted-local-worktrees)).
-Run the CLI from source with `npm run dev -- --help`. To open the web console
-from source (`npm run dev -- verse`), build the console UI assets once with
-`npm run build:web` (or `npm run build`).
+Run the CLI from source with `npm run dev -- --help`. For `--json` output
+piped to a parser use `npx tsx src/cli/index.ts <command>` instead — `npm run`
+prints its own banner on stdout, which breaks JSON parsing. To open the web
+console from source (`npm run dev -- verse`), build the console UI assets once
+with `npm run build:web` (or `npm run build`).
 
 ## 3. Make one change
 
@@ -74,11 +92,11 @@ protected path, it waits for the owner's review; see
 Run these in the foreground and wait for each to finish:
 
 ```sh
-node scripts/verify-changed.mjs           # lint of changed files, one type check, docs check when docs/deletions changed, quarantine check when tests/ledger changed, syntax check of changed files by type (table below)
+node scripts/verify-changed.mjs           # lint of changed files, one type check, docs check when docs/deletions changed, doc-facts when doc/CLI inputs changed, generated-file freshness when index/launcher/caps inputs changed, version-sync check when metadata inputs changed, quarantine check when tests/ledger changed, syntax check of changed files by type (table below)
 npm run test:ci -- test/<file>.test.ts    # affected backend suites, isolated HOME
 npm run test:web                          # only if src/web-ui/ or desktop/ changed
 npm run check:docs                        # if docs changed (verify-changed already ran it when the diff touched markdown or deleted files)
-npx vitest run test/doc-facts.test.ts     # if a documented command, flag or npm script changed
+npx vitest run test/doc-facts.test.ts     # verify-changed already runs this when its inputs changed; run it yourself for an early verdict
 npm run build                             # before suites that run dist/ (below), or if build, packaging or CLI wiring changed
 npm run dev -- verify-safety              # if safety-relevant code changed; read-only, changes nothing
 ```
@@ -128,15 +146,20 @@ exit code is non-zero if any of them failed.
 | Fleet registry | A `src/cli/fleet-*.ts` file changed | Run `node scripts/gen-fleet-registry.mjs` and commit the result. |
 | Authority drift | The diff touches `src/`, `test/`, `scripts/` or `.github/CODEOWNERS` | Review the drift, run `npm run authority:regen` and list each new Tier-1 root in the pull request body. When `origin/master` changed drift-relevant paths since you branched, the step reruns as `authority drift on current master` on your changed files laid over `origin/master`; if that fails, rebase onto `origin/master`, then regenerate. |
 | Docs check | A markdown file changed or a path was deleted | Fix the link or anchor it reports. |
+| Doc facts | A `docs/` markdown or text page, a root markdown file, a `site/` page or README, `.mcp.json`, `package.json`, `test/doc-facts.test.ts` or any `.ts`/`.tsx`/`.mjs`/`.js` file under `src/` changed | `test/doc-facts.test.ts` holds the agent-facing docs to the real CLI: every `phm`/`ashlr` command, verb and `--flag` a listed doc or site page shows must exist, companion server names must match `.mcp.json`, documented `npm run` scripts must exist in `package.json`, and every `node <path>` script the docs name must exist in the checkout (`dist/` build output exempt). Fix the doc line the failure names, or restore the flag — a flag whose last `src/` spelling an unrelated edit removed fails here instead of on the scheduled `master` run. |
+| Generated-file freshness | A `docs/` page, `docs/llms-source.txt`, `docs/llms.txt` or the llms generator/page-model changed, or `bin/ashlr`, `scripts/canonical-launcher-digests.json` or `scripts/canonical-launcher-digests.mjs` changed; the caps suite also runs when `capabilities/registry.v1.json`, any file under `capabilities/generated/`, any file under `src/core/caps/`, or the generator's outside imports (`src/core/connectors/profile.ts`, `src/core/run/engine-registry.ts`, `src/core/run/model-catalog.ts`) changed | The same read-only checks Merge Gate's "Check generated files" job runs, plus `test/caps-registry.test.ts` for capability-adapter drift. A stale `docs/llms.txt`: run `node scripts/generate-docs-llms.mjs` and commit the result. A launcher digest missing from the manifest: run `npm run canonical-launcher-digests:regen` and commit the result. Stale `capabilities/generated/` adapters: run `npm run dev -- caps generate` (or `phm caps generate`) in the repo and commit the result, or revert the input change. |
+| Version sync check | `package.json`, `package-lock.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`, `server.json`, `desktop/README.md`, `README.md`, `docs/QUICKSTART.md` or `scripts/sync-candidate-version.mjs` changed | The same read-only `--check` `npm run build` opens with (`check:version`), which every CI build job runs. A version bump that reached only some tracked files fails here with the drift JSON instead of at the CI build step — the `(version-sync)` failure the baseline analyzer groups. Sync every file with `node scripts/sync-candidate-version.mjs X.Y.Z` and commit the result. |
 | ESLint | A JavaScript or TypeScript file changed | Fix the reported lines. |
 | Python syntax check | A `.py` file or an extensionless script with a python shebang changed | Fix the reported `SyntaxError`. The files are compiled with `python3` without writing bytecode; with no working `python3` the step prints `SKIP`. |
 | Shell syntax check | A `.sh` file or an extensionless script with a `sh`/`bash`/`dash` shebang changed | Fix the parse error `bash -n` reports. With no working `bash` the step prints `SKIP`. |
 | Perl syntax check | A `.pl` file or an extensionless script with a `perl` shebang changed | Fix the compile error `perl -c` reports; `perl -c` compiles the script without running its body — the same check CI's secret-shape job applies to `scrub.pl`. With no working `perl` the step prints `SKIP`. |
 | PowerShell syntax check | A `.ps1`, `.psm1` or `.psd1` file changed | Fix the `path:line:column` parse error `System.Management.Automation.Language.Parser.ParseFile` reports — parse only, the script never executes (this covers `scripts/install.ps1`, the shipped Windows installer). `pwsh` is probed first, then `powershell`; with neither host the step prints `SKIP`. |
 | Node syntax check | An extensionless script with a `node` shebang changed | Fix the parse error `node --check` reports; launchers like `bin/ashlr` carry no extension, so the shebang decides. The check runs under the same node runtime, so it never prints `SKIP`. |
+| Bats syntax check | A `.bats` file outside `test/fixtures/` changed | Fix the parse error `bash -n` reports on the bash bats' own `bats-preprocess` emits for the suite — the `@test` DSL is transformed first and the suite itself never runs (`bats --count` and test runs evaluate top-level code, so neither is a parse-only check). With no working `bats`, or no `bats-preprocess` beside it, the step prints `SKIP`. |
 | Detached script syntax check | A script file under `src/raycast/` or `examples/universe-site/` changed | Fix the `path:line:column` parse error the bundled `typescript` parser reports; those trees own their toolchains, so ESLint and the root type check never read them. With no installed `typescript` package the step prints `SKIP`. |
 | JSON syntax check | A `.json`, `.webmanifest` or `.tsbuildinfo` file changed | Fix the parse error `JSON.parse` reports; every failing file is named. The check needs no external tool, so it never prints `SKIP` for a changed `.json`, `.webmanifest` or `.tsbuildinfo` file. |
 | JSONL syntax check | A `.jsonl` file changed | Fix the parse error `JSON.parse` reports on the named `file:line`; each non-blank line must be one complete JSON value and blank lines carry no record. The check needs no external tool, so it never prints `SKIP`. |
+| Encoded payload check | A `.b64` or `.hex` file changed | Fix the payload so it satisfies its encoding grammar — `.b64` must be canonical base64 (ASCII whitespace stripped first since the decoder skips it, then the decode must re-encode to itself, the round-trip the strictest fixture readers assert) and `.hex` a contiguous even-length run of hexadecimal digits (the hex decoder stops at the first non-hex byte, so whitespace there is corruption). The check needs no external tool, so it never prints `SKIP`. |
 | XML syntax check | A `.xml`, `.plist`, `.plist.in` or `.svg` file changed | Fix the parse error `xml.etree.ElementTree` reports. Binary and ASCII `.plist` encodings skip the parser (`.plist.in` launchd templates always parse); with no working `python3` the step prints `SKIP`. |
 | Rust syntax check | A `.rs` file changed | Fix the parse error `rustfmt` reports; with no working `rustfmt` the step prints `SKIP`. |
 | Swift syntax check | A `.swift` file changed | Fix the parse error `swiftc -parse` reports; with no working `swiftc` the step prints `SKIP`. |
@@ -148,6 +171,7 @@ exit code is non-zero if any of them failed.
 | HTML payload syntax check | A `.html` or `.htm` file outside `test/fixtures/` changed | Fix the parse error reported for the named file and embedded block — an inline `<script>` (classic or `type="module"`), a JSON script type (`ld+json`, `importmap`, `speculationrules`, `+json`) or a `<style>` rule. External `src` scripts, inert `type` values, empty bodies and `<noscript>` scripts are skipped and `<template>` content is checked. With no installed `jsdom` package the step prints `SKIP`; `<style>` payloads warn-skip when `lightningcss` cannot be resolved through vite. |
 | Seatbelt syntax check | A `.sb` file changed | Fix the `path:line:column` structural error reported — `.sb` files are macOS Seatbelt sandbox profiles (the GATES-v3 confinement boundary under `contrib/mac/`), parsed in-process as s-expressions: balanced parentheses, terminated string and `#"..."` regex literals, and every top-level form a list headed by an atom. Operation names stay unchecked so new SBPL forms are never rejected. The parse needs no external tool, so the step never prints `SKIP`. |
 | MDC frontmatter syntax check | A `.mdc` file changed | Fix the parse error the bundled `yaml` package reports for the file's `---`-fenced frontmatter — a leading fence promises frontmatter, an unterminated fence or a rejected block fails; files without one are plain markdown. With no installed `yaml` package the step prints `SKIP`. |
+| Binary asset check | A `.png`, `.jpg`/`.jpeg`, `.webp`, `.ico`/`.cur`, `.icns`, `.ttf`/`.otf`/`.ttc`, `.woff`/`.woff2` or `.gz` file outside `test/fixtures/` changed | Fix the structural error the in-process parser reports for the file's container format — PNG chunk walk with CRC32, JPEG marker walk through scan data to EOI, RIFF/WEBP chunk walk, ICO/CUR directory whose entries carry PNG or DIB payloads, ICNS element walk, sfnt/TTC table directory, WOFF/WOFF2 headers (the WOFF2 brotli stream must decompress to its declared size) or gzip via `gunzipSync`. These binary assets are the file types no text grammar reads, so they used to ship unverified; the parse needs no external tool, so the step never prints `SKIP`. |
 | Conflict marker check | Any changed file still on disk | A `path:line: <marker>` hit means a line starts with a git conflict marker (`<<<<<<<`, `|||||||` or `>>>>>>>`); finish the resolution and delete the leftover marker lines. Only column 0 counts — markers inside strings, comments, docstrings or indented examples are content, not leftovers — and binary files plus `test/fixtures/` payloads (which may legitimately embed marker text as test input) are exempt. The check needs no external tool, so it never prints `SKIP`. |
 | Quarantine ledger | A `*.test.*` or `*.spec.*` file or `queue/quarantine.tsv` changed | An added skip marker or `.only`, or a stale or expired ledger row; see [Skipping a flaky test](#skipping-a-flaky-test). |
 | Real-I/O lane lint | A `test/**/*.test.ts` file (deletions included) or a lane input changed: `test/config/realio-lane-membership.mjs`, `test/config/serial-cpu-lane-membership.mjs`, `scripts/realio-lane-inventory.mjs`, `scripts/realio-lane-known-fast-spawns.mjs` or `scripts/check-realio-lane-membership.mjs` | A changed test that spawns processes or does real I/O must be listed in `test/config/realio-lane-membership.mjs` (a protected path), or carry a comment near the match saying why it is safe in the fast lane. Files you did not change only print a `WARN`. |
@@ -259,6 +283,12 @@ and the fast gate never skips tests silently:
   - `.github/workflows/ci.yml` adds `test/m30.ci.test.ts`.
   - A changed `.github/scripts/<name>.mjs` adds its
     `.github/tests/<name>.test.mjs`.
+  - A changed path under `scripts/` or `.github/scripts/`, or a changed
+    repo `*.test.mjs` suite, adds every `scripts/**/*.test.mjs`,
+    `tests/**/*.test.mjs` and `test/**/*.test.mjs` node:test suite outside
+    `test/contracts/` — they guard the repo scripts but no stem maps a
+    suite to its script and vitest never collects them, so the whole set
+    runs.
   A changed `.github/tests/secret-shape/` path is one of the Tier-1 paths
   above, so those two authority suites stay in the selection. The
   secret-shape scan itself is a separate required job and is not selected
@@ -415,3 +445,22 @@ request a maintainer or fleet agent arms it once the required check is green.
 Take each repository's exact commands, required checks and `CODEOWNERS` from
 its own files; they win if this table is older. The fleet publisher and
 `phm publish orphans`/`phm publish resume` cover all seven repositories.
+
+## 9. Offer this computer's compute
+
+You can also contribute compute by joining the node router. Run
+`phm node join --owner <scope>` on the computer you want to add. Use your own
+owner scope for a standalone node. For a shared fleet, get the scope and
+enrollment setup from the fleet owner. A node can pull jobs for its declared
+scopes.
+
+If you omit `--caps`, Phantom uses exit-code checks for supported local
+sign-ins and lists other installed agent CLIs as capability candidates. It
+also advertises enabled local model capabilities. Jobs that name secrets
+require a manual pull. The operator resolves those names using credentials
+held on the node.
+
+[Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md)
+walks through joining, keeping the node live and pulling a job. The
+[node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
+explains capabilities, leases and owner scopes.

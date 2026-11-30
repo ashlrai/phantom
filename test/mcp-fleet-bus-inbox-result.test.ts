@@ -10,7 +10,7 @@
  * transports, fake envelopes, no daemon or provider calls.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -118,5 +118,25 @@ describe('fleet_bus_inbox result filter', () => {
     expect(narrowed.parsed).toMatchObject({ returnedMessages: 2, nextCursor: 2 });
     const rest = await callInbox(client, { after: narrowed.parsed['nextCursor'], result: 'failed' });
     expect(rest.parsed).toMatchObject({ messages: [], nextCursor: 3 });
+  });
+
+  it('reads past a damaged retained row and reports the skipped count', async () => {
+    expect(post('ok-1', { kind: 'note', text: 'one' }).status).toBe('posted');
+    expect(post('ok-2', { kind: 'note', text: 'two' }).status).toBe('posted');
+    expect(post('ok-3', { kind: 'note', text: 'three' }).status).toBe('posted');
+    const file = join(fleetRoot(), 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    const client = await connect();
+    // The tolerant page serves the verified rows and counts the damage —
+    // never the wholesale unavailable the strict paged read gave.
+    const page = await callInbox(client, {});
+    expect(page.parsed).toMatchObject({ sourceState: 'ok', skipped: 1, returnedMessages: 2, nextCursor: 3 });
+    expect(rows(page.parsed).map(row => row.envelope.id)).toEqual(['ok-1', 'ok-3']);
+    // The matched total counts verified rows through the same tolerant walk,
+    // and matchedSkipped carries the count scan's own damaged-row coverage.
+    const counted = await callInbox(client, { matched: true });
+    expect(counted.parsed).toMatchObject({ sourceState: 'ok', skipped: 1, matched: 2, matchedSkipped: 1 });
   });
 });

@@ -15,6 +15,7 @@ import { QueueStore } from '../queue/store.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
 import { readPeerInbox, type PeerBusOptions } from './peer-bus.js';
+import { peerInboxMessageMatches, parsePeerInboxFilters, type PeerInboxFilterInput } from './peer-inbox.js';
 import { agentnetPaths, authenticatePeer, callsignSchema, readPeerBindings, readPeerJson, type PeerSession } from './slack-identities.js';
 import { workDispatchJournalPath, workDispatchJournalSchema as journalSchema,
   workDispatchReceiptSchema as receiptSchema, workDispatchResultBody as resultBody,
@@ -73,8 +74,14 @@ export function inspectPeerDispatchPolicy(bindingsPath: string): PeerDispatchPol
   }
 }
 
-/** One cursor page, at most eight conversions. Host policy is never accepted in a message/CLI flag. */
-export async function consumePeerWork(session: PeerSession, input: { apply?: boolean; after?: number } = {}, options: PeerBusOptions = {}) {
+/** One cursor page, at most eight conversions. Host policy is never accepted in a message/CLI flag.
+ * `filters` narrows which admitted `work.post` proposals are candidates — the same
+ * `parsePeerInboxFilters`/`peerInboxMessageMatches` rule `peers read` applies, so a
+ * filtered dispatch can never disagree with that read about what a filter means.
+ * Filters only shrink the candidate set: admission stays ledger/journal-proven,
+ * journal reconciliation and the pending-send flush still cover every receipt,
+ * and a proposal the filters drop stays pending on the bus for a later read. */
+export async function consumePeerWork(session: PeerSession, input: { apply?: boolean; after?: number; filters?: PeerInboxFilterInput } = {}, options: PeerBusOptions = {}) {
   const paths = { ...agentnetPaths(), ...options }, apply = input.apply === true;
   const directory = join(paths.busRoot, 'agentnet'), file = workDispatchJournalPath(paths.busRoot);
   const policyPath = join(dirname(paths.bindings), 'dispatch.json');
@@ -99,6 +106,12 @@ export async function consumePeerWork(session: PeerSession, input: { apply?: boo
           outboundGate({ channel: 'bus', recipientId: consumer.callsign })) throw new Error('dispatch-gated');
     };
     guard(consumer.callsign);
+    // Validate the optional read-filter subset before the lock, journal persist or
+    // send flush: a malformed filter refuses the whole call rather than narrowing
+    // the candidate set after mutations already ran.
+    const query = input.filters === undefined ? null : parsePeerInboxFilters(input.filters, now());
+    if (query !== null && !query.ok) return { status: 'refused', reason: 'invalid-filter', dryRun: !apply, results };
+    const inboxFilters = query === null ? undefined : query.filters;
     if (apply) {
       ensurePrivateDirectory(directory);
       const acquired = acquireLocalStoreLockWithOutcome(join(directory, 'work-dispatch.lock'), 0,
@@ -135,7 +148,9 @@ export async function consumePeerWork(session: PeerSession, input: { apply?: boo
     }
     const page = readPeerInbox(session, input.after ?? 0, options);
     if (page.status !== 'ok') throw new Error('feed-unavailable');
-    const feed = page.messages.filter(m => (m.envelope.body as { kind?: unknown } | null)?.kind === 'work.post');
+    const proposals = page.messages.filter(m => (m.envelope.body as { kind?: unknown } | null)?.kind === 'work.post');
+    const feed = inboxFilters === undefined ? proposals
+      : proposals.filter(message => peerInboxMessageMatches(message, inboxFilters));
     for (const item of feed.slice(0, 8)) {
       const parsed = workPostBodySchema.safeParse(item.envelope.body);
       if (!parsed.success) { results.push({ status: 'refused', reason: 'invalid-work-post' }); continue; }
@@ -203,7 +218,19 @@ export async function consumePeerWork(session: PeerSession, input: { apply?: boo
       }
       results.push({ status: receipt.outcome, reason: receipt.reason, queueId, receiptId });
     }
-    return { status: 'ok', dryRun: !apply, results, nextCursor: feed.length > 8 ? feed[7]!.cursor : page.nextCursor };
+    // `admitted` counts the work.post proposals the scanned page carried before
+    // the read filters narrow them and `matched` the proposals the filters kept —
+    // the same honest admitted/filtered pair `peers read`'s admitted/messages
+    // reports, so a filtered dispatch answers "N work.post admitted, M matched"
+    // and never looks like a dry page it is not: admitted 0 is a genuinely dry
+    // page, while admitted > matched means the filters (not the bus) held work
+    // back for a differently-filtered or unfiltered pass. `skipped` is the same
+    // verified damaged-row coverage `peers read`, `fleet_bus_inbox` and the
+    // status probe report — the tolerant scan's whole-store count, 0 on a
+    // clean scan — so a dispatch over a partially-readable store never passes
+    // its admitted/matched counts off as complete coverage it did not verify.
+    return { status: 'ok', dryRun: !apply, results, admitted: proposals.length, matched: feed.length,
+      skipped: page.skipped, nextCursor: feed.length > 8 ? feed[7]!.cursor : page.nextCursor };
   } catch { return { status: 'refused', reason: 'dispatch-unavailable-or-gated', dryRun: !apply, results }; }
   finally { releaseLocalStoreLock(lock); }
 }

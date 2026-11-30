@@ -148,7 +148,7 @@ describe('session thread', () => {
     fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
     expect(net.posted).toHaveLength(0);
     fireEvent.keyDown(box, { key: 'Enter' });
-    await waitFor(() => expect(net.posted).toEqual([{ url: INBOX, body: { source: 'Phantom desktop', text: '@RQ-A hold the tests' } }]));
+    await waitFor(() => expect(net.posted).toEqual([{ url: INBOX, body: { source: 'Phantom desktop', text: '@RQ-A hold the tests', requestId: expect.stringMatching(/^req-/) } }]));
     await waitFor(() => expect(box).toHaveProperty('value', ''));
     const sent = within(screen.getByRole('list', { name: 'Conversation with RQ-A' })).getAllByRole('listitem').at(-1)!;
     expect(sent.getAttribute('data-kind')).toBe('sent');

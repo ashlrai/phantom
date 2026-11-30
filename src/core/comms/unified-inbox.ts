@@ -2,7 +2,7 @@
  * RQ-SWE3-COMMS-DEPTH-1: the unified comms inbox — one prioritized view over
  * every pending comms item, each carrying the deep-link command that acts on it.
  *
- *   readUnifiedInbox(opts) — aggregates twenty-three local, read-only sources:
+ *   readUnifiedInbox(opts) — aggregates forty-five local, read-only sources:
  *
  *   needs-you   NEEDS-MASON.md ledger lines still unresolved
  *               (`phm fleet needs`), classified by the same
@@ -49,12 +49,73 @@
  *               answered inbound's key (`--reply-to`, `--idempotency-key`)
  *               retries only the unconfirmed destinations. Act:
  *               `phm comms thread`, `phm comms send-owner --reply-to`.
+ *   owner-pair  a live iMessage owner-pairing wait — the one pairing text
+ *               `phm owner pair imessage` or the owner-live self-tick sent
+ *               to Mason's own handles is still inside its YES window
+ *               (`readOwnerPairPending`, the same `comms/owner-pair.json`
+ *               `phm owner pair status` reads, minus the handles — only the
+ *               sent count ever leaves the store). Only Mason can finish it:
+ *               the first own handle answering YES binds, anything else
+ *               binds nothing. An expired window is a closed wait, not
+ *               pending work; a bound owner makes any leftover record inert
+ *               residue; a verified-absent state file is 'missing' and a
+ *               file that cannot be read or parsed 'unavailable' — never an
+ *               empty wait passed off as fact. `since` is the send time and
+ *               `expiresAt` the real YES-window deadline. Act:
+ *               `phm owner pair status`, `phm owner pair imessage` (a
+ *               waiting pair is checked first, so re-running it after the
+ *               YES finishes the binding).
+ *   inbox-acks  MASON-INBOX.md entries still owed a channel ack — the
+ *               `pending` rows of the same bounded read `phm fleet
+ *               inbox-acks` serves (the 256 KiB inbox tail, the
+ *               `queue/inbox-acks.jsonl` ledger and the MASON-OUTBOX/
+ *               PLAN-LOG reply journals, shared through `readInboxAcks`
+ *               so the two surfaces can never disagree): a recorded Mason
+ *               message whose planner "Got it" ack has no ledger row and
+ *               no answering leader reply. Until the next planner ack
+ *               pass — or `phm fleet inbox-acks --flush` — Mason has no
+ *               confirmation his message landed. Entries the ledger
+ *               already settled (`acked`, `skipped`) or that no channel
+ *               can carry (`no-channel`) are recorded decisions, never
+ *               pending work, and never list. Warn, non-blocking — the
+ *               act is agent-side. `since` is the entry's recorded
+ *               timestamp, `expiresAt` null — an owed ack waits for the
+ *               next pass, never a guessed deadline. Coverage is the same
+ *               bounded tail `fleet inbox-acks` reads: an absent inbox is
+ *               'missing' (verified: nothing recorded, nothing owed); an
+ *               unreadable inbox or ack ledger 'unavailable' — pending is
+ *               unknown, never an empty ack state passed off as fact; a
+ *               partially readable reply journal 'degraded' — pending rows
+ *               may include entries a leader reply already answered, so
+ *               the set is an upper bound. Act: `phm fleet inbox-acks
+ *               --flush`, `phm fleet inbox-acks`, `phm comms inbox read`.
  *   drafts      outbound email drafts still pending approval
  *               (`phm drafts list --status pending`), act: show/approve/reject —
  *               plus pending Comms-agent reply drafts that have no cos mirror
  *               (every non-email transport, or an email mirror that failed to
  *               write; a mirrored copy already lists through the cos draft, so
  *               one pending reply is one item), act: `phm comms-agent drafts`.
+ *   comms-mail  mail in the Comms agent's inbox (`<runsDir>/comms-agent/
+ *               inbox.json`, the document `phm comms-agent run` triages)
+ *               that no reply-draft record covers — kept mail still
+ *               awaiting a pass, plus mail whose send the policy refused
+ *               and mail no sender identity let the triage draft, the
+ *               pending work `phm comms-agent status` counts as `inbox`
+ *               depth but no item-level surface ever listed. A Comms
+ *               draft — pending (the reply waits on the owner, already
+ *               listed under `drafts`) or sent (the reply was delivered;
+ *               archiving the row is the next pass's own bookkeeping) —
+ *               covers its `messageId`, so one pending reply stays one
+ *               item. The schema keeps no timestamp and `from` is a
+ *               handle, so `since`/`expiresAt` stay null and items carry
+ *               the transport plus the scrubbed subject only — never
+ *               `from`, body or labels. An unreadable or malformed inbox
+ *               reports 'unavailable' — the pending set is unknown,
+ *               never an empty inbox; an unreadable or partially readable
+ *               drafts store (damaged rows skipped) degrades the read,
+ *               coverage then unproven so every message lists rather than
+ *               suppressing on a guess. Act:
+ *               `phm comms-agent run`, `phm comms-agent drafts`.
  *   bus         live envelopes whose body the claim contract accepts
  *               (`isClaimableWork`: a `kind:'work'` body, or a protocol-v1
  *               transport `task` body) with no live claim row — an expired
@@ -82,8 +143,17 @@
  *               `bus-dead-letter`: the mail provably never arrived, so it is
  *               pending attention even though the conversations, messages
  *               and edges projections deliberately exclude it as "not agent
- *               mail" — act: `phm agents bus show`, `phm comms bus read
- *               --to bus.dead-letter`.
+ *               mail" — act: `phm agents bus show`, `phm agents bus
+ *               dead-letters`, `phm comms bus read --to bus.dead-letter`.
+ *               Every live `forum.mention` envelope lists too, as
+ *               `forum-mention`: the fleet forum's wake into the bus —
+ *               the forum store keeps the post and its thread, so this
+ *               envelope is the only bus-side trace that someone pulled
+ *               the `to` addressee into a forum thread, and without the
+ *               item a live mention is visible only inside the
+ *               addressee's own inbox mail until the wake TTL lapses —
+ *               act: `phm agents bus show`, `phm comms bus read --to
+ *               <addressee>`.
  *               When the claims table itself
  *               cannot be read the section reports 'degraded' and still lists
  *               candidates rather than hiding possibly unclaimed work; a
@@ -122,6 +192,35 @@
  *               truncated item list degrades the source. Act:
  *               `phm bus thread pending|ack`, `phm bus task claim|list`,
  *               `phm bus board pending`.
+ *   work-board  the coordination work board's (`fleet work-board`,
+ *               `listWorkBoard` — the Nov12 `classifyWorkItem` projection
+ *               `phm fleet work-board`, `fleet_work_board` and the cloud
+ *               work-board route all serve) requests still needing a
+ *               decision: every durable bus request envelope classified
+ *               RECEIVED (no named owner or durable claim receipt yet),
+ *               ASSIGNED (owned but its running evidence is stale or
+ *               absent) or BLOCKED (a reply named what it waits on). Items
+ *               the board shows RUNNING (fresh running evidence) or
+ *               VERIFIED (proof of completion) are done or provably
+ *               progressing and never list — this is the board's pending
+ *               surface, not a second copy of the conversations or bus
+ *               sources, which carry no ownership classification. An
+ *               envelope the bus source already represents — claimable work,
+ *               a worker handoff or a `work.post` feed announcement — stays
+ *               under `bus`: one pending thing, one item. `since`
+ *               is the request's recorded `receivedAt`; `expiresAt` stays
+ *               null because a retained receipt has no deadline. An
+ *               unreadable inbox scan is 'unavailable' with a null pending
+ *               — never an empty board passed off as fact — and an
+ *               unreadable claims or coordination table degrades the item
+ *               evidence the same way the board itself reports it (owners
+ *               stay unknown, never guessed). Items name the envelope id,
+ *               channel, owner, claim receipt and missing-evidence list —
+ *               never message bodies — and carry no provable job citation,
+ *               so `--job` never matches. Severity is warn for RECEIVED and
+ *               BLOCKED, info for ASSIGNED; all are agent coordination
+ *               work, never Mason-blocking. Act: `phm fleet work-board
+ *               --state <state>`, `phm fleet work-trace --id <id>`.
  *   conversations  agent-to-agent conversation threads still needing a
  *               person — the same `state:'waiting'` and `state:'blocked'`
  *               threads the one shared conversations projection computes,
@@ -185,6 +284,62 @@
  *               belongs to. An absent journal is 'missing' (dispatch never
  *               ran); an unreadable one 'unavailable', never an empty plan
  *               passed off as fact.
+ *   peer-inbox  peer mail this host's live-enrolled callsigns are admitted
+ *               to read — the same admission proofs `phm agentnet peers
+ *               read` runs per session and the `peerInbox` section of
+ *               `phm agents bus status` counts fleet-wide: a retained bus
+ *               envelope counts when a live coordination-ledger row proves
+ *               this host sent it to an enrolled callsign (id, target, send
+ *               instant, 24h window and body digest all matching) or when
+ *               the private dispatch journal proves this host published
+ *               that work.result outcome to the addressed callsign. Until
+ *               now the only surfaces were that bare count and the
+ *               sessioned `peers read`, so admitted mail — a peer's
+ *               question, review ask or task — was invisible to the one
+ *               pending view. Each admitted envelope whose body the bus
+ *               source does not already own (claimable work, a worker
+ *               handoff or a `work.post`/`work.status`/`work.claim`/
+ *               `work.release`/`wake` feed body — those pending things
+ *               list under `bus`/`wakes`, one pending thing one item;
+ *               `work.result` stays, since the feed reads it as job
+ *               evidence and the peer-dispatch source lists only
+ *               unpublished outcomes) lists as a warn `peer-message` naming the enrolled
+ *               callsigns whose session admits it, the sender and a
+ *               scrubbed body summary, with `since` the store receipt
+ *               time and `expiresAt` the envelope's own TTL deadline;
+ *               `jobIds` carries the body's own job citations. Act:
+ *               `phm agentnet peers read --id`, `phm agents bus show`,
+ *               `phm agentnet peers read`. An absent bindings file or bus
+ *               store is 'missing' (no peer can hold admitted mail), an
+ *               unreadable bindings, ledger, journal or bus store
+ *               'unavailable' — an unreadable journal leaves work.result
+ *               mail unprovable, so the total is unknown rather than a
+ *               ledger-only undercount — and a bounded scan that could not
+ *               cover every retained receipt degrades the source, pending
+ *               a stated floor, never a complete count passed off as fact.
+ *   session-handoff  open session-handoff checkpoints — the same
+ *               `listSessionHandoffs` bounded journal scan
+ *               `phm checkpoint handoff list`, `fleet_session_handoffs`,
+ *               the bus-status probe's `sessionHandoffs` section and
+ *               `work mine`'s `sessions` digest serve, so a checkpointed
+ *               session waiting for a resume or failover pass lists beside
+ *               seat handoffs and feed jobs instead of behind a third
+ *               command. Each open journal lists one warn, non-blocking
+ *               item — checkpointed work is agent work, never
+ *               Mason-blocking — carrying the journal's job id as its
+ *               `--job` citation, `since` the latest revision's recorded
+ *               time and `expiresAt` the 24-hour resume bound
+ *               `planSessionResume` refuses past; a pressure signal —
+ *               rate-limit, quota-exhausted or a budget at its threshold,
+ *               the same `handoffPressure` verdict `planSessionFailover`
+ *               applies — marks the item for failover. Journals that fail
+ *               validation or sit past the bounded scan could hide open
+ *               checkpoints, so the read's `unreadable`/`truncated` flags
+ *               degrade the source — pending stays a stated floor, never a
+ *               complete count passed off as fact. An absent store is
+ *               'missing' (no handoff was ever checkpointed); an
+ *               uninspectable one 'unavailable'. Act:
+ *               `phm checkpoint handoff show`, `phm checkpoint handoff list`.
  *   org-outbox  org.membership bus events the org plane still owes the bus —
  *               `<runsDir>/org/agents.json` ledger entries with
  *               `busDelivered:false`, the exact set `previewOrgOutbox`
@@ -202,6 +357,33 @@
  *               store schema is mirrored locally for the Tier-1 closure, so
  *               this source and the org-sync/org-board reads can never
  *               disagree about whether the store is trustworthy.
+ *   subagents   unsettled `subagent.v1` records — the held child plans
+ *               `phm subagent spawn --apply` persists under
+ *               `~/.ashlr/subagents/` awaiting the scoped-dispatch path
+ *               their own `next_step` names. Until now the only surfaces
+ *               were `phm subagent list --parent` and `phm subagent result
+ *               <id>` — a parent had to be known before its children could
+ *               be seen, so queued child work accumulated invisibly. Each
+ *               `planned`/`held`/`running` record lists one warn,
+ *               non-blocking item — spawning children is agent work, never
+ *               Mason-blocking — with `since` the record's `created_at`,
+ *               `expiresAt` null (a held record waits for dispatch wiring
+ *               or a result record, never a guessed deadline), the record
+ *               id as its item ref and acts `phm subagent result <id>` /
+ *               `phm subagent list --parent <parent>`; `completed`,
+ *               `failed` and `refused` records are settled decisions and
+ *               never list. The record carries no task text and no provable
+ *               job citation — `parent_id` is a session label, not a bus
+ *               job — so items keep `jobIds` absent and `--job` never
+ *               matches. The `subagent.v1` schema is mirrored locally for
+ *               the Tier-1 closure (the same rule the org-outbox read
+ *               follows); a record file that fails the mirror or sits past
+ *               the bounded scan could hide a held plan, so `unreadable`/
+ *               `truncated` degrade the source — pending stays a stated
+ *               floor, never a complete count passed off as fact. An absent
+ *               store is 'missing' (no child was ever planned); an
+ *               uninspectable or non-private one 'unavailable'. Act:
+ *               `phm subagent result`, `phm subagent list`.
  *   gmail       one item per inbox in the saved Gmail archive plan whose unread
  *               count is over its target (`phm fleet gmail-archive-plan`). A
  *               read of the saved plan only: no mail is read, moved or deleted.
@@ -215,7 +397,11 @@
  *               Mason's numbered reply or button tap resolves, a pending
  *               one is queued behind it. Informational reports never await
  *               a reply and never list. `expiresAt` is the real TTL deadline
- *               `expireStaleRequests` applies — never invented.
+ *               `expireStaleRequests` applies — never invented. The store
+ *               read covers only the newest STORE_READ_BYTES tail, so a
+ *               `windowed` read reports 'degraded' with the items it did
+ *               find — pending stays the observed floor, never a complete
+ *               count passed off as fact.
  *   email-outbox  `.reply.eml` artifacts the email send pass marked `stuck`
  *               in the reply outbox (`<runsDir>/queue/email-drop.json` →
  *               `outboxDir`, else the sibling of `inboxDir`) — interrupted
@@ -358,6 +544,390 @@
  *               source. `missing` is a verified-absent store,
  *               `unavailable` any refusal — never an empty backlog passed
  *               off as fact. Act: `phm leader inbox`, `phm comms thread`.
+ *   leader-replies  leader replies to Mason still owed a proven iMessage
+ *               delivery — the send ledger `<imessageStateDir>/
+ *               leader-sent.jsonl` `sendLeaderReplies` appends
+ *               (`{at, hash, status}` per attempted reply; the hash is a
+ *               content fingerprint, never text) read through
+ *               `readLeaderRepliesLedger`, the same last-status-per-hash
+ *               fold `readClaimed` applies so the projection can never
+ *               disagree with what the next pass does. A hash whose last
+ *               row is `failed` lists as warn `leader-reply-failed` — the
+ *               send provably did not land and the next live `phm
+ *               imessage replies` pass retries it; a hash whose last row
+ *               is `pending` older than the one-hour in-flight bound
+ *               lists as warn `leader-reply-orphaned` — the process died
+ *               between the claim and the outcome append, `readClaimed`
+ *               counts it as sent forever, and no pass ever retries it, so
+ *               the reply is a dead letter until re-posted. Fresh pending
+ *               rows may be in flight and never list; `sent`/`baseline`
+ *               rows are resolved claims. Each item resolves its reply
+ *               text through the same bounded `readOutboxEntries` read the
+ *               sender uses — the ledger claims by text hash, so identical
+ *               texts share one pending unit and the newest posting is the
+ *               identifier — and shows a scrubbed snippet with its outbox
+ *               stamp when the bounded read still holds it, saying "reply
+ *               text not in the current outbox read" when it does not;
+ *               `since` is the first recorded attempt (first pending row,
+ *               else first failed row, else the last row — a truncated
+ *               tail can only raise it, never invent it) and `expiresAt`
+ *               stays null: a failed or orphaned send waits for a pass or
+ *               a decision, never a guessed deadline. `missing` is a
+ *               verified-absent ledger, `degraded` a tail-truncated read
+ *               or one that skipped damaged rows (older or torn rows
+ *               unseen — pending is a stated lower bound), `unavailable`
+ *               an unreadable store — never an empty backlog passed off
+ *               as fact. Act: `phm imessage replies`, `phm
+ *               leader replies`, `phm comms send-owner`.
+ *   coordination  the advisory coordination ledger's (`fleet.coordination.v1`,
+ *               `~/.ashlr/fleet/coordination.jsonl`) whole pending surface
+ *               through `readFleetCoordinationPending` — the same replay
+ *               `readFleetBoard` runs, projected fleet-wide in one read:
+ *               live ledger messages (`post` events, addressed to one
+ *               coordination label or `all`, live until their TTL) list as
+ *               `coordination-message` info items — coordination mail no
+ *               bus, mailbox or board source can see, since the ledger is a
+ *               separate store `phm fleet coordination inbox --agent` and
+ *               `board` read; live assignment proposals (`assign` events,
+ *               `executionAuthorized:false` — they propose work and never
+ *               spawn anything) list as `coordination-assignment` info items;
+ *               and durable RESULT intents whose receipt publish never
+ *               landed — the `released-unposted` class `returnFleetClaim`
+ *               reports once and nothing else surfaces, since the claim is
+ *               already released and the intent is invisible on the board
+ *               read until its expiry deletes it — list as warn
+ *               `coordination-return-unposted` items naming claim id,
+ *               returning agent and receipt expiry, with the owner-held
+ *               lease-verified retry as the detail (lease material never
+ *               leaves the store). Items carry coordination labels,
+ *               timestamps and scrubbed body/task/receipt text only.
+ *               `missing` is a verified-absent ledger, `unknown` any
+ *               refusal — never an empty backlog passed off as fact.
+ *               Act: `phm fleet coordination board`,
+ *               `phm fleet coordination inbox --agent`.
+ *   claim-drift  the claim-store drift verdict's (`fleet.claim-drift.v1`)
+ *               disagreeing rows — live bus work claims against the live
+ *               `queue:<id>` coordination leases they are dual-written to,
+ *               through `readClaimStoreDrift`, the same read `phm fleet
+ *               claim-drift` and the bus-status probe's `claimDrift`
+ *               section serve. The verdict's counts were the only surface:
+ *               `agents bus status` reports numbers, and an agent had to
+ *               already know the verb to see WHICH claims disagree. A
+ *               bus-only row is a live lease the coordination overlap
+ *               check cannot see (a second acquire could double-grant), a
+ *               coord-only row a `queue:<id>` lease the bus claims journal
+ *               never recorded, and an owner-mismatch pair the same lease
+ *               showing two different holders — each lists as a warn,
+ *               agent work to reconcile before the lease lapses, never
+ *               Mason-blocking. `since` is the claim coordinate's recorded
+ *               receipt time (null when a coord row's sourceId tail cannot
+ *               be parsed — unknown stays unknown) and `expiresAt` the
+ *               lease deadline that ends the disagreement; items name the
+ *               envelope id, owner labels, cursor and stamps only — no job
+ *               citation is provable from a drift row, so `--job` never
+ *               matches. UNKNOWN — a claim store that could not be read —
+ *               reports 'unavailable' with a null pending, never an empty
+ *               verdict passed off as fact; VERIFIED with both stores
+ *               absent is 'missing' (verified-empty). Act:
+ *               `phm fleet claim-drift`, `phm agents bus show`,
+ *               `phm agents bus claim list --key`.
+ *   send-gate   the outbound send gate every local bus write, claim and
+ *               send passes through — the kill-switch sentinel and the
+ *               comms soft-pause flag `localWriteGate`/`localBusHold`
+ *               consult, read through the same `readKillSwitch` and
+ *               `probePauseState` inspections `agents bus status`'s
+ *               `sendGate` section serves, so the two surfaces can never
+ *               disagree. Until now the gate was invisible here: pending
+ *               items kept listing while every write verb refused, and an
+ *               agent had to already know `agents bus status` to learn
+ *               why nothing could drain. An engaged kill switch lists as
+ *               `send-gate-kill`, a set pause flag as `send-gate-pause` —
+ *               each naming the gate and its verdict, since claims, sends
+ *               and bus writes refuse until it clears; an uninspectable
+ *               or unsafe gate file lists the same kind one band lower,
+ *               because the send path fails closed and refuses as if
+ *               engaged while the probe honestly reports unknown rather
+ *               than calling it a decision someone made. `since` is the
+ *               pause flag's recorded start — the sentinel keeps no
+ *               provable time, so kill items and unparseable flags stay
+ *               null — and `expiresAt` stays null: a gate waits for its
+ *               release, never a guessed deadline. Both gates clear is a
+ *               verified-open source with a real zero; either probe's own
+ *               unknown verdict degrades the source — unknown stays
+ *               unknown, never an open gate passed off as fact. The reads
+ *               are total by contract and each keeps its own try, matching
+ *               the bus-status probe, so one throwing read cannot hide the
+ *               other's verdict — a throw synthesizes the same 'unknown'
+ *               verdict the fail-closed send path applies. Act: `phm agents bus status --json`, `phm fleet
+ *               status`, `phm fleet resume` (the kill item's release —
+ *               the pause flag clears through the owner 'resume' comms
+ *               command or `setPause(false)`, which no CLI verb wraps).
+ *   router-queue  READY jobs in the dispatch router queue
+ *               (`<runsDir>/queue/router-queue.md`) that no recorded
+ *               LAUNCH in `dispatch-events.log` proves ever started —
+ *               the same `readStuckQueue` read `phm queue stuck` and the
+ *               desktop Queue view serve. Until now the dispatch queue's
+ *               stuck backlog had no inbox surface: work an agent could
+ *               claim through every bus, board, feed and coordination
+ *               read still sat READY forever while the unified view —
+ *               the one place an agent looks for work — never named it.
+ *               Each unlaunched READY row lists as a warn
+ *               `router-queue-job` naming the job id — the same label
+ *               `phm queue` verbs take — `since` the enqueue epoch or
+ *               first dispatch-event time the wait is measured from
+ *               (null when neither exists — age unknown stays unknown)
+ *               and `expiresAt` null: a queued job waits for a lane,
+ *               never a guessed deadline. When the events log cannot be
+ *               read the source degrades — every READY row still lists
+ *               but its launch state is unproven, and the detail says
+ *               so — an absent queue file is 'missing' (verified-empty:
+ *               no READY rows can exist) and an unreadable one
+ *               'unavailable', never an empty queue passed off as fact.
+ *               The job id is the item's own citation, so `--job` matches.
+ *               Act: `phm queue stuck`, `phm fleet unfed --json`,
+ *               `phm queue`.
+ *   jobs-stuck  running jobs that are not really running — the same
+ *               `readStuckJobs`/`jobs.stuck.v1` read `phm jobs stuck` and
+ *               the `--stuck` pass of `phm fleet stray-stop` serve, over
+ *               the dispatchd run markers (`queue/run/<job>.line` open,
+ *               `.fin` absent): a GHOST — the recorded pid is gone while
+ *               the marker still claims the lane's running slot — and
+ *               STUCK — started over 90 minutes ago with the log silent
+ *               for 30. Until now a dead or hung job held its lane's
+ *               running count — every status, vitals and capacity read
+ *               inflated — while no pending surface named it: the bus,
+ *               feed, board, queue and channel sources all look at work
+ *               not yet claimed or refused, never at markers that claim
+ *               a run which is not happening. Each row lists as a warn
+ *               `stuck-ghost`/`stuck-job` naming the job id — the same
+ *               label `phm jobs stuck` prints — `since` the recorded
+ *               start reconstructed at the report's whole-minute
+ *               precision (null when the marker kept none — age unknown
+ *               stays unknown) and `expiresAt` null: a lying marker
+ *               waits for stray-stop or a finish, never a guessed
+ *               deadline. The job id is the item's own citation, so
+ *               `--job` matches. The marker directory unreadable is
+ *               'unavailable' — the stuck set is unknown, never an
+ *               empty list passed off as fact — unless `queue/run` is
+ *               verified absent, which is 'missing' (no job can count
+ *               as running, so nothing can be stuck). The stray-stop /
+ *               self-tick remediation is the act, never this read.
+ *               Act: `phm jobs stuck`, `phm fleet stray-stop --stuck
+ *               --apply`.
+ *   channel-health  owner-channel transport health — the slack and
+ *               iMessage bridges through `readChannelHealth` (the same
+ *               projection `phm fleet channel-health` and `phm channels`
+ *               serve) and the Telegram poller through `telegramEnabled` +
+ *               `readTelegramHealth` (the same read `phm comms health
+ *               --json` serves). Until now a dead bridge or a stale poller
+ *               was invisible here: `phm channels` could show a channel
+ *               ready while its process was gone, and an agent had to
+ *               already know which diagnostic to run to learn owner traffic
+ *               was not flowing. A configured bridge that is BLOCKED lists
+ *               as `channel-blocked` (high — the transport is provably
+ *               down), DEGRADED as `channel-degraded` and UNKNOWN as
+ *               `channel-unknown` (warn — evidence incomplete or a receipt
+ *               overdue, never called a decision); a channel nobody
+ *               configured (`BLOCKED` with `configured:false`, the
+ *               overview's 'not-set-up' row) and a LIVE one never list —
+ *               setup state is not pending work. The telegram leg lists
+ *               only when `telegramEnabled` — the same gate the comms
+ *               cycle's poll applies — as one `channel-degraded` item
+ *               naming each failed check (a recorded poll error, no poll
+ *               inside the 7-minute liveness window, no successful poll
+ *               yet); an unreadable main config or a throwing poll read
+ *               lists `channel-unknown` instead. `since`/`expiresAt` stay
+ *               null throughout: health keeps no condition-start time and
+ *               a degraded channel waits for repair, never a guessed
+ *               deadline; no item names a job. Either leg's own failure
+ *               degrades the source — a throwing bridge read proves
+ *               nothing about slack/imessage while the telegram verdicts
+ *               still list, and a throwing config or poll read is itself
+ *               the `channel-unknown` evidence — so 'unavailable' and
+ *               'missing' never apply: this is a live probe of running
+ *               transports, not a store that can be absent. Act: `phm fleet channel-health`, `phm channels
+ *               slack status`, `phm imessage doctor`, `phm comms health
+ *               --json`, `phm comms cycle`, `phm channels`.
+ *   queue-parked  PARKED-DEP rows in the dispatch ready queue
+ *               (`<runsDir>/queue/ready.tsv`) — dependency-gated jobs the
+ *               same `readFleetQueue` projection `phm fleet queue-parked`,
+ *               `phm fleet parked` and the autopilot's `stale-parked-deps`
+ *               gap serve, so this source and those surfaces can never
+ *               disagree. Until now the parked dependency backlog had no
+ *               inbox surface: the router-queue source lists only READY
+ *               rows in `queue/router-queue.md`, so a job parked on
+ *               `DEPENDENCY GATE` ids was invisible to the one view an
+ *               agent checks for work. Each parked row lists once under
+ *               its own state: gates still lacking a MERGED outcome in
+ *               `metrics/jobs.jsonl` list as info `parked-dep-waiting`
+ *               naming the unmet gate ids — queued work correctly
+ *               waiting on named jobs — while a row whose gate ids ALL
+ *               show MERGED yet was never unparked lists as warn
+ *               `parked-dep-stale` — the auto-unpark pass should have
+ *               freed it already, so it is stuck work, not a wait.
+ *               `jobIds` carries the parked job's own id plus the gate
+ *               ids its detail names, so `--job` finds the row under the
+ *               parked job and under every job it waits on. Every OTHER
+ *               parked reason — BYHAND, HOLD, MERGERATE, QUOTA and the
+ *               rest of the free-form `PARKED-<reason>` vocabulary — had
+ *               no inbox surface either: `phm fleet queue-parked` prints
+ *               them as `parked REASON (lane): count [jobs]` groups, so
+ *               each non-dependency reason+lane group now lists once as
+ *               info `parked-group` carrying the group's true count, its
+ *               lane and the projection's own eight-job cap named as a
+ *               floor (`+N more` when the group is larger), with `jobIds`
+ *               the listed ids so `--job` finds a listed member — parked
+ *               under a non-dependency reason is a hold, never a proven
+ *               gate wait or stale park, so it stays info rather than
+ *               borrowing the dep kinds' verdicts. `since`/
+ *               `expiresAt` stay null throughout: ready.tsv rows keep no
+ *               park timestamp and a parked job waits for its gates, its
+ *               reason's resolution or an unpark pass, never a guessed
+ *               deadline; no item is Mason-blocking. A missing `ready.tsv`
+ *               is 'missing' (verified-empty — no parked rows can exist),
+ *               an unreadable or malformed one 'degraded' — the listed
+ *               rows are a floor, never a complete set — and a throwing
+ *               read 'unavailable', never an empty queue passed off as
+ *               fact. Act: `phm fleet queue-parked`, `phm fleet parked`,
+ *               `phm fleet autopilot --once`.
+ *   stuck-fixes  guardian FIXUP-MAIN jobs whose published pull request
+ *               never reached a terminal outcome — the same
+ *               `findStuckFixes`/`readStuckFixes` fold `phm fleet
+ *               stuck-fixes`, `phm fleet main-health`, the verse
+ *               runs-history `stuck-fixes` route and the web-ui
+ *               needs-you strip serve, over `<runsDir>/metrics/jobs.jsonl`,
+ *               so this source and those surfaces can never disagree.
+ *               Until now a fix PR sitting open past the 20-minute
+ *               terminal-outcome bound had no item-level surface here:
+ *               the jobs-stuck source reads run markers, the queue
+ *               sources read ready/router rows, and every bus/feed/board
+ *               read looks at work not yet claimed — while a guardian
+ *               fix that published and then stalled was invisible to the
+ *               one view an agent checks for work. Each stuck row lists
+ *               once as a warn `stuck-fix` — 'high' once the PR has been
+ *               stuck an hour, the same escalation the needs-you strip
+ *               applies — naming the repo ('unknown repo' when no repo
+ *               is on record), the PR url and the job id, `since` the
+ *               recorded publish time and `expiresAt` null: a stuck fix
+ *               waits for a merge or close decision, never a guessed
+ *               deadline; the job id is the item's own citation, so
+ *               `--job` matches. `phm fleet main-health`'s own rule
+ *               applies — a verified-absent ledger means no fix PR was
+ *               ever published, so 'missing' (verified-empty); a ledger
+ *               that exists but cannot be folded, or a path that cannot
+ *               be inspected, is 'unavailable' — the stuck set is
+ *               unknown, never an empty list passed off as fact; the
+ *               fold itself never throws and skips torn lines by
+ *               contract. Act: `phm fleet stuck-fixes`, `phm fleet
+ *               main-health`.
+ *   stranded-work  finished work in kept worktrees that never became a
+ *               pull request — the same `readStrandedWork`/
+ *               `findStrandedWork` fold `phm fleet stranded` serves,
+ *               over `<runsDir>/queue/status.json`'s kept list, the
+ *               `metrics/jobs.jsonl` finish events, each job's
+ *               `.publish` sidecar and the queue run markers, so this
+ *               source and that surface can never disagree. Until now
+ *               finished-but-unshipped work had no item-level surface
+ *               here: the jobs-stuck source reads open run markers,
+ *               the queue sources read ready/router rows, the
+ *               stuck-fixes source reads published fix PRs, and every
+ *               bus/feed/board read looks at work not yet claimed —
+ *               while a job that finished with real changes and then
+ *               stopped short of a PR (a publish abort, a safety-gate
+ *               stop, an unexplained result) sat invisible in a kept
+ *               worktree, its diff at risk of being reaped or
+ *               forgotten. Each unrecovered stranded row lists once as
+ *               a warn `stranded-worktree` naming the job id, `since`
+ *               the recorded finish time (null when the ledger kept
+ *               none — unknown stays unknown) and `expiresAt` null: a
+ *               stranded job waits for a republish or re-run, never a
+ *               guessed deadline; the job id is the item's own
+ *               citation, so `--job` matches. Rows a later job already
+ *               recovered — or a verify already proved on main — never
+ *               list: their own next step says there is nothing to do.
+ *               The kept-list rule `phm fleet stranded` itself reports
+ *               applies — a verified-absent `queue/status.json` is
+ *               'missing' (no kept worktree can be listed, so no
+ *               finished work can be stranded), a kept list that
+ *               exists but cannot be read, or a throwing read, is
+ *               'unavailable' — the stranded set is unknown, never an
+ *               empty list passed off as fact — and a known read with
+ *               gaps (an unreadable metrics ledger leaves finish times
+ *               and sizes unknown, so the listed rows are a floor) is
+ *               'degraded'. Act: `phm fleet stranded`, `phm fleet
+ *               republish`, `phm fleet kept-worktrees`.
+ *   dispatch-stuck  queued jobs dispatch keeps refusing or failing —
+ *               the same `findStuckJobs`/`readDispatchStuckJobs` fold
+ *               `phm fleet stuck` and the `fleet.stuck.v1` row of `phm
+ *               fleet vitals` serve, over the tail of
+ *               `dispatch-events.log` (`*_REFUSED`/`*_FAILED` lines naming
+ *               a job, two or more since its last LAUNCH, still active
+ *               inside the one-hour quiet window) plus the ready list's
+ *               lane attribution, so this source and those surfaces can
+ *               never disagree. Until now a job the dispatcher could
+ *               never place — a lane refusing its size or repo every
+ *               tick, a worktree cleanup that keeps failing — had no
+ *               item-level surface here: the router-queue source lists
+ *               only READY rows in `queue/router-queue.md`, the
+ *               queue-parked source lists only PARKED rows, the
+ *               jobs-stuck source reads run markers for jobs already
+ *               launched, and every bus/feed/board read looks at work
+ *               not yet claimed — while the refused job sat in the queue
+ *               generating refusal events an agent had to already know to
+ *               look for. Each stuck row lists once as a warn
+ *               `dispatch-stuck` naming the job id — the same label
+ *               `phm fleet stuck` prints — `since` the first recorded
+ *               refusal or failure (the moment the stuck condition
+ *               began) and `expiresAt` null: a refused job waits for a
+ *               lane move or a queue edit, never a guessed deadline; the
+ *               job id is the item's own citation, so `--job` matches.
+ *               Lane-refusal causes deep-link `phm queue lane <id>
+ *               <lane>` — the steer that moves the row — a worktree
+ *               cleanup failure deep-links `phm fleet worktrees`, and an
+ *               unrecognised cause deep-links `phm fleet
+ *               dispatch-events` to read the raw lines, every item
+ *               leading with `phm fleet stuck`. The event log is the
+ *               only witness a job is being refused, so `phm fleet
+ *               stuck`'s own rule applies — a missing or unreadable log
+ *               leaves the stuck set unknown, 'unavailable' (pending
+ *               null), never an empty list passed off as fact; a
+ *               degraded ready read still lists every event-proven job
+ *               but marks the source 'degraded' — lane attribution is a
+ *               floor, never a complete set.
+ *   apps-recovery  apps-watch supervision runs whose retained verdict is
+ *               still an open incident — the same
+ *               `readAppsRecoveryInvocations`/`appsRecoveryVerdict` fold
+ *               `phm fleet apps-recovery-state`, `apps-recovery-check`,
+ *               `apps-recovery-wait`, `apps-recovery-batch` and `phm fleet
+ *               glance` serve, over the runs bus-inbox's retained
+ *               `apps-watch.*` events, so this source and those surfaces
+ *               can never disagree. Until now a failing or silent
+ *               supervision run had no item-level surface here: the bus
+ *               source lists only pending envelopes, and the glance is a
+ *               status line an agent had to already know to run — while a
+ *               watch cycling against dead apps or one that stopped
+ *               reporting sat invisible in the one view an agent checks
+ *               for work. A live invocation whose last observation failed
+ *               lists as warn `apps-recovery-retrying` naming the apps
+ *               still down, a live one silent past the 30-minute freshness
+ *               bound as warn `apps-recovery-silent`, and a terminal
+ *               `failed` outcome inside the same 24-hour window its bus
+ *               announcement TTL carries as high `apps-recovery-failed` —
+ *               `since` the invocation's latest retained event time and
+ *               `expiresAt` null for live rows (an unhealthy or silent
+ *               run waits for repair, never a guessed deadline) or the
+ *               announcement window's end for a failed one. Completed and
+ *               cancelled runs, healthy and unknown verdicts never list:
+ *               a finished run is history its summary already announced,
+ *               and an unproven verdict is unknown, never a fabricated
+ *               incident. A history read that is not 'available' — an
+ *               unreadable or invalid-cursor store — is 'unavailable'
+ *               (pending null), a truncated scan or damaged retained rows
+ *               the tolerant read skipped 'degraded' with the proven
+ *               verdicts still listed as a floor. No item names a
+ *               job and none is Mason-blocking. Act: `phm fleet
+ *               apps-recovery-check --invocation <id> --max-age-ms
+ *               1800000 --json`, `phm fleet apps-recovery-state --json`.
  *
  * Ordering is the same deterministic contract the Needs-you surfaces use
  * (decide/needs-you.ts): severity band first, then the pure priority
@@ -372,7 +942,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
@@ -381,9 +951,10 @@ import { busBodyFallbackSummary, busBodyJobIds, busBodySummary, readAllWakes,
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
-import { listDrafts as listCommsAgentDrafts, type CommsDraft } from '../comms-agent/store.js';
+import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
-import { BUS_INBOX_MAX_BYTES, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, type BusInboxInspection, type BusInboxOptions, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
+import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
@@ -393,14 +964,20 @@ import { readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
 import { inspectBusWorkClaims, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readNeedsMason, type NeedsMasonItem, type NeedsMasonReadResult } from '../fleet/needs-mason-resolve.js';
 import { readNeedsMasonReplyDeliveries, type NeedsMasonReplyDeliveryReport } from '../fleet/needs-mason-relay.js';
-import { loadConfigReadOnly } from '../config.js';
+import { loadConfigReadOnly, loadConfigReadOnlyStrict } from '../config.js';
+import type { AshlrConfig } from '../types.js';
 import { assertMetadata } from '../connectors/profile.js';
 import { readEmailDropConfig, readEmailDropInbox } from './email-drop-config.js';
 import { probeOutboxDir, readEmailOutbox, type EmailOutboxEntry, type EmailOutboxListing } from './email-outbox.js';
 import { gmailArchivePlanLatestPath, readGmailArchivePlanLatest } from './gmail-archive-plan-latest.js';
 import { readLinkedInDrop, type LinkedInMessage } from './linkedin-drop.js';
 import { readOwnerAwaitingReplies, readOwnerUndeliveredReplies, type OwnerAwaitingReplies, type OwnerUndeliveredReplies } from './owner-thread.js';
+import { fixedOwnerConfigDir } from './owner-channel.js';
+import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pending.js';
+import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
+import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
 import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequestsRead } from './requests.js';
+import { probePauseState, type PauseProbe } from './pause.js';
 import { readAgentConversations, plainAge, type AgentConversations } from '../fleet/agent-conversations.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from '../agents/slack-journal.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from '../agents/slack-send-receipts.js';
@@ -410,7 +987,7 @@ import { JOB_THREAD_PREFIX } from '../fleet/agent-messages.js';
 import { classifyNeedsYou } from '../needs-you/classify.js';
 import { planSeatHandoffs, type SeatHandoffsPlan } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
-import { workResultBodySchema } from '../agents/bus-v2-schema.js';
+import { busBodyKind, workResultBodySchema } from '../agents/bus-v2-schema.js';
 import { realHome } from '../real-home.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { z } from 'zod';
@@ -421,10 +998,36 @@ import { listTeammateTasks } from './imessage-teammate-tasks.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
+import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
+import { readFleetCoordinationPending, type FleetCoordinationPending } from '../fleet/coordination.js';
+import { readClaimStoreDrift, type ClaimDriftRow, type ClaimStoreDrift } from '../fleet/claim-store-drift.js';
+import { listSessionHandoffs, type SessionHandoffList } from '../agents/session-handoff.js';
+import { handoffPressure } from '../agents/session-handoff-schema.js';
+import { ashlrHome } from '../cloud/store.js';
+import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardResult } from './work-board.js';
+import type { WorkItemState } from './work-item-state.js';
+import { readKillSwitch, type KillSwitchReadResult } from '../sandbox/policy.js';
+import { readStuckQueue, type StuckJob } from '../queue/stuck.js';
+import { readStuckJobs, type StuckJob as RunningStuckJob, type StuckJobsReport } from '../fleet/running-stuck.js';
+import { readStuckFixes, type StuckFixRow } from '../fleet/stuck-fixes.js';
+import { readStrandedWork, type StrandedItem } from '../fleet/stranded-work.js';
+import { readDispatchStuckJobs, type DispatchStuckRead } from '../fleet/dispatch-stuck.js';
+import type { StuckJob as DispatchStuckJob } from '../fleet/stuck-jobs.js';
+import { isDependencyParkedReason, readFleetQueue, type FleetQueueV1, type ParkedGroup, type ParkedMetDep, type ParkedUnmetDep } from '../fleet/runs-parked-queue.js';
+import { readChannelHealth } from '../fleet/channel-health.js';
+import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
+import { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
+import { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
 
 export const UNIFIED_INBOX_MAX_ITEMS = 200;
 /** Longest `--contains` needle the unified view accepts; the title/detail text it matches is already bounded far shorter. */
 export const UNIFIED_INBOX_CONTAINS_MAX = 512;
+/** Longest `--id` value the unified view accepts — a `<source>:<ref>` item id is a bounded machine label, never free text. */
+export const UNIFIED_INBOX_ID_MAX = 256;
+/** The `--id` value rule: a non-empty printable label of at most UNIFIED_INBOX_ID_MAX chars — the same shape every bus read's `--id` takes, widened for the namespaced `<source>:<ref>` form. */
+const UNIFIED_INBOX_ITEM_ID = /^[\x21-\x7e]+$/;
+export const isUnifiedInboxItemId = (value: string): boolean =>
+  value.length <= UNIFIED_INBOX_ID_MAX && UNIFIED_INBOX_ITEM_ID.test(value);
 const TITLE_MAX = 160;
 const DETAIL_MAX = 300;
 const SUGGESTED_LEASE_MS = 600_000;
@@ -432,9 +1035,11 @@ const SUGGESTED_LEASE_MS = 600_000;
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
   'needs-you', 'needs-you-delivery', 'imessage', 'teammate-tasks', 'owner-thread',
-  'owner-delivery', 'drafts', 'bus', 'mailbox', 'board', 'conversations', 'wakes', 'seats',
-  'peer-dispatch', 'org-outbox', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
-  'slack-sends', 'leader-delivery', 'leader-network',
+  'owner-delivery', 'owner-pair', 'inbox-acks', 'drafts', 'comms-mail', 'bus', 'mailbox', 'board', 'work-board', 'conversations', 'wakes', 'seats',
+  'peer-dispatch', 'peer-inbox', 'session-handoff', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
+  'slack-sends', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift',
+  'send-gate', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked',
+  'stuck-fixes', 'stranded-work', 'dispatch-stuck', 'apps-recovery',
 ] as const;
 export type UnifiedInboxSource = (typeof UNIFIED_INBOX_SOURCES)[number];
 export const isUnifiedInboxSource = (value: string): value is UnifiedInboxSource =>
@@ -444,18 +1049,36 @@ export type UnifiedInboxSeverity = 'info' | 'warn' | 'high';
 const UNIFIED_INBOX_SEVERITIES: readonly UnifiedInboxSeverity[] = ['info', 'warn', 'high'];
 export const isUnifiedInboxSeverity = (value: string): value is UnifiedInboxSeverity =>
   (UNIFIED_INBOX_SEVERITIES as readonly string[]).includes(value);
+/** The attention-priority vocabulary every item's computed `priority` field draws from — the same `NEEDS_YOU_PRIORITIES` decide/needs-you ranks on, so a `priority` filter and the displayed order can never disagree. */
+export const UNIFIED_INBOX_PRIORITIES = NEEDS_YOU_PRIORITIES;
+export const isUnifiedInboxPriority = (value: string): value is NeedsYouPriority =>
+  (UNIFIED_INBOX_PRIORITIES as readonly string[]).includes(value);
 /** Every pending-item kind the unified view can report. Most kinds are 1:1
  * with their source; the `bus` source splits into
- * `bus-work`/`bus-handoff`/`bus-dead-letter` and the `board` source into
- * `board-delivery`/`board-task`, so `kind` is the finer classification
+ * `bus-work`/`bus-handoff`/`bus-dead-letter`, the `board` source into
+ * `board-delivery`/`board-task`, `work-board` into its three pending
+ * states and `claim-drift` into its three row
+ * classes, the `queue-parked` source into its dependency-gate
+ * waiting/stale split plus one `parked-group` item per non-dependency
+ * parked reason and lane, so `kind` is the finer classification
  * `--kind` filters on. */
 export const UNIFIED_INBOX_KINDS = [
   'needs-you', 'needs-you-delivery', 'teammate-text', 'teammate-task', 'owner-message',
-  'owner-reply-undelivered', 'draft-approval', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'mailbox-message',
-  'board-delivery', 'board-task', 'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'org-membership', 'gmail-over-target',
+  'owner-reply-undelivered', 'owner-pair-waiting', 'inbox-ack', 'draft-approval', 'comms-mail', 'bus-work', 'bus-handoff', 'bus-dead-letter', 'forum-mention', 'mailbox-message',
+  'board-delivery', 'board-task', 'work-board-received', 'work-board-assigned', 'work-board-blocked',
+  'agent-thread', 'wake-hint', 'seat-handoff', 'peer-dispatch-result', 'peer-message', 'session-handoff', 'org-membership', 'subagent-plan', 'gmail-over-target',
   'linkedin-message', 'comms-request', 'email-inbound', 'email-stuck', 'team-approval',
   'inbox-proposal', 'slack-request', 'slack-send-unconfirmed', 'leader-message-undelivered',
   'leader-request', 'leader-request-incomplete', 'leader-reply-unconfirmed', 'leader-digest-unconfirmed',
+  'leader-reply-failed', 'leader-reply-orphaned',
+  'coordination-message', 'coordination-assignment', 'coordination-return-unposted',
+  'claim-drift-bus', 'claim-drift-coordination', 'claim-drift-owner',
+  'send-gate-kill', 'send-gate-pause', 'router-queue-job',
+  'stuck-ghost', 'stuck-job',
+  'channel-blocked', 'channel-degraded', 'channel-unknown',
+  'parked-dep-waiting', 'parked-dep-stale', 'parked-group', 'stuck-fix',
+  'stranded-worktree', 'dispatch-stuck',
+  'apps-recovery-retrying', 'apps-recovery-silent', 'apps-recovery-failed',
 ] as const;
 export type UnifiedInboxKind = (typeof UNIFIED_INBOX_KINDS)[number];
 export const isUnifiedInboxKind = (value: string): value is UnifiedInboxKind =>
@@ -482,7 +1105,11 @@ export interface UnifiedInboxItem extends AttentionItem {
    * `itemId` (a delivery carries the itemIds of the tasks on its thread,
    * the job-carrying-thread rule `BusBoard.pendingFor` applies), a
    * conversation thread's `jobs`, a teammate task's `jobId`, a seat handoff's
-   * node-job refs, or a peer-dispatch receipt's peer-announced `jobId`.
+   * node-job refs, a peer-dispatch receipt's peer-announced `jobId`, a
+   * session-handoff journal's job id, a router-queue row's own READY id, a
+   * jobs-stuck marker's own job id, a queue-parked row's own job id plus
+   * the gate ids it names, a stuck-fix row's own job id, a
+   * stranded-work row's own job id, or a dispatch-stuck row's own job id.
    * Absent when the item names no job — unknown stays out of a
    * `--job` match rather than being guessed in.
    */
@@ -518,12 +1145,30 @@ export interface UnifiedInboxFilter {
   kind?: UnifiedInboxKind;
   /** Keep only items at this severity band. */
   severity?: UnifiedInboxSeverity;
+  /** Keep only items whose computed attention `priority` — the deterministic
+   * `needsYouPriorityHeuristic` value every item's `priority` field carries
+   * and the display order ranks on — strictly equals this `now`, `today`,
+   * `this-week` or `whenever`. The same value the `[priority]` tag on each
+   * row shows, so "only what needs attention now" is one filtered read;
+   * distinct from a bus envelope's `P0..P3` band, which is source data the
+   * item may or may not cite. */
+  priority?: NeedsYouPriority;
   /** Keep only blocking items when true, only non-blocking when false. */
   blocking?: boolean;
+  /** Keep only the item whose stable namespaced id (`<source>:<ref>`, the
+   * id every row reports) strictly equals this value — the same exact-id
+   * match every bus read's `--id` applies, so an agent holding a cited item
+   * id re-resolves exactly that item across every source in one read rather
+   * than guessing which source read to run. `--contains` never sees the id
+   * (it searches title/detail only) and `--job` matches the citation set,
+   * not the item id, so this is the one dimension that pinpoints a single
+   * projected item. Callers bound the raw value to UNIFIED_INBOX_ID_MAX. */
+  id?: string;
   /** Keep only items that provably name this job id — the same citation
    * rule every `--job` bus read shares, joined with the feed-id, board
-   * `itemId`, conversation-thread, teammate-task and seat node-job
-   * citations each source already records in `jobIds`. */
+   * `itemId`, conversation-thread, teammate-task, seat node-job,
+   * peer-dispatch `jobId` and session-handoff journal citations each
+   * source already records in `jobIds`. */
   job?: string;
   /** Keep only items whose recorded `since` (ISO appearance time) parses to
    * at or after this epoch-ms cutoff — the same inclusive `>=` match every
@@ -595,6 +1240,96 @@ export interface MailboxPendingRead {
   matched: number | null;
 }
 
+/** The resolved router-queue stuck read: `readStuckQueue`'s READY-without-
+ * launch rows mapped onto the unified source states — 'missing' a
+ * verified-absent queue file (no READY rows can exist), 'unavailable' an
+ * unreadable one, 'degraded' a missing dispatch-events log (every READY row
+ * then lists with its launch state unproven — the read may over-report),
+ * 'healthy' the full read. `jobs` stays empty whenever the state is not
+ * 'healthy'/'degraded'. */
+export interface RouterQueueStuckRead {
+  state: UnifiedInboxSourceState;
+  jobs: readonly StuckJob[];
+}
+
+/** The resolved jobs-stuck read: `readStuckJobs`'s ghost/stuck rows mapped
+ * onto the unified source states — 'missing' a verified-absent run-marker
+ * directory (`queue/run` itself missing: no job can count as running, so
+ * nothing can be stuck), 'unavailable' any other read failure (the stuck
+ * set is unknown, never an empty list), 'healthy' the full read. `jobs`
+ * stays empty whenever the state is 'missing'/'unavailable'. */
+export interface JobsStuckSourceRead {
+  state: UnifiedInboxSourceState;
+  jobs: readonly RunningStuckJob[];
+}
+
+/** The resolved queue-parked read: `readFleetQueue`'s parked rows mapped
+ * onto the unified source states — 'missing' a verified-absent
+ * `queue/ready.tsv` (no parked rows can exist), 'unavailable' any read
+ * failure (the parked set is unknown, never an empty queue), 'degraded' a
+ * partial read (listed rows are a floor), 'healthy' the full read.
+ * `waiting`/`stale` stay empty whenever the state is 'missing'/
+ * 'unavailable'. `groups` carries the parked groups whose reason is NOT a
+ * dependency gate — the `DEP`/`DEPENDENCY` rows stay on `waiting`/`stale`
+ * so no row lists twice — each the projection's own reason+lane rollup
+ * with its true count and up to eight listed job ids. */
+export interface QueueParkedRead {
+  state: UnifiedInboxSourceState;
+  waiting: readonly ParkedUnmetDep[];
+  stale: readonly ParkedMetDep[];
+  groups: readonly ParkedGroup[];
+}
+
+/** The resolved stuck-fixes read: `readStuckFixes`'s ledger fold mapped onto
+ * the unified source states — 'missing' a verified-absent
+ * `metrics/jobs.jsonl` (no job rows can exist, so no fix PR can be on
+ * record — `phm fleet main-health`'s own rule), 'unavailable' a ledger
+ * that exists but cannot be folded or a path that cannot be inspected
+ * (the stuck set is unknown, never an empty list), 'healthy' the full
+ * read. `stuck` stays empty whenever the state is 'missing'/
+ * 'unavailable'. */
+export interface StuckFixesSourceRead {
+  state: UnifiedInboxSourceState;
+  stuck: readonly StuckFixRow[];
+}
+
+/** The resolved stranded-work read: `readStrandedWork`'s kept-worktree
+ * fold mapped onto the unified source states — 'missing' a
+ * verified-absent `queue/status.json` (no kept worktree can be listed,
+ * so no finished work can be stranded), 'unavailable' a kept list that
+ * exists but cannot be read or a throwing read (the stranded set is
+ * unknown, never an empty list), 'degraded' a known read carrying gaps
+ * (an unreadable metrics ledger leaves finish times and sizes unknown —
+ * the listed rows are a floor), 'healthy' the full read. `items` stays
+ * the projection's own stranded rows — recovered and already-on-main
+ * rows included — so the item builder, not the seam, decides which rows
+ * list as pending. */
+export interface StrandedWorkSourceRead {
+  state: UnifiedInboxSourceState;
+  items: readonly StrandedItem[];
+}
+
+/** The resolved dispatch-stuck read: `readDispatchStuckJobs`'s
+ * `fleet.stuck.v1` rows mapped onto the unified source states —
+ * 'unavailable' an event log that is missing or cannot be read (the
+ * stuck set is unknown — `phm fleet stuck`'s own `count:null` rule —
+ * never an empty list), 'degraded' a healthy log whose ready read is
+ * partial (every event-proven job still lists; lane attribution is a
+ * floor), 'healthy' the full read. `jobs` stays empty whenever the
+ * state is 'unavailable'. */
+export interface DispatchStuckSourceRead {
+  state: UnifiedInboxSourceState;
+  jobs: readonly DispatchStuckJob[];
+}
+
+/** The resolved apps-recovery read: `readAppsRecoveryInvocations`'s retained
+ * apps-watch projection verbatim — `availability` 'unavailable' or
+ * 'invalid-cursor' leaves the invocation set unknown ('unavailable',
+ * pending null), 'available' with `truncated` or a nonzero `skipped`
+ * damaged-row count a partial scan ('degraded', the proven verdicts a
+ * floor), 'available' with neither the full read. */
+export type AppsRecoverySourceRead = ReturnType<typeof readAppsRecoveryInvocations>;
+
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
  * when the store could be read — 'missing' is a verified-empty board (no
  * `state.json` ever written), 'unavailable' an unreadable one, never an
@@ -623,6 +1358,41 @@ export interface OrgOutboxRead {
   events: readonly OrgOutboxEvent[];
 }
 
+/** One bus envelope the peer-inbox admission proofs accept for at least one
+ * live-enrolled callsign — the itemization detail behind the `peerInbox`
+ * count `phm agents bus status` reports. Fields are the stored envelope's
+ * own untrusted values plus the sorted callsigns whose `peers read` session
+ * admits it; bodies stay opaque here and are summarized only at item build. */
+export interface PeerInboxPending {
+  /** The original envelope's wire id — `peers read --id` and `agents bus show` take it. */
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  /** The envelope's own P0..P3 band, carried for severity mapping. */
+  readonly priority: string;
+  /** Store receipt time (epoch ms) — the same stamp `peers read` reports. */
+  readonly receivedAt: number;
+  /** The envelope's own TTL in ms — `receivedAt + ttl` is its real expiry. */
+  readonly ttl: number;
+  readonly body: unknown;
+  /** Live-enrolled callsigns this envelope is admitted for, sorted. */
+  readonly admittedFor: readonly string[];
+}
+
+/** The resolved peer-inbox read: 'missing' a verified-empty peer plane or
+ * bus store (no enrolled callsign can hold admitted mail), 'available' the
+ * full admitted set, 'unavailable' any input the admission proofs cannot
+ * read — an unreadable journal leaves work.result mail unprovable, so the
+ * total is unknown rather than a ledger-only undercount. `truncated` marks
+ * a bus scan that could not cover every retained receipt — the tolerated
+ * scan's skipped damaged rows leave the admitted set a floor, never a
+ * complete list passed off as fact. */
+export interface PeerInboxRead {
+  state: 'missing' | 'available' | 'unavailable';
+  messages: readonly PeerInboxPending[];
+  truncated: boolean;
+}
+
 export interface UnifiedInboxOptions {
   /** Shared runs context (`~/.ashlr-runs`): needs-you, teammate text/task and draft stores. */
   runsDir?: string;
@@ -638,13 +1408,17 @@ export interface UnifiedInboxOptions {
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
   listPendingDrafts?: typeof listDrafts;
   /** Comms-agent draft store seam; default reads `<runsDir>/comms-agent/drafts.jsonl`. */
-  listCommsDrafts?: (runsDir: string) => Promise<CommsDraft[]>;
-  listBus?: typeof listBusInboxAfter;
-  inspectBus?: typeof inspectBusInbox;
+  listCommsDrafts?: (runsDir: string) => Promise<CommsDraftsRead>;
+  /** Comms-agent inbox seam; default reads `<runsDir>/comms-agent/inbox.json`
+   * through `readInbox` — the same document `phm comms-agent run` triages. */
+  readCommsInbox?: (runsDir: string) => Promise<InboxRead>;
+  scanBus?: typeof scanBusInbox;
   /** Legacy `phm bus` mailbox seam; default reads `pendingAll` under the fleet root's parent. */
   readMailbox?: (options: { busRoot?: string; now?: () => number }) => MailboxPendingRead;
   /** Shared task board seam; default reads `BusBoard.pendingAll` through the shared `readBusBoardPending` under the same `busBoardStoragePaths` derivation `phm bus board`, `work mine` and `agents bus status` share. */
   readBoard?: (options: { busRoot?: string; now?: () => number }) => BoardPendingRead;
+  /** Coordination work-board seam; default reads `listWorkBoard` — the same `classifyWorkItem` projection `phm fleet work-board`, `fleet_work_board` and the cloud work-board route serve — under the same bus root the board's own readers derive. */
+  readWorkBoard?: typeof listWorkBoard;
   readClaims?: (root?: string) => BusWorkClaimsInspection;
   readCoordination?: typeof listCoordination;
   readFeed?: typeof readBusWorkFeed;
@@ -653,6 +1427,15 @@ export interface UnifiedInboxOptions {
   readOwnerAwaiting?: (options: { runsDir: string }) => OwnerAwaitingReplies;
   /** Undelivered-reply seam; default reads the same owner thread plus its delivery receipts. */
   readOwnerUndelivered?: (options: { runsDir: string }) => OwnerUndeliveredReplies;
+  /** Owner-pair seam; default reads `<fixedOwnerConfigDir()>/comms/owner-pair.json`
+   * through `readOwnerPairPending` — the same state file `phm owner pair status`
+   * and the owner-live self-tick consult, minus the handles (only the sent count
+   * ever leaves the store). */
+  readOwnerPair?: (options: { configDir: string }) => OwnerPairPendingRead;
+  /** Inbox-ack seam; default reads the same bounded MASON-INBOX tail, ack
+   * ledger and reply journals `phm fleet inbox-acks` serves through
+   * `readInboxAcks`. */
+  readInboxAcks?: (options: { runsDir?: string; limit?: number }) => Promise<InboxAcksRead>;
   readConversations?: typeof readAgentConversations;
   /** Wake-hint seam; default reads `readAllWakes` fleet-wide under the same
    * bus root and runs dir `agents bus wakes --all`/`fleet_agent_wakes` use. */
@@ -660,8 +1443,18 @@ export interface UnifiedInboxOptions {
   readSeatHandoffs?: typeof planSeatHandoffs;
   /** Peer-dispatch journal seam; default reads `agentnet/work-dispatch.json` under the bus root like `phm agentnet peers dispatch`. */
   readPeerDispatch?: (options: { busRoot?: string }) => WorkDispatchJournal;
+  /** Peer-inbox seam; default applies `readPeerInbox`'s admission proofs fleet-wide — the same bindings, coordination-ledger, dispatch-journal and bus-store reads `phm agentnet peers read` and the `peerInbox` section of `phm agents bus status` resolve. */
+  readPeerInbox?: (options: { busRoot?: string; bindings?: string; now?: () => number }) => PeerInboxRead;
+  /** Peer bindings path override — the same `PeerBusOptions.bindings`/`agentnetBindings` resolution the peer verbs and the bus-status probe apply (`<realHome>/.ashlr/agentnet/bindings.json`); a `busRoot` override never relocates it. */
+  agentnetBindings?: string;
+  /** Session-handoff seam; default reads `<runsDir>/handoffs` through `listSessionHandoffs` — the same bounded journal scan `phm checkpoint handoff list`, `fleet_session_handoffs`, the bus-status probe and `work mine`'s sessions section serve. */
+  readSessionHandoffs?: (options: { runsDir?: string }) => SessionHandoffList;
   /** Org-plane outbox seam; default reads `<runsDir>/org/agents.json` like `phm fleet org-sync`/`org-board`. */
   readOrgOutbox?: (options: { runsDir?: string }) => OrgOutboxRead;
+  /** Subagent-store seam; default reads `subagent.v1` record files under `subagentStoreDir` through the schema mirror below — the same records `phm subagent list`/`result` serve. */
+  readSubagents?: (options: { dir?: string }) => SubagentStoreRead;
+  /** Directory override for the default subagent-store read; default `~/.ashlr/subagents`, the path `phm subagent` resolves under the real home. */
+  subagentStoreDir?: string;
   readRequests?: typeof readCommsRequests;
   /** Test seam: the request TTL `expiresAt` uses; default resolves cfg.comms.requestTtlHours like dispatch. */
   requestTtlMs?: number;
@@ -679,6 +1472,61 @@ export interface UnifiedInboxOptions {
   readLeaderUndelivered?: typeof readLeaderThreadUndelivered;
   /** Leader-network seam; default reads `<runsDir>/leader/network-state.json` through the same bounded anchored read `readRouteReplyFacts` applies — never the locking `pending()` recovery pass. */
   readLeaderNetwork?: (options: { runsDir?: string }) => LeaderNetworkStateRead;
+  /** Leader-reply ledger seam; default reads `<imessageStateDir>/leader-sent.jsonl` through the same last-status-per-hash fold `readClaimed` applies and resolves reply text through the bounded outbox read the sender uses. */
+  readLeaderReplies?: (options: { runsDir?: string; now?: () => number }) => Promise<LeaderRepliesLedgerRead>;
+  /** Coordination-ledger seam; default reads the advisory `fleet.coordination.v1` ledger through `readFleetCoordinationPending` — the same replay `readFleetBoard` runs, never its reaping mutation path. */
+  readFleetCoordination?: typeof readFleetCoordinationPending;
+  /** Claim-drift seam; default reads the same `fleet.claim-drift.v1` verdict `phm fleet claim-drift` and the bus-status probe's `claimDrift` section serve. */
+  readClaimDrift?: typeof readClaimStoreDrift;
+  /** Kill-switch seam; default reads the sentinel through `readKillSwitch` — the same inspection `agents bus status`'s sendGate section serves. */
+  readKillSwitch?: typeof readKillSwitch;
+  /** Comms-pause seam; default reads `probePauseState` — the same inspection the sendGate pause verdict serves. */
+  probePause?: typeof probePauseState;
+  /** Router-queue seam; default reads `<runsDir>/queue/router-queue.md` and
+   * `dispatch-events.log` through `readStuckQueue` — the same bounded read
+   * `phm queue stuck` and the desktop Queue view serve. */
+  readRouterQueue?: (options: { runsDir?: string; now?: () => number }) => Promise<RouterQueueStuckRead>;
+  /** Jobs-stuck seam; default reads `<runsDir>/queue/run` markers through
+   * `readStuckJobs` — the same bounded read `phm jobs stuck` and the
+   * `--stuck` pass of `phm fleet stray-stop` serve. */
+  readJobsStuck?: (options: { runsDir?: string; now?: () => number }) => Promise<JobsStuckSourceRead>;
+  /** Queue-parked seam; default reads `<runsDir>/queue/ready.tsv` plus
+   * `metrics/jobs.jsonl` through `readFleetQueue` with `depDetail` — the
+   * same bounded read `phm fleet queue-parked` and the autopilot's
+   * `stale-parked-deps` gap serve. */
+  readQueueParked?: (options: { runsDir?: string; now?: () => number }) => Promise<QueueParkedRead>;
+  /** Stuck-fixes seam; default reads `<runsDir>/metrics/jobs.jsonl` through
+   * `readStuckFixes` — the same fold `phm fleet stuck-fixes`, `phm fleet
+   * main-health`, the verse runs-history route and the web-ui needs-you
+   * strip serve. */
+  readStuckFixes?: (options: { runsDir?: string; now?: () => number }) => Promise<StuckFixesSourceRead>;
+  /** Stranded-work seam; default reads kept worktrees through
+   * `readStrandedWork` — the same fold `phm fleet stranded` serves, over
+   * `<runsDir>/queue/status.json`, `metrics/jobs.jsonl`, the `.publish`
+   * sidecars and the queue run markers. */
+  readStrandedWork?: (options: { runsDir?: string; now?: () => number }) => Promise<StrandedWorkSourceRead>;
+  /** Dispatch-stuck seam; default reads the `dispatch-events.log` tail,
+   * `queue/ready.tsv` and `queue/router-queue.md` through
+   * `readDispatchStuckJobs` — the same bounded read `phm fleet stuck`
+   * and the `fleet.stuck.v1` row of `phm fleet vitals` serve. */
+  readDispatchStuck?: (options: { runsDir?: string; now?: () => number }) => Promise<DispatchStuckSourceRead>;
+  /** Apps-recovery seam; default reads `<runsDir>/bus-inbox` through
+   * `readAppsRecoveryInvocations` — the same retained apps-watch projection
+   * `phm fleet apps-recovery-state`, `apps-recovery-check`,
+   * `apps-recovery-wait`, `apps-recovery-batch` and `phm fleet glance`
+   * serve. */
+  readAppsRecovery?: (options: { runsDir?: string; now?: () => number }) => AppsRecoverySourceRead;
+  /** Channel-health seam; default reads `readChannelHealth` — the same
+   * slack/imessage bridge projection `phm fleet channel-health` and
+   * `phm channels` serve. */
+  readChannelHealth?: typeof readChannelHealth;
+  /** Config seam for the telegram leg; default `loadConfigReadOnlyStrict` —
+   * a malformed config reports the telegram channel unknown, never a
+   * guessed default. */
+  readChannelConfig?: () => AshlrConfig;
+  /** Telegram poll-health seam; default `readTelegramHealth` — the same
+   * read `phm comms health --json` serves. */
+  readTelegramPoll?: typeof readTelegramHealth;
   /** Optional narrowing of the returned item list by stored source, severity,
    * blocking, job citation, appearance time or display text. `total`/`omitted`/`items` then
    * describe the matched view and the applied filter echoes on the report;
@@ -968,9 +1816,105 @@ function ownerDeliveryItems(read: NonNullable<UnifiedInboxOptions['readOwnerUnde
   return { report: { state: 'healthy', pending: items.length }, items };
 }
 
+/** Epoch-ms → ISO only inside the range `Date` can represent; anything else
+ * stays null — an unparseable store time is unknown, never a fabricated one. */
+const isoMs = (ms: number): string | null =>
+  Number.isFinite(ms) && Math.abs(ms) <= 8_640_000_000_000_000 ? iso(ms) : null;
+
+/**
+ * A live iMessage owner-pairing wait — the one pairing text
+ * `phm owner pair imessage` or the owner-live self-tick sent to Mason's own
+ * handles is still inside its YES window. Until now the wait was invisible
+ * here: `phm owner pair status` and `phm fleet owner-live` were the only
+ * surfaces, so a pairing Mason never answered looked like nothing pending.
+ * Only Mason can finish it — the first own handle answering YES binds and
+ * anything else binds nothing — so it lists as a warn `owner-pair-waiting`
+ * item carrying the sent-handle count (never the handles), `since` the send
+ * time and `expiresAt` the real YES-window deadline the record keeps. An
+ * expired window is a closed wait, not pending work; a bound owner makes any
+ * leftover record inert residue the next pair check clears; a verified-
+ * absent state file is 'missing' and a file that cannot be read or parsed
+ * 'unavailable' — a pending YES wait it may hide stays unknown, never an
+ * empty wait passed off as fact.
+ */
+function ownerPairItems(read: NonNullable<UnifiedInboxOptions['readOwnerPair']>, configDir: string,
+  now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: OwnerPairPendingRead;
+  try { result = read({ configDir }); } catch { result = { status: 'unavailable' }; }
+  if (result.status !== 'ok') {
+    return { report: { state: result.status, pending: result.status === 'missing' ? 0 : null }, items: [] };
+  }
+  const pending = result.pending;
+  const live = pending !== null && pending.expiresAt > now();
+  if (pending === null || result.paired || !live) {
+    return { report: { state: 'healthy', pending: 0 }, items: [] };
+  }
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [{
+    id: 'owner-pair:pending',
+    source: 'owner-pair',
+    kind: 'owner-pair-waiting',
+    severity: 'warn',
+    // Answering YES is Mason's own step; nothing here blocks other work.
+    blocking: false,
+    title: 'iMessage owner pairing waiting for YES',
+    detail: oneLine(`the pairing text went to ${pending.sent} own handle(s) — the first handle that answers YES binds; anything else binds nothing`, DETAIL_MAX) || null,
+    since: isoMs(pending.startedAt),
+    expiresAt: isoMs(pending.expiresAt),
+    act: ['phm owner pair status --json', 'phm owner pair imessage'],
+  }];
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
+ * MASON-INBOX.md entries still owed a channel ack — the `pending` rows of
+ * the same bounded read `phm fleet inbox-acks` serves. Until the next
+ * planner ack pass — or `phm fleet inbox-acks --flush` — Mason has no
+ * confirmation his recorded message landed, so the wait is real pending
+ * work: warn, non-blocking, `since` the entry's recorded timestamp and
+ * `expiresAt` null because an owed ack has no deadline — it waits for the
+ * next pass, never a guessed one. Entries the ledger already settled or
+ * that no channel can carry are recorded decisions, never pending work.
+ * An absent inbox is 'missing' (verified: nothing recorded, nothing owed);
+ * an unreadable inbox or ack ledger 'unavailable' — pending is unknown,
+ * never an empty ack state passed off as fact; a partially readable reply
+ * journal 'degraded' — pending rows may include entries a leader reply
+ * already answered, so the listed set is an upper bound.
+ */
+async function inboxAckItems(
+  read: NonNullable<UnifiedInboxOptions['readInboxAcks']>,
+  runsDir: string | undefined,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: InboxAcksRead;
+  try { result = await read({ runsDir: dir }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const state: UnifiedInboxSourceState =
+    result.inbox === 'missing' ? 'missing'
+    : result.inbox === 'unavailable' || result.ledger === 'unavailable' ? 'unavailable'
+    : result.replies === 'degraded' ? 'degraded'
+    : 'healthy';
+  if (state === 'unavailable') return { report: { state, pending: null }, items: [] };
+  const items = result.entries.filter(row => row.state === 'pending').map((row): Omit<UnifiedInboxItem, 'priority'> => {
+    const ms = inboxEntryMs(row.raw);
+    const preview = oneLine(row.text, 200);
+    return {
+      id: `inbox-acks:${row.entryId}`,
+      source: 'inbox-acks',
+      kind: 'inbox-ack',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Inbox ack pending on ${row.channel ?? 'unlabelled source'} — ${row.entryId.slice(0, 12)}`, TITLE_MAX),
+      detail: oneLine(`${preview} — ${row.reason ?? 'ack not recorded'}`, DETAIL_MAX),
+      since: isoMs(ms),
+      expiresAt: null,
+      act: ['phm fleet inbox-acks --flush', 'phm fleet inbox-acks', 'phm comms inbox read'],
+    };
+  });
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
 async function draftItems(
   list: typeof listDrafts,
-  listComms: (runsDir: string) => Promise<CommsDraft[]>,
+  listComms: (runsDir: string) => Promise<CommsDraftsRead>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   // An absent store reads as an empty list; only a read failure is 'unavailable'.
@@ -989,7 +1933,12 @@ async function draftItems(
   const commsDir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let commsDrafts: CommsDraft[] = [];
   let commsFailed = false;
-  try { commsDrafts = await listComms(commsDir); } catch { commsFailed = true; }
+  let commsSkipped = 0;
+  try {
+    const read = await listComms(commsDir);
+    commsDrafts = read.drafts;
+    commsSkipped = read.skipped;
+  } catch { commsFailed = true; }
   const items = [
     ...pendingCos.map((draft): Omit<UnifiedInboxItem, 'priority'> => ({
       id: `drafts:${draft.id}`,
@@ -1023,8 +1972,66 @@ async function draftItems(
         act: ['phm comms-agent drafts'],
       })),
   ];
-  const merged: UnifiedInboxSourceState = state === 'unavailable' ? 'unavailable' : commsFailed ? 'degraded' : 'healthy';
+  // A skipped damaged row degrades the read the same way a thrown one does:
+  // the pending set and the cos-mirror suppression both cover verified
+  // records only, so partial coverage never passes as complete.
+  const merged: UnifiedInboxSourceState = state === 'unavailable' ? 'unavailable' : (commsFailed || commsSkipped > 0) ? 'degraded' : 'healthy';
   return { report: { state: merged, pending: pendingCount(merged, items.length) }, items };
+}
+
+/**
+ * Comms-agent inbound mail no reply-draft record covers — the kept half of
+ * `<runsDir>/comms-agent/inbox.json` (`phm comms-agent run`'s triage input)
+ * still awaiting a pass. Mail whose Comms draft exists — pending, already
+ * listed under `drafts`, or sent, already answered — suppresses its row so
+ * one pending reply stays one item; a refused send leaves no draft, so that
+ * mail lists here — the pending work `phm comms-agent status` counts as
+ * `inbox` depth but no item-level surface ever showed. The schema keeps no
+ * timestamp and `from` is a handle, so `since`/`expiresAt` stay null and
+ * items carry the transport plus the scrubbed subject only. An unreadable
+ * or malformed inbox is 'unavailable' — the pending set is unknown, never
+ * an empty inbox; an unreadable or partially readable drafts store
+ * (damaged rows skipped) degrades the read, coverage then unproven so
+ * every message lists rather than suppressing on a guess.
+ */
+async function commsMailItems(
+  readInboxFn: (runsDir: string) => Promise<InboxRead>,
+  listComms: (runsDir: string) => Promise<CommsDraftsRead>,
+  runsDir: string | undefined,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const runs = commsRunsRoot(runsDir);
+  let inbox: InboxRead;
+  try { inbox = await readInboxFn(runs); } catch {
+    return { report: { state: 'unavailable', pending: null }, items: [] };
+  }
+  let drafts: CommsDraft[] = [];
+  let draftsFailed = false;
+  let draftsSkipped = 0;
+  try {
+    const read = await listComms(runs);
+    drafts = read.drafts;
+    draftsSkipped = read.skipped;
+  } catch { draftsFailed = true; }
+  const covered = new Set(drafts.map(draft => draft.messageId));
+  const items = inbox.messages
+    .filter(message => !covered.has(message.id))
+    .map((message): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `comms-mail:${message.id}`,
+      source: 'comms-mail',
+      kind: 'comms-mail',
+      severity: 'info',
+      blocking: false,
+      title: oneLine(`Comms mail via ${message.transport}`, TITLE_MAX),
+      detail: oneLine(message.subject || '(no subject)', DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      act: ['phm comms-agent run', 'phm comms-agent drafts'],
+    }));
+  // A skipped damaged draft row degrades the read like a thrown one: the
+  // message-to-draft coverage map is built from verified records only, so
+  // partial coverage never suppresses or lists on a guess.
+  const state: UnifiedInboxSourceState = draftsFailed || draftsSkipped > 0 ? 'degraded' : 'healthy';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
 /**
@@ -1285,6 +2292,10 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
 interface BusItemCoverage {
   readonly envelopes: ReadonlySet<string>;
   readonly feedJobs: ReadonlySet<string>;
+  /** Envelope ids of live `work.post` announcements — feed traffic the bus
+   * source represents as jobs, so a coordination board reading the same
+   * envelope does not list it a second time. */
+  readonly posts: ReadonlySet<string>;
 }
 
 /** The transport dead-letter sink (docs/AGENT-BUS.md "Dead letters"): the
@@ -1332,14 +2343,23 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
 }
 
 function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage } {
-  const covered: { envelopes: Set<string>; feedJobs: Set<string> } = { envelopes: new Set(), feedJobs: new Set() };
-  const bus: BusInboxOptions = { root: options.busRoot, now: options.now };
-  let inspection: BusInboxInspection;
-  try { inspection = (options.inspectBus ?? inspectBusInbox)(bus); }
-  catch { inspection = { source: 'unavailable', retainedCount: null, retainedBytes: null, maxMessages: BUS_INBOX_MAX_MESSAGES, maxBytes: BUS_INBOX_MAX_BYTES, liveCount: null, expiredCount: null }; }
-  if (inspection.source !== 'available') return { report: { state: inspection.source === 'missing' ? 'missing' : 'unavailable', pending: inspection.source === 'missing' ? 0 : null }, items: [], covered };
-
+  const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set() };
   const now = (options.now ?? Date.now)();
+  // One tolerant snapshot scan is the whole retained-store read: every live
+  // receipt in cursor order, a damaged row skipped and counted in `skipped`
+  // rather than failing the whole bus source the way the strict paged read —
+  // gated by `inspectBusInbox`, itself a strict load — did. One bad row must
+  // not hide every pending item that provably arrived. `missing` and
+  // `unavailable` keep the same verified-empty/unknown reports the inspect
+  // gate gave; the frozen instant drives both the scan's TTL liveness and
+  // the per-row remaining-ttl rewrite below, so the read describes one
+  // snapshot.
+  let scan: BusInboxScan;
+  try { scan = (options.scanBus ?? scanBusInbox)({ root: options.busRoot, now: () => now }); }
+  catch { scan = { source: 'unavailable', rows: [], skipped: 0, highWater: null }; }
+  if (scan.source === 'missing') return { report: { state: 'missing', pending: 0 }, items: [], covered };
+  if (scan.source === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [], covered };
+
   const claims = (options.readClaims ?? inspectBusWorkClaims)(options.busRoot);
   const coordination = (options.readCoordination ?? listCoordination)(options.busRoot, now);
   // A message-id claim lands in the same coordination table under
@@ -1353,7 +2373,6 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
       (row.completedAt !== null || row.leaseUntil > now)) ||
     coordinationHolds.some(row => coordinationRowBlocks(row, `queue:${receipt.envelope.id}`));
 
-  const list = options.listBus ?? listBusInboxAfter;
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   const feedPosts = new Map<string, BusFeedPost>();
   const feedStatuses = new Map<string, BusFeedStatus>();
@@ -1362,132 +2381,182 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   const replyCites: BusReplyCitation[] = [];
   const pendingHandoffs: { id: string; from: string; to: string; item: Omit<UnifiedInboxItem, 'priority'> }[] = [];
   let state: UnifiedInboxSourceState = claims.source === 'unavailable' || coordination.source === 'unavailable' ? 'degraded' : 'healthy';
-  let after = 0;
-  // Same paging bound the work loop accepts: the store retains at most
-  // BUS_INBOX_MAX_MESSAGES records over BUS_INBOX_MAX_READ-sized pages.
-  for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ); page++) {
-    let result: ReturnType<typeof listBusInboxAfter>;
-    try { result = list(after, BUS_INBOX_MAX_READ, bus); } catch { result = { status: 'unavailable' }; }
-    if (result.status !== 'ok') { state = result.status === 'retryable' ? 'degraded' : 'unavailable'; break; }
-    for (const receipt of result.messages) {
-      const { envelope } = receipt;
-      const body = envelope.body;
-      // Every live envelope's reply citations feed the answered-handoff check
-      // below — a handoff's answer is routed back to its assigner, so it is
-      // collected here regardless of the item's own kind.
-      replyCites.push(...busReplyCitations(envelope));
-      if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
-        const record = body as Record<string, unknown>;
-        if (record.kind === 'work.post' && typeof record.jobId === 'string' && !feedPosts.has(record.jobId)) {
-          feedPosts.set(record.jobId, {
-            priority: envelope.priority,
-            receivedAt: receipt.receivedAt,
-            // The reader decrements ttl to what remains; expiry is a real deadline.
-            expiresAt: now + envelope.ttl,
-          });
-        }
-        // Cursor order is append order, so the last status seen per job is the
-        // one the feed projection credits — the same rule it applies. The
-        // detail is untrusted body text: scrubbed and clipped here, never raw.
-        if (record.kind === 'work.status' && typeof record.jobId === 'string') {
-          const detail = record.detail;
-          feedStatuses.set(record.jobId, {
-            id: envelope.id,
-            detail: typeof detail === 'string' && detail.trim() !== '' ? oneLine(detail, STATUS_DETAIL_MAX) : null,
-          });
-        }
+  for (const row of scan.rows) {
+    // The paged read rewrote ttl to what remains; the tolerant scan keeps the
+    // stored value, so the same remaining-ttl rule is applied per row.
+    const elapsed = Math.max(0, now - row.receivedAt);
+    const receipt: BusInboxReceipt = { cursor: row.cursor, receivedAt: row.receivedAt,
+      envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } };
+    const { envelope } = receipt;
+    const body = envelope.body;
+    // Every live envelope's reply citations feed the answered-handoff check
+    // below — a handoff's answer is routed back to its assigner, so it is
+    // collected here regardless of the item's own kind.
+    replyCites.push(...busReplyCitations(envelope));
+    if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
+      const record = body as Record<string, unknown>;
+      if (record.kind === 'work.post' && typeof record.jobId === 'string' && !feedPosts.has(record.jobId)) {
+        feedPosts.set(record.jobId, {
+          priority: envelope.priority,
+          receivedAt: receipt.receivedAt,
+          // The reader decrements ttl to what remains; expiry is a real deadline.
+          expiresAt: now + envelope.ttl,
+        });
+        // The feed represents this announcement as a job item, so the
+        // coordination board must not list the same envelope again.
+        covered.posts.add(envelope.id);
       }
-      // A dead letter is the router's delivery-failure report, not claimable
-      // work, a handoff or feed traffic: the original envelope exhausted every
-      // live transport (or had no route, or its TTL lapsed) and the sink
-      // recorded it under the reserved address. The mail provably never
-      // arrived, so it is pending attention here even though the
-      // conversations/messages/edges projections exclude it as "not agent
-      // mail". A failed delivery always wants a look, so the severity floor
-      // is warn; an original P0 stays high like every other bus item.
-      if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
-        const facts = deadLetterFacts(body);
-        const parties = facts !== null && (facts.from !== null || facts.to !== null)
-          ? `${facts.from ?? 'unknown'} → ${facts.to ?? 'unknown'}` : 'delivery failure';
-        const detailParts = [
-          facts?.reason != null ? `reason ${facts.reason}` : null,
-          facts?.attempts != null ? `${facts.attempts} attempt${facts.attempts === 1 ? '' : 's'}` : null,
-          facts?.kind != null ? `kind ${facts.kind}` : null,
-          facts?.id != null ? `original ${facts.id}` : null,
-          facts?.correlationId != null ? `correlation ${facts.correlationId}` : null,
-          facts?.payloadDropped ? 'original payload dropped' : null,
-          `cursor ${receipt.cursor}`,
-        ].filter((part): part is string => part !== null);
-        items.push({
-          id: `bus-dead-letter:${envelope.id}`,
+      // Cursor order is append order, so the last status seen per job is the
+      // one the feed projection credits — the same rule it applies. The
+      // detail is untrusted body text: scrubbed and clipped here, never raw.
+      if (record.kind === 'work.status' && typeof record.jobId === 'string') {
+        const detail = record.detail;
+        feedStatuses.set(record.jobId, {
+          id: envelope.id,
+          detail: typeof detail === 'string' && detail.trim() !== '' ? oneLine(detail, STATUS_DETAIL_MAX) : null,
+        });
+      }
+    }
+    // A dead letter is the router's delivery-failure report, not claimable
+    // work, a handoff or feed traffic: the original envelope exhausted every
+    // live transport (or had no route, or its TTL lapsed) and the sink
+    // recorded it under the reserved address. The mail provably never
+    // arrived, so it is pending attention here even though the
+    // conversations/messages/edges projections exclude it as "not agent
+    // mail". A failed delivery always wants a look, so the severity floor
+    // is warn; an original P0 stays high like every other bus item.
+    if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
+      const facts = deadLetterFacts(body);
+      const parties = facts !== null && (facts.from !== null || facts.to !== null)
+        ? `${facts.from ?? 'unknown'} → ${facts.to ?? 'unknown'}` : 'delivery failure';
+      const detailParts = [
+        facts?.reason != null ? `reason ${facts.reason}` : null,
+        facts?.attempts != null ? `${facts.attempts} attempt${facts.attempts === 1 ? '' : 's'}` : null,
+        facts?.kind != null ? `kind ${facts.kind}` : null,
+        facts?.id != null ? `original ${facts.id}` : null,
+        facts?.correlationId != null ? `correlation ${facts.correlationId}` : null,
+        facts?.payloadDropped ? 'original payload dropped' : null,
+        `cursor ${receipt.cursor}`,
+      ].filter((part): part is string => part !== null);
+      items.push({
+        id: `bus-dead-letter:${envelope.id}`,
+        source: 'bus',
+        kind: 'bus-dead-letter',
+        severity: envelope.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(`dead letter${facts?.reason != null ? ` ${facts.reason}` : ''}: ${parties}`, TITLE_MAX),
+        // oneLine, not cap: the facts are untrusted body text — scrubbed
+        // like every other stored-body string this view shows.
+        detail: oneLine(detailParts.join(' · '), DETAIL_MAX) || null,
+        since: iso(receipt.receivedAt),
+        expiresAt: iso(now + envelope.ttl),
+        act: [
+          `phm agents bus show ${envelope.id}`,
+          'phm agents bus dead-letters',
+          `phm comms bus read --to ${BUS_DEAD_LETTER_ADDRESS}`,
+        ],
+      });
+      continue;
+    }
+    // A forum mention is the fleet forum's wake into the bus: the forum
+    // store keeps the post and its thread, this envelope is the only
+    // trace the bus carries that someone pulled the `to` addressee into
+    // a forum thread. It is neither claimable work nor feed traffic, so
+    // without this branch a live mention is visible only inside the
+    // addressee's own inbox mail — and only until the wake TTL lapses —
+    // while finding it otherwise takes a forum read this view cannot
+    // run. Listing it here keeps the one pending view honest about
+    // mentions that would otherwise need the forum store to discover.
+    // Agent coordination, never Mason-blocking.
+    if (busBodyKind(envelope.body) === 'forum.mention') {
+      // busBodyKind matched, so the body is a non-array object; every
+      // field below is read defensively because stored bodies are
+      // untrusted data.
+      const record = envelope.body as Record<string, unknown>;
+      const mentionField = (key: string): string | null => {
+        const value = record[key];
+        return typeof value === 'string' && value.trim() ? value : null;
+      };
+      const threadId = mentionField('threadId');
+      const postId = mentionField('postId');
+      const channelId = mentionField('channelId');
+      const detail = oneLine([
+        threadId === null ? null : `thread ${threadId}`,
+        postId === null ? null : `post ${postId}`,
+        channelId === null ? null : `channel ${channelId}`,
+        `from ${envelope.from}`,
+        `cursor ${receipt.cursor}`,
+      ].filter((part): part is string => part !== null).join(' · '), DETAIL_MAX);
+      covered.envelopes.add(envelope.id);
+      items.push({
+        id: `bus-mention:${envelope.id}`,
+        source: 'bus',
+        kind: 'forum-mention',
+        severity: envelope.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(`forum mention for ${envelope.to}: ${busBodySummary(envelope.body) ?? 'forum thread'}`, TITLE_MAX),
+        detail: detail || null,
+        since: iso(receipt.receivedAt),
+        expiresAt: iso(now + envelope.ttl),
+        ...jobIdsField(busBodyJobIds(envelope.body)),
+        act: [
+          `phm agents bus show ${envelope.id}`,
+          `phm comms bus read --to ${envelope.to}`,
+        ],
+      });
+      continue;
+    }
+    // A live worker-handoff is a pending assignment, not claimable work:
+    // receiving it runs `fleet handoff-receive`/`handoff-reply`, which check
+    // no claims. It is deferred until the walk ends so an assignment the
+    // addressee already answered drops out rather than listing as pending.
+    // The title matches the shared bus composer (`handoff task <id>: <prompt>`).
+    if (isWorkerHandoffBody(envelope.body)) {
+      pendingHandoffs.push({
+        id: envelope.id, from: envelope.from, to: envelope.to,
+        item: {
+          id: `bus-handoff:${envelope.id}`,
           source: 'bus',
-          kind: 'bus-dead-letter',
-          severity: envelope.priority === 'P0' ? 'high' : 'warn',
+          kind: 'bus-handoff',
+          severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
           blocking: false,
-          title: oneLine(`dead letter${facts?.reason != null ? ` ${facts.reason}` : ''}: ${parties}`, TITLE_MAX),
-          // oneLine, not cap: the facts are untrusted body text — scrubbed
-          // like every other stored-body string this view shows.
-          detail: oneLine(detailParts.join(' · '), DETAIL_MAX) || null,
+          title: oneLine(`handoff task ${envelope.body.taskId}: ${envelope.body.prompt}`, TITLE_MAX),
+          detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
           since: iso(receipt.receivedAt),
           expiresAt: iso(now + envelope.ttl),
+          ...jobIdsField(busBodyJobIds(envelope.body)),
           act: [
+            `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
             `phm agents bus show ${envelope.id}`,
-            `phm comms bus read --to ${BUS_DEAD_LETTER_ADDRESS}`,
           ],
-        });
-        continue;
-      }
-      // A live worker-handoff is a pending assignment, not claimable work:
-      // receiving it runs `fleet handoff-receive`/`handoff-reply`, which check
-      // no claims. It is deferred until the walk ends so an assignment the
-      // addressee already answered drops out rather than listing as pending.
-      // The title matches the shared bus composer (`handoff task <id>: <prompt>`).
-      if (isWorkerHandoffBody(envelope.body)) {
-        pendingHandoffs.push({
-          id: envelope.id, from: envelope.from, to: envelope.to,
-          item: {
-            id: `bus-handoff:${envelope.id}`,
-            source: 'bus',
-            kind: 'bus-handoff',
-            severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
-            blocking: false,
-            title: oneLine(`handoff task ${envelope.body.taskId}: ${envelope.body.prompt}`, TITLE_MAX),
-            detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
-            since: iso(receipt.receivedAt),
-            expiresAt: iso(now + envelope.ttl),
-            ...jobIdsField(busBodyJobIds(envelope.body)),
-            act: [
-              `phm fleet handoff-receive --id ${envelope.id} --to ${envelope.to} --snapshot <abs-json> -- <program> [args...]`,
-              `phm agents bus show ${envelope.id}`,
-            ],
-          },
-        });
-        continue;
-      }
-      if (!isWorkReceipt(receipt) || taken(receipt)) continue;
-      const text = body !== null && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string'
-        ? body.text : '';
-      items.push({
-        id: `bus:${envelope.id}`,
-        source: 'bus',
-        kind: 'bus-work',
-        severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
-        blocking: false,
-        // `kind:'work'` bodies title from their text; bare protocol `task`
-        // bodies have no text, so their kind/topic/ref names the item.
-        title: oneLine(text || protocolBodyTitle(body) || `work ${envelope.from} → ${envelope.to}`, TITLE_MAX),
-        detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
-        since: iso(receipt.receivedAt),
-        // The reader decrements ttl to what remains; expiry is a real deadline.
-        expiresAt: iso(now + envelope.ttl),
-        ...jobIdsField(busBodyJobIds(body)),
-        act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
+        },
       });
+      continue;
     }
-    if (result.messages.length < BUS_INBOX_MAX_READ) break;
-    if (result.nextCursor <= after) { state = 'degraded'; break; }
-    after = result.nextCursor;
+    if (!isWorkReceipt(receipt) || taken(receipt)) continue;
+    const text = body !== null && typeof body === 'object' && !Array.isArray(body) && typeof body.text === 'string'
+      ? body.text : '';
+    items.push({
+      id: `bus:${envelope.id}`,
+      source: 'bus',
+      kind: 'bus-work',
+      severity: envelope.priority === 'P0' ? 'high' : envelope.priority === 'P1' ? 'warn' : 'info',
+      blocking: false,
+      // `kind:'work'` bodies title from their text; bare protocol `task`
+      // bodies have no text, so their kind/topic/ref names the item.
+      title: oneLine(text || protocolBodyTitle(body) || `work ${envelope.from} → ${envelope.to}`, TITLE_MAX),
+      detail: cap(`from ${envelope.from} to ${envelope.to} · ${envelope.priority} · cursor ${receipt.cursor}`, DETAIL_MAX),
+      since: iso(receipt.receivedAt),
+      // The reader decrements ttl to what remains; expiry is a real deadline.
+      expiresAt: iso(now + envelope.ttl),
+      ...jobIdsField(busBodyJobIds(body)),
+      act: [`phm fleet bus-claim acquire --id ${envelope.id} --owner <label> --lease-ms ${SUGGESTED_LEASE_MS}`],
+    });
   }
+  // Damaged retained rows the tolerant scan skipped degrade the read: the
+  // items listed are real but coverage is partial — the same rule the
+  // conversations and wakes sources apply.
+  if (scan.skipped > 0 && state === 'healthy') state = 'degraded';
   // A handoff the addressee already answered is not pending work: a live reply
   // routed recipient -> sender and citing the handoff id is the same durable
   // evidence the conversation projection credits when it marks the thread
@@ -1673,6 +2742,77 @@ function boardItems(read: NonNullable<UnifiedInboxOptions['readBoard']>, options
   return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
+/** The work-board states that still need a coordination decision: RECEIVED
+ * (no named owner or durable claim receipt yet), ASSIGNED (owned but its
+ * running evidence is stale or absent) and BLOCKED (a reply named what it
+ * waits on). RUNNING carries fresh running evidence and VERIFIED proof of
+ * completion — done or provably progressing, never pending. */
+const WORK_BOARD_PENDING_STATES: ReadonlySet<WorkItemState> = new Set(['RECEIVED', 'ASSIGNED', 'BLOCKED']);
+
+/**
+ * The coordination work board's (`fleet work-board`) requests still needing a
+ * decision — the same `listWorkBoard`/`classifyWorkItem` projection `phm fleet
+ * work-board`, `fleet_work_board` and the cloud work-board route serve, so the
+ * inbox and those surfaces can never disagree on an item's state, owner,
+ * claim receipt or missing evidence. The board classifies every durable bus
+ * request envelope; only the states above list, so a request that is done
+ * (VERIFIED) or provably progressing (RUNNING) never counts as pending here
+ * even though the conversations and bus sources may still carry its raw
+ * envelope — this source adds the ownership/verification classification those
+ * projections do not compute. `since` is the request's recorded `receivedAt`;
+ * a retained receipt has no deadline, so `expiresAt` stays null. The board
+ * carries no message bodies by design, so items name the envelope id, channel,
+ * owner, claim receipt, missing-evidence list and (for BLOCKED) the named
+ * dependency — and no provable job citation, so `--job` never matches. An
+ * unreadable inbox scan is 'unavailable' with a null pending, never an empty
+ * board passed off as fact; an unreadable claims or coordination table leaves
+ * owners unknown the same way the board reports it, so the source degrades
+ * rather than let partial evidence pass as complete. An envelope the bus
+ * source already represents — a claimable work item, a worker handoff or a
+ * `work.post` feed announcement — stays under `bus`: one pending thing, one
+ * item. What lists here is what only the board computes — a non-work request
+ * no owner or claim receipt has picked up, an assignment whose running
+ * evidence went stale, or a reply naming what it waits on.
+ */
+function workBoardItems(read: NonNullable<UnifiedInboxOptions['readWorkBoard']>,
+  options: UnifiedInboxOptions, covered: BusItemCoverage): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const root = options.busRoot ?? join(ashlrHome(), 'fleet');
+  let result: WorkBoardResult;
+  try { result = read({ root, now: (options.now ?? Date.now)(), limit: WORK_BOARD_MAX_LIMIT }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.inbox !== 'ok') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const item of result.items) {
+    if (!WORK_BOARD_PENDING_STATES.has(item.state)) continue;
+    if (covered.envelopes.has(item.id) || covered.posts.has(item.id)) continue;
+    const kind = item.state === 'RECEIVED' ? 'work-board-received'
+      : item.state === 'ASSIGNED' ? 'work-board-assigned' : 'work-board-blocked';
+    const missing = item.missing.length === 0 ? 'no missing evidence' : `missing ${item.missing.join(', ')}`;
+    const owner = item.owner ?? 'unowned';
+    const channel = item.channelRef ?? item.channel;
+    const detail = item.state === 'BLOCKED'
+      ? oneLine(`blocked · waiting on ${item.result?.kind === 'blocked' ? item.result.dependency : 'unknown'} · owner ${owner} · ${channel} · ${missing}`, DETAIL_MAX)
+      : item.state === 'ASSIGNED'
+        ? oneLine(`assigned · owner ${owner} · claim ${item.claimReceipt ?? 'unknown'} · ${channel} · ${missing}`, DETAIL_MAX)
+        : oneLine(`unclaimed request · owner ${owner} · ${channel} · ${missing}`, DETAIL_MAX);
+    items.push({
+      id: `work-board:${item.id}`,
+      source: 'work-board',
+      kind,
+      severity: item.state === 'ASSIGNED' ? 'info' : 'warn',
+      blocking: false,
+      title: oneLine(`Work board · ${item.state} · ${item.id}`, TITLE_MAX) || `Work board · ${item.state}`,
+      detail: detail || null,
+      since: item.receivedAt,
+      expiresAt: null,
+      act: [`phm fleet work-board --state ${item.state}`, `phm fleet work-trace --id ${item.id}`],
+    });
+  }
+  const degraded = result.truncated || result.claims === 'unavailable' || result.coordination === 'unavailable'
+    || (result.skipped !== undefined && result.skipped > 0);
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: pendingCount(degraded ? 'degraded' : 'healthy', items.length) }, items };
+}
+
 /** The `--thread` label rule `agents bus post` enforces: printable ASCII, 1-128 chars. */
 const THREAD_LABEL = /^[\x21-\x7e]{1,128}$/;
 
@@ -1778,11 +2918,12 @@ const WAKE_DETAIL_REFS = 3;
  * under any spelling merge) and by the literal label otherwise, so unknown
  * identity state never merges distinct addressees. An unreadable queue,
  * registry, bus store or hold table reports 'unavailable', never an empty
- * page passed off as "no wakes". A bounded-tail read that cut older hints
- * or capped matched rows beyond the shown slice reports 'degraded' — the
- * same `matched`/`truncated` honesty `agents bus wakes --all` and
- * `fleet_agent_wakes` surface — while still listing the addressee groups
- * it proved, never a healthy under-count passed off as the whole queue.
+ * page passed off as "no wakes". A bounded-tail read that cut older hints,
+ * capped matched rows beyond the shown slice or skipped damaged queue rows
+ * reports 'degraded' — the same `matched`/`truncated`/`skipped` honesty
+ * `agents bus wakes --all` and `fleet_agent_wakes` surface — while still
+ * listing the addressee groups it proved, never a healthy under-count
+ * passed off as the whole queue.
  */
 function wakeItems(read: NonNullable<UnifiedInboxOptions['readWakes']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -1837,7 +2978,7 @@ function wakeItems(read: NonNullable<UnifiedInboxOptions['readWakes']>,
     };
   });
   items.sort((a, b) => (b.since ?? '').localeCompare(a.since ?? ''));
-  const truncated = page.truncated || page.matched > page.wakes.length;
+  const truncated = page.truncated || page.matched > page.wakes.length || (page.skipped ?? 0) > 0;
   return { report: { state: truncated ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
@@ -2002,6 +3143,313 @@ function peerDispatchItems(read: NonNullable<UnifiedInboxOptions['readPeerDispat
       act: ['phm agentnet peers dispatch --apply'],
     }));
   return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
+ * The peer-inbox plane's private-file gate — `readPeerJson`'s exact custody
+ * rule restated locally for the same Tier-1 closure reason the dispatch
+ * journal schema above is mirrored: no symlinks, hardlinks, public or
+ * foreign-owned files and no unbounded reads, anchored at the store the
+ * file belongs to. Errors never include contents.
+ */
+function readPeerPlaneJson(path: string, anchorPath: string): unknown {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.nlink !== 1 ||
+      (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    throw new Error('peer-storage-unavailable');
+  }
+  const read = readStableRegularFile(path, {
+    anchorPath, maxFileBytes: 512 * 1024, remainingBytes: 512 * 1024,
+  });
+  if (!read.ok) throw new Error('peer-storage-unavailable');
+  return JSON.parse(read.text);
+}
+
+/**
+ * The peer bindings and coordination-ledger schemas, restated locally field
+ * for field against `slack-identities.ts`'s `bindingSchema`/`readPeerBindings`
+ * and `peer-bus.ts`'s `rowSchema` — the same mirror discipline the dispatch
+ * journal above keeps, so this source and `phm agentnet peers read` /
+ * `agents bus status`'s `peerInbox` section agree on what the stores say. A
+ * schema change on the agentnet side must move this mirror too.
+ */
+const peerInboxLabel = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}(?![\s\S])/).refine(v => scrubSecrets(v) === v);
+const peerInboxReference = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_.:/#-]+(?![\s\S])/).refine(v => scrubSecrets(v) === v);
+const peerInboxId = z.string().regex(/^peer-[a-f0-9-]{36}(?![\s\S])/);
+const peerInboxBindingSchema = z.object({
+  callsign: peerDispatchCallsign, lane: peerInboxLabel, sessionId: peerInboxLabel,
+  sessionHash: z.string().regex(/^[a-f0-9]{64}(?![\s\S])/), expiresAt: z.number().int().nonnegative(),
+  teamId: z.string().regex(/^T[A-Z0-9]{2,32}(?![\s\S])/),
+  userId: z.string().regex(/^[UW][A-Z0-9]{2,32}(?![\s\S])/),
+  botId: z.string().regex(/^B[A-Z0-9]{2,32}(?![\s\S])/),
+  topic: peerInboxLabel,
+}).strict();
+const peerInboxBindingsSchema = z.object({ version: z.literal(1),
+  peers: z.array(peerInboxBindingSchema).max(128) }).strict();
+const peerInboxRowSchema = z.object({ id: peerInboxId, fromAgent: peerDispatchCallsign,
+  target: peerInboxReference, origin: peerInboxId,
+  digest: z.string().regex(/^[a-f0-9]{64}(?![\s\S])/), hopCount: z.number().int().min(1).max(8),
+  threadId: peerInboxReference, at: z.number().int().nonnegative() }).strict();
+const peerInboxLedgerSchema = z.array(peerInboxRowSchema).max(1024);
+type PeerInboxLedgerRow = z.infer<typeof peerInboxRowSchema>;
+
+/** The live-admission window `readPeerInbox`/`probePeerInbox` apply to ledger rows — 24h from the recorded send instant. */
+const PEER_INBOX_LIVE_MS = 86_400_000;
+/** The wire id shape `consumePeerWork` stamps on published work.result replies — the same expression the sessioned read and the status probe apply. */
+const PEER_INBOX_WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|failed)$/;
+
+/** `workDispatchResultBody` restated: the exact body the journal proves this host published for one receipt. */
+function peerInboxResultBody(row: z.infer<typeof peerDispatchReceiptSchema>): unknown {
+  return workResultBodySchema.parse({
+    kind: row.kind, jobId: row.jobId, claimKey: row.claimKey, queueId: row.queueId,
+    receiptId: row.receiptId, outcome: row.outcome, ...(row.reason ? { reason: row.reason } : {}),
+  });
+}
+
+/** The bindings path the peer verbs resolve — `agentnetPaths().bindings` under `realHome()` or the caller's override; a `busRoot` override never relocates it. Undefined when no real home exists. */
+function peerInboxBindingsPath(override: string | undefined): string | undefined {
+  if (override !== undefined) return override;
+  const home = realHome();
+  return home === null ? undefined : join(home, '.ashlr', 'agentnet', 'bindings.json');
+}
+
+/**
+ * The fleet-wide admitted peer-mail read — `probePeerInbox`'s count applied
+ * per envelope instead of summed, so the unified inbox can itemize what
+ * `phm agentnet peers read` would return for this host's live-enrolled
+ * callsigns. Same inputs, same proofs, same states: the bindings file's
+ * live callsigns, the coordination ledger's admission rows and the dispatch
+ * journal's published work.result receipts, scanned through the same
+ * tolerant `scanBusInbox` live-receipt read `probePeerInbox` and every
+ * sibling bus view share — a damaged retained row is skipped and counted
+ * rather than failing the whole read. A `work.*`/`wake` body is admitted too but the bus and
+ * wakes sources already own those pending things, so the read returns every
+ * admitted envelope and the item builder drops the covered kinds — one
+ * pending thing one item. Never throws: any unreadable input reports
+ * 'unavailable', never an empty backlog passed off as fact.
+ */
+function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now?: () => number }): PeerInboxRead {
+  const unavailable: PeerInboxRead = { state: 'unavailable', messages: [], truncated: false };
+  try {
+    const busRoot = peerDispatchBusRoot(options.busRoot);
+    const bindingsPath = peerInboxBindingsPath(options.bindings);
+    if (bindingsPath === undefined) return unavailable;
+    const now = options.now ?? Date.now;
+    const nowMs = now();
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) return unavailable;
+    let enrolled: 'missing' | 'available';
+    try { lstatSync(bindingsPath); enrolled = 'available'; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') enrolled = 'missing';
+      else return unavailable;
+    }
+    const callsigns = new Set<string>();
+    if (enrolled === 'available') {
+      try {
+        const parsed = peerInboxBindingsSchema.parse(readPeerPlaneJson(bindingsPath, dirname(bindingsPath)));
+        // The same uniqueness rule `readPeerBindings` enforces — a conflicting
+        // file refuses every peer verb, so it proves no admission here either.
+        for (const key of ['callsign', 'userId', 'botId', 'sessionHash'] as const) {
+          if (new Set(parsed.peers.map(peer => peer[key])).size !== parsed.peers.length) {
+            throw new Error('peer-binding-conflict');
+          }
+        }
+        for (const peer of parsed.peers) if (peer.expiresAt > nowMs) callsigns.add(peer.callsign);
+      } catch { return unavailable; }
+    }
+    // No live-enrolled callsign can hold admitted mail: an empty set is
+    // proven without touching the bus store, ledger or journal.
+    if (callsigns.size === 0) {
+      return { state: enrolled === 'missing' ? 'missing' : 'available', messages: [], truncated: false };
+    }
+    // The tolerant whole-store scan every sibling bus view shares — the same
+    // `scanBusInbox` `probePeerInbox` counts with and `busItems` lists from:
+    // one damaged retained row is skipped and counted in `skipped` rather
+    // than failing the whole peer-inbox read the way the strict paged read —
+    // gated by `inspectBusInbox`, itself a strict load — did, so admitted
+    // mail that provably arrived still lists while `truncated` marks the
+    // result a floor. A damaged file header, unsafe path or invalid clock
+    // still answers unavailable. The frozen instant drives the scan's TTL
+    // liveness and the ledger window alike, so the read describes one
+    // snapshot.
+    const scan = scanBusInbox({ root: busRoot, now: () => nowMs });
+    if (scan.source === 'missing') return { state: 'missing', messages: [], truncated: false };
+    if (scan.source !== 'available') return unavailable;
+    const ledgerFile = join(busRoot, 'agentnet', 'coordination.json');
+    let ledgerRows: PeerInboxLedgerRow[] = [];
+    if (existsSync(ledgerFile)) {
+      try { ledgerRows = peerInboxLedgerSchema.parse(readPeerPlaneJson(ledgerFile, busRoot)); }
+      catch { return unavailable; }
+    }
+    const journal = readPeerDispatchJournal({ busRoot });
+    // work.result replies admit only on journal proof; an unreadable journal
+    // leaves that half of the read unprovable, so the total is unknown.
+    if (journal.status === 'unavailable') return unavailable;
+    const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
+    const admittedRows = new Map<string, PeerInboxLedgerRow[]>();
+    for (const row of ledgerRows) {
+      if (!callsigns.has(row.target) || row.at > nowMs || nowMs - row.at >= PEER_INBOX_LIVE_MS) continue;
+      const list = admittedRows.get(row.id);
+      if (list) list.push(row); else admittedRows.set(row.id, [row]);
+    }
+    const workResultAdmitted = (original: NonNullable<BusInboxReceipt['originalEnvelope']>): boolean => {
+      if (!callsigns.has(original.to)) return false;
+      const match = PEER_INBOX_WORK_RESULT_ID.exec(original.id);
+      if (!match) return false;
+      const receipt = dispatched.get(match[1]!);
+      return receipt !== undefined && receipt.peer === original.to && receipt.sent === match[2] &&
+        receipt.outcome === match[2] && original.from === receipt.consumer &&
+        JSON.stringify(original.body) === JSON.stringify(peerInboxResultBody(receipt));
+    };
+    const admitted = new Map<string, PeerInboxPending>();
+    for (const row of scan.rows) {
+      const original = row.envelope;
+      const digest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
+      const ledgerMatches = (admittedRows.get(original.id) ?? [])
+        .filter(ledgerRow => row.receivedAt === ledgerRow.at && ledgerRow.digest === digest);
+      const resultAdmitted = workResultAdmitted(original);
+      if (ledgerMatches.length === 0 && !resultAdmitted) continue;
+      const prior = admitted.get(original.id);
+      const admittedFor = new Set(prior?.admittedFor ?? []);
+      for (const ledgerRow of ledgerMatches) admittedFor.add(ledgerRow.target);
+      if (resultAdmitted) admittedFor.add(original.to);
+      admitted.set(original.id, {
+        id: original.id, from: original.from, to: original.to, priority: original.priority,
+        receivedAt: row.receivedAt, ttl: original.ttl, body: original.body,
+        admittedFor: [...admittedFor].sort(),
+      });
+    }
+    // Skipped damaged rows leave the admitted list a floor, the same report
+    // `probePeerInbox` gives its count — `peerInboxItems` degrades on it.
+    return { state: 'available', messages: [...admitted.values()], truncated: scan.skipped > 0 };
+  } catch { return unavailable; }
+}
+
+/** Body kinds the bus/work-feed projection already owns — an admitted peer
+ * envelope carrying one of these is the same pending thing a `bus`/`wakes`
+ * item already lists, so it stays under that source. `work.result` is
+ * deliberately absent: the feed reads results as job evidence but never
+ * lists the reply itself, and the peer-dispatch source covers only
+ * unpublished outcomes — a published result the peer has not read is
+ * admitted mail with no other surface. */
+const PEER_INBOX_FEED_KINDS: ReadonlySet<string> = new Set(
+  ['work.post', 'work.status', 'work.claim', 'work.release', 'wake']);
+
+/**
+ * Admitted peer mail the bus source does not already own — `peer.message`
+ * bodies (a peer's task, review, handoff, query or social note), published
+ * `work.result` replies the peer has not read, and any other admitted shape
+ * no feed projection covers. Each lists as a warn
+ * `peer-message` — agent coordination awaiting a sessioned `peers read`,
+ * never Mason-blocking — naming the enrolled callsigns whose session
+ * admits it (the actionable half of the read: which `PHM_AGENTNET_*`
+ * session has this pending), a scrubbed body summary as title and the
+ * envelope's real receipt/TTL times; a stored P0 band maps to high like
+ * every other source's priority carry. `jobIds` keeps only the body's own
+ * provable citations. Act: `peers read --id` (the admission-correct
+ * filtered read), `agents bus show` (works without a session) and bare
+ * `peers read`. The source states are the read's own — 'missing' a
+ * verified-absent bindings file, bus store or peer plane, 'unavailable'
+ * any input the proofs cannot read — and a truncated bounded scan degrades
+ * it with pending a stated floor.
+ */
+function peerInboxItems(read: NonNullable<UnifiedInboxOptions['readPeerInbox']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: PeerInboxRead;
+  try { result = read({ busRoot: options.busRoot, bindings: options.agentnetBindings, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = result.messages
+    .filter(message => !isClaimableWork(message.body) && !isWorkerHandoffBody(message.body) &&
+      !PEER_INBOX_FEED_KINDS.has(busBodyKind(message.body) ?? ''))
+    .map((message): Omit<UnifiedInboxItem, 'priority'> => {
+      const expiry = message.receivedAt + message.ttl;
+      // ECMAScript's Date range ends at ±8.64e15 ms; an out-of-range expiry
+      // stays null — unknown, never an invalid timestamp.
+      const expiresAt = Number.isSafeInteger(expiry) && expiry <= 8_640_000_000_000_000 ? iso(expiry) : null;
+      return {
+        id: `peer-inbox:${message.id}`,
+        source: 'peer-inbox',
+        kind: 'peer-message',
+        severity: message.priority === 'P0' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(busBodySummary(message.body) ?? `peer mail ${message.from} → ${message.to}`, TITLE_MAX),
+        detail: oneLine(`admitted for ${message.admittedFor.join(', ')}`, DETAIL_MAX) || null,
+        since: iso(message.receivedAt),
+        expiresAt,
+        ...jobIdsField(busBodyJobIds(message.body)),
+        act: [
+          `phm agentnet peers read --id ${message.id}`,
+          `phm agents bus show ${message.id}`,
+          'phm agentnet peers read',
+        ],
+      };
+    });
+  return { report: { state: result.truncated ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
+/** The resume bound `planSessionResume` enforces — a checkpoint older than
+ * 24h refuses resume and failover, so `expiresAt` reports that real deadline. */
+const SESSION_HANDOFF_RESUME_WINDOW_MS = 24 * 3_600_000;
+
+/**
+ * Open session-handoff checkpoints — jobs that yielded mid-run and wait for
+ * a resume or failover pass. The same `listSessionHandoffs` bounded journal
+ * scan `phm checkpoint handoff list`, `fleet_session_handoffs`, the
+ * bus-status probe's `sessionHandoffs` section and `work mine`'s `sessions`
+ * digest serve, so this source and those surfaces can never disagree about
+ * which checkpoints are open. Checkpointed work is agent work, never
+ * Mason-blocking, so items are warn and non-blocking; `since` is the latest
+ * revision's recorded time and `expiresAt` the 24-hour resume bound — both
+ * real journal facts, never invented. A pressure signal — rate-limit,
+ * quota-exhausted or a budget at its threshold, the same `handoffPressure`
+ * verdict `planSessionFailover` applies — marks the item for failover in
+ * its title. The journal's job id is the `--job` citation; the detail
+ * carries the resume facts an agent needs — lane, model, minimum tier,
+ * repo, attempt and revision — scrubbed and single-lined like every other
+ * item. The read's own `unreadable`/`truncated` flags degrade the source:
+ * journals that fail validation or sit past the bounded scan could hide
+ * open checkpoints, so pending stays a stated floor. An absent store is
+ * 'missing' (no handoff was ever checkpointed); an uninspectable one
+ * 'unavailable', never an empty list passed off as fact.
+ */
+function sessionHandoffItems(read: NonNullable<UnifiedInboxOptions['readSessionHandoffs']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let list: SessionHandoffList;
+  try { list = read({ runsDir: options.runsDir }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (list.status === 'unavailable' || list.handoffs === null) {
+    return { report: { state: 'unavailable', pending: null }, items: [] };
+  }
+  if (list.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const items = list.handoffs
+    .filter(entry => entry.state === 'open')
+    .map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+      const atMs = Date.parse(entry.at);
+      return {
+        id: `session-handoff:${entry.job}`,
+        source: 'session-handoff',
+        kind: 'session-handoff',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Session handoff ${entry.job}: ${entry.signal.kind}${handoffPressure(entry.signal) ? ' (failover)' : ''}`, TITLE_MAX),
+        detail: oneLine(`${entry.lane} · ${entry.model} · min tier ${entry.minTier} · ${entry.repo}` +
+          ` · attempt ${entry.attempt} rev ${entry.revision} · needs ${entry.needs.join(', ') || 'none'}` +
+          ` · head ${entry.head.slice(0, 12)}`, DETAIL_MAX) || null,
+        since: entry.at,
+        expiresAt: Number.isFinite(atMs) ? new Date(atMs + SESSION_HANDOFF_RESUME_WINDOW_MS).toISOString() : null,
+        ...jobIdsField([entry.job]),
+        act: [
+          `phm checkpoint handoff show ${dir} ${entry.job}`,
+          `phm checkpoint handoff list ${dir} --state open`,
+        ],
+      };
+    });
+  const degraded = list.truncated || (list.unreadable?.length ?? 0) > 0;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
 }
 
 /**
@@ -2175,6 +3623,185 @@ function orgOutboxItems(read: NonNullable<UnifiedInboxOptions['readOrgOutbox']>,
   return { report: { state: 'healthy', pending: items.length }, items };
 }
 
+/**
+ * The `subagent.v1` record schema, restated locally: the canonical module
+ * (`src/core/subagent/spawn.ts`) sits outside the Tier-1 authority import
+ * closure and this file cannot import it without growing that closure, so
+ * the record shape — every field `subagentRecordSchema` validates, strict —
+ * is mirrored here field for field, the same way the org-plane schema is
+ * mirrored above. A schema or validation change on the subagent side must
+ * move this mirror too; until then both reads agree on what the store says.
+ */
+const subagentRecordMirrorSchema = z.object({
+  schema: z.literal('subagent.v1'),
+  id: z.string().regex(/^sa-[a-f0-9]{16}$/),
+  parent_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  depth: z.number().int().positive(),
+  tier: z.enum(['frontier', 'work', 'mid', 'fast']),
+  lane: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/).nullable(),
+  model: z.string().nullable(),
+  tools_allowed: z.array(z.enum(['read', 'search', 'edit', 'test', 'shell', 'web'])),
+  write_scope: z.array(z.string()),
+  max_tokens: z.number().int().positive(),
+  max_cost_class: z.enum(['local', 'included', 'metered']),
+  state: z.enum(['planned', 'held', 'refused', 'running', 'completed', 'failed']),
+  result_ref: z.string().nullable(),
+  created_at: z.string().datetime(),
+  reason_codes: z.array(z.string()),
+  task_digest: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
+export type SubagentStoreRecord = z.infer<typeof subagentRecordMirrorSchema>;
+
+/** The resolved subagent-store read: 'missing' a verified-absent directory
+ * (no record can exist), 'unavailable' a store that cannot be inspected or
+ * fails the private-storage gate (the record set is unknown, never an empty
+ * list), 'available' the full bounded scan. `truncated` marks a scan that
+ * stopped at its file or byte bound — `records` is then a floor, never a
+ * complete list passed off as fact. `unreadable` counts `sa-*.json` files
+ * that exist but fail the mirror (torn or hostile writes could hide a held
+ * plan). */
+export interface SubagentStoreRead {
+  state: 'missing' | 'available' | 'unavailable';
+  records: SubagentStoreRecord[];
+  truncated: boolean;
+  unreadable: number;
+}
+
+/** Bounds mirroring the canonical reader's own caps: at most 500 record
+ * files, each at most 1 MiB (`readBounded`'s limit in spawn.ts), with an
+ * 8 MiB cumulative budget so a hostile store cannot make the inbox read
+ * unbounded data. */
+const SUBAGENT_STORE_MAX_FILES = 500;
+const SUBAGENT_RECORD_MAX_BYTES = 1024 * 1024;
+const SUBAGENT_STORE_MAX_BYTES = 8 * 1024 * 1024;
+const SUBAGENT_FILE = /^sa-[a-f0-9]{16}\.json$/;
+
+/** `~/.ashlr/subagents` under the real home — the same resolution
+ * `store(options)` applies in `src/core/subagent/spawn.ts` with its default
+ * `home`. */
+function subagentStoreDir(dir: string | undefined): string {
+  return dir ?? join(homedir(), '.ashlr/subagents');
+}
+
+/**
+ * Read the subagent record store the way `readSubagentRecords` does —
+ * `sa-<16 hex>.json` files only (any other name is definitionally not a
+ * record, the same null the canonical per-id read returns), each through
+ * `readStableRegularFile` under the store directory as anchor so symlink,
+ * non-private and unstable files never reach the parser — but reporting
+ * the honest store state the canonical reader's empty-list contract
+ * cannot: absent directory 'missing', unsafe or unlistable directory
+ * 'unavailable', per-file failures counted in `unreadable` and bound hits
+ * in `truncated`. Records come back oldest first by `created_at`, the same
+ * order `readSubagentRecords` sorts.
+ */
+function readSubagentStoreSource(options: { dir?: string }): SubagentStoreRead {
+  const empty = { records: [] as SubagentStoreRecord[], truncated: false, unreadable: 0 };
+  const dir = subagentStoreDir(options.dir);
+  let stat;
+  try { stat = lstatSync(dir); }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { state: 'missing', ...empty }
+      : { state: 'unavailable', ...empty };
+  }
+  // The private-storage gate `readStableRegularFile` applies to the anchor:
+  // a symlinked, non-directory, other-writable or foreign-owned store fails
+  // it, so its records are untrusted — 'unavailable', never a partial list.
+  if (stat.isSymbolicLink() || !stat.isDirectory() ||
+      (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return { state: 'unavailable', ...empty };
+  }
+  let names: string[];
+  try { names = readdirSync(dir); }
+  catch { return { state: 'unavailable', ...empty }; }
+  const records: SubagentStoreRecord[] = [];
+  let unreadable = 0;
+  let truncated = false;
+  let bytes = 0;
+  for (const name of names.filter(n => SUBAGENT_FILE.test(n)).sort()) {
+    if (records.length + unreadable >= SUBAGENT_STORE_MAX_FILES ||
+        bytes + SUBAGENT_RECORD_MAX_BYTES > SUBAGENT_STORE_MAX_BYTES) {
+      truncated = true;
+      break;
+    }
+    const read = readStableRegularFile(join(dir, name), {
+      anchorPath: dir, maxFileBytes: SUBAGENT_RECORD_MAX_BYTES,
+      remainingBytes: SUBAGENT_STORE_MAX_BYTES - bytes,
+    });
+    if (!read.ok) {
+      // 'byte-limit' means the cumulative budget ran out mid-store — more
+      // records may exist beyond it, so the scan is a floor, not a gap.
+      if (read.reason === 'byte-limit') { truncated = true; break; }
+      unreadable += 1;
+      continue;
+    }
+    bytes += read.bytesRead;
+    try {
+      const parsed = subagentRecordMirrorSchema.parse(JSON.parse(read.text));
+      // The canonical reader binds the record id to its filename; a record
+      // filed under another id's name is not that record.
+      if (parsed.id !== name.slice(0, -'.json'.length)) { unreadable += 1; continue; }
+      records.push(parsed);
+    } catch { unreadable += 1; }
+  }
+  records.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return { state: 'available', records, truncated, unreadable };
+}
+
+/** Record states that still owe the factory work: `planned`/`held` await
+ * the scoped-dispatch path, `running` awaits its result record.
+ * `completed`/`failed` are settled outcomes and `refused` a settled
+ * refusal — none is pending work. */
+const SUBAGENT_UNSETTLED_STATES: ReadonlySet<string> = new Set(['planned', 'held', 'running']);
+
+/**
+ * Unsettled subagent records — the held child plans `phm subagent spawn
+ * --apply` persists and nothing else lists fleet-wide. `phm subagent list`
+ * needs a parent id up front and `phm subagent result` one record id, so a
+ * parent had to be known before its queued children could be seen; this
+ * source is the fleet-wide read of the same store. Each unsettled record
+ * lists one warn, non-blocking item — child spawning is agent coordination,
+ * never Mason-blocking — with `since` the record's `created_at` and
+ * `expiresAt` null: a held record waits for the dispatch path its
+ * `next_step` names or a `recordSubagentResult` settle, never a guessed
+ * deadline. The record keeps only a task digest, never task text, and
+ * `parent_id` is a session label rather than a provable bus job citation,
+ * so items carry no `jobIds` and `--job` never matches. An absent store is
+ * 'missing' (no child was ever planned), an uninspectable or non-private
+ * one 'unavailable' with a null pending — the record set is unknown, never
+ * an empty store passed off as fact — and `unreadable`/`truncated` degrade
+ * the source so pending stays a stated floor.
+ */
+function subagentItems(read: NonNullable<UnifiedInboxOptions['readSubagents']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let result: SubagentStoreRead;
+  try { result = read({ dir: options.subagentStoreDir }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const items = result.records
+    .filter(record => SUBAGENT_UNSETTLED_STATES.has(record.state))
+    .map((record): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `subagents:${record.id}`,
+      source: 'subagents',
+      kind: 'subagent-plan',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Subagent ${record.id}: ${record.state}`, TITLE_MAX),
+      detail: oneLine(`parent ${record.parent_id} · depth ${record.depth} · tier ${record.tier}` +
+        ` · lane ${record.lane ?? 'unrouted'}${record.model === null ? '' : ` · ${record.model}`}` +
+        ` · scope ${record.write_scope.join(' ') || 'none'}` +
+        ` · ${record.reason_codes.join(', ') || 'no reasons'}`, DETAIL_MAX) || null,
+      since: record.created_at,
+      expiresAt: null,
+      act: [`phm subagent result ${record.id}`, `phm subagent list --parent ${record.parent_id}`],
+    }));
+  const degraded = result.truncated || result.unreadable > 0;
+  return { report: { state: degraded ? 'degraded' : 'healthy', pending: items.length }, items };
+}
+
 function gmailItems(read: typeof readGmailArchivePlanLatest, runsDir: string | undefined): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const dir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let latest: ReturnType<typeof readGmailArchivePlanLatest> = null;
@@ -2238,19 +3865,28 @@ const PROPOSAL_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
  * await a reply and never list, matching the dispatch split. `since` and
  * `expiresAt` come from the same age-start and TTL rule
  * `expireStaleRequests` applies, so a request about to age out ranks as the
- * deadline it really is. An unreadable store reports 'unavailable'; a
- * missing one 'missing' — never an empty queue passed off as fact.
+ * deadline it really is. The store read covers only the newest
+ * STORE_READ_BYTES tail: a `windowed` read leaves older records
+ * unobserved, and a read that skipped damaged rows leaves records
+ * unobserved inside the window, so the source reports 'degraded' — the
+ * items found are real and list while `pending` stays the observed floor,
+ * never a complete count passed off as fact (the same rule the proposals
+ * and slack sources apply to truncated coverage). An unreadable store
+ * reports 'unavailable'; a missing one 'missing' — never an empty queue
+ * passed off as fact.
  */
 function requestItems(read: typeof readCommsRequests, now: () => number, ttlOverride?: number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   let result: CommsRequestsRead;
   try { result = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   if (result.status === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
   if (result.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  const state: UnifiedInboxSourceState =
+    result.windowed === true || (result.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
   // A malformed store row must never take the whole inbox down.
   const candidates = result.requests.filter(r =>
     r !== null && typeof r === 'object' &&
     (r.type === 'question' || r.type === 'approval') && (r.status === 'pending' || r.status === 'sent'));
-  if (candidates.length === 0) return { report: { state: 'healthy', pending: 0 }, items: [] };
+  if (candidates.length === 0) return { report: { state, pending: pendingCount(state, 0) }, items: [] };
   const nowMs = now();
   const ttlMs = ttlOverride ?? requestTtlMs();
   const items = candidates.map((r): Omit<UnifiedInboxItem, 'priority'> => {
@@ -2276,7 +3912,7 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
       act,
     };
   });
-  return { report: { state: 'healthy', pending: items.length }, items };
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
 /**
@@ -2376,8 +4012,11 @@ function proposalItems(read: NonNullable<UnifiedInboxOptions['readInboxProposals
  * never a guessed deadline. Repeated failed ingests of the same Slack
  * message (an outage retrying) collapse to the newest row — one pending
  * thing, one item. Source state is the journal read's own (`ok`, `missing`,
- * `degraded`), never fabricated; a throwing read reports 'unavailable',
- * never an empty list passed off as fact.
+ * `degraded`), never fabricated; an `ok` read whose bounded projection
+ * omitted valid stored rows (`projectionOmitted`) also reports 'degraded' —
+ * the pending count is then a floor over the retained window, not the whole
+ * journal. A throwing read reports 'unavailable', never an empty list
+ * passed off as fact.
  */
 function slackItems(read: NonNullable<UnifiedInboxOptions['readSlackJournal']>,
   options: UnifiedInboxOptions, now: () => number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -2385,7 +4024,8 @@ function slackItems(read: NonNullable<UnifiedInboxOptions['readSlackJournal']>,
   try {
     journal = read({ ...(options.runsDir !== undefined ? { runsDir: options.runsDir } : {}), limit: 4096 });
   } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
-  const state: UnifiedInboxSourceState = journal.state === 'ok' ? 'healthy'
+  const state: UnifiedInboxSourceState = journal.state === 'ok'
+    ? (journal.projectionOmitted === true ? 'degraded' : 'healthy')
     : journal.state === 'missing' ? 'missing' : 'degraded';
   const nowMs = now();
   const latest = new Map<string, SlackObservation>();
@@ -2683,6 +4323,1092 @@ function leaderNetworkItems(read: NonNullable<UnifiedInboxOptions['readLeaderNet
 }
 
 /**
+ * Leader replies to Mason still owed a proven iMessage delivery — the send
+ * ledger `<imessageStateDir>/leader-sent.jsonl` `sendLeaderReplies` appends,
+ * read through `readLeaderRepliesLedger`'s last-status-per-hash fold (the
+ * same fold `readClaimed` applies, so the projection can never disagree with
+ * what the next pass does). A `failed` last row lists as warn
+ * `leader-reply-failed` — the send provably did not land and the next live
+ * `phm imessage replies` pass retries it; a stale `pending` last row lists
+ * as warn `leader-reply-orphaned` — the process died between claim and
+ * outcome, `readClaimed` counts it as sent forever, and no pass ever retries
+ * it. Fresh pending rows may be in flight and never list; `sent`/`baseline`
+ * are resolved. Each item names the reply through the bounded outbox read
+ * the sender uses — a scrubbed snippet and outbox stamp when the read still
+ * holds the text, an honest "not in the current outbox read" when it does
+ * not — `since` the first recorded attempt, `expiresAt` null. Agent work —
+ * a pass retry or a deliberate re-post — never Mason-blocking. `missing` is
+ * a verified-absent ledger, `degraded` a truncated read or one with skipped
+ * damaged rows whose pending is a stated lower bound, `unavailable`/a
+ * throwing seam — never an empty list passed off as fact.
+ */
+async function leaderReplyItems(
+  read: NonNullable<UnifiedInboxOptions['readLeaderReplies']>,
+  options: UnifiedInboxOptions, now: () => number,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let result: LeaderRepliesLedgerRead;
+  try { result = await read({ runsDir: options.runsDir, now: () => now() }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing' || result.state === 'unavailable') {
+    return { report: { state: result.state, pending: pendingCount(result.state, 0) }, items: [] };
+  }
+  const items = result.items.map((entry): Omit<UnifiedInboxItem, 'priority'> => {
+    const orphaned = entry.state === 'orphaned';
+    const snippet = entry.reply ? oneLine(entry.reply.text, 120) : '';
+    const where = entry.reply
+      ? `${entry.reply.at !== '' ? ` · outbox ${entry.reply.at}` : ''}`
+      : ' · reply text not in the current outbox read';
+    return {
+      id: `leader-replies:${entry.hash}`,
+      source: 'leader-replies',
+      kind: orphaned ? 'leader-reply-orphaned' : 'leader-reply-failed',
+      // A leader reply Mason never provably received on iMessage is agent
+      // work to retry or re-post — warn, never blocking.
+      severity: 'warn',
+      blocking: false,
+      title: orphaned ? 'iMessage leader reply unconfirmed' : 'iMessage leader reply failed',
+      detail: oneLine(
+        (snippet !== '' ? `"${snippet}"` : 'reply text unresolved') + where +
+        (orphaned
+          ? ` · claimed ${entry.claimedAt ?? 'at an unrecorded time'} · no outcome ever recorded — the dedupe read counts it as sent, so no pass retries it`
+          : ` · failed after ${entry.failedAttempts} recorded send attempt${entry.failedAttempts === 1 ? '' : 's'} · awaiting the next live replies pass`),
+        DETAIL_MAX) || null,
+      since: entry.since,
+      expiresAt: null,
+      act: orphaned
+        ? ['phm imessage replies --json', 'phm leader replies --json', 'phm comms send-owner --text "<same reply text>"']
+        : ['phm imessage replies --json', 'phm leader replies --json'],
+    };
+  });
+  // A seam or ledger read that counted skipped damaged rows degrades the
+  // source even when it still labels itself 'healthy' — partial coverage
+  // never passes as a complete read.
+  const state = result.state === 'healthy' && result.skipped > 0 ? 'degraded' : result.state;
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
+ * The advisory coordination ledger's (`fleet.coordination.v1`) whole pending
+ * surface — a store no other source reads: bus, mailbox and board cover the
+ * agent bus and shared board, while coordination mail, assignments and
+ * return intents live only in `~/.ashlr/fleet/coordination.jsonl`, reachable
+ * today solely through `phm fleet coordination inbox|board|returns` and the
+ * fleet_coordination_* MCP tools. `readFleetCoordinationPending` replays the
+ * ledger exactly like `readFleetBoard` but projects all three pending
+ * classes atomically and never takes the reaping mutation path, so the read
+ * cannot append an expiry row. Live messages list as info
+ * `coordination-message` — the body is the mail content, `since`/`expiresAt`
+ * the record's own stamps, and the act is the addressed agent's inbox (or
+ * the board for `all` broadcasts, which every agent inbox carries). Live
+ * assignment proposals list as info `coordination-assignment` — advisory
+ * offers (`executionAuthorized:false`) that never spawn work, so they never
+ * block; the assignee's inbox is the act. Unpublished RESULT intents — a
+ * claim concluded `intended` whose receipt `postFleetMessage` never landed,
+ * the `released-unposted` class `returnFleetClaim` reports once — list as
+ * warn `coordination-return-unposted`: the claim is already released, so no
+ * board, claims or returns read names it, and the intent dies silently at
+ * expiry unless the owner-held lease retries `phm fleet coordination
+ * return`. The item names claim id, returning agent, receipt stamps and a
+ * scrubbed receipt snippet; lease material never enters the projection.
+ * `missing` is a verified-absent ledger, `unknown`/a throwing read
+ * `unavailable` — never an empty backlog passed off as fact.
+ */
+function coordinationItems(read: NonNullable<UnifiedInboxOptions['readFleetCoordination']>): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let pending: FleetCoordinationPending;
+  try { pending = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (pending.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (pending.state !== 'known') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const message of pending.messages) {
+    items.push({
+      id: `coordination:message-${message.id}`,
+      source: 'coordination',
+      kind: 'coordination-message',
+      severity: 'info',
+      blocking: false,
+      title: oneLine(message.body, TITLE_MAX) || `Coordination mail to ${message.to}`,
+      detail: oneLine(`from ${message.from} · to ${message.to}`, DETAIL_MAX) || null,
+      since: iso(message.at),
+      expiresAt: iso(message.expiresAt),
+      act: message.to === 'all'
+        ? ['phm fleet coordination board --json']
+        : [`phm fleet coordination inbox --agent ${message.to} --json`],
+    });
+  }
+  for (const proposal of pending.proposals) {
+    items.push({
+      id: `coordination:assignment-${proposal.id}`,
+      source: 'coordination',
+      kind: 'coordination-assignment',
+      severity: 'info',
+      blocking: false,
+      title: oneLine(proposal.task, TITLE_MAX) || `Coordination assignment ${proposal.id}`,
+      detail: oneLine(`advisory — no execution authority · ${proposal.repo} · to ${proposal.to}`, DETAIL_MAX) || null,
+      since: iso(proposal.at),
+      expiresAt: iso(proposal.expiresAt),
+      act: [`phm fleet coordination inbox --agent ${proposal.to} --json`],
+    });
+  }
+  for (const ret of pending.returns) {
+    items.push({
+      id: `coordination:return-${ret.id}`,
+      source: 'coordination',
+      kind: 'coordination-return-unposted',
+      // A recorded RESULT receipt whose publish never landed — agent work to
+      // reconcile before the intent expires, never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Unposted coordination RESULT · claim ${ret.id}`, TITLE_MAX),
+      detail: oneLine(
+        `returning agent ${ret.agent} · recorded ${iso(ret.at)} · receipt publish never landed — ` +
+        `the claim owner retries \`phm fleet coordination return ${ret.id} --agent ${ret.agent} --lease <lease>\``,
+        DETAIL_MAX) || null,
+      since: iso(ret.at),
+      expiresAt: iso(ret.message.expiresAt),
+      act: ['phm fleet coordination board --json'],
+    });
+  }
+  return { report: { state: 'healthy', pending: items.length }, items };
+}
+
+/**
+ * The claim-store drift verdict's (`fleet.claim-drift.v1`) disagreeing rows —
+ * the one claim-correctness surface no other source reads: `agents bus
+ * status` reports only the verdict's counts, `phm fleet claim-drift` is a
+ * verb an agent must already know to run, and the bus/mailbox/board sources
+ * each consult ONE of the two claim stores, so a live lease the other store
+ * never recorded — or a pair whose owners disagree — is invisible to every
+ * pending view until the lease lapses. `mutateBusWorkClaim` writes the bus
+ * claims table and the coordination table one after the other, so a crash
+ * or settle failure between the writes leaves them disagreeing: a bus-only
+ * row is a lease the coordination overlap check cannot see (a second
+ * acquire could double-grant), a coord-only row a `queue:<id>` lease the
+ * bus claims journal never recorded, and an owner-mismatch pair the same
+ * lease showing two different holders. `readClaimStoreDrift` compares only
+ * live rows and never throws; UNKNOWN — a store that could not be read —
+ * reports 'unavailable' with a null pending, never an empty verdict passed
+ * off as fact (the row arrays are empty by construction whenever a side is
+ * unreadable), and VERIFIED with both stores absent is 'missing'
+ * (verified-empty). Each row lists as a warn — agent work to reconcile
+ * before the lease expires, never Mason-blocking — `since` the claim
+ * coordinate's recorded receipt time (null when a coord row's sourceId
+ * tail cannot be parsed — unknown stays unknown) and `expiresAt` the
+ * lease deadline that ends the disagreement. Items name the envelope id,
+ * owner labels, cursor and stamps only — claim keys beyond `queue:<id>`
+ * and fencing material never leave the read, and no job citation is
+ * provable from a drift row, so `--job` never matches.
+ */
+function claimDriftItems(read: NonNullable<UnifiedInboxOptions['readClaimDrift']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let drift: ClaimStoreDrift;
+  try { drift = read({ root: options.busRoot, now: (options.now ?? Date.now)() }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (drift.state === 'UNKNOWN') return { report: { state: 'unavailable', pending: null }, items: [] };
+  // The drift read reports an unparseable coord sourceId tail as the epoch;
+  // that is "unknown", not a 1970 appearance time.
+  const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
+  const sinceOf = (row: ClaimDriftRow): string | null => row.receivedAt === EPOCH_ISO ? null : row.receivedAt;
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const row of drift.busOnly) {
+    items.push({
+      id: `claim-drift:bus:${row.id}:${row.cursor}:${row.receivedAt}`,
+      source: 'claim-drift',
+      kind: 'claim-drift-bus',
+      // A live lease only the bus claims table recorded — the coordination
+      // overlap check cannot see it, so a second acquire could double-grant;
+      // agent work to reconcile before the lease lapses, never Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Claim drift · bus-only lease on ${row.id}`, TITLE_MAX),
+      detail: oneLine(`bus claims table holds a live lease coordination does not · owner ${row.owner} · cursor ${row.cursor} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
+      since: sinceOf(row),
+      expiresAt: row.leaseUntil,
+      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`],
+    });
+  }
+  for (const row of drift.coordOnly) {
+    items.push({
+      id: `claim-drift:coord:${row.id}:${row.cursor}:${row.receivedAt}`,
+      source: 'claim-drift',
+      kind: 'claim-drift-coordination',
+      // A live `queue:<id>` lease only the coordination table recorded — the
+      // bus claims journal never saw the acquire; agent work, never
+      // Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Claim drift · coordination-only lease on ${row.id}`, TITLE_MAX),
+      detail: oneLine(`coordination table holds a live queue:${row.id} lease the bus claims table does not · owner ${row.owner} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
+      since: sinceOf(row),
+      expiresAt: row.leaseUntil,
+      act: ['phm fleet claim-drift --json', `phm agents bus claim list --key queue:${row.id}`],
+    });
+  }
+  for (const row of drift.ownerMismatch) {
+    items.push({
+      id: `claim-drift:owner:${row.id}:${row.cursor}:${row.receivedAt}`,
+      source: 'claim-drift',
+      kind: 'claim-drift-owner',
+      // The same live lease shows two different holders depending which
+      // store an agent consults — agent work to reconcile, never
+      // Mason-blocking.
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Claim drift · owner mismatch on ${row.id}`, TITLE_MAX),
+      detail: oneLine(`bus owner ${row.busOwner ?? row.owner} vs coordination owner ${row.coordOwner ?? 'unknown'} · lease until ${row.leaseUntil}`, DETAIL_MAX) || null,
+      since: sinceOf(row),
+      expiresAt: row.leaseUntil,
+      act: ['phm fleet claim-drift --json', `phm agents bus show ${row.id}`, `phm agents bus claim list --key queue:${row.id}`],
+    });
+  }
+  // VERIFIED with both claim stores absent is a verified-empty pair — the
+  // same 'missing' state every other never-used store reports.
+  const state: UnifiedInboxSourceState =
+    drift.state === 'VERIFIED' && drift.bus === 'missing' && drift.coordination === 'missing' ? 'missing' : 'healthy';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
+ * The outbound send gate every local bus write, claim and send passes
+ * through — `localWriteGate`/`localBusHold`'s two inspections: the
+ * kill-switch sentinel (`readKillSwitch`) and the comms soft-pause flag
+ * (`probePauseState`), the same reads `agents bus status`'s `sendGate`
+ * section serves, so the two surfaces can never disagree. Until now the
+ * gate was invisible here: pending items kept listing while every write
+ * verb refused, and an agent had to already know `agents bus status` to
+ * learn why nothing could drain. An engaged kill switch lists as
+ * `send-gate-kill`, a set pause flag as `send-gate-pause` — each naming
+ * the gate and its verdict; an uninspectable or unsafe gate file lists
+ * the same kind one severity band lower, because the send path fails
+ * closed and refuses as if engaged while the probe honestly reports
+ * unknown rather than calling it a decision someone made. `since` is the
+ * pause flag's recorded start — the sentinel keeps no provable time, so
+ * kill items and unparseable flags stay null — and `expiresAt` stays
+ * null: a gate waits for its release, never a guessed deadline. Both
+ * gates clear is a verified-open source with a real zero; either probe's
+ * own unknown verdict degrades the source — unknown stays unknown, never
+ * an open gate passed off as fact. The reads are total by contract and
+ * each keeps its own try, matching the bus-status probe, so one throwing
+ * read cannot hide the other's verdict — a throw synthesizes the same
+ * 'unknown' verdict the fail-closed send path applies.
+ */
+function sendGateItems(readKill: NonNullable<UnifiedInboxOptions['readKillSwitch']>,
+  probePause: NonNullable<UnifiedInboxOptions['probePause']>): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  let kill: KillSwitchReadResult;
+  try { kill = readKill(); }
+  catch { kill = { state: 'unknown', sourceState: 'degraded', reason: 'uninspectable', path: '', errorCode: null }; }
+  let pause: PauseProbe;
+  try { pause = probePause(); }
+  catch { pause = { state: 'unknown', since: null, reason: 'could not be checked' }; }
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  if (kill.state !== 'inactive') {
+    const engaged = kill.state === 'active';
+    items.push({
+      id: 'send-gate:kill',
+      source: 'send-gate',
+      kind: 'send-gate-kill',
+      // A positively engaged sentinel halts every claim and send — the
+      // same fleet-wide blockage the refused work feed ranks high; an
+      // unproven one still refuses but cannot be called a decision.
+      severity: engaged ? 'high' : 'warn',
+      blocking: false,
+      title: engaged ? 'Kill switch engaged — bus writes held' : 'Kill switch state unknown — writes refused',
+      detail: oneLine(engaged
+        ? 'the kill-switch sentinel is present — claims, sends and every local bus write refuse until it is released'
+        : `the sentinel could not be inspected (${kill.reason}) — the send gate fails closed and refuses writes as if engaged`, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      act: engaged
+        ? ['phm fleet resume', 'phm agents bus status --json', 'phm fleet status']
+        : ['phm agents bus status --json', 'phm fleet status'],
+    });
+  }
+  if (pause.state !== 'clear') {
+    const paused = pause.state === 'paused';
+    const sinceMs = paused && pause.since !== null && Number.isFinite(pause.since) ? pause.since : null;
+    items.push({
+      id: 'send-gate:pause',
+      source: 'send-gate',
+      kind: 'send-gate-pause',
+      severity: paused ? 'high' : 'warn',
+      blocking: false,
+      title: paused ? 'Comms pause set — bus writes held' : 'Comms pause state unknown — writes refused',
+      detail: oneLine(paused
+        ? `the comms pause flag is set${sinceMs === null ? '' : ` since ${iso(sinceMs)}`} — claims, sends and every local bus write refuse until it clears`
+        : `pause.json could not be inspected (${pause.reason ?? 'unknown'}) — the send gate fails closed and refuses writes as if paused`, DETAIL_MAX) || null,
+      since: sinceMs === null ? null : iso(sinceMs),
+      expiresAt: null,
+      act: ['phm agents bus status --json', 'phm fleet status'],
+    });
+  }
+  const state: UnifiedInboxSourceState =
+    kill.state === 'unknown' || pause.state === 'unknown' ? 'degraded' : 'healthy';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/** Compact wait label for a queue job's recorded age: `42s`, `18m`, `5h12m`, `3d4h`. */
+const queueWaitLabel = (ageS: number): string => {
+  if (ageS < 90) return `${ageS}s`;
+  const minutes = Math.floor(ageS / 60);
+  if (minutes < 90) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return minutes % 60 === 0 ? `${hours}h` : `${hours}h${minutes % 60}m`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 === 0 ? `${days}d` : `${days}d${hours % 24}h`;
+};
+
+/**
+ * READY jobs in the dispatch router queue (`<runsDir>/queue/router-queue.md`)
+ * that no recorded LAUNCH in `dispatch-events.log` proves ever started — the
+ * same `readStuckQueue` read `phm queue stuck` and the desktop Queue view
+ * serve, so this source and those surfaces can never disagree. Until now the
+ * dispatch queue's stuck backlog had no inbox surface: work sitting READY
+ * while every bus, board, feed and coordination read shows nothing was
+ * invisible to the one view an agent checks for work. Each unlaunched READY
+ * row lists as a warn `router-queue-job` — agent coordination work, never
+ * Mason-blocking — naming the job id (the same label `phm queue` verbs
+ * take), `since` the enqueue epoch or first dispatch-event time the wait is
+ * measured from and `expiresAt` null: a queued job waits for a lane, never
+ * a guessed deadline. `age_s` is whole seconds, so `since` reconstructs the
+ * recorded start within a second of rounding; `age: 'unknown'` — neither an
+ * enqueue epoch nor a dispatch event — leaves `since` null rather than
+ * guessing. The job id is the item's own citation, so `--job` matches. A
+ * missing events log degrades the source — every READY row still lists but
+ * its launch state is unproven and the detail says so; a missing queue file
+ * is 'missing' (verified-empty) and an unreadable one 'unavailable', never
+ * an empty queue passed off as fact.
+ */
+async function routerQueueItems(read: NonNullable<UnifiedInboxOptions['readRouterQueue']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: RouterQueueStuckRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const nowMs = (options.now ?? Date.now)();
+  const degraded = result.state === 'degraded';
+  const items = result.jobs.map((job): Omit<UnifiedInboxItem, 'priority'> => {
+    const ageMs = typeof job.age_s === 'number' && Number.isSafeInteger(job.age_s) && job.age_s >= 0
+      ? job.age_s * 1000 : null;
+    return {
+      id: `router-queue:${job.id}`,
+      source: 'router-queue',
+      kind: 'router-queue-job',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Router job ${job.id} has no recorded launch`, TITLE_MAX),
+      detail: oneLine(`READY in queue/router-queue.md · ${ageMs === null ? 'wait age unknown' : `waiting ${queueWaitLabel(job.age_s!)}`}${degraded ? ' · launch evidence unavailable — may already have launched' : ''}`, DETAIL_MAX) || null,
+      since: ageMs === null ? null : iso(nowMs - ageMs),
+      expiresAt: null,
+      jobIds: [job.id],
+      act: ['phm queue stuck', 'phm fleet unfed --json', 'phm queue'],
+    };
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real router-queue read: `readStuckQueue` on the shared runs dir. An
+ * absent `queue/router-queue.md` is 'missing' — verified-empty, no READY rows
+ * can exist — while any other read failure is 'unavailable', never an empty
+ * queue passed off as fact. A missing `dispatch-events.log` is not a throw:
+ * the read reports `eventsAvailable: false` and the source degrades, since
+ * every listed job's launch state is then unproven. */
+async function readRouterQueueSource(options: { runsDir?: string; now?: () => number }): Promise<RouterQueueStuckRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    const { jobs, eventsAvailable } = await readStuckQueue(dir, options.now?.() ?? Date.now());
+    return { state: eventsAvailable ? 'healthy' : 'degraded', jobs };
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', jobs: [] };
+  }
+}
+
+/**
+ * Running jobs that are not really running — dispatchd run markers
+ * (`queue/run/<job>.line` open, `.fin` absent) whose recorded pid is gone
+ * (GHOST) or whose log has been silent past the stuck bound (STUCK) — the
+ * same `readStuckJobs`/`jobs.stuck.v1` read `phm jobs stuck` and the
+ * `--stuck` pass of `phm fleet stray-stop` serve, so this source and those
+ * surfaces can never disagree. Until now a dead or hung job held its
+ * lane's running count — every status, vitals and capacity read inflated —
+ * while no pending surface named it: the bus, feed, board, queue and
+ * channel sources all look at work not yet claimed or refused, never at
+ * markers that claim a run which is not happening. Each row lists as a
+ * warn `stuck-ghost`/`stuck-job` naming the job id (the same label
+ * `phm jobs stuck` prints), `since` the recorded start reconstructed at
+ * the report's whole-minute precision (`age_min` floors to minutes, so
+ * the reconstructed start can sit up to a minute late; `age_min` null —
+ * the marker kept no start — leaves `since` null rather than guessing)
+ * and `expiresAt` null: a lying marker waits for stray-stop or a finish,
+ * never a guessed deadline. The job id is the item's own citation, so
+ * `--job` matches. The read itself never writes: closing a ghost marker
+ * or stopping a stuck job is `phm fleet stray-stop --stuck --apply`'s
+ * job, which the self-tick also runs.
+ */
+async function jobsStuckItems(read: NonNullable<UnifiedInboxOptions['readJobsStuck']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: JobsStuckSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const nowMs = (options.now ?? Date.now)();
+  const items = result.jobs.map((job): Omit<UnifiedInboxItem, 'priority'> => {
+    const ageMin = typeof job.age_min === 'number' && Number.isFinite(job.age_min) && job.age_min >= 0
+      ? job.age_min : null;
+    const ghost = job.kind === 'ghost';
+    return {
+      id: `jobs-stuck:${job.job}`,
+      source: 'jobs-stuck',
+      kind: ghost ? 'stuck-ghost' : 'stuck-job',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(ghost
+        ? `Job ${job.job} counted running but its process is gone`
+        : `Job ${job.job} running with a silent log`, TITLE_MAX),
+      detail: oneLine(`lane ${job.lane} · ${ageMin === null ? 'age unknown' : `age ${queueWaitLabel(ageMin * 60)}`} · last log ${job.last_log_at ?? 'none'} · ${job.why}`, DETAIL_MAX) || null,
+      since: ageMin === null ? null : iso(nowMs - ageMin * 60_000),
+      expiresAt: null,
+      jobIds: [job.job],
+      act: ['phm jobs stuck', 'phm fleet stray-stop --stuck --apply'],
+    };
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real jobs-stuck read: `readStuckJobs` on the shared runs dir. The
+ * read itself never throws — an unlistable marker directory comes back
+ * `known:false`, which this maps by probing `queue/run`: verified absent
+ * is 'missing' (no job can count as running, so nothing can be stuck),
+ * anything else is 'unavailable' — the stuck set is unknown, never an
+ * empty list passed off as fact. */
+async function readJobsStuckSource(options: { runsDir?: string; now?: () => number }): Promise<JobsStuckSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const report: StuckJobsReport = await readStuckJobs({ runsDir: dir, now: options.now });
+  if (report.known) return { state: 'healthy', jobs: report.stuck };
+  try {
+    lstatSync(join(dir, 'queue', 'run'));
+    return { state: 'unavailable', jobs: [] };
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', jobs: [] };
+  }
+}
+
+/**
+ * PARKED rows in the dispatch ready queue — the same `readFleetQueue`
+ * `depDetail` projection `phm fleet queue-parked`, `phm fleet parked` and
+ * the autopilot's `stale-parked-deps` gap serve, so this source and those
+ * surfaces can never disagree. Each dependency-gated row lists once under
+ * its own state: gates still lacking a MERGED outcome list as info
+ * `parked-dep-waiting` (queued work correctly waiting on named jobs), a
+ * row whose gates ALL merged yet was never unparked lists as warn
+ * `parked-dep-stale` (stuck work — the auto-unpark pass should have freed
+ * it). `jobIds` carries the parked job's own id plus the gate ids the
+ * detail names, so `--job` finds the row under the parked job and under
+ * every job it waits on. Every non-dependency parked reason+lane group
+ * lists once as info `parked-group` — the same rollup those reads print —
+ * with `jobIds` the group's own listed job ids. `since`/`expiresAt` stay
+ * null throughout: ready.tsv rows keep no park timestamp and a parked job
+ * waits for its gates or an unpark pass, never a guessed deadline; no item
+ * is Mason-blocking.
+ */
+async function queueParkedItems(read: NonNullable<UnifiedInboxOptions['readQueueParked']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: QueueParkedRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const degraded = result.state === 'degraded'
+    ? ' · ready.tsv read degraded — the parked set may be incomplete' : '';
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [
+    ...result.waiting.map((row): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `queue-parked:${row.job}`,
+      source: 'queue-parked',
+      kind: 'parked-dep-waiting',
+      severity: 'info',
+      blocking: false,
+      title: oneLine(`Job ${row.job} parked on unmet dependency gates`, TITLE_MAX),
+      detail: oneLine(`lane ${row.lane ?? 'unknown'} · waiting on gates ${row.unmet.join(', ')} — no MERGED outcome recorded${degraded}`, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      ...jobIdsField([row.job, ...row.unmet]),
+      act: ['phm fleet queue-parked', 'phm fleet autopilot --once'],
+    })),
+    ...result.stale.map((row): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `queue-parked:${row.job}`,
+      source: 'queue-parked',
+      kind: 'parked-dep-stale',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Job ${row.job} parked past merged dependency gates`, TITLE_MAX),
+      detail: oneLine(`lane ${row.lane ?? 'unknown'} · all gates MERGED (${row.gates.join(', ')}) yet the row was never unparked — a stale-park signal${degraded}`, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      ...jobIdsField([row.job, ...row.gates]),
+      act: ['phm fleet queue-parked', 'phm fleet autopilot --once'],
+    })),
+    // Every other parked reason lists once per reason+lane group — the same
+    // rollup `phm fleet queue-parked`'s `parked REASON (lane): count [jobs]`
+    // lines print — so a BYHAND/HOLD/MERGERATE backlog is visible here too,
+    // not only the dependency-gated rows above. `count` is the group's true
+    // total while `jobs` is the projection's own eight-id cap, so the detail
+    // names the overflow rather than passing the listed ids off as the set.
+    ...result.groups.map((group): Omit<UnifiedInboxItem, 'priority'> => ({
+      id: `queue-parked:${group.reason}:${group.lane ?? 'unknown'}`,
+      source: 'queue-parked',
+      kind: 'parked-group',
+      severity: 'info',
+      blocking: false,
+      title: oneLine(`${group.count} job${group.count === 1 ? '' : 's'} parked ${group.reason}`, TITLE_MAX),
+      detail: oneLine(`lane ${group.lane ?? 'unknown'} · jobs ${group.jobs.join(', ')}${group.count > group.jobs.length ? ` · +${group.count - group.jobs.length} more` : ''} — parked under a non-dependency reason, never a gate wait or stale park${degraded}`, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      ...jobIdsField(group.jobs),
+      act: ['phm fleet queue-parked', 'phm fleet parked'],
+    })),
+  ];
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real queue-parked read: `readFleetQueue` with `depDetail` on the
+ * shared runs dir — the same bounded read `phm fleet queue-parked` and the
+ * autopilot's `stale-parked-deps` gap serve. The projection never throws
+ * on an absent or unreadable store: `sources.ready` carries the verdict —
+ * 'missing' a verified-absent `ready.tsv` (no parked rows can exist),
+ * 'degraded' a partial read (the listed rows are a floor) — and any throw
+ * is 'unavailable', never an empty queue passed off as fact. */
+async function readQueueParkedSource(options: { runsDir?: string; now?: () => number }): Promise<QueueParkedRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    const view: FleetQueueV1 = await readFleetQueue({ runsDir: dir, depDetail: true, now: options.now });
+    const ready = view.sources.ready;
+    const state: UnifiedInboxSourceState = ready === 'missing' ? 'missing'
+      : ready === 'degraded' ? 'degraded' : 'healthy';
+    return { state, waiting: view.unmetDeps ?? [], stale: view.metDeps ?? [],
+      groups: view.groups.filter((group) => !isDependencyParkedReason(group.reason)) };
+  } catch {
+    return { state: 'unavailable', waiting: [], stale: [], groups: [] };
+  }
+}
+
+/** A fix PR stuck this long lists 'high' — the same hour mark the web-ui
+ * needs-you strip's urgent band applies to the same rows. */
+const STUCK_FIX_HIGH_MINUTES = 60;
+
+/**
+ * Guardian FIXUP-MAIN jobs whose published pull request never reached a
+ * terminal outcome — the same `findStuckFixes`/`readStuckFixes` fold `phm
+ * fleet stuck-fixes`, `phm fleet main-health`, the verse runs-history
+ * `stuck-fixes` route and the web-ui needs-you strip serve, over
+ * `<runsDir>/metrics/jobs.jsonl`, so this source and those surfaces can
+ * never disagree. Until now a fix PR sitting open past the 20-minute
+ * terminal-outcome bound had no item-level surface here: the jobs-stuck
+ * source reads run markers, the queue sources read ready/router rows, and
+ * every bus/feed/board read looks at work not yet claimed — while a
+ * guardian fix that published and then stalled was invisible to the one
+ * view an agent checks for work. Each stuck row lists once as a
+ * `stuck-fix` — warn, 'high' once the PR has been stuck an hour, the
+ * same escalation the needs-you strip applies — naming the repo
+ * ('unknown repo' when no repo is on record), the PR url and the job
+ * id, `since`
+ * the recorded publish time and `expiresAt` null: a stuck fix waits for
+ * a merge or close decision, never a guessed deadline. The job id is the
+ * item's own citation, so `--job` matches. `phm fleet main-health`'s own
+ * rule applies — a verified-absent ledger means no fix PR was ever
+ * published, so 'missing' (verified-empty); a ledger that exists but
+ * cannot be folded is 'unavailable' — the stuck set is unknown, never an
+ * empty list passed off as fact.
+ */
+async function stuckFixItems(read: NonNullable<UnifiedInboxOptions['readStuckFixes']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: StuckFixesSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = result.stuck.map((fix): Omit<UnifiedInboxItem, 'priority'> => ({
+    id: `stuck-fixes:${fix.job}`,
+    source: 'stuck-fixes',
+    kind: 'stuck-fix',
+    severity: fix.ageMinutes >= STUCK_FIX_HIGH_MINUTES ? 'high' : 'warn',
+    blocking: false,
+    title: oneLine(`${fix.repo ?? 'unknown repo'} fix PR stuck ${fix.ageMinutes} min`, TITLE_MAX),
+    detail: oneLine(`job ${fix.job} · ${fix.prUrl} · no MERGED/CLOSED outcome recorded`, DETAIL_MAX) || null,
+    since: fix.publishedAt,
+    expiresAt: null,
+    jobIds: [fix.job],
+    act: ['phm fleet stuck-fixes', 'phm fleet main-health'],
+  }));
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real stuck-fixes read: `readStuckFixes` on the shared runs dir. The
+ * fold itself never throws — an unreadable ledger comes back `known:false`
+ * — so existence is probed first, the same convention `jobs-stuck` and
+ * `phm fleet main-health` apply: a verified-absent `metrics/jobs.jsonl`
+ * means no fix PR was ever published ('missing', verified-empty), while a
+ * ledger that exists but cannot be folded is 'unavailable' — the stuck
+ * set is unknown, never an empty list passed off as fact. */
+async function readStuckFixesSource(options: { runsDir?: string; now?: () => number }): Promise<StuckFixesSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    lstatSync(join(dir, 'metrics', 'jobs.jsonl'));
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', stuck: [] };
+  }
+  const report = await readStuckFixes({ runsDir: dir, now: options.now });
+  return report.known ? { state: 'healthy', stuck: report.stuck } : { state: 'unavailable', stuck: [] };
+}
+
+/**
+ * Finished work in kept worktrees that never became a pull request — the
+ * same `readStrandedWork`/`findStrandedWork` fold `phm fleet stranded`
+ * serves, over `<runsDir>/queue/status.json`'s kept list, the
+ * `metrics/jobs.jsonl` finish events, each job's `.publish` sidecar and
+ * the queue run markers, so this source and that surface can never
+ * disagree. Until now finished-but-unshipped work had no item-level
+ * surface here: the jobs-stuck source reads open run markers, the queue
+ * sources read ready/router rows, the stuck-fixes source reads published
+ * fix PRs, and every bus/feed/board read looks at work not yet claimed —
+ * while a job that finished with real changes and then stopped short of
+ * a PR (a publish abort, a safety-gate stop, an unexplained result) sat
+ * invisible in a kept worktree, its diff at risk of being reaped or
+ * forgotten. Each unrecovered stranded row lists once as a warn
+ * `stranded-worktree` naming the job id, `since` the recorded finish
+ * time (null when the ledger kept none — unknown stays unknown) and
+ * `expiresAt` null: a stranded job waits for a republish or re-run,
+ * never a guessed deadline; the job id is the item's own citation, so
+ * `--job` matches. Rows a later job already recovered — or a verify
+ * already proved on main — never list: their own next step says there
+ * is nothing to do. The kept-list rule `phm fleet stranded` itself
+ * reports applies — a verified-absent `queue/status.json` is 'missing'
+ * (no kept worktree can be listed, so no finished work can be
+ * stranded), a kept list that exists but cannot be read or a throwing
+ * read is 'unavailable' — the stranded set is unknown, never an empty
+ * list passed off as fact — and a known read with gaps (an unreadable
+ * metrics ledger leaves finish times and sizes unknown, so the listed
+ * rows are a floor) is 'degraded'.
+ */
+async function strandedWorkItems(read: NonNullable<UnifiedInboxOptions['readStrandedWork']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: StrandedWorkSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const items = result.items
+    .filter((item) => item.recovered_by === null && item.verify !== 'already_on_main')
+    .map((item): Omit<UnifiedInboxItem, 'priority'> => {
+      const cause = item.cause.replaceAll('_', ' ');
+      const size = item.diff_files === null ? 'size unknown'
+        : `${item.diff_files} files, ${item.diff_lines === null ? 'lines unknown' : `${item.diff_lines} lines`}`;
+      return {
+        id: `stranded-work:${item.job}`,
+        source: 'stranded-work',
+        kind: 'stranded-worktree',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`Job ${item.job} finished with changes but no pull request`, TITLE_MAX),
+        detail: oneLine(`${item.repo} · ${item.lane} lane · ${cause} · ${size} — ${item.next_step}`, DETAIL_MAX) || null,
+        since: item.finished_at,
+        expiresAt: null,
+        jobIds: [item.job],
+        act: item.cause === 'abort_after_push'
+          ? ['phm fleet stranded', 'phm fleet republish', 'phm fleet kept-worktrees']
+          : ['phm fleet stranded', 'phm fleet kept-worktrees'],
+      };
+    });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real stranded-work read: `readStrandedWork` on the shared runs
+ * dir, its kept-worktree fold mapped onto the unified source states —
+ * the same existence probe `jobs-stuck`/`stuck-fixes` apply: a
+ * verified-absent `queue/status.json` means no kept worktree can be
+ * listed, so no finished work can be stranded ('missing',
+ * verified-empty); a status file that exists but whose kept list cannot
+ * be read is 'unavailable' — the stranded set is unknown, never an
+ * empty list passed off as fact; and a known read carrying gaps — an
+ * unreadable metrics ledger leaves finish times and sizes unknown — is
+ * 'degraded', the listed rows a floor. The read itself never throws on
+ * missing files; a throwing read is 'unavailable' all the same. */
+async function readStrandedWorkSource(options: { runsDir?: string; now?: () => number }): Promise<StrandedWorkSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    lstatSync(join(dir, 'queue', 'status.json'));
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable', items: [] };
+  }
+  try {
+    const report = await readStrandedWork({ runsDir: dir, now: options.now?.() });
+    if (!report.known) return { state: 'unavailable', items: [] };
+    return { state: report.gaps.length > 0 ? 'degraded' : 'healthy', items: report.items };
+  } catch {
+    return { state: 'unavailable', items: [] };
+  }
+}
+
+/** Deep links per dispatch-stuck cause: a lane refusal is fixed by moving
+ * the row (`phm queue lane`), a worktree cleanup failure by inspecting the
+ * worktrees, and an unrecognised cause by reading the raw event lines —
+ * every item still leads with the `phm fleet stuck` diagnostic. */
+const dispatchStuckActs = (job: DispatchStuckJob): readonly string[] => {
+  if (job.cause === 'lane_refused_size' || job.cause === 'lane_refused_repo') {
+    return ['phm fleet stuck', `phm queue lane ${job.job} <lane>`, 'phm queue'];
+  }
+  if (job.cause === 'worktree_cleanup_failed') return ['phm fleet stuck', 'phm fleet worktrees', 'phm queue'];
+  return ['phm fleet stuck', 'phm fleet dispatch-events', 'phm queue'];
+};
+
+/**
+ * Queued jobs dispatch keeps refusing or failing — the same
+ * `findStuckJobs`/`readDispatchStuckJobs` fold `phm fleet stuck` and the
+ * `fleet.stuck.v1` row of `phm fleet vitals` serve, over the tail of
+ * `dispatch-events.log` plus the ready list's lane attribution, so this
+ * source and those surfaces can never disagree. Until now a job the
+ * dispatcher could never place — a lane refusing its size or repo every
+ * tick, a worktree cleanup that keeps failing — had no item-level surface
+ * here: the router-queue source lists only READY rows in
+ * `queue/router-queue.md`, the queue-parked source lists only PARKED
+ * rows, the jobs-stuck source reads run markers for jobs already
+ * launched, and every bus/feed/board read looks at work not yet claimed —
+ * while the refused job sat in the queue generating refusal events an
+ * agent had to already know to look for. Each stuck row lists once as a
+ * warn `dispatch-stuck` naming the job id — the same label `phm fleet
+ * stuck` prints — `since` the first recorded refusal or failure (the
+ * moment the stuck condition began) and `expiresAt` null: a refused job
+ * waits for a lane move or a queue edit, never a guessed deadline; the
+ * job id is the item's own citation, so `--job` matches. A degraded
+ * ready read still lists every event-proven job — the events log, not
+ * the ready list, proves the stuck set — but marks the source 'degraded'
+ * and says so in the detail: lane attribution is a floor, never a
+ * complete set.
+ */
+async function dispatchStuckItems(read: NonNullable<UnifiedInboxOptions['readDispatchStuck']>,
+  options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let result: DispatchStuckSourceRead;
+  try { result = await read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  if (result.state === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
+  if (result.state === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
+  const degraded = result.state === 'degraded'
+    ? ' · ready.tsv read degraded — lane may be misattributed' : '';
+  const items = result.jobs.map((job): Omit<UnifiedInboxItem, 'priority'> => {
+    const refused = job.kind.endsWith('_REFUSED');
+    return {
+      id: `dispatch-stuck:${job.job}`,
+      source: 'dispatch-stuck',
+      kind: 'dispatch-stuck',
+      severity: 'warn',
+      blocking: false,
+      title: oneLine(`Job ${job.job} cannot launch — dispatch keeps ${refused ? 'refusing' : 'failing'} it`, TITLE_MAX),
+      detail: oneLine(`lane ${job.lane ?? 'unknown'} · waiting ${queueWaitLabel(job.ageSeconds)} · ${job.events} events · ${job.kind}${job.reason ? ` ${job.reason}` : ''} · ${job.action}${degraded}`, DETAIL_MAX) || null,
+      since: job.firstSeen,
+      expiresAt: null,
+      jobIds: [job.job],
+      act: dispatchStuckActs(job),
+    };
+  });
+  return { report: { state: result.state, pending: pendingCount(result.state, items.length) }, items };
+}
+
+/** The real dispatch-stuck read: `readDispatchStuckJobs` on the shared
+ * runs dir — the same bounded read `phm fleet stuck` and the
+ * `fleet.stuck.v1` row of `phm fleet vitals` serve. `phm fleet stuck`'s
+ * own health rule applies — the event log is the only witness a job is
+ * being refused, so a missing or unreadable log leaves the stuck set
+ * unknown ('unavailable', pending null), never an empty list passed off
+ * as fact; a degraded ready read keeps every event-proven job but marks
+ * the source 'degraded' — lane attribution is a floor. */
+async function readDispatchStuckSource(options: { runsDir?: string; now?: () => number }): Promise<DispatchStuckSourceRead> {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  try {
+    const report: DispatchStuckRead = await readDispatchStuckJobs({ runsDir: dir }, options.now?.() ?? Date.now());
+    if (report.sources.events !== 'healthy') return { state: 'unavailable', jobs: [] };
+    return { state: report.sources.ready === 'degraded' ? 'degraded' : 'healthy', jobs: report.jobs };
+  } catch {
+    return { state: 'unavailable', jobs: [] };
+  }
+}
+
+/** The freshness bound a live invocation's verdict is judged against — the
+ * same 30-minute `maxAgeMs` `phm fleet apps-recovery-check` callers and the
+ * operator glance pass by convention: older than this with no terminal
+ * outcome, the run is 'stale' (silent), never 'healthy'. */
+const APPS_RECOVERY_MAX_AGE_MS = 30 * 60_000;
+/** A terminal-'failed' verdict lists only inside the same 24-hour window the
+ * apps-watch/apps-recovery-bus announcement envelopes carry as their TTL —
+ * the failure stays a pending incident while its announcement would still be
+ * live on the bus, then ages out of the view like the envelope itself. */
+const APPS_RECOVERY_FAILED_WINDOW_MS = 24 * 3_600_000;
+
+/** The app names an incident line carries — the same rule
+ * `appsRecoveryIncident` applies: apps whose retained observation is not
+ * provably running, falling back to the observed list, first three names
+ * plus a "+N" tail, 'apps' when the store kept none. */
+function appsRecoveryIncidentApps(row: AppsRecoverySourceRead['invocations'][number]): string {
+  const down = row.retainedObservedState?.filter(item => item.observedRunning !== true).map(item => item.app);
+  const names = down !== undefined && down.length > 0 ? down : row.observedApps ?? [];
+  return names.length === 0 ? 'apps'
+    : names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '');
+}
+
+/**
+ * Apps-watch supervision runs whose retained verdict is still an open
+ * incident — the same `readAppsRecoveryInvocations`/`appsRecoveryVerdict`
+ * fold `phm fleet apps-recovery-state`, `apps-recovery-check`,
+ * `apps-recovery-wait`, `apps-recovery-batch` and `phm fleet glance` serve,
+ * over `<runsDir>/bus-inbox`'s retained `apps-watch.*` events, so this
+ * source and those surfaces can never disagree. Until now a failing or
+ * silent supervision run had no item-level surface here: the bus source
+ * lists only pending envelopes, and the glance is a status line an agent
+ * had to already know to run — while a watch cycling against dead apps or
+ * one that stopped reporting sat invisible in the one view an agent checks
+ * for work. A live invocation (`terminalOutcome` null) whose verdict is
+ * 'unhealthy' lists as warn `apps-recovery-retrying` naming the apps still
+ * down, one 'stale' — silent past the freshness bound — as warn
+ * `apps-recovery-silent`; a 'terminal' verdict lists only on
+ * `terminalOutcome === 'failed'` inside the announcement window as high
+ * `apps-recovery-failed` — 'completed'/'cancelled' runs are finished
+ * history their summary already announced, and 'healthy'/'unknown'
+ * verdicts never fabricate an incident. `since` is the invocation's latest
+ * retained event time (null when none parses — unknown stays unknown);
+ * `expiresAt` is null for live rows — an unhealthy or silent run waits for
+ * repair, never a guessed deadline — or the announcement window's end for
+ * a failed one. The verdict is computed with the same `maxAgeMs` the
+ * check CLI and glance use; a truncated projection or one whose scan
+ * skipped damaged retained rows already answers 'unknown' for every live
+ * row, so only proven verdicts list. The invocation id is embedded in
+ * each act so one copy-paste probes exactly this run. No item names a
+ * job and none is Mason-blocking.
+ */
+function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecovery']>,
+  options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const nowMs = (options.now ?? Date.now)();
+  let projection: AppsRecoverySourceRead;
+  try { projection = read({ runsDir: dir, now: options.now }); }
+  catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const state: UnifiedInboxSourceState = projection.availability !== 'available' ? 'unavailable'
+    : projection.truncated || (projection.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
+  if (state === 'unavailable') return { report: { state, pending: null }, items: [] };
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  for (const row of projection.invocations) {
+    const verdict = appsRecoveryVerdict(projection, row.invocationId, APPS_RECOVERY_MAX_AGE_MS, nowMs);
+    const since = Number.isFinite(row.latestTime) ? iso(row.latestTime) : null;
+    const acts = [
+      `phm fleet apps-recovery-check --invocation ${row.invocationId} --max-age-ms ${APPS_RECOVERY_MAX_AGE_MS} --json`,
+      'phm fleet apps-recovery-state --json',
+    ];
+    if (verdict.verdict === 'unhealthy') {
+      items.push({
+        id: `apps-recovery:${row.invocationId}`,
+        source: 'apps-recovery',
+        kind: 'apps-recovery-retrying',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(`App recovery retrying: ${appsRecoveryIncidentApps(row)}`, TITLE_MAX),
+        detail: oneLine(`${row.consecutiveFailures} consecutive failed cycles · ${row.totalFailedCycles} total · invocation ${row.invocationId}`, DETAIL_MAX) || null,
+        since,
+        expiresAt: null,
+        act: acts,
+      });
+    } else if (verdict.verdict === 'stale') {
+      const silentMin = verdict.ageMs === null ? null : Math.floor(verdict.ageMs / 60_000);
+      items.push({
+        id: `apps-recovery:${row.invocationId}`,
+        source: 'apps-recovery',
+        kind: 'apps-recovery-silent',
+        severity: 'warn',
+        blocking: false,
+        title: oneLine(silentMin === null ? 'App recovery silent' : `App recovery silent for ${silentMin} min`, TITLE_MAX),
+        detail: oneLine(`no retained event inside the freshness window · invocation ${row.invocationId}`, DETAIL_MAX) || null,
+        since,
+        expiresAt: null,
+        act: acts,
+      });
+    } else if (verdict.verdict === 'terminal' && verdict.terminalOutcome === 'failed' &&
+      (!Number.isFinite(row.latestTime) || nowMs - row.latestTime <= APPS_RECOVERY_FAILED_WINDOW_MS)) {
+      items.push({
+        id: `apps-recovery:${row.invocationId}`,
+        source: 'apps-recovery',
+        kind: 'apps-recovery-failed',
+        severity: 'high',
+        blocking: false,
+        title: oneLine(`App recovery failed: ${appsRecoveryIncidentApps(row)}`, TITLE_MAX),
+        detail: oneLine(`terminal outcome failed · ${row.totalFailedCycles} failed cycles · invocation ${row.invocationId}`, DETAIL_MAX) || null,
+        since,
+        expiresAt: Number.isFinite(row.latestTime) ? iso(row.latestTime + APPS_RECOVERY_FAILED_WINDOW_MS) : null,
+        act: acts,
+      });
+    }
+  }
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/** The real apps-recovery read: `readAppsRecoveryInvocations` on the shared
+ * runs dir — the same bounded retained-history scan `phm fleet
+ * apps-recovery-state` serves. The projection never throws on a missing
+ * store (an absent bus-inbox reads 'available' with no events); a throwing
+ * seam is 'unavailable', never an empty incident list passed off as fact. */
+function readAppsRecoverySource(options: { runsDir?: string; now?: () => number }): AppsRecoverySourceRead {
+  const dir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  return readAppsRecoveryInvocations(dir);
+}
+
+/** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
+const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
+  channel === 'slack'
+    ? { label: 'Slack', acts: ['phm fleet channel-health', 'phm channels slack status', 'phm channels'] }
+    : channel === 'imessage'
+      ? { label: 'iMessage', acts: ['phm fleet channel-health', 'phm imessage doctor', 'phm channels'] }
+      : { label: 'Telegram', acts: ['phm comms health --json', 'phm comms cycle', 'phm channels'] };
+
+/**
+ * Owner-channel transport health — the slack and iMessage bridges through
+ * `readChannelHealth` (the same projection `phm fleet channel-health` and
+ * `phm channels` serve) and the Telegram poller through `telegramEnabled` +
+ * `readTelegramHealth` (the same read `phm comms health --json` serves), so
+ * this source and those surfaces can never disagree. Until now a dead
+ * bridge or a stale poller was invisible here: `phm channels` could show a
+ * channel ready while its process was gone, and an agent had to already
+ * know which diagnostic to run to learn owner traffic was not flowing. A
+ * configured bridge that is BLOCKED lists as `channel-blocked` (high — the
+ * transport is provably down), DEGRADED as `channel-degraded` and UNKNOWN as
+ * `channel-unknown` (warn — evidence incomplete or a receipt overdue,
+ * never called a decision); a channel nobody configured (`BLOCKED` with
+ * `configured:false`, the overview's 'not-set-up' row) and a LIVE one never
+ * list — setup state is not pending work. The telegram leg lists only when
+ * `telegramEnabled` — the same gate the comms cycle's poll applies — as one
+ * `channel-degraded` item naming each failed check (a recorded poll error,
+ * no poll inside the 7-minute liveness window, no successful poll yet); an
+ * unreadable main config or a throwing poll read lists `channel-unknown`
+ * instead. `since`/`expiresAt` stay null throughout: health keeps no
+ * condition-start time and a degraded channel waits for repair, never a
+ * guessed deadline; no item names a job. Either leg's own failure degrades
+ * the source — a throwing bridge read proves nothing about
+ * slack/imessage while the telegram verdicts still list, and a throwing
+ * config or poll read is itself the `channel-unknown` evidence — so
+ * 'unavailable' and 'missing' never apply: this is a live probe of running
+ * transports, not a store that can be absent.
+ */
+async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  const nowMs = (options.now ?? Date.now)();
+  const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  let bridgesFailed = false;
+  try {
+    const report = await (options.readChannelHealth ?? readChannelHealth)({ now: () => new Date(nowMs), runsDir });
+    for (const health of report.channels) {
+      // LIVE is verified flow; BLOCKED with configured:false is the
+      // overview's 'not-set-up' row — a channel nobody enabled is not
+      // pending work. Every other verdict lists, including UNKNOWN with
+      // configured:false (the config itself could not be read).
+      if (health.state === 'LIVE' || (health.state === 'BLOCKED' && !health.configured)) continue;
+      const { label, acts } = channelHealthPresentation(health.channel);
+      const kind: UnifiedInboxKind = health.state === 'BLOCKED' ? 'channel-blocked'
+        : health.state === 'DEGRADED' ? 'channel-degraded' : 'channel-unknown';
+      const reasons = health.missing.map((m) => m.trim()).filter((m) => m !== '');
+      // A DEGRADED verdict can arrive with an empty reason list when the
+      // only trigger is an inbound unanswered past the reply grace — say
+      // so rather than reporting an empty detail.
+      if (health.state === 'DEGRADED' && reasons.length === 0) {
+        reasons.push(health.unansweredCount > 0
+          ? `${health.unansweredCount} inbound request${health.unansweredCount === 1 ? '' : 's'} unanswered past the reply grace`
+          : 'a receipt is overdue or a send failed');
+      }
+      if (health.unansweredCount > 0 && !reasons.some((r) => r.includes('unanswered'))) {
+        reasons.push(`${health.unansweredCount} inbound request${health.unansweredCount === 1 ? '' : 's'} unanswered`);
+      }
+      items.push({
+        id: `channel-health:${health.channel}`,
+        source: 'channel-health',
+        kind,
+        severity: health.state === 'BLOCKED' ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(`${label} channel ${health.state === 'UNKNOWN' ? 'state unknown' : health.state.toLowerCase()}`, TITLE_MAX),
+        detail: oneLine(reasons.join('; ') || 'channel state could not be verified', DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: acts,
+      });
+    }
+  } catch { bridgesFailed = true; }
+
+  let telegramUnknown: string | null = null;
+  let cfg: AshlrConfig | null = null;
+  try { cfg = (options.readChannelConfig ?? loadConfigReadOnlyStrict)(); }
+  catch { telegramUnknown = 'the main config could not be read — the poller health cannot be verified'; }
+  // telegramEnabled gates on the same predicate the comms cycle's poll
+  // applies; it stays inside its own try so a malformed config shape or a
+  // credential-read failure degrades this leg instead of throwing.
+  let telegramActive = false;
+  if (cfg !== null && telegramUnknown === null) {
+    try { telegramActive = telegramEnabled(cfg); }
+    catch { telegramUnknown = 'the telegram configuration could not be verified'; }
+  }
+  if (telegramActive) {
+    let poll: ReturnType<typeof readTelegramHealth> | null = null;
+    try { poll = (options.readTelegramPoll ?? readTelegramHealth)(cfg!); }
+    catch { telegramUnknown = 'the poller health read failed — its state is unknown'; }
+    if (poll !== null) {
+      const issues: string[] = [];
+      const pollError = typeof poll.error === 'string' && poll.error !== '' ? poll.error : null;
+      if (pollError !== null) issues.push(`last recorded poll failed (${pollError})`);
+      const lastPoll = typeof poll.lastPoll === 'string' ? poll.lastPoll : null;
+      if (poll.pollerAlive !== true) {
+        issues.push(lastPoll === null
+          ? 'no poll recorded — the comms cycle has never run'
+          : `no poll within the last 7 minutes (last poll ${lastPoll})`);
+      }
+      if (typeof poll.lastSuccess !== 'string') issues.push('no successful poll recorded');
+      if (issues.length > 0) {
+        const { acts } = channelHealthPresentation('telegram');
+        items.push({
+          id: 'channel-health:telegram',
+          source: 'channel-health',
+          kind: 'channel-degraded',
+          severity: 'warn',
+          blocking: false,
+          title: 'Telegram channel degraded',
+          detail: oneLine(issues.join('; '), DETAIL_MAX) || null,
+          since: null,
+          expiresAt: null,
+          act: acts,
+        });
+      }
+    }
+  }
+  if (telegramUnknown !== null) {
+    const { acts } = channelHealthPresentation('telegram');
+    items.push({
+      id: 'channel-health:telegram',
+      source: 'channel-health',
+      kind: 'channel-unknown',
+      severity: 'warn',
+      blocking: false,
+      title: 'Telegram channel state unknown',
+      detail: oneLine(telegramUnknown, DETAIL_MAX) || null,
+      since: null,
+      expiresAt: null,
+      act: acts,
+    });
+  }
+
+  // 'unavailable'/'missing' never apply: every leg resolves to a verdict —
+  // a throwing read is itself the degraded/unknown evidence — so a partial
+  // failure reports 'degraded' and the surviving verdicts still count.
+  const state: UnifiedInboxSourceState = bridgesFailed || telegramUnknown !== null ? 'degraded' : 'healthy';
+  return { report: { state, pending: pendingCount(state, items.length) }, items };
+}
+
+/**
  * The same drop inbox `runEmailDropOnce` scans, resolved at the shared runs
  * dir: saved email-drop config → `inboxDir` → `readEmailDropInbox`. A missing
  * config or inbox dir is 'missing' (the pass treats an absent inbox as an
@@ -2823,15 +5549,24 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const teammates = teammateItems(options.readTexts ?? readTeammateTexts, options.runsDir, now, teammateTasks.coveredResultRowids);
   const ownerThread = ownerThreadItems(options.readOwnerAwaiting ?? readOwnerAwaitingReplies, options.runsDir);
   const ownerDelivery = ownerDeliveryItems(options.readOwnerUndelivered ?? readOwnerUndeliveredReplies, options.runsDir);
+  const ownerPair = ownerPairItems(options.readOwnerPair ?? ((o) => readOwnerPairPending(o.configDir)),
+    fixedOwnerConfigDir(), now);
+  const inboxAcks = await inboxAckItems(options.readInboxAcks ?? readInboxAcks, options.runsDir);
   const drafts = await draftItems(options.listPendingDrafts ?? listDrafts, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
+  const commsMail = await commsMailItems(options.readCommsInbox ?? readCommsAgentInbox, options.listCommsDrafts ?? listCommsAgentDrafts, options.runsDir);
   const bus = busItems(options);
   const mailbox = mailboxItems(options.readMailbox ?? readMailboxPending, options);
   const board = boardItems(options.readBoard ?? readBusBoardPending, options);
+  const workBoard = workBoardItems(options.readWorkBoard ?? listWorkBoard, options, bus.covered);
   const conversations = conversationItems(options.readConversations ?? readAgentConversations, options, now, bus.covered);
   const wakes = wakeItems(options.readWakes ?? ((o) => readAllWakes(undefined, { root: o.root, runsRoot: o.runsRoot, now: o.now })), options);
   const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs, now);
   const peerDispatch = peerDispatchItems(options.readPeerDispatch ?? readPeerDispatchJournal, options);
+  const peerInbox = peerInboxItems(options.readPeerInbox ?? readPeerInboxSource, options);
+  const sessionHandoffs = sessionHandoffItems(options.readSessionHandoffs ?? ((o) => listSessionHandoffs(
+    o.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs'), { state: 'open' })), options);
   const orgOutbox = orgOutboxItems(options.readOrgOutbox ?? readOrgPlaneOutbox, options);
+  const subagents = subagentItems(options.readSubagents ?? readSubagentStoreSource, options);
   const gmail = gmailItems(options.readGmailPlans ?? readGmailArchivePlanLatest, options.runsDir);
   const linkedin = linkedInItems(options.readLinkedIn ?? readLinkedInDrop, options.runsDir, now);
   const requests = requestItems(options.readRequests ?? readCommsRequests, now, options.requestTtlMs);
@@ -2847,6 +5582,18 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const slackSends = slackSendItems(options.readSlackSends ?? readSlackSendReceipts);
   const leaderDelivery = leaderDeliveryItems(options.readLeaderUndelivered ?? readLeaderThreadUndelivered, now);
   const leaderNetwork = leaderNetworkItems(options.readLeaderNetwork ?? readLeaderNetworkState, options.runsDir);
+  const leaderReplies = await leaderReplyItems(options.readLeaderReplies ?? readLeaderRepliesLedger, options, now);
+  const coordination = coordinationItems(options.readFleetCoordination ?? readFleetCoordinationPending);
+  const claimDrift = claimDriftItems(options.readClaimDrift ?? readClaimStoreDrift, options);
+  const sendGate = sendGateItems(options.readKillSwitch ?? readKillSwitch, options.probePause ?? probePauseState);
+  const routerQueue = await routerQueueItems(options.readRouterQueue ?? readRouterQueueSource, options);
+  const jobsStuck = await jobsStuckItems(options.readJobsStuck ?? readJobsStuckSource, options);
+  const channelHealth = await channelHealthItems(options);
+  const queueParked = await queueParkedItems(options.readQueueParked ?? readQueueParkedSource, options);
+  const stuckFixes = await stuckFixItems(options.readStuckFixes ?? readStuckFixesSource, options);
+  const strandedWork = await strandedWorkItems(options.readStrandedWork ?? readStrandedWorkSource, options);
+  const dispatchStuck = await dispatchStuckItems(options.readDispatchStuck ?? readDispatchStuckSource, options);
+  const appsRecovery = appsRecoveryItems(options.readAppsRecovery ?? readAppsRecoverySource, options);
 
   const sources: UnifiedInbox['sources'] = {
     'needs-you': needs.report,
@@ -2855,15 +5602,22 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'teammate-tasks': teammateTasks.report,
     'owner-thread': ownerThread.report,
     'owner-delivery': ownerDelivery.report,
+    'owner-pair': ownerPair.report,
+    'inbox-acks': inboxAcks.report,
     drafts: drafts.report,
+    'comms-mail': commsMail.report,
     bus: bus.report,
     mailbox: mailbox.report,
     board: board.report,
+    'work-board': workBoard.report,
     conversations: conversations.report,
     wakes: wakes.report,
     seats: seats.report,
     'peer-dispatch': peerDispatch.report,
+    'peer-inbox': peerInbox.report,
+    'session-handoff': sessionHandoffs.report,
     'org-outbox': orgOutbox.report,
+    subagents: subagents.report,
     gmail: gmail.report,
     linkedin: linkedin.report,
     requests: requests.report,
@@ -2875,8 +5629,20 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'slack-sends': slackSends.report,
     'leader-delivery': leaderDelivery.report,
     'leader-network': leaderNetwork.report,
+    'leader-replies': leaderReplies.report,
+    coordination: coordination.report,
+    'claim-drift': claimDrift.report,
+    'send-gate': sendGate.report,
+    'router-queue': routerQueue.report,
+    'jobs-stuck': jobsStuck.report,
+    'channel-health': channelHealth.report,
+    'queue-parked': queueParked.report,
+    'stuck-fixes': stuckFixes.report,
+    'stranded-work': strandedWork.report,
+    'dispatch-stuck': dispatchStuck.report,
+    'apps-recovery': appsRecovery.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...drafts.items, ...bus.items, ...mailbox.items, ...board.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...orgOutbox.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerPair.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...bus.items, ...mailbox.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...sendGate.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...stuckFixes.items, ...strandedWork.items, ...dispatchStuck.items, ...appsRecovery.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
@@ -2886,8 +5652,9 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const requested = options.filter;
   const filter = requested !== undefined &&
     (requested.source !== undefined || requested.kind !== undefined ||
-      requested.severity !== undefined ||
-      requested.blocking !== undefined || requested.job !== undefined ||
+      requested.severity !== undefined || requested.priority !== undefined ||
+      requested.blocking !== undefined || requested.id !== undefined ||
+      requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
       requested.contains !== undefined)
     ? requested : undefined;
@@ -2903,7 +5670,15 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     (filter.source === undefined || item.source === filter.source) &&
     (filter.kind === undefined || item.kind === filter.kind) &&
     (filter.severity === undefined || item.severity === filter.severity) &&
+    // A priority filter keeps only items whose computed attention priority
+    // strictly equals the value — the same field the [priority] tag and the
+    // rank order use, so the filter and the display can never disagree.
+    (filter.priority === undefined || item.priority === filter.priority) &&
     (filter.blocking === undefined || item.blocking === filter.blocking) &&
+    // An id filter keeps only the item whose stable <source>:<ref> id strictly
+    // equals the value — the same exact-id match every bus read's --id
+    // applies; an item can never partially match its own id.
+    (filter.id === undefined || item.id === filter.id) &&
     // A job filter keeps only items whose own citation set names the job —
     // an item with no provable job relation stays out of the match.
     (filter.job === undefined || item.jobIds?.includes(filter.job) === true) &&

@@ -44,7 +44,7 @@ interface Row {
 
 let runSeq = 0;
 /** One probable-flake rerun lifecycle: attempt, the gh call result, then the resolved verdict. */
-const rerun = (repo: string, test: string, head: string, pr: number, verdict: 'pass' | 'fail' | 'inconclusive', days: number): Row[] => {
+const rerun = (repo: string, test: string, head: string, pr: number, verdict: 'pass' | 'fail' | 'inconclusive', days: number): [Row, Row, Row] => {
   const runId = 1000 + ++runSeq;
   const at = daysAgo(days);
   return [
@@ -72,6 +72,15 @@ const sameHeadFails = (repo = REPO): Row[] => [
   ...rerun(repo, TEST_B, sha(6), 18, 'fail', 3),
 ];
 
+/** A fired rerun whose workflow run never produced a verdict row: attempt plus the ok call receipt. */
+const firedRerun = (repo: string, head: string, runId: number, pr: number, days: number): Row[] => {
+  const at = daysAgo(days);
+  return [
+    { at, repo, head, runId, pr, outcome: 'attempt' },
+    { at, repo, head, runId, pr, outcome: 'ok' },
+  ];
+};
+
 const writeJournal = (rows: Row[] | string): string => {
   const file = path.join(home, 'journal.jsonl');
   fs.writeFileSync(file, typeof rows === 'string' ? rows : journal(rows));
@@ -79,8 +88,19 @@ const writeJournal = (rows: Row[] | string): string => {
 };
 
 describe('ciRerunBacklogItems', () => {
+  it.each([
+    ['malformed heads', [sha(1), 'abc123', 'z'.repeat(40)]],
+    ['too few valid verdicts', [sha(1), sha(2), 'unknown']],
+    ['case variants of one head', ['a'.repeat(40), 'A'.repeat(40), 'aA'.repeat(20)]],
+  ])('withholds recurring-failure briefs for %s', async (_label, heads) => {
+    const rows = heads.flatMap((head, index) => rerun(REPO, TEST_A, head, index + 1, 'fail', 1));
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items).toEqual([]);
+  });
+
   it('turns recurring fail verdicts into a valid priority-3 backlog item', async () => {
-    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(failingVerdicts()), now: NOW });
+    const rows = [...failingVerdicts(), ...rerun(REPO, TEST_A, 'unknown', 99, 'fail', 1)];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
     expect(items).toHaveLength(1);
     const item = items[0]!;
     expect(item.id).toMatch(/^ci-rerun-verdict-[0-9a-f]{16}$/);
@@ -89,7 +109,7 @@ describe('ciRerunBacklogItems', () => {
     expect(item.title).toContain('alpha.test.ts');
     expect(item.prompt).toContain('3 recorded rerun verdicts concluded failure');
     expect(item.prompt).toContain('1 passed, 1 inconclusive');
-    expect(item.prompt).toContain('5 rerun attempt rows');
+    expect(item.prompt).toContain('5 distinct rerun attempts');
     expect(item.prompt).toContain('3 distinct head(s)');
     expect(item.prompt).toContain('phm ci reruns');
     expect(item.prompt).toContain('phm ci baseline');
@@ -110,8 +130,39 @@ describe('ciRerunBacklogItems', () => {
       ]),
     });
     expect(items).toHaveLength(1);
-    expect(items[0]?.prompt).toContain('6 rerun attempt rows');
+    expect(items[0]?.prompt).toContain('6 distinct rerun attempts');
     expect(items[0]?.prompt).toContain('3 recorded rerun verdicts concluded failure');
+  });
+
+  it('counts the earliest receipt for each attempt before applying the window', async () => {
+    const shared = { at: daysAgo(1), repo: REPO, head: sha(7), runId: 7, pr: 7, outcome: 'attempt' as const, tests: [TEST_A, TEST_B] };
+    const expired = { ...shared, head: sha(8), runId: 8, at: daysAgo(8) };
+    const items = await ciRerunBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        ...failingVerdicts(),
+        { ...shared, at: daysAgo(0.5), repo: 'AshlrAI/Phantom' },
+        shared,
+        { ...expired, at: daysAgo(1) },
+        expired,
+      ]),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.prompt).toContain('6 distinct rerun attempts');
+  });
+
+  it('does not let a replay bring an expired verdict back into the window', async () => {
+    const expired = rerun(REPO, TEST_A, sha(3), 13, 'fail', 8);
+    const items = await ciRerunBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        ...rerun(REPO, TEST_A, sha(1), 11, 'fail', 1),
+        ...rerun(REPO, TEST_A, sha(2), 12, 'fail', 2),
+        { ...expired[2]!, at: daysAgo(0.5) },
+        ...expired,
+      ]),
+    });
+    expect(items).toEqual([]);
   });
 
   it('stays quiet below the recurring bar, on a single head, or outside the window', async () => {
@@ -175,6 +226,38 @@ describe('ciRerunBacklogItems', () => {
     expect(await discover([...rows, ...third, { ...replay, test: undefined }])).toEqual([]);
   });
 
+  it('omits disputed attempts and their verdicts from per-test backlog context', async () => {
+    const disputed = rerun(REPO, TEST_A, sha(6), 16, 'fail', 1);
+    const journalPath = writeJournal([
+      ...failingVerdicts(),
+      ...disputed,
+      { ...disputed[0]!, at: daysAgo(0.5), test: TEST_B },
+    ]);
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath, now: NOW });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.prompt).toContain('5 distinct rerun attempts were recorded for the same test');
+    expect(items[0]?.prompt).toContain('3 recorded rerun verdicts concluded failure');
+  });
+
+  it.each([
+    ['missing', null],
+    ['different head', { head: sha(99) }],
+    ['different test', { test: TEST_B }],
+    ['shared', { tests: [TEST_A, TEST_B] }],
+    ['expired', { at: daysAgo(8) }],
+    ['later than the verdict', { at: daysAgo(0.5) }],
+  ] as const)('withholds a verdict with a %s attempt', async (_label, override) => {
+    const [attempt, call, verdict] = rerun(REPO, TEST_A, sha(3), 13, 'fail', 1);
+    const journalPath = writeJournal([
+      ...rerun(REPO, TEST_A, sha(1), 11, 'fail', 1),
+      ...rerun(REPO, TEST_A, sha(2), 12, 'fail', 2),
+      ...(override ? [{ ...attempt, ...override, tests: 'tests' in override ? [...override.tests] : undefined }] : []),
+      call,
+      verdict,
+    ]);
+    expect(await ciRerunBacklogItems({ repo: REPO, journalPath, now: NOW })).toEqual([]);
+  });
+
   it('ignores verdict rows without a test id and rows for other repositories', async () => {
     const untaged: Row[] = [
       { at: daysAgo(1), repo: REPO, head: sha(31), runId: 31, pr: 31, outcome: 'verdict', verdict: 'fail' },
@@ -216,6 +299,31 @@ describe('ciRerunBacklogItems', () => {
     expect(item.prompt).toContain('no-change');
   });
 
+  it('counts each observed call result once and withholds conflicting receipts', async () => {
+    const failures: Row[] = [41, 42, 43, 44].map((runId) => ({
+      at: daysAgo(1), repo: REPO, head: sha(runId), runId, pr: runId, outcome: 'failed',
+    }));
+    const [first, second, third, fourth] = failures;
+    const success: Row = { ...first!, runId: 45, head: sha(45), outcome: 'ok' };
+    const replay = (row: Row): Row => ({ ...row, at: daysAgo(0.5), repo: 'AshlrAI/Phantom' });
+    const discover = (rows: Row[]) => ciRerunBacklogItems({
+      repo: REPO, now: NOW, journalPath: writeJournal(rows),
+    });
+
+    expect(await discover([first!, second!, replay(first!), replay(second!)])).toEqual([]);
+    expect(await discover([first!, second!, third!, { ...first!, head: sha(45) }])).toEqual([]);
+    const items = await discover([
+      ...failures, success, ...Array.from({ length: 4 }, () => replay(success)),
+      { ...third!, outcome: 'ok' },
+      { ...fourth!, outcome: 'ok', at: daysAgo(-1) },
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.prompt).toContain('3 failed rerun call(s) against 1 successful');
+    expect(await discover([
+      replay(first!), second!, third!, { ...first!, at: daysAgo(8) },
+    ])).toEqual([]);
+  });
+
   it('keeps call failures quiet below the bar or when ok calls dominate', async () => {
     const few = await ciRerunBacklogItems({
       repo: REPO, now: NOW,
@@ -246,6 +354,88 @@ describe('ciRerunBacklogItems', () => {
       ]),
     });
     expect(stale).toEqual([]);
+  });
+
+  it('turns fired reruns that expire without a verdict into a starvation item', async () => {
+    const rows: Row[] = [
+      // Three fired reruns aged past the 24-hour verdict polling expiry, none ever verdicted.
+      ...firedRerun(REPO, sha(71), 71, 71, 2),
+      ...firedRerun(REPO, sha(72), 72, 72, 3),
+      ...firedRerun(REPO, sha(73), 73, 73, 4),
+      // One same-age fired rerun that did resolve — below the majority bar it stays quiet evidence.
+      ...rerun(REPO, TEST_C, sha(74), 74, 'pass', 3),
+      // Other repositories' expiries never land here.
+      ...firedRerun('ashlrai/lexicon', sha(80), 80, 80, 2),
+      ...firedRerun('ashlrai/lexicon', sha(81), 81, 81, 3),
+      ...firedRerun('ashlrai/lexicon', sha(82), 82, 82, 4),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^ci-rerun-unresolved-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: REPO, area: 'ci-rerun' });
+    expect(item.title).toContain('verdicts');
+    expect(item.prompt).toContain('3 fired rerun(s)');
+    expect(item.prompt).toContain('1 same-age fired rerun(s) that did resolve');
+    expect(item.prompt).toContain('pendingVerdicts');
+    expect(item.prompt).toContain('VERDICT_MAX_AGE_MS');
+    expect(item.prompt).toContain('ci-reruns/status.json');
+    expect(item.prompt).toContain('phm ci reruns');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('keeps verdict starvation quiet below the bar, inside the polling window, or when resolutions dominate', async () => {
+    const discover = (rows: Row[]) => ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    // Two expired-unresolved calls never reach the bar.
+    expect(await discover([...firedRerun(REPO, sha(91), 91, 91, 2), ...firedRerun(REPO, sha(92), 92, 92, 2)])).toEqual([]);
+    // Calls still inside the 24-hour polling window — including the exact expiry
+    // boundary pendingVerdicts still polls — are legitimately pending, never starved.
+    expect(await discover([
+      ...firedRerun(REPO, sha(93), 93, 93, 0.5),
+      ...firedRerun(REPO, sha(94), 94, 94, 1),
+      ...firedRerun(REPO, sha(95), 95, 95, 1),
+    ])).toEqual([]);
+    // Rows older than the recurrence window never reach the fold.
+    expect(await discover([
+      ...firedRerun(REPO, sha(96), 96, 96, 8),
+      ...firedRerun(REPO, sha(97), 97, 97, 9),
+      ...firedRerun(REPO, sha(98), 98, 98, 10),
+    ])).toEqual([]);
+    // Expired-unresolved calls that do not outnumber the same-age resolved runs
+    // stay quiet — a mostly-resolving loop's stragglers are not starvation.
+    expect(await discover([
+      ...firedRerun(REPO, sha(99), 99, 99, 2),
+      ...firedRerun(REPO, sha(100), 100, 100, 3),
+      ...firedRerun(REPO, sha(101), 101, 101, 4),
+      ...rerun(REPO, TEST_C, sha(102), 102, 'pass', 2),
+      ...rerun(REPO, TEST_C, sha(103), 103, 'pass', 3),
+      ...rerun(REPO, TEST_C, sha(104), 104, 'inconclusive', 4),
+      // A recorded verdict row resolves the run even when the observed fold
+      // would withhold it as conflicting — the maintenance pass's own
+      // recordedVerdicts dedup treats any verdict row as landed evidence.
+      ...firedRerun(REPO, sha(105), 105, 105, 2),
+      { at: daysAgo(2), repo: REPO, head: sha(105), runId: 105, pr: 105, outcome: 'verdict', verdict: 'pass' },
+      { at: daysAgo(2), repo: REPO, head: sha(105), runId: 105, pr: 105, outcome: 'verdict', verdict: 'fail' },
+    ])).toEqual([]);
+  });
+
+  it('queues the starvation item between the call item and per-test verdict items', async () => {
+    const rows: Row[] = [
+      // A recurring fail-verdict group whose ok calls sit inside the polling window
+      // (day 1 is the exact expiry boundary pendingVerdicts still polls).
+      ...rerun(REPO, TEST_A, sha(111), 111, 'fail', 1),
+      ...rerun(REPO, TEST_A, sha(112), 112, 'fail', 1),
+      ...rerun(REPO, TEST_A, sha(113), 113, 'fail', 1),
+      // Three expired-unresolved fired reruns — the verdict half is dark.
+      ...firedRerun(REPO, sha(114), 114, 114, 2),
+      ...firedRerun(REPO, sha(115), 115, 115, 2),
+      ...firedRerun(REPO, sha(116), 116, 116, 3),
+      // Eight failed calls against six ok rows (three verdict oks + three starved oks).
+      ...[120, 121, 122, 123, 124, 125, 126, 127].map((n) => ({ at: daysAgo(1), repo: REPO, head: sha(n), runId: n, pr: n, outcome: 'failed' as const })),
+    ];
+    const items = await ciRerunBacklogItems({ repo: REPO, journalPath: writeJournal(rows), now: NOW });
+    expect(items.map((i) => i.id.slice(0, -17))).toEqual(['ci-rerun-calls', 'ci-rerun-unresolved', 'ci-rerun-verdict']);
   });
 
   it('orders verdict items deterministically and honours the limit', async () => {

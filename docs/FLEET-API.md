@@ -51,13 +51,19 @@ named nested type. Relative source links refer to the source checkout.
 | GET | `/api/fleet/stranded` | days (default 3, up to 90), verify (1 compares pushed branches with the local main branch) | [StrandedWorkReport](../src/core/fleet/stranded-work.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/stranded?days=3'` |
 | GET | `/api/fleet` | none | [FleetStatus](../src/core/fleet/status.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet'` |
 | GET | `/api/fleet/lanes` | none | [FleetLaneSnapshot](../src/core/fleet/lane-console.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/lanes'` |
-| GET | `/api/fleet/message-graph` | since (10m, 2h, 1d, epoch ms or ISO; default 15m), before (10m, 2h, 1d, epoch ms or ISO; exclusive upper bound) | [FleetMessageGraph](../src/core/fleet/message-graph.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/message-graph?since=1h'` |
-| GET | `/api/fleet/map/messages` | since (10m, 2h, 1d, epoch ms or ISO; default 15m), before (10m, 2h, 1d, epoch ms or ISO; exclusive upper bound), limit (1 to 100; default 20), plus the `phm messages` filters agent, with, kind, priority, job, thread, channel, contains, from, excludeFrom, inReplyTo, id, bodyKind, to | [MapMessages](../src/core/fleet/map-messages.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/map/messages?limit=10'` |
+| GET | `/api/fleet/message-graph` | since (10m, 2h, 1d, epoch ms or ISO; default 15m), before (10m, 2h, 1d, epoch ms or ISO; exclusive upper bound), plus the `phm messages` filters agent, with, kind, priority, job, thread, channel, topic, contains, from, excludeFrom, inReplyTo, id, bodyKind, to, result | [FleetMessageGraph](../src/core/fleet/message-graph.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/message-graph?since=1h'` |
+| GET | `/api/fleet/map/messages` | since (10m, 2h, 1d, epoch ms or ISO; default 15m), before (10m, 2h, 1d, epoch ms or ISO; exclusive upper bound), limit (1 to 100; default 20), plus the `phm messages` filters agent, with, kind, priority, job, thread, channel, topic, contains, from, excludeFrom, inReplyTo, id, bodyKind, to | [MapMessages](../src/core/fleet/map-messages.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/map/messages?limit=10'` |
 | GET | `/api/fleet/activity` | hours, limit | [AgentActivityReport](../src/core/fleet/agent-activity.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/activity?hours=6'` |
 | GET | `/api/fleet/verified-completion` | hours (claim window, default 24, max 168) | [VerifiedCompletionReport](../src/core/fleet/agent-activity.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/verified-completion'` |
 | GET | `/api/fleet/sessions` | none | [FleetSessionsV1](../src/core/fleet/runs-sessions.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/fleet/sessions'` |
 | POST | `/api/fleet/pause` | none | [inline {ok, action, service, activation, fleet, mutation?}](../src/core/web/api.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{}' 'http://127.0.0.1:7777/api/fleet/pause'` |
 | POST | `/api/fleet/resume` | none | [inline {ok, action, service, activation, fleet, mutation?}](../src/core/web/api.ts) | [source](../src/core/web/api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{}' 'http://127.0.0.1:7777/api/fleet/resume'` |
+
+The Pulse strip and `phm fleet pulse --lanes --json` share
+`GET /api/verse/fleet/runs/pulse/lanes`. Each fleet-wide running or capacity
+total requires that measurement for every reported lane. An empty lane list
+or a missing measurement yields `null` for that total. Per-lane measurements
+and independent ledger metrics remain available.
 
 ## Fleet control
 
@@ -116,6 +122,10 @@ receipt proves coordination, not job execution.
 
 ## Leader
 
+The Leader board and Fleet lane console share merge attribution. When a merge
+receipt lacks a lane and attribution falls back to the job's ledger history,
+events with an observation or merge timestamp after report time are excluded.
+
 | Method | Path | Query | Response type / source | Handler | Curl example |
 | --- | --- | --- | --- | --- | --- |
 | GET | `/api/verse/leader` | none | [LeaderStateV1](../src/core/vision/leader-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <read-token>' 'http://127.0.0.1:7777/api/verse/leader'` |
@@ -132,12 +142,37 @@ receipt proves coordination, not job execution.
 | POST | `/api/verse/leader/questions/` (QUESTION_PATH_RE or ANSWER_PATH_RE) + {questionId} + /answer | none | [AnswerLeaderQuestionResult or SubmitLeaderQuestionResult](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{"text":"Proceed"}' 'http://127.0.0.1:7777/api/verse/leader/questions/example-question/answer'` |
 | POST | `/api/verse/leader/actions/` (APPROVE_PATH_RE) + {actionId} + /approve | none | [ApproveLeaderActionResult](../src/core/vision/leader-thread-types.ts) | [source](../src/core/verse/leader-api.ts) | `curl -sS -H 'X-Ashlr-Token: <mutation-token>' -X POST -H 'Content-Type: application/json' -d '{}' 'http://127.0.0.1:7777/api/verse/leader/actions/example-action/approve'` |
 
+Usage history charts readings that name the current quota reset and were
+observed from the window start up to, but excluding, that reset. Pace and
+runway need at least two distinct observation times from that window. When
+multiple readings share an observation time, the first reading supplies the
+chart point and the evidence for reset detection and runway.
+The history row limit keeps the newest observations across pools by their
+observation timestamps, including when a pool reports a reading late.
+Reset detection and current window selection skip readings outside their own
+named quota window. If every reading falls outside its window, the latest
+reported reset is shown with an empty chart and unknown pace. A
+rollover compares the new reading with the last eligible reading even if a
+sample naming the expired window arrived in between.
+
 The Leader resource ledger keeps the Claude dispatcher quota when its recorded
 capture time is later than the usable native weekly reading, no later than
 report time, and any recorded weekly reset is still in the future. Native usage
 wins ties and takes precedence over dispatcher values with unknown capture
 times or a reset at or before report time. The controller tick is independent
 of quota capture.
+
+For Codex Personal, a weekly dispatcher quota with a reset at or before report
+time yields to a dated session reading whose weekly window has not reset.
+When both readings have no elapsed reset, the ledger compares their capture
+times and keeps the dispatcher reading on a tie. Expired session readings do
+not replace dispatcher data. The ledger preserves the dispatcher hold and
+records both quota readings when it selects the session reading.
+
+The resource ledger reports recovered quota or a corresponding hold conflict
+only when the earlier dispatcher exhaustion reading predates its own reset.
+A dispatcher reading captured at or after that reset stays visible as source
+evidence, and a fresh provider reading can still establish current headroom.
 
 Computed route constants: `VERSE_FLEET_CONTROL_QUEUE_PATH` defines
 `/api/verse/fleet/control/queue`; `VERSE_FLEET_CONTROL_RUNS_PREFIX` defines the
@@ -169,8 +204,8 @@ body}` — the id after `RQ-PHX-`, an allow-listed lane and tier, and the
 prompt body — and publishes the validated job file into the drop lane. It
 answers 201 `{v:1, status:'written', file, bytes, at}` on success, 400
 `{status:'invalid', reasons}` on a contract violation, 409 `{status:'exists'}`
-when the id is already spent, 507 `{status:'full'}` when the prompt queue
-holds forty or more jobs, or 503 when the write fails.
+when the id is already spent, 507 `{status:'full'}` when forty or more lines in
+`queue/ready.tsv` start with `RQ-PHX-`, or 503 when the write fails.
 
 A `400` with `VERSE_INVALID` indicates invalid input on routes using that code;
 some handlers return a plain error instead. `401` means read or mutation
@@ -364,6 +399,17 @@ warns above four times the CPU count. Swap and free disk are in GB. Missing or
 invalid measurements are `null` in JSON and shown as “unknown” in the card.
 Worktrees are the dispatcher's active worker worktrees, not all Git worktrees.
 
+The Fleet Operations deck and `phm fleet vitals` show the launch guard's reason
+from the selected runs directory's `queue/admission-ctl.json`. Missing, invalid,
+future or more than five-minute-old observations leave the reason and countdown
+unknown. A blocked guard supplies a reason and leaves the countdown unknown.
+An open or settling guard reports the seconds remaining in its pacing window.
+Queue counts come independently from `queue/status.json`. Lane running,
+target and queued counts require a readable dispatcher `last_tick` at or before
+report time and at most 60 seconds old. Without a fresh tick, lane names
+remain visible and counts are null. The queue total requires a valid lane
+map and a usable queued count for every lane.
+
 ### Fleet map
 
 The Fleet screen shows the Leader, ready profile lanes, observed lanes and active jobs.
@@ -392,6 +438,26 @@ and the Fleet world's Org tab draw that tree top down: the leader, its
 planners, each lane, each job under it.
 JSON is the default; `phm org --text` prints it for people.
 The map endpoint above carries the tree in its `tree` field.
+
+With a [fleet replica configured](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md#one-fleet-across-enrolled-macs),
+the worker reads the leader's tree, live totals, queue and resource ledger.
+`source` identifies the observation: `machine`, `via` (`local` or
+`leader-replica`), `asOf`, `ageSeconds`, `stale` and `reason`. Lanes name
+their `machine`; a peer-reported lane also has its own `source` with the
+leader's receipt time. Loop presence alone does not establish a job count.
+The replicated org map carries the leader's 60-minute message window and
+reports that window in `messageWindowMinutes`, even if a different window
+was requested on the worker.
+
+`phm fleet lane-slots --json` and the live API use the same replica. A
+worker's `capReason` names the leader's grant sequence and machine when a
+grant is in force there; no grant is imported. After two minutes without a
+fresh observation, the worker exposes null slot and busy counts (not zero),
+and reports when the leader was last reached. Queue and resource requests
+return 503 with the observation source and reason when data is unavailable.
+If the worker clock moves behind the receipt time, the cached observation
+has unknown age and counts until a usable snapshot arrives. A refresh attempt
+dated ahead of the worker clock does not delay the next refresh.
 
 The tree carries `version: 1`; it changes only when a field is removed or
 changes meaning. Every node has `provider`, `model`, `state` (`running`,
@@ -475,8 +541,15 @@ free slots". `--json` is `phantom.nodes-pool.v1`, and
 `GET /api/verse/fleet/control/nodes-pool` serves the same report to the
 Machines card on the desktop and phone Home. Unknown facts say `unknown` and stay
 out of the total (`total.slotsUnknown` counts online Macs whose slots were not
-measured). The offload setting is per Mac; only this Mac's is known, so other
+measured; `total.jobsUnknown` counts online Macs whose running-job count was not
+measured, so `total.jobsRunning` is a lower bound). The offload setting is per Mac; only this Mac's is known, so other
 Macs show `unknown`.
+
+For remote disk readings, the pool and `phm nodes doctor` use the newest host
+sample from a matching live session. The sample must be less than five minutes
+old and dated at or before report time. A pool mirror must also be at most two
+minutes old and dated at or before report time. If the newest usable sample
+has no disk measurement, the reports show `unknown`.
 
 `phm map --lane <lane> --repo <repo> --state <running|waiting|done|failed|unknown>`
 narrows it to the agents (jobs) that match every filter given, with their lane,
@@ -506,7 +579,11 @@ so those filters find none until one reports; the `gaps` list says so.
 Every node and edge has the same keys in the same order, sorted by level and
 id, so the same facts always print the same JSON. A job runs on a computer when
 that computer's pool claim names it, or when a worker process for it was seen
-on this computer. Messages to or from something not on the map, such as a
+on this computer. The claim bridge runs a ready row on a node under a
+`ready:<job>:<attempt>` id; the map shows that work as `job:<job>` — the ready
+row's own id — with lane and repo unknown unless another source reported them,
+even when the local live-jobs reader cannot see the remote run. Messages to or
+from something not on the map, such as a
 channel, are counted in `unmappedMessages` and never assigned to a node by
 guessing. The server builds the graph at most once every 5 seconds, and the
 pane polls no faster than that while it is visible. Selecting a node opens the
@@ -517,14 +594,28 @@ reduced motion; phones always get the 2D rows. No 3D library is used.
 
 #### Map edges
 
-`phm map edges [--json] [--since 10m] [--before <10m|2h|1d|ISO|epoch>]` lists who
+`phm map edges [--json] [--since 10m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--frame <cli>]` lists who
 messaged whom, read from the
 same agent bus as `phm messages`. `--json` prints `fleet.map-edges.v1`
-(`version` 1), and `GET /api/verse/fleet/control/map-edges[?since=10m&before=1h]` serves
+(`version` 1), and `GET /api/verse/fleet/control/map-edges[?since=10m&before=1h&kind=ask]` serves
 the same read with a current read session. The default window is the last 15
 minutes, the same as the map. `--before` keeps only messages received strictly
 before its cutoff, so `--since` and `--before` read one closed
-`[since, before)` window.
+`[since, before)` window. `--frame <cli>` prints the same read as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS TIMELINE markers —
+the same frame `phm messages --frame` produces — with `--json` carrying it as
+`framed` beside the full `fleet.map-edges.v1` projection.
+
+Every other flag is the `phm messages` filter vocabulary `phm agents messages`
+forwards — the matching rules `phm messages --help` describes — so "who
+messaged whom about job X" or "which lines reach agent Y" is one filtered read
+here too: the filters narrow the window's matched rows before the edges
+aggregate, `messages` counts exactly the rows they keep, and each edge's
+`count`, `lastAt` and `lastSummary` describe only that traffic. On the API
+every filter is a query param of the same name (camelCase where the flag is
+dashed), each once and validated by the same parser; there is no `limit`
+param because edges aggregate the whole matched set, and a filtered read is
+never served from the default window's 5-second cache.
 
 `phm map replay [--json] [--since 6h] [--step 5m]` replays the fleet one frame
 per step (default: the last 6 hours, every 5 minutes; at most 288 frames).
@@ -539,34 +630,55 @@ running; the messages are the `map edges` lines inside the frame. Pool used %
 is the nearest reading in the usage history at or before the frame, and
 `usedPct` is `null` (unknown) when none is within 30 minutes. A part nobody
 recorded (ledger unreadable, or older than the bus keeps) is `null`, never an
-empty list; `gaps` says why in plain words. Computers are shown as they are
+empty list; `gaps` says why in plain words. `skipped` counts the damaged bus
+records the message scan passed over — the same coverage `map edges`,
+`map messages` and `bus recent` report — and a nonzero count adds a `gaps`
+note that some message lines may be missing. Computers are shown as they are
 now. The new fields are additions, so the schema stays `fleet.map-replay.v1`. The Map pane's time slider draws
 these frames, with a "Back to live" button.
 
 #### Recent bus messages
 
-`phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--body-kind <kind>] [--json]` lists
+`phm bus recent [--since 5m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]` lists
 agent-to-agent messages, newest
 first, as `bus.recent.v1`: `{schema, as_of, messages:[{at, from, to, kind,
-summary}]}`. `--before` keeps only messages received strictly before its
+summary}], matched, omitted, skipped}`. `--before` keeps only messages received strictly before its
 cutoff, so `--since` and `--before` read one closed `[since, before)` window.
 Every other flag is the `phm messages` filter vocabulary `phm agents messages`
 forwards — the matching rules `phm messages --help` describes — so one
 filtered question reads the same on this digest. `from` and `to` are routing labels and `summary` is one plain
 line of at most 100 characters (the scrubbed summary, never the message
-body). An empty bus prints "No messages yet."; `messages` is null when the bus
-could not be read. The Fleet map pulses the same lines, and clicking a line
+body). An empty bus prints "No messages yet."; `messages`, `matched` and
+`omitted` are null when the bus could not be read — unknown, never an
+invented count — `matched` is the true filtered total the shared pipeline
+kept, `omitted` the matched rows beyond the shown page (`matched` minus
+`messages.length`) and `skipped` counts damaged bus rows, the same honesty
+every sibling bus read reports. `--frame <cli>` prints the same read as one bounded block
+marked untrusted under BEGIN/END UNTRUSTED AGENT BUS TIMELINE markers — the
+same frame `phm messages --frame` produces — with `--json` carrying it as
+`framed` beside the full projection. The Fleet map pulses the same lines, and clicking a line
 opens its messages.
 
 #### Message graph
 
-`phm fleet message-graph [--json] [--since 10m] [--before <10m|2h|1d|ISO|epoch>]` shows the same messages as
+`phm fleet message-graph [--json] [--since 10m] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>]` shows the same messages as
 lines between organizations: the company behind each agent's lane, or
 `unknown` when the agent's name proves no lane (the leader included). `--json`
 prints `fleet.message-graph.v1` (`version` 1), and
-`GET /api/fleet/message-graph[?since=10m&before=1h]` serves the same read; the Fleet map
+`GET /api/fleet/message-graph[?since=10m&before=1h&job=RQ-1]` serves the same read; the Fleet map
 lists it under Messages. `--before` is the same exclusive upper bound `map
 edges` takes, so the two reads always describe one `[since, before)` window.
+
+Every other flag is the `phm messages` filter vocabulary `phm map edges`
+takes — the matching rules `phm messages --help` describes — narrowed onto
+the matched rows before the organization pairs aggregate, so "which
+organizations talked about job X" or "which lines carry P0 traffic" is one
+filtered read here too: `messages` counts exactly the rows the filters keep,
+and each group's `count`, `lastAt` and `edges[]` and each organization's
+`sent`/`received` describe only that traffic. On the API every filter is a
+query param of the same name (camelCase where the flag is dashed), each once
+and validated by the same parser; there is no `limit` param because the
+graph aggregates the whole matched set and never paginates.
 
 | Field | Meaning |
 | --- | --- |
@@ -577,7 +689,8 @@ edges` takes, so the two reads always describe one `[since, before)` window.
 Only names, counts and times are returned, never message text. When the bus
 cannot be read, `groups` and `organizations` are `null` (unknown, not zero),
 the CLI exits 1 and the route answers 503 with that same body. A bad `since`
-or `before`, or any other query, is exit 2 or 400.
+or `before`, an unknown or repeated filter, or a malformed filter value, is
+exit 2 or 400.
 
 - `edges[]`, newest first: `id`, `from`, `to`, `count`, `lastAt` and
   `lastSummary` (the first 80 characters of the newest message, one scrubbed
@@ -602,7 +715,7 @@ compute scene draws its message lines at the same thickness.
 
 #### Agent conversations
 
-`phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]`
+`phm agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]`
 groups the same bus read into threads by reply chain and by the declared
 conversation label a body carries, longest-waiting first and then newest
 first. `--agent` matches a participant's routing label and, through
@@ -671,7 +784,16 @@ member message is addressed to `group:<name>:*` — the room's whole traffic
 under every topic, the same raw `to`-prefix rule `phm messages --channel`,
 `agents bus inbox --channel` and `channel read --channel` match — so "which
 threads touch channel X" is one filtered read, the value taking the strict
-channel-name grammar. `--priority <P0|P1|P2|P3>` keeps only the threads
+channel-name grammar. `--topic <topic>` keeps only the threads where at
+least one member message is addressed to a well-formed
+`group:<room>:<topic>` label carrying that exact topic component — the
+same `groupAddressTopicOf` match `phm messages --topic`, `agents bus
+inbox --topic`, `channel read --topic`, `agents bus wakes --topic`,
+`agents bus work feed --topic` and `comms bus next --topic` apply,
+composing with `--channel` into one room AND one topic while an agent
+address, a bare `group:<room>` or a malformed topic never matches — so
+"which threads touch channel X topic Y" is one filtered read, the value
+taking the same strict channel-name grammar. `--priority <P0|P1|P2|P3>` keeps only the threads
 where at least one member message carries that exact band — the same match
 every other bus read's `--priority` applies — so "which threads have urgent
 traffic" is one filtered read, a member message with no recorded band never
@@ -745,13 +867,13 @@ conversation; only the synthesized per-pair fallback stays reply-chain
 rooted. `group.presence` heartbeats are expiring observations with their own
 read (`phm comms bus group presence`), never messages: they form no thread
 and cannot answer a waiting one. `--json` prints `agents.conversations.v1` (`version` 1), and
-`GET /api/verse/fleet/control/agent-conversations[?agent=claude&with=grok&waiting=1&blocked=1&state=waiting&job=RQ-1&waitingOn=claude&since=1h&before=2h&contains=text&inReplyTo=env-1&id=env-2&channel=dev&priority=P0&from=claude&excludeFrom=bot&to=peer-a&thread=release-1&bodyKind=work.post&result=failed&kind=blocker&limit=50]`
+`GET /api/verse/fleet/control/agent-conversations[?agent=claude&with=grok&waiting=1&blocked=1&state=waiting&job=RQ-1&waitingOn=claude&since=1h&before=2h&contains=text&inReplyTo=env-1&id=env-2&channel=dev&topic=deploy&priority=P0&from=claude&excludeFrom=bot&to=peer-a&thread=release-1&bodyKind=work.post&result=failed&kind=blocker&limit=50]`
 serves the same read with a current read session. The isolated fleet MCP
 server's `fleet_agent_conversations` tool serves the same projection with
 the same filters as arguments (`agent`, `with` — the other agent in a
 two-way exchange, which needs `agent` — `waiting`/`blocked` booleans,
 `state`, `job`, `waitingOn`, `since`, `before`, `contains`, `inReplyTo`,
-`id`, `channel`, `priority`, `from`, `excludeFrom`, `to`, `thread`,
+`id`, `channel`, `topic`, `priority`, `from`, `excludeFrom`, `to`, `thread`,
 `bodyKind`, `result`, `kind`, `limit`), so an
 MCP-connected agent reads the fleet-wide thread view — who waits on whom,
 what is blocked, what moved lately — without shelling out to `phm`.
@@ -765,12 +887,16 @@ what is blocked, what moved lately — without shelling out to `phm`.
   the thread names none), `links[]` (the pairs that talked) and `messages[]`
   (`id`, `at`, `from`, `to`, `kind`, `subject`, plus `priority` — the envelope
   band — `inReplyTo` — the body's own reply citation — `thread` — the declared
-  conversation bucket — `bodyKind` — the body's kind discriminator — and
-  `result` — the member's `work.result` outcome — when the message carries
-  them).
+  conversation bucket — `bodyKind` — the body's kind discriminator — `result`
+  — the member's `work.result` outcome — and `topic` — the topic component
+  parsed off a well-formed `group:<room>:<topic>` `to` label — when the
+  message carries them).
 - `matched`: every thread the filters kept before `--limit`/`limit` cut the
   page; `null` when the bus could not be read, the same unknown-stays-unknown
   rule `conversations` follows.
+- `omitted`: the matched threads beyond the shown page (`matched` minus
+  `conversations.length`); `null` when `matched` is null — the same
+  honest-truncation count `phm agents messages` reports.
 - A reply to a message that is not on the bus starts its own thread. `null`
   conversations mean the bus could not be read, not that nothing was said.
 - The Map pane draws a thicker line over each pair that talked in the last 10
@@ -779,7 +905,7 @@ what is blocked, what moved lately — without shelling out to `phm`.
 
 #### Agent messages
 
-`phm agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--body-kind <kind>] [--limit N] [--json]` lists recent
+`phm agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--body-kind <kind>] [--limit N] [--json]` lists recent
 agent-to-agent messages from the same bus read (no new store), newest first.
 `--before` keeps only messages received strictly before its cutoff, so
 `--since` and `--before` read one closed `[since, before)` window.
@@ -797,7 +923,7 @@ rules and registered-identity resolution `phm messages --help` describes, so
 `--json` prints `agents.messages.v1` (`version` 1), and
 `GET /api/verse/fleet/control/agent-messages[?since=1h&before=2h&limit=50&kind=ask&from=claude]` serves the
 same read with a current read session; dashed flags arrive camelCase
-(`excludeFrom`, `inReplyTo`, `bodyKind`, `to`), each param once.
+(`excludeFrom`, `inReplyTo`, `bodyKind`, `to`, `topic`), each param once.
 
 - `messages[]`: `at`, `from`, `to`, `kind`, `summary` (at most 160
   characters), `threadId` when the message names a thread, then `fromName` and
@@ -805,6 +931,13 @@ same read with a current read session; dashed flags arrive camelCase
   `job:<id>`), or `unknown` when the map does not draw that agent.
 - `pairs[]`: one per direction between two node ids over every message the
   filters kept: `count`, `lastAt` and `recent` (the last 5 summaries).
+- `matched`, `omitted`, `messages` and `pairs`: `matched` counts every message
+  the filters kept before `--limit`/`limit` cut the page and `omitted` the
+  matched messages beyond the shown page (`matched` minus `messages.length`)
+  — the same honest-truncation count `phm agents conversations` reports; all
+  four are `null` when the bus could not be read (`source` `unavailable`),
+  unknown never an invented count, while `skipped` still counts the damaged
+  bus rows.
 
 On the Map pane, hovering a message line or its row shows a card with that
 line's count and last 5 messages. The Messages switch above the map hides
@@ -813,7 +946,7 @@ the system setting) stops the pulse; lines keep their thickness.
 
 ### Live sessions
 
-`phm sessions [--lane <lane>] [--repo <repo>] [--json] [--live]` shows every
+`phm sessions [--lane <lane>] [--repo <repo>] [--json] [--live] [--frame <cli>]` shows every
 agent session as one tree: the leader, then workers, then their subagents.
 `--json` prints `fleet.live-sessions.v1`, and
 `GET /api/verse/fleet/control/live-sessions[?lane=<lane>][&repo=<repo>][&live=1]`
@@ -857,11 +990,14 @@ computers in `fleet.compute.v1`) and adds the `subagent.v1` records under
 Rows sort by lane order, then start time, then job id, with the same keys in
 the same order. The server reads the session map at most once every 5 seconds.
 Selecting a session in the pane opens the worker log, which has the existing
-pause and stop controls.
+pause and stop controls. `--frame <cli>` prints the same read as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT
+markers — the same frame the bus reads produce, under its own markers — with
+`--json` carrying it as `framed` beside the document.
 
 ### Session threads
 
-`phm sessions threads [--lane <lane>] [--repo <repo>] [--live] [--json]` reads
+`phm sessions threads [--lane <lane>] [--repo <repo>] [--live] [--json] [--frame <cli>]` reads
 every session as a short conversation, and
 `GET /api/verse/fleet/control/session-threads[?lane=L][&repo=R][&live=1]`
 serves the same `fleet.session-threads.v1` document with a current read
@@ -970,11 +1106,13 @@ with no sessions, and 400 for anything but `lane`, `repo` and `live=1`, once
 each. One build per filter serves every caller for 5 seconds. The CLI exits 1
 when the list cannot be read; with `--json` it still prints the document, with
 `sources.sessions` `unavailable` and no threads. Text is scrubbed the same way
-as the session list.
+as the session list. `--frame <cli>` prints the same read as one bounded block
+marked untrusted under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers,
+with `--json` carrying it as `framed` beside the document.
 
 ### Session thread
 
-`phm sessions thread <id> [--all] [--json]` reads one session as a conversation, and
+`phm sessions thread <id> [--all] [--json] [--frame <cli>]` reads one session as a conversation, and
 `GET /api/verse/fleet/control/session-thread?id=<id>[&depth=full]` serves the same
 `fleet.session-thread.v1` document with a current read session. The id is
 `leader`, a job id or a subagent id from the session tree. It adds no source:
@@ -1095,10 +1233,13 @@ rest. The route answers 404 for an id the list does not hold (finished
 sessions leave after an hour), 503 when the session list cannot be read, and
 400 for anything but one `id`. The CLI exits 2 for an unknown id and 1 when
 the list cannot be read. Text is scrubbed the same way as the session list.
+`--frame <cli>` prints the same read as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers, with `--json`
+carrying it as `framed` beside the document.
 
 ### Session find
 
-`phm sessions find <words> [--lane <lane>] [--repo <repo>] [--live] [--json]`
+`phm sessions find <words> [--lane <lane>] [--repo <repo>] [--live] [--json] [--frame <cli>]`
 looks for words in every session's whole conversation, and
 `GET /api/verse/fleet/control/session-find?q=<words>[&lane=L][&repo=R][&live=1]`
 serves the same `fleet.session-find.v1` document with a current read session.
@@ -1131,6 +1272,9 @@ the fleet at most once per filter per 5 seconds, whatever the words. It
 answers 400 without a usable `q` or for an unknown parameter, and 503 when the
 session list cannot be read. The CLI exits 0 for a read (finding nothing is
 still a read), 1 when the list cannot be read and 2 for bad usage.
+`--frame <cli>` prints the same read as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT SESSION TRANSCRIPT markers, with `--json`
+carrying it as `framed` beside the document.
 
 ### Desktop workbench actions (WB-4)
 

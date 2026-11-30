@@ -14,6 +14,8 @@ export const FLEET_LAUNCH_STALL_SCHEMA = 'fleet.launch-stall.v1';
 export const STALL_AFTER_MS = 20 * 60_000;
 const HEAD_LINES = 3;
 const MAX_BYTES = 8 * 1024 * 1024;
+/** router-queue.md is append-mostly Markdown history; same 32 MiB bound the other market readers use. */
+const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface LaunchStallFacts {
   lane: string;
@@ -94,10 +96,10 @@ export function explainLaunchStall(facts: LaunchStallFacts, now: Date | number):
   return { lane, stalled, reasons, firstAction: action };
 }
 
-async function readText(path: string): Promise<string | null> {
+async function readText(path: string, maxBytes = MAX_BYTES): Promise<string | null> {
   try {
     const info = await stat(path);
-    if (!info.isFile() || info.size > MAX_BYTES) return null;
+    if (!info.isFile() || info.size > maxBytes) return null;
     return await readFile(path, 'utf8');
   } catch { return null; }
 }
@@ -126,12 +128,15 @@ export async function readLaunchStallFacts(runsDir = process.env.ASHLR_RUNS_DIR 
   const queue = join(runsDir, 'queue');
   const [status, resources, ready, routerQueue, ledger, launchLog] = await Promise.all([
     readText(join(queue, 'status.json')), readText(join(queue, 'resources.json')),
-    readText(join(queue, 'ready.tsv')), readText(join(queue, 'router-queue.md')),
+    readText(join(queue, 'ready.tsv')), readText(join(queue, 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
     readText(join(queue, 'jobs.jsonl')),
     readText(join(runsDir, 'metrics', 'jobs.jsonl')),
   ]);
   const used = lanesOf(resources);
-  const rows = ready === null ? [] : parseReadyTsv(ready, routerQueue).rows;
+  // uniqueReady: ready.tsv can carry repeated READY rows for one job; the
+  // launch head is jobs, so the first valid row per job wins — the same
+  // each-job-once rule every other supply reader applies.
+  const rows = ready === null ? [] : parseReadyTsv(ready, routerQueue, true).rows;
   const launches = launchLog === null ? null : parseJobLaunches(launchLog).latest;
   const merges = new Map<string, number>();
   for (const e of ledger === null ? [] : parseJobsJsonl(ledger).events) {
@@ -149,7 +154,8 @@ export async function readLaunchStallFacts(runsDir = process.env.ASHLR_RUNS_DIR 
       lastMergeAt: merge === undefined ? undefined : new Date(merge).toISOString(),
       // A ready row whose status is not READY is a blocked head line; its status is the blocker.
       // Parked rows are not launch candidates (dispatchd skips them and does not count them
-      // in `queued`), so the head lines are the first non-parked rows in queue order.
+      // in `queued`), so the head lines are the first non-parked rows in queue order, each
+      // job once via its first valid READY row.
       headLines: rows.filter(r => r.pool === lane && r.id && !PARKED_STATUS.test(r.status)).slice(0, HEAD_LINES)
         .map(r => ({ id: r.id!, ...(r.status !== 'READY' ? { blockedBy: r.status.toLowerCase() } : {}) })),
     };

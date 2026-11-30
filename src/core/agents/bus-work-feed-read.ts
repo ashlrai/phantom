@@ -1,5 +1,5 @@
 /** Read the bounded local work feed. Labels grant no execution authority. */
-import { BUS_INBOX_MAX_MESSAGES, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { coordinationRowBlocks, listCoordination, type CoordinationOrigin } from './claim-store.js';
 import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor, type WorkFeedRefusalReceipt,
@@ -120,8 +120,12 @@ export function busWorkFeedHoldIndex(claims: BusWorkFeedClaims | undefined): {
 }
 
 export type BusWorkFeedReadResult =
-  | { status: 'ok'; jobs: BusWorkFeedJob[]; receipts: number; asOf: string; claims?: BusWorkFeedClaims }
-  | { status: 'refused'; reason: Extract<WorkFeedResult, { status: 'refused' }>['reason']; receipts: number; asOf: string;
+  | { status: 'ok'; jobs: BusWorkFeedJob[]; receipts: number;
+      /** Damaged retained rows the tolerant scan skipped — the verified count, 0 on a clean or verified-missing store, so a partial feed never passes as complete. */
+      skipped: number; asOf: string; claims?: BusWorkFeedClaims }
+  | { status: 'refused'; reason: Extract<WorkFeedResult, { status: 'refused' }>['reason']; receipts: number;
+      /** The same damaged-row coverage the ok variant reports — the scan ran before the projection refused. */
+      skipped: number; asOf: string;
       /** The retained receipt the projection blamed, when it named one. */
       receipt?: WorkFeedRefusalReceipt }
   | { status: 'unavailable' | 'retryable' | 'invalid'; asOf: string };
@@ -213,31 +217,25 @@ function registryHints(root: string | undefined): RegistryHints | undefined {
   };
 }
 
-/** No writes, network, claims or dispatch. Freeze the clock across pages. */
+/** No writes, network, claims or dispatch. Freeze the clock across the scan. */
 export function readBusWorkFeed(options: BusWorkFeedReadOptions = {}): BusWorkFeedReadResult {
   const now = (options.now ?? Date.now)();
   const asOf = new Date(now).toISOString();
-  const receipts: BusInboxReceipt[] = [];
-  let cursor = 0;
-  while (receipts.length < BUS_INBOX_MAX_MESSAGES) {
-    const page = listBusInboxAfter(cursor, 100, { root: options.root, now: () => now, includeOriginalEnvelope: true });
-    if (page.status !== 'ok') {
-      // full/conflict belong to append; conservatively treat them as unavailable.
-      const status = page.status === 'invalid' || page.status === 'retryable' ? page.status : 'unavailable';
-      return { status, asOf };
-    }
-    receipts.push(...page.messages.slice(0, BUS_INBOX_MAX_MESSAGES - receipts.length).map(receipt => ({
-      cursor: receipt.cursor, receivedAt: receipt.receivedAt,
-      envelope: receipt.originalEnvelope ?? receipt.envelope,
-    })));
-    if (page.messages.length < 100 || page.nextCursor <= cursor) break;
-    cursor = page.nextCursor;
-  }
+  // One tolerant snapshot scan replaces the strict page walk: it keeps every
+  // live retained receipt in cursor order with the stored TTL unrewritten —
+  // the original envelope the projection always preferred — skips and counts
+  // damaged rows instead of letting one bad row hide every announced job the
+  // way the paged read did, and applies the same TTL liveness rule. A damaged
+  // file header, unsafe path or invalid clock still answers unavailable; a
+  // verified-missing store scans to the same empty feed the page walk gave.
+  const scan = scanBusInbox({ root: options.root, now: () => now });
+  if (scan.source === 'unavailable') return { status: 'unavailable', asOf };
+  const receipts = scan.rows;
   const hints = registryHints(options.root);
   const result = projectBusWorkFeed(receipts, options.participants ?? [],
     options.providerFor ?? hints?.providerFor, options.ownerKeyFor ?? hints?.ownerKeyFor);
-  if (result.status !== 'ok') return { ...result, receipts: receipts.length, asOf };
-  const ok: BusWorkFeedReadResult = { status: 'ok',
+  if (result.status !== 'ok') return { ...result, receipts: receipts.length, skipped: scan.skipped, asOf };
+  const ok: BusWorkFeedReadResult = { status: 'ok', skipped: scan.skipped,
     jobs: result.feed.jobs.map(job => {
       // The projection records a citation for every job it emits.
       const citation = result.citations.get(job.id)!;
@@ -307,6 +305,28 @@ export function busWorkFeedPendingToMatcher(to: string, options: { root?: string
 }
 
 /**
+ * The pairwise exchange matcher the feed `--with` filter shares with every
+ * bus read's `--with`: the announcement's `to` address and `owner` label
+ * (the work.post sender) must pair one agent identity's labels with the
+ * peer's, in either direction — the same symmetric rule `work mine --with`
+ * applies to these same feed jobs and the reply-thread and dead-letters
+ * reads apply to envelopes. Both refs resolve through the one registry
+ * read under the same `agentRefAddressMatcher` identity-label contract the
+ * other matchers keep, so an unresolvable ref or unreadable registry keeps
+ * exact-label matching and never widens, and a job announced into a
+ * `group:` room (a `to` that is no agent label) or by a third party never
+ * pairs. The returned predicate takes a job's `to` address and its `owner`
+ * (the announcement sender) label.
+ */
+export function busWorkFeedExchangeMatcher(agent: string, peer: string, options: { root?: string } = {}): (to: string, owner: string) => boolean {
+  const read = readAgentRegistry({ root: options.root });
+  const registry = read.status === 'ok' ? read.registry : undefined;
+  const agentAddress = agentRefAddressMatcher(agent, registry);
+  const peerMatch = agentRefAddressMatcher(peer, registry);
+  return (to, owner) => (agentAddress(to) && peerMatch(owner)) || (peerMatch(to) && agentAddress(owner));
+}
+
+/**
  * Normalize a `--repo` feed filter to the lowercase `owner/name` key claim
  * keys compare under — the same repo-slug shape `work.post`/`workJob` enforce;
  * undefined when the value is not a repo slug, so a bad filter is a usage
@@ -351,18 +371,41 @@ export interface BusWorkFeedViewFilters {
   before?: number;
   /** Announcement-address predicate from `busWorkFeedPendingToMatcher`; called with the job's `to` address and `owner` (announcement sender) label. */
   toMatch?: (to: string, owner: string) => boolean;
+  /**
+   * The pairwise exchange predicate `busWorkFeedExchangeMatcher` builds for
+   * `--with` + `--to`: a job lists only when its announcement `to`/`owner`
+   * endpoints pair the `--to` agent's labels with the peer's, in either
+   * direction — the same symmetric rule `work mine --with` applies to these
+   * same jobs. When present it replaces `toMatch` the way the reply-thread
+   * and dead-letters reads swap their addressed-to predicate, so both legs
+   * of the exchange list; a room-addressed or third-party announcement
+   * never pairs.
+   */
+  withMatch?: (to: string, owner: string) => boolean;
   /** Announcer predicate over `job.owner` from `busWorkFeedOwnerMatcher`. */
   ownerMatch?: (owner: string) => boolean;
   /**
+   * Announcer exclusion predicate over `job.owner` from
+   * `busWorkFeedOwnerMatcher`, applied inverted — the `--exclude-owner`
+   * counterpart of `ownerMatch`: a job whose announcing owner satisfies it
+   * drops out, so "the feed minus one announcer's jobs" is one filtered read
+   * under the same identity-label rule `--owner` applies. The pair composes
+   * include-then-exclude like every other include/exclude filter pair: a job
+   * announced by a ref both name matches nothing.
+   */
+  excludeOwnerMatch?: (owner: string) => boolean;
+  /**
    * Keep only jobs whose descriptive text carries the needle as a
    * case-insensitive substring — the announcement title, the newest status
-   * detail and the declared dispatch scope/acceptance, each scrubbed,
-   * single-lined and clipped at the same bounds `formatBusWorkFeedJob`
-   * renders, with whitespace collapsed on both sides: the same `--contains`
-   * rule every other bus read applies, so "which announced jobs mention X"
-   * is one filtered read and a secret-shaped value stays unfindable. Ids,
-   * claim keys, statuses and routing labels are structured fields with
-   * their own filters, never search text.
+   * detail, the declared dispatch scope/acceptance and the newest
+   * `work.result` citation's reason code, each scrubbed, single-lined and
+   * clipped at the same bounds `formatBusWorkFeedJob` renders, with
+   * whitespace collapsed on both sides: the same `--contains` rule every
+   * other bus read applies, so "which announced jobs mention X" and "which
+   * jobs reported a result for reason X" are each one filtered read and a
+   * secret-shaped value stays unfindable. Ids, claim keys, statuses, result
+   * outcomes and routing labels are structured fields with their own
+   * filters, never search text.
    */
   contains?: string;
   /**
@@ -429,7 +472,7 @@ export function busWorkFeedJobCitesEnvelope(job: BusWorkFeedJob, id: string): bo
 
 /**
  * Client-side `--status`/`--job`/`--repo`/`--provider`/`--tier`/`--claimable`/`--since`/`--before`/
- * `--to`/`--owner`/`--contains`/`--channel`/`--topic`/`--result`/`--id` filters and newest-first ordering shared by
+ * `--to`/`--with`/`--owner`/`--exclude-owner`/`--contains`/`--channel`/`--topic`/`--result`/`--id` filters and newest-first ordering shared by
  * the feed CLIs;
  * the matchers are the `busWorkFeedPendingToMatcher`/`busWorkFeedOwnerMatcher`
  * predicates. `since` keeps jobs whose `updatedAt` — the newest status
@@ -467,8 +510,10 @@ export function projectBusWorkFeedView(result: BusWorkFeedReadResult, filters: B
         && (coverage !== 'complete' || job.claimKeys.some(key => !heldByJob.get(job.id)?.has(key)))))
       && (filters.since === undefined || job.updatedAt >= filters.since)
       && (filters.before === undefined || job.updatedAt < filters.before)
-      && (filters.toMatch === undefined || filters.toMatch(job.to, job.owner))
+      && (filters.withMatch !== undefined ? filters.withMatch(job.to, job.owner)
+        : filters.toMatch === undefined || filters.toMatch(job.to, job.owner))
       && (filters.ownerMatch === undefined || filters.ownerMatch(job.owner))
+      && (filters.excludeOwnerMatch === undefined || !filters.excludeOwnerMatch(job.owner))
       && (filters.channel === undefined || job.to.startsWith(`group:${filters.channel}:`))
       && (filters.topic === undefined || groupAddressTopicOf(job.to) === filters.topic)
       && (filters.result === undefined || job.result?.outcome === filters.result)
@@ -503,12 +548,15 @@ function feedField(value: string, max: number): string {
 
 /**
  * The descriptive text a feed job's `--contains` filter searches: the
- * announcement title, the newest status detail and the declared dispatch
- * scope/acceptance — each through the same `feedField` scrub, single-line
- * and display clip the job line renders, joined and normalized like every
+ * announcement title, the newest status detail, the declared dispatch
+ * scope/acceptance and the newest `work.result` citation's reason code —
+ * each through the same `feedField` scrub, single-line and display clip
+ * the job line renders (the reason at the 64-char bound
+ * `busWorkJobResultSuffix` applies), joined and normalized like every
  * other `--contains` haystack. A match is therefore always visible in the
- * row it selects, and a secret-shaped value is scrubbed before the match
- * even though the stored envelope keeps it.
+ * row it selects — "which jobs reported a `tests-red` result" finds the
+ * job whose line prints `reason=tests-red` — and a secret-shaped value is
+ * scrubbed before the match even though the stored envelope keeps it.
  */
 export function busWorkFeedJobSearchText(job: BusWorkFeedJob): string {
   return [
@@ -516,6 +564,7 @@ export function busWorkFeedJobSearchText(job: BusWorkFeedJob): string {
     job.detail === undefined ? '' : feedField(job.detail, FEED_DETAIL_MAX),
     job.dispatch === undefined ? '' : feedField(job.dispatch.scope, DISPATCH_SCOPE_MAX),
     job.dispatch === undefined ? '' : feedField(job.dispatch.acceptance, DISPATCH_ACCEPTANCE_MAX),
+    job.result?.reason === undefined ? '' : feedField(job.result.reason, 64),
   ].join(' ').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
@@ -583,7 +632,7 @@ export function formatBusWorkFeed(result: BusWorkFeedReadResult | BusWorkFeedPag
     }
     if (result.claims) {
       for (const hold of result.claims.holds) {
-        lines.push(`held ${hold.jobId} ${hold.claimKey} owner=${hold.owner} until=${new Date(hold.leaseUntil).toISOString()}`);
+        lines.push(`held ${hold.jobId} ${hold.claimKey} owner=${hold.owner} until=${new Date(hold.leaseUntil).toISOString()} origin=${hold.origin}`);
       }
     }
   }
@@ -592,6 +641,10 @@ export function formatBusWorkFeed(result: BusWorkFeedReadResult | BusWorkFeedPag
     ? ` claims=${result.claims.source}${result.claims.truncated ? ':truncated' : ''}` : '';
   const receiptNote = result.status === 'refused' && result.receipt !== undefined ? ` receipt=${result.receipt.id}` : '';
   const pageNote = result.status === 'ok' && 'matched' in result ? ` matched=${result.matched} omitted=${result.omitted}` : '';
-  lines.push(`jobs=${result.status === 'ok' ? result.jobs.length : 'unknown'} receipts=${'receipts' in result ? result.receipts : 'unknown'} feed=${feed}${receiptNote} as-of=${result.asOf}${claimsNote}${pageNote}`);
+  // skipped qualifies the store coverage behind the feed: nonzero means the
+  // tolerant scan dropped damaged retained rows, so the job list — and any
+  // matched/omitted page built on it — covers only the rows it verified.
+  const skippedNote = 'skipped' in result && result.skipped > 0 ? ` skipped=${result.skipped}` : '';
+  lines.push(`jobs=${result.status === 'ok' ? result.jobs.length : 'unknown'} receipts=${'receipts' in result ? result.receipts : 'unknown'} feed=${feed}${receiptNote} as-of=${result.asOf}${claimsNote}${pageNote}${skippedNote}`);
   return lines;
 }

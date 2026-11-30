@@ -13,10 +13,13 @@ it('durably queues only routing fields and deduplicates IDs', () => {
   expect(enqueueBusWake(request, opts)).toBe('queued');
   expect(enqueueBusWake(request, opts)).toBe('duplicate');
   const row = { kind: 'bus.send', id: 'fake-id', from: 'mason', to: 'leaders', at: 42 };
-  expect(readBusWakes(opts)).toEqual({ state: 'ok', wakes: [row], matched: 1, truncated: false });
+  expect(readBusWakes(opts)).toEqual({ state: 'ok', wakes: [row], matched: 1, truncated: false, skipped: 0 });
   expect(JSON.parse(readFileSync(busWakeQueuePath(opts.root), 'utf8'))).toEqual(row);
   appendFileSync(busWakeQueuePath(opts.root), 'malformed\n');
   expect(readBusWakes(opts).wakes).toEqual([row]);
+  // The damaged row is counted, never silently dropped: matched still
+  // reports only verified hints while skipped carries the coverage gap.
+  expect(readBusWakes(opts)).toMatchObject({ matched: 1, skipped: 1 });
   expect(readBusWakes({ ...opts, sinceAt: 42 }).wakes).toEqual([]);
   expect(() => enqueueBusWake(request, { ...opts, maxBytes: 1 })).toThrow();
 });
@@ -95,6 +98,22 @@ it('bounds the page by beforeAt — exclusive, composing with sinceAt into (sinc
   // matched counts accepted rows before the row cap, same as sinceAt.
   expect(readBusWakes({ ...opts, beforeAt: 4, limit: 1, match: row => row.to === 'leaders' }))
     .toMatchObject({ state: 'ok', matched: 2, truncated: true });
+});
+it('counts malformed and unvalidated rows as skipped coverage, never as hints', () => {
+  const opts = { root: root(), now: () => 9 };
+  enqueueBusWake({ kind: 'bus.send', id: 'wk-ok', from: 'mason', to: 'leaders' }, opts);
+  const file = busWakeQueuePath(opts.root);
+  // Three damaged shapes inside the observed window: unparseable JSON, a
+  // JSON value that is no wake row, and a wake-shaped row with a bad clock.
+  appendFileSync(file, 'not json at all\n');
+  appendFileSync(file, '{"unrelated":true}\n');
+  appendFileSync(file, JSON.stringify({ kind: 'bus.send', id: 'wk-bad', from: 'mason', to: 'leaders', at: -1 }) + '\n');
+  const read = readBusWakes(opts);
+  expect(read.state).toBe('ok');
+  expect(read.wakes.map(row => row.id)).toEqual(['wk-ok']);
+  expect(read).toMatchObject({ matched: 1, skipped: 3, truncated: false });
+  // A verified-missing queue has no damaged rows: skipped is a real 0.
+  expect(readBusWakes({ root: root() })).toMatchObject({ state: 'missing', skipped: 0 });
 });
 it('marks the read truncated when older bytes sit beyond the bounded tail window', () => {
   const directory = root();

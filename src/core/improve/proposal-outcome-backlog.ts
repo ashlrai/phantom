@@ -16,13 +16,18 @@
  *     `measured` events past a grace period. Registration IS automated — the
  *     cloud scheduler's syncCloudBacklogOutcomes registers every backlog task
  *     whose item declares a metric and whose carrier PR (cloud or the fleet
- *     App PR that superseded it) is still live — and checkout-free
- *     post-merge observation is too (syncCloudOutcomeObservations appends
+ *     App PR that superseded it) is still live — checkout-free post-merge
+ *     observation is too (syncCloudOutcomeObservations appends
  *     merged/reverted events from task outcomes, fleet landing records and
- *     the revert journal, re-pointing proposals at the fleet carrier), but
- *     measure and promote remain manual verbs no scheduled pass runs, so the
- *     ledger can accumulate hypotheses it can never score and area-leverage
- *     ranking starves for evidence;
+ *     the revert journal, re-pointing proposals at the fleet carrier), and
+ *     measurement is automated as well (syncImproveMeasurements on its own
+ *     scheduler job drives measureAt against the fleet mirror and appends
+ *     measured events) — but promote remains the manual gated verb, and a
+ *     stall now means the measurement pass cannot reach the proposal (no
+ *     mirror, a closed PR, a metric that never measures) rather than that
+ *     no scheduled pass exists, so the ledger can still accumulate
+ *     hypotheses it can never score and area-leverage ranking starves for
+ *     evidence;
  *   - unknown measurements: in-window `measured` events that returned no
  *     value. measureAt yields null with a recorded reason when the checkout
  *     misses the commit, the metric script is absent, confinement refuses
@@ -55,7 +60,10 @@
  *    PROPOSAL_OUTCOME_UNKNOWN_MIN_PROPOSALS proposals inside the window.
  *  - Event-recency signals window on the establishing event's own `at`
  *    timestamp inside PROPOSAL_OUTCOME_WINDOW_MS (7 days, the sibling
- *    recurrence window). The stall count is a current-state tally instead —
+ *    recurrence window), with the sibling feeds' one-minute future skew
+ *    as the ceiling — a record stamped further ahead than the evaluation
+ *    time is corrupt or replayed evidence and never reaches a tally. The
+ *    stall count is a current-state tally instead —
  *    a proposal that never got measured is stalled however old its
  *    registration — gated by PROPOSAL_OUTCOME_UNMEASURED_GRACE_MS so a
  *    freshly registered proposal is never called stalled.
@@ -96,6 +104,13 @@ const PROPOSAL_OUTCOME_ITEM_HARD_MAX = 25;
 export const PROPOSAL_OUTCOME_RECURRING = 3;
 /** Event-recency window for the verdict and unknown-measurement signals (7 days). */
 export const PROPOSAL_OUTCOME_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Future-skew ceiling on ledger `at` stamps, the sibling feeds' one-minute
+ * tolerance for same-host clock drift: a record stamped further ahead than
+ * the evaluation time is corrupt or replayed evidence and never reaches a
+ * fold or a window tally.
+ */
+export const PROPOSAL_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /**
  * A registered proposal must be this old before 'never measured' counts as a
  * stall — measurement is a manual verb and a fresh registration has not had
@@ -150,12 +165,12 @@ interface ProposalFold {
 
 const emptyFold = (): ProposalFold => ({ registeredAtMs: null, hasPr: false, measured: [], lastObservedAtMs: null, lastObservedKind: null });
 
-/** Per-proposal event fold: registration time, PR presence, measurements and the last observation. */
-function foldProposalEvents(records: readonly LedgerRecord[]): Map<string, ProposalFold> {
+/** Per-proposal event fold: registration time, PR presence, measurements and the last observation. Records stamped past notAfterMs are corrupt or replayed evidence and never fold. */
+function foldProposalEvents(records: readonly LedgerRecord[], notAfterMs: number): Map<string, ProposalFold> {
   const folds = new Map<string, ProposalFold>();
   for (const r of records) {
     const atMs = Date.parse(r.at);
-    if (Number.isNaN(atMs)) continue;
+    if (Number.isNaN(atMs) || atMs > notAfterMs) continue;
     let f = folds.get(r.proposalId);
     if (f === undefined) { f = emptyFold(); folds.set(r.proposalId, f); }
     switch (r.type) {
@@ -169,7 +184,8 @@ function foldProposalEvents(records: readonly LedgerRecord[]): Map<string, Propo
   return folds;
 }
 
-const inWindow = (atMs: number, nowMs: number): boolean => atMs >= nowMs - PROPOSAL_OUTCOME_WINDOW_MS;
+const inWindow = (atMs: number, nowMs: number): boolean =>
+  atMs >= nowMs - PROPOSAL_OUTCOME_WINDOW_MS && atMs <= nowMs + PROPOSAL_OUTCOME_FUTURE_SKEW_MS;
 
 interface StallTally { stalled: number; withPr: number; oldestRegisteredAtMs: number | null }
 
@@ -223,9 +239,9 @@ function unmeasuredPrompt(t: StallTally, nowMs: number): string {
   return [
     `Phantom's self-improvement outcome ledger shows ${t.stalled} registered proposal(s) with a recorded PR but no 'measured' event — the oldest has waited ${age} since registration.`,
     '',
-    `The ledger is improve/outcomes.jsonl under the Ashlr home (~/.ashlr or $ASHLR_HOME); \`phm improve outcomes --json\` prints the same scorecard. Registration is automated — the cloud scheduler's syncCloudBacklogOutcomes registers every backlog task whose item declares a metric and whose carrier PR (the cloud PR, or the fleet App PR that superseded it) is still live — but measurement and promotion evaluation remain the manual verbs \`phm improve measure\` and \`promote\` (\`observe\` stays the deep pass that needs a local checkout), which no scheduled pass runs — though checkout-free post-merge observation IS automated: syncCloudOutcomeObservations on the scheduler tick and \`phm improve sync-backlog\` appends merged/reverted events from merged task outcomes, fleet landing records and the revert-outcomes journal, re-pointing proposals at the fleet carrier PR. The ledger therefore accumulates hypotheses it can never score: every stalled proposal's area-leverage ranking stays unknown and the backlog's measured-leverage ordering starves for evidence. Of ${t.withPr} registered proposal(s) with a PR, ${t.stalled} have waited past the ${Math.round(PROPOSAL_OUTCOME_UNMEASURED_GRACE_MS / 3_600_000)}h grace with no measurement.`,
+    `The ledger is improve/outcomes.jsonl under the Ashlr home (~/.ashlr or $ASHLR_HOME); \`phm improve outcomes --json\` prints the same scorecard. Registration is automated — the cloud scheduler's syncCloudBacklogOutcomes registers every backlog task whose item declares a metric and whose carrier PR (the cloud PR, or the fleet App PR that superseded it) is still live — checkout-free post-merge observation IS automated too (syncCloudOutcomeObservations on the scheduler tick and \`phm improve sync-backlog\` appends merged/reverted events from merged task outcomes, fleet landing records and the revert-outcomes journal, re-pointing proposals at the fleet carrier PR), and measurement is automated as well: syncImproveMeasurements runs on its own cloud-scheduler job and drives measureAt against the fleet mirror, appending measured events for the stalest measurable proposals (\`phm improve measure\` remains the manual verb and \`promote\` the gated one; \`observe\` stays the deep pass that needs a local checkout). A stall past the grace therefore means the pass cannot reach these proposals — no fleet mirror for the repository, a PR that closed before measuring, or a metric that keeps returning unknown — not that nobody scheduled measurement. The ledger still accumulates hypotheses it can never score: every stalled proposal's area-leverage ranking stays unknown and the backlog's measured-leverage ordering starves for evidence. Of ${t.withPr} registered proposal(s) with a PR, ${t.stalled} have waited past the ${Math.round(PROPOSAL_OUTCOME_UNMEASURED_GRACE_MS / 3_600_000)}h grace with no measurement.`,
     '',
-    'What is in scope is the pipeline around the verbs: whether measurement should run on a schedule (a cloud-scheduler tick, a daemon pass or a queue job driving measureAt and appending measured events), whether measure/promote/observe should collapse into one automated pass, or whether proposals that can never be measured — closed PRs, withdrawn items — should be recorded as terminal instead of stalling. Check src/core/improve/outcomes.ts, measure.ts, backlog-sync.ts and the scheduler tick in src/core/cloud/cloud-api.ts, fix the cause in this repository, and run the affected suite. If an operator pass has measured these proposals since this evidence — report no-change and name the evidence.',
+    'What is in scope is why the scheduled pass cannot reach them: the mirror lookup and PR-state gates in src/core/improve/measure-sync.ts, the metric declarations backlog items carry (validateMetricSpec in src/core/improve/outcomes.ts, the metric field in src/core/cloud/backlog.ts and discover.ts item prompts), the runner confinement and npm-script/node-path resolution in measure.ts, or proposals whose PRs closed before their first measurement and should be recorded as terminal instead of stalling. Check src/core/improve/outcomes.ts, measure.ts, measure-sync.ts, backlog-sync.ts and the scheduler jobs in src/core/cloud/cloud-api.ts, fix the cause in this repository, and run the affected suite. If an operator pass has measured these proposals since this evidence — report no-change and name the evidence.',
   ].join('\n');
 }
 
@@ -310,7 +326,7 @@ export async function proposalOutcomeBacklogItems(opts: ProposalOutcomeItemsOpti
     // broken chain or unreadable file is unknown — never a guessed tally.
     if (!read.intact) return [];
     const nowMs = (opts.now ?? new Date()).getTime();
-    const folds = foldProposalEvents(read.records);
+    const folds = foldProposalEvents(read.records, nowMs + PROPOSAL_OUTCOME_FUTURE_SKEW_MS);
     if (folds.size === 0) return [];
     const windowStartMs = nowMs - PROPOSAL_OUTCOME_WINDOW_MS;
 

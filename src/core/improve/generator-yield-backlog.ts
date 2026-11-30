@@ -34,16 +34,16 @@
  * sources beside it.
  *
  * Honesty rules, same as every other backlog source:
- *  - Read-only. metrics/generation.jsonl is read through readSource's
+ *  - Read-only. metrics/generation.jsonl is read through readLedgerTail's
  *    bounded no-follow tail read; nothing is written and no network is
  *    touched. Only the decision's job id, src, event, reason and
  *    timestamp are consumed — candidate goals and prompts never reach a
  *    prompt.
  *  - Healthy-only evidence. A missing ledger yields no items (a fresh
  *    install or autofill never applied is normal, not a finding); an
- *    unreadable or oversized source yields no items — unknown stays
- *    unknown, never a guessed tally. Malformed lines and rows missing
- *    the fields the fold needs are skipped, never counted.
+ *    unreadable source yields no items. A clipped tail can prove recurrence,
+ *    but cannot establish the full-window refusal share. Malformed decision
+ *    evidence also withholds the share while preserving observed recurrence.
  *  - Windowed on recorded evidence. A rejection counts only when its
  *    recorded timestamp lands inside the window; a row with no
  *    parseable timestamp cannot anchor a cell, so a ledger that stopped
@@ -57,8 +57,7 @@
  *    prompt can quote the refusal share, but never emit on their own.
  *  - The journal carries no per-job repository dimension — it describes
  *    this install's queue intake. Items therefore emit only when the
- *    backlog target's repository name is 'phantom', the same
- *    last-segment rule the sibling fleet-evidence sources apply;
+ *    backlog target is 'ashlrai/phantom' or its bare shorthand 'phantom';
  *    self-improvement pointed at another repository never inherits
  *    this install's evidence it cannot attribute. Rows whose src went
  *    unrecorded group as 'unknown' and never emit, the same
@@ -80,7 +79,7 @@ import { join } from 'node:path';
 
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { readSource } from '../fleet/runs-parked-queue.js';
+import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the (src, reason) cell set is small and bounded. */
@@ -99,8 +98,6 @@ export const GENERATION_CELL_MIN_EVENTS = 4;
 export const GENERATION_CELL_MIN_DAYS = 2;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const GENERATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-/** Future-skew allowance on event timestamps, same convention the sibling folds apply. */
-const GENERATION_FUTURE_SKEW_MS = 60_000;
 /**
  * Bounded no-follow tail of the generation journal. Rows are a few
  * hundred bytes and writers append one batch per applied pass, so ~4 MiB
@@ -112,11 +109,15 @@ const GENERATION_LEDGER_MAX_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: generation evidence is this install's machinery, never another target's. */
-const FLEET_REPO_NAME = 'phantom';
+const FLEET_REPO = 'ashlrai/phantom';
 /** Example job ids quoted per cell inside one prompt. */
 const MAX_EXAMPLES = 3;
 /** The catch-all src bucket — a missing src is corrupt evidence, never a channel. */
-const UNKNOWN_SRC = 'unknown';
+const UNKNOWN = 'unknown';
+
+function attributedLabel(value: string | null): string {
+  return value === null || value.toLowerCase() === UNKNOWN ? UNKNOWN : value;
+}
 
 export interface GeneratorYieldItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -137,11 +138,6 @@ export interface GeneratorYieldItemsOptions {
    * ledger is missing — withheld evidence, never zero-filled tallies.
    */
   ledgerText?: string | null;
-}
-
-/** The repository name both vocabularies record: the last path segment, lowercased. */
-function fleetRepoName(repo: string): string {
-  return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
 /** Ledger-recorded names are unbounded-shaped strings; scrub, flatten and cap before use. */
@@ -212,6 +208,82 @@ export interface GenerationRejectionFold {
   tracked: number;
 }
 
+function readGenerationRejections(
+  text: string,
+  opts: { nowMs: number; windowMs?: number },
+): { fold: GenerationRejectionFold; incomplete: boolean } {
+  const windowMs = opts.windowMs !== undefined && Number.isFinite(opts.windowMs) && opts.windowMs > 0
+    ? opts.windowMs
+    : GENERATION_WINDOW_MS;
+  const windowStart = opts.nowMs - windowMs;
+
+  const cells = new Map<string, GenerationCell>();
+  const srcDecisions = new Map<string, number>();
+  const seenDecisions = new Set<string>();
+  let rejections = 0;
+  let drafts = 0;
+  let tracked = 0;
+  let incomplete = false;
+
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let row: unknown;
+    try { row = JSON.parse(line); } catch {
+      incomplete = true;
+      continue;
+    }
+    if (!isRecord(row)) {
+      incomplete = true;
+      continue;
+    }
+    if (row['schema'] !== GENERATION_EVENT_SCHEMA) continue;
+    const atMs = parseAt(row);
+    if (atMs !== null && (atMs < windowStart || atMs > opts.nowMs)) continue;
+    const event = firstString(row, EVENT_KEYS)?.toLowerCase();
+    const job = firstString(row, JOB_KEYS);
+    if (atMs === null || job === null || (event !== 'drafted' && event !== 'rejected')) {
+      incomplete = true;
+      continue;
+    }
+    const src = attributedLabel(firstString(row, SRC_KEYS));
+    const reason = event === 'rejected' ? attributedLabel(firstString(row, REASON_KEYS)) : null;
+    if (src === UNKNOWN || reason === UNKNOWN) incomplete = true;
+    const decisionKey = JSON.stringify([job, src, event, reason, atMs]);
+    if (seenDecisions.has(decisionKey)) continue;
+    seenDecisions.add(decisionKey);
+    srcDecisions.set(src, (srcDecisions.get(src) ?? 0) + 1);
+    if (reason === null) {
+      drafts += 1;
+      continue;
+    }
+    rejections += 1;
+    const key = `${src}\0${reason}`;
+    let cell = cells.get(key);
+    if (cell === undefined) {
+      cell = { src, reason, events: 0, days: new Set(), jobs: new Set(), examples: [], srcDecisions: 0 };
+      cells.set(key, cell);
+      tracked += 1;
+    }
+    cell.events += 1;
+    cell.days.add(dayKey(atMs));
+    cell.jobs.add(job);
+    if (cell.examples.length < MAX_EXAMPLES) cell.examples.push(job);
+  }
+
+  const firing = [...cells.values()]
+    .filter((cell) => cell.src !== UNKNOWN && cell.reason !== UNKNOWN
+      && cell.events >= GENERATION_CELL_MIN_EVENTS
+      && cell.days.size >= GENERATION_CELL_MIN_DAYS)
+    .sort((a, b) => b.events - a.events || a.src.localeCompare(b.src) || a.reason.localeCompare(b.reason));
+
+  // Attach per-src decision context for the prompt's refusal share.
+  for (const cell of firing) {
+    cell.srcDecisions = srcDecisions.get(cell.src) ?? 0;
+  }
+
+  return { fold: { cells: firing, rejections, drafts, tracked }, incomplete };
+}
+
 /**
  * Pure: fold one generation.jsonl text into recurring refusal cells.
  * Each line must parse to an object carrying a job id, a drafted or
@@ -226,66 +298,7 @@ export function foldGenerationRejections(
   text: string,
   opts: { nowMs: number; windowMs?: number },
 ): GenerationRejectionFold {
-  const windowMs = opts.windowMs !== undefined && Number.isFinite(opts.windowMs) && opts.windowMs > 0
-    ? opts.windowMs
-    : GENERATION_WINDOW_MS;
-  const windowStart = opts.nowMs - windowMs;
-  const windowEnd = opts.nowMs + GENERATION_FUTURE_SKEW_MS;
-
-  const cells = new Map<string, GenerationCell>();
-  const srcDecisions = new Map<string, number>();
-  const seenDecisions = new Set<string>();
-  let rejections = 0;
-  let drafts = 0;
-  let tracked = 0;
-
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let row: unknown;
-    try { row = JSON.parse(line); } catch { continue; }
-    if (!isRecord(row) || row['schema'] !== GENERATION_EVENT_SCHEMA) continue;
-    const event = firstString(row, EVENT_KEYS)?.toLowerCase();
-    if (event !== 'drafted' && event !== 'rejected') continue;
-    const atMs = parseAt(row);
-    if (atMs === null || atMs < windowStart || atMs > windowEnd) continue;
-    const job = firstString(row, JOB_KEYS);
-    if (job === null) continue;
-    const src = firstString(row, SRC_KEYS) ?? UNKNOWN_SRC;
-    const reason = event === 'rejected' ? firstString(row, REASON_KEYS) ?? 'unknown' : null;
-    const decisionKey = JSON.stringify([job, src, event, reason, atMs]);
-    if (seenDecisions.has(decisionKey)) continue;
-    seenDecisions.add(decisionKey);
-    srcDecisions.set(src, (srcDecisions.get(src) ?? 0) + 1);
-    if (reason === null) {
-      drafts += 1;
-      continue;
-    }
-    rejections += 1;
-    const key = `${src} ${reason}`;
-    let cell = cells.get(key);
-    if (cell === undefined) {
-      cell = { src, reason, events: 0, days: new Set(), jobs: new Set(), examples: [], srcDecisions: 0 };
-      cells.set(key, cell);
-      tracked += 1;
-    }
-    cell.events += 1;
-    cell.days.add(dayKey(atMs));
-    cell.jobs.add(job);
-    if (cell.examples.length < MAX_EXAMPLES) cell.examples.push(job);
-  }
-
-  const firing = [...cells.values()]
-    .filter((cell) => cell.src !== UNKNOWN_SRC
-      && cell.events >= GENERATION_CELL_MIN_EVENTS
-      && cell.days.size >= GENERATION_CELL_MIN_DAYS)
-    .sort((a, b) => b.events - a.events || a.src.localeCompare(b.src) || a.reason.localeCompare(b.reason));
-
-  // Attach per-src decision context for the prompt's refusal share.
-  for (const cell of firing) {
-    cell.srcDecisions = srcDecisions.get(cell.src) ?? 0;
-  }
-
-  return { cells: firing, rejections, drafts, tracked };
+  return readGenerationRejections(text, opts).fold;
 }
 
 /** What each recorded refusal reason means at the intake boundary — kept to one clause so prompts stay short. */
@@ -308,17 +321,19 @@ const NO_CHANGE = 'If the window has rolled forward, the refusals were correct f
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-function cellPrompt(cell: GenerationCell, windowDays: number): string {
+function cellPrompt(cell: GenerationCell, windowDays: number, truncated: boolean, incomplete: boolean): string {
   const src = safeToken(cell.src, 80);
   const reason = safeToken(cell.reason, 80);
   const jobs = cell.jobs.size;
   const days = cell.days.size;
-  const share = cell.srcDecisions > 0 ? ` — ${cell.events} of ${cell.srcDecisions} recorded ${src} decisions inside the window` : '';
+  const share = !truncated && !incomplete && cell.srcDecisions > 0 ? ` — ${cell.events} of ${cell.srcDecisions} recorded ${src} decisions inside the window` : '';
   const lines: string[] = [
     `Phantom's queue intake keeps refusing candidates — ${plural(cell.events, 'rejection')} for reason '${reason}' from '${src}' across ${plural(days, 'distinct UTC day')} and ${plural(jobs, 'distinct job')} inside the ${windowDays}-day window${share}, the self-improvement work this backlog exists for.`,
     '',
     `Every applied autofill or supply-floor pass records each candidate it drafts or refuses in the generation journal. '${reason}' means ${reasonNote(cell.reason)}. Refusals are the intake's own filter working — the question is whether the candidate sources keep minting work the fleet already refuses, or the refusal checks in src/core/fleet/queue-autofill.ts (candidateRank, stoppedFamilies, laneLacks) mis-fire or their vocabulary drifted from what the sources produce.`,
   ];
+  if (truncated) lines.push('', 'The generation journal was clipped. These counts cover only the retained decisions in the window.');
+  if (incomplete) lines.push('', 'The generation journal contains malformed or unattributed decisions. The full-window refusal share is unknown.');
   lines.push('', EVIDENCE);
   if (cell.examples.length > 0) {
     lines.push('', `Example job ids: ${cell.examples.map((id) => safeToken(id, 80)).join(', ')}.`);
@@ -330,15 +345,15 @@ function cellPrompt(cell: GenerationCell, windowDays: number): string {
   return lines.join('\n');
 }
 
-function cellItem(cell: GenerationCell, repo: string, windowDays: number): CloudBacklogItem {
+function cellItem(cell: GenerationCell, repo: string, windowDays: number, truncated: boolean, incomplete: boolean): CloudBacklogItem {
   const src = safeToken(cell.src, 80);
   const reason = safeToken(cell.reason, 80);
   const id = `fleet-generation-${createHash('sha256').update(`generation-yield:${cell.src}:${cell.reason}`).digest('hex').slice(0, 16)}`;
-  const title = `Queue intake '${src}' keeps refusing candidates: ${reason} (${cell.events} in ${windowDays}d)`;
+  const title = `Queue intake '${src}' keeps refusing candidates: ${reason} (${cell.events} ${truncated ? 'retained ' : ''}in ${windowDays}d)`;
   return {
     id,
     title: title.slice(0, MAX_TITLE_CHARS),
-    prompt: cellPrompt(cell, windowDays),
+    prompt: cellPrompt(cell, windowDays, truncated, incomplete),
     area: 'fleet-generation',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
@@ -354,25 +369,29 @@ function cellItem(cell: GenerationCell, repo: string, windowDays: number): Cloud
 export async function generatorYieldBacklogItems(opts: GeneratorYieldItemsOptions): Promise<CloudBacklogItem[]> {
   try {
     const repo = opts.repo.trim();
-    if (repo === '' || fleetRepoName(repo) !== FLEET_REPO_NAME) return [];
+    const repoKey = repo.toLowerCase();
+    if (repoKey !== FLEET_REPO && repoKey !== 'phantom') return [];
     const now = opts.now ?? Date.now();
     let text: string | null;
+    let truncated = false;
     if (opts.ledgerText !== undefined) {
       text = opts.ledgerText;
     } else {
       const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(opts.homeDir ?? homedir(), '.ashlr-runs');
-      const read = await readSource(join(runsDir, 'metrics', 'generation.jsonl'), GENERATION_LEDGER_MAX_BYTES, true);
-      text = read.state === 'healthy' ? read.text : null;
+      const read = await readLedgerTail(join(runsDir, 'metrics', 'generation.jsonl'), GENERATION_LEDGER_MAX_BYTES);
+      if (read.state !== 'read') return [];
+      text = read.text;
+      truncated = read.truncated;
     }
     if (text === null) return [];
     const windowMs = opts.windowMs !== undefined && Number.isFinite(opts.windowMs) && opts.windowMs > 0
       ? opts.windowMs
       : GENERATION_WINDOW_MS;
-    const fold = foldGenerationRejections(text, { nowMs: now, windowMs });
+    const { fold, incomplete } = readGenerationRejections(text, { nowMs: now, windowMs });
     if (fold.cells.length === 0) return [];
     const windowDays = Math.max(1, Math.round(windowMs / 86_400_000));
     const limit = Math.max(1, Math.min(opts.limit ?? GENERATOR_YIELD_MAX_ITEMS, GENERATOR_YIELD_ITEM_HARD_MAX));
-    return fold.cells.slice(0, limit).map((cell) => cellItem(cell, repo, windowDays));
+    return fold.cells.slice(0, limit).map((cell) => cellItem(cell, repo, windowDays, truncated, incomplete));
   } catch {
     return [];
   }

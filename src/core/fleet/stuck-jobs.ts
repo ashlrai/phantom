@@ -13,7 +13,7 @@
  */
 import { parseDispatchEventLine } from '../fabric/dispatch-events.js';
 
-export type StuckCause = 'lane_refused_size' | 'lane_refused_repo' | 'worktree_cleanup_failed' | 'unknown';
+type StuckCause = 'lane_refused_size' | 'lane_refused_repo' | 'worktree_cleanup_failed' | 'unknown';
 
 export interface StuckJob {
   job: string;
@@ -42,9 +42,9 @@ export interface StuckJobsReport {
 }
 
 /** A job with no refusal or failure line this long before the newest log line is no longer stuck. */
-export const STUCK_QUIET_MS = 60 * 60_000;
+const STUCK_QUIET_MS = 60 * 60_000;
 
-export const STUCK_ACTIONS: Readonly<Record<StuckCause, string>> = {
+const STUCK_ACTIONS: Readonly<Record<StuckCause, string>> = {
   lane_refused_size: 'move to a lane that accepts this size',
   lane_refused_repo: 'move to a lane that accepts this repo',
   worktree_cleanup_failed: 'worktree cleanup keeps failing; needs a manual look',

@@ -202,6 +202,19 @@ describe('insufficient evidence', () => {
 });
 
 describe('isolation between work classes and lanes', () => {
+  it('excludes unknown lane and class placeholders even at the proposal threshold', async () => {
+    writeLedger([
+      ...merged(20, 'unknown', 'code'),
+      ...merged(20, 'alpha', 'UNKNOWN'),
+      ...merged(20, 'alpha', 'code'),
+    ]);
+
+    const { report } = await runJson();
+    expect(report).toMatchObject({ known_outcomes: 20, unclassified_outcomes: 40 });
+    expect(report.proposals).toHaveLength(1);
+    expect(report.proposals[0]).toMatchObject({ work_class: 'code', lane: 'alpha', known_n: 20, status: 'proposed' });
+  });
+
   it('keeps each (work_class, lane) group separate and counts unclassified rows', async () => {
     writeLedger([
       ...merged(20, 'alpha', 'code'), ...merged(19, 'alpha', 'docs'), ...closed(20, 'beta', 'code'),
@@ -588,6 +601,29 @@ describe('outcome-quality evidence', () => {
     expect(p.evidence.publish_wait_s_mean).toBe(315);
     const { out } = await run(['--runs-dir', runs]);
     expect(out).toContain('publish_wait_s=315(20)');
+  });
+
+  it('withholds publish timing when a boundary has conflicting timestamp aliases', async () => {
+    const finish = '2026-11-20T00:00:00Z';
+    const publish = '2026-11-20T00:02:00Z';
+    const conflict = '2026-11-20T00:01:00Z';
+    const cases = [
+      { job: 'agree', finishAlias: finish, publishAlias: publish },
+      { job: 'finish-conflict', finishAlias: conflict, publishAlias: publish },
+      { job: 'publish-conflict', finishAlias: finish, publishAlias: conflict },
+    ];
+    writeLedger(cases.flatMap(({ job, finishAlias, publishAlias }) => [
+      { job, event: 'finish', ts: finish, timestamp: finishAlias },
+      { job, outcome: 'PUBLISHED', ts: publish, at: publishAlias },
+      event(job, 'alpha', 'code', 'MERGED'),
+    ]));
+
+    const { code, report } = await runJson();
+    expect(code).toBe(0);
+    expect(report.proposals[0]).toMatchObject({
+      known_n: 3,
+      evidence: { publish_wait_known: 1, publish_wait_s_mean: 120 },
+    });
   });
 
   it('withholds CI and publish timings across batch claims, including reward fallback', async () => {

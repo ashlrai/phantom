@@ -4,7 +4,6 @@
  * Connect pane reads the same schema the CLI prints. Built by connect-list.ts;
  * additive changes only, bump the version otherwise.
  */
-export const CONNECT_PATH = '/api/connect';
 export const CONNECT_SCHEMA = 'phantom.connect.v1';
 export const CONNECT_VERSION = 1;
 /** The one existing enable/disable route: POST {name, enabled, revision, confirm: true}. */

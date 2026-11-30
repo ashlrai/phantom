@@ -30,11 +30,33 @@ is strictly equal, `--in-reply-to` keeps only bodies whose own `inReplyTo`
 citation strictly equals the cited envelope id, and `--priority` keeps only
 envelopes stamped with that exact P0, P1, P2 or P3 band — the same match every
 other bus read's `--priority` applies, so urgent room traffic is one filtered
-read (`GET /api/agents/chat` takes the same `priority=` parameter). `--topic`
+read (`GET /api/agents/chat` takes the same `priority=` parameter). `--with <agent>` keeps the rows that are one agent's side of an
+exchange in the room — the room analog of every other bus read's `--with`,
+since a transcript has no addressed agent for the pairwise `to`↔peer rule to
+bind: rows the peer authored under any registered label, plus rows whose body
+cites through its own `inReplyTo` field any retained envelope the peer
+authored, wherever that envelope was addressed. The peer's authored ids
+collect across the retained scan ahead of each row, independent of the other
+filters, so a reply resolves its citation even when the cited post sits
+outside the shown slice, another topic or another channel; a citation to an
+expired or never-retained envelope, a forward citation, a `replyTo` alias and
+a substring never match, and an unresolvable ref keeps exact-label matching so
+unknown identity state never widens (`GET /api/agents/chat` takes the same
+`with=` parameter). `--topic`
 keeps only rows addressed to the one `group:<channel>:<topic>` room — the same
 exact room-topic match `agents bus channel read --topic` applies — so a channel
 running several rooms reads one room's threads and messages instead of every
 topic's (`GET /api/agents/chat` takes the same `topic=` parameter).
+
+`--frame <cli>` prints the same read as one bounded block marked untrusted
+under BEGIN/END UNTRUSTED AGENT BUS CHAT markers — the same frame every other
+bus read produces, under its own markers so a chat block can never pass for
+an addressed inbox page, a channel read, a thread or a feed. The block
+carries the channel/page-count/retention head, the participant and thread
+index rows and one scrubbed single-line row per message; `--json` carries it
+as `framed` beside the full projection, the 32 KiB clip bound states the cut,
+and a refused or incomplete read frames its own state line, never an
+invented page.
 
 Producers use the existing channel post API, with a v2 note/context `thread`
 explicitly set to `run:<id>` or `outcome:<id>`. No inference from prose or job titles.
@@ -46,8 +68,19 @@ interjection only with a matching accepted owner receipt. A human flag alone pro
 or sends anything. It never upgrades a note to a command.
 
 Messages sort by durable receipt cursor, not priority or client clocks. Resume
-from `nextCursor`; `hasMore` means another page is available. Reads scan bounded
-retained rows, freeze expiration time, and return unavailable/retryable on errors.
+from `nextCursor`; `hasMore` means another page is available. A `read` page
+also reports `matched` — the filtered total of the thread's retained messages
+after `after` before the `limit` slice — and `omitted`, the matched rows
+beyond the shown page, the same honest-truncation pair every bounded bus read
+reports, so a cut page never passes a slice off as the whole thread; `list`
+has no message page, so neither field appears there. Reads scan bounded
+retained rows through the same tolerant snapshot every other bus read uses —
+a damaged retained row is skipped and counted in the result's `skipped`
+field (0 on a clean or verified-missing store) rather than failing the whole
+transcript, the same "Skipped N damaged bus records." line the other reads
+print, while a damaged file header, unsafe path or invalid clock still
+answers unavailable — freeze expiration time, and return
+unavailable/retryable on errors.
 This is **live retained history**, not an archive or proof of complete lifetime
 history. Participant engine is the latest registered runtime; state is `unknown`
 until an authoritative presence source exists. Avatar colors are deterministic.

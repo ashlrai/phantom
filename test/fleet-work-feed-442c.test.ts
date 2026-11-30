@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { busWorkFeedJobHold, projectBusWorkFeedView, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { acquireCoordination } from '../src/core/agents/claim-store.js';
-import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { cmdFleetWorkFeed } from '../src/cli/fleet-work-feed.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 
@@ -36,7 +36,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   it('reads empty and missing inboxes without creating files, and prints jobs=0', async () => {
     const log = output();
     for (const directory of [root, join(root, 'missing')]) {
-      expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'ok', jobs: [], receipts: 0, asOf: new Date(now).toISOString() });
+      expect(readBusWorkFeed({ root: directory })).toEqual({ status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf: new Date(now).toISOString() });
       expect(await cmdFleetWorkFeed(['--root', directory])).toBe(0);
       expect(log.mock.calls.at(-1)?.[0]).toBe(`jobs=0 receipts=0 feed=ok as-of=${new Date(now).toISOString()}`);
     }
@@ -90,6 +90,30 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
       ...result, jobs: result.status === 'ok' ? result.jobs.filter(job => job.status === 'running') : [],
     });
+  });
+
+  it('frames the feed as one bounded untrusted block under its own markers', async () => {
+    append(post);
+    const log = output();
+    // --frame prints the same feed lines as a single marked block — the
+    // agents bus work feed --frame twin — never the digest or inbox markers.
+    expect(await cmdFleetWorkFeed(['--root', root, '--frame', 'claude'])).toBe(0);
+    const framed = String(log.mock.calls.at(-1)?.[0]);
+    expect(framed).toContain('BEGIN UNTRUSTED AGENT BUS WORK FEED');
+    expect(framed).toContain('fake-job queued "Review"');
+    expect(framed).toContain('feed=ok');
+    expect(framed).toContain('END UNTRUSTED AGENT BUS WORK FEED');
+    expect(framed).not.toContain('WORK DIGEST');
+    expect(framed).not.toContain('AGENT BUS MESSAGES');
+    log.mockClear();
+    // --json carries the same block on `framed` beside the projection.
+    expect(await cmdFleetWorkFeed(['--root', root, '--frame', 'grok', '--json'])).toBe(0);
+    const wire = JSON.parse(String(log.mock.calls.at(-1)?.[0])) as { status: string; framed?: string };
+    expect(wire.status).toBe('ok');
+    expect(wire.framed).toContain('BEGIN UNTRUSTED AGENT BUS WORK FEED');
+    expect(wire.framed).toContain('fake-job queued "Review"');
+    // An unknown CLI is a usage error, like every other bad flag value.
+    expect(await cmdFleetWorkFeed(['--root', root, '--frame', 'gemini'])).toBe(2);
   });
 
   it('scrubs and clips the title and claim keys on human lines while JSON keeps them', async () => {
@@ -195,6 +219,24 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     expect(readFileSync(file, 'utf8')).toBe(before);
   });
 
+  it('reads a retained store past the retired 1024-receipt feed cap', () => {
+    // 1100 live receipts — more than the old feed bound refused — with one
+    // announced job and the rest opaque traffic: the feed must still answer.
+    const rows = Array.from({ length: 1100 }, (_, i) => ({
+      cursor: i + 1, receivedAt: now,
+      envelope: { id: `fake-busy-${i + 1}`, from: 'fake-agent', to: 'leaders',
+        priority: 'P2', ttl: 1000, body: i === 0 ? post : { kind: 'note', n: i } },
+    }));
+    const directory = join(root, 'bus-inbox');
+    mkdirSync(directory, { mode: 0o700 });
+    const file = join(directory, 'messages.json');
+    writeFileSync(file, JSON.stringify({ version: 2, highWater: rows.length, rows }), { mode: 0o600 });
+    chmodSync(file, 0o600);
+    const result = readBusWorkFeed({ root });
+    expect(result).toMatchObject({ status: 'ok', receipts: 1100,
+      jobs: [{ id: post.jobId, owner: 'fake-agent', provider: 'devin', status: 'queued' }] });
+  });
+
   it('reports an unreadable inbox and prints a failure footer with exit 1', async () => {
     append(post);
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), 'invalid JSON');
@@ -202,6 +244,40 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     const log = output();
     expect(await cmdFleetWorkFeed(['--root', root])).toBe(1);
     expect(log.mock.calls[0]?.[0]).toContain('jobs=unknown receipts=unknown feed=unavailable');
+  });
+
+  it('skips and counts a damaged retained row instead of hiding the whole feed', async () => {
+    append(post);
+    append({ kind: 'note', text: 'opaque traffic' }, 2);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ envelope: unknown }> };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    // The strict paged read still fails the whole store; the feed's tolerant
+    // scan skips the damaged row, counts it and still serves the announced job.
+    expect(listBusInboxAfter(0, 50, { root, now: () => now }).status).toBe('unavailable');
+    expect(readBusWorkFeed({ root })).toMatchObject({ status: 'ok', receipts: 1, skipped: 1,
+      jobs: [{ id: post.jobId, owner: 'fake-agent', provider: 'devin', status: 'queued' }] });
+    const log = output();
+    expect(await cmdFleetWorkFeed(['--root', root])).toBe(0);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('skipped=1');
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)?.[0] as string)).toMatchObject({ status: 'ok', skipped: 1 });
+  });
+
+  it('reports the same damaged-row coverage when the projection refuses', () => {
+    const { provider: _provider, ...withoutProvider } = post;
+    append({ ...withoutProvider, jobId: 'fake-refused-job' });
+    append({ kind: 'note', text: 'opaque traffic' }, 2);
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ envelope: unknown }> };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    // The scan ran before the projection refused, so the refused result
+    // carries the same verified skipped count — never a hidden partial read.
+    expect(readBusWorkFeed({ root })).toMatchObject({ status: 'refused', reason: 'missing-provider',
+      receipts: 1, skipped: 1 });
   });
 
   it('joins live coordination holds with --claims and keeps hold state honest', async () => {
@@ -219,6 +295,12 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     const log = output();
     expect(await cmdFleetWorkFeed(['--root', root, '--claims'])).toBe(0);
     expect(log.mock.calls.some(call => String(call[0]).startsWith(`held ${post.jobId} repo:fake/repo owner=fake-holder`))).toBe(true);
+    // The held line names the claim's origin class — the same detail
+    // `work mine`'s holders and `claim list` already show — so a reader
+    // never cross-references the claim table to learn what kind of hold
+    // blocks the job.
+    expect(log.mock.calls.some(call => String(call[0]).startsWith(`held ${post.jobId} repo:fake/repo owner=fake-holder`) &&
+      String(call[0]).includes(' origin=resource'))).toBe(true);
     expect(log.mock.calls.at(-1)?.[0]).toContain('claims=available');
     log.mockClear();
     expect(await cmdFleetWorkFeed(['--root', root, '--claims', '--status', 'done', '--json'])).toBe(0);
@@ -580,7 +662,7 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
   it('treats truncated or absent hold joins as unknown candidates for --open', () => {
     const job = (id: string, status: BusWorkFeedJob['status'], claimKeys: string[]): BusWorkFeedJob =>
       ({ id, title: id, to: 'leaders', postId: id, statusId: null, owner: 'fake-agent', provider: 'devin', repo: 'fake/repo', claimKeys, status, updatedAt: now });
-    const base: BusWorkFeedReadResult = { status: 'ok', receipts: 2, asOf: new Date(now).toISOString(),
+    const base: BusWorkFeedReadResult = { status: 'ok', receipts: 2, skipped: 0, asOf: new Date(now).toISOString(),
       jobs: [job('fake-a', 'queued', ['queue:RQ-A']), job('fake-b', 'queued', ['queue:RQ-B'])] };
     const ids = (result: BusWorkFeedReadResult) => result.status === 'ok' ? result.jobs.map(j => j.id) : [];
     // A truncated hold list cannot prove a job closed: both stay candidates.
@@ -679,6 +761,60 @@ describe('work-feed --to announcement-address filter', () => {
     log.mockClear();
     expect(await cmdFleetWorkFeed(['--root', root, '--to', 'leaders'])).toBe(0);
     expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-sink')]);
+  });
+});
+
+describe('work-feed --with exchange filter', () => {
+  it('keeps only the --to agent and --with peer exchange on the announcement endpoints, either direction', async () => {
+    for (const identity of [{ handle: 'worker-bot' }, { handle: 'other-bot' },
+      { handle: 'peer-bot', aliases: ['pb-1'] }]) {
+      expect(registerAgentIdentity(identity, { root, now: () => now }).status).toBe('created');
+    }
+    // peer -> agent, agent -> peer, third party -> agent and peer -> room:
+    // only the two worker-bot<->peer-bot legs are the exchange.
+    append({ ...post, jobId: 'fake-in' }, 1, 'agent:peer-bot', 'agent:worker-bot');
+    now += 10;
+    append({ ...post, jobId: 'fake-out' }, 2, 'agent:worker-bot', 'agent:peer-bot');
+    now += 10;
+    append({ ...post, jobId: 'fake-third' }, 3, 'agent:other-bot', 'agent:worker-bot');
+    now += 10;
+    append({ ...post, jobId: 'fake-room' }, 4, 'agent:peer-bot', 'group:eng:alerts');
+    const log = output();
+    // Both legs list newest-first — the agent's own outbound announcement
+    // included, which --to alone (the addressed-to predicate the pairwise
+    // replaces) never shows.
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'worker-bot', '--with', 'peer-bot', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-out', 'fake-in']);
+    // Refs resolve through the registry like every bus address filter —
+    // agent: addresses and aliases name the same exchange.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'agent:worker-bot', '--with', 'pb-1', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-out', 'fake-in']);
+    // --to alone keeps the pending-address view: the two inbound legs.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'worker-bot', '--json'])).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).jobs.map((job: { id: string }) => job.id))
+      .toEqual(['fake-third', 'fake-in']);
+    // A peer nothing pairs with is an honest empty view, not an error.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--to', 'worker-bot', '--with', 'ghost'])).toBe(0);
+    expect(log.mock.calls.at(-1)?.[0]).toContain('jobs=0');
+  });
+
+  it('rejects --with without --to and malformed peer labels with usage on stderr and exit 2', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const args of [
+      ['--root', root, '--with', 'peer-bot'],
+      ['--root', root, '--with', 'two words', '--to', 'worker-bot'],
+      ['--root', root, '--with', 'a\nb', '--to', 'worker-bot'],
+      ['--root', root, '--with', 'peer-bot', '--with', 'other-bot', '--to', 'worker-bot'],
+      ['--root', root, '--with'],
+    ]) {
+      expect(await cmdFleetWorkFeed(args)).toBe(2);
+    }
+    expect(error).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -898,16 +1034,55 @@ describe('work-feed --job and --owner filters', () => {
     expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-sink')]);
   });
 
-  it('rejects bad --job and --owner values with usage on stderr and exit 2', async () => {
+  it('matches --exclude-owner under every label of one agent identity and never widens on unknown identity', async () => {
+    append(post, 1, 'agent:worker-bot');
+    append({ ...post, jobId: 'fake-sink' }, 2, 'fake-other');
+    const jobLines = (calls: unknown[][]) => calls.map(call => String(call[0])).filter(line => line.startsWith('fake-'));
+    const log = output();
+    // No registry: only the literal announcer label is excluded — 'worker-bot'
+    // resolves to no identity, so 'agent:worker-bot' survives under it.
+    expect(await cmdFleetWorkFeed(['--root', root, '--exclude-owner', 'worker-bot'])).toBe(0);
+    expect(jobLines(log.mock.calls)).toHaveLength(2);
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--exclude-owner', 'agent:worker-bot'])).toBe(0);
+    expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-sink')]);
+    log.mockClear();
+    expect(registerAgentIdentity({ handle: 'worker-bot', aliases: ['lane-7'],
+      runtime: { cli: 'codex', provider: 'codex-cmp', model: null } }, { root, now: () => now }).status).toBe('created');
+    for (const ref of ['worker-bot', 'agent:worker-bot', 'lane-7']) {
+      log.mockClear();
+      expect(await cmdFleetWorkFeed(['--root', root, '--exclude-owner', ref])).toBe(0);
+      expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-sink')]);
+    }
+    // The other announcer's exclusion keeps worker-bot's job, and an
+    // unresolvable ref excludes nothing — exact-label matching, never widened.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--exclude-owner', 'fake-other'])).toBe(0);
+    expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-job')]);
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--exclude-owner', 'ghost'])).toBe(0);
+    expect(jobLines(log.mock.calls)).toHaveLength(2);
+    // --owner and --exclude-owner compose include-then-exclude.
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--owner', 'worker-bot', '--exclude-owner', 'worker-bot'])).toBe(0);
+    expect(jobLines(log.mock.calls)).toHaveLength(0);
+    log.mockClear();
+    expect(await cmdFleetWorkFeed(['--root', root, '--owner', 'worker-bot', '--exclude-owner', 'fake-other'])).toBe(0);
+    expect(jobLines(log.mock.calls)).toEqual([expect.stringContaining('fake-job')]);
+  });
+
+  it('rejects bad --job, --owner and --exclude-owner values with usage on stderr and exit 2', async () => {
     const log = output();
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     for (const args of [['--job'], ['--job', 'two words'], ['--job', 'a\nb'], ['--job', 'x', '--job', 'y'],
       ['--owner'], ['--owner', 'two words'], ['--owner', 'a\nb'], ['--owner', 'x', '--owner', 'y'],
-      ['--job', 'x', '--owner', 'bad owner']]) {
+      ['--exclude-owner'], ['--exclude-owner', 'two words'], ['--exclude-owner', 'a\nb'],
+      ['--exclude-owner', 'x', '--exclude-owner', 'y'],
+      ['--job', 'x', '--owner', 'bad owner'], ['--exclude-owner', 'bad owner']]) {
       expect(await cmdFleetWorkFeed(args)).toBe(2);
     }
     expect(log).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledTimes(9);
+    expect(error).toHaveBeenCalledTimes(14);
   });
 });
 

@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { ledgerPhase } from '../fleet/empty-cause.js';
+import { isDeepStrictEqual } from 'node:util';
+import { ledgerPhase, ledgerStateTokens } from '../fleet/empty-cause.js';
 import { isNodePoolLedgerRow, ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from '../fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { isRewardSignalV1 } from '../metrics/reward-signal.js';
 
 type Row = Record<string, unknown>;
+const OUTCOME_EVENTS = new Set(['outcome', 'result', 'resolved', 'resolution']);
 type Metric = { predicted: number | null; actual: number | null; paired: number };
 export interface CalibrationArm {
   arm: string;
@@ -32,7 +34,9 @@ interface Job {
   finished?: number;
   merged?: boolean;
   launched: boolean;
+  launchReceipt?: Row;
   batchLanes?: Set<string>;
+  batchClaimTimes?: Set<number | null>;
   /** Reward signals can account for reversions after the PR merged. */
   rewardMerged?: boolean;
 }
@@ -44,9 +48,11 @@ function field(row: Row, ...names: string[]): unknown {
   for (const name of names) if (row[name] !== undefined && row[name] !== null) return row[name];
   return undefined;
 }
-function stringField(row: Row, ...names: string[]): string | undefined {
-  const value = field(row, ...names);
-  return typeof value === 'string' && value.trim() ? value : undefined;
+function posthogJobId(row: Row): string | undefined {
+  const ids = new Set([row['jobId'], row['job_id']].filter(
+    (value): value is string => typeof value === 'string' && value.trim() !== '',
+  ));
+  return ids.size === 1 ? ids.values().next().value : undefined;
 }
 function observedArm(...values: unknown[]): string | undefined {
   for (const value of values) {
@@ -62,24 +68,31 @@ function numberField(row: Row, names: string[], max = Infinity): number | undefi
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) throw new Error(`Invalid ${names[0]}`);
   return value;
 }
-function timestamp(row: Row): number | undefined {
-  const value = field(row, 'timestamp', 'at', 'time', 'ts');
-  if (value === undefined) return undefined;
-  const parsed = parseLedgerTs(value);
-  if (parsed === null) throw new Error('Invalid event timestamp');
-  return parsed;
+function timestamp(row: Row, ambiguousAsUnknown = false): number | undefined {
+  let observed: number | undefined;
+  for (const key of ['timestamp', 'at', 'time', 'ts']) {
+    const value = row[key];
+    if (value === undefined || value === null) continue;
+    const parsed = parseLedgerTs(value);
+    if (parsed === null || (observed !== undefined && observed !== parsed)) {
+      if (ambiguousAsUnknown) return undefined;
+      throw new Error(parsed === null ? 'Invalid event timestamp' : 'Conflicting event timestamps');
+    }
+    observed = parsed;
+  }
+  return observed;
 }
 function assign<K extends keyof Job>(job: Job, key: K, value: Job[K] | undefined): void {
   if (value === undefined) return;
   if (job[key] !== undefined && job[key] !== value) throw new Error(`Conflicting ${key} for a job`);
   job[key] = value;
 }
-function outcome(row: Row): boolean | undefined {
-  const value = field(row, 'merged', 'outcome', 'result', 'status');
+function outcome(value: unknown): boolean | undefined {
   if (typeof value === 'boolean') return value;
   if (typeof value !== 'string') return undefined;
-  if (value === 'merged') return true;
-  if (['not_merged', 'not-merged', 'closed', 'rejected', 'failed'].includes(value)) return false;
+  const verdict = value.trim().toLowerCase();
+  if (verdict === 'merged') return true;
+  if (['not_merged', 'not-merged', 'closed', 'rejected', 'failed'].includes(verdict)) return false;
   return undefined;
 }
 function metrics(job: Job, row: Row): void {
@@ -125,6 +138,7 @@ function pair(jobs: Job[], prediction: (job: Job) => number | undefined, actual:
 /** Join per-job predictions with recorded dispatch and outcome evidence. */
 export function calibrateRouting(jobsJsonl: string, posthogJson?: string): CalibrationReport {
   const jobs = new Map<string, Job>();
+  const reservationTimes = new Map<string, Set<number | null>>();
   const rows = parseJsonl(jobsJsonl);
   let recognized = 0;
   for (const row of rows) {
@@ -141,12 +155,21 @@ export function calibrateRouting(jobsJsonl: string, posthogJson?: string): Calib
     }
     const id = ledgerJobId(row);
     if (isNodePoolLedgerRow(row) || id?.startsWith('RQ-BATCH-')) continue;
-    const phase = ledgerPhase(row);
+    const terminalPhases = new Set(ledgerStateTokens(row).filter((value) => value === 'MERGED' || value === 'CLOSED'));
+    const phase = terminalPhases.values().next().value ?? ledgerPhase(row);
     const event = ledgerLifecycleEvent(row, phase);
+    if (id && event === 'claim' && row['launch_dedupe'] === true && row['launched'] !== false) {
+      const times = reservationTimes.get(id) ?? new Set<number | null>();
+      times.add(timestamp(row, true) ?? null);
+      reservationTimes.set(id, times);
+    }
     const state = ledgerOutcomeState(row, event, phase);
-    if (state === null && !['launch', 'batch_claim', 'finish', 'publish', 'outcome'].includes(event ?? '')) continue;
+    const eventVerdict = event === 'merged' ? true : event === 'closed' ? false : undefined;
+    const isOutcomeEvent = eventVerdict !== undefined || OUTCOME_EVENTS.has(event ?? '');
+    if (state === null && !isOutcomeEvent && !['launch', 'batch_claim', 'finish', 'publish'].includes(event ?? '')) continue;
     recognized++;
     if (row['launched'] === false) continue;
+    if (state !== null && terminalPhases.size > 1) throw new Error('Conflicting merged verdicts on a job receipt');
     if (!id) throw new Error('Event is missing job ID');
     const job = jobs.get(id) ?? { launched: false };
     jobs.set(id, job);
@@ -154,12 +177,18 @@ export function calibrateRouting(jobsJsonl: string, posthogJson?: string): Calib
       const lane = observedArm(row['lane'], row['pool'], row['arm']);
       job.batchLanes ??= new Set();
       if (lane) job.batchLanes.add(lane);
+      job.batchClaimTimes ??= new Set();
+      job.batchClaimTimes.add(timestamp(row, true) ?? null);
     }
     if (event === 'launch') {
-      if (job.launched) throw new Error('Duplicate launch for a job');
+      if (job.launched) {
+        if (job.launchReceipt && isDeepStrictEqual(row, job.launchReceipt)) continue;
+        throw new Error('Duplicate launch for a job');
+      }
       job.launched = true;
       assign(job, 'arm', observedArm(row['arm'], row['lane'], row['pool']));
       assign(job, 'started', timestamp(row));
+      if (job.started !== undefined) job.launchReceipt = row;
     }
     if (event === 'finish') {
       assign(job, 'finished', timestamp(row));
@@ -168,29 +197,44 @@ export function calibrateRouting(jobsJsonl: string, posthogJson?: string): Calib
         assign(job, 'wallTimeMs', seconds * 1000);
       }
     }
-    const verdict = event === 'outcome' ? outcome(row) : undefined;
-    assign(job, 'merged', verdict ?? (state === 'MERGED' ? true : state === 'CLOSED' ? false : undefined));
+    const terminalVerdict = state === 'MERGED' ? true : state === 'CLOSED' ? false : undefined;
+    const reportedVerdicts = isOutcomeEvent
+      ? [row['merged'], row['outcome'], row['result'], row['status']].map(outcome)
+      : [terminalVerdict !== undefined && typeof row['merged'] === 'boolean' ? row['merged'] : undefined];
+    const verdicts = new Set([eventVerdict, terminalVerdict, ...reportedVerdicts]);
+    verdicts.delete(undefined);
+    if (verdicts.size > 1 || (row['merged'] === true && terminalPhases.has('CLOSED'))) {
+      throw new Error('Conflicting merged verdicts on a job receipt');
+    }
+    assign(job, 'merged', verdicts.values().next().value);
     metrics(job, row);
   }
   if (rows.length && !recognized) throw new Error('No recognized dispatch events');
   let unmatchedPosthogRuns = 0;
   if (posthogJson !== undefined) for (const row of parseExport(posthogJson)) {
-    const id = stringField(row, 'jobId', 'job_id');
+    const id = posthogJobId(row);
     const job = id ? jobs.get(id) : undefined;
     if (!job || (!job.launched && !job.batchLanes && job.rewardMerged === undefined)) { unmatchedPosthogRuns++; continue; }
     metrics(job, row);
   }
   const groups = new Map<string, Job[]>();
-  for (const job of jobs.values()) {
+  for (const [jobId, job] of jobs) {
     if (!job.launched && !job.batchLanes && job.rewardMerged === undefined) throw new Error('Event has no matching launch');
     if (!job.arm) {
-      job.arm = job.batchLanes?.size === 1 ? [...job.batchLanes][0]! : 'unknown';
+      job.arm = !job.launched && job.batchLanes?.size === 1 ? [...job.batchLanes][0]! : 'unknown';
     }
     job.merged = job.rewardMerged ?? job.merged;
-    if (job.started !== undefined && job.finished !== undefined) {
-      if (job.finished < job.started) throw new Error('Finish precedes launch');
-      const duration = job.finished - job.started;
-      if (job.wallTimeMs === undefined) job.wallTimeMs = duration;
+    const started = job.started;
+    const finished = job.finished;
+    if (started !== undefined && finished !== undefined) {
+      if (finished < started) throw new Error('Finish precedes launch');
+      const ambiguous = [...(job.batchClaimTimes ?? [])].some(
+        (claim) => claim === null || (claim >= started && claim <= finished),
+      );
+      const reservedAgain = [...(reservationTimes.get(jobId) ?? [])].some(
+        (claim) => claim === null || (claim > started && claim <= finished),
+      );
+      if (job.wallTimeMs === undefined && !ambiguous && !reservedAgain) job.wallTimeMs = finished - started;
     }
     const group = groups.get(job.arm) ?? [];
     group.push(job); groups.set(job.arm, group);

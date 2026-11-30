@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
-import { executeNodeFleet, UsageError } from '../src/core/drive/nodes/commands.js';
+import { executeNodeFleet, parseNodeFleetFlags, runNodeFleet, UsageError } from '../src/core/drive/nodes/commands.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { cmdNodeFleet } from '../src/cli/node-fleet.js';
 
@@ -165,9 +165,124 @@ describe('an --owner the store does not know names the scopes it does', () => {
     try {
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store })).toBe(0);
       const parsed = JSON.parse(lines.at(-1)!);
-      expect(Object.keys(parsed).sort()).toEqual(['command', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
+      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'jobs', 'nodes', 'owners', 'routes', 'schemaVersion']);
       expect(parsed.nodes).toEqual([]);
       expect(parsed.jobs).toEqual([]);
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('plan on an empty queue names the scopes the store knows', () => {
+  async function planText(store: MemoryStore, args: string[]): Promise<string> {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('plan', args, { store })).toBe(0);
+      return lines.at(-1)!;
+    } finally { vi.restoreAllMocks(); }
+  }
+
+  it('a mistyped --owner is named alongside the scopes the store knows', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    // j1 sits completed-free but pending under 'personal': plan --owner typo
+    // has no jobs, so the note must not invite an enqueue under 'typo' alone.
+    const out = await planText(store, ['--owner', 'typo']);
+    expect(out).toContain("No jobs queued in owner 'typo'.");
+    expect(out).toContain('This store knows: ops, personal.');
+    expect(out).toContain('phm node enqueue --job <id> --owner typo');
+  });
+
+  it('a scope with a node but no jobs keeps the plain enqueue line', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    // 'ops' is a real scope (it owns a node); an empty queue under it is not a
+    // mistyped scope, so no "store knows" correction is printed.
+    const out = await planText(store, ['--owner', 'ops']);
+    expect(out).toBe("No jobs queued in owner 'ops'. Enqueue one: phm node enqueue --job <id> --owner ops");
+  });
+
+  it('a bare plan names the one known scope as a runnable enqueue target', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    const out = await planText(store, []);
+    expect(out).toBe('No jobs queued in any owner scope. This store knows: ops. Enqueue one: phm node enqueue --job <id> --owner ops');
+  });
+
+  it('an empty store and the --json view stay unchanged', async () => {
+    const store = new MemoryStore();
+    const bare = await planText(store, ['--owner', 'acme']);
+    expect(bare).toBe("No jobs queued in owner 'acme'. Enqueue one: phm node enqueue --job <id> --owner acme");
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const populated = new MemoryStore();
+      const nodes = new DriveNodes(populated);
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+      expect(await cmdNodeFleet('plan', ['--owner', 'typo', '--json'], { store: populated })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toEqual({ schemaVersion: 1, command: 'plan', routes: [] });
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('unrouted-job join fixes carry --watch on the standalone path', () => {
+  // One live node under 'ops' with zero advertised slots and three unrouted
+  // jobs: j1 has no node in its owner scope at all (the join fix), j2 has a
+  // node that lacks its cap (the caps fix, which names a concrete rejoin),
+  // j3 fits the node but the node advertises no slots (the capacity fix,
+  // which names no join command).
+  function seed(): { store: MemoryStore; nodes: DriveNodes } {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    const joined = executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('beat', ['--node', 'box', '--session', String(joined['session']), '--slots', '0'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'ops', '--requires', 'build'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j3', '--owner', 'ops'], nodes);
+    return { store, nodes };
+  }
+  const fixOf = (out: Record<string, unknown>, jobId: string): string | undefined =>
+    (out['routes'] as { jobId: string; fix?: string }[]).find(r => r.jobId === jobId)?.fix;
+
+  it('the pool endpoint keeps the bare join hint; the standalone path adds --watch', () => {
+    const { nodes } = seed();
+    // executeNodeFleet is the SSH/pool endpoint: rejoinWatch stays unset, so
+    // the fix keeps the bare join — pool joins release their probe session and
+    // `join --watch` is refused there.
+    const pooled = executeNodeFleet('plan', ['--owner', 'acme'], nodes);
+    expect(fixOf(pooled, 'j1')).toBe("No live node belongs to owner 'acme'. Run: phm node join --owner acme");
+
+    // runNodeFleet with rejoinWatch is the standalone CLI path: the same fix
+    // ends in --watch so the pasted join also holds the session live.
+    const local = runNodeFleet('plan', parseNodeFleetFlags('plan', ['--owner', 'acme']), nodes, () => 'unknown', { rejoinWatch: true });
+    expect(fixOf(local, 'j1')).toBe("No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+  });
+
+  it('status and list carry the same hint; a fix naming no join is untouched', () => {
+    const { nodes } = seed();
+    for (const verb of ['status', 'list'] as const) {
+      const out = runNodeFleet(verb, parseNodeFleetFlags(verb, ['--owner', 'acme,ops']), nodes, () => 'unknown', { rejoinWatch: true });
+      expect(fixOf(out, 'j1'), verb).toContain('phm node join --owner acme --watch');
+      // The caps fix ends in its concrete rejoin — profile and slot bound
+      // preserved — so it carries --watch too.
+      expect(fixOf(out, 'j2'), verb).toBe("No node owned by 'ops' advertises every required cap (build). On box, rejoin with: phm node join --node box --owner ops --caps build --slots 0 --watch");
+      // The capacity fix names no join command, so it is never rewritten.
+      expect(fixOf(out, 'j3'), verb).toBe("Nodes owned by 'ops' advertise zero job slots. Raise the advertised bound — pass --slots on join or beat — or wait for the node's own capacity measurement to report free slots again.");
+    }
+  });
+
+  it('status text shows the watch hint on the pending job line end to end', async () => {
+    const { store } = seed();
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], { store })).toBe(0);
+      expect(lines.at(-1)).toContain("job j1 pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
     } finally { vi.restoreAllMocks(); }
   });
 });

@@ -85,6 +85,45 @@ describe('readLaunchStallFacts', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it('counts each job once in head lines when READY rows repeat', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'launch-stall-dup-'));
+    try {
+      mkdirSync(join(dir, 'queue'));
+      writeFileSync(join(dir, 'queue', 'status.json'),
+        '{"lanes":{"claude":{"running":0,"target":4,"queued":3,"held":false}}}');
+      // ready.tsv can carry repeated READY rows for one job; the launch head is
+      // jobs, so the first valid row wins and the third distinct job still shows.
+      writeFileSync(join(dir, 'queue', 'ready.tsv'),
+        'RQ-DUP-A\tphantom\tclaude\twork\t/abs/a.md\n'
+        + 'RQ-DUP-A\tphantom\tclaude\twork\t/abs/a-again.md\n'
+        + 'RQ-DUP-B\tphantom\tclaude\twork\t/abs/b.md\n'
+        + 'RQ-DUP-C\tphantom\tclaude\twork\t/abs/c.md\n');
+      const facts = await readLaunchStallFacts(dir);
+      expect(facts[0]!.headLines).toEqual([{ id: 'RQ-DUP-A' }, { id: 'RQ-DUP-B' }, { id: 'RQ-DUP-C' }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('resolves envelopes when router-queue.md outgrows the old read bound', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'launch-stall-deep-'));
+    try {
+      mkdirSync(join(dir, 'queue'));
+      writeFileSync(join(dir, 'queue', 'status.json'),
+        '{"lanes":{"claude":{"running":0,"target":4,"queued":1,"held":false},"codex-local":{"running":0,"target":4,"queued":0,"held":false}}}');
+      writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-ENV-DEEP\tphantom\tcodex-local\twork\t/abs/deep.md\n');
+      // router-queue.md is append-mostly history; past the old 8 MiB window
+      // the market still resolves the envelope, so this reader must too.
+      const pad = `# ${'y'.repeat(1024)}\n`.repeat(8400);
+      writeFileSync(join(dir, 'queue', 'router-queue.md'), pad +
+        '- READY phantom RQ-ENV-DEEP (preferred_lane=claude): hinted work\n');
+      const facts = await readLaunchStallFacts(dir);
+      const by = Object.fromEntries(facts.map(f => [f.lane, f]));
+      expect(by['claude']!.headLines).toEqual([{ id: 'RQ-ENV-DEEP' }]);
+      expect(by['codex-local']!.headLines).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('returns no lanes for an empty runs dir', async () => {
     expect(await readLaunchStallFacts(join(import.meta.dirname, 'fixtures', 'launch-stall', 'nope'))).toEqual([]);
   });

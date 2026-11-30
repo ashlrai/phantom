@@ -12,7 +12,10 @@
  * Once-only is durable, not incidental: a JSONL ledger under
  * `~/.ashlr-runs/work-board-notify/` dedupes across passes, and a row is
  * appended only after a send returns a durable receipt. A failed send
- * writes nothing and retries on the next pass. Delta-backed rows dedupe
+ * writes no ledger row and retries on the next pass; its outcome —
+ * like every plan drop — is journaled to `attempts.jsonl` beside the
+ * ledger so the self-improvement fold can see what sent.jsonl
+ * deliberately omits. Delta-backed rows dedupe
  * exact normalized evidence and thread bindings, including on reentry.
  * Legacy state-only rows conservatively fence state entries because their
  * delivered evidence is unknown; same-state changes remain eligible. The
@@ -47,6 +50,8 @@ export interface BoardSnapshotItem {
   verified: WorkItemEvidence['verified'] | null;
 }
 
+const usablePr = (pr: unknown): pr is number => typeof pr === 'number' && Number.isSafeInteger(pr) && pr > 0;
+
 /** Enrich a work-board listing with the blocker/verified evidence each
  * item's own classification already used. `readEvidence` is the only I/O
  * seam; items in other states need none and stay unenriched. */
@@ -61,7 +66,8 @@ export function snapshotBoard(
       try {
         const evidence = readEvidence(item.id);
         blocker = evidence?.blocker ?? null;
-        verified = evidence?.verified ?? null;
+        verified = evidence?.verified ? { ...evidence.verified } : null;
+        if (verified && !usablePr(verified.pr)) delete verified.pr;
       } catch { /* A failed evidence read leaves nulls: the planner drops it loud. */ }
     }
     return { ...item, blocker, verified };
@@ -158,6 +164,10 @@ export interface BoardPlanDrop {
   itemId: string;
   state: WorkItemState;
   reason: string;
+  /** Envelope channel label the notice would have routed to. */
+  channel: string;
+  /** Exact channel_ref the notice would have replied into, or null. */
+  thread: string | null;
 }
 
 export interface BoardNotifyPlan {
@@ -167,7 +177,9 @@ export interface BoardNotifyPlan {
 
 /** One printable line; ids, owners and dependency text are untrusted. */
 const field = (value: string, max: number): string =>
-  value.replace(/[\r\n]+/g, ' ').replace(/[^\x20-\x7e]/g, '?').slice(0, max).trim();
+  value.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ')
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, char => char === '\u200c' || char === '\u200d' ? char : '?')
+    .slice(0, max).replace(/[\uD800-\uDBFF]$/, '').trim();
 
 export function boardNotifyLedgerKey(itemId: string, state: string, delta?: string): string {
   return delta === undefined ? `${itemId} ${state}` : `${itemId} ${state} ${delta}`;
@@ -225,8 +237,8 @@ export function boardNotifyDeltaMaterial(f: BoardNotifyDeltaFields): string | nu
     core = { dependency };
   } else if (f.state === 'VERIFIED') {
     const head = normDeltaField(f.head), tests = normDeltaField(f.tests), artifact = normDeltaField(f.artifact);
-    if (f.pr === undefined && head === '' && tests === '' && artifact === '') return null;
-    core = { pr: f.pr ?? null, head: head === '' ? null : head, tests: tests === '' ? null : tests, artifact: artifact === '' ? null : artifact };
+    if (!usablePr(f.pr) && head === '' && tests === '' && artifact === '') return null;
+    core = { pr: usablePr(f.pr) ? f.pr : null, head: head === '' ? null : head, tests: tests === '' ? null : tests, artifact: artifact === '' ? null : artifact };
   } else return null;
   if (f.state === 'BLOCKED' || f.state === 'VERIFIED') {
     const owner = normDeltaField(f.owner), claim = normDeltaField(f.claimReceipt);
@@ -276,7 +288,7 @@ export function boardNoticeText(state: BoardNotifyState, itemId: string, asOf: s
 function proofField(value: string): string {
   const clean = field(scrubSecrets(value), Infinity);
   const omitted = ' [... omitted]';
-  return clean.length <= 512 ? clean : `${clean.slice(0, 512 - omitted.length)}${omitted}`;
+  return clean.length <= 512 ? clean : `${clean.slice(0, 512 - omitted.length).replace(/[\uD800-\uDBFF]$/, '')}${omitted}`;
 }
 
 /** The bounded evidence a postable state cites: ASSIGNED names the owner
@@ -293,10 +305,10 @@ function detail(t: BoardTransition, state: BoardNotifyState): string | null {
   }
   if (state === 'BLOCKED') return e.dependency ? proofField(e.dependency) : null;
   const parts: string[] = [];
-  if (e.pr !== undefined) parts.push(`PR #${e.pr}`);
-  if (e.head) parts.push(`head ${proofField(e.head)}`);
-  if (e.tests) parts.push(`tests ${proofField(e.tests)}`);
-  if (e.artifact) parts.push(parts.length === 0 ? proofField(e.artifact) : `artifact ${proofField(e.artifact)}`);
+  if (usablePr(e.pr)) parts.push(`PR #${e.pr}`);
+  if (normDeltaField(e.head)) parts.push(`head ${proofField(e.head!)}`);
+  if (normDeltaField(e.tests)) parts.push(`tests ${proofField(e.tests!)}`);
+  if (normDeltaField(e.artifact)) parts.push(parts.length === 0 ? proofField(e.artifact!) : `artifact ${proofField(e.artifact!)}`);
   return parts.length === 0 ? null : parts.join(' ');
 }
 
@@ -304,14 +316,14 @@ function detail(t: BoardTransition, state: BoardNotifyState): string | null {
 export function missingNoticeEvidence(t: BoardTransition, state: BoardNotifyState): string | null {
   const e = t.evidence;
   if (state === 'ASSIGNED') {
-    if (!e.owner) return 'ASSIGNED dropped: no named owner';
-    if (!e.claimReceipt) return 'ASSIGNED dropped: no durable claim receipt';
+    if (!normDeltaField(e.owner)) return 'ASSIGNED dropped: no named owner';
+    if (!normDeltaField(e.claimReceipt)) return 'ASSIGNED dropped: no durable claim receipt';
     return null;
   }
   if (state === 'BLOCKED') {
-    return e.dependency ? null : 'BLOCKED dropped: no dependency named';
+    return normDeltaField(e.dependency) ? null : 'BLOCKED dropped: no dependency named';
   }
-  if (e.pr !== undefined || e.head || e.tests || e.artifact) return null;
+  if (usablePr(e.pr) || normDeltaField(e.head) || normDeltaField(e.tests) || normDeltaField(e.artifact)) return null;
   return 'VERIFIED dropped: no PR, head or test artifact';
 }
 
@@ -331,7 +343,7 @@ export function planNotifications(
     const state = t.to as BoardNotifyState;
     const missing = missingNoticeEvidence(t, state);
     if (missing !== null) {
-      dropped.push({ itemId: t.itemId, state, reason: missing });
+      dropped.push({ itemId: t.itemId, state, reason: missing, channel: t.sourceChannel, thread: t.sourceThread });
       try { log?.(`board-notify ${t.itemId}: ${missing}`); } catch { /* logging never breaks the plan */ }
       continue;
     }
@@ -355,7 +367,7 @@ export function planNotifications(
       || (sentLedger.has(entryKey) && !sentLedger.has(provenanceKey(t.itemId, state, 'modern')));
     const entered = t.from !== t.to;
     if (sentLedger.has(deltaKey) || oldReceipt || planned.has(deltaKey) || (entered && legacy)) {
-      dropped.push({ itemId: t.itemId, state, reason: `${state} dropped: already notified` });
+      dropped.push({ itemId: t.itemId, state, reason: `${state} dropped: already notified`, channel: t.sourceChannel, thread: t.sourceThread });
       continue;
     }
     planned.add(deltaKey);
@@ -423,6 +435,107 @@ export function boardNotifySnapshotPath(stateDir: string): string {
   return join(stateDir, SNAPSHOT_FILE);
 }
 
+const ATTEMPTS_FILE = 'attempts.jsonl';
+
+/** `<stateDir>/attempts.jsonl` — the per-pass outcome journal. sent.jsonl
+ * records only durable receipts by design, so plan drops and failed send
+ * attempts used to leave no trace outside the overwritten last-run
+ * report; this append-only journal is that trace. */
+export function boardNotifyAttemptsPath(stateDir: string): string {
+  return join(stateDir, ATTEMPTS_FILE);
+}
+
+/** One non-delivered notify outcome. 'plan' rows are planner drops
+ * (outcome 'drop', reason the planner's bounded drop text); 'send' rows
+ * are send results that are not durable receipts (outcome the send
+ * status — 'refused', 'unavailable' or 'no-sender'). Delivered
+ * 'sent'/'duplicate' results are never journaled: sent.jsonl already
+ * owns them. */
+export interface BoardNotifyAttemptRow {
+  v: 1;
+  at: string;
+  itemId: string;
+  state: string;
+  channel: string;
+  thread: string | null;
+  stage: 'plan' | 'send';
+  outcome: string;
+  reason: string;
+}
+
+/** Build one bounded, scrubbed attempt row; null when the inputs cannot
+ * carry the contract (unparseable timestamp, empty identity fields). */
+export function boardNotifyAttemptRow(input: {
+  at: string;
+  itemId: string;
+  state: string;
+  channel: string;
+  thread: string | null;
+  stage: 'plan' | 'send';
+  outcome: string;
+  reason: string;
+}): BoardNotifyAttemptRow | null {
+  const atMs = Date.parse(input.at);
+  if (!Number.isFinite(atMs)) return null;
+  const itemId = field(scrubSecrets(input.itemId), 128);
+  const channel = field(scrubSecrets(input.channel), 64);
+  const state = field(input.state, 32);
+  const outcome = field(input.outcome, 32);
+  if (itemId === '' || channel === '' || state === '' || outcome === '') return null;
+  const thread = input.thread === null ? null : field(scrubSecrets(input.thread), 256);
+  return {
+    v: 1, at: new Date(atMs).toISOString(), itemId, state, channel,
+    thread: thread === '' ? null : thread,
+    stage: input.stage, outcome,
+    reason: field(scrubSecrets(input.reason), 256),
+  };
+}
+
+/** Fold one completed pass's plan drops and non-delivered send results
+ * into attempt rows — the durable trace sent.jsonl deliberately lacks.
+ * Rows the contract cannot carry are skipped, never guessed. */
+export function boardNotifyAttemptRows(
+  plan: BoardNotifyPlan,
+  results: readonly BoardSendResult[],
+  at: string,
+): BoardNotifyAttemptRow[] {
+  const rows: BoardNotifyAttemptRow[] = [];
+  for (const drop of plan.dropped) {
+    const row = boardNotifyAttemptRow({
+      at, itemId: drop.itemId, state: drop.state, channel: drop.channel,
+      thread: drop.thread, stage: 'plan', outcome: 'drop', reason: drop.reason,
+    });
+    if (row !== null) rows.push(row);
+  }
+  for (const result of results) {
+    if (result.status === 'sent' || result.status === 'duplicate') continue;
+    const row = boardNotifyAttemptRow({
+      at, itemId: result.notice.itemId, state: result.notice.state,
+      channel: result.notice.sourceChannel, thread: result.notice.sourceThread,
+      stage: 'send', outcome: result.status, reason: result.reason ?? '',
+    });
+    if (row !== null) rows.push(row);
+  }
+  return rows;
+}
+
+/** Append this pass's attempt rows; creates the private state dir on
+ * first use. Best-effort evidence capture — returns ok:false rather than
+ * throwing so a journal failure can never change the notify pass. */
+export function appendBoardNotifyAttempts(
+  stateDir: string,
+  rows: readonly BoardNotifyAttemptRow[],
+): { ok: true } | { ok: false } {
+  try {
+    if (rows.length === 0) return { ok: true };
+    ensurePrivateDirectory(stateDir);
+    const path = boardNotifyAttemptsPath(stateDir);
+    appendFileSync(path, `${rows.map(row => JSON.stringify(row)).join('\n')}\n`, { mode: 0o600 });
+    chmodSync(path, 0o600);
+    return { ok: true };
+  } catch { return { ok: false }; }
+}
+
 /** Public state keys and exact delta keys, plus internal provenance markers.
  * State-only legacy rows fence reentry; modern rows fence only their exact
  * delta. Mixed history retains the legacy fence. Same-state changes can
@@ -488,7 +601,7 @@ function validSnapshotItem(v: unknown): v is BoardSnapshotItem {
   const blocker = blockerField === null || (record(blockerField)
     && optString(blockerField.dependency, 256) && optString(blockerField.source, 512) && optString(blockerField.at, 64));
   const verified = verifiedField === null || (record(verifiedField)
-    && (verifiedField.pr === undefined || (typeof verifiedField.pr === 'number' && Number.isSafeInteger(verifiedField.pr)))
+    && (verifiedField.pr === undefined || usablePr(verifiedField.pr))
     && ['head', 'tests', 'artifact', 'source', 'at'].every(key => optString(verifiedField[key], 512)));
   return boundedString(item.id, 128) && states.includes(String(item.state))
     && boundedString(item.asOf, 64) && boundedString(item.source, 512)
@@ -514,6 +627,7 @@ export function readBoardNotifySnapshot(stateDir: string): BoardSnapshotItem[] |
 /** Persist this pass's board for the next diff; never throws. */
 export function writeBoardNotifySnapshot(stateDir: string, items: readonly BoardSnapshotItem[]): { ok: true } | { ok: false } {
   try {
+    if (!items.every(validSnapshotItem)) return { ok: false };
     ensurePrivateDirectory(stateDir);
     writePrivateFileAtomic(boardNotifySnapshotPath(stateDir),
       JSON.stringify({ v: 1, at: new Date().toISOString(), items }));
@@ -571,9 +685,13 @@ export async function sendNotifications(
     appendLedger?: (row: BoardNotifyLedgerRow) => void;
     now?: () => number;
     log?: (line: string) => void;
+    /** Per-sender deadline; timeout leaves delivery uncertain and pending. */
+    senderTimeoutMs?: number;
   },
 ): Promise<BoardSendResult[]> {
   const results: BoardSendResult[] = [];
+  const timeoutMs = Number.isFinite(opts.senderTimeoutMs) && opts.senderTimeoutMs! > 0
+    ? Math.min(opts.senderTimeoutMs!, 2_147_483_647) : 30_000;
   const append = opts.appendLedger
     ?? (opts.ledgerPath ? (row: BoardNotifyLedgerRow) => appendBoardNotifyLedger(opts.ledgerPath!, row) : undefined);
   for (const notice of notices) {
@@ -587,10 +705,26 @@ export async function sendNotifications(
       continue;
     }
     let receipt: BoardSendReceipt;
-    try { receipt = await sender(notice); }
-    catch { receipt = { status: 'unavailable', reason: 'sender threw' }; }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      receipt = await Promise.race([
+        Promise.resolve().then(() => sender(notice)),
+        new Promise<BoardSendReceipt>(resolve => {
+          timer = setTimeout(() => resolve({ status: 'unavailable', reason: 'sender-timeout' }), timeoutMs);
+        }),
+      ]);
+    } catch { receipt = { status: 'unavailable', reason: 'sender threw' }; }
+    finally { if (timer !== undefined) clearTimeout(timer); }
+    if (receipt === null || typeof receipt !== 'object' || Array.isArray(receipt)
+      || !['sent', 'duplicate', 'refused', 'unavailable'].includes(receipt.status)) {
+      results.push({ notice, status: 'unavailable', reason: 'invalid-sender-receipt' });
+      continue;
+    }
     if (receipt.status !== 'sent' && receipt.status !== 'duplicate') {
-      results.push({ notice, status: receipt.status, ...(receipt.reason ? { reason: receipt.reason } : {}) });
+      // Scrub before the 256-code-unit, single-line cap so truncation cannot expose a partial secret.
+      const reason = typeof receipt.reason === 'string' && receipt.reason.trim()
+        ? field(scrubSecrets(receipt.reason), 256) : '';
+      results.push({ notice, status: receipt.status, reason: reason || 'sender-reason-unavailable' });
       continue;
     }
     const senderReceipt = typeof receipt.receipt === 'string' ? receipt.receipt.trim().slice(0, 512) : '';

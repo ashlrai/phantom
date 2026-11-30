@@ -83,6 +83,8 @@ const MAX_TEXT = {
 
 export interface ReadSkillRecordsOptions {
   sinceMs?: number;
+  /** Inclusive upper timestamp bound for bounded reads. */
+  asOfMs?: number;
   limit?: number;
   maxFiles?: number;
   /** Scan every private date partition so lifecycle rows cannot age out. */
@@ -351,6 +353,10 @@ export function sanitizeSkillCard(card: SkillCard): SkillCard {
 }
 
 export function sanitizeSkillUseEvent(event: SkillUseEvent): SkillUseEvent {
+  const skillRevision = event.skillRevision;
+  if (!Number.isSafeInteger(skillRevision) || skillRevision < 1) {
+    throw new Error('invalid skill use revision');
+  }
   const ts = eventTimestamp(event.ts);
   const proposalId = boundedOptionalText(event.proposalId, MAX_TEXT.id);
   const runId = boundedOptionalText(event.runId, MAX_TEXT.id);
@@ -375,7 +381,7 @@ export function sanitizeSkillUseEvent(event: SkillUseEvent): SkillUseEvent {
     eventId: requiredText(event.eventId, MAX_TEXT.id, 'eventId'),
     ts,
     skillId: requiredText(event.skillId, MAX_TEXT.id, 'skillId'),
-    skillRevision: Math.max(1, nonNegativeInteger(event.skillRevision, 1)),
+    skillRevision,
     ...(contentHash ? { contentHash } : {}),
     ...(selectedAt ? { selectedAt } : {}),
     ...(skillPolicyVersion ? { skillPolicyVersion } : {}),
@@ -706,6 +712,11 @@ function fileMayContainSince(file: string, sinceMs: number): boolean {
   return !Number.isFinite(endOfDayMs) || endOfDayMs >= sinceMs;
 }
 
+function fileMayContainAsOf(file: string, asOfMs: number): boolean {
+  const startOfDayMs = Date.parse(`${file.slice(0, 10)}T00:00:00.000Z`);
+  return startOfDayMs <= asOfMs;
+}
+
 function fileIsNotFutureDated(file: string): boolean {
   const match = DATE_LEDGER_FILE_RE.exec(file);
   if (!match) return false;
@@ -716,7 +727,7 @@ function fileIsNotFutureDated(file: string): boolean {
     && startOfDayMs <= Date.now() + MAX_FUTURE_SKEW_MS;
 }
 
-function readRecordsWithDiagnostics<T>(
+function readRecordsWithDiagnostics<T extends { ts: string }>(
   dir: string,
   guard: (value: unknown) => value is T,
   sanitize: (record: T) => T,
@@ -729,6 +740,7 @@ function readRecordsWithDiagnostics<T>(
   const sinceMs = !complete && typeof opts.sinceMs === 'number' && Number.isFinite(opts.sinceMs)
     ? opts.sinceMs
     : undefined;
+  const asOfMs = !complete && Number.isFinite(opts.asOfMs) ? opts.asOfMs : undefined;
   let sourcePresent = false;
   let filesScanned = 0;
   let unreadableFiles = 0;
@@ -794,10 +806,10 @@ function readRecordsWithDiagnostics<T>(
     limitExceeded ||= listing.limitExceeded;
     if (limitExceeded || (complete && invalidRows > 0)) return result([], 'degraded');
     const completePartitionNames = complete ? [...listing.files] : undefined;
-    const files = sinceMs === undefined
-      ? listing.files
-      : listing.files.filter((file) => fileMayContainSince(file, sinceMs));
-    const partialWindow = checkRowLimit && sinceMs !== undefined && files.length > maxFiles;
+    const files = listing.files.filter((file) =>
+      (sinceMs === undefined || fileMayContainSince(file, sinceMs))
+      && (asOfMs === undefined || fileMayContainAsOf(file, asOfMs)));
+    const partialWindow = checkRowLimit && (sinceMs !== undefined || asOfMs !== undefined) && files.length > maxFiles;
     if (!complete) files.splice(maxFiles);
     const out: T[] = [];
     const completeSnapshots: Array<{ filePath: string; snapshot: BigIntStats }> = [];
@@ -844,9 +856,10 @@ function readRecordsWithDiagnostics<T>(
             invalidRows += 1;
             continue;
           }
+          if (asOfMs !== undefined && Date.parse(parsed.ts) > asOfMs) continue;
           const record = sanitize(parsed);
           if (sinceMs !== undefined) {
-            const recordMs = Date.parse((record as { ts: string }).ts);
+            const recordMs = Date.parse(record.ts);
             if (Number.isFinite(recordMs) && recordMs < sinceMs) continue;
           }
           if (out.length >= limit) {
@@ -899,7 +912,7 @@ function readRecordsWithDiagnostics<T>(
   }
 }
 
-function readRecords<T>(
+function readRecords<T extends { ts: string }>(
   dir: string,
   guard: (value: unknown) => value is T,
   sanitize: (record: T) => T,

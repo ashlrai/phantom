@@ -16,7 +16,7 @@ import { cmdOrg } from '../src/cli/org.js';
 const NOW = Date.parse('2026-11-17T12:00:00Z'), AT = '2026-11-17T12:00:00Z';
 const session = (job: string, lane: string, extra: object = {}) => ({ job, lane, repo: 'phantom', model: 'claude-fable-5-2', status: 'running',
   elapsedSeconds: 600, startedAt: '2026-11-17T11:50:00Z', live: 'yes', ...extra });
-function map(sessions: object[], messages?: Parameters<typeof fleetOrgMap>[1]['messages']): FleetOrgMap {
+function map(sessions: object[], messages?: NonNullable<Parameters<typeof fleetOrgMap>[1]>['messages']): FleetOrgMap {
   return fleetOrgMap(null, { now: NOW, messages,
     sessions: { generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions } as unknown as FleetSessionsV1 });
 }
@@ -95,7 +95,7 @@ describe('fleetOrgTree', () => {
     const rows = [session('RQ-B', 'zz-custom'), session('RQ-C', 'claude', { startedAt: '2026-11-17T11:40:00Z' }), session('RQ-A', 'claude'), session('RQ-D', 'aa-custom')];
     const laneRows = [lane('zz-custom', 1, 1, 0), lane('claude', 2, 8, 0), lane('aa-custom', 1, 1, 0)];
     const build = (flip: boolean) => JSON.stringify(fleetOrgTree(
-      map(flip ? [...rows].reverse() : rows, { schema: 'fleet.edges.v1', source: 'available', edges: flip ? [...edges].reverse() : edges }),
+      map(flip ? [...rows].reverse() : rows, { schema: 'fleet.edges.v1', source: 'available', messages: 4, skipped: 0, edges: flip ? [...edges].reverse() : edges }),
       { runs: runs(flip ? [...laneRows].reverse() : laneRows) }));
     expect(build(true)).toBe(build(false));
     const tree = JSON.parse(build(false)) as FleetOrgTree;
@@ -109,7 +109,7 @@ describe('fleetOrgTree', () => {
 
 describe('fleetOrgTree health and message times', () => {
   it('carries each lane health badge, null for a lane with no reading, and the last message time', () => {
-    const edges = { source: 'available', edges: [{ from: { address: 'leader', provider: null }, to: { address: 'claude', provider: null }, messages: 2, messagesLastHour: 2, lastAt: Date.parse('2026-11-17T11:55:00Z') }] } as unknown as Parameters<typeof fleetOrgMap>[1]['messages'];
+    const edges = { source: 'available', edges: [{ from: { address: 'leader', provider: null }, to: { address: 'claude', provider: null }, messages: 2, messagesLastHour: 2, lastAt: Date.parse('2026-11-17T11:55:00Z') }] } as unknown as NonNullable<Parameters<typeof fleetOrgMap>[1]>['messages'];
     const tree = fleetOrgTree(map([session('RQ-A', 'claude')], edges), { runs: runs([lane('claude', 1, 8, 0)]),
       laneHealth: [{ lane: 'claude', health: { state: 'starved', reason: 'starved: 5 free slots', number: 5 } }, { lane: 'devin' }] });
     expect(find(tree, 'claude').health).toEqual({ state: 'starved', reason: 'starved: 5 free slots', number: 5 });
@@ -139,8 +139,12 @@ describe('phm org', () => {
       expect(await cmdOrg(['--text', '--minutes', '15'])).toBe(0);
       expect(out.pop()).toContain('claude (Anthropic, claude-fable-5-2): running. 1 running of 8, 0 queued, usage unknown');
       expect(mocks.read).toHaveBeenLastCalledWith(15);
+      // --minutes=N spells the same window inline, the form the subcommand
+      // flags and the node pool parser already take.
+      expect(await cmdOrg(['--minutes=45', '--json'])).toBe(0);
+      expect(mocks.read).toHaveBeenLastCalledWith(45);
       mocks.read.mockClear();
-      for (const args of [['--apply'], ['--minutes'], ['--file', 'org.toml']]) expect(await cmdOrg(args)).toBe(2);
+      for (const args of [['--apply'], ['--minutes'], ['--minutes=abc'], ['--file', 'org.toml']]) expect(await cmdOrg(args)).toBe(2);
       // A window outside 1..1440 or not a whole number is usage (exit 2) with
       // the org.error.v1 envelope — the same refusal --window and --minutes
       // give on the fleet verbs — never the operational 'error' exit 1.
@@ -156,5 +160,33 @@ describe('phm org', () => {
       mocks.read.mockRejectedValueOnce(new Error('fixture failure'));
       expect(await cmdOrg([])).toBe(1);
     } finally { log.mockRestore(); error.mockRestore(); }
+  });
+
+  it('starts the groups read alongside the org map instead of after it', async () => {
+    const tree = fleetOrgTree(map([session('RQ-A', 'claude')]), { runs: runs([lane('claude', 1, 8, 0)]) });
+    mocks.read.mockReset();
+    mocks.groups.mockReset();
+    let releaseMap!: (value: { tree: FleetOrgTree }) => void;
+    mocks.read.mockReturnValue(new Promise(resolve => { releaseMap = resolve; }));
+    mocks.groups.mockResolvedValue({ schema: 'fleet.org-groups.v1', root: 'leader', nodes: [] });
+    const out: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation(line => { out.push(String(line)); });
+    try {
+      const pending = cmdOrg(['--json']);
+      // The groups projection must already be in flight while the map read is
+      // still pending — that overlap is what keeps the command from paying
+      // both source passes back to back.
+      await vi.waitFor(() => expect(mocks.groups).toHaveBeenCalledTimes(1));
+      expect(mocks.read).toHaveBeenCalledWith(60);
+      releaseMap({ tree });
+      expect(await pending).toBe(0);
+      expect(JSON.parse(out.at(-1)!)).toMatchObject({ schema: 'fleet.org.v1',
+        groups: { schema: 'fleet.org-groups.v1' } });
+      // --text still never pays for the groups projection.
+      mocks.groups.mockClear();
+      mocks.read.mockResolvedValue({ tree });
+      expect(await cmdOrg(['--text'])).toBe(0);
+      expect(mocks.groups).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
   });
 });

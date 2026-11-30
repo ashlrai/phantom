@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { cmdFleetMessages } from '../src/cli/fleet-messages.js';
 import { cmdFleetMap } from '../src/cli/fleet-map.js';
 import { cmdFleetMapMessages } from '../src/cli/fleet-map-messages.js';
-import type { AshlrConfig } from '../src/core/config.js';
+import type { AshlrConfig } from '../src/core/types.js';
 import type { AgentMessage } from '../src/core/fleet/agent-messages.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { buildMapMessages, formatMapMessagesText, MAP_MESSAGES_PATH, mapMessagesResponse,
@@ -30,7 +30,7 @@ const read = (root: string, input: MapMessagesFlags = {}, options: MapMessagesOp
   if (!result.ok) throw new Error(result.error);
   return result.result;
 };
-const KEYS = ['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'matched', 'skipped'];
+const KEYS = ['schema', 'version', 'generatedAt', 'since', 'source', 'messages', 'matched', 'omitted', 'skipped'];
 const msg = (id: string, at: number, summary = id): AgentMessage => ({
   id, ts: new Date(at).toISOString(), priority: 'P2',
   from: { name: 'claude', lane: 'claude' }, to: { name: 'codex', lane: 'codex' },
@@ -40,7 +40,7 @@ describe('fleet map messages', () => {
   it('empty bus: no messages, stable schema and key order', () => {
     const none = read(store());
     expect(none).toEqual({ schema: 'fleet.map-messages.v1', version: 1, generatedAt: '2026-11-18T12:01:00.000Z', since: '2026-11-18T11:46:00.000Z',
-      source: 'missing', messages: [], matched: 0, skipped: 0 });
+      source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 });
     expect(Object.keys(none)).toEqual(KEYS);
     expect(formatMapMessagesText(none)).toBe('0 agent messages since 2026-11-18 11:46 UTC.');
     expect(readMapMessages({ since: 'soon' }, { root: store() }))
@@ -119,6 +119,11 @@ describe('fleet map messages', () => {
     // only bodies carrying that exact discriminator — the kindless mail
     // never matches.
     expect(summaries({ channel: 'build' })).toEqual(['build notes here']);
+    // --topic keeps only the well-formed group:<room>:<topic> address's topic
+    // component; composing with --channel narrows to one room AND one topic.
+    expect(summaries({ topic: 'general' })).toEqual(['build notes here']);
+    expect(summaries({ channel: 'build', topic: 'general' })).toEqual(['build notes here']);
+    expect(summaries({ topic: 'gone' })).toEqual([]);
     expect(summaries({ inReplyTo: 'm1' })).toEqual(['answering you']);
     expect(summaries({ id: 'm1' })).toEqual(['on it?']);
     expect(summaries({ id: 'm-gone' })).toEqual([]);
@@ -130,7 +135,7 @@ describe('fleet map messages', () => {
     expect(summaries({ agent: 'claude', with: 'codex' })).toEqual(['RQ-ONE-1 shipped the patch']);
     // matched counts the filtered set before --limit pages it.
     const filtered = read(root, { from: 'claude', limit: '1' });
-    expect(filtered).toMatchObject({ matched: 3 });
+    expect(filtered).toMatchObject({ matched: 3, omitted: 2 });
     expect(filtered.messages).toHaveLength(1);
     // The same parser refuses what phm messages refuses.
     expect(readMapMessages({ with: 'codex' }, { root, now: () => NOW }))
@@ -174,7 +179,7 @@ describe('fleet map messages', () => {
     expect(buildMapMessages({ source: 'available', skipped: 0, matched: [msg('b', T0 + 1_000), msg('a', T0)] },
       { since: T0 - 1, limit: 1 }, NOW).messages).toHaveLength(1);
     expect(buildMapMessages({ source: 'unavailable', skipped: 3, matched: [] }, { since: T0 - 1 }, NOW))
-      .toMatchObject({ messages: null, matched: null, skipped: 3 });
+      .toMatchObject({ messages: null, matched: null, omitted: null, skipped: 3 });
   });
 
   it('exposes scrubbed display text and never the raw envelope', () => {
@@ -190,7 +195,7 @@ describe('fleet map messages', () => {
     const root = store([[T0, 'claude', 'codex', 'hello']]);
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{broken');
     const result = read(root);
-    expect(result).toMatchObject({ source: 'unavailable', messages: null, matched: null });
+    expect(result).toMatchObject({ source: 'unavailable', messages: null, matched: null, omitted: null });
     expect(formatMapMessagesText(result)).toBe('Agent messages: unknown (the agent bus could not be read).');
     expect(mapMessagesResponse(MAP_MESSAGES_PATH, { root, now: () => NOW })).toEqual({ status: 503, body: result });
   });
@@ -212,7 +217,7 @@ describe('fleet map messages', () => {
     expect((mapMessagesResponse(`${MAP_MESSAGES_PATH}?bodyKind=note`, options).body as MapMessages).matched).toBe(0);
     expect((mapMessagesResponse(`${MAP_MESSAGES_PATH}?result=failed`, options).body as MapMessages).matched).toBe(0);
     for (const query of ['since=soon', 'since=1m&since=2m', 'root=/tmp', 'limit=0', 'limit=101', 'limit=x', 'limit=1&limit=2',
-      'before=soon', 'before=', 'before=1h&before=2h', 'since=1h&bogus=1', 'kind=bogus', 'channel=BAD!', 'with=codex',
+      'before=soon', 'before=', 'before=1h&before=2h', 'since=1h&bogus=1', 'kind=bogus', 'channel=BAD!', 'topic=BAD!', 'with=codex',
       'id=has%20space', 'contains=', 'agent=', 'bodyKind=has%20space', 'to=has%20space', 'result=released']) {
       expect(mapMessagesResponse(`${MAP_MESSAGES_PATH}?${query}`, options).status).toBe(400);
     }
@@ -231,17 +236,17 @@ describe('fleet map messages', () => {
     expect(out.mock.lastCall![0]).toContain('--in-reply-to');
     for (const args of [['--since'], ['--json', '--json'], ['--since', 'soon'], ['--limit', '0'], ['--limit'], ['--apply'],
       ['--before'], ['--before', 'soon'], ['--before', '1h', '--before', '2h'], ['--kind'], ['--kind', 'bogus'],
-      ['--with', 'codex'], ['--channel', 'BAD CHANNEL!'], ['--id', 'has space'], ['--from', 'a', '--from', 'b'],
+      ['--with', 'codex'], ['--channel', 'BAD CHANNEL!'], ['--topic', 'BAD TOPIC'], ['--id', 'has space'], ['--from', 'a', '--from', 'b'],
       ['--agent', 'claude', '--agent', 'codex'], ['--contains', 'two', '--contains', 'words'], ['--job'],
       ['--body-kind'], ['--body-kind', 'has space'], ['--to', 'has space'], ['--result'], ['--result', 'bogus']]) {
       expect(cmdFleetMapMessages(args)).toBe(2);
     }
-    expect(err).toHaveBeenCalledTimes(23);
+    expect(err).toHaveBeenCalledTimes(24);
     expect(cmdFleetMapMessages(['--json', '--limit', '5'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.map-messages.v1', version: 1 });
     expect(cmdFleetMapMessages(['--json', '--before', '1h'])).toBe(0);
     expect(cmdFleetMapMessages(['--json', '--kind', 'ask', '--from', 'claude', '--contains', 'docs',
-      '--channel', 'build', '--in-reply-to', 'm1', '--id', 'm2', '--agent', 'claude', '--with', 'codex',
+      '--channel', 'build', '--topic', 'general', '--in-reply-to', 'm1', '--id', 'm2', '--agent', 'claude', '--with', 'codex',
       '--exclude-from', 'leader', '--priority', 'P2', '--job', 'RQ-ONE-1', '--thread', 'build',
       '--body-kind', 'note', '--to', 'leader', '--result', 'failed'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.map-messages.v1' });
@@ -252,5 +257,41 @@ describe('fleet map messages', () => {
     expect(await cmdFleetMessages(['--kind', 'bogus'])).toBe(2);
     expect(await cmdFleetMap(['messages', '--json', '--since', '1m'])).toBe(0);
     expect(Object.keys(JSON.parse(out.mock.lastCall![0]))).toEqual(KEYS);
+  });
+
+  it('the CLI --frame prints the rows as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {}), err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const root = store([[T0, 'leader', 'claude', 'please look at the build'], [T0 + 1_000, 'claude', 'leader', 'on it?']]);
+    const options = { root, now: () => NOW };
+    // The human read is the bare framed block.
+    expect(cmdFleetMapMessages(['--frame', 'claude'], false, options)).toBe(0);
+    const block = out.mock.lastCall![0] as string;
+    expect(block).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).toContain('please look at the build');
+    expect(block).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).not.toContain('"schema"');
+    // --json carries the block as `framed` beside the full fleet.map-messages.v1 projection.
+    expect(cmdFleetMapMessages(['--frame', 'grok', '--json'], false, options)).toBe(0);
+    const parsed = JSON.parse(out.mock.lastCall![0] as string) as { schema: string; framed: string };
+    expect(parsed.schema).toBe('fleet.map-messages.v1');
+    expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(parsed.framed).toContain('please look at the build');
+    // The rows-only alias frames the same block; its --json keeps the framed
+    // contract — framed beside the full projection, not the row array.
+    expect(cmdFleetMapMessages(['--frame', 'claude'], true, options)).toBe(0);
+    expect(out.mock.lastCall![0] as string).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(cmdFleetMapMessages(['--frame', 'devin', '--json'], true, options)).toBe(0);
+    const rows = JSON.parse(out.mock.lastCall![0] as string) as { schema: string; framed: string };
+    expect(rows.schema).toBe('fleet.map-messages.v1');
+    expect(rows.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    // The fleet messages alias reaches the same frame through the shared handler.
+    expect(await cmdFleetMessages(['--frame', 'cursor'], options)).toBe(0);
+    expect(out.mock.lastCall![0] as string).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    // A bad cli or a repeated/missing value is a usage error before any store read.
+    for (const args of [['--frame', 'gemini'], ['--frame', 'claude', '--frame', 'grok'], ['--frame'], ['--frame', '--json']]) {
+      expect(cmdFleetMapMessages(args, false, options)).toBe(2);
+      expect(await cmdFleetMessages(args, options)).toBe(2);
+    }
+    expect(err).toHaveBeenCalled();
   });
 });

@@ -117,8 +117,9 @@ describe('feedback scan and digest', () => {
     s.coverageComplete = false;
     expect((await runFeedback({ ...options(), apply: true }, deps(s))).queued).toEqual([]);
     await utimes(join(root, 'feedback/cycle'), new Date(0), new Date(0));
-    await mkdir(join(root, 'queue/prompts'), { recursive: true });
-    await Promise.all(Array.from({ length: 40 }, (_, i) => writeFile(join(root, `queue/prompts/RQ-PHX-JOB${i}.md`), '')));
+    await mkdir(join(root, 'queue'), { recursive: true });
+    const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-JOB${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-JOB${i}.md`);
+    await writeFile(join(root, 'queue', 'ready.tsv'), rows.join('\n'));
     expect((await runFeedback({ ...options(), apply: true }, deps())).queued).toEqual([]);
     const unavailable = { ...deps(), read: async () => { throw new Error('private failure'); } };
     expect((await runFeedback({ ...options(), apply: true }, unavailable)).errors).toContain('coverage-incomplete');
@@ -151,6 +152,20 @@ describe('feedback scan and digest', () => {
       { event: 'outcome', url: `${url}/pull/3`, state: 'MERGED', ts: now }, { job: 'DONE', event: 'publish', url: `${url}/pull/3`, ts: now - 1 },
     ].map(r => JSON.stringify(r)).join('\n');
     expect(feedbackDigest(s, partial, now)).toMatchObject({ needsReview: [], failures: [], stillRunning: [] });
+  });
+  it('distinguishes absent job history, an empty ledger and actual history with wiki telemetry', async () => {
+    const d = { ingest: async () => snapshot() };
+    const read = () => runFeedback({ ...options(), command: 'digest', now }, d);
+    expect(await read()).toMatchObject({ sources: { jobs: 'unavailable' }, digest: { failures: null } });
+    await mkdir(join(root, 'metrics'));
+    const path = join(root, 'metrics/jobs.jsonl');
+    await writeFile(path, '');
+    expect(await read()).toMatchObject({ sources: { jobs: 'ok' }, digest: { failures: [] } });
+    await writeFile(path, [
+      { job: 'DONE', event: 'wiki_slice', repo: 'phantom', ts: now - 2000 },
+      { job: 'DONE', event: 'finish', repo: 'phantom', ts: now - 1000, exit_code: 1 },
+    ].map(row => JSON.stringify(row)).join('\n'));
+    expect(await read()).toMatchObject({ sources: { jobs: 'ok' }, digest: { failures: ['DONE'] } });
   });
   it('reads jobs-ledger dialect spellings in the digest ledger', () => {
     const s = snapshot();

@@ -9,14 +9,16 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadProposal } from '../inbox/store.js';
+import { LEDGER_URL_KEYS } from '../metrics/loop.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import type { Proposal } from '../types.js';
+import { prKeyOf } from './eval-report.js';
 import { inspectOneAskReward, type OneAskReward } from './one-ask-reward.js';
-import { ledgerEventTs } from './jobs-ledger-dialect.js';
+import { isNodePoolLedgerRow, ledgerEventTs } from './jobs-ledger-dialect.js';
 
-export const LANE_REWARD_SCHEMA = 'fleet.lane-reward.v1' as const;
+const LANE_REWARD_SCHEMA = 'fleet.lane-reward.v1' as const;
 /** Uniform caller weight: every recorded attempt counts the same. */
-export const LANE_REWARD_WEIGHT = 1;
+const LANE_REWARD_WEIGHT = 1;
 
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/, LANE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LAUNCH_EVENTS = new Set(['launch', 'launched', 'start', 'started']),
@@ -94,9 +96,27 @@ const laneOf = (row: Row): string | null => {
   }
   return null;
 };
-const urlOf = (row: Row): string | null => pickString(row, 'url', 'pr_url', 'prUrl', 'pr', 'html_url');
+function prKeysOf(row: Row): Set<string> {
+  const keys = new Set<string>();
+  for (const field of LEDGER_URL_KEYS) {
+    const url = pickString(row, field);
+    if (url !== null) keys.add(prKeyOf(url)?.key ?? url);
+  }
+  return keys;
+}
 const eventOf = (row: Row): string => (pickString(row, 'event', 'type', 'kind') ?? '').toLowerCase();
-const phaseOf = (row: Row): string => (pickString(row, 'state', 'outcome', 'status', 'phase', 'result', 'conclusion') ?? '').toUpperCase();
+function phaseOf(row: Row, event: string): string {
+  let published = false;
+  for (const key of ['state', 'outcome', 'status', 'phase', 'result', 'conclusion']) {
+    const phase = pickString(row, key)?.toUpperCase();
+    if (phase === undefined) continue;
+    if (TERMINAL_PHASES.has(phase)) return phase;
+    published ||= phase === 'PUBLISHED';
+  }
+  const eventPhase = event.toUpperCase();
+  if (TERMINAL_PHASES.has(eventPhase)) return eventPhase;
+  return published ? 'PUBLISHED' : '';
+}
 const tokensOf = (row: Row): number | null => {
   const value = row['tokens_total'] ?? row['tokens'] ?? row['total_tokens'];
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000 ? value : null;
@@ -104,7 +124,7 @@ const tokensOf = (row: Row): number | null => {
 
 /** Fold a jobs ledger into attempts; malformed lines are counted, never thrown. */
 export function foldLaneRewardAttempts(text: string, asOfMs = Infinity): { attempts: Map<string, LaneRewardAttempt>; dropped: number } {
-  const rows: { row: Row; event: string; phase: string }[] = [];
+  const rows: { row: Row; job: string | null; event: string; phase: string; receiptAt: number | null; prKeys: Set<string> }[] = [];
   let dropped = 0;
   for (const raw of text.split('\n')) {
     const line = raw.trim();
@@ -112,35 +132,59 @@ export function foldLaneRewardAttempts(text: string, asOfMs = Infinity): { attem
     let row: Row | null;
     try { row = asRow(JSON.parse(line)); } catch { dropped++; continue; }
     if (!row) { dropped++; continue; }
+    const job = jobOf(row);
+    if (row.launched === false || job?.startsWith('RQ-BATCH-') || isNodePoolLedgerRow(row)) continue;
     const event = eventOf(row);
-    const phase = phaseOf(row) || (TERMINAL_PHASES.has(event.toUpperCase()) ? event.toUpperCase() : '');
+    const phase = phaseOf(row, event);
     const receiptAt = ledgerEventTs(row, null);
     const outcomeAt = TERMINAL_PHASES.has(phase) ? ledgerEventTs(row, phase) : null;
     if ((receiptAt !== null && receiptAt > asOfMs) || (outcomeAt !== null && outcomeAt > asOfMs)) continue;
-    rows.push({ row, event, phase });
+    rows.push({ row, job, event, phase, receiptAt, prKeys: prKeysOf(row) });
   }
   // URL-only rows can resolve only against a unique recorded job.
-  const jobByUrl = new Map<string, string | null>();
-  for (const { row } of rows) {
-    const job = jobOf(row), url = urlOf(row);
-    if (job === null || url === null) continue;
-    const previous = jobByUrl.get(url);
-    if (previous === undefined) jobByUrl.set(url, job);
-    else if (previous !== job) jobByUrl.set(url, null);
+  const jobByPr = new Map<string, string | null>();
+  for (const { prKeys, job } of rows) {
+    if (job === null) continue;
+    for (const prKey of prKeys) {
+      const previous = jobByPr.get(prKey);
+      if (previous === undefined) jobByPr.set(prKey, job);
+      else if (previous !== job) jobByPr.set(prKey, null);
+    }
   }
   const attempts = new Map<string, LaneRewardAttempt>();
-  for (const { row, event, phase } of rows) {
+  const batchClaimLanes = new Map<string, string>();
+  const usageTimes = new Map<string, number>();
+  for (const { row, job: explicitJob, event, phase, receiptAt, prKeys } of rows) {
     const launch = LAUNCH_EVENTS.has(event), finish = FINISH_EVENTS.has(event);
-    if (!launch && !finish && !PUBLISH_EVENTS.has(event) && phase !== 'PUBLISHED' &&
+    const batchClaim = event === 'batch_claim';
+    if (!batchClaim && !launch && !finish && !PUBLISH_EVENTS.has(event) && phase !== 'PUBLISHED' &&
         !OUTCOME_EVENTS.has(event) && !TERMINAL_PHASES.has(phase)) continue;
-    const url = urlOf(row);
-    const job = jobOf(row) ?? (url !== null ? jobByUrl.get(url) ?? null : null);
+    const prKey = prKeys.size === 1 ? prKeys.values().next().value : undefined;
+    const job = explicitJob ?? (prKey === undefined ? null : jobByPr.get(prKey) ?? null);
     if (job === null) continue;
     const attempt = attempts.get(job) ??
       { lane: null, tokens: null, published: false, outcome: null, outcomeTsMs: -1 };
-    attempt.lane = laneOf(row) ?? attempt.lane;
-    if (finish) attempt.tokens = tokensOf(row) ?? attempt.tokens;
-    attempt.published ||= PUBLISH_EVENTS.has(event) || phase === 'PUBLISHED' || url !== null;
+    const lane = laneOf(row);
+    if (batchClaim) {
+      if (lane !== null) batchClaimLanes.set(job, lane);
+    } else {
+      attempt.lane = lane ?? attempt.lane;
+    }
+    if (finish) {
+      const tokens = tokensOf(row);
+      const previousAt = usageTimes.get(job);
+      if (tokens !== null) {
+        if (receiptAt !== null && (previousAt === undefined || receiptAt > previousAt)) {
+          usageTimes.set(job, receiptAt);
+          attempt.tokens = tokens;
+        } else if (previousAt === undefined) {
+          attempt.tokens = tokens;
+        } else if (receiptAt === previousAt && tokens !== attempt.tokens) {
+          attempt.tokens = null;
+        }
+      }
+    }
+    attempt.published ||= PUBLISH_EVENTS.has(event) || phase === 'PUBLISHED' || prKeys.size > 0;
     if (TERMINAL_PHASES.has(phase)) {
       const tsMs = ledgerEventTs(row, phase) ?? 0;
       if (tsMs >= attempt.outcomeTsMs) {
@@ -149,6 +193,10 @@ export function foldLaneRewardAttempts(text: string, asOfMs = Infinity): { attem
       }
     }
     attempts.set(job, attempt);
+  }
+  for (const [job, lane] of batchClaimLanes) {
+    const attempt = attempts.get(job);
+    if (attempt?.lane === null) attempt.lane = lane;
   }
   return { attempts, dropped };
 }

@@ -1,3 +1,4 @@
+import { canonicalJson } from '../authority/canonical-json.js';
 import { ledgerEventName } from './empty-cause.js';
 import { prKeyOf } from './eval-report.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId } from './jobs-ledger-dialect.js';
@@ -14,6 +15,7 @@ const jobPhases = [
 
 type Events = Map<string, { times: Set<number>; prsByTime: Map<number, Set<string>> }>;
 const prBoundaries = new Set(['publish', 'ci_start', 'ci_complete', 'merged']);
+const prEvidenceEvents = [...prBoundaries, 'closed'];
 
 /**
  * Canonical boundary name for one ledger row, or undefined when the row is
@@ -109,6 +111,7 @@ function summarizeGit(rows: Observation[]) {
 export function jobLatency(text: string | null, phases: readonly (readonly [string, string, string, string])[] = jobPhases) {
   const jobs = new Map<string, Events>();
   const git: Observation[] = [], recovery = new Map<string, Set<number>>();
+  const seenGitReceipts = new Set<string>();
   const checkout: number[] = [], recoverySamples: number[] = [];
   let ignored = 0;
   for (const line of (text ?? '').split(/\r?\n/)) {
@@ -119,14 +122,29 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
       row = value as Record<string, unknown>;
     } catch { ignored++; continue; }
-    if (isNodePoolLedgerRow(row)) continue;
+    if (isNodePoolLedgerRow(row) || row.launched === false) continue;
     const id = ledgerJobId(row);
     const event = boundaryEvent(row);
     if (event === 'git_operation') {
       if (phases === jobPhases) {
         const observation = gitObservation(row);
-        if (observation) git.push(observation);
-        else ignored++;
+        if (!observation) {
+          ignored++;
+          continue;
+        }
+        // Deduplicate complete dated receipts so distinct operations recorded
+        // at the same time keep their own samples.
+        if (Number.isFinite(observation.end)) {
+          let receipt = line.trim();
+          try {
+            receipt = canonicalJson(row);
+          } catch {
+            // Preserve exact-text deduplication when canonicalization fails.
+          }
+          if (seenGitReceipts.has(receipt)) continue;
+          seenGitReceipts.add(receipt);
+        }
+        git.push(observation);
       }
       continue;
     }
@@ -138,7 +156,7 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
     const boundary = events.get(event) ?? { times: new Set<number>(), prsByTime: new Map<number, Set<string>>() };
     if (!Number.isFinite(at)) ignored++;
     boundary.times.add(at);
-    if (prBoundaries.has(event)) {
+    if (prEvidenceEvents.includes(event)) {
       for (const url of [row.url, row.prUrl, row.pr_url, row.pr, row.html_url]) {
         const pr = prKeyOf(url);
         if (!pr) continue;
@@ -162,10 +180,11 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
       const [from] = a.times, [to] = b.times;
       if (from === undefined || to === undefined || !Number.isFinite(from) || !Number.isFinite(to) || to < from) continue;
       const prs = new Set([...(a.prsByTime.get(from) ?? []), ...(b.prsByTime.get(to) ?? [])]);
-      if (start === 'publish' && end === 'merged') {
-        for (const event of ['ci_start', 'ci_complete']) {
+      if (prBoundaries.has(start) && prBoundaries.has(end)) {
+        for (const event of prEvidenceEvents) {
+          if (event === start || event === end) continue;
           for (const [at, claims] of events.get(event)?.prsByTime ?? []) {
-            // An undated CI receipt could belong to this span.
+            // An undated PR receipt could belong to this span.
             if (Number.isFinite(at) && (at < from || at > to)) continue;
             for (const claim of claims) prs.add(claim);
           }
@@ -178,6 +197,10 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
         !Number.isFinite(at) || (at <= to && (at > from || (at === from && start !== 'launch'))))) continue;
       // A member claim may start another attempt, but does not prove execution.
       if ([...(events.get('batch_claim')?.times ?? [])].some(at => !Number.isFinite(at) || (from <= at && at <= to))) continue;
+      // Queue wait includes admission retries. For other phases a tied claim
+      // is ambiguous unless the phase starts at its own recorded launch.
+      if (start !== 'queued' && [...(events.get('claim')?.times ?? [])].some(at =>
+        !Number.isFinite(at) || (at <= to && (at > from || (at === from && start !== 'launch'))))) continue;
       samples.push((to - from) / 1000);
       if (phases === jobPhases && phase === 'checkout') {
         checkout.push(to - from);

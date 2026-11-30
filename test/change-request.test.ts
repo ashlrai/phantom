@@ -32,11 +32,11 @@ it('queues once and deduplicates against the existing drop job', async () => {
   expect(queued.jobId).toMatch(/^RQ-PHX-UIREQ[A-F0-9]{12}$/);
   expect(await submit()).toEqual({ status: 'duplicate', jobId: queued.jobId });
 });
-it('defers when the drop-job prompt queue is full', async () => {
-  const promptDir = join(runsRoot, 'queue', 'prompts');
-  await mkdir(promptDir, { recursive: true });
-  await Promise.all(Array.from({ length: 40 }, (_, i) =>
-    writeFile(join(promptDir, `RQ-PHX-Q${String(i).padStart(4, '0')}.md`), 'queued\n')));
+it('defers when the drop-job ready queue is full', async () => {
+  const queue = join(runsRoot, 'queue');
+  await mkdir(queue, { recursive: true });
+  const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-JOB${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-JOB${i}.md`);
+  await writeFile(join(queue, 'ready.tsv'), rows.join('\n'));
   expect(await submit()).toEqual({ status: 'deferred', reason: 'queue-full' });
   expect(await exists(changeRequestStatusPath(statusRoot))).toBe(false);
   expect(await exists(join(runsRoot, 'leader', 'drop', 'claude'))).toBe(false);
@@ -69,7 +69,7 @@ it('uses the job receipt and only an explicit outcome for the same PR', async ()
   const oldUrl = 'https://github.com/ashlrai/phantom/pull/41';
   const list = () => listChangeRequests({ runsRoot, statusRoot, now: () => NOW });
   expect(await list()).toMatchObject([{ jobId, pr: null }]);
-  await mkdir(join(runsRoot, 'metrics'));
+  await mkdir(join(runsRoot, 'metrics'), { recursive: true });
   const ledger = join(runsRoot, 'metrics', 'jobs.jsonl');
   const otherRows = [
     { job: 'RQ-PHX-OTHER', event: 'publish', url, state: 'OPEN' },
@@ -96,7 +96,7 @@ it('reads ledger-only publications and matches terminal outcomes by URL', async 
     { event: 'publish', job: 'RQ-PHX-OTHER', url: oldUrl },
     { event: 'publish', job: jobId, url: 'https://example.com/unsafe' },
   ];
-  await mkdir(join(runsRoot, 'metrics'));
+  await mkdir(join(runsRoot, 'metrics'), { recursive: true });
   const writeRows = (...extra: object[]) => writeFile(ledger, ['{malformed', ...[...rows, ...extra].map((row) => JSON.stringify(row))].join('\n'));
   await writeRows();
   expect(await list()).toMatchObject([{ jobId, pr: null }]);

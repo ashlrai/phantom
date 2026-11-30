@@ -13,7 +13,8 @@ export function createAppsRecoveryBatchPublisher(root: string, ids: string[], ap
   function publish(kind: 'progress' | 'summary', verdicts: Verdict[] | null, outcome?: Outcome): void {
     // Copy only bounded, validated projection fields, never retained evidence text.
     const states = verdicts?.map(v => ({ invocationId: v.invocationId, verdict: v.verdict,
-      latestCursor: v.latestCursor, terminalOutcome: v.terminalOutcome, truncated: v.truncated })) ?? null;
+      latestCursor: v.latestCursor, terminalOutcome: v.terminalOutcome, truncated: v.truncated,
+      ...(v.skipped === undefined ? {} : { skipped: v.skipped }) })) ?? null;
     const key = JSON.stringify(states);
     if (kind === 'progress' && key === lastKey) return;
     if (kind === 'progress') lastKey = key;

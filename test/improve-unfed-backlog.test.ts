@@ -26,13 +26,14 @@ const sec = (msAgo: number): number => Math.floor((NOW_MS - msAgo) / 1000);
 
 /** One unfed_capacity row in the writer's shape; lanes default to a single unfed lane. */
 function unfedRow(tsSec: number, unfedLane: string, blocked: Record<string, number> = {}): string {
+  const waitingElsewhere = Math.max(2, ...Object.values(blocked));
   return J({
-    schema: 'work-market.v1', event: 'unfed_capacity', ts: tsSec, waiting: 3,
-    unfed_lanes: [unfedLane], unfed_slots: 2,
+    schema: 'work-market.v1', event: 'unfed_capacity', ts: tsSec, waiting: waitingElsewhere + 1,
+    unfed_lanes: [unfedLane], unfed_slots: Math.min(3, waitingElsewhere),
     lanes: {
       [unfedLane]: {
         running: 1, target: 4, held: false, headroom: 3, utilization: 0.25,
-        waiting_elsewhere: 2, blocked, unfed: true,
+        waiting_elsewhere: waitingElsewhere, blocked, unfed: true,
       },
       claude: {
         running: 4, target: 4, held: false, headroom: 0, utilization: 1.0,
@@ -99,7 +100,7 @@ describe('foldWorkMarket', () => {
       J({ schema: 'session-failover.v1', event: 'session_handoff_advisory', ts: NOW_S, job: 'RQ-A', trigger: 'quota-exhausted' }),
       J({ schema: 'other.v9', event: 'route_decision', ts: NOW_S, job: 'RQ-B' }),
       decisionRow(NOW_S - 200 * 3600, { job: 'RQ-C' }), // outside the 168 h window
-      decisionRow(NOW_S + 600, { job: 'RQ-D' }), // beyond the +300 s skew tolerance
+      decisionRow(NOW_S + 1, { job: 'RQ-D' }),
       'not json',
       '',
     ].join('\n');
@@ -124,6 +125,26 @@ describe('foldWorkMarket', () => {
     expect(cells.filter((c) => c.kind === 'unrouted')).toEqual([]);
   });
 
+  it('uses the last valid append for a tick and preserves explicit requirements failures', () => {
+    const routed = decisionRow(NOW_S, { job: 'RQ-A', chosen: 'devin' });
+    const corrected = decisionRow(NOW_S, { job: 'RQ-A', chosen: 'claude' });
+    const invalidRequirements = JSON.parse(decisionRow(NOW_S, {
+      job: 'RQ-B', chosen: null, codes: ['invalid_requirements'],
+    }));
+    delete invalidRequirements.preferred_lane;
+    const rows = [
+      routed, corrected,
+      J({ ...JSON.parse(routed), chosen_lane: undefined }),
+      J({ ...JSON.parse(routed), preferred_lane: 'bad lane' }),
+      decisionRow(NOW_S - 1, { job: 'RQ-B' }), J(invalidRequirements),
+    ];
+
+    const { latest } = foldWorkMarket(rows.join('\n'), NOW_MS, 168);
+
+    expect(latest.get('RQ-A')?.chosen).toBe('claude');
+    expect(latest.get('RQ-B')).toMatchObject({ chosen: null, decisionCodes: ['invalid_requirements'] });
+  });
+
   it('requires unfed===true plus positive headroom and waiting_elsewhere', () => {
     const bad = J({
       schema: 'work-market.v1', event: 'unfed_capacity', ts: NOW_S, waiting: 1, unfed_lanes: ['devin'], unfed_slots: 0,
@@ -135,9 +156,43 @@ describe('foldWorkMarket', () => {
     const fold = foldWorkMarket(bad, NOW_MS, 168);
     expect(fold.unfed.size).toBe(0);
   });
+
+  it('counts only the last usable snapshot per tick at or before report time', () => {
+    const old = unfedRow(NOW_S, 'devin', { quota_exhausted: 1 });
+    const replacement = unfedRow(NOW_S, 'devin', { missing_capability: 2 });
+    const held = JSON.parse(replacement);
+    held.lanes.devin.held = true;
+    const inconsistent = JSON.parse(unfedRow(sec(DAY), 'devin'));
+    inconsistent.lanes.devin.headroom = 5;
+    const excessWaiting = JSON.parse(unfedRow(sec(2 * DAY), 'devin'));
+    excessWaiting.waiting = 1;
+    const rows = [old, replacement, J(held), J(inconsistent), J(excessWaiting), unfedRow(NOW_S + 1, 'devin')];
+
+    const fold = foldWorkMarket(rows.join('\n'), NOW_MS, 168);
+
+    expect(fold.unfed.get('devin')).toMatchObject({
+      ticks: 1, slotTicks: 2, blocked: new Map([['missing_capability', 2]]),
+    });
+  });
+
+  it('drops an impossible blocker from improvement evidence while counting the tick', () => {
+    const tick = JSON.parse(unfedRow(NOW_S, 'devin', { missing_capability: 2 }));
+    tick.lanes.devin.blocked.quota_exhausted = 3;
+
+    const fold = foldWorkMarket(J(tick), NOW_MS, 168);
+    expect(fold.unfed.get('devin')).toMatchObject({
+      ticks: 1, slotTicks: 2, blocked: new Map([['missing_capability', 2]]),
+    });
+  });
 });
 
 describe('unfedLaneCells / marketDecisionCells', () => {
+  it('does not turn replayed ticks into recurring unfed work', () => {
+    const actualTicks = unfedSeries('devin', UNFED_LANE_MIN_DAYS, 1);
+    const repeated = Array.from({ length: UNFED_LANE_MIN_TICKS }, () => actualTicks).flat();
+    expect(unfedLaneCells(foldWorkMarket(repeated.join('\n'), NOW_MS, 168))).toEqual([]);
+  });
+
   it('emits an unfed lane only across enough days and ticks', () => {
     const oneDay = unfedSeries('devin', 1, UNFED_LANE_MIN_TICKS + 2, { quota_exhausted: 3 });
     const foldOne = foldWorkMarket(oneDay.join('\n'), NOW_MS, 168);
@@ -211,6 +266,7 @@ describe('unfedLaneCells / marketDecisionCells', () => {
 
     const pref = decisionSeries(3, (job) => ({
       job, chosen: 'claude',
+      preferred: 'ghost-lane',
       override: { from: 'ghost-lane', to: 'claude', reason: 'unknown_preference' },
     }));
     const cellsP = marketDecisionCells(foldWorkMarket(pref.join('\n'), NOW_MS, 168));
@@ -218,9 +274,14 @@ describe('unfedLaneCells / marketDecisionCells', () => {
     expect(up).toHaveLength(1);
     expect(up[0]!.pairs[0]![0]).toBe('ghost-lane→claude');
 
+    const inconsistent = pref.map(row => J({ ...JSON.parse(row), preferred_lane: 'devin' }));
+    expect(marketDecisionCells(foldWorkMarket(inconsistent.join('\n'), NOW_MS, 168))
+      .filter((c) => c.kind === 'unknown-preference')).toEqual([]);
+
     // resource_fit overrides are designed behavior — never emit.
     const fitRows = decisionSeries(3, (job) => ({
       job, chosen: 'claude',
+      preferred: 'devin',
       override: { from: 'devin', to: 'claude', reason: 'resource_fit' },
     }));
     expect(marketDecisionCells(foldWorkMarket(fitRows.join('\n'), NOW_MS, 168))
@@ -281,6 +342,7 @@ describe('unfedBacklogItems', () => {
       ...decisionSeries(3, () => ({ job: `RQ-U${u++}`, chosen: null, codes: ['no_runnable_lane'] })),
       ...decisionSeries(3, (job) => ({
         job: `RQ-P${job.slice(4)}`, chosen: 'claude',
+        preferred: 'ghost-lane',
         override: { from: 'ghost-lane', to: 'claude', reason: 'unknown_preference' },
       })),
     ];

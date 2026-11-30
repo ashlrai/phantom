@@ -59,8 +59,22 @@ status.
   rendered summary, never the raw body, so a secret-shaped value stays
   unfindable and protocol-v1 payloads stay opaque. The value is bounded
   free text, up to 512 characters; a blank or longer value exits 2.
+- `--matched` (read only, no value) adds `matched` to the page: the true
+  filtered total across every live retained receipt after the page's
+  cursor — the same count the addressed bus reads report. It is not a
+  filter and never alters the page: `limit` still counts scanned records
+  and `nextCursor` still resumes the scan; an unprovable count reports
+  `null`, never an invented 0. `watch` and the write verbs take no
+  `--matched`. `group read` takes the same flag with the count scoped to
+  the subscription's own `group:<room>:<topic>` address — every retained
+  receipt after the cursor addressed there that the page filters also
+  keep — so a room poll learns its true backlog without paging it.
 - Filtered reads keep the cursor, limit and checkpoint semantics documented in
   `phm comms bus --help`. Checkpoints bind the new filters into their identity.
+- The `read`/`watch` page scans the retained store tolerantly
+  (`scanBusInboxPage`): a damaged row is skipped and counted in `skipped`
+  (0 on a clean scan) rather than failing the whole page the way the strict
+  paged read did; an unreadable store still answers `unavailable`.
 
 ## Claims and leases
 
@@ -69,9 +83,9 @@ engine (`src/core/fleet/bus-work-claims.ts`, `bus-next-claim.ts`). They add no
 new state:
 
 - `next --to <address|topic> --owner <label> --lease-ms <1..3600000>
-  [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
+  [--wait-ms <1..300000>] [--id <envelope-id>] [--in-reply-to <id>] [--body-kind <kind>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>]
   [--priority <P0|P1|P2|P3>] [--channel <name>] [--topic <topic>] [--from <agent>]
-  [--exclude-from <agent>]`
+  [--exclude-from <agent>] [--frame <cli>]`
   claims
   the oldest highest-priority live task addressed to `--to`. When `--to`
   resolves to a registered agent identity, work addressed under any routing
@@ -82,9 +96,16 @@ new state:
   keeps exact-label matching. `--id` keeps only the receipt whose own wire id
   is strictly equal — the same exact-envelope match every bus `--id` read
   applies — so a hinted or listed envelope claims in one step under the same
-  addressed-to, claimable-work and filter rules; `--contains`, `--since`, `--before`,
+  addressed-to, claimable-work and filter rules; `--in-reply-to` keeps only
+  receipts whose own body cites that envelope id through its `inReplyTo`
+  field — the same own-property exact match every bus read's `--in-reply-to`
+  applies — and `--body-kind` keeps only receipts whose body carries that
+  exact kind discriminator via `busBodyKind` — the same match every bus
+  read's `--body-kind` applies, splitting the claimable set into the legacy
+  `work` convention and the protocol-v1 `task` envelopes; `--contains`, `--since`, `--before`,
   `--priority`, `--channel`, `--topic`, `--from` and `--exclude-from` apply
-  the same rules every bus read's filters do — the exact wire id, the scrubbed one-line summary
+  the same rules every bus read's filters do — the exact wire id, the body's
+  own `inReplyTo` citation and `busBodyKind` discriminator, the scrubbed one-line summary
   substring, the inclusive `receivedAt` cutoff, the exclusive `receivedAt`
   ceiling composing with `--since` into one `[since, before)` window, the
   exact P0..P3 band, the `group:<name>:*` room prefix and the exact topic
@@ -107,6 +128,18 @@ new state:
   scan. Both are observed counts over the filtered scan, so `empty`
   distinguishes a dry well
   (`candidates: 0`) from work that exists but is held, without a second read.
+  `--wait-ms <1..300000>` runs the same bounded wait
+  `agents bus work next --wait-ms` and `fleet bus-wait-claim` share
+  (`src/core/fleet/bus-wait-claim.ts`): the claim scan repeats under every
+  filter above until a receipt becomes acquirable, the deadline answers
+  `{status:'timeout'}`, SIGINT/SIGTERM answer `{status:'cancelled'}`, and a
+  malformed wait is `invalid` before any poll. `--frame <cli>` adds a
+  `framed` field beside an `acquired` JSON result: the claimed receipt
+  rendered as the same bounded BEGIN/END UNTRUSTED AGENT BUS MESSAGES
+  block `comms bus read --frame` produces, so the one peer-authored body
+  the claim hands back is marked untrusted data like every bus read;
+  `empty` and refused outcomes carry no receipt and frame nothing, and a
+  value outside the bus CLI set is `invalid`.
 - `claim acquire --id <message-id> --owner <label> --lease-ms <n>` claims one
   message by ID. A live lease answers `conflict` to every other claimant.
 - `claim renew|release|complete --id <message-id> --token <token>` act only
@@ -122,7 +155,7 @@ channel. A crashed claimant's lease expires on its own.
 ## Exit codes
 
 `next` exits 0 for `acquired` or `empty`, 2 for `invalid`, and 1 for any other
-status, including `retryable`, `full` and `unavailable`. Claim verbs exit 0 for
+status, including `retryable`, `full`, `unavailable`, `timeout` and `cancelled`. Claim verbs exit 0 for
 `acquired`, `renewed`, `released` or `completed`, 2 for `invalid`, and 1
 otherwise. Output is one JSON line.
 

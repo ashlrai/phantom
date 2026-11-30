@@ -42,7 +42,7 @@ Outside contributors and their agents follow the same path as the fleet: one foc
 
 - [AGENTS.md](../AGENTS.md): The agent constitution: what agents may do, what stays with the owner, and how to work in this repository.
 - [Contributing](../CONTRIBUTING.md): Full conventions, tests, contracts and the dependency policy.
-- [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md): First pull request from a fork. Clone with `ashlrai/phantom` as `origin`, `npm ci`, make one change, run `node scripts/verify-changed.mjs` once, push to your fork and open the pull request against `master`.
+- [Contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md): Open your first pull request from a fork or offer compute with `phm node join`. For a pull request, clone with `ashlrai/phantom` as `origin`, run `npm ci`, make one change, run `node scripts/verify-changed.mjs` once, push to your fork and open the pull request against `master`.
 - [What CI requires](CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires): The jobs `Merge Gate` needs on a pull request; the full suites run on the scheduled `master` run.
 - [Which tests the fast gate runs](CONTRIBUTE-WITH-AN-AGENT.md#which-tests-the-fast-gate-runs): How `.github/scripts/ci-fast-select.mjs` picks tests from the changed paths.
 - [Protected paths](CONTRIBUTE-WITH-AN-AGENT.md#protected-paths-wait-for-the-owner): Diffs under `.github/CODEOWNERS` paths wait for the owner even when `Merge Gate` passes.
@@ -59,7 +59,7 @@ Outside contributors and their agents follow the same path as the fleet: one foc
 - [Desktop operator](DESKTOP-OPERATOR.md): Read and drive Phantom, Devin, Codex, Claude, Grok and Cursor on this Mac. Commands: `phm desktop list-apps|windows|focus|read|scroll|type|click|screenshot|doctor [--json]`. Writes post a bus intent first. `phm desktop doctor --json` reports Accessibility and Screen Recording for the `desktop-operator` binary.
 - [Router gateway](ROUTER-GATEWAY.md): One routed model call for any agent. Commands: `phm router serve|models|pick|config [--json]` and `phm run --model auto|<lane:model> "<prompt>" --json`. Loopback only (127.0.0.1, bearer token in `~/.ashlr/router/token`), same grant and budget admission as fleet work, config in `~/.ashlr/router/gateway.json`. Preview with `phm router pick`.
 - [Drafts](DRAFTS.md): Outbound mail to anyone but you is written as a draft and surfaces as a needs-you item. Commands: `phm drafts list|show|approve|reject --json`. Example: `phm drafts list --status pending --json`. Approve records your decision and does not send.
-- [Comms agent](COMMS-AGENT.md): Comms role under the Leader. Commands: `phm comms-agent status|run|drafts --json`. Example: `phm comms-agent status --json`. The router picks the lane. Sends need an owner standing approval.
+- [Comms agent](COMMS-AGENT.md): Comms role under the Leader. Commands: `phm comms-agent status|run|drafts|intake --json`. Example: `phm comms-agent status --json`. The router picks the lane. Sends need an owner standing approval.
 - [Agent sessions](SESSIONS.md): Resumable sessions modeled on Claude Managed Agents. A session is an agent profile id and version, an environment id and an append-only event log, and each turn is one `phm queue` job. Commands: `phm sessions list|create|show|resume|terminate --json`. Example: `phm sessions show sesn_0123456789abcdef --json`. Statuses: idle, running, rescheduling, terminated.
 - [Import scheduled routines](VERSE.md#automations-315): `ashlr automations import --from routines.json --dry-run --json` previews disabled imports from a local JSON array.
 
@@ -90,7 +90,7 @@ Outside contributors and their agents follow the same path as the fleet: one foc
 - [Fleet brief-send](BRIEF-SEND.md): Morning (7:30 ET) and overnight (22:30 ET) fleet briefs with a needs-you list of at most 5 items; `phm fleet brief-send --json` dry-runs, `--apply` sends.
 - [Fleet API](FLEET-API.md): Loopback HTTP projections for desktop, phone, and Leader coordination.
 - [Cloud lane](CLOUD.md): Claude Code cloud sessions from chat, Command, or CLI.
-- [Add a computer in 60 seconds](add-a-computer.md): install, join, choose capabilities, verify, and leave.
+- [Add a computer in 60 seconds](add-a-computer.md): install, join, choose capabilities, verify, run a job, and leave.
 - Node router: `phm node join|pull|plan|status --json`, guide in `docs/NODE-ROUTER.md`. Nodes advertise caps, jobs carry an owner scope and a fenced lease, auth stays local.
 - [Team org](AGENT-NETWORK.md#team-org): `phm org show|join|plan --json`; declarative org.toml of members, agents, machines, lanes and contributed shares; opt-in per lane, plan within contributed limits, nothing private pooled. Join also requires `--member <id> --machine <id>` and the contributed `--lane <lane>[=<share>]` selections.
 - [Team invite, join and remove](TEAM.md#invite-join-and-remove-a-teammate): human-terminal commands `phm team invite <gh-user>`, `phm team join <invite>`, `phm team remove <gh-user> --json`; membership only, no credentials, each node keeps its own local auth, removal drains claims. Agent processes are refused; agents request access through the team MCP tools.

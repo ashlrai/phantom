@@ -8,7 +8,7 @@ python3 fleet/profile/apply.py --json
 python3 fleet/profile/apply.py --json --host primary-mac --host linux-worker
 python3 fleet/profile/apply.py --apply
 python3 fleet/profile/apply.py --apply --host backup-mac
-npm run dev -- fleet profile --json
+npx tsx src/cli/index.ts fleet profile --json
 ```
 
 The `phm fleet profile` shortcut is read-only and needs checkout dependencies.

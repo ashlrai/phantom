@@ -14,11 +14,18 @@
  * session bindings `peers send|post|read|list|dispatch` authenticate
  * against and the host-provisioned dispatch policy `consumePeerWork`
  * requires, the pending peer-mail backlog `peers read` would return for
- * this host's live-enrolled callsigns, the session-handoff
+ * this host's live-enrolled callsigns, the transport dead-letter sink's
+ * retained delivery-failure reports `phm comms bus read --to
+ * bus.dead-letter` and the unified inbox `bus-dead-letter` items surface,
+ * the session-handoff
  * journal store `phm checkpoint handoff list|show` and
- * `fleet_session_handoffs` read, the claim-store
+ * `fleet_session_handoffs` read, the advisory fleet coordination ledger
+ * (`fleet.coordination.v1`) `work mine`'s coordination section,
+ * `phm fleet coordination` and the unified inbox coordination source
+ * read, the claim-store
  * drift verdict comparing the claim journal with the coordination table it
- * is dual-written to, and the outbound send gate `localWriteGate` applies
+ * is dual-written to, the channel adapter registry every channel-addressed
+ * send's delivery decision consults, and the outbound send gate `localWriteGate` applies
  * before every bus write lands. Each
  * section reports its own real state; a section that cannot be read reports
  * unavailable or null, never zero, and the whole read never throws. Read-only:
@@ -26,12 +33,13 @@
  * nothing. */
 import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { inspectBusInbox, busPathMissing, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ,
+import { inspectBusInbox, busPathMissing, scanBusInbox,
   type BusInboxInspection, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { readClaimStoreDrift } from '../fleet/claim-store-drift.js';
+import { readFleetCoordinationPending } from '../fleet/coordination.js';
 import { createBusMailbox } from '../fleet/bus-mailbox.js';
 import { BusBoard, busBoardStoragePaths, type BusBoardStateSummary } from '../fleet/bus-board.js';
 import { SharedStore } from '../fleet/shared-store.js';
@@ -39,9 +47,12 @@ import { ashlrHome } from '../cloud/store.js';
 import { loadConfigReadOnlyStrict } from '../config.js';
 import type { AshlrConfig } from '../types.js';
 import { listCoordination } from './claim-store.js';
+import { listChannelRegistry, type ChannelHealth } from './channel-registry.js';
+import type { ChannelId } from './channel-policy.js';
 import { readBusWakes } from '../fleet/bus-wake-queue.js';
 import { BUS_HOPLOG_TAIL_MAX_ROWS, readBusHoplogTail } from '../fleet/bus-hoplog.js';
 import { readAgentRegistry } from './bus-identity.js';
+import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterReason, busDeadLetterReport } from './bus-dead-letter.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
@@ -54,6 +65,8 @@ import { handoffPressure } from './session-handoff-schema.js';
 import { probePauseState } from '../comms/pause.js';
 import { readKillSwitch } from '../sandbox/policy.js';
 import { realHome } from '../real-home.js';
+import { orgRunsRoot } from '../org/agent-plane-reader.js';
+import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
 
 export interface UnifiedBusStatusOptions {
@@ -77,6 +90,15 @@ export interface UnifiedBusStatusOptions {
    * the probe follows the same resolution rather than inventing a
    * bus-root-relative path no verb touches. */
   agentnetBindings?: string;
+  /** Advisory fleet coordination ledger (`fleet.coordination.v1`) path
+   * override for the `fleetCoordination` section — the same
+   * `BusWorkMineOptions.coordination.path` `work mine`'s coordination
+   * section and the unified inbox coordination source resolve; default the
+   * ledger's own locator (`PHANTOM_FLEET_LEDGER_PATH`, else
+   * `$ASHLR_HOME/fleet/coordination.jsonl`). A `root` override does NOT
+   * relocate it: the consumers never read a bus-root-relative ledger, so
+   * the probe follows the same resolution rather than inventing one. */
+  coordination?: { path?: string };
   now?: () => number;
 }
 
@@ -100,6 +122,8 @@ export interface UnifiedBusStatus {
     hints: number | null;
     /** Older bytes or hints sit beyond the bounded tail or row cap; null when the queue state is unknown. */
     truncated: boolean | null;
+    /** Malformed or unvalidated rows inside the observed tail window — degraded evidence, never wake hints; 0 on a verified-missing queue, null when the queue state is unknown. */
+    skipped: number | null;
   };
   /** Bus hop log (`<root>/bus/hops.jsonl`, or `busHoplogPath()` when no
    * root override is set) behind `fleet_bus_hops`, the fleet live-bus
@@ -329,14 +353,57 @@ export interface UnifiedBusStatus {
    * verified-empty peer plane or bus store, null when any admission input
    * cannot be read (an unreadable journal leaves work.result mail
    * unprovable, so the total is unknown rather than a ledger-only
-   * undercount). */
+   * undercount). The store read is the tolerant `scanBusInbox` every
+   * sibling bus view uses: a damaged retained row is skipped and counted
+   * in `skipped` rather than failing the section, so `pending` stays a
+   * floor (`truncated`) instead of unknown. */
   peerInbox: {
     source: 'missing' | 'available' | 'unavailable';
     /** Bus envelopes the peer admission proofs accept for a live-enrolled
      * callsign; same null rule as the other pending counts. */
     pending: number | null;
-    /** The bounded bus scan did not cover every retained receipt, so
-     * `pending` is a floor; null when the store state is unknown. */
+    /** Damaged retained rows the tolerant scan skipped while counting —
+     * `pending` is a floor when nonzero; 0 on a clean or verified-missing
+     * store, null when the store state is unknown. */
+    skipped: number | null;
+    /** The bounded bus scan did not cover every retained receipt — a
+     * skipped damaged row or an unfinished walk — so `pending` is a
+     * floor; null when the store state is unknown. */
+    truncated: boolean | null;
+  };
+  /** Transport dead-letter sink (`bus.dead-letter`, docs/AGENT-BUS.md
+   * "Dead letters") behind `phm comms bus read --to bus.dead-letter` and
+   * the unified inbox `bus-dead-letter` items — the `status` envelopes the
+   * router files when delivery provably never landed, kept in the same
+   * bus store under their own TTL. Each live letter is mail that never
+   * arrived, so a growing backlog means routing or transports are failing
+   * somewhere the per-message surfaces only show one item at a time. The
+   * probe scans the same bounded live-receipt set `peerInbox` counts and
+   * tallies envelopes addressed to the sink, by the reason the router
+   * recorded (`exhausted`, `expired`, `no-route`; `other` for a letter
+   * whose stored body the defensive read cannot parse — stored envelopes
+   * are untrusted data, so an unreadable reason never drops the letter
+   * from `pending`). Counts and reason buckets only, never envelope ids,
+   * original parties or bodies. The store read is the tolerant
+   * `scanBusInbox` every sibling bus view uses: a damaged retained row is
+   * skipped and counted in `skipped` rather than failing the section, so
+   * `pending` and `reasons` stay a floor (`truncated`) instead of
+   * unknown. */
+  deadLetters: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Live envelopes addressed to `bus.dead-letter`; 0 on a
+     * verified-missing or verified-empty store, null when unreadable. */
+    pending: number | null;
+    /** Pending letters by recorded reason — the four buckets always sum
+     * to `pending`; null when `pending` is null. */
+    reasons: { exhausted: number; expired: number; noRoute: number; other: number } | null;
+    /** Damaged retained rows the tolerant scan skipped while counting —
+     * `pending` and `reasons` are a floor when nonzero; 0 on a clean or
+     * verified-missing store, null when the store state is unknown. */
+    skipped: number | null;
+    /** The bounded scan did not cover every retained receipt — a skipped
+     * damaged row — so `pending` and `reasons` are a floor; null when
+     * the store state is unknown. */
     truncated: boolean | null;
   };
   /** Session-handoff journal store (`<runsRoot>/handoffs/*.jsonl`) behind
@@ -367,6 +434,82 @@ export interface UnifiedBusStatus {
     /** More journal files exist than the bounded scan covers; null when
      * the store state is unknown. */
     truncated: boolean | null;
+  };
+  /** Advisory fleet coordination ledger (`fleet.coordination.v1`,
+   * `coordination.jsonl` under the fleet home — `PHANTOM_FLEET_LEDGER_PATH`
+   * or `$ASHLR_HOME/fleet/coordination.jsonl` by default, or the probe's
+   * `coordination.path` override — never relocated by `root`, the same
+   * resolution every consumer applies) behind `work mine`'s coordination
+   * section, `phm fleet coordination inbox|board|returns`, the unified
+   * inbox coordination source and the `fleet_coordination_*` MCP tools —
+   * all served by `readFleetCoordinationPending`, the same pure replay
+   * this probe runs (never the board read's reaping mutation path), so a
+   * corrupt, unsafe or otherwise unreadable ledger is named here instead
+   * of leaving status green while those reads report unavailable. Counts
+   * only — the pending surface's size, never agent labels, repos, task
+   * text, message bodies or record ids. */
+  fleetCoordination: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Live posted coordination messages still inside their TTL; 0 on a
+     * verified-missing ledger, null when it cannot be read. */
+    messages: number | null;
+    /** Live assignment proposals (`executionAuthorized:false`, advisory —
+     * never spawning work); same null rule. */
+    proposals: number | null;
+    /** Unpublished RESULT intents whose receipt is still inside its TTL —
+     * the `released-unposted` class only this projection names; same
+     * null rule. */
+    returns: number | null;
+  };
+  /** Org-plane membership outbox (`<runsRoot>/org/agents.json`, the
+   * `org.agents.v1` store `phm fleet org-sync`/`org-board` read) behind the
+   * `org.membership` bus events the org chart recorded but
+   * `phm fleet org-sync --apply` has not yet confirmed posted — the same
+   * `busDelivered:false` set `previewOrgOutbox` replays, the unified
+   * inbox org-outbox source itemizes and `orgBoardView.pendingBusEvents`
+   * counts. Until the apply pass runs, staffing changes the chart already
+   * recorded are invisible to the bus — the same "owed but undelivered"
+   * class `peerDispatch.unpublished` reports for peer work results — so
+   * an agent checking bus health can see the backlog without a second
+   * read. The probe runs `previewOrgOutbox` itself, so `readAgentPlane`'s
+   * whole acceptance applies: a verified-absent store is 'missing', any
+   * refusal 'unavailable'. The root resolves the same way the org-sync
+   * and org-board verbs do — `options.runsRoot`, then `ASHLR_RUNS_DIR`,
+   * then `~/.ashlr-runs` (`orgRunsRoot`'s own fallback) — never the bus
+   * `root` override, which those verbs do not honor either. `pending`
+   * counts the distinct events the apply pass would post — 0 on a
+   * verified-missing store or a fully delivered ledger, null when the
+   * store cannot be read or validated; never role ids, actors, revisions,
+   * proposals or bodies. */
+  orgOutbox: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Distinct `org.membership` events `previewOrgOutbox` would replay —
+     * the same count the unified inbox org-outbox source reports pending;
+     * same null rule as the other pending counts. */
+    pending: number | null;
+  };
+  /** Channel adapter registry (`listChannelRegistry`, the same read
+   * `agents bus channels list`, `agents bus channels test` and the
+   * comms-agent adapter probe serve) behind every channel-addressed send's
+   * delivery decision — which of the fixed bus channel ids have a
+   * registered adapter in this process and each adapter's health verdict.
+   * The bus and handoff adapters probe the same inbox store `store`
+   * reports, so their `healthy` tracks it; a channel with no registered
+   * adapter reports `adapterRegistered:false` and `healthy:'unknown'` — a send
+   * addressed through it refuses rather than guessing a delivery path.
+   * Process-local registration only: this section describes this
+   * process's adapter table, never a fleet-wide channel census, and it
+   * takes no lock and probes no network — `inspectBusInbox` is the same
+   * total read `store` already ran. */
+  channels: {
+    source: 'available' | 'unavailable';
+    /** One row per channel id in fixed CHANNEL_IDS order — the same
+     * `{id, adapterRegistered, healthy}` shape `agents bus channels list`
+     * reports, null when the registry cannot be read. `healthy` is the
+     * adapter's own verdict — `true` usable, `false` confirmed down,
+     * `'unknown'` when nothing can assess it — never collapsed to a
+     * boolean and never guessed for an unregistered channel. */
+    adapters: Array<{ id: ChannelId; adapterRegistered: boolean; healthy: ChannelHealth }> | null;
   };
   /** Outbound send gate behind every bus write verb — the kill-switch
    * sentinel and the comms soft-pause flag `localWriteGate` consults
@@ -451,11 +594,17 @@ const PEER_WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|fail
  * filter evaluated fleet-wide. Ledger rows prove peer sends; dispatch
  * journal receipts prove work.result replies. Anything either proof
  * cannot verify stays uncounted, matching the sessioned read's own
- * conservative admission. */
+ * conservative admission. The store read is the tolerant `scanBusInbox`
+ * every sibling bus view uses — one damaged retained row is skipped and
+ * counted in `skipped` instead of failing the whole section — so a sick
+ * row degrades `pending` to a floor (`truncated`) rather than unknown;
+ * a damaged file header, unsafe path or invalid clock still answers
+ * unavailable. */
 function probePeerInbox(input: {
   busRoot: string | undefined; bindingsPath: string | undefined; now: () => number;
 }): UnifiedBusStatus['peerInbox'] {
-  const unavailable: UnifiedBusStatus['peerInbox'] = { source: 'unavailable', pending: null, truncated: null };
+  const unavailable: UnifiedBusStatus['peerInbox'] =
+    { source: 'unavailable', pending: null, skipped: null, truncated: null };
   if (input.busRoot === undefined || input.bindingsPath === undefined) return unavailable;
   const nowMs = input.now();
   if (!Number.isSafeInteger(nowMs) || nowMs < 0) return unavailable;
@@ -476,11 +625,12 @@ function probePeerInbox(input: {
   // No live-enrolled callsign can hold admitted mail: 0 is proven without
   // touching the bus store, ledger or journal.
   if (callsigns.size === 0) {
-    return { source: enrolled === 'missing' ? 'missing' : 'available', pending: 0, truncated: false };
+    return { source: enrolled === 'missing' ? 'missing' : 'available',
+      pending: 0, skipped: 0, truncated: false };
   }
-  const store = inspectBusInbox({ root: input.busRoot, now: input.now });
-  if (store.source === 'missing') return { source: 'missing', pending: 0, truncated: false };
-  if (store.source !== 'available') return unavailable;
+  const scan = scanBusInbox({ root: input.busRoot, now: input.now });
+  if (scan.source === 'missing') return { source: 'missing', pending: 0, skipped: 0, truncated: false };
+  if (scan.source !== 'available') return unavailable;
   const ledger = readPeerLedgerRows({ busRoot: input.busRoot });
   if (ledger.status === 'unavailable') return unavailable;
   const journal = readWorkDispatchJournal(input.busRoot);
@@ -494,7 +644,7 @@ function probePeerInbox(input: {
     const list = admittedRows.get(row.id);
     if (list) list.push(row); else admittedRows.set(row.id, [row]);
   }
-  const workResultAdmitted = (original: NonNullable<BusInboxReceipt['originalEnvelope']>): boolean => {
+  const workResultAdmitted = (original: BusInboxReceipt['envelope']): boolean => {
     if (!callsigns.has(original.to)) return false;
     const match = PEER_WORK_RESULT_ID.exec(original.id);
     if (!match) return false;
@@ -503,28 +653,47 @@ function probePeerInbox(input: {
       receipt.outcome === match[2] && original.from === receipt.consumer &&
       JSON.stringify(original.body) === JSON.stringify(workDispatchResultBody(receipt));
   };
-  let pending = 0, truncated = false, after = 0;
-  const maxPages = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ);
-  for (let page = 0; page < maxPages; page++) {
-    const result = listBusInboxAfter(after, BUS_INBOX_MAX_READ,
-      { root: input.busRoot, now: input.now, includeOriginalEnvelope: true });
-    if (result.status !== 'ok') {
-      if (page === 0) return unavailable;
-      truncated = true; break;
-    }
-    for (const receipt of result.messages) {
-      const original = receipt.originalEnvelope;
-      if (original === undefined) continue;
-      const ledgerHit = (admittedRows.get(original.id) ?? []).some(row =>
-        receipt.receivedAt === row.at &&
-        row.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex'));
-      if (ledgerHit || workResultAdmitted(original)) pending++;
-    }
-    after = result.nextCursor;
-    if (result.messages.length < BUS_INBOX_MAX_READ) break;
-    if (page === maxPages - 1) truncated = true;
+  let pending = 0;
+  for (const row of scan.rows) {
+    const original = row.envelope;
+    const ledgerHit = (admittedRows.get(original.id) ?? []).some(ledgerRow =>
+      row.receivedAt === ledgerRow.at &&
+      ledgerRow.digest === createHash('sha256').update(JSON.stringify(original)).digest('hex'));
+    if (ledgerHit || workResultAdmitted(original)) pending++;
   }
-  return { source: 'available', pending, truncated };
+  return { source: 'available', pending, skipped: scan.skipped, truncated: scan.skipped > 0 };
+}
+
+// The dead-letter sink address and the delivery-failure report/reason
+// classification come from the shared bus-dead-letter module — the same
+// read `agents bus dead-letters` and the improve backlog apply — so this
+// tally can never disagree with them about one letter.
+
+/** Count the live envelopes addressed to the dead-letter sink — the same
+ * tolerant `scanBusInbox` live-receipt read `probePeerInbox` and every
+ * sibling bus view run over the same store, so a corrupt snapshot or
+ * unsafe path degrades only this section while one damaged retained row
+ * is skipped and counted in `skipped` instead of failing the tally. The
+ * scan already drops expired receipts, so every counted letter is one
+ * the unified inbox would still list as pending attention. */
+function probeDeadLetters(input: { root: string | undefined; now: () => number }): UnifiedBusStatus['deadLetters'] {
+  const unavailable: UnifiedBusStatus['deadLetters'] =
+    { source: 'unavailable', pending: null, reasons: null, skipped: null, truncated: null };
+  const scan = scanBusInbox({ root: input.root, now: input.now });
+  if (scan.source === 'missing') {
+    return { source: 'missing', pending: 0,
+      reasons: { exhausted: 0, expired: 0, noRoute: 0, other: 0 }, skipped: 0, truncated: false };
+  }
+  if (scan.source !== 'available') return unavailable;
+  const reasons = { exhausted: 0, expired: 0, noRoute: 0, other: 0 };
+  let pending = 0;
+  for (const row of scan.rows) {
+    if (row.envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
+    pending++;
+    const reason = busDeadLetterReason(busDeadLetterReport(row.envelope.body));
+    reasons[reason === 'no-route' ? 'noRoute' : reason]++;
+  }
+  return { source: 'available', pending, reasons, skipped: scan.skipped, truncated: scan.skipped > 0 };
 }
 
 /** Compose the dependency reads. Each probe is isolated: one failing
@@ -548,9 +717,9 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   let wakes: UnifiedBusStatus['wakes'];
   try {
     const read = readBusWakes({ root: options.runsRoot });
-    wakes = { state: read.state, hints: read.matched, truncated: read.truncated };
+    wakes = { state: read.state, hints: read.matched, truncated: read.truncated, skipped: read.skipped };
   } catch {
-    wakes = { state: 'unreadable', hints: null, truncated: null };
+    wakes = { state: 'unreadable', hints: null, truncated: null, skipped: null };
   }
 
   // The hop log is the send path's own observability tail: every wake a
@@ -749,7 +918,18 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   try {
     peerInbox = probePeerInbox({ busRoot: agentnetBusRoot, bindingsPath: peerBindingsPath, now });
   } catch {
-    peerInbox = { source: 'unavailable', pending: null, truncated: null };
+    peerInbox = { source: 'unavailable', pending: null, skipped: null, truncated: null };
+  }
+
+  // Dead letters share the bus store `store` already inspected, so the
+  // probe reuses that same root — `options.root`, never the agentnet
+  // override the peer sections resolve — and each keeps its own try so a
+  // throwing scan cannot hide the peer verdict or vice versa.
+  let deadLetters: UnifiedBusStatus['deadLetters'];
+  try {
+    deadLetters = probeDeadLetters({ root: options.root, now });
+  } catch {
+    deadLetters = { source: 'unavailable', pending: null, reasons: null, skipped: null, truncated: null };
   }
 
   // `phm checkpoint handoff list|show` and `fleet_session_handoffs` both
@@ -780,6 +960,89 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   } catch {
     sessionHandoffs = { source: 'unavailable', journals: null, open: null,
       awaitingFailover: null, unreadable: null, truncated: null };
+  }
+
+  // The advisory fleet coordination ledger behind `work mine`'s
+  // coordination section, `phm fleet coordination inbox|board|returns`,
+  // the unified inbox coordination source and the `fleet_coordination_*`
+  // MCP tools. `readFleetCoordinationPending` is the same pure replay
+  // those surfaces serve — never the board read's reaping mutation path —
+  // under the same locator `fleetCoordinationPath` resolves or the
+  // probe's `coordination.path` override; a `root` override does not
+  // relocate it because the consumers never read a bus-root-relative
+  // ledger either. Its tri-state maps onto the probe's own: 'missing' is
+  // a verified-absent ledger (real zeros), 'known' a parsed one, 'unknown'
+  // or a throwing read reports unavailable with null counts — never an
+  // invented empty backlog. Counts only, never labels, repos, tasks,
+  // bodies or record ids.
+  let fleetCoordination: UnifiedBusStatus['fleetCoordination'];
+  try {
+    const pending = readFleetCoordinationPending({
+      ...(options.coordination?.path === undefined ? {} : { path: options.coordination.path }),
+      now: now(),
+    });
+    fleetCoordination = pending.state === 'missing'
+      ? { source: 'missing', messages: 0, proposals: 0, returns: 0 }
+      : pending.state === 'known'
+        ? { source: 'available', messages: pending.messages.length,
+            proposals: pending.proposals.length, returns: pending.returns.length }
+        : { source: 'unavailable', messages: null, proposals: null, returns: null };
+  } catch {
+    fleetCoordination = { source: 'unavailable', messages: null, proposals: null, returns: null };
+  }
+
+  // The org plane's membership outbox is bus input the probe used to leave
+  // unreported: `org.membership` envelopes are how chart staffing changes
+  // reach the bus, and until `phm fleet org-sync --apply` replays them the
+  // bus cannot see them — the same "owed but undelivered" class
+  // `peerDispatch.unpublished` counts for peer work results. The read is
+  // `previewOrgOutbox`, the same replay `org-sync` previews and the unified
+  // inbox org-outbox source itemizes, under the same runs root
+  // `options.runsRoot` selects — `ASHLR_RUNS_DIR` or `~/.ashlr-runs` by
+  // default through `orgRunsRoot`, the resolution the org-sync/org-board
+  // verbs share and a bus `root` override never relocates. Existence is
+  // probed first, the same convention `peerLedger`/`ownerChat` apply, so a
+  // never-written store reports missing rather than unavailable; any
+  // refusal `readAgentPlane`/`envelopes` raises — unsafe, oversized,
+  // malformed, chart-invalid or an undeliverable edit — reports
+  // unavailable with a null count, never a guessed backlog. Counts only —
+  // the distinct event ids the apply pass would post, never role ids,
+  // actors, revisions or proposals.
+  let orgOutbox: UnifiedBusStatus['orgOutbox'];
+  try {
+    const orgRoot = options.runsRoot ?? orgRunsRoot();
+    const orgFile = join(resolve(orgRoot), 'org', 'agents.json');
+    let present = true;
+    try { lstatSync(orgFile); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') present = false;
+      else throw error;
+    }
+    orgOutbox = present
+      ? { source: 'available',
+          pending: new Set(previewOrgOutbox(orgRoot).map(event => event.id)).size }
+      : { source: 'missing', pending: 0 };
+  } catch {
+    orgOutbox = { source: 'unavailable', pending: null };
+  }
+
+  // The channel adapter registry behind every channel-addressed send's
+  // delivery decision — `agents bus channels list`/`test` answer it on a
+  // separate dispatch path, so the health probe names it here too: which
+  // of the fixed channel ids have a registered adapter in this process
+  // and each adapter's own health verdict. `listChannelRegistry` is a
+  // total read over the process-local table plus the same
+  // `inspectBusInbox` the `store` section already ran, under the probe's
+  // own root and clock; its try stays so a throwing adapter factory or
+  // registry read cannot hide the send-gate verdict. Channel ids and
+  // verdicts only — never adapter internals or message data.
+  let channels: UnifiedBusStatus['channels'];
+  try {
+    const adapters = listChannelRegistry({ root: options.root, now });
+    channels = { source: 'available', adapters: adapters.map(row =>
+      ({ id: row.id, adapterRegistered: row.adapterRegistered, healthy: row.healthy })) };
+  } catch {
+    channels = { source: 'unavailable', adapters: null };
   }
 
   // The send gate every bus write passes through. Both readers are total
@@ -813,5 +1076,5 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
     kill, pause,
   };
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, sessionHandoffs, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, sessionHandoffs, fleetCoordination, orgOutbox, channels, sendGate };
 }

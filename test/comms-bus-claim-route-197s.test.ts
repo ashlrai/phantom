@@ -136,6 +136,49 @@ it('filters next by the group-address topic', async () => {
   expect(last()).toEqual({ status: 'invalid' });
 });
 
+it('filters next by in-reply-to and body-kind', async () => {
+  const { root, last } = setup();
+  const options = { root };
+  const task = (id: string, priority: string, body: Record<string, unknown>): string => postTask(root, {
+    id, from: 'fake-sender', to: 'worker-a', priority, ttl: 600_000, body,
+  });
+  expect(await cmdCommsBus(['post', '--file', task('cit-work', 'P1',
+    { kind: 'work', text: 'the answer', inReplyTo: 'root-msg' })], options)).toBe(0);
+  expect(await cmdCommsBus(['post', '--file', task('cit-alias', 'P0',
+    { kind: 'work', text: 'replyTo alias only', replyTo: 'root-msg' })], options)).toBe(0);
+  expect(await cmdCommsBus(['post', '--file', task('cit-plain', 'P0',
+    { kind: 'work', text: 'no citation' })], options)).toBe(0);
+  expect(await cmdCommsBus(['post', '--file', task('cit-task', 'P0',
+    { protocol: { version: 1, kind: 'task' }, text: 'protocol task' })], options)).toBe(0);
+  expect(await cmdCommsBus(['post', '--file', task('cit-taskreply', 'P2',
+    { protocol: { version: 1, kind: 'task' }, inReplyTo: 'root-msg' })], options)).toBe(0);
+
+  // --in-reply-to keeps only own-field citations, composing with --body-kind:
+  // the citing legacy reply claims first, then the citing protocol task.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--in-reply-to', 'root-msg'], options)).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'cit-work' } } });
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--in-reply-to', 'root-msg', '--body-kind', 'task'], options)).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'cit-taskreply' } } });
+  // Both cited receipts are held; the alias spelling and uncited work stay out.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--in-reply-to', 'root-msg'], options)).toBe(0);
+  expect(last()).toEqual({ status: 'empty', candidates: 2, held: 2 });
+  // --body-kind alone splits the claimable set on the body's discriminator.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--body-kind', 'task'], options)).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'cit-task' } } });
+  // A kind nothing claimable carries is an honest empty scan; malformed
+  // values are invalid, never a widened claim.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--body-kind', 'result'], options)).toBe(0);
+  expect(last()).toEqual({ status: 'empty', candidates: 0, held: 0 });
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--in-reply-to', 'has space'], options)).toBe(2);
+  expect(last()).toEqual({ status: 'invalid' });
+});
+
 it('claims the named envelope under --id and keeps the addressed-to rules', async () => {
   const { root, last } = setup();
   const options = { root };
@@ -181,6 +224,88 @@ it('claims a protocol task envelope addressed to a topic', async () => {
   // A released lease is acquirable again by another owner.
   expect(await cmdCommsBus(['claim', 'acquire', '--id', 'protocol-1', '--owner', 'worker-b', '--lease-ms', '60000'], options)).toBe(0);
   expect(last().status).toBe('acquired');
+});
+
+it('waits for claimable work under --wait-ms and reports an honest timeout', async () => {
+  const { root, last } = setup();
+  const options = { root };
+  const task = (id: string, to: string): string => postTask(root, {
+    id, from: 'fake-sender', to, priority: 'P1', ttl: 600_000,
+    body: { kind: 'work', text: id },
+  });
+
+  // Work already present is claimed on the first poll of the wait.
+  expect(await cmdCommsBus(['post', '--file', task('wait-ready', 'worker-a')], options)).toBe(0);
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000', '--wait-ms', '5000'], options)).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'wait-ready' } } });
+  const token = last().token as string;
+  expect(await cmdCommsBus(['claim', 'release', '--id', 'wait-ready', '--token', token], options)).toBe(0);
+
+  // A post arriving mid-wait is claimed by a later poll under the same filters.
+  const waiting = cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--wait-ms', '5000', '--contains', 'waited'], options);
+  await cmdCommsBus(['post', '--file', task('waited-1', 'worker-a')], options);
+  expect(await waiting).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'waited-1' } } });
+  expect(await cmdCommsBus(['claim', 'release', '--id', 'waited-1', '--token', last().token as string], options)).toBe(0);
+
+  // Nothing acquirable inside the window is an honest timeout, not a widened claim.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--wait-ms', '30', '--contains', 'never-posted'], options)).toBe(1);
+  expect(last()).toEqual({ status: 'timeout' });
+
+  // Malformed waits are invalid before any poll; --wait-ms is a next-only flag.
+  for (const args of [
+    ['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000', '--wait-ms', 'abc'],
+    ['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000', '--wait-ms', '0'],
+    ['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000', '--wait-ms', '300001'],
+    ['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000', '--wait-ms', '1e2'],
+    ['claim', 'acquire', '--id', 'waited-1', '--owner', 'worker-b', '--lease-ms', '60000', '--wait-ms', '1000'],
+  ]) {
+    expect(await cmdCommsBus(args, options), args.join(' ')).toBe(2);
+    expect(last(), args.join(' ')).toEqual({ status: 'invalid' });
+  }
+});
+
+it('frames the one claimed receipt and keeps --frame off the claim verbs', async () => {
+  const { root, last } = setup();
+  const options = { root };
+  const file = postTask(root, { id: 'frame-1', from: 'fake-sender', to: 'worker-a', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work', text: 'frame this work' } });
+  expect(await cmdCommsBus(['post', '--file', file], options)).toBe(0);
+
+  // --frame marks the peer-authored body an acquired claim hands back with
+  // the same bounded block comms bus read --frame renders.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--frame', 'claude'], options)).toBe(0);
+  const acquired = last();
+  expect(acquired.status).toBe('acquired');
+  expect(acquired.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(acquired.framed).toContain('id=frame-1');
+  expect(acquired.framed).toContain('frame this work');
+
+  // The --wait-ms path frames the same claimed receipt.
+  const file2 = postTask(root, { id: 'frame-2', from: 'fake-sender', to: 'worker-a', priority: 'P2', ttl: 600_000,
+    body: { kind: 'work', text: 'waited work' } });
+  expect(await cmdCommsBus(['post', '--file', file2], options)).toBe(0);
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--wait-ms', '5000', '--frame', 'codex'], options)).toBe(0);
+  expect(last()).toMatchObject({ status: 'acquired', receipt: { envelope: { id: 'frame-2' } } });
+  expect(last().framed).toContain('id=frame-2');
+
+  // Held work carries no fresh receipt, so the empty result frames nothing.
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-b', '--lease-ms', '60000',
+    '--frame', 'claude'], options)).toBe(0);
+  expect(last()).toEqual({ status: 'empty', candidates: 2, held: 2 });
+
+  // The message-id claim verbs take no --frame; a bad cli is invalid.
+  expect(await cmdCommsBus(['claim', 'acquire', '--id', 'frame-1', '--owner', 'worker-c', '--lease-ms', '60000',
+    '--frame', 'claude'], options)).toBe(2);
+  expect(last()).toEqual({ status: 'invalid' });
+  expect(await cmdCommsBus(['next', '--to', 'worker-a', '--owner', 'worker-a', '--lease-ms', '60000',
+    '--frame', 'gemini'], options)).toBe(2);
+  expect(last()).toEqual({ status: 'invalid' });
 });
 
 it('returns the established invalid code for bad claim arguments', async () => {

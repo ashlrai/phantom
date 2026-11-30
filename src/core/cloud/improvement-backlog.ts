@@ -4,9 +4,8 @@
  * Each item is a COMPLETE brief for a Claude Code cloud session working in
  * ashlrai/phantom. The delivery contract (branch, draft PR, report block)
  * is appended by delivery-contract.ts — do not repeat it here. Items are
- * real gaps verified against master ea73790 (3.29.15, 2026-10-15), highest
- * leverage first. Operator and Leader items are added at runtime in
- * <cloudHome>/backlog.json.
+ * real gaps verified against master, highest leverage first. Operator and
+ * Leader items are added at runtime in <cloudHome>/backlog.json.
  *
  * KEEP IT CURRENT: a stale item costs a whole cloud session that ends
  * "no-change". On 2026-10-15, 13 of the 14 items written for 3.10.1 were
@@ -15,6 +14,7 @@
  * retired. Re-verify an item against master before adding it here.
  */
 import type { CloudBacklogItem } from './types.js';
+import type { MetricSpec } from '../improve/outcomes.js';
 
 const REPO_NOTES = [
   'Repo: TypeScript (Node 22+/Bun), `npm ci` then verify with `npx tsc --noEmit -p tsconfig.json`,',
@@ -25,12 +25,24 @@ const REPO_NOTES = [
   'Keep changes focused; add a regression test for every behaviour change; write clear WHY comments.',
 ].join(' ');
 
-const item = (id: string, priority: 1 | 2 | 3, area: string, title: string, task: string): CloudBacklogItem =>
-  Object.freeze({ id, priority, area, title, prompt: `${task}\n\n${REPO_NOTES}` });
+const item = (id: string, priority: 1 | 2 | 3, area: string, title: string, task: string, metric?: MetricSpec): CloudBacklogItem =>
+  Object.freeze({ id, priority, area, title, prompt: `${task}\n\n${REPO_NOTES}`, ...(metric ? { metric } : {}) });
+
+/**
+ * The repo's first declared outcome metric: scripts/metric-slot-plural-
+ * count.mjs counts the `slot(s)` literal under src/ inside the measured
+ * worktree — deterministic, dependency-free, and honest about its floor
+ * (test fixtures and comments that must keep quoting the legacy wording
+ * stay counted; only a decrease is an improvement).
+ */
+const SLOT_PLURAL_METRIC: MetricSpec = {
+  name: 'slot-plural-literals',
+  direction: 'decrease',
+  runner: { kind: 'node', path: 'scripts/metric-slot-plural-count.mjs' },
+};
 
 export const BUILTIN_IMPROVEMENT_BACKLOG: readonly CloudBacklogItem[] = Object.freeze([
   item('server-slot-plurals', 2, 'ux', 'Pluralise runtime slot counts on the server',
-    'Server reasons still print "N slot(s)" instead of a plural sentence: src/core/daemon/loop.ts (fleetConcurrency "is below the runtime\'s N slot(s)"), src/core/daemon/local-fleet.ts (llama-server and operator-cap reasons), src/core/fleet/tick-hooks-live.ts (llama-server detail) and src/core/fabric/resource-monitor.ts (llama-server reason). Write "1 slot" / "2 slots" at the source with one small shared helper (dispatch-router.ts already has countOf for its own reasons; reuse or move it rather than adding a second one). Keep machine-readable fields unchanged. Leave the web laneReasonText rewrite in src/web-ui/routes/verse/fleet/why-seat-model.ts in place: older daemons and the runtime journal still carry the old wording. Update CLI/test expectations that pin the old strings.'),
-  item('cloud-seat-platform-wording', 3, 'ux', 'Stop saying "on this Mac" when the Claude cloud seat is missing on Linux or Windows',
-    'SEAT_NOT_READY_REASON in src/core/cloud/launcher.ts is "The Claude seat isn\'t set up on this Mac.", and the web copies the same sentence (src/web-ui/routes/verse/cloud/cloud-model.ts SEAT_NOT_READY, src/web-ui/routes/verse/resources/CloudCredits.tsx). `phm cloud launch` prints it on Linux too. Make the server sentence platform-neutral ("on this computer") or platform-aware, keep the web fallback in step with it, and update the tests that pin the old sentence (cloud-model.test.ts, CloudCard.test.tsx, ResourcesDrawer.test.tsx and any backend cloud tests).'),
+    'User-facing reason strings still print the parenthesised plural "N slot(s)" instead of a plural sentence. Verified remaining sites on master: src/core/daemon/loop.ts, src/core/fleet/unfed-capacity.ts (two report lines), src/core/fleet/planner-autorun.ts and src/cli/fleet-stray-slots.ts; src/core/daemon/local-fleet.ts, src/core/fleet/tick-hooks-live.ts and src/core/fabric/resource-monitor.ts were already cleaned. Grep src/ for `slot(s)` and fix every remaining occurrence inside a user-facing reason or report string (test fixtures and comments that must keep quoting the legacy wording stay). Write "1 slot" / "2 slots" at the source with the shared countOf helper (src/core/fleet/dispatch-router.ts already exports it for its own reasons; reuse or move it rather than adding a second one). Keep machine-readable fields unchanged. Leave the web laneReasonText rewrite in src/web-ui/routes/verse/fleet/why-seat-model.ts and its fixtures in place: they exist to read OLDER daemons\' and the runtime journal\'s parenthesised wording — do not "fix" them. Update CLI/test expectations that pin the old strings.',
+    SLOT_PLURAL_METRIC),
 ]);

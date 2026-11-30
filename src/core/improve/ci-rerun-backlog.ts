@@ -6,7 +6,7 @@
  * probable-flake rerun to <ashlrHome>/ci-reruns/journal.jsonl: an `attempt`
  * row before each `gh run rerun --failed` call, an `ok`/`failed` row for the
  * call's result, and a `verdict` row (pass/fail/inconclusive) once the
- * rerun's workflow run resolves. Two evidence kinds in that journal never
+ * rerun's workflow run resolves. Three evidence kinds in that journal never
  * became work:
  *
  *  - A test whose reruns keep concluding `fail`: the CI baseline analyzer
@@ -24,8 +24,17 @@
  *    inside the window means the rerun machinery itself is degraded —
  *    auth, API, repo Actions settings or the off-tick deadline — and every
  *    probable-flake group waits on a loop that cannot fire.
+ *  - Fired reruns that expire without a verdict: an `ok` call row means
+ *    the rerun fired and entered the verdict polling set, but
+ *    pendingVerdicts stops polling it once the call ages past
+ *    VERDICT_MAX_AGE_MS (24 hours) — after that the run can never produce
+ *    a `verdict` row again. Expired-unresolved calls that outnumber the
+ *    same-age resolved runs mean the verdict half of the loop — the
+ *    pass/fail/inconclusive evidence every flake decision stands on — is
+ *    dark while attempts keep accumulating, and this feed's own
+ *    fail-verdict items can never fire for those runs.
  *
- * Until now both only ever reached `phm ci reruns --json`, a report
+ * Until now all three only ever reached `phm ci reruns --json`, a report
  * someone had to run and read, and ci-reruns/status.json inside
  * `phm daemon status`. ciRerunBacklogItems carries the same journal into
  * discoverBacklog, so `phm improve discover` and the scheduler's
@@ -52,10 +61,23 @@
  *    session. A call-failure item emits only when failed calls reach
  *    CI_RERUN_CALLFAIL_RECURRING and outnumber the window's ok calls —
  *    transient errors that the loop mostly recovers from stay quiet.
+ *  - Verdict starvation is measured against the machinery's own expiry.
+ *    An 'ok' call row counts only once it is older than
+ *    CI_RERUN_VERDICT_EXPIRY_MS — the 24 hours pendingVerdicts keeps
+ *    polling (VERDICT_MAX_AGE_MS in ci-rerun.ts) — so calls still inside
+ *    their polling window are legitimately pending, never starved. The
+ *    cell fires only when expired-unresolved calls reach
+ *    CI_RERUN_UNRESOLVED_RECURRING and outnumber the same-age resolved
+ *    calls — the same majority bar the call tally applies, so a
+ *    mostly-resolving loop's stragglers stay quiet. Resolved means a
+ *    verdict row was recorded for the run at all — the same test the
+ *    maintenance pass's recordedVerdicts dedup applies — not that the
+ *    observed fold could attribute it.
  *  - Unknown stays unknown. Verdict rows written before the test field
  *    existed cannot be attributed to a test and never emit; ok/failed
  *    rows without a paired attempt still count toward the call tally
- *    because they are recorded call results either way.
+ *    and the expired-unresolved cohort because they are recorded call
+ *    results either way.
  *  - Dedup is downstream. Item ids hash the group identity (kind + repo +
  *    test, or kind + repo — never the counts or timestamps), so a refresh
  *    re-derives the same id and appendUserBacklogItems adds only what is
@@ -70,9 +92,10 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
+import { HEAD_SHA_PATTERN } from '../cloud/pr-actions.js';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { readCiReruns } from '../fleet/ci-rerun.js';
+import { attributedTestVerdicts, observedAttempts, observedCallResults, observedVerdicts, readCiReruns } from '../fleet/ci-rerun.js';
 import { JOURNAL_TEST_MAX, RECURRING_FLAKE_WINDOW_MS } from '../fleet/ci-flakes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -92,6 +115,21 @@ export const CI_RERUN_FAIL_RECURRING = 3;
  * quiet.
  */
 export const CI_RERUN_CALLFAIL_RECURRING = 3;
+/**
+ * Fired ('ok') reruns one repo needs past the verdict polling expiry
+ * without a verdict row before the verdict half of the loop counts as
+ * starved — and they must outnumber the same-age resolved calls, the
+ * same majority bar the call tally applies, so a mostly-resolving
+ * loop's stragglers stay quiet.
+ */
+export const CI_RERUN_UNRESOLVED_RECURRING = 3;
+/**
+ * Verdict polling expiry mirrored from VERDICT_MAX_AGE_MS in
+ * ci-rerun.ts: pendingVerdicts polls each fired run for at most 24
+ * hours, then drops it permanently — an 'ok' call older than this with
+ * no verdict row is unresolved forever, not merely slow.
+ */
+const CI_RERUN_VERDICT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 /** The window both folds anchor on: the journal's own flake recurrence window. */
 export const CI_RERUN_WINDOW_MS = RECURRING_FLAKE_WINDOW_MS;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -135,7 +173,7 @@ interface VerdictGroup {
   inconclusive: number;
   /** Distinct head SHAs the fail verdicts landed on. */
   failHeads: Set<string>;
-  /** `attempt` rows recorded for the same test inside the window (may be 0 after a tail cut). */
+  /** `attempt` rows recorded for the same test inside the window. */
   attempts: number;
 }
 
@@ -150,7 +188,7 @@ function verdictPrompt(group: VerdictGroup, repo: string): string {
   const headList = shown.map((head) => head.slice(0, 12)).join(', ')
     + (heads.length > shown.length ? `, and ${heads.length - shown.length} more` : '');
   const verdicts = `Recorded rerun verdicts inside the ${Math.round(CI_RERUN_WINDOW_MS / 86_400_000)}-day window: ${group.fails} failed, ${group.passes} passed, ${group.inconclusive} inconclusive.`
-    + (group.attempts > 0 ? ` ${group.attempts} rerun attempt rows were recorded for the same test.` : '');
+    + (group.attempts > 0 ? ` ${group.attempts} distinct rerun attempts were recorded for the same test.` : '');
   return [
     `Phantom's CI rerun journal shows test '${test}' on ${repo} keeps failing its reruns — the probable-flake classification is not holding, the self-improvement work this backlog exists for.`,
     '',
@@ -200,10 +238,34 @@ function callItem(failed: number, ok: number, repo: string): CloudBacklogItem {
   };
 }
 
+function unresolvedPrompt(unresolved: number, resolved: number, repo: string): string {
+  return [
+    `Phantom's CI rerun journal shows fired probable-flake reruns on ${repo} expiring without a verdict — the verdict half of the rerun loop is not landing while attempts keep accumulating.`,
+    '',
+    `Inside the ${Math.round(CI_RERUN_WINDOW_MS / 86_400_000)}-day journal window, ${unresolved} fired rerun(s) ('ok' call rows) aged past the 24-hour verdict polling expiry without a verdict row ever being recorded, against ${resolved} same-age fired rerun(s) that did resolve. pendingVerdicts polls each fired run for at most 24 hours (VERDICT_MAX_AGE_MS in ci-rerun.ts), then drops it permanently — those runs can never produce a verdict row again, so every probable-flake group they belonged to loses its pass/fail/inconclusive evidence and this feed's own fail-verdict items can never fire for them.`,
+    '',
+    EVIDENCE,
+    '',
+    `Find why verdicts never land: the verdict read (verdictFromRun) returns null while the workflow run is not 'completed', its run_attempt stays below 2 (the rerun call succeeded but GitHub never registered a new attempt), the head_sha mismatches the journaled head, or the conclusion and timestamps fail the freshness guard — and gh api failures are swallowed silently (no journal row, no status error), so check gh auth, quota and rate limits first. Pending volume above the pass's MAX_VERDICT_CHECKS=8-per-repo drain rate also expires queued reruns. ci-reruns/status.json (shown by \`phm daemon status --json\` as .ciReruns) carries the last pass's per-repo verdictsPending/verdictsResolved and errors; \`phm ci reruns --json\` shows the journal's pending count and resolutionRate. If the unresolved runs genuinely never completed — cancelled or superseded before a second attempt registered — the expiry is working as designed; report no-change and name the evidence. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function unresolvedItem(unresolved: number, resolved: number, repo: string): CloudBacklogItem {
+  const id = `ci-rerun-unresolved-${createHash('sha256').update(`ci-unresolved:${repo.toLowerCase()}`).digest('hex').slice(0, 16)}`;
+  return {
+    id,
+    title: `Fired CI reruns keep expiring without verdicts on ${repo}`.slice(0, MAX_TITLE_CHARS),
+    prompt: unresolvedPrompt(unresolved, resolved, repo),
+    area: 'ci-rerun',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
 /**
- * Backlog items for the CI rerun journal's recurring fail verdicts and
- * call failures on `repo`. Total: any read or fold failure yields no
- * items rather than throwing into discovery.
+ * Backlog items for the CI rerun journal's recurring fail verdicts,
+ * call failures and verdict starvation on `repo`. Total: any read or
+ * fold failure yields no items rather than throwing into discovery.
  */
 export async function ciRerunBacklogItems(opts: CiRerunItemsOptions): Promise<CloudBacklogItem[]> {
   try {
@@ -214,49 +276,68 @@ export async function ciRerunBacklogItems(opts: CiRerunItemsOptions): Promise<Cl
     const windowMs = CI_RERUN_WINDOW_MS;
     const journalPath = opts.journalPath ?? join(ashlrHome(), CI_RERUN_JOURNAL_RELATIVE);
     const { entries } = readCiReruns(journalPath, nowMs);
+    const repoEntries = entries.filter(entry => entry.repo.toLowerCase() === repoKey);
 
     // Every folded row names the target repo (case-insensitive), so test
     // alone keys a verdict group and the call tally is a single pair.
     const verdicts = new Map<string, VerdictGroup>();
-    const runVerdicts = new Map<number, RerunEntry | null>();
+    const observed = observedAttempts(repoEntries, nowMs);
+    const runVerdicts = attributedTestVerdicts(observed, observedVerdicts(repoEntries, nowMs), nowMs);
     const attempts = new Map<string, number>();
-    let callFailed = 0;
-    let callOk = 0;
-    for (const entry of entries) {
-      if (typeof entry.repo !== 'string' || entry.repo.toLowerCase() !== repoKey) continue;
+    for (const entry of observed) {
       if (!inWindow(entry, nowMs, windowMs)) continue;
-      if (entry.outcome === 'ok') { callOk += 1; continue; }
-      if (entry.outcome === 'failed') { callFailed += 1; continue; }
-      if (entry.outcome === 'attempt') {
-        const tests = Array.isArray(entry.tests) ? entry.tests : [entry.test];
-        for (const test of new Set(tests)) {
-          if (typeof test !== 'string' || !test || test.length > JOURNAL_TEST_MAX) continue;
-          attempts.set(test, (attempts.get(test) ?? 0) + 1);
-        }
-        continue;
-      }
-      if (entry.outcome !== 'verdict') continue;
-      const prior = runVerdicts.get(entry.runId);
-      if (prior === undefined) runVerdicts.set(entry.runId, entry);
-      else if (prior && (prior.head !== entry.head || prior.test !== entry.test || prior.verdict !== entry.verdict)) {
-        runVerdicts.set(entry.runId, null);
+      if (!HEAD_SHA_PATTERN.test(entry.head.toLowerCase())) continue;
+      const tests = Array.isArray(entry.tests) ? entry.tests : [entry.test];
+      for (const test of new Set(tests)) {
+        if (typeof test !== 'string' || !test || test.length > JOURNAL_TEST_MAX) continue;
+        attempts.set(test, (attempts.get(test) ?? 0) + 1);
       }
     }
-    for (const entry of runVerdicts.values()) {
-      if (!entry || typeof entry.test !== 'string' || !entry.test) continue;
+    for (const entry of runVerdicts) {
+      if (!inWindow(entry, nowMs, windowMs) || typeof entry.test !== 'string' || !entry.test) continue;
+      const head = entry.head.toLowerCase();
+      if (!HEAD_SHA_PATTERN.test(head)) continue;
       const group = verdicts.get(entry.test) ?? { test: entry.test, fails: 0, passes: 0, inconclusive: 0, failHeads: new Set<string>(), attempts: 0 };
       if (entry.verdict === 'fail') {
         group.fails += 1;
-        if (typeof entry.head === 'string' && entry.head !== '') group.failHeads.add(entry.head);
+        group.failHeads.add(head);
       } else if (entry.verdict === 'pass') group.passes += 1;
       else if (entry.verdict === 'inconclusive') group.inconclusive += 1;
       verdicts.set(entry.test, group);
     }
     for (const group of verdicts.values()) group.attempts = attempts.get(group.test) ?? 0;
 
+    let callFailed = 0;
+    let callOk = 0;
+    // Verdict starvation: pendingVerdicts polls each fired ('ok') run for
+    // at most VERDICT_MAX_AGE_MS (24h, mirrored as CI_RERUN_VERDICT_EXPIRY_MS)
+    // then drops it permanently, so an ok call older than the expiry with
+    // no verdict row is unresolved forever — the verdict half of the loop
+    // goes dark while attempts keep accumulating. Resolved uses the
+    // maintenance pass's own test — any recorded verdict row for the run
+    // (recordedVerdicts) — not the observed fold, so a verdict the fold
+    // would withhold as conflicting still counts as landed evidence.
+    const verdictedRuns = new Set(
+      repoEntries.filter((entry) => entry.outcome === 'verdict')
+        .map((entry) => JSON.stringify([entry.repo.toLowerCase(), entry.runId])),
+    );
+    let unresolvedExpired = 0;
+    let resolvedExpired = 0;
+    for (const entry of observedCallResults(repoEntries, nowMs)) {
+      if (!inWindow(entry, nowMs, windowMs)) continue;
+      if (entry.outcome === 'failed') { callFailed += 1; continue; }
+      callOk += 1;
+      if (Date.parse(entry.at) < nowMs - CI_RERUN_VERDICT_EXPIRY_MS) {
+        if (verdictedRuns.has(JSON.stringify([entry.repo.toLowerCase(), entry.runId]))) resolvedExpired += 1;
+        else unresolvedExpired += 1;
+      }
+    }
+
     const candidates: CloudBacklogItem[] = [];
-    // The call tally gates the whole loop, so its item survives limit truncation first.
+    // The call tally gates the whole loop, so its item survives limit truncation first;
+    // the starvation cell is the verdict half of the same loop and queues next.
     if (callFailed >= CI_RERUN_CALLFAIL_RECURRING && callFailed > callOk) candidates.push(callItem(callFailed, callOk, repo));
+    if (unresolvedExpired >= CI_RERUN_UNRESOLVED_RECURRING && unresolvedExpired > resolvedExpired) candidates.push(unresolvedItem(unresolvedExpired, resolvedExpired, repo));
     const recurring = [...verdicts.values()]
       .filter((group) => group.fails >= CI_RERUN_FAIL_RECURRING && group.failHeads.size >= 2)
       .sort((a, b) => b.fails - a.fails || a.test.localeCompare(b.test));

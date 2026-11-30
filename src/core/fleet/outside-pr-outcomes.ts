@@ -20,11 +20,40 @@
  * recorded evidence the change came through that tool's convention —
  * never a claim about which model or runtime produced the diff — and
  * anything unmatched stays null, an honest unknown rather than a guess.
- * `model` is always null: no gh field records it. An absent `gh` reports
+ * `model` is always null: no gh field records it. Each row also carries
+ * the merge's own timestamps and review evidence — `createdAt` (PR open
+ * time, so open→merge latency is computable) and `reviews` (gh's
+ * `latestReviews` count plus its computed `reviewDecision`, the same
+ * fields cloud/tracker.ts reads for fleet task outcomes) — so a
+ * community seat's outcome record covers more than the revert verdict.
+ * `ci` carries the same check-rollup verdict cloud/tracker.ts reports
+ * for fleet outcomes, read per surviving outside PR through a bounded
+ * `gh pr view --json statusCheckRollup` pass (the light `pr list`
+ * fields stay light — rollup data is ~10 KB per PR and would swamp the
+ * merged-list read); null when gh returned no parseable rollup, an
+ * honest unknown distinct from a real empty-rollup 'none'. `diff`
+ * carries gh's recorded merge size — `additions`, `deletions` and
+ * `changedFiles`, three fields of the same merged-list read so they
+ * cost no extra gh calls and are frozen at merge — or null when any of
+ * the three is missing or malformed, an honest unknown never a guessed
+ * zero. An absent
+ * `gh` reports
  * sourceState 'missing'; an unreadable revert ledger marks every revert
  * verdict 'unknown' rather than implying "not reverted"; a missing ledger
- * is a genuine empty evidence set. Never throws; malformed gh rows are
+ * is a genuine empty evidence set. The per-author and per-agent rollups
+ * keep the three verdicts distinct — `reverted`, `kept` ('no') and
+ * `unknown` — so merges whose verdict the ledger cannot support never
+ * read as held work (reverted + kept + unknown === prs). Never throws;
+ * malformed gh rows are
  * dropped, not defaulted.
+ *
+ * listOutsidePrClosures is the sibling read for the outcome the merged
+ * scan cannot see: outside PRs closed WITHOUT merging (`gh pr list
+ * --state closed`, windowed on closedAt). A contribution that never
+ * landed leaves no merge, no revert and no fleet-ledger row, so a repo
+ * whose outside PRs keep being closed unmerged was invisible to every
+ * consumer. gh records no who-or-why on a close, so rows are honest
+ * "closed without merging" evidence — never a rejection verdict.
  */
 import { credentialExecFile as execFile } from '../integrations/secrets.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -46,7 +75,23 @@ const MAX_MERGED_PER_REPO = 200;
 const MAX_REPOS = 10;
 const DEFAULT_WINDOW_DAYS = 30;
 const MAX_WINDOW_DAYS = 365;
-const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName';
+const MERGED_PR_FIELDS = 'number,title,author,mergedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
+/**
+ * The `gh pr list --state closed` field set for the closures read — the
+ * merged list's fields with `closedAt` standing in for `mergedAt` (gh's
+ * `closed` state is closed-without-merge; `merged` stays a separate
+ * state, so the two scans never see the same PR).
+ */
+const CLOSED_PR_FIELDS = 'number,title,author,closedAt,headRefName,createdAt,latestReviews,reviewDecision,additions,deletions,changedFiles';
+/** The `gh pr view --json` field the bounded per-PR CI read asks for. */
+const CI_PR_FIELDS = 'statusCheckRollup';
+/**
+ * Global per-pass bound on `gh pr view` CI reads across every repo —
+ * surviving outside merges are rare, but a wide window on a busy repo
+ * must not turn one outcomes read into a call storm. PRs past the cap
+ * keep `ci: null`, an honest unknown, never a guessed verdict.
+ */
+const MAX_CI_READS = 120;
 
 /**
  * Agent products whose default pushed-branch namespace is `<product>/…`
@@ -140,10 +185,58 @@ export function outsidePrAgentAttribution(head: string, author: string | null): 
 
 export type OutsidePrRevertVerdict = 'yes' | 'no' | 'unknown';
 
+/** GitHub's computed review decision on a merged PR (same vocabulary cloud/tracker.ts validates). */
+export type OutsidePrReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED';
+
+/**
+ * gh's review evidence for one merged PR: `decision` is gh's computed
+ * reviewDecision (null when gh recorded none — never a guess), `latest`
+ * the number of reviewers whose latest review stands (0 means gh
+ * returned no reviews — a real "unreviewed" signal, distinct from
+ * evidence never captured).
+ */
+export interface OutsidePrReviewEvidence {
+  decision: OutsidePrReviewDecision | null;
+  latest: number;
+}
+
+/**
+ * CI verdict on the merge's head checks — the same vocabulary
+ * cloud/tracker.ts's parseOutcome reports for fleet task outcomes:
+ * 'success' every recorded check passed, 'failure' at least one failed,
+ * 'pending' checks still incomplete, 'none' gh returned an empty rollup
+ * (a real no-CI signal, distinct from evidence never captured). null
+ * when gh returned no parseable rollup — the bounded per-PR read failed,
+ * the PR sat past MAX_CI_READS, or the row predates the field.
+ */
+export type OutsidePrCiVerdict = 'success' | 'failure' | 'pending' | 'none';
+
+/**
+ * gh's recorded diff size for one merged PR: `additions` and
+ * `deletions` are the merge's added/removed line counts and
+ * `changedFiles` the number of files the diff touched — all three
+ * recorded by the same `pr list` read, frozen at merge. Present only
+ * when every field parsed as a nonnegative safe integer; a partial or
+ * malformed record reads null, never a guessed zero.
+ */
+export interface OutsidePrDiffEvidence {
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+}
+
 export interface OutsidePrOutcomeV1 {
   repo: string; number: number; title: string;
   /** gh author login, or null when gh recorded none (ghost author). */
   author: string | null; head: string; mergedAt: string;
+  /** When the PR opened (ISO), or null when gh recorded none — open→merge latency needs both stamps. */
+  createdAt: string | null;
+  /** gh's review evidence for the merge; null when gh returned no parseable review fields. */
+  reviews: OutsidePrReviewEvidence | null;
+  /** CI verdict on the merge's head checks; null when gh returned no parseable rollup. */
+  ci: OutsidePrCiVerdict | null;
+  /** gh's recorded diff size for the merge; null when any of the three fields was missing or malformed. */
+  diff: OutsidePrDiffEvidence | null;
   /** Agent product attributed by recorded branch/login convention; null = no known convention matched. */
   agent: string | null;
   /** gh never records which model produced a change — always null. */
@@ -171,7 +264,18 @@ export interface OutsidePrAuthorOutcomeV1 {
    * the convention attribution instead.
    */
   agent: null; model: null;
-  prs: number; reverted: number;
+  prs: number;
+  /** Merges carrying a standing revert verdict ('yes'). */
+  reverted: number;
+  /** Merges standing without a revert verdict ('no'). */
+  kept: number;
+  /**
+   * Merges whose revert verdict the ledger could not support ('unknown')
+   * — an unreadable or absent-evidence revert read, never a kept merge.
+   * reverted + kept + unknown === prs, so missing evidence can never
+   * read as a clean record.
+   */
+  unknown: number;
 }
 
 export interface OutsidePrAgentOutcomeV1 {
@@ -183,7 +287,18 @@ export interface OutsidePrAgentOutcomeV1 {
   agent: string | null;
   /** gh never records which model produced a change — always null. */
   model: null;
-  prs: number; reverted: number;
+  prs: number;
+  /** Merges carrying a standing revert verdict ('yes'). */
+  reverted: number;
+  /** Merges standing without a revert verdict ('no'). */
+  kept: number;
+  /**
+   * Merges whose revert verdict the ledger could not support ('unknown')
+   * — an unreadable or absent-evidence revert read, never a kept merge.
+   * reverted + kept + unknown === prs, so missing evidence can never
+   * read as a clean record.
+   */
+  unknown: number;
 }
 
 export interface OutsidePrOutcomesV1 {
@@ -248,7 +363,73 @@ function isoTime(value: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-interface RawMergedPr { number: number; title: string; author: string | null; head: string; mergedAt: string }
+interface RawMergedPr { number: number; title: string; author: string | null; head: string; mergedAt: string; createdAt: string | null; reviews: OutsidePrReviewEvidence | null; diff: OutsidePrDiffEvidence | null }
+
+const REVIEW_DECISIONS: ReadonlySet<string> = new Set(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']);
+/** Check conclusions/states that mark a failed head check — the same set cloud/tracker.ts's parseOutcome applies. */
+const FAILED_CHECK_VERDICTS: ReadonlySet<string> = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
+
+/**
+ * gh's review evidence for one PR row, or null when the bounded review
+ * list was not returned — partial evidence is an honest unknown, never a
+ * guessed zero. `latestReviews` must be an array for the row to count as
+ * recorded (empty is a real "no reviews"); an out-of-vocabulary
+ * reviewDecision reads as null, matching cloud/tracker.ts's validation.
+ */
+function parseReviewEvidence(raw: Record<string, unknown>): OutsidePrReviewEvidence | null {
+  const latest = raw['latestReviews'];
+  if (!Array.isArray(latest)) return null;
+  const d = raw['reviewDecision'];
+  const decision = typeof d === 'string' && REVIEW_DECISIONS.has(d) ? d as OutsidePrReviewDecision : null;
+  return { decision, latest: latest.length };
+}
+
+/**
+ * The CI verdict for one `statusCheckRollup` array, or null when the
+ * value is not an array — mirrors cloud/tracker.ts's parseOutcome: a
+ * failed conclusion marks 'failure', an incomplete status or
+ * PENDING/EXPECTED verdict marks 'pending', an empty rollup is the real
+ * 'none' signal, anything else 'success'. Unlike tracker this keeps no
+ * check names, so a failed verdict counts on its own rather than
+ * needing a recorded name — the conservative direction for a merge
+ * that landed on red checks.
+ */
+function parseCheckRollupCi(rollup: unknown): OutsidePrCiVerdict | null {
+  if (!Array.isArray(rollup)) return null;
+  let pending = false;
+  let failed = false;
+  for (const item of rollup) {
+    if (!isRecord(item)) continue;
+    const verdict = String(item['conclusion'] ?? item['state'] ?? '');
+    if (FAILED_CHECK_VERDICTS.has(verdict)) { failed = true; continue; }
+    if ((item['status'] !== undefined && item['status'] !== 'COMPLETED') || verdict === 'PENDING' || verdict === 'EXPECTED') pending = true;
+  }
+  if (failed) return 'failure';
+  if (pending) return 'pending';
+  return rollup.length === 0 ? 'none' : 'success';
+}
+
+/**
+ * gh's recorded diff size for one PR row, or null when any of the three
+ * fields is missing or not a nonnegative safe integer — a partial record
+ * is an honest unknown, never a guessed zero. The fields are frozen at
+ * merge, so a parsed value never needs re-reading.
+ */
+function parseDiffEvidence(raw: Record<string, unknown>): OutsidePrDiffEvidence | null {
+  const additions = raw['additions'];
+  const deletions = raw['deletions'];
+  const changedFiles = raw['changedFiles'];
+  const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  if (!count(additions) || !count(deletions) || !count(changedFiles)) return null;
+  return { additions, deletions, changedFiles };
+}
+
+/** One bounded `gh pr view --json statusCheckRollup` read; null on any gh/parse failure. */
+async function readPrCi(gh: OutsidePrsGhRunner, cwd: string, repo: string, number: number): Promise<OutsidePrCiVerdict | null> {
+  const raw = safeJson(await gh(cwd, ['pr', 'view', String(number), '--repo', repo, '--json', CI_PR_FIELDS]));
+  if (!isRecord(raw)) return null;
+  return parseCheckRollupCi(raw['statusCheckRollup']);
+}
 
 /** Parse `gh pr list --state merged --json <MERGED_PR_FIELDS>`; malformed entries are dropped. */
 function parseMergedList(parsed: unknown): RawMergedPr[] {
@@ -261,7 +442,10 @@ function parseMergedList(parsed: unknown): RawMergedPr[] {
     const head = text(raw['headRefName']);
     const mergedAt = isoTime(raw['mergedAt']);
     if (n === null || title === null || head === null || mergedAt === null) continue;
-    out.push({ number: n, title, author: authorLogin(raw['author']), head, mergedAt });
+    out.push({
+      number: n, title, author: authorLogin(raw['author']), head, mergedAt,
+      createdAt: isoTime(raw['createdAt']), reviews: parseReviewEvidence(raw), diff: parseDiffEvidence(raw),
+    });
   }
   return out;
 }
@@ -317,8 +501,8 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
   });
   if (discovery.degraded) degrade();
 
-  const authorCounts = new Map<string | null, { prs: number; reverted: number }>();
-  const agentCounts = new Map<string | null, { prs: number; reverted: number }>();
+  const authorCounts = new Map<string | null, { prs: number; reverted: number; kept: number; unknown: number }>();
+  const agentCounts = new Map<string | null, { prs: number; reverted: number; kept: number; unknown: number }>();
   result.repos = await mapConcurrent([...discovery.repoCwds.entries()].slice(0, MAX_REPOS), 4, async ([repo, cwd]) => {
     const listed = safeJson(await gh(cwd, ['pr', 'list', '--state', 'merged', '--limit', String(limit), '--json', MERGED_PR_FIELDS]));
     if (!Array.isArray(listed)) return { repo, state: 'degraded' as const, listed: 0, hitLimit: false, prs: [] };
@@ -331,25 +515,47 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
       .map((pr) => {
         const reverted: OutsidePrRevertVerdict = !revertKnown ? 'unknown' : revertedKeys.has(prKey(repo, pr.number)) ? 'yes' : 'no';
         const agent = outsidePrAgentAttribution(pr.head, pr.author);
-        const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0 };
+        const cell = authorCounts.get(pr.author) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
         cell.prs += 1;
         if (reverted === 'yes') cell.reverted += 1;
+        else if (reverted === 'unknown') cell.unknown += 1;
+        else cell.kept += 1;
         authorCounts.set(pr.author, cell);
-        const agentCell = agentCounts.get(agent) ?? { prs: 0, reverted: 0 };
+        const agentCell = agentCounts.get(agent) ?? { prs: 0, reverted: 0, kept: 0, unknown: 0 };
         agentCell.prs += 1;
         if (reverted === 'yes') agentCell.reverted += 1;
+        else if (reverted === 'unknown') agentCell.unknown += 1;
+        else agentCell.kept += 1;
         agentCounts.set(agent, agentCell);
-        return { repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt, agent, model: null, reverted };
+        return {
+          repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, mergedAt: pr.mergedAt,
+          createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff, agent, model: null, reverted,
+        };
       });
     return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, prs };
   });
   if (result.repos.some((repo) => repo.state === 'degraded')) degrade();
 
+  // Bounded per-PR CI evidence: one `gh pr view` per surviving outside
+  // merge, capped globally at MAX_CI_READS so a wide window cannot turn
+  // the read into a call storm. PRs past the cap keep ci:null — the
+  // honest unknown — and a failed read degrades nothing: CI evidence is
+  // additive, never a reason to mark the repo read unhealthy.
+  const ciTargets: Array<{ cwd: string; repo: string; pr: OutsidePrOutcomeV1 }> = [];
+  for (const repoRow of result.repos) {
+    const cwd = discovery.repoCwds.get(repoRow.repo);
+    if (cwd === undefined) continue;
+    for (const pr of repoRow.prs) ciTargets.push({ cwd, repo: repoRow.repo, pr });
+  }
+  await mapConcurrent(ciTargets.slice(0, MAX_CI_READS), 6, async (target) => {
+    target.pr.ci = await readPrCi(gh, target.cwd, target.repo, target.pr.number);
+  });
+
   result.authors = [...authorCounts.entries()]
-    .map(([author, c]) => ({ author, agent: null, model: null, prs: c.prs, reverted: c.reverted }))
+    .map(([author, c]) => ({ author, agent: null, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
     .sort((a, b) => b.prs - a.prs || (a.author ?? '').localeCompare(b.author ?? ''));
   result.agents = [...agentCounts.entries()]
-    .map(([agent, c]) => ({ agent, model: null, prs: c.prs, reverted: c.reverted }))
+    .map(([agent, c]) => ({ agent, model: null, prs: c.prs, reverted: c.reverted, kept: c.kept, unknown: c.unknown }))
     .sort((a, b) => b.prs - a.prs || (a.agent ?? '').localeCompare(b.agent ?? ''));
   return result;
 }
@@ -357,4 +563,153 @@ async function computeOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions): Pro
 /** Read-only entry point; every call computes live so injected seams never see a stale cache. */
 export function listOutsidePrOutcomes(opts: ListOutsidePrOutcomesOptions = {}): Promise<OutsidePrOutcomesV1> {
   return computeOutsidePrOutcomes(opts);
+}
+
+/**
+ * One outside PR closed without merging inside the window. Same evidence
+ * fields the merged rows carry — open/close timestamps, gh's review
+ * evidence, the bounded check-rollup verdict and recorded diff size —
+ * minus the merge-only fields (mergedAt, reverted): a PR that never
+ * landed has no merge stamp and nothing to revert. `closedAt` is gh's
+ * recorded close time; gh never records WHO closed the PR or why, so a
+ * row is honest "closed without merging" evidence — author-withdrawn,
+ * duplicate, superseded and maintainer-closed all read the same, and no
+ * consumer may call it a rejection.
+ */
+export interface OutsidePrClosureV1 {
+  repo: string; number: number; title: string;
+  /** gh author login, or null when gh recorded none (ghost author). */
+  author: string | null; head: string; closedAt: string;
+  /** When the PR opened (ISO), or null when gh recorded none — open→close latency needs both stamps. */
+  createdAt: string | null;
+  /** gh's review evidence at close; null when gh returned no parseable review fields. */
+  reviews: OutsidePrReviewEvidence | null;
+  /** CI verdict on the closed head checks; null when gh returned no parseable rollup. */
+  ci: OutsidePrCiVerdict | null;
+  /** gh's recorded diff size; null when any of the three fields was missing or malformed. */
+  diff: OutsidePrDiffEvidence | null;
+  /** Agent product attributed by recorded branch/login convention; null = no known convention matched. */
+  agent: string | null;
+  /** gh never records which model produced a change — always null. */
+  model: null;
+}
+
+export interface OutsidePrClosuresRepoV1 {
+  repo: string; state: 'healthy' | 'degraded';
+  /** Closed PR rows gh returned before window/author filtering — coverage honesty. */
+  listed: number;
+  /** True when gh's --limit may have cut the closed list short. */
+  hitLimit: boolean;
+  prs: OutsidePrClosureV1[];
+}
+
+export interface OutsidePrClosuresV1 {
+  v: 1; generatedAt: string;
+  sourceState: 'healthy' | 'missing' | 'degraded';
+  windowDays: number; since: string;
+  repos: OutsidePrClosuresRepoV1[];
+}
+
+export interface ListOutsidePrClosuresOptions extends FleetRepoDiscoveryOptions {
+  gh?: OutsidePrsGhRunner;
+  /** Outcome window in days (default 30, clamped to 1..365) — same window the merged read applies. */
+  days?: number;
+  /** gh --limit per repo (default 100, capped at MAX_MERGED_PER_REPO). */
+  limit?: number;
+  now?: () => Date;
+}
+
+interface RawClosedPr { number: number; title: string; author: string | null; head: string; closedAt: string; createdAt: string | null; reviews: OutsidePrReviewEvidence | null; diff: OutsidePrDiffEvidence | null }
+
+/** Parse `gh pr list --state closed --json <CLOSED_PR_FIELDS>`; malformed entries are dropped. */
+function parseClosedList(parsed: unknown): RawClosedPr[] {
+  if (!Array.isArray(parsed)) return [];
+  const out: RawClosedPr[] = [];
+  for (const raw of parsed) {
+    if (!isRecord(raw)) continue;
+    const n = typeof raw['number'] === 'number' && Number.isSafeInteger(raw['number']) && raw['number'] > 0 ? raw['number'] : null;
+    const title = text(raw['title']);
+    const head = text(raw['headRefName']);
+    const closedAt = isoTime(raw['closedAt']);
+    if (n === null || title === null || head === null || closedAt === null) continue;
+    out.push({
+      number: n, title, author: authorLogin(raw['author']), head, closedAt,
+      createdAt: isoTime(raw['createdAt']), reviews: parseReviewEvidence(raw), diff: parseDiffEvidence(raw),
+    });
+  }
+  return out;
+}
+
+/**
+ * Outside PRs closed without merging on the repos fleet work touches —
+ * the outcome evidence the merged-only read cannot see: a community
+ * contribution that never landed leaves no merge, no revert and no
+ * jobs-ledger row, so a repo whose outside PRs keep being closed
+ * unmerged was invisible to every consumer. Same repo set, outside
+ * filter, attribution convention and bounded per-PR CI read as the
+ * merged pass; never throws and emits no path, URL, token or hostname.
+ */
+async function computeOutsidePrClosures(opts: ListOutsidePrClosuresOptions): Promise<OutsidePrClosuresV1> {
+  const gh = opts.gh ?? realGh;
+  const now = opts.now ?? (() => new Date());
+  const generatedAt = now();
+  const days = Math.min(MAX_WINDOW_DAYS, Math.max(1, Math.floor(opts.days ?? DEFAULT_WINDOW_DAYS) || DEFAULT_WINDOW_DAYS));
+  const sinceMs = generatedAt.getTime() - days * 86_400_000;
+  const limit = Math.min(MAX_MERGED_PER_REPO, Math.max(1, Math.floor(opts.limit ?? 100) || 100));
+  const workspaceDir = opts.workspaceDir ?? process.cwd();
+  const result: OutsidePrClosuresV1 = {
+    v: 1, generatedAt: generatedAt.toISOString(), sourceState: 'healthy',
+    windowDays: days, since: new Date(sinceMs).toISOString(), repos: [],
+  };
+  const degrade = () => { if (result.sourceState === 'healthy') result.sourceState = 'degraded'; };
+
+  // `gh --version` needs no auth and no network: a null answer means the
+  // binary itself is absent, and the whole read is honestly 'missing'.
+  if ((await gh(workspaceDir, ['--version'])) === null) {
+    result.sourceState = 'missing';
+    return result;
+  }
+
+  const discovery = await discoverFleetRepos({
+    runsDir: opts.runsDir, homeDir: opts.homeDir, workspaceDir,
+    runningJobs: opts.runningJobs, jobWorktree: opts.jobWorktree, repoIdentity: opts.repoIdentity,
+  });
+  if (discovery.degraded) degrade();
+
+  result.repos = await mapConcurrent([...discovery.repoCwds.entries()].slice(0, MAX_REPOS), 4, async ([repo, cwd]) => {
+    const listed = safeJson(await gh(cwd, ['pr', 'list', '--state', 'closed', '--limit', String(limit), '--json', CLOSED_PR_FIELDS]));
+    if (!Array.isArray(listed)) return { repo, state: 'degraded' as const, listed: 0, hitLimit: false, prs: [] };
+    const rows = parseClosedList(listed);
+    const outside = rows.filter(
+      (pr) => !pr.head.startsWith(FLEET_BRANCH_PREFIX) && !FLEET_BOT_LOGINS.has((pr.author ?? '').toLowerCase()));
+    const prs: OutsidePrClosureV1[] = outside
+      .filter((pr) => Date.parse(pr.closedAt) >= sinceMs)
+      .sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt) || b.number - a.number)
+      .map((pr) => ({
+        repo, number: pr.number, title: pr.title, author: pr.author, head: pr.head, closedAt: pr.closedAt,
+        createdAt: pr.createdAt, reviews: pr.reviews, ci: null, diff: pr.diff,
+        agent: outsidePrAgentAttribution(pr.head, pr.author), model: null,
+      }));
+    return { repo, state: 'healthy' as const, listed: rows.length, hitLimit: rows.length >= limit, prs };
+  });
+  if (result.repos.some((repo) => repo.state === 'degraded')) degrade();
+
+  // Bounded per-PR CI evidence, the same cap the merged pass applies —
+  // a closed PR's head-check verdict at close is the same rollup read;
+  // PRs past the cap keep ci:null, the honest unknown.
+  const ciTargets: Array<{ cwd: string; repo: string; pr: OutsidePrClosureV1 }> = [];
+  for (const repoRow of result.repos) {
+    const cwd = discovery.repoCwds.get(repoRow.repo);
+    if (cwd === undefined) continue;
+    for (const pr of repoRow.prs) ciTargets.push({ cwd, repo: repoRow.repo, pr });
+  }
+  await mapConcurrent(ciTargets.slice(0, MAX_CI_READS), 6, async (target) => {
+    target.pr.ci = await readPrCi(gh, target.cwd, target.repo, target.pr.number);
+  });
+  return result;
+}
+
+/** Read-only entry point; every call computes live so injected seams never see a stale cache. */
+export function listOutsidePrClosures(opts: ListOutsidePrClosuresOptions = {}): Promise<OutsidePrClosuresV1> {
+  return computeOutsidePrClosures(opts);
 }

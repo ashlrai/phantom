@@ -79,11 +79,16 @@ describe('foldEmptyTagWindow', () => {
 });
 
 describe('emptyTagBacklogItems', () => {
-  it.each(['launch', 'batch_claim'])('uses only current-attempt finishes after a %s', async (event) => {
+  it.each([
+    ['launch', {}],
+    ['batch_claim', {}],
+    ['claim', { launch_dedupe: true }],
+  ] as const)('uses only current-attempt finishes after a %s', async (event, fields) => {
     const ids = ['RQ-RETRY-1', 'RQ-RETRY-2', 'RQ-RETRY-3'];
     const receipts = ids.flatMap((job) => [
       finishRow(job, 4),
-      JSON.stringify({ ts: iso(4), job, event }),
+      JSON.stringify({ ts: iso(4), job, event, ...fields }),
+      finishRow(job, 4), // Replaying the old finish cannot complete the retry.
     ]);
     const options = { repo: 'ashlrai/phantom', now: NOW, tagsText: '' };
     expect(await emptyTagBacklogItems({ ...options, jobsText: receipts.join('\n') })).toEqual([]);
@@ -93,6 +98,20 @@ describe('emptyTagBacklogItems', () => {
     const items = await emptyTagBacklogItems({ ...options, jobsText });
     expect(items.map((item) => item.id)).toEqual(['fleet-empty-tag-untagged']);
     expect(items[0]?.prompt).toContain('untagged=3');
+  });
+
+  it('counts recurring tags only when their recording time reaches the window cutoff', async () => {
+    const ids = ['RQ-F1', 'RQ-F2', 'RQ-F3'];
+    const jobsText = ids.map(id => finishRow(id, 1)).join('\n');
+    const tagsText = ids.map(id => JSON.stringify({
+      ...JSON.parse(tagRow(id, 'blocked')),
+      ts: new Date(NOW.getTime() + 1).toISOString(),
+    })).join('\n');
+    const opts = { repo: 'ashlrai/phantom', jobsText, tagsText };
+    const before = await emptyTagBacklogItems({ ...opts, now: NOW });
+    expect(before.map(item => item.id)).toEqual(['fleet-empty-tag-untagged']);
+    const at = await emptyTagBacklogItems({ ...opts, now: new Date(NOW.getTime() + 1) });
+    expect(at.map(item => item.id)).toEqual(['fleet-empty-tag-blocked']);
   });
 
   it('turns a recurring recorded tag into a valid priority-3 backlog item', async () => {
@@ -166,6 +185,48 @@ describe('emptyTagBacklogItems', () => {
     expect(items[0]?.prompt).toContain('counts cover only the retained receipts');
   });
 
+  it('reads the newest window of a clipped empty-tags ledger and still withholds untagged', async () => {
+    // The tags ledger is append-only and never rotated: once it outgrows the
+    // bounded read the fold must keep the retained tag rows instead of going
+    // silent, disclose the clip, and refuse the untagged majority a clipped
+    // join cannot prove.
+    const blockedIds = ['RQ-K1', 'RQ-K2', 'RQ-K3'];
+    const untaggedIds = ['RQ-K4', 'RQ-K5', 'RQ-K6', 'RQ-K7'];
+    const jobs = [
+      ...blockedIds.map(id => finishRow(id, 5)),
+      ...untaggedIds.map(id => finishRow(id, 4)),
+    ].join('\n');
+    const tags = [
+      // Aged-out history above the retained window.
+      ...Array.from({ length: 8 }, (_, i) => tagRow(`RQ-OLD-${i}`, 'already_done')),
+      ' '.repeat(ROUTER_OUTCOME_LEDGER_LIMIT),
+      blockedIds.map(id => tagRow(id, 'blocked')).join('\n'),
+    ].join('\n');
+    const items = await emptyTagBacklogItems({
+      repo: 'ashlrai/phantom', runsDir: writeRuns('runs-k', jobs, tags), now: NOW,
+    });
+    expect(items.map(item => item.id)).toEqual(['fleet-empty-tag-blocked']);
+    expect(items[0]?.prompt).toContain('blocked=3');
+    expect(items[0]?.prompt).toContain('empty-tags ledger was clipped');
+    expect(items[0]?.prompt).not.toContain('jobs ledger was clipped');
+  });
+
+  it('counts finishes whose tag rows aged out of a clipped tags ledger as untagged, never as recorded', async () => {
+    const ids = ['RQ-L1', 'RQ-L2', 'RQ-L3'];
+    const jobs = ids.map(id => finishRow(id, 5)).join('\n');
+    // Every tag row sits above the retained window: the fold sees no tag for
+    // these finishes, so they are untagged — and untagged is withheld while
+    // the join is clipped rather than reported as missing-tag evidence.
+    const tags = [
+      ids.map(id => tagRow(id, 'blocked')).join('\n'),
+      ' '.repeat(ROUTER_OUTCOME_LEDGER_LIMIT),
+    ].join('\n');
+    const items = await emptyTagBacklogItems({
+      repo: 'ashlrai/phantom', runsDir: writeRuns('runs-l', jobs, tags), now: NOW,
+    });
+    expect(items).toEqual([]);
+  });
+
   it('emits nothing below the recurring bar or when only explained tags recur', async () => {
     const belowJobs = Array.from({ length: EMPTY_TAG_RECURRING - 1 }, (_, i) => finishRow(`RQ-D${i + 1}`, 6 - i)).join('\n');
     const belowTags = Array.from({ length: EMPTY_TAG_RECURRING - 1 }, (_, i) => tagRow(`RQ-D${i + 1}`, 'blocked')).join('\n');
@@ -185,6 +246,18 @@ describe('emptyTagBacklogItems', () => {
     ].join('\n');
     expect(await emptyTagBacklogItems({
       repo: 'ashlrai/phantom', runsDir: writeRuns('runs-d2', healthy, healthyTags), now: NOW,
+    })).toEqual([]);
+  });
+
+  it('ignores duplicate tags that would create a false recurring blocker', async () => {
+    const ids = Array.from({ length: EMPTY_TAG_RECURRING }, (_, i) => `RQ-DUP-${i + 1}`);
+    const jobs = ids.map(id => finishRow(id, 4)).join('\n');
+    const tags = [
+      ...ids.map(id => tagRow(id, 'already_done')),
+      ...ids.map(id => tagRow(id, 'blocked')),
+    ].join('\n');
+    expect(await emptyTagBacklogItems({
+      repo: 'ashlrai/phantom', runsDir: writeRuns('runs-duplicates', jobs, tags), now: NOW,
     })).toEqual([]);
   });
 
@@ -242,6 +315,9 @@ describe('emptyTagBacklogItems', () => {
     const tags = [tagRow('RQ-H1', 'blocked'), tagRow('RQ-H2', 'blocked'), tagRow('RQ-H3', 'blocked')].join('\n');
     const runsDir = writeRuns('runs-h', jobs, tags);
     expect(await emptyTagBacklogItems({ repo: 'ashlrai/other', runsDir, now: NOW })).toEqual([]);
+    expect(await emptyTagBacklogItems({ repo: 'other-owner/phantom', runsDir, now: NOW })).toEqual([]);
+    expect(await emptyTagBacklogItems({ repo: 'AshlrAI/Phantom', runsDir, now: NOW }))
+      .toEqual([expect.objectContaining({ id: 'fleet-empty-tag-blocked', repo: 'AshlrAI/Phantom' })]);
     expect(await emptyTagBacklogItems({ repo: 'phantom', runsDir, now: NOW })).not.toEqual([]);
   });
 

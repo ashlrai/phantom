@@ -104,6 +104,7 @@ async function checkRunsOnSha(read, base, sha) {
         name: typeof item.name === 'string' ? item.name : '',
         status: typeof item.status === 'string' ? item.status : '',
         conclusion: typeof item.conclusion === 'string' ? item.conclusion : null,
+        startedAt: typeof item.started_at === 'string' ? Date.parse(item.started_at) : NaN,
         appId: Number(app.id),
       });
     }
@@ -200,11 +201,20 @@ async function openReleasePrs(read, base, repository) {
  *
  * Only positive evidence freezes: a decisively red verdict, an unreadable
  * check inventory, a conflicting PR (whose needed heal is the rebase update
- * itself), or a head whose required contexts have not all reported yet all
- * leave updates allowed — a context that never reports must not wedge the
- * freeze, and a head whose CI never triggered still needs its push.
+ * itself), or a head whose CI never triggered all leave updates allowed.
+ *
+ * A required context that has not reported yet freezes only while Actions
+ * check runs on that head are still running and the oldest of them started
+ * less than RELEASE_PR_CI_FREEZE_MAX_MINUTES ago. Merge Gate is a `needs`
+ * aggregate, so GitHub creates its check run only after every job it waits
+ * on finishes; without this, each due run force-pushed the head mid-CI and
+ * cancelled it (observed: release PR #11440, 13 App-token CI runs cancelled
+ * in 65 minutes, no Merge Gate ever reported). A context that never reports
+ * still cannot wedge the freeze: once the head's runs settle, or the bound
+ * passes, the update that can restart CI is allowed.
  */
-async function releasePrChecksInFlight(read, base, repository, requiredNames) {
+export const RELEASE_PR_CI_FREEZE_MAX_MINUTES = 60;
+async function releasePrChecksInFlight(read, base, repository, requiredNames, now = Date.now()) {
   let prs = null;
   try {
     prs = await openReleasePrs(read, base, repository);
@@ -226,8 +236,13 @@ async function releasePrChecksInFlight(read, base, repository, requiredNames) {
       // on this head: all of CI has reported and is still settling. A missing
       // context means its checks may never have triggered — allow the update
       // that can start them.
-      return verdict === 'pending'
-        && names.every(name => runs.some(run => run.appId === ACTIONS_APP_ID && run.name === name));
+      if (verdict !== 'pending') return false;
+      if (names.every(name => runs.some(run => run.appId === ACTIONS_APP_ID && run.name === name))) return true;
+      const running = runs.filter(run => run.appId === ACTIONS_APP_ID && run.status !== 'completed');
+      if (running.length === 0) return false;
+      const started = running.map(run => run.startedAt).filter(Number.isFinite);
+      const oldest = started.length > 0 ? Math.min(...started) : NaN;
+      return Number.isFinite(oldest) && now - oldest < RELEASE_PR_CI_FREEZE_MAX_MINUTES * 60_000;
     } catch (error) {
       if (error instanceof MetadataRateLimitError || error instanceof MetadataTransientError) throw error;
       return false;
@@ -388,7 +403,7 @@ export async function planReleaseCadence({ repository, minutes = 30, now = Date.
   // checks to finish and every release starves. Hold updates until the
   // head's required verdict is decisively red; this gates release-please
   // updates only — the train's own enqueue path is unaffected.
-  if (await releasePrChecksInFlight(read, base, repository, requiredNames)) {
+  if (await releasePrChecksInFlight(read, base, repository, requiredNames, now)) {
     return { due: false, reason: 'release-pr-checks-in-flight' };
   }
   for (let attempt = 1; attempt <= attempts; attempt += 1) {

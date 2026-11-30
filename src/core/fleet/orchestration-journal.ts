@@ -15,6 +15,5 @@ export const receiptSchema = z.object({
   peerMessages: z.array(z.string().regex(/^peer-[a-f0-9-]{36}$/)).max(8).optional(),
 }).strict();
 export const journalSchema = z.object({ version: z.literal(1), receipts: z.array(receiptSchema).max(2000) }).strict();
-export type OrchestrationReceipt = z.infer<typeof receiptSchema>;
 export type OrchestrationJournal = z.infer<typeof journalSchema>;
 export const orchestrationJournalPath = (directory: string): string => join(directory, 'orchestration.json');

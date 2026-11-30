@@ -3,7 +3,7 @@
  *   propose  [--team t] [--open-pr --repo <dir>] [--json]   evidence-backed proposals, ranked by realized leverage; draft PRs
  *   register <proposal.json>                                 record a proposal's hypothesis and deterministic metric
  *   measure  <id> --repo <dir> [--repeat N]                  measure the metric at the PR's exact merge base and head
- *   outcomes [--json]                                        measured outcomes and proposer comparison vs the deterministic baseline
+ *   outcomes [--json]                                        measured outcomes, proposer comparison vs the deterministic baseline, delivery cost and backlog pick-order evidence
  *   sync-backlog                                             register cloud backlog PRs whose item declares a metric and record checkout-free merge/revert observations
  *   observe  --repo <dir>                                    record merges of registered PRs and reverts that undo them
  *   discover [--repo owner/name] [--dry-run] [--json]        add backlog items from member issues, a red default branch and proposals
@@ -214,17 +214,65 @@ async function discover(repoArg: string | undefined, dryRun: boolean, json: bool
 }
 
 async function outcomes(json: boolean): Promise<number> {
-  const { readLedger, scoreOutcomes, summarizeBySource } = await import('../core/improve/outcomes.js');
+  const { readLedger, scoreOutcomes, summarizeBySource, kindLeverage } = await import('../core/improve/outcomes.js');
+  const { proposalDeliveryCosts, summarizeProposalCosts } = await import('../core/improve/proposal-cost.js');
+  const { backlogAreaOutcomes, kindPickOrder } = await import('../core/improve/area-outcomes.js');
+  const { BUILTIN_IMPROVEMENT_BACKLOG } = await import('../core/cloud/improvement-backlog.js');
+  const { readUserBacklogItems } = await import('../core/cloud/backlog.js');
   const read = readLedger();
   const scored = scoreOutcomes(read.records);
   const sources = summarizeBySource(scored);
-  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources }, null, 2)); return 0; }
+  // Delivery-cost evidence joins each scored proposal to its backlog task
+  // record; an unreadable store degrades to "no cost evidence", never a throw.
+  const [cloudTasks, devinTasks] = await Promise.all([
+    import('../core/cloud/store.js').then((m) => { try { return m.listCloudTasks(Number.MAX_SAFE_INTEGER); } catch { return []; } }),
+    import('../core/devin/store.js').then((m) => { try { return m.listDevinTasks(Number.MAX_SAFE_INTEGER); } catch { return []; } }),
+  ]);
+  const costs = summarizeProposalCosts(scored, proposalDeliveryCosts({ cloud: cloudTasks, devin: devinTasks }));
+  // The pick-order evidence cloud/backlog.ts ranks items on: measured
+  // per-kind leverage plus the merge/revert cells covering kinds the
+  // metric ledger never sees. Both inputs fail closed to "no evidence"
+  // exactly like the ordering's own reads — an unmeasured kind stays
+  // unmeasured here too, never a zeroed row.
+  const leverage = read.intact ? kindLeverage(scored) : new Map<string, number | null>();
+  let cells: ReturnType<typeof backlogAreaOutcomes> = new Map();
+  try {
+    cells = backlogAreaOutcomes([...cloudTasks, ...devinTasks], [...BUILTIN_IMPROVEMENT_BACKLOG, ...readUserBacklogItems()]);
+  } catch { /* unreadable sources contribute no cells */ }
+  const pickOrder = kindPickOrder(leverage, cells);
+  if (json) { console.log(JSON.stringify({ intact: read.intact, reasons: read.reasons, outcomes: scored, sources, costs, pickOrder }, null, 2)); return 0; }
+  const printPickOrder = () => {
+    if (!pickOrder.length) return;
+    const tierLabel = ['proven', 'unmeasured', 'last'] as const;
+    console.log('');
+    console.log('backlog pick order — per-kind evidence the picker ranks on (proven measured kinds first, unmeasured next, flat/negative-or-reverted last):');
+    for (const row of pickOrder) {
+      const lev = row.leverage === null ? 'unmeasured' : `${row.leverage > 0 ? '+' : ''}${row.leverage.toFixed(3)}`;
+      const merges = row.held === null ? '-' : `${row.held} held / ${row.reverted} reverted`;
+      console.log(`  ${row.kind.padEnd(24)} ${tierLabel[row.tier].padEnd(11)} leverage ${lev.padEnd(10)} merges ${merges}`);
+    }
+  };
   if (!read.intact) console.log(`warn ledger not intact: ${read.reasons.join(', ')}`);
-  if (!scored.length) { console.log('No registered proposals yet.'); return 0; }
+  if (!scored.length) { console.log('No registered proposals yet.'); printPickOrder(); return 0; }
   for (const o of scored) console.log(`${o.proposalId}  ${o.status.padEnd(9)} ${o.metric.name}${o.effect !== null ? ` ${o.effect > 0 ? '+' : ''}${o.effect}` : ''}  ${o.title}`);
   console.log('');
   const pct = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100)}%`;
   for (const s of sources) console.log(`${s.key}: ${s.measured} measured, ${s.unknown} unknown, improvement rate ${pct(s.improvementRate)}${s.key === 'deterministic' ? ' (baseline)' : `, vs deterministic ${s.versusDeterministic === null ? 'unknown' : `${s.versusDeterministic > 0 ? '+' : ''}${Math.round(s.versusDeterministic * 100)} pts`}`}`);
+  console.log('');
+  console.log('delivery cost (recorded figures only — Devin ACUs are measured session spend, cloud figures are launch-time estimates, never measured spend):');
+  console.log(`  ${costs.priced} of ${scored.length} scored proposals joined to a backlog delivery task`);
+  const fmtAcu = (v: number | null) => v === null ? 'unknown' : `${Math.round(v * 100) / 100} ACU`;
+  const fmtUsd = (v: number | null) => v === null ? 'unknown' : `$${v.toFixed(2)}`;
+  for (const k of costs.kinds) {
+    if (k.priced === 0) continue;
+    const bits: string[] = [];
+    if (k.acusKnown > 0) bits.push(`${fmtAcu(k.acusTotal)} across ${k.acusKnown} devin${k.acusPerNetImprovement !== null ? ` (${fmtAcu(k.acusPerNetImprovement)} per net improvement)` : ''}`);
+    if (k.estUsdKnown > 0) bits.push(`${fmtUsd(k.estUsdTotal)} launch-estimate across ${k.estUsdKnown} cloud${k.estUsdPerNetImprovement !== null ? ` (${fmtUsd(k.estUsdPerNetImprovement)} per net improvement)` : ''}`);
+    const unfigured = k.priced - k.acusKnown - k.estUsdKnown;
+    if (unfigured > 0) bits.push(`${unfigured} priced without a recorded figure`);
+    console.log(`  ${k.kind.padEnd(24)} ${k.priced}/${k.outcomes} priced — ${bits.join('; ') || 'no recorded cost figure'}`);
+  }
+  printPickOrder();
   return 0;
 }
 

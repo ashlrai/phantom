@@ -48,8 +48,10 @@ phm node light restock --apply --json
 `--light` joins with `light,comms` (plus locally qualified `gh`) and two slots.
 It fills its own slice after joining, runs at most two commands, then leaves after
 both settle. Repeat the bounded worker through the host's existing approved
-scheduler; this change installs no supervisor. A provider worker retains its
-one-slot 8 GB budget. Do not run both profiles under the same live node session.
+scheduler; this change installs no supervisor. A provider worker on the same
+8 GB budget advertises four codex-file slots (each claimed job's pack
+re-checks with its own budget). Do not run both profiles under the same live
+node session.
 
 Each recipe is queued at most once per hour with a deterministic job ID and
 `--owner ashlr --requires light` (plus `comms` where needed). Outstanding jobs
