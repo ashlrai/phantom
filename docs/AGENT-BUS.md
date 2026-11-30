@@ -1746,7 +1746,10 @@ one-line `summary`; an absent store is a verified-empty `ok` and an
 unreadable one reports `unavailable`, never an empty list passed off as
 fact. The `board` section is the digest's window into the shared task
 board — the store `phm bus board pending` reads — under every label the
-agent answers to in one locked snapshot, so board work no longer needs a
+agent answers to plus the host's own default board peer
+(`fleet.sharedQueue.machineId ?? hostname()`, the label `phm bus board`
+acts under when `--peer` is omitted) in one locked snapshot, so board
+work — including mail addressed to that default peer — no longer needs a
 separate `--peer` read per label: `peers` names the queried labels the
 board actually knows (each a member of at least one thread), `threads`
 keeps the board's joined-thread rollups, and `deliveries`/`tasks` carry

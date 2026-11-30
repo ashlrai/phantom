@@ -10,6 +10,7 @@ import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWork
   type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
 import { busWorkMineSeatsFromPlan, readBusWorkMineSeats, readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
+import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import type { BusWorkFeedHold, BusWorkFeedJob } from '../src/core/agents/bus-work-feed-read.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
@@ -4950,6 +4951,29 @@ describe('board section', () => {
       itemId: 'item-review', title: 'Review the patch', claimed: false, hold: 'open', owner: null });
   });
 
+  it('lists board work addressed to the host default peer label', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    const store = board(options);
+    const threadId = store.createThread('nova', 'Host lane').id;
+    store.joinThread('testhost', threadId);
+    store.joinThread('atlas', threadId);
+    await store.post('nova', threadId, 'host ping');
+    store.createTask('nova', threadId, 'item-host', 'Host task');
+
+    // `phm bus board` acts as `shared.machineId ?? hostname()` when --peer is
+    // omitted; pinning machineId makes the host peer 'testhost' deterministic.
+    const boardSection = section(readBusWorkMine('atlas', { ...options,
+      board: { config: { fleet: { sharedQueue: { mode: 'off', machineId: 'testhost' } } } as AshlrConfig } }));
+    expect(boardSection.status).toBe('ok');
+    if (boardSection.status !== 'ok') throw new Error('unreachable');
+    // The host peer joins the queried label set, so its delivery and the
+    // thread's task list alongside the agent's own labels.
+    expect(boardSection.peers.sort()).toEqual(['atlas', 'testhost']);
+    expect(boardSection.deliveries.items.map(row => row.recipient)).toContain('testhost');
+    expect(boardSection.tasks.items.map(row => row.itemId)).toContain('item-host');
+  });
+
   it('annotates board task hold state from the live fleet queue', async () => {
     const options = setup();
     register(options, 'atlas');
@@ -6211,11 +6235,16 @@ describe('seats section', () => {
     claim(options, 'repo:a/b', 'atlas', 'test:atlas-1', options.clock.now);
 
     const nodes = emptyState();
-    nodes.jobs.push({ id: 'J-1', state: 'running',
-      claim: { nodeId: 'n1', session: 1, jobId: 'J-1', token: 5, leaderToken: 2,
-        expiresAt: options.clock.now + 60_000 } });
-    const seats: SeatOptions = { ...seatOptions(options, home),
-      nodesStore: { transaction: fn => fn(nodes) } };
+    const nodesStore: NodesStore = { transaction: fn => fn(nodes) };
+    // A node-job handoff counts only while the claim fence still holds —
+    // live leader authority, node session, matching token and an unexpired
+    // lease — so the job is claimed through the router, never pushed raw.
+    const router = new DriveNodes(nodesStore, { now: options.now });
+    const node = router.join('n1')!;
+    const leader = router.heartbeat(node)!.leader!;
+    router.enqueue('J-1');
+    router.claim(leader, node, 'J-1');
+    const seats: SeatOptions = { ...seatOptions(options, home), nodesStore };
 
     const unfiltered = await readBusWorkMineSeats('atlas', { ...options, seats });
     expect(unfiltered).toMatchObject({ status: 'ok', matched: 1 });
