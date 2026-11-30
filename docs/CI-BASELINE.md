@@ -21,8 +21,10 @@ so a newer run on another branch at the same commit cannot replace a master run.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
-`publish-canonical-npm` and `preflight-fixer`, matched by workflow file
-basename) are not master check evidence. The release-automation set lands
+`publish-canonical-npm`, `preflight-fixer` and `pr-topology`, matched by workflow file
+basename) are not master check evidence. `pr-topology` is shadow telemetry:
+its dispatch runs check out the default branch by name, which resolves at
+step time and can never prove the analyzed head. The release-automation set lands
 on nearly every tip through push, schedule and workflow_run triggers,
 checks out unpinned refs that can never satisfy the head-proof rule, and
 prints no failure shape the parsers recognize — a red run there is
@@ -86,7 +88,12 @@ that conclude `success` can supply pass evidence and are excluded from
 failure parsing because their logs can include failed attempts before the
 final pass. A missing log for a job that reached a verdict still makes the
 run's logs unusable. `skipped` and `neutral` conclusions are
-deliberate non-verdicts. A workflow whose conclusion is `failure` is also
+deliberate non-verdicts; their logs are not read, so a missing log or
+failure text in a neutral job neither hides sibling evidence nor becomes
+a master failure. A run record that includes `run_attempt` is read at
+`.../attempts/<n>/jobs` so a newer attempt cannot replace the observed
+one; a missing attempt keeps the run-level job list, and an invalid
+attempt reads unknown. A workflow whose conclusion is `failure` is also
 incomplete when it lists no failed job, including when it lists no jobs
 at all. A passing job in such a workflow cannot supply master pass
 evidence for a flake rerun.
@@ -661,11 +668,29 @@ groups that queue a master fix, and like the other non-test identities
 they can never resolve through a vitest pass line.
 
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
-`queue-master-fix` and a ready brief. PRs at the same commit remain visible in
-the group but contribute only one head toward that threshold. Test/import
+`queue-master-fix` and a ready brief. Head SHAs compare case-insensitively.
+PRs at the same commit remain visible in
+the group but contribute only one head toward that threshold. One unaffected
+PR is the same shared baseline when a checkout-verified master job concluded
+`failure` for that test; a cancelled or other non-failure master log does not
+corroborate it. Test/import
 changes produce `pr-caused`. A singleton unaffected failure with an explicit
 test pass on master's current run produces
-`rerun-failed`. A green Vitest module summary with skipped or todo cases
+`rerun-failed`. A suite-load failure for the same file on master leaves a
+named case unresolved even when another master job printed a green module
+line. A partial PR file list (`changedFiles` larger than the paths returned,
+or duplicate or blank paths) still counts a positive path match and withholds
+the negative match. `install-smoke.yml` and `perf-budget.yml` runs are not
+PR head evidence on events where an unpinned checkout cannot resolve to the
+head (`pull_request` and anything outside `push`, `schedule` and
+`workflow_dispatch`); a missing event stays in the set and fails toward
+unknown. `pr-topology.yml` is excluded from PR evidence on every event. A
+branch left with only those runs reads unknown (`no-head-verifiable-runs`).
+The same workflows' push, schedule and dispatch runs still count, including
+on master. Per-OS gate jobs that only check out unpinned and run
+`ci-os-gate.mjs` drop from evidence; a binding receipt, another step, or
+parseable output keeps the run unknown. A failed job whose log was dropped
+and that no sibling failure explains makes the run unknown, never fresh. A green Vitest module summary with skipped or todo cases
 proves the suite loaded but leaves individual case outcomes unknown without
 an explicit pass line for the case. Relative imports are followed
 transitively from master (100-file cap) with bundler resolution: `.js`/`.jsx`
@@ -677,8 +702,15 @@ harness a test's own imports never see: each `vitest.config.*`/`vitest.workspace
 file whose literal `include` globs cover the suite (a config with none governs
 every suite), that config's import closure, its `setupFiles`/`globalSetup`
 entries and their closures, the nearest `tsconfig.json`/`jsconfig.json`
-walking up from the test file, and the dependency manifests (which also cover
-suites running without bare imports). A changed root Vitest config absent
+walking up from the test file (including paths absent on master, so a PR
+that adds a closer toolchain config is a harness change), and the dependency manifests (which also cover
+suites running without bare imports). CommonJS `require()` of a literal
+follows the same closure, preferring the literal path and then `.js`,
+`.json` and `.node`; a computed or unresolvable `require` withholds
+independence. A candidate that 404s before a lower-priority file resolves
+stays in the closure, so a PR that adds that higher-priority path counts
+as touching the failure. A later checkout in the same log clears earlier
+direct proof until a new receipt names the head. A changed root Vitest config absent
 from master has unknown collection scope. Any failure without another
 observed dependency change stays unattributed for that PR, withholding its
 evidence from flake reruns and shared-baseline corroboration. An unreadable governing config, an
