@@ -673,6 +673,7 @@
 /test/improve-drafts-backlog.test.ts @masonwyatt23
 /test/improve-drop-reject-backlog.test.ts @masonwyatt23
 /test/improve-dupcheck-gate-backlog.test.ts @masonwyatt23
+/test/improve-effect-journal-backlog.test.ts @masonwyatt23
 /test/improve-efficiency-backlog.test.ts @masonwyatt23
 /test/improve-empty-gate-backlog.test.ts @masonwyatt23
 /test/improve-empty-ready-backlog.test.ts @masonwyatt23

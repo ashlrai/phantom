@@ -3663,6 +3663,7 @@ import { routerQueueBacklogItems } from './router-queue-backlog.js';
 import { actionIntentsBacklogItems } from './action-intents-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
+import { effectJournalBacklogItems } from './effect-journal-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7924,6 +7925,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // since the ledger describes this install's drafts machinery and
   // carries no repository column.
   await feed('draftsBacklogItems', () => draftsBacklogItems({ repo }));
+
+  // Tool-effect journal (~/.ashlr/effect-journal/): the attested
+  // ledger every effectful tool call in a `run` writes — 'prepared'
+  // before the tool executes, 'committed' with the outcome digest
+  // after, 'resolved' only through `phm recovery`'s interactive
+  // disposition. Every consumer is point-in-time: the orchestrator's
+  // hasUnresolvedToolEffects answers one scope's finalization,
+  // `phm recovery list` waits for an operator who already suspects a
+  // problem, and prepareToolEffect refuses new effects on a degraded
+  // scope read — so stranded prepared records, accumulating operator
+  // dispositions, per-record attestation failures and an over-bound
+  // journal degraded every one of them with no surface that trends
+  // the evidence. effectJournalBacklogItems folds one bounded
+  // readEffectJournal read into up to four cells — stale prepared
+  // records, non-committed resolutions, invalid records and
+  // limitExceeded — each priority-3, emitting only for the fleet's
+  // own repository since the journal describes this install's run
+  // machinery and carries no repository column; a missing journal or
+  // a degraded read without proven damage stays silent.
+  await feed('effectJournalBacklogItems', () => effectJournalBacklogItems({ repo }));
   return { items, errors };
 }
 
