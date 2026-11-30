@@ -130,6 +130,9 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(await cmdNode(['contributor', 'leave'])).toBe(0);
     const leave = log.mock.calls.map(([line]) => line).join('\n');
     expect(leave).toContain('no contributor session');
+    expect(leave).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(leave).toContain('docs/add-a-computer.md');
+    expect(leave).toContain('docs/NODES.md');
     expect(leave).toContain('phm node contributor --json');
   });
 });
