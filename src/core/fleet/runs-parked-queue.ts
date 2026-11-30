@@ -432,7 +432,13 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
     // Dispatcher 5-col parked rows keep status READY and put PARKED-REASON.lane in the pool column.
     const poolParked = parseParkedState(row.pool);
     const parkedState = statusParked.parked ? statusParked : poolParked;
-    if (!row.id || !JOB_ID.test(row.id) || (!parkedState.parked && row.status !== 'READY')) { malformed++; continue; }
+    if (!row.id || !JOB_ID.test(row.id)) { malformed++; continue; }
+    // Recognized running or terminal rows are not waiting work and must not
+    // degrade the ready/parked counts. An unrecognized status still does.
+    if (!parkedState.parked && row.status !== 'READY') {
+      if (!KNOWN_STATUSES.has(row.status)) malformed++;
+      continue;
+    }
     if (!parkedState.parked) {
       if (seenReady.has(row.id)) continue;
       seenReady.add(row.id);

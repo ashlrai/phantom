@@ -1587,6 +1587,8 @@ top-level `sources` (`ready`, `running`, `ledger`: `healthy`, `missing` or
 `ready.tsv` leaves ready, parked and stale counts `null`; an observed empty
 file reports zeros. A readable queue with malformed rows reports observed
 counts with a note that they may be incomplete.
+A queue export can include recognized running or terminal rows without
+degrading the waiting-work counts.
 
 ## Incident pipeline
 
