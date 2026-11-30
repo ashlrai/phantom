@@ -162,4 +162,40 @@ describe('phm node self-update', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdNodeSelfUpdate(['--owner', 'ashlr'], { nodes: async () => { throw new Error('ssh secret detail'); }, localVersion: () => '1.0.0' })).toBe(1);
   });
+  describe('missing --owner names the scopes the store knows', () => {
+    // No deps.nodes, so defaultNodes runs: relocated HOME holds no pool, and
+    // the injected ownerScopes keeps the standalone store read hermetic.
+    const runMissing = async (args: string[], scopes: string[] | null) => {
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+      const code = await cmdNodeSelfUpdate(args, { ownerScopes: () => scopes, localVersion: () => '3.30.34' });
+      return { code, out: out.join('\n') };
+    };
+    it('names the single known scope as the runnable command in JSON and text', async () => {
+      const { code, out } = await runMissing(['--json'], ['acme']);
+      expect(code).toBe(2);
+      const err = JSON.parse(out).error;
+      expect(err.code).toBe('usage');
+      expect(err.fix).toContain('phm node self-update --owner acme');
+      const text = await runMissing([], ['acme']);
+      expect(text.code).toBe(2);
+      expect(text.out).toContain('phm node self-update --owner acme');
+    });
+    it('lists every known scope when several exist', async () => {
+      const { out } = await runMissing(['--json'], ['acme', 'other']);
+      const fix = JSON.parse(out).error.fix;
+      expect(fix).toContain('acme');
+      expect(fix).toContain('other');
+      expect(fix).not.toContain('self-update --owner acme');
+    });
+    it('names the join that creates the first scope on an empty store', async () => {
+      const { out } = await runMissing(['--json'], []);
+      expect(JSON.parse(out).error.fix).toContain('phm node join --owner <scope>');
+    });
+    it('keeps the generic fix when the store cannot be read', async () => {
+      const { out } = await runMissing(['--json'], null);
+      expect(JSON.parse(out).error.fix).toContain('Add --owner <scope>');
+    });
+  });
 });
