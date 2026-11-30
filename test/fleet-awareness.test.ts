@@ -52,19 +52,23 @@ test('pool dispatch prefers measured free slots and shares one host budget acros
 test.each([1, 2])('pool protects a specialist host with %i shared slot(s) only as needed', slots => {
   const f = fixture();
   const specialist = f.add('a-worker', { hostId: 'specialist', slots }, 'codex,build');
-  f.add('b-worker', { hostId: 'specialist', slots }, 'codex,build');
+  const sibling = f.add('b-worker', { hostId: 'specialist', slots }, 'codex,build');
   const general = f.add('z-worker', { slots: 1 });
   f.enqueue('flexible');
   f.run('enqueue', ['--job', 'specialized', '--requires', 'build']);
 
-  const first = slots === 1 ? general : specialist;
+  // One shared slot: flexible leaves the specialist host for the job only it
+  // can run. Two slots: flexible may use the specialist host, and the build
+  // job then prefers the idle sibling on that same host.
+  const flexibleNode = slots === 1 ? general : specialist;
+  const specializedNode = slots === 1 ? specialist : sibling;
   expect(f.plan().map(({ jobId, nodeId }) => [jobId, nodeId])).toEqual([
-    ['flexible', first.nodeId],
-    ['specialized', specialist.nodeId],
+    ['flexible', flexibleNode.nodeId],
+    ['specialized', specializedNode.nodeId],
   ]);
   const nodes = new DriveNodes(f.store, { now: f.now });
-  expect(nodes.pull(first)?.job.id).toBe('flexible');
-  expect(nodes.pull(specialist)?.job.id).toBe('specialized');
+  expect(nodes.pull(flexibleNode)?.job.id).toBe('flexible');
+  expect(nodes.pull(specializedNode)?.job.id).toBe('specialized');
 });
 
 test('pool pull favors an idle sibling when the other worker already holds a claim', () => {
