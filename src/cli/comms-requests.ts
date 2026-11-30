@@ -89,12 +89,25 @@ function printView(view: ReturnType<typeof readCommsRequestsView>, query: CommsR
   for (const r of view.requests) printRequest(r);
   const filter = describeQuery(query);
   const match = filter === '' ? '' : ` matching ${filter}`;
+  // Partial store coverage makes `matched` — and an empty result — a proven
+  // floor over the observed window, never the whole ledger. The lines name
+  // the same windowed/skipped read `phm comms diagnose` reports for this
+  // store, and they print on every available read, including a zero match:
+  // "No requests" over a tail-only window is not a verified-empty claim.
+  const coverage = (): void => {
+    if (view.windowed === true) console.log('requests-store: read covered the newest tail only — older records unobserved');
+    if (view.skipped !== undefined && view.skipped > 0) {
+      console.log(`requests-store: ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — matched is a floor`);
+    }
+  };
   if (view.matched === null || view.matched === 0) {
     console.log(filter === '' ? 'No requests.' : `No requests${match}.`);
+    coverage();
     return;
   }
   const shown = view.requests.length;
   console.log(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
+  coverage();
 }
 
 export async function cmdCommsRequests(args: string[], options: Options = {}): Promise<number> {
@@ -182,6 +195,11 @@ export async function cmdCommsRequests(args: string[], options: Options = {}): P
       matched: view.matched,
       limit: view.limit,
       truncated: view.matched !== null && view.matched > view.requests.length,
+      // Partial store coverage — present only on an 'available' read whose
+      // bounded tail window or damaged-row skips make `matched` a floor,
+      // the same flags `phm comms status`/`phm comms diagnose` report.
+      ...(view.windowed === true ? { windowed: true } : {}),
+      ...(view.skipped !== undefined ? { skipped: view.skipped } : {}),
       requests: view.requests,
     }));
   } else {
