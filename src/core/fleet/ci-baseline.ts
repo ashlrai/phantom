@@ -2669,6 +2669,88 @@ function parseCompanionSmokeFailures(log: string): Failure[] {
   return out.length === declaredFail ? out : [];
 }
 
+// The mac-python workflow's "Verify Seatbelt and process-group
+// cancellation offline" step runs
+// contrib/mac/host-integration/verify-pool-bridge.sh, which prints one
+// compact JSON verdict and exits nonzero when any check fails:
+//   {"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,
+//    "profileSha256s":{...},"checks":{"zaiInside":false,...}}
+// or, when its mktemp fails before the harness runs, the schema-less
+//   {"ok":false,"checks":{"scratch":false},"profileSha256s":{}}
+// A pool-bridge break prints no vitest, tsc, TAP or gate line, so
+// without this shape a red master marks every open PR unknown and
+// queues no fix. Each false check groups under its own
+// `(pool-bridge) <check>` identity on the verify script: parenthesized
+// gate names can never resolve through a vitest pass line, so they
+// classify shared-baseline, pr-caused or unknown -- never
+// probable-flake. The verdict is accepted only as the producer's
+// closed contract -- the schema literal (or the scratch-only
+// no-schema variant), ok strictly false, a non-empty checks object of
+// bounded identifier names carrying boolean values with at least one
+// false -- and exactly one candidate verdict may appear in a log: the
+// step prints it once, so a second candidate means interleaved or
+// foreign output and parses nothing. Passing verdicts (ok:true),
+// non-boolean or empty check maps, names outside the bounded shape and
+// unrelated JSON stay unparsed.
+const POOL_BRIDGE_FILE = 'contrib/mac/host-integration/verify-pool-bridge.sh';
+const POOL_BRIDGE_NAMES = '(pool-bridge)';
+const POOL_BRIDGE_SCHEMA = 'mac-pool-bridge-verify.v1';
+const POOL_BRIDGE_CHECK = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
+const POOL_BRIDGE_MAX = 16;
+
+function parsePoolBridgeFailures(log: string): Failure[] {
+  const verdicts: { excerpt: string; failed: string[] }[] = [];
+  for (const line of lines(log)) {
+    if (!line.startsWith('{')) continue;
+    let doc: unknown;
+    try { doc = JSON.parse(line); } catch { continue; }
+    if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) continue;
+    const verdict = doc as Record<string, unknown>;
+    if (verdict['ok'] !== false) continue;
+    const checks = verdict['checks'];
+    if (typeof checks !== 'object' || checks === null || Array.isArray(checks)) continue;
+    const entries = Object.entries(checks as Record<string, unknown>);
+    if (entries.length === 0 || entries.length > POOL_BRIDGE_MAX) continue;
+    if (!entries.every(([name, value]) => POOL_BRIDGE_CHECK.test(name) && typeof value === 'boolean')) continue;
+    const failed = entries.filter(([, value]) => value === false).map(([name]) => name);
+    if (failed.length === 0) continue;
+    const schema = verdict['schema'];
+    const digests = verdict['profileSha256s'];
+    const scratch = schema === undefined && entries.length === 1 && failed[0] === 'scratch' &&
+      typeof digests === 'object' && digests !== null && !Array.isArray(digests) &&
+      Object.keys(digests).length === 0;
+    if (schema !== POOL_BRIDGE_SCHEMA && !scratch) continue;
+    verdicts.push({ excerpt: clean(line), failed });
+    if (verdicts.length > 1) return [];
+  }
+  if (verdicts.length !== 1) return [];
+  const out: Failure[] = [];
+  for (const check of verdicts[0]!.failed) {
+    if (out.length >= POOL_BRIDGE_MAX) break;
+    const names = `${POOL_BRIDGE_NAMES} ${check}`;
+    out.push({ file: POOL_BRIDGE_FILE, names, testId: `${POOL_BRIDGE_FILE} > ${names}`, excerpt: verdicts[0]!.excerpt });
+  }
+  return out;
+}
+
+// The pool-bridge gate's failure file is the verify script itself. Its
+// checks exercise a closed input set -- the two sandbox profiles it
+// derives and probes, the reservation supervisor and evidence modules
+// it imports, and the workflow step that invokes it -- so the
+// dependency set is that closed list, the same convention the
+// companion-smoke gate uses; the vitest harness ambient set cannot
+// reach it.
+const POOL_BRIDGE_INPUTS: Record<string, readonly string[]> = {
+  [POOL_BRIDGE_FILE]: [
+    POOL_BRIDGE_FILE,
+    'contrib/mac/host-integration/agent.sb',
+    'contrib/mac/host-integration/zai.sb',
+    'contrib/mac/pool_bridge_reservation.py',
+    'contrib/mac/pool_bridge_evidence.py',
+    '.github/workflows/mac-python.yml',
+  ],
+};
+
 // The spawned Vitest run's direct repo inputs, shared by both runner
 // identities: the config that collects and times the suites, the
 // mock-compat config and setup files it loads, the lane-membership and
@@ -2823,6 +2905,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseTestRunnerFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parsePoolBridgeFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -3359,7 +3445,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? POOL_BRIDGE_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

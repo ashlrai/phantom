@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean; trustGate?: boolean; script?: boolean; fastSelect?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; build?: boolean; buildHelper?: boolean; smoke?: boolean; poolBridge?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -90,7 +90,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         ].join('\n'));
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.poolBridge ? 'pool-bridge-shared' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -3030,6 +3030,90 @@ describe('CI baseline evidence', () => {
     // Parenthesized smoke identities can never resolve through a vitest
     // pass line: a singleton unaffected failure stays unknown.
     const singleton = await analyzeCiBaseline('owner/repo', github({ smoke: true, count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+  });
+  it('parses pool-bridge verdicts as per-check gate failures', () => {
+    // The mac-python workflow's verify-pool-bridge step prints one
+    // compact mac-pool-bridge-verify.v1 JSON verdict; each false check
+    // is its own failure identity on the verify script.
+    const failures = parseBaselineFailures(fixture('pool-bridge-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside',
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked',
+    ]);
+    expect(failures[0]).toMatchObject({
+      file: 'contrib/mac/host-integration/verify-pool-bridge.sh',
+      names: '(pool-bridge) agentInside',
+    });
+    expect(failures[0]?.excerpt).toContain('mac-pool-bridge-verify.v1');
+    // Timestamped job-log lines keep the verdict row.
+    const stamped = fixture('pool-bridge-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    // The mktemp-failure variant carries no schema and a single scratch
+    // check; it is the same step's deterministic verdict.
+    const scratch = parseBaselineFailures('{"ok":false,"checks":{"scratch":false},"profileSha256s":{}}', 'owner/repo');
+    expect(scratch.map(f => f.testId)).toEqual([
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) scratch',
+    ]);
+  });
+  it('keeps unrecognized pool-bridge output unparsed', () => {
+    // Only the producer's closed contract parses: the schema literal or
+    // the scratch-only variant, ok strictly false, a bounded boolean
+    // checks map with a false entry, and exactly one verdict per log.
+    const verdict = (checks: string, extra = '') =>
+      `{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":false,"profileSha256s":{},"checks":{${checks}}${extra}}`;
+    for (const log of [
+      // Passing verdicts and foreign ok:false shapes.
+      '{"schema":"mac-pool-bridge-verify.v1","mode":"macos","ok":true,"profileSha256s":{},"checks":{"agentInside":true}}',
+      '{"ok":false,"checks":{"foo":false}}',
+      '{"ok":"false","checks":{"scratch":false},"profileSha256s":{}}',
+      // Wrong or missing schema on a non-scratch verdict.
+      '{"schema":"other.v9","ok":false,"checks":{"agentInside":false}}',
+      '{"ok":false,"checks":{"agentInside":false,"agentOutsideBlocked":true},"profileSha256s":{}}',
+      // Malformed checks maps.
+      verdict('"agentInside":"false"'),
+      verdict(''),
+      verdict('"agent inside":false'),
+      // Two candidate verdicts in one log is not one verdict.
+      `${verdict('"agentInside":false')}\n${verdict('"groupCancelled":false')}`,
+      // Unrelated JSON.
+      '{"unrelated":true,"nested":{"ok":false,"checks":{"x":false}}}',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups pool-bridge failures and attributes their closed input set', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ poolBridge: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.groups.map(g => g.testId)).toEqual([
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside',
+      'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked',
+    ]);
+    for (const group of report.groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+      expect(group.brief).toContain(group.testId);
+    }
+    // The verify script, its sandbox profiles, the imported Python
+    // modules and the workflow step are pr-caused; everything else
+    // stays unattributed baseline evidence.
+    for (const [touched, id] of [
+      ['contrib/mac/host-integration/verify-pool-bridge.sh', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside'],
+      ['contrib/mac/host-integration/agent.sb', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked'],
+      ['contrib/mac/pool_bridge_reservation.py', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside'],
+      ['contrib/mac/pool_bridge_evidence.py', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentOutsideBlocked'],
+      ['.github/workflows/mac-python.yml', 'contrib/mac/host-integration/verify-pool-bridge.sh > (pool-bridge) agentInside'],
+    ] as const) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ poolBridge: true, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get(id), touched).toBe('pr-caused');
+    }
+    for (const touched of ['docs/README.md', 'contrib/mac/dispatchd.py', 'src/core/status.ts']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ poolBridge: true, touched }).gh);
+      expect(shared.groups.every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // Parenthesized pool-bridge identities can never resolve through a
+    // vitest pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ poolBridge: true, count: 1, pass: true, filePass: true }).gh);
     for (const group of singleton.groups) expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
   it('emits master-observed failures no open PR reproduced', async () => {
