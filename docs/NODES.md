@@ -33,7 +33,7 @@ Secondary workers probe their own native Codex and Claude CLI sign-in status,
 advertise only those lanes, pull fenced owner-scoped jobs and return result
 references. Provider binaries are resolved without a `PATH` lookup: the first
 executable regular file in the ordered allowlist `binaryCandidates` builds
-(`resolveProviderBinary` in `src/core/drive/nodes/provider-binary.ts`) —
+(`resolveProviderBinary` in `src/core/drive/nodes/provider-binary.ts`) --
 macOS package prefixes, user-level and Node-prefix bins, version-manager
 shims, community-CLI install homes, then OS package locations: Linuxbrew's
 prefix, the Nix and Guix profiles, per-user Snap and Flatpak exports, and
@@ -163,9 +163,9 @@ After installing the reviewed Phantom build, enroll each additional Mac with
 The node ID defaults to a sanitized hostname. Subsequent `phm node join --json`
 uses the saved identity and preserves primary/backup roles. SSH trust and each
 provider's local sign-in remain prerequisites; join does not discover devices or
-install a runner. The reply also reports `installedClis` — community agent CLIs
+install a runner. The reply also reports `installedClis` -- community agent CLIs
 whose binaries are installed on the joining machine, found by file presence
-only — and a join that detects no codex/claude sign-in or local model lane
+only -- and a join that detects no codex/claude sign-in or local model lane
 names them in its `note` with the explicit join that advertises them:
 `phm node join --node <id> --caps <cap[,cap]> --slots <n> --json`.
 
@@ -200,7 +200,7 @@ home rather than the process `HOME`. The hardware digest and boot UUID come from
 the macOS IOPlatformUUID and boot-session readers or, on Linux, the machine-id
 (`/etc/machine-id`, falling back to the D-Bus copy) and kernel boot_id, or on
 Windows the MachineGuid registry value and a SHA-256-derived boot UUID from
-`LastBootUpTime` ticks — each under separate digest domains so the platforms
+`LastBootUpTime` ticks -- each under separate digest domains so the platforms
 never alias one machine record. New directories are 0700 and lease files 0600;
 symlinks, ambiguous identity, malformed state and unsafe permissions hold admission.
 The lowest free slot is leased before pull and released only after runner close.

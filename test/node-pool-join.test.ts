@@ -48,7 +48,9 @@ describe('repeatable Mac enrollment', () => {
     expect(deps.call).toHaveBeenCalledWith(expect.objectContaining({ owner: 'ashlr' }), 'status', ['--owner', 'ashlr']);
     expect(deps.call).toHaveBeenCalledTimes(1);
     deps.call.mockClear();
-    expect(await cmdNode(['light', 'status', '--apply', '--json'])).toBe(1);
+    // `--apply` belongs to `restock` alone: on `status` it is a usage error
+    // (exit 2), refused before any pool call — the split cmdNodeLight landed.
+    expect(await cmdNode(['light', 'status', '--apply', '--json'])).toBe(2);
     expect(deps.call).not.toHaveBeenCalled();
   });
   it('routes zero-argument join through the pool and preserves stored identity', async () => {
