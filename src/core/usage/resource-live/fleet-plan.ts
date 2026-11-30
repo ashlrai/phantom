@@ -82,7 +82,9 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
     const shed = target !== null && effective !== null && effective < target;
     const cap = ceiling === null || hard === null ? null : Math.min(ceiling, hard, shed ? effective : Infinity);
     const held = typeof row['held'] === 'boolean' ? row['held'] || Boolean(dispatch['paused']) : null;
-    const queued = demand?.get(lane)?.length ?? count(row['queued']);
+    // A detailed demand view covers only lanes with known included eligibility.
+    // Its missing entries cannot be filled with unfiltered dispatcher counts.
+    const queued = demand === undefined ? count(row['queued']) : demand.get(lane)?.length ?? null;
     const recent = jobs.filter(job => job.lane === lane && !job.bundled && job.minutes !== null);
     const tokenJobs = recent.filter(job => job.tokens !== null);
     const exhaustedUntil = (lane === 'agy' || lane === 'agy-neon') ? antigravity.reset_at : null;
