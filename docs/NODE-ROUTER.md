@@ -488,7 +488,9 @@ count as one option. If every eligible host has that demand, the job still
 gets placed. Within either group, placement ranks remaining slots divided by
 the median accepted claim-to-completion duration over 24 hours. A sample
 requires the execution host recorded at claim time because worker IDs can
-move between hosts.
+move between hosts. A completion contributes only to that recorded host.
+Older completions without a recorded execution host contribute no host
+latency sample.
 A producer withdrawal is a fence,
 not an execution, and adds no sample. For ranking, each measured median has a
 minimum of one millisecond. For each job, missing latency uses the mean of
