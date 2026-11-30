@@ -3497,6 +3497,7 @@ import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
 import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
+import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
 import { outsidePrBacklogItems } from './outside-pr-backlog.js';
 import { outsidePrAgentBacklogItems } from './outside-pr-agent-backlog.js';
@@ -5852,6 +5853,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // as lower bounds, and only the fleet's own repository inherits the
   // items since the journal describes this install's routing.
   await feed('shadowRouteBacklogItems', () => shadowRouteBacklogItems({ repo }));
+
+  // Route shadow-policy evidence starvation: the same
+  // metrics/route.shadow.jsonl journal, supply side. Every sibling
+  // routing journal has an automatic producer — dispatchd's per-tick
+  // observe_typed_route appends route.explain.v1 rows to
+  // metrics/route.explain.jsonl whenever a ready queue row exists —
+  // but route.shadow.jsonl's only writer is the manual `phm route
+  // shadow eval --record` verb, so the prospective matched evidence
+  // buildShadowPolicyReport's promotion gate requires accumulates at
+  // human pace, and shadow-route-backlog's divergence fold yields
+  // nothing while the channel starves. An item emits only while the
+  // typed journal proves sustained observed routing inside the window
+  // AND supported records join to fewer than the recurring bar of
+  // resolved outcomes (a missing journal counts as zero supply; an
+  // unreadable journal or an unverifiable outcome join stays unknown
+  // and emits nothing); truncated tails are stated as lower bounds,
+  // and only the fleet's own repository inherits the item since the
+  // journals describe this install's routing.
+  await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
 
   // Community feedback submissions: the admission rows
   // recordFeedbackQueued appends to feedback/feedback-queued.jsonl for
