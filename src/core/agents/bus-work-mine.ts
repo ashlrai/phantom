@@ -78,6 +78,7 @@ import { listSessionHandoffs, type SessionHandoffList, type SessionHandoffListEn
 import { handoffPressure } from './session-handoff-schema.js';
 import { readFleetCoordinationPending, type FleetAssignment, type FleetCoordinationPending, type FleetMessage, type FleetPendingReturn } from '../fleet/coordination.js';
 import { listWorkBoard, WORK_BOARD_MAX_LIMIT, type WorkBoardItem, type WorkBoardResult } from '../comms/work-board.js';
+import { readClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import type { WorkItemState } from '../comms/work-item-state.js';
 import type { SeatOptions, SeatState } from '../bots/seats.js';
 
@@ -1380,6 +1381,30 @@ export type BusWorkMineWorkBoard =
       skipped?: number }
   | { status: 'unavailable'; reason: string };
 
+/**
+ * The claim-store drift verdict (`fleet.claim-drift.v1`) the digest carries
+ * so the held/claimable evidence behind `claims`, `next`, `inbox`,
+ * `handoffs` and `workBoard` is never silently self-contradictory: the same
+ * two stores those sections read — the bus work-claim journal
+ * (`bus-work-claims/claims.json`) and the coordination table's `message`
+ * origin `queue:` rows — can disagree after a crash or settle failure
+ * between the writes, and `mutateBusWorkClaim`/`claimNextBusWork` consult
+ * both. `state` is `VERIFIED` (live rows agree), `DRIFT` (bus-only,
+ * coordination-only or owner-mismatch rows exist) or `UNKNOWN` (a store
+ * read failed — `matched` and every count report null, never an invented
+ * zero). Counts are row totals over the live sets the verdict compares,
+ * not display caps; `phm fleet claim-drift` lists the rows themselves.
+ * Fleet-wide store health, not a pending item — every filter leaves it
+ * whole, the same rule `channels`/`sessions` follow.
+ */
+export interface BusWorkMineClaimDrift {
+  state: 'VERIFIED' | 'DRIFT' | 'UNKNOWN';
+  matched: number | null;
+  busOnly: number | null;
+  coordOnly: number | null;
+  ownerMismatch: number | null;
+}
+
 export type BusWorkMineResult =
   | { status: 'ok'; agent: BusWorkMineAgent; asOf: string;
       /** The job filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
@@ -1422,6 +1447,8 @@ export type BusWorkMineResult =
       sessions: BusWorkMineSessions;
       coordination: BusWorkMineCoordination;
       channels: BusWorkMineChannels;
+      /** Claim-store drift verdict qualifying the held evidence the other sections report; unfiltered store health. */
+      claimDrift: BusWorkMineClaimDrift;
       /** Seat handoff digest — present only on the async
        * `readBusWorkMineWithSeats` read the CLI serves; the synchronous
        * `readBusWorkMine` leaves it absent rather than reporting a section
@@ -3104,6 +3131,30 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
           .map(channel => ({ name: channel.name, memberCount: channel.members.length }))
           .sort((a, b) => a.name.localeCompare(b.name)) };
 
+  // The claim-store drift verdict qualifies every held/claimable verdict
+  // the sections above report: `claims`, `next`, `inbox`, `handoffs` and
+  // `workBoard` all read the same bus claim journal and coordination
+  // `queue:` rows, and a crash or settle failure between `mutateBusWorkClaim`'s
+  // two writes can leave them disagreeing. `agents bus status`'s
+  // `claimDrift` probe and the unified inbox's `claim-drift` source report
+  // the same `fleet.claim-drift.v1` verdict — the digest carries its counts
+  // so one read tells the agent both what is pending and whether the
+  // evidence behind it is trustworthy. Unfiltered store health: `job`,
+  // `contains`, `since`/`before` and every other section filter leave it
+  // whole. UNKNOWN reports nulls, never an invented zero.
+  let claimDrift: BusWorkMineClaimDrift;
+  try {
+    const drift = readClaimStoreDrift({ root: options.root, now: nowMs });
+    const known = drift.state !== 'UNKNOWN';
+    claimDrift = { state: drift.state,
+      matched: known ? drift.matched : null,
+      busOnly: known ? drift.busOnly.length : null,
+      coordOnly: known ? drift.coordOnly.length : null,
+      ownerMismatch: known ? drift.ownerMismatch.length : null };
+  } catch {
+    claimDrift = { state: 'UNKNOWN', matched: null, busOnly: null, coordOnly: null, ownerMismatch: null };
+  }
+
   return { status: 'ok', agent: who, asOf,
     ...(options.job === undefined ? {} : { job: options.job }),
     ...(options.contains === undefined ? {} : { contains: options.contains }),
@@ -3121,7 +3172,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.thread === undefined ? {} : { thread: options.thread }),
     ...(options.with === undefined ? {} : { with: options.with }),
     claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board,
-    workBoard, sessions, coordination, channels };
+    workBoard, sessions, coordination, channels, claimDrift };
 }
 
 /** The resume bound `planSessionResume` enforces — a checkpoint older than 24h refuses resume. */
@@ -3794,5 +3845,14 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       }
     }
   }
+
+  // Store health, not a pending item: one line qualifies every held/claimable
+  // verdict above. UNKNOWN prints nulls — never an invented zero.
+  const drift = result.claimDrift;
+  const driftCount = (n: number | null): string => n === null ? 'null' : String(n);
+  lines.push(`claim-drift state=${drift.state} matched=${driftCount(drift.matched)} ` +
+    `bus-only=${driftCount(drift.busOnly)} coordination-only=${driftCount(drift.coordOnly)} ` +
+    `owner-mismatch=${driftCount(drift.ownerMismatch)}` +
+    `${drift.state === 'VERIFIED' ? '' : ' see="phm fleet claim-drift"'}`);
   return lines;
 }

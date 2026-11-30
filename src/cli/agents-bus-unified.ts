@@ -521,7 +521,12 @@ plus
 the bot-seat handoff work the agent's seats
 still hold — the same planSeatHandoffs read phm bots handoffs serves,
 listing only eligible seats with pending records under any of the agent's
-labels or a literal seat/participant ref — capped sections carry matched
+labels or a literal seat/participant ref — plus the claim-store drift
+verdict the bus claim journal and the coordination table's message-origin
+queue rows imply, the same fleet.claim-drift.v1 read ashlr fleet
+claim-drift, the bus-status claimDrift probe and the unified inbox's
+claim-drift source serve, qualifying the held evidence every section
+reports — capped sections carry matched
 (or open for jobs) as their true
 pending total — where every section reports its own read state and unknown
 stays unknown. --job on work mine narrows the whole digest to one job id —

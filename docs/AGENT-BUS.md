@@ -1920,6 +1920,23 @@ proposals carrying no sender dropping out under `from` and staying
 listed under `excludeFrom` — while every other filter leaves it whole,
 the same "unknown stays unfiltered" rule `channels`/`sessions`/`seats`
 follow.
+The `claimDrift` verdict is the digest's window into the two stores every
+held/claimable verdict above reads — the bus work-claim journal
+(`bus-work-claims/claims.json`) and the coordination table's
+`message`-origin `queue:` rows — the same `fleet.claim-drift.v1` read
+`ashlr fleet claim-drift`, the bus-status probe's `claimDrift` section and
+the unified inbox's `claim-drift` source serve, run over the digest's own
+two store reads so the verdict describes the same snapshots the sections
+report: `state` is VERIFIED when every live message claim has its
+coordination partner under the same owner, DRIFT with `matched` plus
+per-kind `busOnly`/`coordOnly`/`ownerMismatch` row counts naming the
+disagreeing sets a crash or settle failure between `mutateBusWorkClaim`'s
+two writes can leave, or UNKNOWN with every count null when a side cannot
+be read — never zero, never an invented total. It is fleet-wide store
+health, not a pending item: every filter — `job`, `contains`,
+`since`/`before` and the rest — leaves it whole, the same rule
+`channels`/`sessions` follow, so one read tells the agent both what is
+pending and whether the held evidence behind it is trustworthy.
 `phm comms inbox`'s `board` source projects the same store fleet-wide
 through `BusBoard.pendingAll` — every thread member as the label set, so
 no agent labels are needed ahead of time — listing each unacknowledged

@@ -828,6 +828,48 @@ describe('readBusWorkMine', () => {
     expect(result.inbox).toMatchObject({ status: 'unknown-agent' });
   });
 
+  it('reports the claim-store drift verdict as unfiltered store health', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    // Both claim stores verified-absent: VERIFIED with honest zero counts.
+    const empty = readBusWorkMine('atlas', options);
+    expect(empty.status).toBe('ok');
+    if (empty.status !== 'ok') throw new Error('unreachable');
+    expect(empty.claimDrift).toEqual({ state: 'VERIFIED', matched: 0, busOnly: 0, coordOnly: 0, ownerMismatch: 0 });
+
+    // A bus-next claim writes the journal row and its coordination lease as
+    // one pair: the verdict matches them and stays VERIFIED.
+    postClaimable(options, 'w-drift');
+    takeWork(options, 'w-drift', 'nova');
+    const paired = readBusWorkMine('atlas', options);
+    expect(paired.status).toBe('ok');
+    if (paired.status !== 'ok') throw new Error('unreachable');
+    expect(paired.claimDrift).toEqual({ state: 'VERIFIED', matched: 1, busOnly: 0, coordOnly: 0, ownerMismatch: 0 });
+
+    // A coordination `queue:` lease with no journal partner — the residue a
+    // crash between mutateBusWorkClaim's two writes leaves — reports DRIFT,
+    // and the pair still counts as matched.
+    const now = options.clock.now;
+    expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:w-orphan',
+      owner: 'agent:nova', leaseMs: 60_000, leaseUntil: now + 60_000,
+      sourceId: 'w-orphan:0:999', now, started: new Date(now).toISOString() }).status).toBe('acquired');
+    const drifted = readBusWorkMine('atlas', { ...options, job: 'RQ-NO-MATCH' });
+    expect(drifted.status).toBe('ok');
+    if (drifted.status !== 'ok') throw new Error('unreachable');
+    // `job` empties every pending-item section but never the store-health verdict.
+    expect(drifted.claimDrift).toEqual({ state: 'DRIFT', matched: 1, busOnly: 0, coordOnly: 1, ownerMismatch: 0 });
+    expect(formatBusWorkMine(drifted).join('\n')).toContain('claim-drift state=DRIFT');
+
+    // An unreadable coordination table degrades only its own source: the
+    // verdict is UNKNOWN with null counts, never an invented zero.
+    writeFileSync(join(options.root, 'coordination', 'claims.json'), 'invalid JSON');
+    const unknown = readBusWorkMine('atlas', options);
+    expect(unknown.status).toBe('ok');
+    if (unknown.status !== 'ok') throw new Error('unreachable');
+    expect(unknown.claimDrift).toEqual({ state: 'UNKNOWN', matched: null, busOnly: null, coordOnly: null, ownerMismatch: null });
+    expect(formatBusWorkMine(unknown).join('\n')).toContain('claim-drift state=UNKNOWN matched=null');
+  });
+
   it('rejects an invalid agent ref before reading anything', () => {
     expect(readBusWorkMine('bad agent!', setup())).toEqual({ status: 'invalid', reason: 'invalid-agent' });
     expect(readBusWorkMine('', setup())).toEqual({ status: 'invalid', reason: 'invalid-agent' });

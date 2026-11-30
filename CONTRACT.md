@@ -3959,7 +3959,7 @@ no execution authority; the token returns only to its acquirer.
 `phm agents bus work mine [<agent>] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority P0..P3] [--channel <name>] [--topic <name>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--id <id>] [--in-reply-to <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>]`. `readBusWorkMine(agent, options?)`
 (`BusWorkMineOptions`: `root?`, `runsRoot?`, `mailboxHome?`, `board?`, `seats?`, `coordination?`, `job?`, `contains?`, `since?`, `before?`, `priority?`, `channel?`, `topic?`, `from?`, `excludeFrom?`, `with?`, `id?`, `inReplyTo?`, `bodyKind?`, `result?: WorkResultOutcome`, `thread?: string`, `now?: () => number` frozen once
 across all reads) returns `BusWorkMineResult`: `{status:'ok', agent,
-asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, seats?}` or `{status:'invalid',
+asOf, job?, contains?, since?, before?, priority?, channel?, topic?, from?, excludeFrom?, with?, id?, inReplyTo?, bodyKind?, result?, thread?, claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board, workBoard, sessions, coordination, channels, claimDrift, seats?}` or `{status:'invalid',
 reason}` for a
 ref outside the printable-label rule, a `job` outside the same rule
 (`invalid-job`), a `contains` outside the shared bounded free-text
@@ -4538,6 +4538,24 @@ evidence and the section stays whole like `channels`. `formatBusWorkMine(result)
 renders the shared human lines — titles, the declared dispatch spec and key
 lists scrubbed, single-lined and display-clipped (the same
 `busWorkJobDispatch` tag the feed job line prints); JSON keeps full values.
+`claimDrift` is the digest's window into the two stores every
+held/claimable verdict above reads — the bus work-claim journal
+(`bus-work-claims/claims.json`) and the coordination table's
+`message`-origin `queue:` rows `mutateBusWorkClaim` writes one after the
+other — the same `fleet.claim-drift.v1` read `ashlr fleet claim-drift`,
+the bus-status probe's `claimDrift` section and the unified inbox's
+`claim-drift` source serve, run over the digest's own two store reads so
+the verdict describes the same snapshots the sections report. It is a
+`BusWorkMineClaimDrift` — `{state, matched, busOnly, coordOnly,
+ownerMismatch}`: `state` VERIFIED when every live message claim has its
+coordination partner under the same owner, DRIFT with `matched` plus
+per-kind row counts naming the disagreeing sets a crash or settle
+failure between the two writes can leave, or UNKNOWN with every count
+null when a side cannot be read — never zero, never an invented total.
+Fleet-wide store health, not a pending item: every filter — `job`,
+`contains`, `since`/`before` and the rest — leaves it whole, the same
+rule `channels`/`sessions` follow, so one read tells the agent both what
+is pending and whether the held evidence behind it is trustworthy.
 Exit 0 on a completed read, 2 on an invalid agent, job, contains, since,
 before, priority or channel.
 
