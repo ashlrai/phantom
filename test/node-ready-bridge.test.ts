@@ -675,4 +675,33 @@ describe('ready.tsv -> node router bridge', () => {
     expect(f.ready().trim().split('\n')).toHaveLength(2);
     expect(report.rows.filter(r => r.reasons.includes('deadline'))).toHaveLength(2);
   });
+
+  it('counts claimed only for router-accepted enqueues and requeues a refused one next pass', async () => {
+    const f = fixture([row('RQ-REVIEW-A')]);
+    const base = f.router;
+    // The router refuses the enqueue (job id taken, witness demoted, store
+    // contended): the row is still claimed locally — lease and manifest exist
+    // and ready.tsv lost it — but no router job was created, so the pass must
+    // not report it claimed.
+    const refusing: BridgeRouter = {
+      scope: base.scope,
+      view: owner => base.view(owner),
+      withdraw: (jobId, owner) => base.withdraw(jobId, owner),
+      enqueue: () => false,
+    };
+    const first = await f.pass(true, { router: refusing });
+    expect(first.claimed).toEqual([]);
+    expect(first.rows[0]).toMatchObject({ job: 'RQ-REVIEW-A', offload: true });
+    expect(existsSync(f.lease('RQ-REVIEW-A'))).toBe(true);
+    expect(f.ready()).toBe('');
+    expect(f.nodes.view(['ashlr']).jobs).toEqual([]);
+
+    // Next pass the manifest's router job is absent, so reconcile requeues
+    // the row instead of holding the lease.
+    const second = await f.pass(true);
+    expect(second.requeued).toEqual(['RQ-REVIEW-A']);
+    expect(f.ready()).toBe(`${f.line('RQ-REVIEW-A')}\n`);
+    expect(existsSync(f.lease('RQ-REVIEW-A'))).toBe(false);
+    expect(f.nodes.view(['ashlr']).jobs).toEqual([]);
+  });
 });
