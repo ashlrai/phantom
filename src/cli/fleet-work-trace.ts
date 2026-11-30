@@ -13,6 +13,7 @@ const usage = 'Usage: ashlr fleet work-trace --id <bus-message-id> [--root <abso
   + 'Prints one line: ID STATE as-of=... source=... missing=... inbox=<found|missing|unavailable> claims=<available|missing|unavailable>.\n'
   + 'inboxSkipped=N appears when the settled inbox scan skipped N damaged retained rows — partial coverage,\n'
   + 'never a verified zero; an unreadable store reports inbox=unavailable with no skipped count.\n'
+  + 'RUNNING includes its evidence source and timestamp; a coordination lease is not worker-process proof.\n'
   + 'BLOCKED includes its dependency; VERIFIED includes pr, head, tests and artifact (null when absent).\n'
   + 'State comes only from the durable stores; an unknown id is RECEIVED with as-of=unknown. Read-only.\n'
   + '--frame <cli> (claude, codex, devin, cursor or grok) prints the same verdict line as one bounded\n'
@@ -48,16 +49,20 @@ export async function cmdFleetWorkTrace(args: string[]): Promise<number> {
       ? { kind: 'verified' as const, pr: evidence.verified.pr ?? null, head: field(evidence.verified.head),
         tests: field(evidence.verified.tests), artifact: field(evidence.verified.artifact) }
       : undefined;
+  const runningEvidence = classified.state === 'RUNNING' && evidence.runningEvidence
+    ? { source: safe(evidence.runningEvidence.source), at: safe(evidence.runningEvidence.at) }
+    : undefined;
   const result = { id, ...classified, inbox: sources.inbox, claims: sources.claims,
     coordination: sources.coordination, owner: evidence.owner ?? null, claimReceipt: evidence.claimReceipt ?? null,
     ...(sources.inboxSkipped === undefined ? {} : { inboxSkipped: sources.inboxSkipped }),
-    ...(proof ? { result: proof } : {}) };
+    ...(proof ? { result: proof } : {}), ...(runningEvidence ? { runningEvidence } : {}) };
   const skippedNote = sources.inboxSkipped !== undefined && sources.inboxSkipped > 0
     ? ` inboxSkipped=${sources.inboxSkipped}` : '';
   const line = safe(`${result.id} ${result.state} as-of=${result.asOf} source=${result.source} `
     + `missing=${result.missing.length ? result.missing.join(',') : 'none'} inbox=${result.inbox} claims=${result.claims} `
     + `coordination=${result.coordination} owner=${result.owner ?? 'null'} claimReceipt=${result.claimReceipt ?? 'null'}`
-    + skippedNote + (proof ? ` result=${JSON.stringify(proof)}` : ''));
+    + skippedNote + (proof ? ` result=${JSON.stringify(proof)}` : '')
+    + (runningEvidence ? ` runningEvidence=${JSON.stringify(runningEvidence)}` : ''));
   if (adapter !== undefined) {
     const framed = frameFleetWorkTrace(adapter.cli, [line]);
     console.log(json ? JSON.stringify({ ...result, framed }) : framed);
