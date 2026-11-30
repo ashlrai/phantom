@@ -91,8 +91,10 @@ hinted and lane-open rows in file order. Rows without an ID and rows with
 other statuses retain their usual handling. `readyRowsForDepth`
 (`src/core/fleet/leader-board.ts`) returns rows with a `status` and optional
 `tier` for the tier tally, including lane-open jobs as `READY`, with READY
-job IDs deduplicated by the parser. Its optional second argument is the
-`router-queue.md` text used for the same five-column envelope validation.
+job IDs deduplicated by the parser. Its optional second argument passes
+`queue/router-queue.md` text to the same requirements resolver.
+An unreadable or oversized router queue leaves the tier tally unknown; a
+missing file does not.
 `readyTsvHeader(cells)` returns the canonical column map for a recognized
 queue TSV header, or `null` for a data row. `conflictingPrIds(readyTsvText)`
 reads rebase identifiers from the job ID field, including parked rows.
@@ -103,6 +105,10 @@ and an optional `router-queue.md` text that resolves spec-less dispatcher
 rows' requirement envelopes. When supplied, `now` (epoch milliseconds) requires
 a parseable `last_tick` within the inclusive 60-second window ending at `now`.
 The live CLI supplies it and exits 2 if the snapshot fails this check.
+The optional `market.hold` text contains whitespace-separated lane names
+from the runs directory's `HOLD` file. Those lanes are omitted from the
+verdict while queue attribution stays intact. A missing file means no
+operator holds; an unreadable file makes the live CLI exit 2.
 Dispatcher rows count toward the lane the work
 market's hint resolves to — requirements `preferred_lane`, else the lane
 column — while an explicit `null` or empty lane cell is lane-open shared
@@ -1596,12 +1602,20 @@ With the bound, unparseable receipt stamps count as ignored
 rows, and future receipts are skipped. Without the argument the parser
 reads all recognized receipts in append order. Community-seat reads and
 outside-PR improvement discovery pass their report time as the bound.
-On `'read'` the fold
-keeps each PR's newest outcome row inside the `windowDays` window keyed
+On `'read'` `foldCommunitySeats(outcomeRows, closureRows, opts)` keeps
+each PR's newest outcome row inside the `windowDays` window keyed
 on `mergedAt` (unparseable stamps and stamps past `now` plus the
 future-skew bound are skipped, never counted), tallies them per recorded
 `agent` attribution (`null` = the unattributed bucket, `model` always
-`null`), sorts by PR count and caps at 32 seats. Each seat also carries
+`null`), and — from the same-key `fleet.outside-pr-closed.v1` closure
+rows windowed on `closedAt` under the same bounds — tallies each seat's
+`closed` count of outside PRs closed without merging, excluding any
+closure superseded by a same-key in-window merge whose `mergedAt` parses
+at or after its `closedAt` (the close→reopen→merge lifecycle's stale
+evidence; gh records no who-or-why on a close, so `closed` is honest
+closed-unmerged evidence, never a rejection verdict). Seats sort by
+recorded submissions (merges plus non-superseded closures) and cap at
+32. Each seat also carries
 the journaled merge evidence with honest denominators: `ttm_known`
 counts rows whose `createdAt` parses at or before `mergedAt` and
 `ttm_minutes_mean` is the mean open→merge minutes over them (`null`
@@ -1621,7 +1635,11 @@ gh's recorded `additions`/`deletions`/`changedFiles` merge size, frozen
 at merge — and `diff_lines_mean`/`diff_files_mean` are the mean lines
 changed (additions plus deletions) and files touched over that
 denominator (null when it is empty); a null or malformed `diff` never
-counts, matching the same rule.
+counts, matching the same rule. `closed_ttc_known` counts closures
+whose `createdAt` parses at or before `closedAt` and
+`closed_ttc_minutes_mean` is the mean open→close minutes over them
+(`null` when none qualify) — the same honest-denominator rule `ttm`
+follows, extended to the closure rows.
 `coverage` carries the
 newest scan row's `source_state`, `revert_ledger` and bounded
 `degraded_repos`; `truncated`/`ignored_rows` mark a cut tail and
@@ -2902,14 +2920,22 @@ score uses the neutral prior. See
 ## Node pool join readiness note
 
 `src/core/drive/nodes/pool-readiness.ts` exports
-`poolJoinReadinessNote(lanes, capacity)`. A pool `phm node join` enrollment
-that registers but reports `ready: false` carries a `note` naming why the
-node will sit idle: no detected codex/claude sign-in or enabled local model
-lane (the join advertised no capabilities), a reported capacity hold, or
-both — each with its fix (`phm node join --json` again after signing in or
-configuring a lane, `phm node measure` for the hold). A ready join carries
-no readiness note; when both apply it shares the reply's `note` field with
-the probe-session release warning.
+`poolJoinReadinessNote(lanes, capacity, options)` where `options` may carry
+`installedClis` (community agent CLI caps file-presence found on the joining
+machine) and `nodeId` (the id the explicit re-join command names). A pool
+`phm node join` enrollment that registers but reports `ready: false` carries
+a `note` naming why the node will sit idle: no detected codex/claude sign-in
+or enabled local model lane (the join advertised no capabilities), a reported
+capacity hold, or both — each with its fix. The empty-lanes fix names the
+installed community CLIs as `--caps` candidates and prints the explicit join
+(`phm node join --node <id> --caps <caps> --slots <n> --json`) that advertises
+them, alongside signing in to a provider CLI or configuring a lane and
+re-running `phm node join --json`; a capacity hold points at `phm node
+measure`. The enrollment reply also carries `installedClis` when the probe
+finds community agent CLIs — the same field name and meaning as the
+standalone join's reply: installed `--caps` candidates, never advertised
+lanes. A ready join carries no readiness note; when both apply it shares the
+reply's `note` field with the probe-session release warning.
 
 ## Router calibration
 
@@ -2941,7 +2967,7 @@ windows. Existing repair and freshness emissions share the configured cycle cap.
 `src/core/drive/nodes/ready-bridge.ts` exports `runNodeBridge`, `planNodeBridge`,
 `parseReadyRow`, `remoteLaneCap` (defined in `src/core/fleet/unfed-market.ts`
 alongside `LOCAL_LANES` and re-exported here), `remotePackFor`, `bridgeLeaseOwner`,
-`nodeBridgeReadiness`, `nodeBridgeInertFix`, `flockDispatcher`, `localBridgeRouter`, `poolBridgeRouter`,
+`nodeBridgeReadiness`, `nodeBridgeInertFix`, `nodeBridgeHeldFix`, `flockDispatcher`, `localBridgeRouter`, `poolBridgeRouter`,
 the constants `NODE_BRIDGE_SCHEMA`, `NODE_BRIDGE_LEASE_PREFIX`,
 `NODE_BRIDGE_READ_ONLY_KINDS`, `NODE_BRIDGE_WORKTREE_PACK_ENABLED`,
 `NODE_BRIDGE_PENDING_TTL_MS`, `NODE_BRIDGE_MAX_PER_PASS` and
@@ -2989,6 +3015,13 @@ read's own clock in the same units, and the status `JobView` plus
 deliberately omits it, since that feeds the runner's closed request
 protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
 `Date.now` against stored state.
+`DriveNodes.rejoin(nodeId, profile)` is the standalone watch keep-alive's
+session-expired recovery: in one transaction it adopts the live record's
+current session (never replacing a newer join's profile), replaces an expired
+record exactly like `join` under the caller-refreshed profile, and answers
+null when no record exists — a `leave`d node is never resurrected. It returns
+the session number to beat with, or null when the node is gone; the profile
+faces the same validation as `join`.
 `src/core/drive/nodes/runner-packs.ts` exports
 `probeRunnerPacks(runner, run?)`, which returns `pack:<name>` caps from
 `<runner> packs`. `runner.ts` exports `NODE_RUNNER_PACKS` and
@@ -3001,7 +3034,10 @@ protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
 ## Fleet job latency Git observations (`fleet.job-latency.v1`)
 
 `phm fleet job-latency --json` and `phm pulse merge-latency --json` read
-only the local jobs ledger. They use the first non-blank string from
+only the local jobs ledger. Both default to `metrics/jobs.jsonl` under
+an absolute `ASHLR_RUNS_DIR`, or `~/.ashlr-runs` otherwise.
+`--jobs` selects an explicit input. The TypeScript Git observers append to
+the same default ledger. The reports use the first non-blank string from
 `job|job_id|jobId|id` and `event|type|kind`, trim both values, and
 match event names case-insensitively. Timestamps follow the shared
 jobs-ledger parser, including space-separated datetimes with UTC offsets.
@@ -3013,7 +3049,11 @@ job remain eligible. Batch member rows
 still contribute their own recorded boundaries. Excluded rows do not
 count as ignored events. Merge and close verdicts across
 `outcome|state|status|phase|result|conclusion` take precedence over a publish
-claim, even when that claim is carried in an earlier field. A phase is
+claim, even when that claim is carried in an earlier field. A terminal receipt
+that names the publish event or comes from the metrics outcomes reconciler
+requires a parseable `mergedAt` or `closedAt` matching its verdict. If that
+timestamp is missing or invalid, the receipt still contributes its PR identity
+as undated evidence. A phase is
 unmeasured when a recorded launch falls
 after its start and at or before its end, or when a launch has no usable
 timestamp. A launch tied with the start also makes the phase unmeasured
@@ -3224,7 +3264,12 @@ Routing (additive): `parts` gains optional `orders` (`OrderTraceV1 | null`,
 from `readOrderTrace`), messages gain the kinds `order` and `routing` (keys
 `order:<id>`, `routing:<id>`), `sources` gains `orders`, the module exports
 `THREAD_ORDERS_SHOWN` and `THREAD_ROUTED_SHOWN`, and `readSessionThread`
-takes an injectable `readOrders`.
+takes an injectable `readOrders`. `OrderTraceV1` gains the optional key
+`inboxTailTruncated` (true only when the inbox read covered just the bounded
+tail of MASON-INBOX.md): `sources.inbox` then reports `'degraded'` — bounded
+coverage, not a failed read — while the orders the window did observe still
+list, and consumers that can use partial data name the bound as "may be
+incomplete" rather than "could not be read".
 Reply (additive): the document gains a last top-level key
 `reply: {to: 'leader' | 'job' | 'none', mention: string | null, hint: string}`,
 built by the pure `sessionReply(session | null)` that the new import-free
@@ -4907,7 +4952,7 @@ with a `reason`); they never throw for bad input or storage faults.
 `postLabelMessage`, `sendHandoff`, `sendWakeRequest`, `announceWork`,
 `updateWorkStatus` (all `Promise<UnifiedSendResult>`: `posted|duplicate` with `id`,
 `cursor`, `to`, `wake`, or a refusal with `reason`; the posted shape may also
-carry `claimHoldersWoken` and `claimHolders`; the three conversational sends accept `replyTo`,
+carry `claimHoldersWoken`, `claimHolders` and `statusRecorded`; the three conversational sends accept `replyTo`,
 stamped as the body's `inReplyTo` citation after the same printable-label
 check `thread` gets, and `kind` — `note` or `context`, the v2 conversational
 body kind `postLabelMessage` already exposed, now shared by all three so a
@@ -5041,7 +5086,17 @@ every registered spelling of one identity through the same matcher and
 exact-label fallback, composing with `from` so a sender both included
 and excluded matches nothing — the drop runs inside the queue-tail
 match, so `matched` stays the count the whole filter set accepts, with a
-malformed exclusion answering `invalid`; `filter.with` keeps only the
+malformed exclusion answering `invalid`; `filter.to` keeps only hints
+addressed to one ref through the same `agentRefAddressMatcher`
+identity-label rule `filter.from` applies on the sender side — a handle,
+`agent:<handle>`, stable id or alias matching every label of that
+identity, an unresolvable ref or unreadable registry keeping
+exact-label matching — decided on the hint row's own `to` label inside
+the same queue-tail match, so it needs no referent resolution, counts
+in `matched` with the rest, composes with the addressee scope (on the
+addressed read it intersects the agent's own addressing, so a different
+addressee is an honest empty page) and with every other filter, with a
+malformed addressee answering `invalid`; `filter.with` keeps only the
 two-way exchange the addressee and one peer name — the same pairwise
 rule `readAgentInbox`'s `with` applies, decided on the hint row's own
 `to`/`from` endpoints: the `to` must resolve to the queried identity's
@@ -5139,9 +5194,10 @@ each row's own `to` naming its addressee; the ok page carries
 `scope:'fleet'`, `wakes`, `matched`, `truncated` and `skipped` under the
 same queue-tail semantics `readAgentWakes` documents — `skipped` the
 verified damaged-row count inside the observed window — and the same
-`job`/`from`/`excludeFrom`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
-and resolves referents identically — sender matchers resolve through
-the registry with exact-label fallback, `with` names no addressee on
+`job`/`from`/`excludeFrom`/`to`/`with`/`channel`/`topic`/`contains`/`priority`/`before`/`thread`/`inReplyTo`/`bodyKind`/`result`/`id` filter set validates
+and resolves referents identically — sender and addressee matchers resolve through
+the registry with exact-label fallback, `to` keeps only hints addressed
+to one ref on the hint's own `to` label, `with` names no addressee on
 the fleet read so the agent side of the pair can never be proven and
 every hint fails the match — an honest empty page (`matched: 0`),
 never a widened one, the same rule `readAgentConversations`' `with`
@@ -5473,12 +5529,15 @@ resulting `filter` to `readUnifiedInbox`, echoing the report's applied
 value is a 400, never a silently ignored filter.
 Every send is one `appendBusInbox` post; wakes go through `createBusWakeHook`.
 `announceWork(WorkAnnouncementInput)` posts a schema-checked v2 `work.post` to
-`DEFAULT_WORK_ADDRESS` (`leaders`, overridable per send) at P2 with a 7-day
+`DEFAULT_WORK_ADDRESS` (`leaders`, overridable per send — the `to` label
+refuses `bus.dead-letter`, the transport sink only the router files letters
+under) at P2 with a 7-day
 TTL; its provider is the explicit input or the sender identity's newest
 runtime provider (`runtimeProvider`), and it refuses `conflict` when the live
 feed already shows the job id. `updateWorkStatus(WorkStatusInput)` posts a
 v2 `work.status` only for a job the feed shows, and only from the identity
-that announced it (resolved through any of its labels). Both read
+that announced it (resolved through any of its labels), under the same `to`
+rule. Both read
 `readBusWorkFeed` before appending and propagate a refused, retryable,
 invalid or unavailable feed as a refusal — they never post unchecked and never
 dispatch, claim or execute. A terminal `work.status` (`done`, `failed`,
@@ -5488,15 +5547,16 @@ claim owner whose coordination keys overlap the job's claim keys — capped at
 poster's own identity, and suppressed by `--no-wake`; the posted result's
 `claimHoldersWoken` counts hints present afterwards and `claimHolders` the
 full distinct live-holder total before the cap, so a bounded fan-out never
-reads as complete — both `null` when the claim table is unreadable. `sendWakeRequest(WakeRequestInput)` posts a
+reads as complete — both `null` when the claim table is unreadable. `updateWorkStatus` also records the job's latest status in the shared coordination `statuses` table (`setWorkStatus`) on a newly-posted envelope — the durable per-job registry `claimBoard` returns and `agents bus status` counts beside live claims, surviving feed retention. `announceWork` does not record: `queued` is already the feed's projection of `work.post`, and a locked coordination write on every announcement is too costly for a state the feed already shows. A duplicate post adds no cursor so it never overwrites a newer feed status with a stale one, and the posted result's `statusRecorded` reports the write (`true` written, `false` on a definitive refusal such as a full store, `null` when the outcome is unknown). A store fault never fails the posted send. `sendWakeRequest(WakeRequestInput)` posts a
 schema-checked v2 `wake` body to `agent:<handle>` for a registered recipient
 and always records the routing-only wake hint for that same address — the
 body's purpose is the hint, so `wake: false` is refused — with `reason` capped
 at 512 characters and an optional `jobId` that only threads the message, never
 a feed lookup. `postLabelMessage(LabelPostInput)` posts a schema-checked v2
 `note` (or `context` with `kind`) to any printable routing label outside
-`RESERVED_PREFIXES` — the sink/topic mail the identity and channel verbs
-cannot carry — under the same registered-sender, scrub, wake and dedupe rules;
+`RESERVED_PREFIXES` and the `bus.dead-letter` transport sink — the
+sink/topic mail the identity and channel verbs cannot carry — under the
+same registered-sender, scrub, wake and dedupe rules;
 a `to` that resolves to a registered identity — any of its labels, exact
 first then lowercase — lands in its inbox as
 legacy mail.
@@ -6053,6 +6113,16 @@ an optional `asOfMs` report time in epoch milliseconds. It defaults to the
 current time and anchors the lookback and both endpoints of the skill-use
 and post-merge observation windows. Direct dispatch and agent-action ledger
 reads use the same cutoff.
+
+`ReadSkillRecordsOptions.asOfMs` supplies an optional inclusive upper
+timestamp bound to bounded `readSkillUseEvents` and
+`readSkillUseEventsWithDiagnostics` reads. Later UTC partitions and
+later receipts are excluded before partition and eligible-event limits
+and replay checks. The option applies only to bounded skill-use reads.
+Bounded skill ledger reads in `src/core/fleet/skill-records.ts` accept the
+same inclusive `asOfMs` in epoch milliseconds. Together with `sinceMs`,
+it limits eligible daily partitions and rows before evidence caps and
+skill-use deduplication. Complete lifecycle reads ignore time bounds.
 
 `readDispatchProductionEventsDetailed(opts?)` and
 `readDispatchProductionEvents(opts?)` accept an optional inclusive `asOfMs`

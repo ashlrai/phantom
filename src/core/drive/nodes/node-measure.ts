@@ -8,9 +8,10 @@
  * calls. Every command or file failure becomes null.
  *
  * Process table: `/bin/ps` first (pid, ppid, rss, %cpu, short name). Some
- * sandboxed lanes are denied ps; on macOS they fall back to `pgrep -l .` for
- * short names, `pgrep -P` for each harness tree and `footprint` for physical
- * footprint per process (no CPU column there, see capacity-model.ts).
+ * sandboxed lanes are denied ps; they fall back to `pgrep -l .` for short
+ * names and `pgrep -P` for each harness tree — on macOS `footprint` reads
+ * physical footprint per process, on Linux `/proc/<pid>/status` VmRSS does
+ * (neither source has a CPU column, see capacity-model.ts).
  *
  * Memory telemetry: macOS reads vm_stat, memory_pressure and sysctl; Linux
  * reads /proc/meminfo (MemAvailable, swap), /proc/pressure/memory PSI `some
@@ -72,7 +73,7 @@ export interface MeasureOptions {
   node?: string;
   /** CPU utilisation window. */
   cpuWindowMs?: number;
-  /** Parallel footprint probes on the fallback path. */
+  /** Parallel per-process probes (footprint or /proc status) on the fallback path. */
   footprintConcurrency?: number;
 }
 
@@ -110,6 +111,14 @@ export function parseFootprint(text: string | null): number | null {
   const m = text?.match(/phys_footprint:\s+(\d+) B\b/) ?? text?.match(/Footprint:\s+(\d+) B\b/);
   const n = m ? Number(m[1]) : NaN;
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/** `/proc/<pid>/status` `VmRSS: <n> kB` → resident bytes; null when absent. */
+export function parseProcStatusRss(text: string | null): number | null {
+  const n = Number(text?.match(/^VmRSS:\s+(\d+)\s+kB\s*$/m)?.[1]);
+  if (!Number.isSafeInteger(n) || n < 0) return null;
+  const bytes = n * 1024;
+  return Number.isSafeInteger(bytes) ? bytes : null;
 }
 
 /** `vm_stat` cumulative swapouts counter (memguard's growth signal). */
@@ -152,9 +161,24 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>
   return out;
 }
 
-/** macOS fallback when ps is denied: harness trees only, physical footprint per process. */
-async function pgrepFootprintRows(io: MeasureHost, concurrency: number): Promise<{ rows: ProcessRow[]; children: Map<number, number[]> } | null> {
-  const list = async () => parsePgrepList(await io.run('/usr/bin/pgrep', ['-l', '.'], 5_000));
+/** Shared pgrep tree walk for the ps-denied fallback: kernel names from
+ * `pgrep -l`, children from `pgrep -P`, per-process memory from `memOf`.
+ * `pgrepCandidates` are absolute paths tried in order — the first that
+ * answers the listing is used for every later call (procps-ng installs
+ * pgrep at /usr/bin on usrmerge systems and /bin elsewhere). Rows carry no
+ * ppid: ancestry is unprovable, exactly like every pgrep fallback. */
+async function pgrepTreeRows(io: MeasureHost, concurrency: number,
+  pgrepCandidates: readonly string[], memOf: (pid: number) => Promise<number | null>,
+): Promise<{ rows: ProcessRow[]; children: Map<number, number[]> } | null> {
+  let pgrep: string | null = null;
+  const list = async () => {
+    if (pgrep !== null) return parsePgrepList(await io.run(pgrep, ['-l', '.'], 5_000));
+    for (const candidate of pgrepCandidates) {
+      const text = await io.run(candidate, ['-l', '.'], 5_000);
+      if (text !== null) { pgrep = candidate; return parsePgrepList(text); }
+    }
+    return null;
+  };
   const listed = await list();
   if (!listed?.length) return null;
   const names = new Map(listed.map(r => [r.pid, r.name]));
@@ -163,7 +187,7 @@ async function pgrepFootprintRows(io: MeasureHost, concurrency: number): Promise
   // Breadth-first, one `pgrep -P <pid>` per member so every child keeps its parent.
   let frontier = [...members];
   for (let depth = 0; frontier.length && depth < 16; depth++) {
-    const found = await pool(frontier, concurrency, async pid => parsePids(await io.run('/usr/bin/pgrep', ['-P', String(pid)], 5_000)));
+    const found = await pool(frontier, concurrency, async pid => parsePids(await io.run(pgrep!, ['-P', String(pid)], 5_000)));
     const next: number[] = [];
     frontier.forEach((pid, i) => {
       children.set(pid, found[i]!);
@@ -172,8 +196,7 @@ async function pgrepFootprintRows(io: MeasureHost, concurrency: number): Promise
     frontier = next;
   }
   const pids = [...members].sort((a, b) => a - b);
-  const mems = await pool(pids, concurrency, async pid =>
-    parseFootprint(await io.run('/usr/bin/footprint', ['--noCategories', '-f', 'bytes', '-p', String(pid)], 20_000)));
+  const mems = await pool(pids, concurrency, memOf);
   // A process that exited during the probe is dropped; one still alive but unreadable stays null,
   // which leaves its harness unmeasured instead of under-counted.
   const alive = new Set((await list())?.map(r => r.pid) ?? []);
@@ -183,6 +206,26 @@ async function pgrepFootprintRows(io: MeasureHost, concurrency: number): Promise
     rows.push({ pid, ppid: null, name: names.get(pid) ?? '?', memBytes: mems[i] ?? null, cpuPercent: null });
   });
   return { rows, children };
+}
+
+/** macOS fallback when ps is denied: harness trees only, physical footprint per process. */
+async function pgrepFootprintRows(io: MeasureHost, concurrency: number): Promise<{ rows: ProcessRow[]; children: Map<number, number[]> } | null> {
+  return pgrepTreeRows(io, concurrency, ['/usr/bin/pgrep'], async pid =>
+    parseFootprint(await io.run('/usr/bin/footprint', ['--noCategories', '-f', 'bytes', '-p', String(pid)], 20_000)));
+}
+
+/** Linux fallback when ps is denied: the same pgrep tree walk, resident
+ * memory from /proc/<pid>/status VmRSS. VmRSS counts shared pages in every
+ * process that maps them, so a tree total can exceed its physical footprint —
+ * conservative for admission, never under-counted. Needs io.readFile; without
+ * it the source stays 'unavailable' rather than claim a /proc read it cannot do. */
+async function pgrepProcRows(io: MeasureHost, concurrency: number): Promise<{ rows: ProcessRow[]; children: Map<number, number[]> } | null> {
+  const readFile = io.readFile;
+  if (!readFile) return null;
+  return pgrepTreeRows(io, concurrency, ['/usr/bin/pgrep', '/bin/pgrep'], async pid => {
+    try { return parseProcStatusRss(await readFile(`/proc/${pid}/status`)); }
+    catch { return null; }
+  });
 }
 
 /** One full measurement. CPU busy % is sampled over `cpuWindowMs` (default 1s). */
@@ -215,6 +258,9 @@ export async function measureNode(options: MeasureOptions = {}): Promise<NodeSna
   } else if (mac) {
     const fallback = await pgrepFootprintRows(io, options.footprintConcurrency ?? 12);
     if (fallback) { source = 'pgrep+footprint'; sessions = harnessSessions(fallback.rows, fallback.children); }
+  } else if (linux) {
+    const fallback = await pgrepProcRows(io, options.footprintConcurrency ?? 12);
+    if (fallback) { source = 'pgrep+proc'; sessions = harnessSessions(fallback.rows, fallback.children); }
   }
   await io.sleep(Math.max(0, (options.cpuWindowMs ?? 1_000)));
   const after = io.cpus();

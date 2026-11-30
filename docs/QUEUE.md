@@ -340,6 +340,11 @@ phm pool admission --json
 
 ## Utilization and unfed capacity
 
+The Leader board's `queueDepthByTier` groups parsed ready rows under `frontier`,
+`work`, `mid`, `fast`, and the legacy `low` tier. Rows with missing or
+unrecognized tiers count under `unknown`, including experimental `bet:` tiers.
+The entire field is `null` when `ready.tsv` is unavailable.
+
 `phm fleet autopilot --once --json` requires a healthy `ready.tsv` read to
 identify starved lanes or propose restock. When that read is missing or
 degraded, per-lane `ready` stays null. The dispatcher’s `queued` count remains
@@ -370,6 +375,10 @@ For utilization, starvation and restock, autopilot uses the lower of the
 configured lane target and the last fresh tick's launch target (which includes
 any controller shed). A target decrease can suppress a recommendation before
 the next tick. A higher target needs dispatcher confirmation.
+For `codex-local`, measured free memory bounds additional starts. Autopilot
+adds the workers that fit in free memory to the dispatcher’s running count
+before applying that bound to the lane target. If either count is unknown,
+autopilot uses the available dispatcher and configuration evidence alone.
 
 Autopilot reports empty ready queues against lane-local headroom. A restock
 proposal is limited to the smaller of that headroom and the remaining shared
@@ -520,6 +529,10 @@ The separate `resourcePlan` comparison uses the same advisory lane targets as
 `phm resources plan` and shows how many additional slots lack waiting rows
 hinted to that lane. The advisory `unfedSlots` count stays null when plan
 capacity is unknown, dispatcher status is stale, or `ready.tsv` is missing.
+When the resource planner has an eligibility view of the ready queue, only
+lanes covered by that view can reserve shared slots. A lane outside the view
+can display its dispatcher queue count, but that count cannot establish
+eligible demand or a positive slot recommendation.
 Both the lane hint counts and the total waiting work for this comparison count
 each job once, using its first valid row in the same `ready.tsv` read.
 An observed empty ready file yields zero
@@ -533,7 +546,8 @@ hinted-to-chosen lane. An override counts when its endpoints match the
 decision's declared preference and chosen lane, and those lanes differ.
 Both lane fields must contain a valid lane or an explicit null. Null
 `preferred_lane` records open work and null `chosen_lane` records an unrouted
-decision. The dispatcher's `invalid_requirements` receipt records an unrouted
+decision. If global admission clears the chosen lane, the job counts as
+unrouted even when the journal retains its proposed override. The dispatcher's `invalid_requirements` receipt records an unrouted
 decision with no `preferred_lane`, because validation failed before the hint
 could be read. It can supersede an earlier decision for the same job. Other
 rows with missing or malformed lane fields are skipped before selecting the
@@ -700,6 +714,10 @@ The Leader records these targets and the projected unused quota per deadline
 on the Fleet Board. On a live tick it may also re-hint eligible READY rows
 toward under-target included lanes, earliest verified deadline first. A
 supported reset proposal may affect that order, but does not spend a reset.
+Before moving a hint, the Leader caps the plan's lane target by the dispatcher
+tick's configured target, its effective launch target when valid, and any
+valid lower target in the current `queue/slots.json`. A target increase takes
+effect only after the dispatcher reports it.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
 and ready-file locks; it leaves held, parked, retired, exclusive and legacy
 rows without an explicit requirements cell alone. A re-hinted row cannot
@@ -717,6 +735,10 @@ including rows with an empty lane column or an explicit
 `"preferred_lane": null` in the requirements. The first valid READY row in
 file order supplies each job's tier, whether it has a lane hint or is open.
 Open jobs have no per-lane attribution.
+For five-column dispatcher rows, the board uses matching requirements
+envelopes from `router-queue.md` and excludes rows with invalid requirements.
+If the Markdown file is absent, the parser uses the lane column. If the file
+exists but cannot be read within the 32 MiB bound, tier depth is unknown.
 
 The Leader board estimates the number of conflicting PRs from rebase job IDs
 in `ready.tsv`. It includes parked rebase jobs, expands batches into their
@@ -724,6 +746,11 @@ member PRs, and counts each PR once across job IDs. Queuegen's `-retry<N>`
 rebase retries resolve to their base job's PRs — a retry is the same
 conflict, not a new one. References in titles, prompts, and requirements do
 not contribute to the estimate.
+
+The board groups reported tiers by the [router tier vocabulary](#tier-values)
+after trimming whitespace and folding case, and also keeps the legacy `low`
+bucket the ready-queue reader still counts. READY rows with missing or
+unsupported tier labels are counted under `unknown`.
 
 `phm queue` owns the separate `queue.v1` coordination snapshot at
 `~/.ashlr-runs/queue/queue.v1.json`. `--dir <directory>` selects an isolated store.
@@ -1189,7 +1216,10 @@ marks as evidence. The text output adds a per-lane `disk-guarded N`
 clause plus a footer explaining the mark when any row carries one.
 Tolerant ready.tsv dialects are not dispatcher jobs and never count, and
 the mark counts stay `null` when `queue/run` cannot be listed.
-Lanes with `held: true` in the dispatcher snapshot are excluded.
+Lanes with `held: true` in the dispatcher snapshot or an exact lane name in
+the runs directory's whitespace-separated `HOLD` file are excluded. Operator
+holds take effect before the next dispatcher tick. A missing `HOLD` file
+means no operator holds. An unreadable file produces an error and exit 2.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is
 still reported. Legacy snapshots without usable fleet admission evidence
@@ -1364,6 +1394,15 @@ is below its launch target while the admission reason starts with `at_cap`, then
 with the admission running, cap and reason. It exits 1 when any lane has 10 or
 more jobs queued and none running.
 
+`--json` also carries `statusAsOf` (status.json's `last_tick` as ISO-8601, or
+null) and `statusFresh`: the snapshot is fresh only when `last_tick` parses,
+is not in the future, and is within the same two-minute window
+`ashlr fleet unfed` applies. A stale or untimestamped snapshot is still
+reported — flagged, never hidden — as the dispatcher's last published state,
+with the same caveat line after the admission count. Because a verdict drawn
+from a dead tick would read as live, the command exits 2 whenever the
+snapshot is not fresh, alongside missing, unreadable or invalid status.
+
 It also names a lane that has free slots and nothing ready to run on them, the
 reverse case: `claude: 8 free slots, 0 ready rows for 42 min; next step: add work
 for claude`. Those lines come first, followed by the count of READY rows waiting on
@@ -1379,6 +1418,10 @@ The command exits 1 when a lane is starved. The same data is the `starved` objec
 plus read-level `open_rows` — the lane-open READY rows (no lane hint) the market
 may place on eligible executors that accept open work. Open supply keeps a free
 lane that accepts it from reading as starved.
+Usage-journal quota expires at its recorded reset even if the reading's
+freshness deadline is later. Once it expires, remaining quota stays unknown
+unless another source supplies a usable reading, and the expired reading no
+longer suppresses starvation as drained.
 Both ready counts come from a healthy `ready.tsv` read. For dispatcher rows
 without a requirements cell, the lane view resolves the hint from the matching
 `router-queue.md` envelope when present. If the envelope file is absent, it uses
@@ -1418,6 +1461,11 @@ card (Ops, Lanes on this Mac) shows the same line. The Leader posts one chat not
 when a lane has been starved for 30 minutes, at most once per lane every 6 hours,
 and remembers first sightings in `~/.ashlr/vision/leader/starved-lanes.json`. The
 router queue is never written.
+
+Usage-journal quota percentages expire at their recorded reset, even when
+their freshness deadline is later. An expired reading leaves remaining quota
+unknown unless another source supplies a current reading, so it cannot keep a
+lane marked drained after reset.
 
 Each lane in the `fleet.lanes.v1` read also carries one `health` verdict:
 `{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`
@@ -1475,7 +1523,12 @@ Add `--json` for `{ v, failed, groups: [{ error, count, samples, jobs }] }`, or
 # Lane queue counts
 
 Run `phm fleet queue-counts --json` for ready, parked and running counts and
-the oldest wait per lane. `oldestWaitSeconds` covers ready and parked jobs and
+the oldest wait per lane. The fleet-wide `totals.ready` includes lane-open
+(open-hint) READY jobs from the shared work market. Those jobs can go to any
+eligible lane and have no per-lane count. Each job counts once, and its first
+valid READY row determines whether it also counts toward a lane. Per-lane
+ready counts include only jobs with a lane hint. `oldestWaitSeconds` covers
+ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
@@ -1756,6 +1809,10 @@ When merge and close receipts share the latest terminal timestamp for a job,
 the attempt is unscored (`disputed-outcome`) and its measured tokens still
 count. Only a newer dated terminal receipt resolves the dispute. If all
 terminal receipts for a job are undated, the last one in ledger order applies.
+A closed attempt needs a publish event, a published phase, or a recorded
+PR reference to receive the published reward of zero. Without publication
+evidence it stays unscored with reason `publication-unobserved`, and any
+measured tokens still count toward spend.
 The report uses receipts through its generation time, inclusive. Future-dated
 receipts and terminal merge or close timestamps are excluded before PR URL
 ownership is resolved. Receipts without a parseable timestamp remain eligible.
@@ -1788,12 +1845,22 @@ observed quota per token times measured tokens per job, or observed quota per
 finish when token coverage is incomplete. It is a projection, not billing
 attribution: shared accounts can have usage outside Phantom. Missing data stays
 `null`. A fresh snapshot does not guarantee the same resource headroom later.
+The quota sample count is zero only when a covered interval contains no
+matching finishes. It stays `null` without two distinct observation times,
+when the interval starts outside the seven-day finish window, or when the
+retained ledger tail cannot establish coverage back to the first observation.
+These cases also leave quota per job unknown.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
 queue sidecar. The dispatcher uses it for five minutes as a tie-break among
 otherwise eligible lanes at the same deadline, cost posture and fit, favoring
 lanes below their advised concurrency. It cannot raise actual targets or
 bypass holds, spend policy, quota, job constraints, or machine admission.
+
+The expiring-quota rerouter requires a valid configured target for a lane.
+A valid lower `effective_target` from the same dispatcher snapshot tightens
+the launch limit. An absent, invalid or higher ceiling leaves the configured
+target in effect.
 
 ## Is each pool fed?
 

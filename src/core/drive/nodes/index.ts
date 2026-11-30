@@ -223,14 +223,19 @@ export class DriveNodes implements QueueV1 {
     return elected;
   }
 
-  join(nodeId: string, profile?: NodeProfile): NodeSession | null {
-    if (!validId(nodeId)) throw new Error('Invalid drive node ID');
+  private checkedProfile(profile: NodeProfile | undefined): { owners: string[]; caps: string[]; slots?: number; auth?: NodeAuth } | null | undefined {
     if (profile?.slots !== undefined && !validSlots(profile.slots)) throw new Error('Invalid drive slots (integer 0-64)');
     if (profile?.auth !== undefined && !['ok', 'missing', 'unknown'].includes(profile.auth)) throw new Error('Invalid drive auth');
     const extra = profile && { owners: names(profile.owners, validId, 'owner scope'), caps: names(profile.caps, validCap, 'capability'),
       ...(profile.slots === undefined ? {} : { slots: profile.slots }),
       ...(profile.auth === undefined ? {} : { auth: profile.auth }) };
     if (extra && extra.owners.length === 0) throw new Error('Invalid drive owner scope');
+    return extra;
+  }
+
+  join(nodeId: string, profile?: NodeProfile): NodeSession | null {
+    if (!validId(nodeId)) throw new Error('Invalid drive node ID');
+    const extra = this.checkedProfile(profile);
     return this.transaction((state, now) => {
       const existing = state.nodes.find(n => n.nodeId === nodeId);
       if (existing && existing.expiresAt > now) return null;
@@ -239,6 +244,29 @@ export class DriveNodes implements QueueV1 {
       state.nodes = state.nodes.filter(n => n.nodeId !== nodeId);
       state.nodes.push(node);
       return { nodeId, session: node.session };
+    });
+  }
+
+  /** Rejoin an expired node under a caller-refreshed profile — the watch
+   * keep-alive's session-expired recovery. The liveness check and the replace
+   * share one transaction, so the three outcomes are exact: a live record
+   * answers its current session (adopt, never replace — a newer join's profile
+   * stands), an expired record is replaced exactly like `join`, and no record
+   * answers null — a `leave`d node is never resurrected by a racing rejoin.
+   * Returns the session number to beat with, or null when the node is gone. */
+  rejoin(nodeId: string, profile: NodeProfile): number | null {
+    if (!validId(nodeId)) throw new Error('Invalid drive node ID');
+    const extra = this.checkedProfile(profile);
+    if (!extra) throw new Error('Invalid drive owner scope');
+    return this.transaction((state, now) => {
+      const existing = state.nodes.find(n => n.nodeId === nodeId);
+      if (!existing) return null;
+      if (existing.expiresAt > now) return existing.session;
+      const node: NodesState['nodes'][number] = { nodeId, session: nextToken(state), heartbeatAt: now,
+        expiresAt: now + this.nodeTtl, ...extra };
+      state.nodes = state.nodes.filter(n => n.nodeId !== nodeId);
+      state.nodes.push(node);
+      return node.session;
     });
   }
 
@@ -272,9 +300,18 @@ export class DriveNodes implements QueueV1 {
       } else {
         const previousSample = node.capacity?.sampledAtMs;
         // A delayed or future-dated observation must not replace current host admission evidence.
-        if (capacity.sampledAtMs <= now &&
-            (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample)) {
-          node.capacity = structuredClone(capacity);
+        const accepted = capacity.sampledAtMs <= now &&
+          (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample);
+        if (accepted) node.capacity = structuredClone(capacity);
+        // An explicit --slots wins over an accepted sample's measured slots,
+        // except a fresh measured hold, which still advertises zero because
+        // measured incapacity outranks a manual bound. A rejected sample must
+        // not replace a bound already in place (a delayed beat cannot undo a
+        // newer hold); it fills --slots only when the node has not advertised one.
+        if (report?.slots !== undefined) {
+          if (accepted) node.slots = capacity.held !== null ? 0 : report.slots;
+          else if (node.slots === undefined) node.slots = report.slots;
+        } else if (accepted) {
           node.slots = capacity.slots;
         }
       }
@@ -430,8 +467,8 @@ export class DriveNodes implements QueueV1 {
           !this.liveNode(state, worker, now)) return null;
       const node = state.nodes.find(n => sameSession(n, worker))!;
       if (!nodeCanAcceptWork(node, now)) return null;
-      const active = state.jobs.filter(j => j.state === 'running' && j.claim &&
-        j.claim.expiresAt > now && j.claim.nodeId === worker.nodeId && j.claim.session === worker.session).length;
+      const active = state.jobs.filter(j => j.claim !== undefined && sameSession(j.claim, worker) &&
+        actionableClaim(state, j, now)).length;
       if (node.slots !== undefined && active >= node.slots) return null;
       if (state.pool && !nodeCapacityView(state, now).some(h => h.eligibleNodeIds.includes(node.nodeId) && (h.freeSlots ?? 0) > 0)) return null;
       const job = state.jobs.find(j => j.id === jobId);

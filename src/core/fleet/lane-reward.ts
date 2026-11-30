@@ -217,7 +217,9 @@ type ScoredAttempt =
 function scoreAttempt(job: string, attempt: LaneRewardAttempt, deps: LaneRewardDeps): ScoredAttempt {
   if (attempt.outcomeDisputed) return { scored: false, reason: 'disputed-outcome' };
   const merged = attempt.outcome === 'merged';
-  if (!merged && !attempt.published && attempt.outcome !== 'closed') return { scored: false, reason: 'unresolved' };
+  if (!merged && !attempt.published) {
+    return { scored: false, reason: attempt.outcome === 'closed' ? 'publication-unobserved' : 'unresolved' };
+  }
   const tokens = attempt.tokens;
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens <= 0)
     return { scored: false, reason: 'invalid-usage' };

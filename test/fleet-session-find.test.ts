@@ -110,6 +110,16 @@ describe('fleet.session-find.v1', () => {
     expect((await find('a')).gaps).toEqual([LEADER_GAP, 'Nothing to search for: give at least one word of two characters or more.']);
     const unread = buildSessionFind(buildLiveSessions(null, NOW), { sessionsRead: false, bus: null, activity: new Map() }, ['pass'], NOW);
     expect(unread).toMatchObject({ results: [], counts: { sessions: 0, searched: 0, found: 0 }, sources: { sessions: 'unavailable' }, gaps: ['Sessions unknown: the session list could not be read.'] });
+    // A tail-truncated order trace is degraded coverage, not unreadable: routing
+    // is still searched and the bound is named as a gap, never "not searched".
+    const windowed = await find('pass', { orders: {
+      v: 1, generatedAt: ago(0),
+      sources: { inbox: 'degraded', prompts: 'healthy', publishes: 'healthy', queue: 'healthy' },
+      inboxTailTruncated: true, orders: [],
+    } });
+    expect(windowed.sources.orders).toBe('available');
+    expect(windowed.gaps).toContain('Routing may be incomplete: the order trace covered only the recent inbox tail.');
+    expect(windowed.gaps).not.toContain('Routing not searched: the order trace could not be read.');
     const crowd = Array.from({ length: FIND_SESSIONS_MAX + 2 }, (_, n) => session(`RQ-N${n}`));
     const capped = buildSessionFind(await liveList(crowd), { sessionsRead: true, bus: bus([]), activity: new Map() }, ['rq-n1'], NOW);
     expect(capped.counts).toMatchObject({ sessions: FIND_SESSIONS_MAX + 3, searched: FIND_SESSIONS_MAX });
