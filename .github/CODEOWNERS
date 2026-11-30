@@ -322,6 +322,7 @@
 /test/claude-api-grant.test.ts @masonwyatt23
 /test/claude-json-control-characters.test.ts @masonwyatt23
 /test/cleanup-lock-identity.test.ts @masonwyatt23
+/test/cli-devin-signals.test.ts @masonwyatt23
 /test/cli-json-first-run.test.ts @masonwyatt23
 /test/cli-mirror-args.test.ts @masonwyatt23
 /test/cloud-api-scheduler.test.ts @masonwyatt23
@@ -398,6 +399,7 @@
 /test/devin-lane-315.test.ts @masonwyatt23
 /test/devin-lane-adapter-contracts.test.ts @masonwyatt23
 /test/devin-pr-review.test.ts @masonwyatt23
+/test/devin-review-signal-report.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
 /test/disk-gate.test.ts @masonwyatt23
 /test/dispatch-router-310b.test.ts @masonwyatt23
