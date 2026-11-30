@@ -757,7 +757,7 @@ describe('CI baseline evidence', () => {
         stderr: '',
       };
     });
-    expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'missing-or-capped-runs' }]);
+    expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'no-head-verifiable-runs' }]);
   });
   it('keeps unlisted pull_request workflows as head-check evidence', async () => {
     // The exclusion is basename-scoped: an advisory-looking workflow the

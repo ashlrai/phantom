@@ -197,9 +197,9 @@ describe('cmdHelp routing', () => {
     // sit in different halves of the entry (cmd vs desc), so a contiguous
     // substring search can never find it.
     expect(await cmdHelp(['--search', 'join computer'])).toBe(0);
-    expect(output()).toContain('node join|beat|enqueue|plan|pull|complete|status');
+    expect(output()).toContain('node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave');
     expect(await cmdHelp(['--search', 'computer join'])).toBe(0);
-    expect(output()).toContain('node join|beat|enqueue|plan|pull|complete|status');
+    expect(output()).toContain('node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave');
   });
 
   it('help --search still requires every word, so unrelated rows stay out', async () => {
