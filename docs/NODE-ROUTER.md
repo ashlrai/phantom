@@ -176,7 +176,9 @@ pack but carries no task text — every non-`codex-file` pack, since only
 `codex-file` jobs embed instructions — gets its own note: the pull says the
 pack's work is defined by the runner contract outside the job record, so a
 node that cannot run that pack releases it instead of hunting for a prompt
-that was never sent.
+that was never sent. The claim's lease slides 30 seconds from the last renew;
+when the job carries work the text names `renew --watch`, and a `--json` pull
+carries that same keep-alive as `next` on every successful claim.
 
 `phm node plan` prints one `job -> node` line per routable job, or `nobody`
 with the fix when no live node can take it. With `--owner`, the preview shows

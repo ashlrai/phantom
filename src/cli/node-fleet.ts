@@ -1046,6 +1046,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
       }
     }
+    // A claimed job's lease slides 30 s from the last renew. Text output names
+    // `renew --watch` when the job carries work; --json pullers get the same
+    // keep-alive as `next` on every successful claim, the way join hands beat
+    // keepers theirs. This stays in the CLI layer: runNodeFleet is shared with
+    // the SSH endpoint and pool replies carry their own fields.
+    if (verb === 'pull' && out['pulled'] === true) {
+      const claim = out['claim'] as { jobId: string; nodeId: string; session: number; token: number; leaderToken: number };
+      out['next'] = `phm node renew --job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session}`
+        + ` --token ${claim.token} --leader-token ${claim.leaderToken} --watch`;
+    }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
     // `phm node plan` routes, so name that assignment — a node id, or the plan's
     // own fix when no live node can take it — instead of leaving the first

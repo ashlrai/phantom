@@ -1704,6 +1704,28 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
+  it('a json pull names the renew --watch keep-alive as next, and an empty pull does not', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      const session = String(joined['session']);
+      executeNodeFleet('enqueue', ['--job', 'job', '--owner', 'o'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
+      const pulled = JSON.parse(lines.at(-1)!) as { pulled: boolean; claim: { jobId: string; token: number; leaderToken: number }; next?: string };
+      expect(pulled.pulled).toBe(true);
+      // `next` is the keep-alive the lease needs while work runs past the
+      // 30-second window — the same hint join gives beat keepers.
+      expect(pulled.next).toBe(`phm node renew --job job --node worker --session ${session}`
+        + ` --token ${pulled.claim.token} --leader-token ${pulled.claim.leaderToken} --watch`);
+      // Nothing claimed means no lease to keep alive: no next on an empty pull.
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session, '--json'], { store })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).next).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('text output names outcomes in plain words', () => {
