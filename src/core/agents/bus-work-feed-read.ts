@@ -6,7 +6,7 @@ import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor,
   type WorkFeedResult, type WorkFeedResultCitation } from './bus-work-feed.js';
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity } from './bus-identity.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { repoSlugSchema } from './bus-v2-schema.js';
+import { claimKeysOverlap, repoSlugSchema } from './bus-v2-schema.js';
 import type { Participant, WorkDispatch, WorkJob, WorkResultOutcome } from './bus-v2-schema.js';
 
 /** One live coordination lease blocking a job's declared claim key. */
@@ -117,6 +117,21 @@ export function busWorkFeedHoldIndex(claims: BusWorkFeedClaims | undefined): {
     holdsByJob.set(hold.jobId, rows);
   }
   return { coverage, heldByJob, holdsByJob };
+}
+
+/**
+ * The ids of the feed jobs one held claim key provably overlaps — the same
+ * `claimKeysOverlap` verdict `claim list --jobs`/`--job` joins full
+ * coordination rows through (`coordinationRowBlocks` reduces to exactly this
+ * rule for every non-team origin), decided on claim-key text alone. A ref
+ * that parses to no claim kind — a `team:` or `board:` row whose scope lives
+ * in target fields a handoff record does not carry — cites nothing rather
+ * than a guessed job, and an empty job list cites nothing.
+ */
+export function busWorkFeedJobIdsBlockedByKey(
+  jobs: readonly Pick<BusWorkFeedJob, 'id' | 'claimKeys'>[], claimKey: string,
+): string[] {
+  return jobs.filter(job => job.claimKeys.some(key => claimKeysOverlap(claimKey, key))).map(job => job.id);
 }
 
 export type BusWorkFeedReadResult =

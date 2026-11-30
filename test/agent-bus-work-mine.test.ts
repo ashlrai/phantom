@@ -6527,6 +6527,32 @@ describe('seats section', () => {
     expect(missed).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
   });
 
+  it('matches bus-claim handoffs under --job through announced feed claim-key overlap', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    writeSeatStore(home, [seatRecord('helper', 'atlas')], { helper: draining(options.clock.now) });
+    claim(options, 'queue:RQ-SEAT-1', 'atlas', 'test:atlas-1', options.clock.now);
+    await announce(options, 'nova', 'RQ-SEAT-1', ['queue:RQ-SEAT-1']);
+    await announce(options, 'nova', 'RQ-SEAT-2', ['repo:a/b']);
+
+    // The seat's `queue:RQ-SEAT-1` claim provably overlaps the announced
+    // job's declared key — the same verdict `claim list --job` applies — so
+    // the pending handoff is work the job filter must find.
+    const hit = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), job: 'RQ-SEAT-1' });
+    expect(hit).toMatchObject({ status: 'ok', matched: 1 });
+    if (hit.status !== 'ok') throw new Error('unreachable');
+    expect(hit.seats[0]!.handoffs.map(h => `${h.work.kind}:${h.work.ref}`)).toEqual(['bus-claim:queue:RQ-SEAT-1']);
+
+    // A job whose declared keys the claim does not overlap stays out, and a
+    // claim key no announced job declares cites nothing.
+    const miss = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), job: 'RQ-SEAT-2' });
+    expect(miss).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+    const unannounced = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), job: 'RQ-GHOST' });
+    expect(unannounced).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
+  });
+
   it('busWorkMineSeatsFromPlan keeps only denoted eligible seats with pending records', () => {
     const handoff = (kind: 'node-job' | 'bus-claim', ref: string, id = `${kind}:${ref}`) => ({
       schema: 'phantom-bot-handoff.v1' as const, handoffId: id, seatId: 's',
@@ -6552,6 +6578,17 @@ describe('seats section', () => {
     expect(byJob).toMatchObject({ status: 'ok', matched: 1, truncated: false });
     if (byJob.status !== 'ok') throw new Error('unreachable');
     expect(byJob.seats[0]!.handoffs.map(h => `${h.work.kind}:${h.work.ref}`)).toEqual(['node-job:J-1']);
+
+    // With the caller's claim-key citation a `bus-claim` ref matches the feed
+    // jobs its key provably blocks; without one claim keys stay uncited.
+    const cited = busWorkMineSeatsFromPlan(plan, denotes, 'RQ-SEAT-1', undefined,
+      key => key === 'repo:a/b' ? ['RQ-SEAT-1'] : []);
+    expect(cited).toMatchObject({ status: 'ok', matched: 1, truncated: false });
+    if (cited.status !== 'ok') throw new Error('unreachable');
+    expect(cited.seats[0]!.handoffs.map(h => `${h.work.kind}:${h.work.ref}`)).toEqual(['bus-claim:repo:a/b']);
+    const citedMiss = busWorkMineSeatsFromPlan(plan, denotes, 'RQ-SEAT-2', undefined,
+      key => key === 'repo:a/b' ? ['RQ-SEAT-1'] : []);
+    expect(citedMiss).toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });
 
     expect(busWorkMineSeatsFromPlan(plan, denotes, 'J-404'))
       .toEqual({ status: 'ok', matched: 0, seats: [], truncated: false });

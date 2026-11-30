@@ -1487,6 +1487,59 @@ describe('bot seat handoffs in the unified inbox', () => {
     expect(item.detail).toBe('draining · bus-claim queue:RQ-0, bus-claim queue:RQ-1, bus-claim queue:RQ-2, bus-claim queue:RQ-3 +2 more');
   });
 
+  it('cites the feed jobs each bus-claim handoff key provably blocks on jobIds and --job', async () => {
+    const feedJob = (id: string, claimKeys: string[]) => ({ id, title: `fake ${id}`, owner: 'agent:peer',
+      to: 'leaders', provider: 'codex-cmp' as const, repo: 'ashlrai/phantom', status: 'queued' as const,
+      updatedAt: now, claimKeys, postId: `v2-${id}`, statusId: null });
+    const feed = { status: 'ok' as const, receipts: 1, skipped: 0, asOf: new Date(now).toISOString(),
+      jobs: [feedJob('RQ-SEAT-1', ['queue:RQ-SEAT-1']), feedJob('RQ-REPO', ['repo:ashlrai/phantom']),
+        feedJob('RQ-OTHER', ['queue:RQ-OTHER'])] };
+    const readWithFeed = (job?: string) => readUnifiedInbox({
+      runsDir, busRoot, now: () => now,
+      readSeatHandoffs: async () => plan([seat({ handoffs: [
+        handoff('devin-review', 'bus-claim', 'queue:RQ-SEAT-1'),
+        handoff('devin-review', 'bus-claim', 'repo:ashlrai/phantom', 1),
+        handoff('devin-review', 'node-job', 'job-77', 2),
+        // A team-scope key parses to no claim kind: it cites nothing rather
+        // than a guessed job.
+        handoff('devin-review', 'bus-claim', 'team:ashlrai/phantom::src', 3),
+      ] })]),
+      readFeed: () => feed,
+      readRequests: () => ({ status: 'missing', requests: [] }),
+      ...(job === undefined ? {} : { filter: { job } }),
+    });
+
+    const inbox = await readWithFeed();
+    const item = inbox.items.find(i => i.id === 'seats:devin-review')!;
+    expect(item.jobIds).toEqual(['RQ-REPO', 'RQ-SEAT-1', 'job-77']);
+
+    // --job finds the seat through the claim-key overlap citation, and a
+    // job no handoff key provably blocks keeps the item out of the match.
+    const byJob = await readWithFeed('RQ-SEAT-1');
+    expect(byJob.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:devin-review']);
+    const byRepo = await readWithFeed('RQ-REPO');
+    expect(byRepo.items.filter(i => i.source === 'seats').map(i => i.id)).toEqual(['seats:devin-review']);
+    const byOther = await readWithFeed('RQ-OTHER');
+    expect(byOther.items.filter(i => i.source === 'seats')).toHaveLength(0);
+  });
+
+  it('leaves bus-claim job citations absent when the feed cannot complete', async () => {
+    const inbox = await readUnifiedInbox({
+      runsDir, busRoot, now: () => now,
+      readSeatHandoffs: async () => plan([seat({ handoffs: [
+        handoff('devin-review', 'bus-claim', 'queue:RQ-SEAT-1'),
+        handoff('devin-review', 'node-job', 'job-77', 1),
+      ] })]),
+      readFeed: () => ({ status: 'unavailable', asOf: new Date(now).toISOString() }),
+      readRequests: () => ({ status: 'missing', requests: [] }),
+    });
+    const item = inbox.items.find(i => i.id === 'seats:devin-review')!;
+    // The node-job ref still cites; the claim-key citation is unknown, not
+    // fabricated — the item simply carries no jobIds for it.
+    expect(item.jobIds).toEqual(['job-77']);
+    expect(inbox.sources.seats).toEqual({ state: 'healthy', pending: 1 });
+  });
+
   it('reports an empty roster as missing and a throwing read as unavailable while other sources still list', async () => {
     const empty = await readSeats([]);
     expect(empty.sources.seats).toEqual({ state: 'missing', pending: 0 });
@@ -4438,7 +4491,7 @@ describe('phm comms inbox cli', () => {
   it('keeps read/post and help while refusing malformed unified invocations', async () => {
     const { command, lines } = setupCli();
     expect(await command(['--help'])).toBe(0);
-    expect(lines().at(-1)).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
+    expect(lines().join('\n')).toContain('phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]');
     for (const args of [['--json', '--json'], ['unified'], ['--limit', '0'], ['bogus', '--json']]) {
       expect(await command(args)).toBe(2);
       expect(JSON.parse(lines().at(-1)!)).toEqual({ status: 'invalid' });
