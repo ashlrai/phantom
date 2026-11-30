@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -208,6 +208,23 @@ describe('recordPatchFrame', () => {
     }
     expect(frame(99, `PATCH-BEGIN open-x 1 ${SHA}`)).toMatchObject({ outcome: 'refused' });
   });
+
+  it('defers a begin when the open-transfer listing cannot be read', () => {
+    // A writable-but-unreadable open dir is the one listing failure that
+    // still lets writes land, so it is the case that proves the cap check
+    // fails closed; chmod cannot restrict root or Windows, so the case
+    // cannot be produced there and the test returns without asserting.
+    if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) return;
+    expect(frame(1, `PATCH-BEGIN seed-1 1 ${SHA}`)).toMatchObject({ outcome: 'consumed' });
+    const openPath = join(patches(), 'open');
+    chmodSync(openPath, 0o333);
+    try {
+      expect(frame(2, `PATCH-BEGIN cap-1 1 ${SHA}`)).toMatchObject({ handled: true, outcome: 'unavailable', id: 'cap-1' });
+      expect(existsSync(join(openPath, 'cap-1.json'))).toBe(false);
+    } finally { chmodSync(openPath, 0o700); }
+    // The deferred row was never marked handled: the same frame retries cleanly.
+    expect(frame(2, `PATCH-BEGIN cap-1 1 ${SHA}`)).toMatchObject({ outcome: 'consumed' });
+  });
 });
 
 describe('sweepPatchTransfers', () => {
@@ -230,12 +247,32 @@ describe('sweepPatchTransfers', () => {
     expect(sweepPatchTransfers({ runsDir, now: () => NOW })).toMatchObject({ state: 'healthy', expired: 1, open: 0 });
     expect(receipt('t-1')).toMatchObject({ outcome: 'rejected', reason: 'corrupt-state' });
   });
+
+  it('reports unavailable when the open-transfer listing cannot be read', () => {
+    recordPatchFrame(msg(1, `PATCH-BEGIN t-1 1 ${SHA}`), { runsDir, now: () => NOW });
+    // A non-directory where open/ belongs fails the listing on every platform.
+    rmSync(join(patches(), 'open'), { recursive: true });
+    writeFileSync(join(patches(), 'open'), 'not a directory');
+    expect(sweepPatchTransfers({ runsDir, now: () => NOW }))
+      .toMatchObject({ state: 'unavailable', examined: 0, expired: 0, open: 0 });
+  });
+
+  it('treats a missing open dir as a verified-empty listing', () => {
+    recordPatchFrame(msg(1, `PATCH-BEGIN t-2 1 ${SHA}`), { runsDir, now: () => NOW });
+    rmSync(join(patches(), 'open'), { recursive: true });
+    expect(sweepPatchTransfers({ runsDir, now: () => NOW }))
+      .toMatchObject({ state: 'healthy', examined: 0, expired: 0, open: 0 });
+  });
 });
 
 describe('ingestIMessages patch intake', () => {
   beforeEach(() => {
     mkdirSync(join(home, 'Library', 'Messages'), { recursive: true });
     writeFileSync(join(home, 'Library', 'Messages', 'chat.db'), '');
+    // The owner-inbox health probe alerts on a missing MASON-INBOX.md; these
+    // fixtures assume the writable inbox file a real install already has.
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', 'MASON-INBOX.md'), '', { mode: 0o600 });
     writeCursor(10, runsDir, () => NOW);
   });
 
