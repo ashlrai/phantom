@@ -3474,6 +3474,25 @@
  *     stated as a lower bound, and items only for the fleet's
  *     own repository since the journal describes this install's
  *     operator surface and carries no repo column;
+ *   - the fleet mirrors' per-repo state records: the
+ *     ~/.ashlr/fleet/mirror-state/<owner>__<name>.json MirrorStateV1
+ *     documents writeMirrorState rewrites at the end of every
+ *     ensureMirror attempt the daemon tick's mirror-prep phase
+ *     reaches — lastSyncAt/lastSyncOk, the scrubbed lastError, the
+ *     last successful headSha, lastAuth and the deps install
+ *     verdict (mirrorStateBacklogItems below). Until now the
+ *     directory's only readers were point-in-time surfaces —
+ *     listMirrors behind `phm mirror`, readMirrorState inside
+ *     ensureMirror and the pin checks, cloud-intake's per-tick gate
+ *     — a current-state render, never work and no trend, so a
+ *     mirror stuck failing sync (its repo paused every tick on
+ *     stale or missing code) or a torn/off-contract record never
+ *     became items; a fresh lastSyncOk:false verdict emits a
+ *     per-mirror cell and any record failing the contract emits the
+ *     unreadable cell, stale records are measured absence (prep no
+ *     longer reaches the mirror — owned by the liveness folds), and
+ *     items emit only for the fleet's own repository since the
+ *     records describe this install's autonomous-lane clones;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3510,6 +3529,7 @@ import { nightlyLearningBacklogItems } from './nightly-backlog.js';
 import { fleetPolicyBacklogItems } from './policy-backlog.js';
 import { localGateBacklogItems } from './gate-backlog.js';
 import { localFleetBacklogItems } from './local-fleet-backlog.js';
+import { mirrorStateBacklogItems } from './mirror-state-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
 import { passkAlertBacklogItems } from './passk-backlog.js';
 import { evalPasskBacklogItems } from './eval-passk-backlog.js';
@@ -7785,6 +7805,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // and only the fleet's own repository inherits the items since the
   // snapshot describes this install's local dispatch runtime.
   await feed('localFleetBacklogItems', () => localFleetBacklogItems({ repo }));
+
+  // Fleet mirror state records (~/.ashlr/fleet/mirror-state/*.json
+  // under the OS home): writeMirrorState rewrites each mirror's
+  // MirrorStateV1 verdict at the end of every ensureMirror attempt
+  // the tick's mirror-prep phase reaches — lastSyncAt/lastSyncOk, the
+  // scrubbed lastError, the last good headSha, lastAuth and the deps
+  // install verdict. Until now the directory's only readers were
+  // point-in-time surfaces — `phm mirror`, ensureMirror's own
+  // previous-state read, the sibling-pin checks, cloud-intake's gate
+  // — a current-state render, never work, so a mirror stuck failing
+  // sync (its repo paused every tick on stale or missing code) or an
+  // off-contract record never became items. mirrorStateBacklogItems
+  // emits a per-mirror cell on a fresh lastSyncOk:false verdict plus
+  // one unreadable cell for contract-failing files; stale records
+  // are measured absence owned by the liveness folds, and only the
+  // fleet's own repository inherits the items since the records
+  // describe this install's autonomous-lane clones.
+  await feed('mirrorStateBacklogItems', () => mirrorStateBacklogItems({ repo }));
 
   // Node-capacity sampler ledger (<runs>/ledger/node-capacity.jsonl):
   // the pinned ai.ashlr.node-capacity-sampler launchd job appends one
