@@ -49,7 +49,9 @@ import { receiptOwnerChat } from '../agents/chat-owner-ingress.js';
  * the cursor or this result.
  *
  * Acknowledgement: the shared ack text (channel-ack-text.ts) is RECORDED to
- * <runs>/imessage/acks.jsonl. Nonduplicate acknowledgements pass through the
+ * <runs>/imessage/acks.jsonl, and each attempted send's outcome is journaled
+ * to <runs>/imessage/ack-sends.jsonl ('sent' is the transport's ok report,
+ * never delivery proof). Nonduplicate acknowledgements pass through the
  * self-only outbox; third-party delivery remains denied pending Security review.
  * A nonduplicate ack for a verified-Mason short status ask ("status", "phantom
  * status", ...) instead carries the fixed owner digest from
@@ -250,6 +252,24 @@ function recordAck(ack: ChannelAck, rowid: number, runsDir: string | undefined, 
   } catch { /* the receipt is already durable; the ack record is evidence only */ }
 }
 
+/**
+ * The send-attempt outcome behind one recorded ack, appended to
+ * <imessage>/ack-sends.jsonl AFTER sendIMessageOutbox resolves. 'sent' is
+ * the transport's own ok report — never proof the message delivered — and
+ * 'failed' covers a refused or thrown send alike. Rows carry metadata
+ * only (rowid, receipt, outcome): no text, no handle. Best-effort like
+ * recordAck — a miss loses evidence, never the receipt or the cursor.
+ */
+function recordAckSend(send: 'sent' | 'failed', ack: ChannelAck, rowid: number, runsDir: string | undefined, at: Date): void {
+  try {
+    const dir = imessageStateDir(runsDir);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = join(dir, 'ack-sends.jsonl');
+    appendFileSync(file, `${JSON.stringify({ at: at.toISOString(), rowid, receipt: ack.dedupeKey, send })}\n`, { mode: 0o600 });
+    chmodSync(file, 0o600);
+  } catch { /* evidence only; the receipt already moved on */ }
+}
+
 export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps = {}): Promise<IMessageIngestResult> {
   const result: IMessageIngestResult = { ok: false, state: 'error', scanned: 0, accepted: 0, notMason: 0, selfEcho: 0, teammate: 0, duplicate: 0, refused: 0, deferred: false, cursor: null, findings: null, patches: null };
   try {
@@ -313,8 +333,14 @@ export async function ingestIMessages(cfg: AshlrConfig, deps: IMessageIngestDeps
         recordAck(ack, current, deps.runsDir, now());
         // A same-channel repeat stays quiet. A duplicate that joined another
         // channel's entry (entryId) is this channel's first word on the order,
-        // so it gets its own ack quoting the shared receipt.
-        if (ack.status !== 'duplicate' || ack.entryId !== undefined) await sendIMessageOutbox(await ackText(ack), cfg, currentHandle);
+        // so it gets its own ack quoting the shared receipt. The send result is
+        // journaled: until now it was discarded, so an owner-ack path that kept
+        // failing left no per-attempt evidence anywhere but last-send.json.
+        if (ack.status !== 'duplicate' || ack.entryId !== undefined) {
+          const send = await sendIMessageOutbox(await ackText(ack), cfg, currentHandle)
+            .then((r) => (r.ok ? 'sent' : 'failed'), () => 'failed' as const);
+          recordAckSend(send, ack, current, deps.runsDir, now());
+        }
       },
     });
     for (const msg of polled.messages) {

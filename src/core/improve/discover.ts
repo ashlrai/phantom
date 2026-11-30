@@ -1150,6 +1150,19 @@
  *     bounds, and items emit only for the fleet's own repository since
  *     the ledger describes this install's comms and carries no repo
  *     column;
+ *   - the owner-ack send journal's recurring failed sends: the {at,
+ *     rowid, receipt, send} rows recordAckSend appends to
+ *     <runs>/imessage/ack-sends.jsonl after each attempted owner-ack
+ *     send resolves — 'sent' the transport's ok report, 'failed' a
+ *     refused or thrown send — until now the sendIMessageOutbox result
+ *     was discarded at the call site, so an ack path that kept failing
+ *     never became work (imessageAckSendsBacklogItems below). A
+ *     failed-send cell emits at three in-window rows across two
+ *     distinct UTC days with the sent-context count stated honestly;
+ *     receipts and rowids are counted, never emitted; truncated tails
+ *     are stated as lower bounds, and items emit only for the fleet's
+ *     own repository since the journal describes this install's comms
+ *     and carries no repo column;
  *   - the agent-invocation diagnostics journal's recurring failure and
  *     config-recovery cells: the fixed-schema {schemaVersion, ts, runRef,
  *     engine, ok, terminationReason?, errorClass, durationMs, attempt,
@@ -3471,6 +3484,7 @@ import { supersededCloseBacklogItems } from './superseded-close-backlog.js';
 import { marketPostureBacklogItems } from './market-posture-backlog.js';
 import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
+import { imessageAckSendsBacklogItems } from './imessage-ack-sends-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
@@ -5378,6 +5392,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the ledger
   // describes this install's comms and carries no repo column.
   await feed('leaderRepliesBacklogItems', () => leaderRepliesBacklogItems({ repo }));
+
+  // Owner-ack send-outcome journal: the {at, rowid, receipt, send}
+  // rows recordAckSend appends to <runs>/imessage/ack-sends.jsonl after
+  // each attempted owner-ack send resolves — 'sent' is the transport's
+  // ok report, never delivery proof, 'failed' covers a refused or
+  // thrown send — become backlog items too. Until now the
+  // sendIMessageOutbox result was discarded at the call site, so an
+  // ack path that kept failing left no per-attempt evidence anywhere
+  // but the shared last-send.json. Same bounded no-follow tail read;
+  // a failed-send cell emits at three in-window rows across two
+  // distinct UTC days with the sent-context count stated honestly,
+  // receipts and rowids are counted and never emitted, truncated tails
+  // are stated as lower bounds, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // comms and carries no repo column.
+  await feed('imessageAckSendsBacklogItems', () => imessageAckSendsBacklogItems({ repo }));
 
   // Agent-invocation diagnostics journal (<runRef>.jsonl files under the
   // agent-logs directory of the Ashlr home): the fixed-schema rows
