@@ -113,6 +113,9 @@ deliberate non-verdicts. Jobs with either conclusion are omitted before
 checkout verification and log retrieval, so their output cannot supply a
 test verdict and missing logs do not invalidate sibling evidence.
 A workflow whose conclusion is `failure` is also
+deliberate non-verdicts. The analyzer skips their job logs, so neither log
+output nor log availability affects failure evidence or freshness. A workflow
+whose conclusion is `failure` is also
 incomplete when it lists no failed job, including when it lists no jobs
 at all. A passing job in such a workflow cannot supply master pass
 evidence for a flake rerun.
