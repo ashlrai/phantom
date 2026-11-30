@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { projectHarnessOutcomes, readHarnessOutcomes } from '../src/core/learn/harness-outcomes.js';
+import type { FleetJournalRecord } from '../src/core/fleet/fleet-runtime-journal.js';
+
+const NOW = new Date('2026-11-27T12:00:00Z');
+const at = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
+
+function dispatch(over: Record<string, unknown>): FleetJournalRecord {
+  return {
+    v: 1, type: 'dispatch', at: at(10), itemId: 'i', taskId: null, runId: null, repo: 'a/b', title: 't', source: 's',
+    backend: 'claude', model: null, lane: null, seatId: null, dispatched: true, skipReason: null,
+    proposalId: null, spentUsd: 0, seatDecision: null, hold: null, ...over,
+  } as FleetJournalRecord;
+}
+const landing = (proposalId: string, h: number, kind: 'merge' | 'revert' = 'merge'): FleetJournalRecord =>
+  ({ v: 1, type: 'landing', at: at(h), landingId: `l-${proposalId}-${kind}`, kind, repo: 'a/b', prNumber: 1, proposalId });
+
+describe('projectHarnessOutcomes', () => {
+  const rows: FleetJournalRecord[] = [
+    dispatch({ proposalId: 'p1', harnessVersionId: 'h-1', spentUsd: 2, at: at(10) }),
+    dispatch({ proposalId: 'p2', harnessVersionId: 'h-1', spentUsd: 4, at: at(8) }),
+    dispatch({ proposalId: 'p3', harnessVersionId: 'h-1', spentUsd: 0, at: at(6) }),
+    dispatch({ proposalId: 'p4', harnessVersionId: null, spentUsd: 0 }),
+    dispatch({ proposalId: 'p5' }), // pre-harness row: excluded
+    dispatch({ proposalId: 'p6', harnessVersionId: 'h-1', dispatched: false }), // skipped: excluded
+    dispatch({ proposalId: 'p7', harnessVersionId: 'h-1', at: at(24 * 31) }), // outside the window
+    landing('p1', 9), // 1 h after dispatch
+    landing('p2', 5), // 3 h
+    landing('p2', 4, 'revert'), // un-merged
+    landing('p4', 1),
+  ];
+
+  it('groups per version with medians', () => {
+    const out = projectHarnessOutcomes(rows, NOW);
+    expect(out.windowDays).toBe(30);
+    expect(out.rows).toEqual([
+      { versionId: null, dispatches: 1, merges: 1, mergeRate: 1, medianCostUsd: null, medianWallMs: 9 * 3_600_000 },
+      { versionId: 'h-1', dispatches: 3, merges: 1, mergeRate: 1 / 3, medianCostUsd: 3, medianWallMs: 3_600_000 },
+    ]);
+  });
+
+  it('keeps unknowns null, never 0', () => {
+    const out = projectHarnessOutcomes([dispatch({ proposalId: 'x', harnessVersionId: 'h-9' })], NOW);
+    expect(out.rows).toEqual([{ versionId: 'h-9', dispatches: 1, merges: 0, mergeRate: 0, medianCostUsd: null, medianWallMs: null }]);
+    expect(projectHarnessOutcomes([], NOW).rows).toEqual([]);
+  });
+
+  it('reads through the journal reader and survives it failing', async () => {
+    const seen: number[] = [];
+    const ok = await readHarnessOutcomes(NOW, async (since) => { seen.push(since); return rows; });
+    expect(seen[0]).toBe(NOW.getTime() - 30 * 86_400_000);
+    expect(ok.rows).toHaveLength(2);
+    expect((await readHarnessOutcomes(NOW, async () => { throw new Error('x'); })).rows).toEqual([]);
+  });
+});
