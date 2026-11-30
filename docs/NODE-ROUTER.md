@@ -206,7 +206,11 @@ narrower than the last one names the owner scopes, caps and `--slots` bound it
 drops — `dropped` in `--json` plus a `restore` rejoin command that keeps this
 join's profile and adds them back, or a plain-words note and the same command
 in text — so a forgotten flag cannot silently shrink what the node advertises
-(the join-managed `phm-<version>` marker never counts); `beat` answers one line —
+(the join-managed `phm-<version>` marker never counts); a standalone join also
+names the other owner scopes the store already knows — `knownScopes` in
+`--json` (the scopes this node joined excluded) and a plain-words line — so a
+mistyped `--owner` surfaces at join, while the correction is still cheap,
+instead of on a later `status` of the empty scope; `beat` answers one line —
 `Heartbeat recorded for <node>` with `(leader)` while the node holds the
 leader lease, `; auth <state>` when the beat carried `--probe-auth` or
 `--auth`, and, only when it says something, the admission state the heartbeat

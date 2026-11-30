@@ -20,7 +20,10 @@ phm node join --owner acme --caps build,gh --json
 
 Replace `acme` with your own owner scope, and pass `--node <id>` before
 `--owner` if you want a different node ID than the hostname. Choose
-capabilities for this computer's role (see below). Save the `nodeId` and
+capabilities for this computer's role (see below). When this store already
+knows other owner scopes the join reply names them under `knownScopes` (and
+in a plain-words line) — jobs under them will not route to this node, so a
+mistyped scope is worth catching here. Save the `nodeId` and
 `session` numbers from the output; use them in the commands below (shown as
 `<nodeId>` and `1`). The output's `next` field prints the keep-alive
 `beat --watch` command — the only beat form that keeps this session live —
