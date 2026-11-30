@@ -10,7 +10,7 @@ import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtim
 import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
 import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
-import type { NodeBeatWatchDeps } from './node-beat-watch.js';
+import { beatMeasurementFlags, type NodeBeatWatchDeps } from './node-beat-watch.js';
 
 export interface NodeFleetDeps {
   store?: NodesStore;
@@ -36,6 +36,14 @@ export interface NodeFleetDeps {
   /** Test seam for `join --watch`: forwarded to the beat watch loop (run, sleep,
    * signal, capacity/host-stats measurement). */
   watch?: NodeBeatWatchDeps;
+  /** Test seam for a standalone `beat`'s fresh capacity and host-stats samples —
+   * the same machine measurements `beat --watch` attaches each pass, now also
+   * sent on a bare beat so a paced (non-watch) beater reports honest capacity
+   * without a separate `phm node measure` per beat and gains --host-stats, which
+   * had no manual form. Each flag the caller passed still wins; a failed
+   * measurement stays unknown. Defaults to this machine's real probes. Only the
+   * standalone path consults it — pool beats carry the worker's own sample. */
+  beatSample?: Pick<NodeBeatWatchDeps, 'measure' | 'hostStats' | 'now' | 'host'>;
   /** Test seam for the bare join's sign-in lane probe (provider CLIs plus the
    * gh login check, exit codes only); defaults to this machine's real probe.
    * An explicit --caps skips the lane probe — though a --caps that advertises
@@ -843,6 +851,18 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // rejoinWatch: this path only runs with no pool config (or an injected
     // store), so a session-expired fix may name `join --watch` — the command
     // that both creates the session and holds it live.
+    // A bare beat is the paced (non-watch) keep-alive docs/NODE-ROUTER.md
+    // describes: attach the same fresh capacity and host-stats samples
+    // `beat --watch` sends each pass, so every standalone beat reports honest
+    // measured capacity — a paced beater no longer needs a separate
+    // `phm node measure` per beat, and gains --host-stats, which had no manual
+    // form. Each flag the caller passed still wins and a failed measurement
+    // omits the flag (unknown, never a guess). Pool beats delegated to
+    // cmdNodePool above carry the worker's own sample, and watch beats arrive
+    // here already measured, so neither is touched twice.
+    if (verb === 'beat') {
+      for (const [name, value] of beatMeasurementFlags(flag => flags.has(flag), deps.beatSample ?? {})) flags.set(name, value);
+    }
     const out = runNodeFleet(verb, flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true, joinAuth });
     // Standalone join names its keep-alive beat. This stays out of runNodeFleet:
     // pool replies already carry their own `next` (the worker command) and a

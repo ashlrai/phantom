@@ -4,7 +4,7 @@ import { DriveNodes, type NodeProfile, type NodesState, type NodesStore } from '
 import { executeNodeFleet } from '../src/core/drive/nodes/commands.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
-import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+import { cmdNodeFleet, type NodeFleetDeps } from '../src/cli/node-fleet.js';
 
 class MemoryStore implements NodesStore {
   state = emptyState();
@@ -1515,7 +1515,16 @@ describe('text output names outcomes in plain words', () => {
   function harness() {
     const store = new MemoryStore();
     let now = 1_000_000;
-    const deps = { store, now: () => now };
+    const deps = { store, now: () => now,
+      // A bare beat self-measures capacity and host stats on this machine; the
+      // stub keeps those samples deterministic and off the real probes.
+      beatSample: {
+        measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+        hostStats: () => ({ sampledAtMs: now, uptimeSeconds: 1, load: [1, 1, 1],
+          ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }),
+        now: () => now,
+        host: () => 'box',
+      } };
     const nodes = () => new DriveNodes(store, { now: () => now });
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
@@ -2066,7 +2075,9 @@ describe('beat --capacity sample honesty', () => {
       const nodes = new DriveNodes(store);
       const joined = executeNodeFleet('join', ['--node', 'laptop', '--owner', 'acme'], nodes);
       const code = await cmdNodeFleet('beat', beatArgs(joined['session'] as number, 'not json').concat('--json'),
-        { store, probeAuth: () => 'unknown' });
+        { store, probeAuth: () => 'unknown',
+          beatSample: { hostStats: () => ({ sampledAtMs: 1_000, uptimeSeconds: 1, load: [1, 1, 1],
+            ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }) } });
       expect(code).toBe(2);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'beat',
         error: { code: 'bad-capacity', fix: expect.stringContaining('phm node measure') } });
@@ -2104,6 +2115,82 @@ describe('beat --capacity sample honesty', () => {
       expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
       expect(err.fix).toContain('phm node measure');
     }
+  });
+});
+
+describe('bare beat self-measurement', () => {
+  const GIB = 1024 ** 3;
+  const cap = { ramBytes: 16 * GIB, slots: 4, held: null };
+  const stats = { sampledAtMs: 1_000, uptimeSeconds: 1, load: [1, 1, 1],
+    ramTotal: 16 * GIB, ramUsed: 8 * GIB, diskFree: 100 * GIB, cores: [] };
+  // nodeBeatCapacity over `cap` with host 'box' and now 1_000.
+  const sample = { hostId: 'box', ramBytes: 16 * GIB, slots: 4, held: null, sampledAtMs: 1_000 };
+
+  function rig(over: Partial<NonNullable<NodeFleetDeps['beatSample']>> = {}) {
+    const store = new MemoryStore();
+    const now = 1_000_000;
+    const deps: NodeFleetDeps = { store, now: () => now,
+      beatSample: { measure: () => cap, hostStats: () => stats, now: () => 1_000, host: () => 'box', ...over } };
+    const nodes = () => new DriveNodes(store, { now: () => now });
+    const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+    const node = () => store.state.nodes.find(n => n.nodeId === 'box')!;
+    const quiet = () => vi.spyOn(console, 'log').mockImplementation(() => {});
+    return { deps, nodes, session, node, quiet };
+  }
+
+  it('a bare beat reports this machine\'s measured capacity and host stats', async () => {
+    const { deps, session, node, quiet } = rig();
+    quiet();
+    try {
+      // No --capacity/--host-stats/--slots: the paced beat measures this machine
+      // itself, the same fresh samples beat --watch sends each pass.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(node().capacity).toEqual(sample);
+      expect(node().hostStats).toEqual(stats);
+      expect(node().slots).toBe(4);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a caller-supplied --capacity or --host-stats wins and skips that probe', async () => {
+    const measure = vi.fn(() => cap);
+    const hostStats = vi.fn(() => stats);
+    const { deps, session, node, quiet } = rig({ measure, hostStats });
+    quiet();
+    try {
+      const pinned = { ...sample, slots: 2, hostId: 'pinned' };
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session,
+        '--capacity', JSON.stringify(pinned), '--host-stats', JSON.stringify(stats), '--json'], deps)).toBe(0);
+      expect(measure).not.toHaveBeenCalled();
+      expect(hostStats).not.toHaveBeenCalled();
+      expect(node().capacity).toEqual(pinned);
+      expect(node().slots).toBe(2);
+      expect(node().hostStats).toEqual(stats);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('a failed measurement omits the flag — the node reads unknown, never a guess', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => { throw new Error('denied'); },
+      hostStats: () => stats });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBeUndefined();
+      // Host stats are independent: a failed capacity probe does not silence them.
+      expect(node().hostStats).toEqual(stats);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('an unreportable hold still advertises --slots 0 so the node holds admission', async () => {
+    const { deps, session, node, quiet } = rig({
+      measure: () => ({ ramBytes: 16 * GIB, slots: 0, held: 'cpu-pressure' }) });
+    quiet();
+    try {
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(node().capacity).toBeUndefined();
+      expect(node().slots).toBe(0);
+    } finally { vi.restoreAllMocks(); }
   });
 });
 

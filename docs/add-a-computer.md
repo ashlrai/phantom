@@ -117,12 +117,16 @@ phm node beat --node <nodeId> --session 1 --probe-auth --json
 phm node status --owner acme --json
 ```
 
-To report measured capacity, generate the sample on this computer and pass it to
-each beat: `--capacity "$(phm node measure)"`. When `phm node measure` exits 1
-the node is held; omit `--capacity` on that beat. See the
-[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
-Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
-the router keeps work away from that node until one exists.
+Each beat measures this computer's capacity and host stats itself, so a paced
+beat reports them with nothing extra to pass — `--capacity` and `--host-stats`
+are overrides for pinning a specific sample (`--capacity "$(phm node measure)"`
+prints the same measurement the beat already runs). When the measured hold is
+one the sample cannot express, the beat advertises `--slots 0` itself — the same
+zero bound the worker sends — so the node holds admission rather than reading
+unbounded. See the [node router guide](NODE-ROUTER.md). Memory headroom is
+measured on macOS and Linux; on a platform with no reader the sample reports
+`memory-unmeasured`, so the router keeps work away from that node until one
+exists.
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
 that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
