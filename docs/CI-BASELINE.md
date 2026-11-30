@@ -104,6 +104,12 @@ a master failure. A run record that includes `run_attempt` is read at
 `.../attempts/<n>/jobs` so a newer attempt cannot replace the observed
 one; a missing attempt keeps the run-level job list, and an invalid
 attempt reads unknown. A workflow whose conclusion is `failure` is also
+a verdict. Verified master failures still contribute evidence. A missing log for a job that
+reached a verdict still makes the run's logs unusable. `skipped` and `neutral` conclusions are
+deliberate non-verdicts. Jobs with either conclusion are omitted before
+checkout verification and log retrieval, so their output cannot supply a
+test verdict and missing logs do not invalidate sibling evidence.
+A workflow whose conclusion is `failure` is also
 incomplete when it lists no failed job, including when it lists no jobs
 at all. A passing job in such a workflow cannot supply master pass
 evidence for a flake rerun.
