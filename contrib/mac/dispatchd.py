@@ -43,6 +43,7 @@ DEFAULT = {"omlx": {"target": OMLX_CAP, "floor": 0, "ceiling": OMLX_CAP, "hard_c
 import concurrency, batcher, batch_sessions, work_market, postrun_pr, rebase_order
 from session_handoff import handoff_advice
 from launch_precheck import classify_empty, admission_history, admission_rank, terminal_target, repair_target, repair_freshness, merged_jobs, request_hash, update_launch_state, RecutAdmission
+from launch_precheck import is_land_job, land_freshness
 import fleet_controller as fc
 # ---- fleet controller (RQ-FLEET-LOADBALANCER-1). Phase A (one readings bus, one writer for lane targets and holds, one
 # ledger line per tick) always runs and decides nothing new. FLEET_CTL_MODE=enforce applies phase B (graduated shed) and
@@ -1568,6 +1569,13 @@ def reap_worktrees():
             if not retire_bundle_worktree(j, wt): open(RUN + "/" + j + ".keptlogged", "w").close()
             log("REAP %s (%s) bundle" % (j, pool)); continue
         res = result(j)
+        if (j not in keep and res == postrun_pr.FORK_ABORT and not publish_busy
+                and not os.path.exists(R + "/PUBLISH_HOLD") and not os.path.exists(R + "/PUBLISH_LANDONLY")
+                and not over_budget() and not _ph_drip_hold(j) and (not DRIP or drip_budget > 0)
+                and postrun_pr_start(j, wt, b, res)):
+            publish_busy = True
+            if DRIP:
+                drip_budget -= 1; open(DRIPLOG, "a").write("%f\n" % NOW)
         if j in keep or (res and not res.startswith(("RESULT PR", "RESULT EMPTY"))):
             kept.append(j)
             mk = RUN + "/" + j + ".keptlogged"
@@ -2271,8 +2279,11 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
     cand.sort(key=repo_claim_key)
     seen = set(); pc_n = 0; local_ok = None; market_rejects = {}
     claimed_requests = {}
+    # A durable reservation survives missing process/worktree evidence. Use the
+    # same ownership boundary for re-cut IDs as for retries of the original ID.
+    request_owners = alive | ACTIVE_LAUNCHES
     active_claims = {row['job']: row for row in JOBS if isinstance(row, dict)
-                     and row.get('event') == 'claim' and isinstance(row.get('job'), str) and row['job'] in alive}
+                     and row.get('event') == 'claim' and isinstance(row.get('job'), str) and row['job'] in request_owners}
     for owner, row in active_claims.items():
         hashes = row.get('request_hashes', [])
         if isinstance(hashes, list):
@@ -2322,7 +2333,7 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
                 and not market_specs[m].get("needs") and not market_specs[m].get("exclusive")
                 and not market_specs[m].get("min_tier") and not market_specs[m].get("max_cost_class")
                 and not market_specs[m].get("max_tier") and not market_specs[m].get("data_class")
-                and f[2] in LANES and batcher.batchable_id(m) and not drain_target(m, f[1]) and f[2] in batcher.BATCH_LANES and f[2] in BS_CFG["lanes"]
+                and f[2] in LANES and batcher.batchable_id(m) and not is_land_job(m) and not drain_target(m, f[1]) and f[2] in batcher.BATCH_LANES and f[2] in BS_CFG["lanes"]
                 and (lead or m not in seen) and not retired(m)
                 and not (result(m) or "").startswith("RESULT PR") and not disk_reuse_only
                 and m not in ACTIVE_LAUNCHES and m not in alive and m not in reaping and m not in publishing and m not in keep and m not in park_state
@@ -2386,6 +2397,7 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
         if parent and (parent in alive | reaping | publishing | ACTIVE_LAUNCHES or os.path.isdir(WTROOT + '/' + parent)):
             rest.append(line); seen.add(j); continue
         if j in ACTIVE_LAUNCHES:
+            metric(dict(event="dispatch_deferred", job=j, repo=repo, reason="active-attempt", repeatOf=j))
             rest.append(line); seen.add(j); continue
         why = retired(parent or j) or retired(j)
         if why:
@@ -2502,12 +2514,13 @@ if not pause and not disk_hard_stop and not GATE["tripped"]:
         # Defer it instead of accidentally launching unverified work.
         if j in park_state and (pc_n >= PC_MAX or over_budget()):
             rest.append(line); continue
-        if repair_target(j, repo):
-            # Repairs must cross the freshness boundary before claiming or batching.
+        if repair_target(j, repo) or is_land_job(j):
+            # Repairs and LAND sources cross freshness before claiming or batching.
             if pc_n >= PC_MAX or over_budget():
                 rest.append(line); continue
             pc_n += 1
-            reason = repair_freshness(j, repo, rd(pf), H, _run)
+            freshness = land_freshness if is_land_job(j) else repair_freshness
+            reason = freshness(j, repo, rd(pf), H, _run)
             if reason:
                 metric(dict(event="outcome", state="DONE-NOOP", job=j, repo=repo, lane=lane,
                             reason=reason, launched=False))

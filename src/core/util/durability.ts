@@ -28,12 +28,17 @@ export interface DirectoryDurabilityOptions {
   beforeFsync?: () => void;
 }
 
+// Wrappers, not shorthand. A shorthand reads the node:fs binding while this
+// module is still loading. `phm node join --dry-run` is a usage refusal, but
+// the fleet flag parser imports the nodes barrel, which loads the store lock
+// and therefore this module. The refusal must return before any host I/O, and
+// a fail-closed fs mock must be able to load this file without those bindings.
 const DEFAULT_FS: DirectoryDurabilityFs = {
   lstatSync: (path, options) => lstatSync(path, options),
-  openSync,
+  openSync: (path, flags) => openSync(path, flags),
   fstatSync: (fd, options) => fstatSync(fd, options),
-  fsyncSync,
-  closeSync,
+  fsyncSync: (fd) => fsyncSync(fd),
+  closeSync: (fd) => closeSync(fd),
 };
 
 const WINDOWS_UNSUPPORTED_DIRECTORY_FD_CODES = new Set([

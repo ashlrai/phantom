@@ -360,7 +360,7 @@ describe('M30 CI workflow', () => {
     const lanes = ['full', 'site', 'docs'];
     // The fast gate: secret-shape scan, classification, the quick typecheck and
     // the required Merge Gate — Ubuntu runners only.
-    const approvedFast = ['secret-shape', 'secret-scan', 'classify', 'clean-tree', 'authority-drift', 'quick', 'fast-gate', 'merge-gate'];
+    const approvedFast = ['secret-shape', 'secret-scan', 'classify', 'clean-tree', 'authority-drift', 'quick', 'fast-gate', 'security-gate', 'merge-gate'];
     const osReporters = ['gate-linux', 'gate-windows', 'gate-macos'];
     for (const [id, job] of Object.entries(jobs)) {
       const oses = runners(job);
@@ -489,7 +489,7 @@ describe('M30 CI workflow', () => {
     expect(receipt.needs.slice().sort()).toEqual(Object.keys(jobs).filter(id =>
       !['master-full', 'fixup-queue', 'release-suites', 'release-gate-autotag',
         'fast-windows', 'fast-macos', 'install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos',
-        'gate-linux', 'gate-windows', 'gate-macos'].includes(id)).sort());
+        'gate-linux', 'gate-windows', 'gate-macos', 'security-gate'].includes(id)).sort());
     expect(runs('master-full', 'schedule', 'refs/heads/master')).toBe(true);
     expect(runs('master-full', 'schedule', 'refs/heads/master', '0,30 * * * *')).toBe(false);
     for (const event of ['pull_request', 'merge_group', 'push', 'workflow_dispatch']) {
@@ -822,9 +822,52 @@ echo pending=true; exit 2
     );
     // Advisory for merge and off the gate's critical path: not a Merge Gate dependency.
     expect(jobs['merge-gate']!.needs).not.toContain('authority-drift');
+    expect(jobs['merge-gate']!.needs).not.toContain('security-gate');
     expect(jobs['merge-gate']!.needs).toContain('clean-tree');
     // Neither new job adds a secret, trigger or permission.
     expect(JSON.stringify([jobs['clean-tree'], job])).not.toMatch(/secrets\.|id-token|pull_request_target/);
+  });
+
+  it('reports Security Gate on every pull request and merge group without changing Merge Gate', () => {
+    type Step = { name?: string; run?: string; env?: Record<string, string>; uses?: string; with?: Record<string, unknown> };
+    const jobs = parse(ciYml).jobs as Record<string, { name?: string; if?: string; needs?: string[]; 'runs-on'?: string; permissions?: unknown; 'timeout-minutes'?: number; 'continue-on-error'?: unknown; steps?: Step[] }>;
+    const job = jobs['security-gate']!;
+    expect(job.name).toBe('Security Gate');
+    expect(job['runs-on']).toBe('ubuntu-latest');
+    expect(job.needs).toEqual(['secret-shape', 'secret-scan', 'authority-drift']);
+    expect(job.permissions).toBeUndefined();
+    expect(job['continue-on-error']).toBeUndefined();
+    expect(job['timeout-minutes']).toBeLessThanOrEqual(5);
+    expect(job.if).toBe("${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}");
+    expect(job.if).not.toMatch(/paths|paths-filter/);
+    expect(JSON.stringify(job)).not.toMatch(/secrets\.|id-token|pull_request_target|workflow_run/);
+    expect(job.steps?.some((step) => step.uses)).toBe(false);
+    const step = job.steps?.[0];
+    expect(step?.name).toBe('Require Secret-shape scan, Secret scan (diff), and Tier-1 tests');
+    expect(step?.env?.GATE_NEEDS).toBe('${{ toJSON(needs) }}');
+    const source = step?.run?.match(/node <<'NODE'\n([\s\S]*?)\nNODE(?:\n|$)/)?.[1];
+    expect(source).toBeTruthy();
+    const execute = (outcomes: Record<string, string>, drop?: string) => {
+      const keys = ['secret-shape', 'secret-scan', 'authority-drift'];
+      const dependencies = Object.fromEntries(keys.filter((name) => name !== drop).map((name) => [name, { result: outcomes[name] ?? 'skipped' }]));
+      return () => runInNewContext(source!, {
+        process: { env: { GATE_NEEDS: JSON.stringify(dependencies) } }, console: { log: () => {} },
+      });
+    };
+    expect(execute({ 'secret-shape': 'success', 'secret-scan': 'success', 'authority-drift': 'success' })).not.toThrow();
+    for (const name of ['secret-shape', 'secret-scan', 'authority-drift']) {
+      for (const outcome of ['failure', 'cancelled', 'skipped', 'neutral']) {
+        expect(execute({ 'secret-shape': 'success', 'secret-scan': 'success', 'authority-drift': 'success', [name]: outcome }), `${name} ${outcome}`).toThrow();
+      }
+      expect(execute({ 'secret-shape': 'success', 'secret-scan': 'success', 'authority-drift': 'success' }, name), `missing ${name}`).toThrow();
+    }
+    const gateNeeds = jobs['merge-gate']!.needs ?? [];
+    expect(gateNeeds).toContain('secret-shape');
+    expect(gateNeeds).toContain('secret-scan');
+    expect(gateNeeds).not.toContain('security-gate');
+    expect(jobs['secret-shape']!.name).toBe('Secret-shape scan');
+    expect(jobs['secret-scan']!.name).toBe('Secret scan (diff)');
+    expect(jobs['authority-drift']!.name).toBe('Check authority drift (hermetic)');
   });
 
   it('runs typecheck plus affected tests as a blocking fast gate on pull_request, merge_group, and master push', () => {
@@ -1205,8 +1248,8 @@ echo pending=true; exit 2
       if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
       return [job.name];
     });
-    expect(names).toHaveLength(38);
-    expect(new Set(names).size).toBe(38);
+    expect(names).toHaveLength(39);
+    expect(new Set(names).size).toBe(39);
     expect(names).toContain('Gate (linux)');
     expect(names).toContain('Gate (windows)');
     expect(names).toContain('Gate (macos)');
@@ -1221,6 +1264,7 @@ echo pending=true; exit 2
     expect(names).toContain('Check authority drift (hermetic)');
     expect(names).toContain('Fast gate (typecheck + affected tests)');
     expect(names).toContain('Secret scan (diff)');
+    expect(names).toContain('Security Gate');
     expect(names).toContain('Master full qualification');
     expect(names).toContain('Desktop release smoke');
     expect(names).toContain('Merge Gate');

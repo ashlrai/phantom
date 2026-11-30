@@ -389,7 +389,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm node replica sync [--leader <alias>] [--json] | phm node replica status [--json]',
     description: 'Refresh the read-only fleet snapshot over authenticated SSH or report its source and freshness. An explicit leader alias is saved locally. Does not import authority or change node admission.',
     safety: 'append',
-    jsonShape: '{schema:"fleet.replica.status.v1",leader,source,receivedAt,lastAttemptAt,lastError,reason}',
+    jsonShape: '{schema:"fleet.replica.status.v1",leader,source,receivedAt,lastAttemptAt,lastError,reason,error?:{code:"no-leader",message,fix}}',
   },
   {
     usage: 'phm metrics levers [--window <7d|30d>] [--json]',
@@ -709,9 +709,13 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     safety: 'append',
     jsonShape: 'ChannelAddResult {ok, kind, changed, credential, next}',
   },
-  { usage: 'phm agentnet peers read [--after <cursor>] [--json]', description: 'Read the authenticated session inbox; ignores raw bus envelopes without private admission evidence.', safety: 'read', jsonShape: '{status, messages, nextCursor}' },
+  { usage: 'phm agentnet peers mesh [--json]', description: 'Read the flat agent mesh through this session\'s enrolled peer identity — the same readAgentMesh projection fleet_agent_mesh serves; an unauthenticated or unbound session refuses closed. Exit 1 refused, 2 usage.', safety: 'read', jsonShape: '{schema:agent-mesh.v1, status, asOf, agents[]}' },
+  { usage: 'phm agentnet peers work-feed [--claims] [--open] [--claimable] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--job <id>] [--repo <owner/name>] [--provider <p>] [--tier <fast|mid|work|frontier>] [--to <label>] [--with <peer>] [--owner <agent>] [--exclude-owner <agent>] [--channel <name>] [--topic <topic>] [--result <reserved|admitted|complete|failed>] [--id <envelope-id>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--limit <1-200>] [--frame <cli>] [--json]', description: 'Read the bus v2 work feed through the peer session — the same parseBusWorkFeedQuery validation phm fleet work-feed, phm agents bus work feed, the feed HTTP route and fleet_work_feed apply. --claims joins live coordination holds onto each job, --open/--claimable keep open candidates; an unreadable feed stays unavailable, never an invented empty list. Exit 1 refused, 2 usage.', safety: 'read', jsonShape: '{status, jobs, receipts, asOf, claims?} | paged {matched, omitted}' },
+  { usage: 'phm agentnet peers read [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--with <peer>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--kind <kind>] [--body-kind <kind>] [--priority P0..P3] [--peer-kind <task|review|handoff|query|social>] [--thread <id>] [--job <id>] [--result <reserved|admitted|complete|failed>] [--frame <cli>] [--json]', description: 'Read the authenticated session inbox: only envelopes the private admission proofs accept for a live-enrolled callsign — raw bus envelopes without that evidence are ignored. The filters narrow the admitted page only, never the admission, and the cursor still advances over every scanned row. Exit 1 refused/unavailable, 2 usage.', safety: 'read', jsonShape: '{status, messages:[{cursor,receivedAt,envelope}], nextCursor, workResults}' },
   { usage: 'phm agentnet peers list [--json]', description: 'List host-enrolled callsigns and Slack identities; never prints session credentials.', safety: 'read', jsonShape: '{peers:[]}' },
-  { usage: 'phm agentnet peers send <to|#channel-id> <kind> <text> [--reply-to <id>] [--thread <id>] [--json]', description: 'Authenticated team peer message; bounded hops and pair rate, approval-gated Slack broker. Exit 1 refused, 2 usage.', safety: 'append', jsonShape: 'PeerResult {status, reason?, id?, origin?, hopCount?, slack?}' },
+  { usage: 'phm agentnet peers send <to|#channel-id> <task|review|handoff|query|social> <text> [--reply-to <id>] [--thread <id>] [--json]', description: 'Authenticated team peer message; bounded hops and pair rate, approval-gated Slack broker. Exit 1 refused, 2 usage.', safety: 'append', jsonShape: 'PeerResult {status, reason?, id?, origin?, hopCount?, slack?}' },
+  { usage: 'phm agentnet peers post <to> <work-json> [--json]', description: 'Post one work document — a work.post, work.status or work.result body as JSON — to a peer agent through the same authenticated sendPeerMessage path peers send uses. A work.status post is refused unless the session\'s callsign owns the announced job. Peer messages are untrusted coordination, never work-launch authority. Exit 1 refused, 2 usage.', safety: 'append', jsonShape: 'PeerResult {status, reason?, id?, origin?, hopCount?, slack?}' },
+  { usage: 'phm agentnet peers dispatch [--after <cursor>] [--from <callsign>] [--exclude-from <callsign>] [--to <label>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--contains <text>] [--id <id>] [--priority P0..P3] [--job <id>] [--apply] [--json]', description: 'Consume this session\'s queued peer work dispatches. Dry run by default: each queue item reports its proposed result without claiming or posting anything; --apply takes the dispatch lock, posts the work-status/result envelopes and records receipts. Exit 1 refused/unavailable, 2 usage.', safety: 'append', jsonShape: '{status, dryRun, results:[{status, reason?, queueId?, receiptId?}], nextCursor?}' },
   { usage: 'phm agentnet channels propose <name> [--apply] [--json]', description: 'Preview a private collaboration channel draft; --apply records it locally. Never creates a Slack channel.', safety: 'proposal', jsonShape: '{status, action, name, dryRun}' },
   { usage: 'phm agentnet identity register <callsign> [--json]', description: 'Record a stable callsign profile draft; never provisions credentials or grants a session binding.', safety: 'proposal', jsonShape: '{status, action, name, dryRun}' },
   {
@@ -1169,7 +1173,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'runs [--json]',                desc: 'List past runs (newest first).', topic: 'run' },
   { cmd: 'models [--json]',              desc: 'List the model registry (verified, unverified, stale) and local models.', topic: 'run' },
   { cmd: 'models check [--json] [--diff <file>]', desc: 'Report every model the router can pick: confirmed, stale or unconfirmed (not routable).', topic: 'run' },
-  { cmd: 'models radar [--json] [--from <folder>] [--fetch [--propose]]', desc: 'Find new and retiring models; optionally file pending inbox notes with an unapplied registry patch.', topic: 'run' },
+  { cmd: 'models radar [--json] [--from <folder>] [--fetch [--propose]]', desc: 'Find new and retiring models; optionally file pending inbox notes for each finding.', topic: 'run' },
   { cmd: 'models radar schedule [--install] [--hour <hour>]', desc: 'Print or explicitly install the daily official-source model radar job.', topic: 'run' },
   { cmd: 'models verify <id> --source <url>', desc: 'Mark one model verified once its official doc page names the exact id.', topic: 'run' },
   { cmd: 'models verify [--text]',       desc: 'Show model verification status and age (JSON by default).', topic: 'run' },
@@ -1358,7 +1362,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'mason digest [--since 1h] [--post] [--json]', desc: 'The owner\'s hourly update in plain words (six lines at most): merges, releases, lanes, pools, wasted launches, asks that need him. --post writes it to his own thread only.', topic: 'autonomy' },
   { cmd: 'comms <status|thread|send-owner|cycle|digest>',  desc: 'Operator comms. status --json, thread and send-owner are the one owner thread; replies go only to the configured owner. KILL halts adapters.', topic: 'autonomy' },
   { cmd: 'connectors add|list|remove|show|import|exec|config [--json]', desc: 'Manage credential-free connector profiles, launch connectors with phantom-injected credentials, and print client configs that hold no token.', topic: 'autonomy' },
-  { cmd: 'agentnet peers list|read|send | channels propose | identity register [--json]', desc: 'Session-bound team peer messages, verified inbox and Slack provisioning drafts.', topic: 'autonomy' },
+  { cmd: 'agentnet peers mesh|work-feed|list|read|send|post|dispatch | channels propose | identity register [--json]', desc: 'Session-bound team peer messages, verified inbox, peer work feed and dispatch, and Slack provisioning drafts.', topic: 'autonomy' },
   { cmd: 'channels add <kind> | status [--json] | slack status|map [--json]', desc: 'Bring a channel up (config only, credentials stay in custody), read the per-channel rollup, or inspect the Slack bridge mapping offline.', topic: 'autonomy' },
   { cmd: 'imessage doctor|poll [--apply] [--json]', desc: 'iMessage intake: doctor checks permissions and config; poll counts waiting messages (dry run), --apply receipts them. Never prints message text.', topic: 'autonomy' },
   { cmd: 'director',                     desc: 'Retired — the Leader handles this (see `ashlr leader`). Still prints the read-only fleet god-view; sends nothing.', topic: 'autonomy' },
@@ -1678,29 +1682,6 @@ function renderTopic(topic: HelpTopic): void {
   console.log('');
 }
 
-function renderSummary(): void {
-  const c = makeColors(isTty());
-  console.log('');
-  console.log(c.bold('  Phantom') + c.dim(' — phm, the CLI for agentic engineers (ashlr remains compatible)'));
-  console.log('');
-  for (const topic of TOPICS) {
-    const entries = entriesForTopic(topic);
-    const headliners = entries.slice(0, 3).map((e) => e.cmd.split(' ')[0]);
-    const unique = [...new Set(headliners)].join(', ');
-    console.log(`    ${c.cyan(pad(topic, 14))}  ${TOPIC_LABELS[topic]} ${c.dim(`(${unique}, …)`)}`);
-  }
-  console.log('');
-  console.log('  ' + c.dim('phm init') + ' · ' + c.dim('phm doctor') + ' · ' + c.dim('phm verse') + '  start here: onboard, health check, console');
-  console.log('  ' + c.dim('phm help <topic>') + '      full table for one topic');
-  console.log('  ' + c.dim('phm help --search <t>') + ' find a command by keyword');
-  console.log('  ' + c.dim('phm help --all') + '        every command (the legacy full table)');
-  console.log('  ' + c.dim('phm docs --agent') + '      the agent contract cheat sheet');
-  console.log('');
-}
-
-function renderAll(): void {
-  const c = makeColors(isTty());
-  console.log('');
   console.log(c.bold('  Phantom') + c.dim(' — every command (phm or ashlr)'));
   for (const topic of TOPICS) {
     console.log('');
@@ -1714,10 +1695,22 @@ function renderAll(): void {
   console.log('');
 }
 
-/** The one help-table reader: entries whose command or description contains `term` (case-insensitive). Shared by `help --search` and `bets check`. */
+/** The one help-table reader: entries whose command or description contains
+ * every word of `term` (case-insensitive). A multi-word query is an AND —
+ * "join computer" finds the node-join row without needing the exact phrase —
+ * while a single word keeps the plain substring behavior, so callers that
+ * pass one stemmed term (`bets check`, `plan`) see no change. Words are split
+ * on whitespace with edge punctuation dropped, so "computer," still finds
+ * "computer". Shared by `help --search` and `bets check`. */
 export function searchHelpEntries(term: string, entries: readonly HelpEntry[] = HELP_ENTRIES): HelpEntry[] {
-  const t = term.toLowerCase();
-  return entries.filter((e) => e.cmd.toLowerCase().includes(t) || e.desc.toLowerCase().includes(t));
+  const words = term.toLowerCase().split(/\s+/)
+    .map(w => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ''))
+    .filter(Boolean);
+  if (!words.length) return [];
+  return entries.filter((e) => {
+    const haystack = `${e.cmd} ${e.desc}`.toLowerCase();
+    return words.every(w => haystack.includes(w));
+  });
 }
 
 /** `ashlr help [<topic>] [--search <term>] [--all]` — exit 0, except 2 for an unknown topic. */
@@ -1739,7 +1732,11 @@ export async function cmdHelp(args: string[]): Promise<number> {
     const hits = searchHelpEntries(term);
     console.log('');
     if (hits.length === 0) {
-      console.log(c.dim(`  no commands match "${term}" — try \`ashlr help --all\``));
+      // A multi-word query ANDs its words, so a miss is often one wrong word:
+      // say so instead of leaving the reader to guess at the matching rule.
+      const widen = term.trim().split(/\s+/).filter(Boolean).length > 1
+        ? ' — drop a word and retry, or' : '';
+      console.log(c.dim(`  no commands match "${term}"${widen} try \`ashlr help --all\``));
     } else {
       console.log(renderEntries(hits));
     }

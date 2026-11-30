@@ -1263,21 +1263,31 @@ report also folds the outside-PR outcome journal
 (`metrics/outside-pr-outcomes.jsonl`, the `fleet.outside-pr-outcome.v1`,
 `fleet.outside-pr-closed.v1` and `fleet.outside-pr-scan.v1` rows
 `outside-outcome-sync` writes from
-`gh`; the seats fold reads only the merged-outcome rows — the
-closed-without-merge rows feed the improvement backlog instead):
+`gh`; the seats fold reads both the merged-outcome rows and the
+closed-without-merge rows — the same closure evidence the improvement
+backlog consumes, so a community seat whose PRs keep closing unmerged
+is visible here too):
 `community_seats_state` reports that journal's read health
 (`'unreported'` when the caller supplied no read, `'missing'`/
 `'unreadable'`/`'not-file'` otherwise, `'read'` on success),
 `community_seats_window_days` the evidence window (default 30 days,
-keyed on each merged PR's `mergedAt` with the same one-minute
+keyed on each event's stamp — a merged PR's `mergedAt`, a closed
+PR's `closedAt` — with the same one-minute
 future-skew bound the outcomes fold uses), `community_seats` lists the
 per-agent tallies — each recorded `agent` attribution (the
 branch/login convention the sync records, `null` rendered as
 `unattributed`, `model` always `null` because the journal never
 records one) with its PR count, `reverted`/`kept`/`unknown` revert
-verdict counts, the distinct repo count, and the journaled merge
-evidence: `ttm_known`/`ttm_minutes_mean` (open→merge latency over the
+verdict counts, its `closed` count of outside PRs closed without
+merging (a close→reopen→merge lifecycle's stale closure never counts —
+a same-key in-window merge stamped at or after the close supersedes
+it; gh records no who-or-why on a close, so `closed` is honest
+closed-unmerged evidence, never a rejection verdict), the distinct
+repo count across merges and closures, and the journaled evidence:
+`ttm_known`/`ttm_minutes_mean` (open→merge latency over the
 rows whose `createdAt` stamp parses at or before `mergedAt`),
+`closed_ttc_known`/`closed_ttc_minutes_mean` (open→close latency over
+the closures whose `createdAt` parses at or before `closedAt`),
 `reviews_known`/`reviewed`/`unreviewed`/`approved`/
 `changes_requested`/`review_required` (gh's recorded review evidence)
 and `ci_known`/`ci_passed`/`ci_failed`/`ci_pending`/`ci_none` (the

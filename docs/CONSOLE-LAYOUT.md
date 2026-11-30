@@ -139,6 +139,16 @@ says it may be stale. The same list for agents:
 phm sessions --json
 ```
 
+The Worker log is the session's detail view. It opens with a session header:
+the job id, its state and how recently it wrote output, then each recorded
+fact under its own label (lane, tier, model, repo, when it launched, branch
+and the pull request link). A fact the job detail does not hold reads unknown
+and a job with no pull request reads none recorded; nothing is filled in. Step
+through the running sessions with the previous and next buttons beside the
+Worker picker, or press `[` and `]` anywhere in the pane outside a text field.
+The count between the buttons says where the session sits in the running list
+(oldest first), or that it is no longer listed once it has finished.
+
 Home's **Machines** card is a tile per Mac in the pool, this Mac first. Each
 tile gives the Mac's name, whether it is online, offline or unknown with a
 mark beside the word, and when it was last seen. Below that come its free
@@ -310,6 +320,22 @@ chart keeps the moment. Nothing is drawn between samples.
 Every figure is computed from the samples `GET /api/verse/runs-history`
 returned, so unwatched time is never counted as idle or as full.
 
+The Supply pane is one board of how many job files to write so the lanes stay
+full. The headline gives the count, the line under it what opens in the next
+15 minutes and what is waiting for it, and a strip lays every lane's opening
+slots end to end, filled where a job waits. Each lane is a card: provider mark,
+the state in words (N short, Supplied, No slots opening, or Held with when it
+comes back), one square per opening slot (filled when a job waits for it,
+dashed when nothing does) and labelled readings for running against target,
+free now, freeing soon, waiting and shortfall. The lane name opens Lanes and a
+run-out time opens Usage. When the drop folder cannot be read, the pending
+files are unknown rather than zero: the card counts queued jobs only and each
+shortfall reads "up to N". Under the cards, the waste forecast draws each
+weekly window at reset (used, what the current burn adds, hatched for what
+goes unused) beside the target that would use it. Slots and waiting jobs come
+from the read `phm fleet runs --json` prints; run-out times and the forecast
+from the leader's resource ledger.
+
 The Pools pane is one board of every resource pool, most at risk of going
 unused first. Each card has the pool's plain-words line, a bar and labelled
 readings. The bar is the one Home draws for a pool (solid: used so far;
@@ -401,10 +427,25 @@ square per slot (filled when a worker holds it; a lane with more than 32 slots
 draws one bar instead), the running/target and queued counts, and labelled
 readings for tokens in the last hour, merges in 24 hours and merge rate, where
 a missing reading says unknown, never zero. The target stepper, Pause and the
-hold release sit under the readings. The same data for agents:
+hold release sit under the readings.
+
+Under the readings each lane card draws when the lane worked: one row of bars
+for the jobs launched on it across the last 24 hours (a bar an hour) or 7 days
+(a bar per 7 hours), a mark under each bar that had a PR merged, and the
+counts in words. It is the same line the Models board draws, read from the
+per-lane throughput report that Home's Merged PRs card and the Throughput pane
+already share. Every row is drawn against the busiest bar on the board, so
+lanes compare. Point at a bar, or press Left, Right, Home or End on a focused
+row, to hold that stretch of time on every lane card at once; the line above
+the cards then gives the fleet's counts for it, and Esc lets go. A lane the
+report holds nothing for draws an empty line and says no work was recorded; a
+report that cannot be read hatches every row and says unknown, and a lane the
+report names that has no card is listed above the cards. The same data for
+agents:
 
 ```sh
 phm fleet runs --json
+phm throughput --by lane --json
 ```
 
 The Supply pane is one board of how many job files to write so the lanes stay
@@ -537,6 +578,17 @@ unknown with its reason, and the headline then says only that
 nothing is recorded as blocked. A failed refresh keeps the
 last reading and says it may be stale. `phm status --json`
 lists the same repository holds.
+
+The Queue pane opens with **Depth by lane**: one bar per lane of its ready jobs
+against its live slots, deepest first, under one bar for the whole queue. Each
+track runs from 0x to 4x the slots, with ticks at the 1x and 3x bounds the
+pane's depth line judges by, and the words beside it give the exact count and
+ratio. A lane with no slot reading gets a hatched track and reads unknown; a
+held lane or one whose target is 0 gets no bar and says why, so a missing
+number never looks like an empty queue. Select a lane to open it in Lanes. The
+chart reads what the pane already reads (the live queue, the fleet snapshot and
+lane holds) and refreshes with it every 15 seconds; `phm fleet lanes --json`
+prints the same lane targets, live jobs and queue depth.
 
 Feed puts what the fleet did in one newest-first stream: merged PRs (title and
 repo), published releases, failures (main going red, a job failing or ending
@@ -699,6 +751,14 @@ counts only. Declared capacity without a positive opt-in contributes no lanes;
 unreadable records leave contributions unknown. Fleet totals remain shared
 aggregates, separate from member activity and private account usage. Sources
 refresh every 15 seconds while visible; missing org metadata stays unknown.
+
+The Merges pane ends with **Lane throughput · 24 h**: one row per lane, most
+merged first, with a bar of its merged count against the busiest lane and its
+merge rate in words. The line above the bars adds up the lanes that reported
+and names how many did not. A lane with no recorded count gets a hatched bar
+and reads unknown, so it never looks like a lane that merged nothing. Select a
+row to open that lane in the Lanes pane, where its target, pause and hold are.
+The rows come from the fleet runs read the rest of the pane uses.
 
 ## Unified engineering surface audit (RQ-DESKTOP-UNIFIED-1)
 

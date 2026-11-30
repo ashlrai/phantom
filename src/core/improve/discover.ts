@@ -3598,6 +3598,7 @@ import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
 import { orchestrationBacklogItems } from './orchestration-backlog.js';
 import { routerQueueBacklogItems } from './router-queue-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
+import { draftsBacklogItems } from './drafts-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -7784,6 +7785,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // problems; items emit only for the fleet's own repository since
   // the sidecar describes this install's allowances.
   await feed('resourceLiveBacklogItems', () => resourceLiveBacklogItems({ repo }));
+
+  // Drafts store (<runs>/drafts/drafts.jsonl): the drafts-then-approve
+  // ledger for outbound mail (RQ-COS-DRAFTS-1) — createDraft appends
+  // one full Draft snapshot per line and readAll keeps the last line
+  // per id after dropping every line that fails its gates. Until now
+  // the store's only readers were those same point-in-time surfaces
+  // (listDrafts, the unified inbox, pending-approvals-read, the
+  // needs-you cache), so a writer emitting off-contract rows, a torn
+  // append or a corrupted tail made drafts vanish with no signal —
+  // each surface answered what the store says now, never that it is
+  // losing records. draftsBacklogItems emits one cell when the
+  // retained tail already holds three contract-violating lines,
+  // classifying each failure exactly as readAll's gates do
+  // (unparseable JSON, off-contract shape, content-digest mismatch,
+  // secret-shape refusal); pending and approved rows stay
+  // owner-gated by design and never become work, a truncated tail is
+  // stated as a lower bound since dropped lines carry no usable
+  // timestamp, and only the fleet's own repository inherits the items
+  // since the ledger describes this install's drafts machinery and
+  // carries no repository column.
+  await feed('draftsBacklogItems', () => draftsBacklogItems({ repo }));
   return { items, errors };
 }
 

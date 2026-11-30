@@ -19,6 +19,19 @@ class MemoryStore implements NodesStore {
   }
 }
 
+// A bare `phm node beat` now measures this machine's capacity and host stats
+// the way `beat --watch` does each pass. These suites assert routing and
+// envelopes, not the measured sample, so the beatSample seam returns one fixed
+// honest sample — deterministic, and it keeps the real sysctl/vm_stat/df
+// probes out of the suite.
+const BEAT_SAMPLE = {
+  measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
+  hostStats: () => ({ sampledAtMs: 1_000, uptimeSeconds: 1, load: [1, 1, 1],
+    ramTotal: 16 * 1024 ** 3, ramUsed: 8 * 1024 ** 3, diskFree: 100 * 1024 ** 3, cores: [] }),
+  now: () => 1_000_000,
+  host: () => 'test-host',
+};
+
 function fixture() {
   let now = 1_000;
   const store = new MemoryStore();
@@ -376,7 +389,7 @@ describe('phm node CLI', () => {
   async function cli(...args: string[]) {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const code = await cmdNode(args);
+    const code = await cmdNode(args, { beatSample: BEAT_SAMPLE });
     const out = log.mock.calls.map(c => String(c[0])).join('\n');
     const err = error.mock.calls.map(c => String(c[0])).join('\n');
     log.mockRestore(); error.mockRestore();
@@ -414,7 +427,7 @@ describe('phm node CLI', () => {
     let now = 1_000_000;
     const fleet = async (verb: string, args: string[]) => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      const code = await cmdNodeFleet(verb, args, { store, now: () => now });
+      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE });
       const out = log.mock.calls.map(c => String(c[0])).join('\n');
       log.mockRestore();
       return { code, out };
@@ -499,6 +512,11 @@ describe('phm node CLI', () => {
     // The shared-queue pointer names the doc that carries the join commands,
     // not only the design doc — a first-run node must see how to enroll.
     expect(text.out).toContain('docs/AGENT-NETWORK.md');
+    // The standalone path also points at the guided first-run walkthrough —
+    // add-a-computer.md is the doc this join output was written from and the
+    // one a new contributor needs next; it is the only guide the reply did
+    // not already name.
+    expect(text.out).toContain('docs/add-a-computer.md');
     // The beat keep-alive hint is unchanged; the boundary line follows it.
     expect(text.out.indexOf('phm node beat --node desktop')).toBeLessThan(text.out.indexOf('local to this machine'));
   });
@@ -785,6 +803,27 @@ describe('phm node CLI', () => {
     expect(bootstrapHelp.code).toBe(0);
     expect(bootstrapHelp.out).toContain('Usage: phm node bootstrap --dry-run');
     expect(bootstrapHelp.out).not.toContain('phm node bridge [--owner');
+  });
+
+  it('replica sync with no configured leader names the missing precondition', async () => {
+    // `replica` needs no pool enrollment, so a machine that never ran join or
+    // pool can reach sync. With nothing configured every status field stays
+    // null; the reply must say why it failed and how to fix it like every
+    // other node refusal, not exit 1 on a silent all-null object.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'node-cli-')));
+    vi.stubEnv('ASHLR_HOME', dir);
+    const synced = await cli('replica', 'sync', '--json');
+    expect(synced.code).toBe(1);
+    const out = JSON.parse(synced.out);
+    expect(out).toMatchObject({ schema: 'fleet.replica.status.v1', leader: null, lastAttemptAt: null });
+    expect(out.error).toMatchObject({ code: 'no-leader', fix: expect.stringContaining('--leader') });
+
+    // `status` stays a plain read: the same all-null view, exit 0, no error.
+    const status = await cli('replica', 'status', '--json');
+    expect(status.code).toBe(0);
+    const view = JSON.parse(status.out);
+    expect(view).toMatchObject({ leader: null });
+    expect(view.error).toBeUndefined();
   });
 
   it('help advertises the embedded-task enqueue flags a producer needs', async () => {

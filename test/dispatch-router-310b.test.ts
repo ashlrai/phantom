@@ -170,7 +170,7 @@ function ctx(capacity: SeatCapacity[], over: Partial<DispatchRouterContext> = {}
     budget,
     capacity,
     lanes: lanes(),
-    laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': 'claude' as EngineId, codex: 'codex' as EngineId },
+    laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': 'claude' as EngineId, codex: 'codex' as EngineId, 'devin-cli': null },
     demotions: [],
     repoOf: (path) => (path === REPO_PATH ? REPO : null),
     tierOf: (engine) => {
@@ -209,8 +209,10 @@ describe('resident lane auto', () => {
     observedAt: NOW_ISO, expiresAt: new Date(NOW + 60_000).toISOString(),
   } };
   const task = item({ tags: ['tier:work'] });
-  const row = (model: string) => ({ lane: 'codex-personal', tier: 'work', work_class: 'feature',
-    model, merged: true, reverted: false, ci_first_pass: true, cost_usd: 1 });
+  const row = (model: string): Parameters<typeof indexLaneAutoScores>[0][number] => ({
+    lane: 'codex-personal', tier: 'work', work_class: 'feature',
+    model, merged: true, reverted: false, ci_first_pass: true, cost_usd: 1,
+  });
   const evidence = (rows = [row(alternative)], over: Partial<LaneAutoEvidence> = {}): LaneAutoEvidence => ({
     models: new Map([['codex', 'auto']]), registry: [], docs: [], score: indexLaneAutoScores(rows), workClassFor: () => 'feature',
     nativeModels: () => new Set([prior, alternative, 'claude-opus-5-5']), ...over,
@@ -244,6 +246,34 @@ describe('resident lane auto', () => {
     expect(pick(evidence(rows))).toMatchObject({ model: prior, autoModel: { candidates: [
       { model: alternative, usdPerHeldMerge: null }, { model: prior },
     ] } });
+  });
+
+  it('breaks held-merge ties on CI only when every tied model has a recorded rate', () => {
+    const rows = (ci: boolean | null, cost: number) => [
+      ...Array.from({ length: 5 }, () => ({ ...row(prior), ci_first_pass: ci })),
+      ...Array.from({ length: 5 }, () => ({ ...row(alternative), ci_first_pass: true, cost_usd: cost })),
+    ];
+    expect(pick(evidence(rows(null, 1)))).toMatchObject({ model: prior, autoModel: { candidates: [
+      { model: alternative, firstPassCiRate: 1 }, { model: prior, firstPassCiRate: null },
+    ] } });
+    expect(pick(evidence(rows(null, 0.5)))?.model).toBe(alternative);
+    expect(pick(evidence(rows(false, 2)))?.model).toBe(alternative);
+  });
+
+  it.each([
+    { priorCi: null, alternativeCi: false, alternativeCost: 1, expected: prior },
+    { priorCi: null, alternativeCi: false, alternativeCost: 0.5, expected: alternative },
+    { priorCi: true, alternativeCi: false, alternativeCost: 0.5, expected: prior },
+  ])('compares CI only when all held-merge leaders have a measured rate (case %#)', ({
+    priorCi, alternativeCi, alternativeCost, expected,
+  }) => {
+    const rows = [
+      ...Array.from({ length: 5 }, () => ({ ...row(prior), ci_first_pass: priorCi })),
+      ...Array.from({ length: 5 }, () => ({ ...row(alternative), ci_first_pass: alternativeCi, cost_usd: alternativeCost })),
+    ];
+    expect(pick(evidence(rows))).toMatchObject({ model: expected, autoModel: { reason: 'scored',
+      candidates: [{ model: alternative, firstPassCiRate: 0 },
+        { model: prior, firstPassCiRate: priorCi === null ? null : 1 }] } });
   });
 
   it.each([
@@ -401,7 +431,7 @@ describe('Codex waits for its reset', () => {
   it('keeps Codex grant roles and unavailable-engine checks authoritative', async () => {
     const input = { policy: policy(), directives: null, presence: ABSENT, localServingSlots: 4, engineUnavailable: {} };
     const p = policy();
-    p.spend.seats['codex-personal'] = seat('codex-personal', ['judge']);
+    p.spend.seats = { ...p.spend.seats, 'codex-personal': seat('codex-personal', ['judge']) };
     expect((await planLanes({ ...input, policy: p })).codex.slots).toBe(0);
     expect((await planLanes({ ...input, engineUnavailable: { codex: 'Account-bound native adapter unavailable.' } })).codex).toMatchObject({ slots: 0, capReason: 'Account-bound native adapter unavailable.' });
   });
@@ -699,7 +729,7 @@ describe('lanes and requests', () => {
 
   it('picks best-of-N candidates from distinct engines, grok first', () => {
     const open = lanes();
-    const engines = { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null };
+    const engines = { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null, 'devin-cli': null };
     expect(bestOfNCandidates(open, engines, ['llama-server' as EngineId, 'local-coder' as EngineId])).toEqual(['grok-cli', 'llama-server', 'local-coder']);
     expect(bestOfNCandidates(open, engines, ['llama-server' as EngineId, 'llama-server' as EngineId])).toEqual(['grok-cli', 'llama-server']);
     expect(bestOfNCandidates(lanes({ 'grok-cli': 0 }), engines, ['llama-server' as EngineId])).toEqual([]);
@@ -778,7 +808,7 @@ describe('best-of-N lane accounting (review c15)', () => {
       item: { effort: 5, source: 'todo', tags: [] },
       route: { hold: null, lane: 'grok-cli' },
       lanes: lanes({ local: 2 }),
-      laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null },
+      laneEngines: { local: 'llama-server' as EngineId, 'grok-cli': 'grok-cli' as EngineId, 'claude-cli': null, codex: null, 'devin-cli': null },
       mode: 'balanced',
       weights: { lambdaCost: 1, lambdaPressure: 1, lambdaLatency: 1, bonThreshold: 'high' },
       priorFailures: 0,
@@ -1103,7 +1133,8 @@ describe('land-first scheduling', () => {
     });
 
     it('changes nothing while counts are healthy or never taken', () => {
-      for (const counts of [undefined, {}, { [REPO]: LAND_FIRST_OPEN_PR_LIMIT }]) {
+      const samples: Array<Readonly<Record<string, number>> | undefined> = [undefined, {}, { [REPO]: LAND_FIRST_OPEN_PR_LIMIT }];
+      for (const counts of samples) {
         const context = ctx([grok()], { openPrsByRepo: counts });
         expect(landFirstPriority(item(), context)).toBe(2);
         expect(landFirstPriority(item({ tags: ['land'] }), context)).toBe(2);

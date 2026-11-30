@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
-import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeInertFix, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
+import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeHeldFix, nodeBridgeInertFix, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
 import { probeRunnerPacks } from '../src/core/drive/nodes/runner-packs.js';
@@ -655,6 +655,19 @@ describe('ready.tsv -> node router bridge', () => {
     expect(nodeBridgeInertFix(null)).toBeNull();
     expect(nodeBridgeInertFix('some-future-code')).toBeNull();
   });
+  it('names a remediation for every held reason the bridge can report', () => {
+    // bridge-pass-journal's NODE_BRIDGE_HELD_CODES enumerates the held codes;
+    // each must map to a fix, and an unknown code must stay unmapped rather
+    // than inventing guidance.
+    for (const code of ['dispatcher-tick-busy', 'ready-lock-busy', 'lock-timeout',
+      'lock-helper-unavailable', 'aborted', 'deadline', 'router-unavailable']) {
+      expect(nodeBridgeHeldFix(code), code).toBeTruthy();
+    }
+    expect(nodeBridgeHeldFix('lock-helper-unavailable')).toContain('python3');
+    expect(nodeBridgeHeldFix('deadline')).toContain('Re-run');
+    expect(nodeBridgeHeldFix(null)).toBeNull();
+    expect(nodeBridgeHeldFix('some-future-code')).toBeNull();
+  });
   it('starts no router call that cannot finish before the pass deadline', async () => {
     const f = fixture([row('RQ-REVIEW-A'), row('RQ-REVIEW-B'), row('RQ-REVIEW-C')]);
     let clock = 0;
@@ -674,5 +687,34 @@ describe('ready.tsv -> node router bridge', () => {
     // The rows it had no time for stay in ready.tsv for the next pass.
     expect(f.ready().trim().split('\n')).toHaveLength(2);
     expect(report.rows.filter(r => r.reasons.includes('deadline'))).toHaveLength(2);
+  });
+
+  it('counts claimed only for router-accepted enqueues and requeues a refused one next pass', async () => {
+    const f = fixture([row('RQ-REVIEW-A')]);
+    const base = f.router;
+    // The router refuses the enqueue (job id taken, witness demoted, store
+    // contended): the row is still claimed locally — lease and manifest exist
+    // and ready.tsv lost it — but no router job was created, so the pass must
+    // not report it claimed.
+    const refusing: BridgeRouter = {
+      scope: base.scope,
+      view: owner => base.view(owner),
+      withdraw: (jobId, owner) => base.withdraw(jobId, owner),
+      enqueue: () => false,
+    };
+    const first = await f.pass(true, { router: refusing });
+    expect(first.claimed).toEqual([]);
+    expect(first.rows[0]).toMatchObject({ job: 'RQ-REVIEW-A', offload: true });
+    expect(existsSync(f.lease('RQ-REVIEW-A'))).toBe(true);
+    expect(f.ready()).toBe('');
+    expect(f.nodes.view(['ashlr']).jobs).toEqual([]);
+
+    // Next pass the manifest's router job is absent, so reconcile requeues
+    // the row instead of holding the lease.
+    const second = await f.pass(true);
+    expect(second.requeued).toEqual(['RQ-REVIEW-A']);
+    expect(f.ready()).toBe(`${f.line('RQ-REVIEW-A')}\n`);
+    expect(existsSync(f.lease('RQ-REVIEW-A'))).toBe(false);
+    expect(f.nodes.view(['ashlr']).jobs).toEqual([]);
   });
 });
