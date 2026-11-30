@@ -1,0 +1,10 @@
+##[group]Run node .github/scripts/ci-os-paths.mjs
+node .github/scripts/ci-os-paths.mjs
+shell: /usr/bin/bash -e {0}
+env:
+  EVENT_NAME: pull_request
+  ASHLR_CI_BASE_SHA: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ASHLR_CI_HEAD_SHA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+##[endgroup]
+checkout does not match head
+##[error]Process completed with exit code 1.
