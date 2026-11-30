@@ -340,6 +340,11 @@ phm pool admission --json
 
 ## Utilization and unfed capacity
 
+The Leader board's `queueDepthByTier` groups parsed ready rows under `frontier`,
+`work`, `mid`, `fast`, and the legacy `low` tier. Rows with missing or
+unrecognized tiers count under `unknown`, including experimental `bet:` tiers.
+The entire field is `null` when `ready.tsv` is unavailable.
+
 `phm fleet autopilot --once --json` requires a healthy `ready.tsv` read to
 identify starved lanes or propose restock. When that read is missing or
 degraded, per-lane `ready` stays null. The dispatcher’s `queued` count remains
@@ -724,6 +729,11 @@ member PRs, and counts each PR once across job IDs. Queuegen's `-retry<N>`
 rebase retries resolve to their base job's PRs — a retry is the same
 conflict, not a new one. References in titles, prompts, and requirements do
 not contribute to the estimate.
+
+The board groups reported tiers by the [router tier vocabulary](#tier-values)
+after trimming whitespace and folding case, and also keeps the legacy `low`
+bucket the ready-queue reader still counts. READY rows with missing or
+unsupported tier labels are counted under `unknown`.
 
 `phm queue` owns the separate `queue.v1` coordination snapshot at
 `~/.ashlr-runs/queue/queue.v1.json`. `--dir <directory>` selects an isolated store.
