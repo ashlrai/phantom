@@ -781,8 +781,10 @@ marks a cut spend tail. Phantom withholds spend-derived costs when earlier
 calls may be missing. Explicit jobs-ledger costs and the reward-signal
 fallback still apply.
 The spend join includes calls at the report start time and excludes calls
-dated after it, including future calls with missing prices. Calls without
-a parseable `ts`, `at`, or `timestamp` retain their existing eligibility.
+dated after it, including future calls with missing prices. Legacy calls
+with no timestamp fields remain eligible. When a call names a job and
+carries `ts`, `at`, or `timestamp` but none can be parsed, the spend join
+and reward sync leave that job's spend-derived total unknown.
 Both the router outcomes and the daemon's reward feed withhold a job's
 spend-derived total if any call attributed to that job lacks a usable USD
 price or the sum is non-finite. Spend totals for other jobs can still be
@@ -803,8 +805,11 @@ pool readings). The router uses the first usable receipt per job in the
 retained ledger, so duplicate receipts cannot replace its verdict or
 measurements. The quota delta requires a pool reading at or before dispatch
 and another after dispatch and at or before recording, both in the same
-quota reset window. A missing endpoint leaves the delta unknown. Equal
-readings across both endpoints record a measured zero.
+quota reset window. Each endpoint uses the latest eligible timestamp. If
+readings at that timestamp disagree on usage or the reset time, the endpoint
+and delta stay unknown. A missing endpoint or an unparseable reset time also
+leaves the delta unknown. Equal usage at both endpoints in the same observed
+reset window records a measured zero.
 The daemon excludes batch session wrappers (`RQ-BATCH-*`)
 and node-pool attempt telemetry from the reward fold. Receipts marked
 `launched: false` supply no dispatch, PR claim, verdict or timing evidence.

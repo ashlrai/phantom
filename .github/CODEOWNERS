@@ -654,6 +654,7 @@
 /test/improve-knowledge-serve-backlog.test.ts @masonwyatt23
 /test/improve-landed-close-backlog.test.ts @masonwyatt23
 /test/improve-landings-backlog.test.ts @masonwyatt23
+/test/improve-lane-target-changes-backlog.test.ts @masonwyatt23
 /test/improve-launch-cost-backlog.test.ts @masonwyatt23
 /test/improve-leader-replies-backlog.test.ts @masonwyatt23
 /test/improve-lesson-trial-backlog.test.ts @masonwyatt23
@@ -718,6 +719,7 @@
 /test/improve-usage-readings-backlog.test.ts @masonwyatt23
 /test/improve-worktree-reap-backlog.test.ts @masonwyatt23
 /test/ingest-doctor-owner-preservation-769s.test.ts @masonwyatt23
+/test/install-custody.test.ts @masonwyatt23
 /test/int4-confine-engines-310b.test.ts @masonwyatt23
 /test/intent-fleet-merge-observe-preservation-231s.test.ts @masonwyatt23
 /test/intent-import-closure.test.ts @masonwyatt23

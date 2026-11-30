@@ -62,6 +62,7 @@ check_root_dir() {
 if [ "$mode" = dry-run ]; then
   echo "install-custody (dry run) — nothing will change"
   echo "  1. as $(id -un): swift test && swift build -c release  (in $PACKAGE)"
+  echo "     if XCTest is unavailable (CLT-only Mac): release build + version smoke check"
   echo "  2. codesign a staged copy: --options runtime --identifier $IDENTIFIER --sign ${ASHLR_CUSTODY_SIGN_IDENTITY:--}"
   echo "  3. install -o root -g wheel -m 0755 → $DEST (atomic rename)"
   echo "  4. verify owner/mode/signature, print its sha256"
@@ -87,13 +88,21 @@ if [ "$mode" = uninstall ]; then
 fi
 
 step "testing and building as $BUILD_USER (never as root)"
-sudo -u "$BUILD_USER" -H /usr/bin/swift test --package-path "$PACKAGE" >/dev/null \
-  || fail "swift test failed — nothing installed (re-run it yourself to see why)"
+if ! TEST_OUTPUT="$(sudo -u "$BUILD_USER" -H /usr/bin/swift test --package-path "$PACKAGE" 2>&1)"; then
+  # CLT-only toolchains lack XCTest. All other test failures remain fatal.
+  if ! printf '%s\n' "$TEST_OUTPUT" | grep -F "error: no such module 'XCTest'" >/dev/null; then
+    fail "swift test failed — nothing installed (re-run it yourself to see why)"
+  fi
+  step "XCTest unavailable (CLT-only toolchain): verifying with release build + version smoke check"
+fi
+unset TEST_OUTPUT
 sudo -u "$BUILD_USER" -H /usr/bin/swift build -c release --package-path "$PACKAGE" >/dev/null \
   || fail "swift build failed — nothing installed"
 BIN_DIR="$(sudo -u "$BUILD_USER" -H /usr/bin/swift build -c release --package-path "$PACKAGE" --show-bin-path)"
 BUILT="$BIN_DIR/ashlr-custody"
 [ -f "$BUILT" ] && [ ! -L "$BUILT" ] || fail "build output $BUILT is missing"
+sudo -u "$BUILD_USER" -H "$BUILT" version >/dev/null \
+  || fail "release helper smoke check failed — nothing installed"
 
 STAGE="$(mktemp -d /private/tmp/ashlr-custody-install.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
