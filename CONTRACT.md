@@ -2881,7 +2881,11 @@ deps?) => string[]`, the explicit `--caps` honesty check naming advertised
 caps whose agent CLI — or provider-suffixed pack cap (`pack:codex-file`,
 `pack:claude-worktree`, the `-file`/`-worktree` packs the bridge generates for
 codex/claude lanes) — has no binary at the allowlist; other `pack:*` names are
-runner-declared and unchecked. The allowlist covers macOS and
+runner-declared and unchecked. `providerLaneCap(cap) => NodeProvider | null`
+maps a cap to the provider CLI it executes — the lane itself or a provider
+pack — or null; the standalone `phm node join --caps` pays the per-provider
+sign-in probe (`providerSignIn` in the reply) only when an advertised cap
+maps to one. The allowlist covers macOS and
 user-level locations first, then version-manager shims and Linux system
 locations (`/usr/bin`, `/bin`, `/snap/bin`); appended locations only resolve
 when nothing earlier exists. `provider-binary.ts` also exports
