@@ -1438,10 +1438,19 @@ function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string
   void (async () => {
     try {
       const store = await import('../routing/budget-store.js');
+      const { learnedSeatRouteEvidence } = await import('../routing/learned-seat-evidence.js');
       const snapshot = store.readCapacitySnapshot();
       if (!snapshot) return;
       const request = routingRequestFor(item);
-      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs: Date.now() });
+      const nowMs = Date.now();
+      // The shadow previews the router's production configuration, so it
+      // folds the same pooled outcome evidence the Leader seat path does —
+      // otherwise the journaled pick ranks seats the deployed router never
+      // would. {} on any evidence failure leaves the ranking unchanged.
+      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), {
+        nowMs,
+        ...learnedSeatRouteEvidence(nowMs),
+      });
       store.recordShadowDecision({ source: 'daemon', request, decision, actual: { engine: backend, seatId: null } });
     } catch {
       // observation only

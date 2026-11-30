@@ -192,7 +192,11 @@ immediately. Every read failure degrades to `{ learnedPenalty: {} }` —
 missing, unreadable, oversized or non-regular files contribute nothing, so
 with no usable evidence the seat ranking is byte-identical to the weights
 alone and no note is appended. Penalty keys are fleet resource names; a seat
-whose id does not match a recorded resource simply takes no penalty.
+whose id does not match a recorded resource simply takes no penalty. The
+daemon's beside-dispatch shadow (`shadowSeatRouteBeside` in
+`src/core/daemon/loop.ts`) reads the same cached evidence so the shadow
+journal records the routeSeat configuration production routing actually
+runs; its rows carry the same provenance note when evidence exists.
 
 ## Improvement jobs
 
