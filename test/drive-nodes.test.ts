@@ -2203,6 +2203,20 @@ describe('fleet flag value validation', () => {
     const taskless = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file'], f);
     expect(taskless).toMatchObject({ code: 'bad-pack', exit: 2 });
     expect(taskless.fix).toContain('--task-part');
+    expect(taskless.fix).toContain('task-digest');
+    // The half-given pair is the first embedded-task dead end: --task-part
+    // alone or --task-sha256 alone must point at the same store-free
+    // `phm node task-digest` helper the malformed-digest refusal names, never
+    // the bare "Add --task-sha256 <value>" that leaves the digest's source to
+    // discover.
+    const noDigest = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--task-part', 'do the thing'], f);
+    expect(noDigest).toMatchObject({ code: 'missing-flag', exit: 2 });
+    expect(noDigest.message).toContain('--task-sha256');
+    expect(noDigest.fix).toContain('task-digest');
+    const noText = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--task-sha256', `sha256:${sha('do the thing')}`], f);
+    expect(noText).toMatchObject({ code: 'missing-flag', exit: 2 });
+    expect(noText.message).toContain('--task-part');
+    expect(noText.fix).toContain('task-digest');
     expect(executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--pack', 'shell-check'], f.a))
       .toEqual({ jobId: 'j2', enqueued: true });
     // The valid form still enqueues.
