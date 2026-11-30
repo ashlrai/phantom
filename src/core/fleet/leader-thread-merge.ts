@@ -109,8 +109,17 @@ function inboxEntries(markdown: string): LeaderThreadEntry[] {
 
 const norm = (text: string): string => text.replace(/^["“]|["”]$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
+/** The merge result plus the honest-truncation pair: `matched` is the
+ * filtered total before the `limit` slice and `entries` the shown page, so
+ * `matched` = `entries.length` + `omitted` on every read — the same
+ * convention `phm comms thread` and the bus reads apply. */
+export interface LeaderThreadView {
+  entries: LeaderThreadEntry[];
+  matched: number;
+}
+
 /** Pure: the three journal texts as one thread, oldest first, newest last; unknown times last. */
-export function mergeLeaderThread(texts: LeaderThreadTexts, opts: LeaderThreadOptions = {}): LeaderThreadEntry[] {
+export function mergeLeaderThreadView(texts: LeaderThreadTexts, opts: LeaderThreadOptions = {}): LeaderThreadView {
   const replies: LeaderThreadEntry[] = [];
   const seen = new Map<string, number>();
   const add = (source: ThreadSource, at: string, text: string): void => {
@@ -142,7 +151,14 @@ export function mergeLeaderThread(texts: LeaderThreadTexts, opts: LeaderThreadOp
     .filter(row => (sinceMs === null || row.ms === null || row.ms >= sinceMs) && (beforeMs === null || row.ms === null || row.ms < beforeMs))
     .sort((a, b) => (a.ms === null ? 1 : 0) - (b.ms === null ? 1 : 0) || (a.ms ?? 0) - (b.ms ?? 0) || a.order - b.order)
     .map(row => row.entry);
-  return opts.limit !== undefined && opts.limit >= 0 && Number.isFinite(opts.limit) ? sorted.slice(Math.max(0, sorted.length - Math.floor(opts.limit))) : sorted;
+  const matched = sorted.length;
+  const entries = opts.limit !== undefined && opts.limit >= 0 && Number.isFinite(opts.limit) ? sorted.slice(Math.max(0, sorted.length - Math.floor(opts.limit))) : sorted;
+  return { entries, matched };
+}
+
+/** Pure: the three journal texts as one thread, oldest first, newest last; unknown times last. */
+export function mergeLeaderThread(texts: LeaderThreadTexts, opts: LeaderThreadOptions = {}): LeaderThreadEntry[] {
+  return mergeLeaderThreadView(texts, opts).entries;
 }
 
 /** One `--since`/`--before` value: hours above 0 (at most a year) or a time Date can read; null = unusable. */
@@ -184,19 +200,40 @@ export interface LeaderThreadRead {
   generatedAt: string;
   /** Each journal: read, absent, or unreadable (unknown, never silently empty). */
   sources: Record<'inbox' | 'outbox' | 'planLog', 'healthy' | 'missing' | 'unknown'>;
+  /** Per-journal read-window honesty, keyed like `sources`: true when the file
+   * exceeded the 256 KiB tail this read scans, so older entries were never
+   * observed and `matched` is a floor for that source's contribution; false
+   * when the whole file fit the window or the file is verified-missing; null
+   * when the source could not be read — unknown stays null, never a guessed
+   * false. A windowed source still reports `healthy`: the bounded tail is
+   * designed, not degraded. */
+  windowed: Record<'inbox' | 'outbox' | 'planLog', boolean | null>;
   thread: LeaderThreadEntry[];
+  /** The filtered total before the `--limit` slice, counted over the entries
+   * the read windows actually parsed — `matched` = `thread.length` +
+   * `omitted` on every read. While any source is `windowed` (or `unknown`)
+   * this is a floor over the observed window, never a fabricated total. */
+  matched: number;
+  /** The matched entries the `--limit` slice left out; 0 when no limit was
+   * given or the page shows every match. */
+  omitted: number;
 }
 
 const TAIL_BYTES = 256 * 1024;
 
-async function readJournal(path: string): Promise<{ text: string; state: 'healthy' | 'missing' | 'unknown' }> {
+async function readJournal(path: string): Promise<{ text: string; state: 'healthy' | 'missing' | 'unknown'; windowed: boolean | null }> {
   try {
     const buffer = await readFile(path);
     const text = buffer.subarray(Math.max(0, buffer.length - TAIL_BYTES)).toString('utf8');
     // A cut tail must not start mid-line.
-    return { text: buffer.length > TAIL_BYTES ? text.slice(text.indexOf('\n') + 1) : text, state: 'healthy' };
+    const cut = buffer.length > TAIL_BYTES;
+    return { text: cut ? text.slice(text.indexOf('\n') + 1) : text, state: 'healthy', windowed: cut };
   } catch (error) {
-    return { text: '', state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown' };
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    // A missing file is a verified-empty source (windowed false); any other
+    // failure leaves the file's size unobserved, so windowed stays null —
+    // unknown stays unknown, never a guessed false.
+    return { text: '', state: missing ? 'missing' : 'unknown', windowed: missing ? false : null };
   }
 }
 
@@ -209,9 +246,13 @@ export async function readLeaderThread(opts: LeaderThreadOptions & { runsDir?: s
     readJournal(opts.runsDir ? join(dir, 'PLAN-LOG.md') : planLogPath()),
   ]);
   const nowMs = opts.nowMs ?? Date.now();
+  const view = mergeLeaderThreadView({ inbox: inbox.text, outbox: outbox.text, planLog: planLog.text }, { ...opts, nowMs });
   return {
     schema: 'leader.thread.v1', generatedAt: new Date(nowMs).toISOString(),
     sources: { inbox: inbox.state, outbox: outbox.state, planLog: planLog.state },
-    thread: mergeLeaderThread({ inbox: inbox.text, outbox: outbox.text, planLog: planLog.text }, { ...opts, nowMs }),
+    windowed: { inbox: inbox.windowed, outbox: outbox.windowed, planLog: planLog.windowed },
+    thread: view.entries,
+    matched: view.matched,
+    omitted: view.matched - view.entries.length,
   };
 }
