@@ -26,7 +26,7 @@ phm claim acquire repo:ashlrai/phantom --lane claude --json
 phm claim release repo:ashlrai/phantom --lane claude --reason merge --json
 ```
 
-`phm context --for-agent` returns `ashlr.context-brief/v1`, at most 4KB: who holds a live claim (claim id, lane, repo, pull or branch, started), open pulls, the top bottlenecks and blind spots, and that lane's pacing. `phm claim acquire` refuses when a live claim overlaps the work key or an open pull touches it, and returns the holder. Release reasons are `open`, `merge`, and `abandon`. The same two calls are the MCP tools `phm_context_brief`, `phm_claim_acquire`, and `phm_claim_release`. `phm context read` and `phm context write` stay the company context verbs.
+`phm context --for-agent` returns `ashlr.context-brief/v1`, at most 4KB: who holds a live claim (claim id, lane, repo, pull or branch, started), open pulls, the top bottlenecks and blind spots, and that lane's pacing. `phm claim acquire` refuses when a live claim overlaps the work key or an open pull touches it, and returns the holder. Both take `--pulls <file>` (absolute path; a bare row array or `{pulls: [...]}`) to feed the open-pull check; a file that cannot be read as a complete export — missing, unreadable, not a pulls export, or marked `complete: false`/`truncated: true` — makes the acquire report `unavailable` and the brief exit 1 rather than deciding on coverage it cannot prove. Release reasons are `open`, `merge`, and `abandon`. The same two calls are the MCP tools `phm_context_brief`, `phm_claim_acquire`, and `phm_claim_release`. `phm context read` and `phm context write` stay the company context verbs.
 
 A path that is not in the snapshot returns `{ "path", "freshness": "unknown", "value": null }`.
 

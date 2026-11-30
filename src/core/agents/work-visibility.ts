@@ -2,6 +2,7 @@
  * Shared visibility: a compact per-lane brief and claim-before-work.
  * Claims coordinate. They grant no execution authority. Tokens stay in the store.
  */
+import { readFile } from 'node:fs/promises';
 import { canonClaimPath, claimKeysOverlap, globMatches, parseClaimKey } from './bus-v2-schema.js';
 import {
   acquireCoordination, listCoordination, releaseLiveClaimByOwner,
@@ -78,6 +79,44 @@ export function parseOpenWorkPulls(raw: unknown): OpenWorkPull[] {
     pulls.push({ repo, number, state, createdAt, files, workKey });
   }
   return pulls;
+}
+
+export type OpenWorkPullsRead =
+  | { status: 'ok'; pulls: OpenWorkPull[] }
+  | { status: 'unavailable'; reason: 'unreadable' | 'invalid' | 'incomplete' };
+
+/**
+ * Read a `--pulls` export file for the open-pull check. `ok` means the file
+ * parsed as a complete pulls export — a bare row array or `{pulls: [...]}` —
+ * so an empty `pulls` is a verified-empty set, never a failed read.
+ * `unavailable` means coverage is unproven: the file could not be read, is
+ * not JSON, is not a pulls export at all, or the export envelope declares
+ * itself partial (`complete: false` / `truncated: true`, the same markers
+ * `parsePullExport` honors). A claim or brief decided on an unavailable read
+ * would check an open-pull set it cannot prove, so callers must surface the
+ * verdict rather than pass the pulls off as empty.
+ */
+export async function readOpenWorkPullsFile(path: string): Promise<OpenWorkPullsRead> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch {
+    return { status: 'unavailable', reason: 'unreadable' };
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { status: 'unavailable', reason: 'invalid' };
+  }
+  const body = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  if (!Array.isArray(raw) && !(body !== null && Array.isArray(body['pulls']))) {
+    return { status: 'unavailable', reason: 'invalid' };
+  }
+  if (body !== null && (body['complete'] === false || body['truncated'] === true)) {
+    return { status: 'unavailable', reason: 'incomplete' };
+  }
+  return { status: 'ok', pulls: parseOpenWorkPulls(raw) };
 }
 
 export function pullTouchesKey(pull: OpenWorkPull, key: string): boolean {

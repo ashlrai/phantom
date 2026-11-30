@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools } from '../src/core/mcp-native.js';
-import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
+import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, readOpenWorkPullsFile, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
 import { acquireCoordination, listCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import { projectWorldModel } from '../src/core/world/project.js';
 import { writeWorldExport, worldExportPath } from '../src/core/world/export.js';
@@ -170,6 +170,70 @@ describe('shared visibility', () => {
         repo: 'ashlrai/phantom', branch: 'feat/rel', started: new Date(NOW).toISOString(),
       },
     });
+  });
+
+  it('refuses claim acquire and the context brief on unproven --pulls coverage', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'work-pulls-read-'));
+    roots.push(dir);
+    const store = join(dir, 'store');
+    const pullsFile = join(dir, 'pulls.json');
+    const emptyFile = join(dir, 'empty.json');
+    const badJson = join(dir, 'bad.json');
+    const wrongShape = join(dir, 'wrong.json');
+    const truncated = join(dir, 'truncated.json');
+    const missing = join(dir, 'missing.json');
+    writeFileSync(pullsFile, JSON.stringify({ pulls: [{
+      repo: 'ashlrai/phantom', number: 12, state: 'open',
+      createdAt: new Date(NOW).toISOString(), files: ['src/cli/x.ts'],
+    }] }));
+    writeFileSync(emptyFile, '[]');
+    writeFileSync(badJson, '{not json');
+    writeFileSync(wrongShape, JSON.stringify({ hello: 'world' }));
+    writeFileSync(truncated, JSON.stringify({ pulls: [], truncated: true }));
+
+    // The file read itself reports the honest verdict per failure mode.
+    expect(await readOpenWorkPullsFile(missing)).toEqual({ status: 'unavailable', reason: 'unreadable' });
+    expect(await readOpenWorkPullsFile(badJson)).toEqual({ status: 'unavailable', reason: 'invalid' });
+    expect(await readOpenWorkPullsFile(wrongShape)).toEqual({ status: 'unavailable', reason: 'invalid' });
+    expect(await readOpenWorkPullsFile(truncated)).toEqual({ status: 'unavailable', reason: 'incomplete' });
+    expect(await readOpenWorkPullsFile(pullsFile)).toMatchObject({ status: 'ok' });
+    expect(await readOpenWorkPullsFile(emptyFile)).toEqual({ status: 'ok', pulls: [] });
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      // Every unproven read refuses the acquire before the claim store is touched.
+      for (const file of [missing, badJson, wrongShape, truncated]) {
+        expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', file, '--root', store, '--json'])).toBe(1);
+      }
+      // A relative --pulls path is a usage error, not a silent empty set.
+      expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', 'pulls.json', '--root', store, '--json'])).toBe(2);
+      // Proven coverage still decides: the open pull conflicts, verified-empty acquires.
+      expect(await cmdWorkClaim(['acquire', 'path:ashlrai/phantom:src/**', '--lane', 'claude', '--pulls', pullsFile, '--root', store, '--json'])).toBe(1);
+      expect(await cmdWorkClaim(['acquire', 'queue:pulls-job', '--lane', 'claude', '--pulls', emptyFile, '--root', store, '--json'])).toBe(0);
+      // The brief fails the same way rather than reporting openPrs: [] on unproven coverage.
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--pulls', missing, '--json'], {
+        readWorld: async () => world(), claims: () => [],
+      })).toBe(1);
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--pulls', pullsFile, '--json'], {
+        readWorld: async () => world(), claims: () => [],
+      })).toBe(0);
+    } finally { console.log = log; }
+
+    const results = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(results.slice(0, 4)).toEqual(Array.from({ length: 4 }, () => ({ schema: 'ashlr.work-claim/v1', status: 'unavailable' })));
+    expect(results[4]).toMatchObject({ error: 'invalid-argument' });
+    expect(results[5]).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 12 } });
+    expect(results[6]).toMatchObject({ status: 'acquired', key: 'queue:pulls-job' });
+    expect(results[7]).toEqual({ error: 'pulls-unavailable', reason: 'unreadable' });
+    const brief = results[8] as { schema: string; openPrs: unknown[] };
+    expect(brief.schema).toBe('ashlr.context-brief/v1');
+    expect(brief.openPrs).toEqual([{ repo: 'ashlrai/phantom', number: 12, createdAt: new Date(NOW).toISOString() }]);
+    // The refused acquires wrote nothing: only the verified-empty claim is live.
+    const live = listCoordination(store, NOW).claims.filter((row) => row.live);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ key: 'queue:pulls-job', owner: 'claude' });
   });
 
   it('exports the world snapshot and live claims without tokens', () => {
