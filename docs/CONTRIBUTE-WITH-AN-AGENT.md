@@ -490,3 +490,11 @@ held on the node.
 walks through joining, keeping the node live and pulling a job. The
 [node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
 explains capabilities, leases and owner scopes.
+
+`phm node contributor` is the planned enrollment surface for the public,
+open compute fleet: a short-lived, revocable, public-only grant once its
+broker ships. No broker is deployed, so the command prints the plan
+(`--json` emits it as one object) and `join` exits 1 naming the paths
+above — scripts never mistake the stub for a live enrollment. The
+[node router guide](https://github.com/ashlrai/phantom/blob/master/docs/NODE-ROUTER.md)
+has the contract.
