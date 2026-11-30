@@ -16,6 +16,15 @@ import { WORK_STATUSES, canonClaimPath, claimKeysOverlap, parseClaimKey } from '
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 
 export const COORDINATION_MAX_ROWS = 1024;
+/** The statuses registry's own row bound — half the shared table budget, so
+ * live claims always keep the majority of rows and bytes. Statuses are
+ * best-effort per-jobId history, not leases: when they outgrow this share
+ * the newest `updatedAt` rows survive and the oldest drop first, under both
+ * this cap and the byte share the claims leave. Without the bound a chatty
+ * job history grew the table past the shared 1024-row/512KB budget, after
+ * which every coordination write — claim acquire/renew/release, board and
+ * team leases, message claims — answered 'full' or 'unavailable' forever. */
+export const COORDINATION_STATUS_MAX_ROWS = 512;
 const MAX_BYTES = 512 * 1024;
 const TEAM_MAX_LEASE_MS = 24 * 60 * 60 * 1000;
 const RESOURCE_MAX_LEASE_MS = 3_600_000;
@@ -315,9 +324,44 @@ function readStore(root: string): { directory: string; file: string; data: Store
   return { directory, file, data };
 }
 
+/**
+ * Trim the statuses registry to its own share of the store. Newest
+ * `updatedAt` wins, with store position breaking ties so later-appended rows
+ * survive same-millisecond writes, and a row is kept only while both the
+ * dedicated row cap and the byte share the serialized claims leave have
+ * room, so statuses yield to live claims under either pressure. Survivors
+ * keep their original store order. Runs only on the over-cap/over-byte
+ * path, never on a healthy write.
+ */
+function boundStatuses(data: StoreFile): void {
+  const rows = data.statuses;
+  if (rows.length === 0) return;
+  const claimsBytes = Buffer.byteLength(JSON.stringify({ version: 1, claims: data.claims, statuses: [] }));
+  const budget = MAX_BYTES - claimsBytes;
+  const kept = new Set<StoredStatus>();
+  let bytes = 0;
+  // Newest updatedAt first; a store-position tiebreak keeps later-appended rows
+  // ahead of earlier ones when timestamps tie, so same-millisecond writes
+  // still evict oldest-first.
+  const ordered = rows.map((row, index) => ({ row, index }))
+    .sort((a, b) => b.row.updatedAt - a.row.updatedAt || b.index - a.index);
+  for (const { row } of ordered) {
+    if (kept.size >= COORDINATION_STATUS_MAX_ROWS) break;
+    const cost = Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (bytes + cost > budget) continue;
+    kept.add(row);
+    bytes += cost;
+  }
+  data.statuses = rows.filter(row => kept.has(row));
+}
+
 function persist(root: string, directory: string, file: string, data: StoreFile, now: number): void {
   data.claims = data.claims.filter(row => live(row, now));
-  const json = JSON.stringify(data);
+  let json = JSON.stringify(data);
+  if (data.statuses.length > COORDINATION_STATUS_MAX_ROWS || Buffer.byteLength(json) > MAX_BYTES) {
+    boundStatuses(data);
+    json = JSON.stringify(data);
+  }
   if (data.claims.length > COORDINATION_MAX_ROWS || data.statuses.length > COORDINATION_MAX_ROWS ||
     Buffer.byteLength(json) > MAX_BYTES) throw new Error('Full');
   const pending = join(directory, '.pending');
