@@ -1521,6 +1521,24 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
+  it('names the pack as the work source on a taskless pack pull', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'pack-job', '--owner', 'o', '--pack', 'shell-check'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out).toContain('Claimed pack-job (owner o; pack shell-check).');
+      expect(out).toContain('pack shell-check and no embedded task');
+      expect(out).not.toContain('Task:');
+      expect(out).not.toContain('connectivity ping');
+      expect(out).toContain('Done? Run: phm node complete');
+      expect(out).toContain('Cannot run it? Run: phm node release');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('text output names outcomes in plain words', () => {
