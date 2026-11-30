@@ -1475,7 +1475,12 @@ Add `--json` for `{ v, failed, groups: [{ error, count, samples, jobs }] }`, or
 # Lane queue counts
 
 Run `phm fleet queue-counts --json` for ready, parked and running counts and
-the oldest wait per lane. `oldestWaitSeconds` covers ready and parked jobs and
+the oldest wait per lane. The fleet-wide `totals.ready` includes lane-open
+(open-hint) READY jobs from the shared work market. Those jobs can go to any
+eligible lane and have no per-lane count. Each job counts once, and its first
+valid READY row determines whether it also counts toward a lane. Per-lane
+ready counts include only jobs with a lane hint. `oldestWaitSeconds` covers
+ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
