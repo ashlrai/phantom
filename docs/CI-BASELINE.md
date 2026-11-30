@@ -498,8 +498,9 @@ script's `console.error` line plus the runner's
 `##[error]Process completed with exit code` step marker -- no vitest,
 TAP, typecheck or report shape names them. GitHub wraps each `run:`
 step in a `##[group]Run <script>` block, so the analyzer attributes the
-marker to the step's script when every script line is a `node --test`
-invocation or one whitelisted gate script, all gate lines naming the
+marker to the step's script when every script line is a `set` option
+preamble, a `node --test` invocation or one whitelisted gate script,
+all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
 `ci-green-reuse` and `ci-mcp-selection` group under
@@ -659,6 +660,30 @@ binding helper it calls); because the workflow never runs on
 `pull_request` heads these are always master-observed shared-baseline
 groups that queue a master fix, and like the other non-test identities
 they can never resolve through a vitest pass line.
+
+The unrelated-pr-recover workflow joins the helper gates through the
+same `##[group]Run` step tracking.
+`.github/workflows/unrelated-pr-recover.yml` runs on the */20 schedule
+and dispatch on master tips (never `pull_request`); its "Test and
+recover" step leads with `set -euo pipefail`, then pairs a `node
+--test .github/tests/ci-unrelated-recover.test.mjs` companion with `node
+.github/scripts/ci-unrelated-recover.mjs`. The script's abort paths
+print a single `recover abort reason=<reason>` line and exit 1, and a
+companion-test failure prints spec-reporter output (`✖`/`ℹ`, no TAP
+`not ok` line) no failure shape owns, so without the group every failed
+recovery pass marked `masterKnown` false and left every open PR
+freshness-unknown until the next cron tick. Whitelisting
+`ci-unrelated-recover.mjs` as `(unrelated-recover)` lets the
+helper-gate parser attribute the marker: `uses:` steps (checkout,
+cache), mixed commands, cancelled and passing steps stay
+unattributed, a vitest `FAIL` line in the step's output still
+suppresses the group, and the `set` preamble qualifies because it
+invokes no command. The group's dependency set is the workflow step
+definition plus the script's import closure (node builtins only); because
+the workflow never runs on `pull_request` heads these are always
+master-observed shared-baseline groups that queue a master fix, and
+like the other non-test identities they can never resolve through a
+vitest pass line.
 
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in

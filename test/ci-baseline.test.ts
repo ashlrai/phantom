@@ -1966,6 +1966,78 @@ describe('CI baseline evidence', () => {
     const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared', touched: '.github/workflows/release-flow-metrics.yml' }).gh);
     expect(caused.groups.find(g => g.testId === '.github/scripts/ci-release-metrics.mjs > (release-metrics)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
   });
+  it('parses unrelated-pr-recover step failures under the recovery script', () => {
+    const failures = parseBaselineFailures(fixture('unrelated-recover-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    expect(failures[0]).toMatchObject({ file: '.github/scripts/ci-unrelated-recover.mjs', names: '(unrelated-recover)' });
+    expect(failures[0]?.excerpt).toContain('recover abort reason=pulls-truncated');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('unrelated-recover-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // env: metadata inside the block does not disturb attribution, a bare
+    // `set` preamble still qualifies, and a step failure with no script
+    // output still groups under the marker.
+    const env = [
+      '##[group]Run set -euo pipefail',
+      'set -euo pipefail',
+      'node --test .github/tests/ci-unrelated-recover.test.mjs',
+      'node .github/scripts/ci-unrelated-recover.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  GH_TOKEN: ***',
+      '  GITHUB_REPOSITORY: ashlrai/phantom',
+      '  RECOVER_STATE: recover-state.json',
+      '##[endgroup]',
+      'recover abort reason=pulls-truncated',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env).map(f => f.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    expect(parseBaselineFailures(step(['set -euo pipefail', 'node .github/scripts/ci-unrelated-recover.mjs'], [])).map(f => f.testId))
+      .toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    // A step qualifies only when every script line is a set option
+    // preamble, a node --test companion or the whitelisted recovery
+    // invocation: other commands, non-whitelisted scripts, uses: actions,
+    // cancelled and passing steps stay unattributed, and a companion
+    // `not ok` suppresses the group.
+    for (const bad of [
+      step(['set -euo pipefail', 'npm run build'], ['boom']),
+      step(['set -euo pipefail', 'node ./.github/scripts/ci-unrelated-recover.mjs'], ['boom']),
+      step(['node .github/scripts/ci-pack-smoke.mjs'], ['Error: Cannot find module']),
+      step(['actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'], ['with:', '  if-no-files-found: error']),
+      step(['set -euo pipefail', 'node .github/scripts/ci-unrelated-recover.mjs'], ['recover abort reason=x'], '##[error]The operation was canceled.'),
+      step(['set -euo pipefail', 'node .github/scripts/ci-unrelated-recover.mjs'], ['{"ok":true}'], ''),
+      step(['set -euo pipefail', 'node --test .github/tests/ci-unrelated-recover.test.mjs', 'node .github/scripts/ci-unrelated-recover.mjs'], ['TAP version 13', 'not ok 1 - recovery']),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups unrelated-pr-recover failures as master-observed shared-baseline evidence', async () => {
+    // unrelated-pr-recover.yml runs on the */20 schedule and dispatch on
+    // master tips -- never pull_request -- so its test-and-recover step
+    // failure is always master-observed: it queues a master fix instead of
+    // marking masterKnown false and leaving every open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'unrelated-recover-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const recover = report.groups.filter(g => g.testId.includes('unrelated-recover'));
+    expect(recover.map(g => g.testId)).toEqual(['.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)']);
+    expect(recover[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(recover[0]?.brief).toContain('.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)');
+    expect(recover[0]?.brief).toContain('master run no open pull request reproduced');
+    // The group is master-only evidence: the workflow file, script and
+    // its import closure are documentary inputs, so a PR touching them
+    // still leaves the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'unrelated-recover-shared', touched: '.github/workflows/unrelated-pr-recover.yml' }).gh);
+    expect(caused.groups.find(g => g.testId === '.github/scripts/ci-unrelated-recover.mjs > (unrelated-recover)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));
     expect(failures.map(f => f.testId)).toEqual(['scripts/benchmark-memory.ts > (memory-benchmark)']);
