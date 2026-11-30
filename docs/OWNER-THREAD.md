@@ -322,7 +322,9 @@ each `{at, text, source}` with `source` `plan-log` or `outbox`. Identical text
 appears once, each reply is capped at 1,200 characters, and a reply with no
 dated heading above it has `at` `unknown`. `entries` keeps the dated plan-log
 replies with their ids. The reader looks at the last 200 KB of the plan log
-and of the `MASON-OUTBOX.md` beside it, and sends nothing.
+and of the `MASON-OUTBOX.md` beside it, and sends nothing; `windowed` is set
+when either journal exceeds that bound, so `replies`/`entries` are the newest
+slice, never claimed complete.
 
 The plan log path comes from `--file`, then `PHANTOM_PLAN_LOG`, then the
 `comms.leaderPlanLogPath` config key (unset by default), then
@@ -332,7 +334,10 @@ Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.
 The same typed function, `syncLeaderReplies()` in `leader-thread.ts`, serves
 agent callers. Reply text appears directly in the conversation; Telegram
-messages enter the existing delivery queue.
+messages enter the existing delivery queue. The sync reads only the last
+256 KiB of the plan log and reports `windowed` when the file exceeds that
+bound — replies above the window were never seen, so `posted`/`skipped`
+cover the newest slice only.
 
 Run `phm outbox from-log --apply --json` each hour to also put the newest
 **Reply for Mason** in `MASON-OUTBOX.md` beside the plan log, as one
