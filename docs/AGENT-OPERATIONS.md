@@ -634,7 +634,11 @@ Use the reasons to investigate before changing routing or templates.
 one versioned intent to the operator-provisioned `~/.ashlr/router-queue/actions.jsonl`;
 it does not apply the action. Targets are confined to that queue or
 `~/.ashlr/vision/leader/`, without symlink components. Audit failures fail the
-command; no executor consumes these intents automatically.
+command; no executor consumes these intents automatically. The improvement
+discovery pass does read the journal: recurring proposals — one verb at three
+intents across two UTC days, or five intents across three days spanning verbs —
+become backlog items, since repeated intervention proposals are evidence the
+autonomous machinery needed help it could not provide.
 
 ### Drive routine offload
 

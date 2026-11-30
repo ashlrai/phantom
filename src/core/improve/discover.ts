@@ -3334,6 +3334,26 @@
  *     bridge for ashlrai/phantom and the unified-inbox
  *     router-queue source already folds the DIFFERENT
  *     <runsDir>/queue/router-queue.md dispatch queue;
+ *   - the fleet action-intent journal's recurring proposals:
+ *     actions.jsonl inside the same ~/.ashlr/router-queue
+ *     directory is the audit trail `phm fleet act <verb>
+ *     --dry-run` appends one versioned proposal per call —
+ *     {v:1, id, at, verb, target, dryRun:true, status:'intent'} —
+ *     proposals only, dryRun required, and no executor consumes
+ *     them, so an operator or agent that kept proposing kills,
+ *     pauses, reassignments, slot changes or vision edits left
+ *     no recurring evidence (actionIntentsBacklogItems below).
+ *     The fold replays the writer's contract read-only — v:1,
+ *     randomUUID id, in-window ISO `at`, the six-verb vocabulary,
+ *     dryRun:true, status:'intent', and a target confined to the
+ *     writer's own router-queue or vision/leader roots — and
+ *     emits a per-verb cell at three intents across two UTC days
+ *     plus a stricter cross-verb volume cell at five intents
+ *     across three days, with targets re-labelled relative to
+ *     their root (never absolute home paths), a truncated tail
+ *     stated as a lower bound, and items only for the fleet's
+ *     own repository since the journal describes this install's
+ *     operator surface and carries no repo column;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3597,6 +3617,7 @@ import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
 import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
 import { orchestrationBacklogItems } from './orchestration-backlog.js';
 import { routerQueueBacklogItems } from './router-queue-backlog.js';
+import { actionIntentsBacklogItems } from './action-intents-backlog.js';
 import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 import { draftsBacklogItems } from './drafts-backlog.js';
 
@@ -7758,6 +7779,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the <runsDir>/queue/router-queue.md dispatch queue the
   // unified-inbox router-queue source already folds.
   await feed('routerQueueBacklogItems', () => routerQueueBacklogItems({ repo }));
+
+  // Fleet action-intent journal: ~/.ashlr/router-queue/actions.jsonl
+  // is the audit trail `phm fleet act <verb> --dry-run` appends one
+  // {v:1, id, at, verb, target, dryRun:true, status:'intent'} proposal
+  // per call — the same directory as the router-queue store but a
+  // different contract: proposals only, dryRun required, and no
+  // executor consumes them. Until now the file had no reader at all,
+  // so an operator or agent that kept proposing kills, pauses,
+  // reassignments, slot changes or vision edits left no recurring
+  // evidence. actionIntentsBacklogItems replays the writer's contract
+  // read-only — v:1, randomUUID id, in-window ISO `at`, the six-verb
+  // vocabulary, dryRun:true, status:'intent', and a target confined
+  // to the writer's own router-queue or vision/leader roots — and
+  // cells per-verb recurrence (>=3 intents across >=2 UTC days) plus
+  // a stricter cross-verb volume cell (>=5 across >=3 days) that
+  // catches diffuse churn no single verb shows, emitting only for the
+  // fleet's own repository since the journal describes this install's
+  // operator surface and carries no repo column. Targets are
+  // re-labelled relative to their root, never emitted as absolute
+  // home paths, and a truncated tail is stated as a lower bound.
+  await feed('actionIntentsBacklogItems', () => actionIntentsBacklogItems({ repo }));
 
   // Resource-live sidecar health (state/resource-live.json plus its
   // resource-live-history.json and resource-evidence.json siblings
