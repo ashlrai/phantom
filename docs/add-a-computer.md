@@ -147,6 +147,11 @@ the node is held; omit `--capacity` on that beat. See the
 [node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS,
 Linux and Windows (one inbox PowerShell CIM snapshot per read); on a platform
 with no reader the sample reports `memory-unmeasured`, so
+the node is held; omit `--capacity` on that beat — the paste is still safe to
+keep, since an empty `--capacity` value reads as no sample, exactly like
+omitting the flag. See the
+[node router guide](NODE-ROUTER.md). Memory headroom is measured on macOS and
+Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
 the router keeps work away from that node until one exists.
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,

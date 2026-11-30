@@ -319,6 +319,11 @@ the sample still stores its host evidence — except that a fresh sample reporti
 a hold still advertises zero. A sample too old or future-dated to store leaves
 a bound already in place, and applies the explicit `--slots` only when the node
 has not advertised one yet.
+An empty value is the exception: `--capacity "$(phm node measure)"` on a beat
+whose `measure` exited 1 arrives as `--capacity ""`, and empty means no
+sample — the beat lands without one, exactly like omitting the flag (the same
+contract the optional list flags follow), so the paste pattern is safe to keep
+in a loop.
 
 A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:
