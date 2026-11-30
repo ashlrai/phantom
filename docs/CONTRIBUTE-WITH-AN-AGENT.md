@@ -48,9 +48,6 @@ git switch -c <topic-branch>
 npm ci
 ```
 
-Requires Node 22.15 or newer, git and the GitHub CLI (`gh`). If you run
-several agents in parallel worktrees on one machine, use
-`npm run install:worktree` instead of `npm ci`
 Requires Node 22.15 or newer, git, and the GitHub CLI signed in to the GitHub
 account that owns your fork — run `gh auth login` once; every `gh` step below
 (the issue and pull-request searches, `pr create`, `pr merge --auto`) goes
