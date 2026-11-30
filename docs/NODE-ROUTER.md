@@ -488,6 +488,11 @@ inside their existing fenced `plan` and `pull` transactions. Workers report capa
 `held`), host identity and a sample timestamp on each three-second heartbeat.
 After two intervals, missing, future or stale samples are unknown and admit no
 new work. A heartbeat without a capacity sample cannot refresh old capacity.
+A live worker that reports `--slots 0` without a new sample invalidates its
+previous positive budget. The router retains its host identity and treats the
+shared budget as unknown while that worker lacks a usable sample, even when
+its siblings have fresh positive samples. A fresh measured hold on the same
+host still establishes zero capacity.
 Within a session, capacity uses the newest sample timestamp at or before
 witness time. A delayed or future-dated sample leaves the previous capacity
 and slot limit in place while the heartbeat still renews the session.
@@ -501,11 +506,13 @@ that host. Placement ranks remaining slots divided by the median accepted
 claim-to-completion duration over 24 hours. A sample requires the execution
 host recorded at claim time because worker IDs can move between hosts.
 A producer withdrawal is a fence,
-not an execution, and adds no sample. Missing latency uses the mean of
-measured host medians (equal weights when none exist). Unknown duration is never
-reported as zero. Among eligible workers on the same host, placement prefers
-the worker with fewer active claims and assignments already reserved in the
-current plan. Remaining ties use node ID. Owner, capability, local-auth and
+not an execution, and adds no sample. Missing latency uses the mean of positive
+measured medians from distinct hosts that can take the job at that point in the
+plan, counting each host once (equal weights when none exist). Offline, held,
+full, stale and ineligible hosts keep their historical latency in the fleet
+view and do not set that weight. Unknown duration is never
+reported as zero. Equal pool scores prefer the worker with fewer active claims
+and planned assignments, then the lower node ID. Owner, capability, local-auth and
 fencing checks still apply.
 
 `phm node status --json` exposes scoped capacity samples. `phm fleet status-api
