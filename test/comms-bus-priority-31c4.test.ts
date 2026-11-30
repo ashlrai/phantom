@@ -49,10 +49,10 @@ it('advances across pages with no priority matches before resuming', async () =>
     return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
   };
   const first = await read(0);
-  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 2 });
+  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 2, skipped: 0 });
   const second = await read(first.nextCursor);
   expect(second).toMatchObject({ messages: [{ cursor: 3, envelope: { id: 'match' } }], nextCursor: 4 });
-  expect(await read(second.nextCursor)).toEqual({ status: 'ok', messages: [], nextCursor: 4 });
+  expect(await read(second.nextCursor)).toEqual({ status: 'ok', messages: [], nextCursor: 4, skipped: 0 });
 });
 
 it('watch advances filtered pages, retries at the same cursor, and aborts', async () => {
@@ -65,7 +65,7 @@ it('watch advances filtered pages, retries at the same cursor, and aborts', asyn
     .mockImplementationOnce(inbox.listBusInboxAfter).mockReturnValueOnce({ status: 'retryable' })
     .mockImplementation(inbox.listBusInboxAfter);
   const run = cmdCommsBus(['watch', '--priority', 'P0', '--to', 'worker', '--from', 'alice', '--limit', '2', '--interval-ms', '100'], options,
-    { signal: abort.signal, list, emit: json => pages.push(JSON.parse(json)) });
+    { signal: abort.signal, list, emit: json => { pages.push(JSON.parse(json)); } });
   expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 2 }]);
   await vi.advanceTimersByTimeAsync(100);
   expect(pages).toHaveLength(1);

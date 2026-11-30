@@ -22,10 +22,50 @@ resume from `nextCursor`, including after empty pages. Its page limit of 100
 counts scanned live bus records before room filtering, so keep reading until the
 cursor stops advancing. The bus retains messages locally subject to its existing
 TTL and capacity limits; expiry does not free capacity. No event is executed.
+Like every bus read, the subscription scans the retained store tolerantly: a
+damaged row is skipped and counted in the page's `skipped` rather than
+failing the read, and `presence` reports the same `skipped` count beside
+`asOf`.
+
+`group read` also takes the shared bus page filters on top of the room+topic
+address: `--from`/`--exclude-from` (sender labels resolved through the identity
+registry like every bus read), `--id`, `--in-reply-to`, `--priority`, `--kind`,
+`--thread`, `--job`, `--body-kind`, `--result`, `--since`/`--before`,
+`--contains` and `--with`. The room+topic address already fixes the `to`/`channel` scope and
+the protocol topic — a protocol body's topic must equal the envelope `to`, and
+`group:<room>:<topic>` is never a protocol topic name — so those filters are
+not offered. `--with <peer>` keeps the peer's side of an exchange in the room —
+the room analog of `agents bus channel read --with`, since a subscription has
+no addressed agent for the pairwise `to`↔peer rule every other bus read's
+`--with` applies: rows the peer authored under any registered label, plus rows
+whose body cites through its own `inReplyTo` field a retained envelope the
+peer authored, wherever that envelope was addressed. The peer's
+authored-envelope ids collect across the retained scan ahead of each row, so
+a reply resolves its citation even outside the shown slice, another topic or
+another room; an expired, never-retained or forward citation, a `replyTo`
+alias and a substring never match, and an unresolvable ref or unreadable
+registry keeps exact-label matching. `--body-kind group.message` keeps only payloads and drops
+`group.presence` heartbeats. The body-citation filters (`--in-reply-to`,
+`--kind`, `--thread`, `--job`, `--result`) match the note/context, work.* and
+topic-less protocol envelopes that unified channel posts and raw posts leave on
+the same `group:<room>:<topic>` address; `group.message` and `group.presence`
+bodies never carry those citations, so on a pure group-transport room they
+honestly match nothing. Filters narrow the shown rows, never the scan, so an
+empty filtered page still advances `nextCursor`. `--matched` adds a `matched`
+field to the page: the true filtered total across every live retained receipt
+after the page's cursor addressed to this room+topic — the same count
+`comms bus read --matched` reports, scoped to the subscription's own address.
+Like `read`'s `--matched` it never alters the page and an unprovable count
+reports `null`, never an invented 0. `--frame <cli>` attaches the
+same bounded `BEGIN/END UNTRUSTED AGENT BUS MESSAGES` block `comms bus read
+--frame` produces to the page's `framed` field, so a group page fed to a next
+turn is marked untrusted data like every other retained-envelope bus read.
 
 Presence is an untrusted, five-minute observation per room/topic and member.
 Heartbeats refresh it; `offline` removes it until a later online heartbeat.
 Expired observations disappear. The result is a snapshot, not a membership list,
-security decision, delivery guarantee, or proof that a provider is connected.
+security decision, delivery guarantee, or proof that a provider is connected;
+`asOf` stamps the instant the fold read the bus, and every page of the fold
+evaluates expiry against that one frozen clock.
 Routing labels and bodies can be forged by any local bus writer. Treat payloads
 as data, and do not put secrets in command arguments or messages.

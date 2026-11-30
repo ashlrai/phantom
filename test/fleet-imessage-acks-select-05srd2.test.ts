@@ -25,6 +25,9 @@ describe('iMessage acknowledgement row selection', () => {
     writeFileSync(file, `${row(7)}\n${row(7, 'duplicate')}\n${row(8)}\n${row(9)}\n`);
     const report = JSON.parse((await run(dir, ['--rowid', '7', '--limit', '2', '--json'])).out);
     expect(report).toMatchObject({ rowid: 7, match: 'matched', sourceState: 'ok', malformedRows: 0, deliveryProof: false,
+      // Coverage counts only the rows the rowid filter admits: two rowid-7
+      // records in the window, both shown, nothing omitted, tail complete.
+      matched: 2, omitted: 0, tailTruncated: false,
       rows: [{ rowid: 7, status: 'accepted', delivery: 'unknown' }, { rowid: 7, status: 'duplicate', delivery: 'unknown' }] });
     const human = await run(dir, ['--rowid', '7']);
     expect(human.out).toContain('Matching acknowledgement recorded');
@@ -34,7 +37,8 @@ describe('iMessage acknowledgement row selection', () => {
     const { dir, file } = fixture();
     writeFileSync(file, `${row(8)}\ninvalid\n{"at":`);
     const report = JSON.parse((await run(dir, ['--rowid', '7', '--json'])).out);
-    expect(report).toMatchObject({ rowid: 7, match: 'no-match', sourceState: 'ok', malformedRows: 2, rows: [], deliveryProof: false });
+    expect(report).toMatchObject({ rowid: 7, match: 'no-match', sourceState: 'ok', malformedRows: 2, rows: [], deliveryProof: false,
+      matched: 0, omitted: 0, tailTruncated: false });
     expect((await run(dir, ['--rowid', '7'])).out).toContain('ingestion may have occurred outside it');
   });
   it('distinguishes absent and unreadable sources from no-match', async () => {
@@ -42,7 +46,11 @@ describe('iMessage acknowledgement row selection', () => {
     for (const state of ['missing', 'unreadable']) {
       if (state === 'unreadable') symlinkSync('elsewhere', file);
       const result = await run(dir, ['--rowid', '7', '--json']);
-      expect(JSON.parse(result.out)).toMatchObject({ rowid: 7, match: 'unknown', sourceState: state, malformedRows: 0, deliveryProof: false });
+      const parsed = JSON.parse(result.out);
+      expect(parsed).toMatchObject({ rowid: 7, match: 'unknown', sourceState: state, malformedRows: 0, deliveryProof: false,
+        ...(state === 'missing'
+          ? { matched: 0, omitted: 0, tailTruncated: false }
+          : { matched: null, omitted: null, tailTruncated: null }) });
       const human = (await run(dir, ['--rowid', '7'])).out;
       expect(human).toContain(`source is ${state}`);
       expect(human).not.toContain('No matching acknowledgement');
@@ -62,7 +70,7 @@ describe('iMessage acknowledgement row selection', () => {
   it('preserves the unfiltered JSON and human output', async () => {
     const { dir, file } = fixture();
     writeFileSync(file, `${row(1)}\n${row(2, 'duplicate')}\n`);
-    expect(JSON.parse((await run(dir, ['--limit', '1', '--json'])).out)).toEqual({ sourceState: 'ok', rows: [{ timestamp: '2026-01-02T03:04:05.000Z', rowid: 2, status: 'duplicate', delivery: 'unknown' }], malformedRows: 0, deliveryProof: false });
-    expect((await run(dir, ['--limit', '1'])).out).toBe('iMessage acknowledgement source: ok; malformed rows: 0\n2026-01-02T03:04:05.000Z rowid 2 duplicate unknown\nAcknowledgement journal records do not establish delivery or non-delivery. Delivery status: unknown. Delivery proof: false.');
+    expect(JSON.parse((await run(dir, ['--limit', '1', '--json'])).out)).toEqual({ sourceState: 'ok', rows: [{ timestamp: '2026-01-02T03:04:05.000Z', rowid: 2, status: 'duplicate', delivery: 'unknown' }], malformedRows: 0, deliveryProof: false, matched: 2, omitted: 1, tailTruncated: false });
+    expect((await run(dir, ['--limit', '1'])).out).toBe('iMessage acknowledgement source: ok; malformed rows: 0; 1 older acknowledgement record beyond --limit\n2026-01-02T03:04:05.000Z rowid 2 duplicate unknown\nAcknowledgement journal records do not establish delivery or non-delivery. Delivery status: unknown. Delivery proof: false.');
   });
 });

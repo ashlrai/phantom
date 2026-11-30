@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeLanesHeld, lanesHeldLines, laneHeldReason, LANES_HELD_SCHEMA } from '../src/core/fleet/lane-held.js';
 import { cmdLanes } from '../src/cli/lanes.js';
@@ -67,5 +70,34 @@ describe('phm lanes held', () => {
   it('rejects bad flags', async () => {
     const err = console.error; console.error = () => undefined;
     try { expect(await cmdLanes(['held', '--bogus'])).toBe(2); } finally { console.error = err; }
+  });
+
+  it('reads the dispatch-events log under the resolved runs dir, not just the home default', async () => {
+    // Regression: `held` called readDispatchEventsLog() with no runs dir, so a
+    // relocated runs root (deps.runsDir or ASHLR_RUNS_DIR) reported the log
+    // unreadable while every sibling verb read it. The log's timestamps are
+    // host-local, so stamp them a few minutes back from the real clock.
+    const dir = await mkdtemp(join(tmpdir(), 'lanes-held-'));
+    const stamp = (min: number): string => {
+      const d = new Date(Date.now() - min * 60_000);
+      const p = (n: number): string => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
+    try {
+      await mkdir(join(dir, 'queue'), { recursive: true });
+      await writeFile(join(dir, 'queue', 'dispatch-events.log'), [
+        `${stamp(9)} LAUNCH RQ-HLD1A1102X8 phantom heldlane mid`,
+        `${stamp(8)} LAUNCH_DEFERRED RQ-HLD1A1102X8 HELD (requeued, backoff 1800s)`,
+        `${stamp(7)} LAUNCH RQ-HLD2A1102X8 phantom heldlane mid`,
+        `${stamp(6)} LAUNCH_DEFERRED RQ-HLD2A1102X8 HELD (requeued, backoff 1800s)`,
+        `${stamp(5)} LAUNCH RQ-HLD3A1102X8 phantom heldlane mid`,
+        `${stamp(4)} LAUNCH_DEFERRED RQ-HLD3A1102X8 HELD (requeued, backoff 1800s)`,
+      ].join('\n'));
+      const lines: string[] = [];
+      const out = console.log; console.log = (line?: unknown) => { lines.push(String(line)); };
+      try { expect(await cmdLanes(['held'], { runsDir: dir })).toBe(0); }
+      finally { console.log = out; }
+      expect(lines.join('\n')).toContain('heldlane: lane heldlane holds every launch (3 in 60 min); skipped until a launch there finishes');
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });

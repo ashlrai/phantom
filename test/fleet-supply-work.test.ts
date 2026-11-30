@@ -1,10 +1,13 @@
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
-import { planSupply, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
+import { isSupplyIssue, phantomCheckoutRoot, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('fleet supply work', () => {
   it('deduplicates queue titles and emits parseable READY lines', () => {
@@ -30,5 +33,374 @@ describe('fleet supply work', () => {
     expect(await readRoadmap(root)).toEqual([{ title: 'Do the thing', source: 'ROADMAP.md:1' }]);
     expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
+  });
+
+  it('reads an absent ROADMAP.md as an empty source, not an unknown one', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-'));
+    try {
+      // No ROADMAP.md at all: the checkout verifiably has zero unchecked
+      // roadmap items, so the source is ok with count 0 — the same
+      // missing-vs-degraded split an absent router-queue.md gets.
+      expect(await readRoadmap(root)).toEqual([]);
+      // A directory at the path is not absence: the read fails and the
+      // source stays unknown rather than claiming an empty roadmap.
+      mkdirSync(join(root, 'ROADMAP.md'));
+      await expect(readRoadmap(root)).rejects.toThrow();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the roadmap source ok with count 0 on a checkout that has none', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      mkdirSync(join(checkout, 'src'), { recursive: true });
+      writeFileSync(join(checkout, 'package.json'), JSON.stringify({ name: '@ashlr/phantom' }));
+      // The real readers run here: no ROADMAP.md and no TODO comments, so
+      // both checkout-local sources report ok with count 0 — not unknown.
+      const { code, report } = await runSupply({
+        runsDir: root,
+        readIssues: async () => [],
+        checkoutRoot: async () => checkout,
+      });
+      expect(code).toBe(0);
+      expect(report.sources.roadmap).toEqual({ status: 'ok', count: 0 });
+      expect(report.sources.todos).toEqual({ status: 'ok', count: 0 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves the phantom checkout containing the working directory, never a foreign repo', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'supply-checkout-'));
+    try {
+      const phantom = join(base, 'phantom');
+      mkdirSync(join(phantom, 'src', 'deep'), { recursive: true });
+      writeFileSync(join(phantom, 'package.json'), JSON.stringify({ name: '@ashlr/phantom' }));
+      // A nested package inside the checkout carries its own name and is walked past.
+      mkdirSync(join(phantom, 'desktop'));
+      writeFileSync(join(phantom, 'desktop', 'package.json'), JSON.stringify({ name: 'ashlr-desktop' }));
+      expect(await phantomCheckoutRoot(join(phantom, 'src', 'deep'))).toBe(phantom);
+      expect(await phantomCheckoutRoot(join(phantom, 'desktop'))).toBe(phantom);
+      expect(await phantomCheckoutRoot(phantom)).toBe(phantom);
+      // A foreign repository's own package.json does not make it a phantom checkout.
+      const foreign = join(base, 'other');
+      mkdirSync(foreign, { recursive: true });
+      writeFileSync(join(foreign, 'package.json'), JSON.stringify({ name: 'other-repo' }));
+      expect(await phantomCheckoutRoot(foreign)).toBeNull();
+      // No package.json anywhere on the path is not a checkout either.
+      expect(await phantomCheckoutRoot(base)).toBeNull();
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+
+  it('reads checkout-local sources unknown outside a phantom checkout', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const roadmap = vi.fn(async () => [{ title: 'Foreign work', source: 'ROADMAP.md:1' }]);
+      const todos = vi.fn(async () => [{ title: 'Foreign todo', source: 'src/x.ts:1' }]);
+      const { report } = await runSupply({ ...supplyDeps(root), checkoutRoot: async () => null, readRoadmap: roadmap, readTodos: todos });
+      // The issue scan is checkout-independent and still reports; the local
+      // sources stay unknown and their readers never run on a foreign tree.
+      expect(report.sources.roadmap).toEqual({ status: 'unknown', count: null });
+      expect(report.sources.todos).toEqual({ status: 'unknown', count: null });
+      expect(report.sources.issues.status).toBe('ok');
+      expect(roadmap).not.toHaveBeenCalled();
+      expect(todos).not.toHaveBeenCalled();
+      expect(report.lines).toEqual([]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('passes the resolved checkout root to the local source readers', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    const checkout = mkdtempSync(join(tmpdir(), 'supply-co-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const seen: string[] = [];
+      const { report } = await runSupply({
+        ...supplyDeps(root),
+        checkoutRoot: async () => checkout,
+        readRoadmap: async (r: string) => { seen.push(r); return []; },
+        readTodos: async (r: string) => { seen.push(r); return []; },
+      });
+      expect(seen).toEqual([checkout, checkout]);
+      expect(report.sources.roadmap.status).toBe('ok');
+      expect(report.sources.todos.status).toBe('ok');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  });
+
+  it('admits TODO-marked and community starter-queue issues, never PRs or noise', () => {
+    const issue = (over: Record<string, unknown> = {}) => ({
+      title: 'A task', number: 7, labels: [] as { name: string }[], ...over,
+    });
+    const labeled = (...names: string[]) => names.map(name => ({ name }));
+    // TODO marker: title or label.
+    expect(isSupplyIssue(issue({ title: 'TODO: fix the flaky test' }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('backend', 'todo') }))).toBe(true);
+    // Community starter-queue labels (CONTRIBUTING.md), matched on the label name.
+    expect(isSupplyIssue(issue({ labels: labeled('good first issue') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('help wanted') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('Bug', 'Good First Issue') }))).toBe(true);
+    expect(isSupplyIssue(issue({ labels: labeled('  help wanted  ') }))).toBe(true);
+    // The phrase in a title alone is not the maintainer-applied label signal.
+    expect(isSupplyIssue(issue({ title: 'is this a good first issue?' }))).toBe(false);
+    expect(isSupplyIssue(issue({ labels: labeled('good first issue someday') }))).toBe(false);
+    // PRs, unrelated issues and malformed rows never match.
+    expect(isSupplyIssue(issue({ pull_request: { url: 'x' }, labels: labeled('good first issue') }))).toBe(false);
+    expect(isSupplyIssue(issue({ labels: labeled('bug', 'enhancement') }))).toBe(false);
+    for (const bad of [null, undefined, 42, 'x', [], {}, { title: 't' }, { title: 't', number: 1 }, { title: 't', number: 1, labels: 'good first issue' }]) {
+      expect(isSupplyIssue(bad)).toBe(false);
+    }
+    // A string label carries no name, so it cannot match on its own.
+    expect(isSupplyIssue(issue({ labels: ['good first issue'] }))).toBe(false);
+  });
+
+  const supplyDeps = (root: string) => ({
+    runsDir: root,
+    readIssues: async () => [],
+    readRoadmap: async () => [
+      { title: 'Fix the first bug', source: 'ROADMAP.md:1' },
+      { title: 'Brand new work', source: 'ROADMAP.md:2' },
+    ],
+    readTodos: async () => [],
+  });
+  const queuedTitle = '- READY RQ-OLD (P1, pool=codex-personal, tier=work, repo=phantom): Fix the first bug. Acceptance: Add a test.\n';
+  const runSupply = async (deps: Parameters<typeof cmdFleetSupplyWork>[1]) => {
+    const out: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+    const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
+    return { code, report: JSON.parse(out[0]!) as { sources: Record<string, { status: string }>; lines: string[]; emitted: number } };
+  };
+
+  it('dedupes against queue/router-queue.md under the resolved runs dir', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
+      const { code, report } = await runSupply(supplyDeps(root));
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'ok', count: null });
+      expect(report.lines).toHaveLength(1);
+      expect(report.lines[0]).toContain('Brand new work');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('honors ASHLR_RUNS_DIR for the queue read when no runsDir dep is given', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      const { code, report } = await runSupply({ ...supplyDeps(root), runsDir: undefined });
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'ok', count: null });
+      expect(report.emitted).toBe(1);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('treats an absent router-queue.md as an empty queue and emits candidates', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      const { code, report } = await runSupply(supplyDeps(root));
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'ok', count: null });
+      expect(report.lines).toHaveLength(2);
+      expect(report.emitted).toBe(2);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports the queue unknown and emits nothing when router-queue.md is unreadable', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      // A directory at the queue path reads as degraded: the file exists but
+      // cannot be read, so deduplication cannot be verified.
+      mkdirSync(join(root, 'queue', 'router-queue.md'), { recursive: true });
+      const { code, report } = await runSupply(supplyDeps(root));
+      expect(code).toBe(0);
+      expect(report.sources.queue).toEqual({ status: 'unknown', count: null });
+      expect(report.lines).toEqual([]);
+      expect(report.emitted).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('names the router-queue.md paste target and writes nothing in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      const queueFile = join(root, 'queue', 'router-queue.md');
+      writeFileSync(queueFile, queuedTitle);
+      const before = readFileSync(queueFile, 'utf8');
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], supplyDeps(root))).toBe(0);
+      const text = out.join('\n');
+      expect(text).toContain('Brand new work');
+      expect(text).toContain('Requested 5; found 1; gap 4.');
+      expect(text).toContain(queueFile);
+      expect(text).toContain('nothing was written');
+      expect(readFileSync(queueFile, 'utf8')).toBe(before);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('parses --flag=value spellings the same as the space form', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
+      const emitted: number[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { emitted.push((JSON.parse(s) as { emitted: number }).emitted); });
+      for (const args of [
+        ['--lane=codex-personal', '--n=5', '--json'],
+        ['--lane', 'codex-personal', '--n=5', '--json'],
+        ['--lane=codex-personal', '--n', '5', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args, supplyDeps(root))).toBe(0);
+      }
+      expect(emitted).toEqual([1, 1, 1]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('emits a digit lane as preferred_lane with pool=any, never a truncated pool tag', () => {
+    // restock reads pool= with [a-z-]+ only: pool=lane2 would route as "lane".
+    const lines = planSupply([{ title: 'Fix the digit bug', source: 'src/d.ts:4' }], '', 'lane2', 3);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^- READY RQ-[\w-]+ \(P1, preferred_lane=lane2, pool=any, tier=work, repo=phantom, size<=200\): /);
+    expect(lines[0]).not.toContain('pool=lane2');
+    const report = lintRestockDocument(lines.join('\n'), { isDir: () => true });
+    expect(report.accepted).toHaveLength(1);
+    expect(report.drops).toEqual([]);
+  });
+
+  it('keeps pool=<lane> for lanes the queue pool tag can carry whole', () => {
+    const lines = planSupply([{ title: 'Fix the hyphen bug', source: 'src/e.ts:5' }], '', 'claude-api', 3);
+    expect(lines[0]).toContain('(P1, pool=claude-api, tier=work');
+    expect(lines[0]).not.toContain('preferred_lane=');
+  });
+
+  it('refuses a leading-digit lane and emits preferred_lane for an embedded one', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetSupplyWork(['--lane', '3pool', '--n', '5'])).toBe(2);
+    expect(err.mock.calls.at(-1)?.[0]).toContain('phm fleet supply --lane <lane>');
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'lane2', '--n', '5', '--json'], supplyDeps(root))).toBe(0);
+      const report = JSON.parse(out[0]!) as { lines: string[] };
+      expect(report.lines).toHaveLength(2);
+      for (const line of report.lines) {
+        expect(line).toContain('preferred_lane=lane2, pool=any');
+        expect(line).not.toContain('pool=lane2');
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  describe('readIssues gh fallback', () => {
+    const starterIssue = (n: number) => ({ title: `Starter ${n}`, number: n, labels: [{ name: 'good first issue' }] });
+    // The issue-search endpoint wraps each page in { total_count, items }.
+    const page = (items: unknown[]) => ({ total_count: items.length, incomplete_results: false, items });
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+    const GH_PAGE_1 = 'search/issues?q=repo%3Aashlrai%2Fphantom%20is%3Aissue%20is%3Aopen&per_page=100&page=1';
+
+    it('serves the scan through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const issues = await readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => { ghCalls.push(endpoint); return JSON.stringify(page([starterIssue(7)])); },
+      });
+      expect(issues).toEqual([{ title: 'Starter 7', source: 'GitHub issue #7' }]);
+      expect(ghCalls).toHaveLength(1);
+      expect(ghCalls[0]).toBe(GH_PAGE_1);
+    });
+
+    it('never calls gh while the anonymous read keeps working', async () => {
+      const ghApi = vi.fn(async () => { throw new Error('gh must not run'); });
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([starterIssue(3)]))) as unknown as typeof fetch,
+        ghApi,
+      });
+      expect(issues).toEqual([{ title: 'Starter 3', source: 'GitHub issue #3' }]);
+      expect(ghApi).not.toHaveBeenCalled();
+    });
+
+    it('latches onto gh after the first anonymous failure instead of retrying fetch per page', async () => {
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(jsonResponse(page(Array.from({ length: 100 }, (_, i) => starterIssue(i + 1)))))
+        .mockResolvedValue(new Response('rate limited', { status: 403 }));
+      const ghCalls: string[] = [];
+      const issues = await readIssues({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => { ghCalls.push(endpoint); return JSON.stringify(page([starterIssue(500)])); },
+      });
+      // Page 1 anonymous (100 rows, full page), page 2 anonymous 403 then gh (1 row, short page stops the scan).
+      expect(issues).toHaveLength(101);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(ghCalls).toEqual(['search/issues?q=repo%3Aashlrai%2Fphantom%20is%3Aissue%20is%3Aopen&per_page=100&page=2']);
+    });
+
+    it('keeps paging through gh when every anonymous page is refused', async () => {
+      const ghCalls: string[] = [];
+      const issues = await readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          const pageNo = Number(/[?&]page=(\d+)/.exec(endpoint)![1]);
+          return JSON.stringify(page(pageNo === 1
+            ? Array.from({ length: 100 }, (_, i) => starterIssue(i + 1))
+            : [starterIssue(200)]));
+        },
+      });
+      expect(issues).toHaveLength(101);
+      expect(ghCalls).toHaveLength(2);
+      expect(ghCalls[1]).toContain('page=2');
+    });
+
+    it('propagates the failure when gh is absent or signed out too', async () => {
+      await expect(readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).rejects.toThrow('gh: not logged in');
+    });
+
+    it('rejects a payload without an items array as an invalid issues response', async () => {
+      await expect(readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).rejects.toThrow('Invalid issues response');
+    });
+
+    it('falls back to gh on a malformed anonymous body as well as on HTTP errors', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse({ message: 'bad' })) as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify(page([starterIssue(9)])),
+      });
+      expect(issues).toEqual([{ title: 'Starter 9', source: 'GitHub issue #9' }]);
+    });
+  });
+
+  it('rejects malformed --flag=value spellings with the work usage', async () => {
+    // All of these fail validation before any source read, so no deps are needed.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [
+      ['--lane=codex-personal', '--n=0'],
+      ['--lane=codex-personal', '--n='],
+      ['--n=5x'],
+      ['--lane=', '--n=5'],
+      ['--lane=a', '--lane=b', '--n=5'],
+      ['--json=x', '--lane=codex-personal', '--n=5'],
+    ]) {
+      expect(await cmdFleetSupplyWork(args)).toBe(2);
+    }
+    for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
   });
 });

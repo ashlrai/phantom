@@ -26,11 +26,18 @@ export async function cmdFleetClassShare(args: string[], readJobs = readClassSha
   let json = false;
   let hasHours = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--hours' && !hasHours && /^\d+(?:\.\d+)?$/.test(args[i + 1] ?? '')) {
-      hours = Number(args[++i]); hasHours = true;
-      if (!Number.isFinite(hours) || hours <= 0) return 2;
-    } else return 2;
+    const arg = args[i]!;
+    if (arg === '--json' && !json) { json = true; continue; }
+    // --hours=<N> spells the same flag as --hours <N> — the form the node, org
+    // and fleet unfed parsers already take.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== '--hours' || hasHours) return 2;
+    const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
+    if (!/^\d+(?:\.\d+)?$/.test(raw ?? '')) return 2;
+    if (eq === -1) i++;
+    hours = Number(raw); hasHours = true;
+    if (!Number.isFinite(hours) || hours <= 0) return 2;
   }
   try {
     const report = laneClassShare(await readJobs(), hours, now);

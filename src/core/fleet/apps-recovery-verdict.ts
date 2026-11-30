@@ -11,7 +11,12 @@ export function appsRecoveryVerdict(projection: Projection, invocationId: string
   let verdict: Verdict = 'unknown';
   if (projection.availability === 'available' && row) {
     if (row.terminalOutcome) verdict = 'terminal';
-    else if (!projection.truncated && ageMs !== null && Number.isFinite(maxAgeMs) && maxAgeMs > 0) {
+    // Live verdicts need complete retained coverage: a truncated scan or
+    // damaged rows the tolerant read skipped could hide a newer event, so
+    // both leave freshness/health unproven — 'unknown', never a guess.
+    // Terminal outcomes are proven by the events that were read.
+    else if (!projection.truncated && (projection.skipped ?? 0) === 0 &&
+      ageMs !== null && Number.isFinite(maxAgeMs) && maxAgeMs > 0) {
       if (ageMs > maxAgeMs) verdict = 'stale';
       else if (row.retainedHealthy === false) verdict = 'unhealthy';
       else if (row.retainedHealthy === true && row.retainedObservedState?.length &&
@@ -22,5 +27,6 @@ export function appsRecoveryVerdict(projection: Projection, invocationId: string
     }
   }
   return { v: 1 as const, invocationId, verdict, latestCursor: row?.latestCursor ?? null, latestTime,
-    ageMs, terminalOutcome: row?.terminalOutcome ?? null, truncated: projection.truncated };
+    ageMs, terminalOutcome: row?.terminalOutcome ?? null, truncated: projection.truncated,
+    ...(projection.skipped === undefined ? {} : { skipped: projection.skipped }) };
 }

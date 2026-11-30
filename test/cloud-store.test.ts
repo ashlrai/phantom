@@ -12,6 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import {
+  ashlrHomePath,
   cloudBudgetPath,
   cloudHome,
   cloudTasksDir,
@@ -64,9 +65,56 @@ describe('paths', () => {
     process.env['ASHLR_HOME'] = 'relative/dir';
     expect(cloudHome()).toBe(path.join(home, '.ashlr', 'cloud'));
   });
+
+  it('spells operator paths with ~ only at a leading segment boundary', () => {
+    // Default install: ~/.ashlr/...
+    expect(ashlrHomePath('cloud', 'budget.json'))
+      .toBe(path.join('~', '.ashlr', 'cloud', 'budget.json'));
+    // $ASHLR_HOME under the home still contracts.
+    process.env['ASHLR_HOME'] = path.join(home, 'relocated');
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join('~', 'relocated', 'local-lanes.json'));
+    // A sibling sharing the home string is NOT under it: contracting would
+    // print `~-ashlr/...`, a `~`-path that expands nowhere (this is the
+    // `phm node lanes` spelling an $ASHLR_HOME=<home>-suffix install showed).
+    process.env['ASHLR_HOME'] = `${home}-ashlr`;
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join(`${home}-ashlr`, 'local-lanes.json'));
+    // A home embedded mid-path is not a leading prefix either.
+    process.env['ASHLR_HOME'] = path.join('/opt', home, 'proj');
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join('/opt', home, 'proj', 'local-lanes.json'));
+    // Outside the home entirely: the absolute spelling, unchanged.
+    process.env['ASHLR_HOME'] = path.join(path.dirname(home), 'elsewhere');
+    expect(ashlrHomePath('local-lanes.json'))
+      .toBe(path.join(path.dirname(home), 'elsewhere', 'local-lanes.json'));
+  });
+
+  it('still spells the absolute path when no home resolves', () => {
+    const relocated = path.join(home, 'relocated');
+    process.env['ASHLR_HOME'] = relocated;
+    process.env['HOME'] = '';
+    try {
+      expect(ashlrHomePath('local-lanes.json'))
+        .toBe(path.join(relocated, 'local-lanes.json'));
+    } finally {
+      process.env['HOME'] = home;
+    }
+  });
 });
 
 describe('tasks', () => {
+  it('round-trips a classified lessons arm and rejects a non-string family', () => {
+    const t = task('ct_20260924T2331_k3f9q2', '2026-09-24T23:31:00.000Z', {
+      lessons: { arm: 'served', noteIds: ['n1'], family: 'test-writing' },
+    });
+    writeCloudTask(t);
+    expect(readCloudTask(t.id)?.lessons).toEqual(t.lessons);
+    const file = path.join(cloudTasksDir(), `${t.id}.json`);
+    fs.writeFileSync(file, JSON.stringify({ ...t, lessons: { ...t.lessons, family: 3 } }));
+    expect(readCloudTask(t.id)).toBeNull();
+  });
+
   it('writes atomically with 0600 files in 0700 dirs and reads back', () => {
     const t = task('ct_20260924T2331_k3f9q2', '2026-09-24T23:31:00.000Z');
     writeCloudTask(t);

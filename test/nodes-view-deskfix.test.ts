@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
@@ -97,6 +97,36 @@ describe('buildNodesSnapshot (phantom.nodes.v1)', () => {
     expect(buildNodesSnapshot({ dir, nowMs: NOW }).error).toBe('inventory is not valid JSON');
     write({ version: 'drive.nodes.v1', sequence: 'x' });
     expect(buildNodesSnapshot({ dir, nowMs: NOW }).error).toBe('inventory failed validation');
+  });
+
+  it('reports an inventory past the store ceiling as unreadable, never buffered whole', () => {
+    // LocalNodesStore refuses a nodes.json over 16 MiB on write, so a larger
+    // file cannot be a real registry — the per-request view must not read it.
+    writeFileSync(join(dir, 'nodes.json'), Buffer.alloc(16 * 1024 * 1024 + 1, 0x20));
+    expect(buildNodesSnapshot({ dir, nowMs: NOW }).error).toBe('inventory unreadable');
+  });
+
+  it('reports a nodes.json that is not a regular file as unreadable', () => {
+    mkdirSync(join(dir, 'nodes.json'));
+    expect(buildNodesSnapshot({ dir, nowMs: NOW }).error).toBe('inventory unreadable');
+  });
+
+  it('never follows a symlinked inventory', () => {
+    // Windows file symlinks need a privilege the test lane does not grant;
+    // the stable reader's no-follow rule is covered on POSIX.
+    if (process.platform === 'win32') return;
+    writeFileSync(join(dir, 'real.json'), JSON.stringify(inventory()));
+    symlinkSync(join(dir, 'real.json'), join(dir, 'nodes.json'));
+    expect(buildNodesSnapshot({ dir, nowMs: NOW }).error).toBe('inventory unreadable');
+  });
+
+  it('reports a world-writable inventory as unreadable', () => {
+    // protectedFromOtherUsers is a POSIX mode check; on Windows every owned
+    // file counts as protected, so the premise cannot be staged there.
+    if (process.platform === 'win32') return;
+    write(inventory());
+    chmodSync(join(dir, 'nodes.json'), 0o666);
+    expect(buildNodesSnapshot({ dir, nowMs: NOW }).error).toBe('inventory unreadable');
   });
 });
 

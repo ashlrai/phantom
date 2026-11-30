@@ -21,13 +21,16 @@ import {
 import { buildProofOutcomeReport, formatProofOutcomeReport } from '../core/fleet/proof-outcome-join.js';
 import { readPostMergeObservations, type PostMergeObservationReadResult } from '../core/fleet/post-merge-observations.js';
 import { readLedgerTail } from '../core/router/outcomes.js';
+import { readOutsidePrCommunitySeats, type OutsidePrCommunitySeatsRead } from '../core/router/community-seats.js';
 
-const usage = `Usage: phm fleet eval-report [--jobs <file>] [--prs <file>]... [--days <n>] [--until <iso>] [--no-observations] [--json]
+const usage = `Usage: phm fleet eval-report [--jobs <file>] [--prs <file>]... [--days <n>] [--until <iso>] [--community <file>] [--no-community] [--no-observations] [--json]
 
 Read-only weekly "fleet IQ" report: scores every merged PR for post-merge
 durability (reverted / regressed / followed-up / stable / pending /
 unobserved) and rolls revert, follow-up, CI-correlation and time-to-merge
-rates up by lane, tier, lane+tier and repo.
+rates up by lane, tier, lane+tier and repo. A Community seats section folds
+the outside-PR outcome journal — merged non-fleet PRs per recorded agent
+convention — as advisory context; outside PRs never enter the fleet cohort.
 
   --jobs <file>        Metrics jobs ledger. Default: ~/.ashlr-runs/metrics/jobs.jsonl
   --prs <file>         gh-shaped merged-PR export; repeatable (JSON array or
@@ -36,6 +39,10 @@ rates up by lane, tier, lane+tier and repo.
                        Produce with: gh pr list --state merged --json url,number,title,mergedAt,mergeCommit,files,statusCheckRollup,commits,body
   --days <n>           Look-back window, 1-${MAX_EVAL_DAYS} days (default ${DEFAULT_EVAL_DAYS}).
   --until <iso>        Window end (default: now).
+  --community <file>   Outside-PR outcome journal override. Default:
+                       <runs>/metrics/outside-pr-outcomes.jsonl under the
+                       ASHLR_RUNS_DIR runs root (else ~/.ashlr-runs).
+  --no-community       Skip the outside-PR outcome journal read.
   --no-observations    Skip the signed post-merge observation ledger.
   --json               One JSON object on stdout.
 
@@ -75,6 +82,17 @@ export interface FleetEvalReportDeps {
    * its newest tail (readLedgerTail), --prs exports read whole-file. */
   read?: (path: string) => Promise<string | EvalReportJobsRead | null>;
   observations?: () => PostMergeObservationReadResult;
+  /**
+   * Community-seat journal read; defaults to readOutsidePrCommunitySeats.
+   * Receives the --community path override, the report window in days and
+   * the window end as `now`. --no-community skips the call entirely; a
+   * thrown read degrades the report's communitySeats state to 'unreadable'.
+   */
+  communitySeats?: (opts: {
+    journalPath?: string;
+    windowDays?: number;
+    now?: Date;
+  }) => Promise<OutsidePrCommunitySeatsRead>;
   now?: () => number;
 }
 
@@ -84,12 +102,14 @@ interface Parsed {
   prs: string[];
   days: number;
   until?: number;
+  community: boolean;
+  communityPath?: string;
   observations: boolean;
   resultsDir?: string;
 }
 
 function parseArgs(args: string[], allowResultsDir = false): Parsed | null {
-  const parsed: Parsed = { json: false, prs: [], days: DEFAULT_EVAL_DAYS, observations: true };
+  const parsed: Parsed = { json: false, prs: [], days: DEFAULT_EVAL_DAYS, community: true, observations: true };
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -101,6 +121,12 @@ function parseArgs(args: string[], allowResultsDir = false): Parsed | null {
     };
     if (arg === '--json' && !parsed.json) parsed.json = true;
     else if (arg === '--no-observations' && parsed.observations) parsed.observations = false;
+    else if (arg === '--no-community' && parsed.community) parsed.community = false;
+    else if (arg === '--community' && parsed.communityPath === undefined) {
+      const value = take('--community');
+      if (value === null) return null;
+      parsed.communityPath = value;
+    }
     else if (allowResultsDir && arg === '--results-dir' && parsed.resultsDir === undefined) {
       const value = take('--results-dir');
       if (value === null) return null;
@@ -191,6 +217,19 @@ async function runEvalReport(
     process.stderr.write('error: no eval-report inputs available (jobs ledger unreadable, no --prs export, observation ledger empty)\n');
     return 1;
   }
+  const nowMs = (deps.now ?? Date.now)();
+  const untilMs = parsed.until ?? nowMs;
+  // Advisory context like the controller-quality read in router-weights: a
+  // failed community-seat read degrades to 'unreadable', never a command
+  // failure, and --no-community skips the read entirely ('unreported').
+  const communitySeats = !parsed.community ? null : await (deps.communitySeats ?? readOutsidePrCommunitySeats)({
+    ...(parsed.communityPath === undefined ? {} : { journalPath: parsed.communityPath }),
+    windowDays: parsed.days,
+    now: new Date(untilMs),
+  }).catch((): OutsidePrCommunitySeatsRead => ({
+    state: 'unreadable', path: '', truncated: false, ignored_rows: null,
+    window_days: parsed.days, since: '', seats: [], coverage: null,
+  }));
   const report: FleetEvalReport = buildFleetEvalReport({
     jobsText,
     prsTexts,
@@ -204,9 +243,10 @@ async function runEvalReport(
             confidence: o.confidence,
           })),
         },
-    nowMs: (deps.now ?? Date.now)(),
+    nowMs,
     windowDays: parsed.days,
-    untilMs: parsed.until,
+    untilMs,
+    communitySeats,
   });
   if (prsUnreadable > 0) {
     process.stderr.write(`warning: ${prsUnreadable} --prs file(s) unreadable\n`);

@@ -27,6 +27,7 @@ import { validateBusEnvelope } from './bus-envelope.js';
 import { appendBusHop } from './bus-hoplog.js';
 import { emit } from './event-bus.js';
 import { clearBoardLease, upsertBoardLease } from '../agents/claim-store.js';
+import { agentRefAddressMatcher, readAgentRegistry, type AgentRegistry } from '../agents/bus-identity.js';
 
 interface BoardThread { id: string; title: string; members: string[] }
 interface BoardTask { id: string; threadId: string; itemId: string; title: string; claim?: QueueClaimRef }
@@ -164,21 +165,73 @@ export interface BusBoardOptions {
 /**
  * Optional read slice for the thread delivery reads (`readThread`, `hops`):
  * `sinceMs`/`beforeMs` are the same `[since, before)` window on each
- * delivery's `createdAt` every bus read's `--since`/`--before` applies, and
+ * delivery's `createdAt` every bus read's `--since`/`--before` applies,
  * `contains` the same normalized `--contains` needle over the post text
- * `busBoardDeliveryText` extracts — the filters `board pending` takes,
- * scoped to the fields a thread read carries.
+ * `busBoardDeliveryText` extracts, `from`/`excludeFrom` the same
+ * `--from`/`--exclude-from` sender rule, and `id` the same exact
+ * retained-envelope match `board pending --id` applies. Peer labels
+ * compare exactly: a label no board peer carries
+ * simply matches nothing under `from` and excludes nothing under
+ * `excludeFrom`.
  */
 export interface BusBoardDeliveryFilter {
   sinceMs?: number;
   beforeMs?: number;
   contains?: string;
+  from?: string;
+  excludeFrom?: string;
+  /** Keep only the delivery whose stored `id` — the wire envelope id `hops`
+   * reports as `envelopeId` and `ack` consumes — strictly equals this value. */
+  id?: string;
 }
 
-/** Optional read slice for `receipts`: the same `[since, before)` window on each receipt's `receivedAt`. */
+/**
+ * Optional read slice for `receipts`: the same `[since, before)` window on
+ * each receipt's `receivedAt`, plus `id` keeping only receipts whose
+ * `deliveryId` — the wire envelope id of the acknowledged delivery —
+ * strictly equals it, the sender-side "was that delivery acknowledged"
+ * read `board pending --id` answers fleet-wide.
+ */
 export interface BusBoardReceiptFilter {
   sinceMs?: number;
   beforeMs?: number;
+  id?: string;
+}
+
+/**
+ * Optional sender slice for the pending digests: `from` keeps only
+ * deliveries whose `sender` peer label the predicate accepts, `excludeFrom`
+ * drops deliveries whose `sender` the predicate accepts for the excluded
+ * ref — the same include-then-exclude order every bus `--from`/
+ * `--exclude-from` read applies. The predicates are the caller-resolved
+ * `agentRefAddressMatcher` rules (the board keeps no identity registry of
+ * its own), so an unresolvable ref already degraded to exact-label
+ * matching before it reaches here. Deliveries are the only pending rows
+ * carrying a sender: tasks record no author, so they never match under
+ * `from` and stay listed under `excludeFrom` — nothing proves a task came
+ * from the excluded sender — and a thread rollup keeps only while a
+ * surviving delivery or task remains.
+ */
+export interface BusBoardSenderFilter {
+  from?: (sender: string) => boolean;
+  excludeFrom?: (sender: string) => boolean;
+}
+
+/** Largest `--limit` one board list/read page accepts; the store itself caps each collection at MAX_RECORDS. */
+export const BUS_BOARD_READ_LIMIT_MAX = 1_000;
+
+/**
+ * The `--limit` page the board's list and thread reads share: the first
+ * `limit` rows of the filtered order, `matched` the filtered total before
+ * the slice and `omitted` the rows beyond the shown page — the same
+ * honest-truncation pair `agents bus claim list --limit` reports, so a
+ * capped read never passes a truncated slice off as the whole board.
+ * Without `limit` every row returns and no counts are invented.
+ */
+export function busBoardPageRows<T>(rows: readonly T[], limit?: number): { rows: T[]; matched?: number; omitted?: number } {
+  if (limit === undefined) return { rows: rows.slice() };
+  const items = rows.slice(0, limit);
+  return { rows: items, matched: rows.length, omitted: rows.length - items.length };
 }
 
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -226,6 +279,20 @@ function boardTimeWindowHit(at: string, sinceMs?: number, beforeMs?: number): bo
   return Number.isFinite(parsed) &&
     (sinceMs === undefined || parsed >= sinceMs) &&
     (beforeMs === undefined || parsed < beforeMs);
+}
+
+/**
+ * The shared `--from`/`--exclude-from` sender rule on one stored peer
+ * label: `from` keeps only deliveries the named peer sent, `excludeFrom`
+ * drops them, and the two compose so a sender both included and excluded
+ * matches nothing. Board peer labels are cooperative routing labels compared
+ * exactly, never resolved through an identity registry; a well-formed
+ * label no stored sender carries is simply an empty `from` match or an
+ * `excludeFrom` that excludes nothing.
+ */
+function boardSenderHit(sender: string, from?: string, excludeFrom?: string): boolean {
+  return (from === undefined || sender === from) &&
+    (excludeFrom === undefined || sender !== excludeFrom);
 }
 
 /**
@@ -427,14 +494,19 @@ export class BusBoard {
    * The threads `actor` joined. `contains`, when given, is the normalized
    * `--contains` needle `board pending` applies — a thread stays only when
    * its stored title carries it under the same scrubbed display-text rule;
-   * threads record no timestamp, so no time bound applies here.
+   * threads record no timestamp, so no time bound applies here. `jobId`,
+   * when given, is the same fleet-item citation `board pending --job`
+   * applies — a thread stays only when it carries a task whose `itemId`
+   * equals it.
    */
-  listThreads(actor: string, contains?: string): BusThreadView[] {
+  listThreads(actor: string, contains?: string, jobId?: string): BusThreadView[] {
     actor = this.peer(actor);
     const textHit = boardContainsMatcher(contains);
     return this.transaction(false, (state) => state.threads
       .filter((thread) => thread.members.includes(actor) &&
-        (textHit === undefined || textHit(thread.title)))
+        (textHit === undefined || textHit(thread.title)) &&
+        (jobId === undefined || state.tasks.some((task) =>
+          task.threadId === thread.id && task.itemId === jobId)))
       .map((thread) => ({
         id: thread.id, members: [...thread.members],
         content: { trust: 'untrusted', text: presentBusBoardText(thread.title) },
@@ -476,12 +548,14 @@ export class BusBoard {
   /**
    * The thread's stored deliveries addressed to `actor`; `pendingOnly`
    * narrows to rows no receipt acknowledges. `filter` takes the same
-   * optional reads `board pending` applies — `sinceMs`/`beforeMs` keep only
-   * deliveries whose `createdAt` falls inside the `[since, before)` window
-   * and `contains` keeps only posts whose `busBoardDeliveryText` carries
-   * the normalized needle — so a thread read narrows exactly the way the
-   * digest does. `content.text` still returns the re-wrapped untrusted
-   * display frame; filtering never acknowledges anything.
+   * optional filters — `sinceMs`/`beforeMs` keep only
+   * deliveries whose `createdAt` falls inside the `[since, before)` window,
+   * `contains` keeps only posts whose `busBoardDeliveryText` carries the
+   * normalized needle, `from`/`excludeFrom` keep or drop deliveries by
+   * the stored `sender` peer label, and `id` keeps only the delivery whose
+   * stored `id` strictly equals it — so a thread read narrows exactly the
+   * way the digest does. `content.text` still returns the re-wrapped
+   * untrusted display frame; filtering never acknowledges anything.
    */
   readThread(actor: string, threadId: string, pendingOnly = false, filter?: BusBoardDeliveryFilter): BusBoardDelivery[] {
     actor = this.peer(actor);
@@ -493,6 +567,8 @@ export class BusBoard {
         .filter((delivery) => delivery.threadId === threadId && delivery.recipient === actor &&
           (!pendingOnly || !acknowledged.has(delivery.id)) &&
           boardTimeWindowHit(delivery.createdAt, filter?.sinceMs, filter?.beforeMs) &&
+          boardSenderHit(delivery.sender, filter?.from, filter?.excludeFrom) &&
+          (filter?.id === undefined || delivery.id === filter.id) &&
           (textHit === undefined || textHit(busBoardDeliveryText(delivery))))
         .map((delivery) => ({
           ...delivery,
@@ -520,7 +596,9 @@ export class BusBoard {
   /**
    * Only the sender sees receipt metadata for its own deliveries.
    * `filter.sinceMs`/`beforeMs` keep only receipts whose `receivedAt` falls
-   * inside the same `[since, before)` window every bus read applies.
+   * inside the same `[since, before)` window every bus read applies, and
+   * `filter.id` keeps only receipts whose `deliveryId` — the wire envelope
+   * id of the acknowledged delivery — strictly equals it.
    */
   receipts(actor: string, threadId: string, filter?: BusBoardReceiptFilter): BoardReceipt[] {
     actor = this.peer(actor);
@@ -529,7 +607,8 @@ export class BusBoard {
       const sent = new Set(state.deliveries.filter((row) => row.threadId === threadId && row.sender === actor).map((row) => row.id));
       return (state.receipts ?? [])
         .filter((row) => sent.has(row.deliveryId) &&
-          boardTimeWindowHit(row.receivedAt, filter?.sinceMs, filter?.beforeMs))
+          boardTimeWindowHit(row.receivedAt, filter?.sinceMs, filter?.beforeMs) &&
+          (filter?.id === undefined || row.deliveryId === filter.id))
         .map((row) => ({ ...row }));
     });
   }
@@ -551,13 +630,19 @@ export class BusBoard {
    * `pendingDigest` under identical rules, so `phm bus board pending`
    * narrows exactly the way `work mine`'s board section and
    * `fleet_bus_board` do; `now` is the epoch-ms instant task holds
-   * evaluate against (default `Date.now()`).
+   * evaluate against (default `Date.now()`). `sender` is the same
+   * `BusBoardSenderFilter` `pendingFor`/`pendingAll` take — deliveries
+   * keep only posts whose `sender` label the predicates accept while
+   * tasks, which record no author, never match under `from` and stay
+   * listed under `excludeFrom`. `id` is the same exact retained-envelope
+   * match `pendingAll` takes.
    */
-  pending(actor: string, now = Date.now(), jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number): BusBoardPending {
+  pending(actor: string, now = Date.now(), jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number,
+    sender?: BusBoardSenderFilter, id?: string): BusBoardPending {
     actor = this.peer(actor);
     return this.transaction(false, (state) => ({
       peer: actor,
-      ...this.presentDigest(this.pendingDigest(state, new Set([actor]), now, jobId, contains, sinceMs, beforeMs)),
+      ...this.presentDigest(this.pendingDigest(state, new Set([actor]), now, jobId, contains, sinceMs, beforeMs, sender, id)),
     }));
   }
 
@@ -602,15 +687,17 @@ export class BusBoard {
    * posts recorded strictly before it, composing with `sinceMs` into one
    * `[since, before)` window where a delivery stamped exactly at the upper
    * bound never matches; tasks stay unmatchable under any time bound and
-   * thread rollups keep the same surviving-delivery rule.
+   * thread rollups keep the same surviving-delivery rule. `id`, when
+   * given, is the same exact retained-envelope match `pendingAll` takes.
    */
-  pendingFor(peers: readonly string[], now?: number, jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number): BusBoardPendingPeers {
+  pendingFor(peers: readonly string[], now?: number, jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number,
+    sender?: BusBoardSenderFilter, id?: string): BusBoardPendingPeers {
     const labels = new Set<string>();
     for (const peer of peers) {
       try { labels.add(this.peer(peer)); } catch { /* not a board peer label; it can match nothing */ }
     }
     return this.transaction(false, (state) => {
-      const digest = this.pendingDigest(state, labels, now ?? Date.now(), jobId, contains, sinceMs, beforeMs);
+      const digest = this.pendingDigest(state, labels, now ?? Date.now(), jobId, contains, sinceMs, beforeMs, sender, id);
       const known = new Set(digest.members);
       return {
         peers: [...labels].filter((label) => known.has(label)).sort(),
@@ -641,12 +728,18 @@ export class BusBoard {
    * member label the board knows under the applied scope, sorted. Item
    * `content.text` stays the stored untrusted text, exactly like
    * `pendingFor`; reading never acknowledges anything and grants no
-   * authority.
+   * authority. `id`, when given, is the exact retained-envelope match
+   * every bus read's `--id` applies: deliveries keep only the post whose
+   * stored `id` — the envelope id `thread ack` and `hops` report —
+   * strictly equals it, while tasks record no envelope id and never
+   * match, the same "unknown stays out" rule a time bound applies to the
+   * undated rows.
    */
-  pendingAll(now?: number, jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number): BusBoardPendingPeers {
+  pendingAll(now?: number, jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number,
+    sender?: BusBoardSenderFilter, id?: string): BusBoardPendingPeers {
     return this.transaction(false, (state) => {
       const labels = new Set(state.threads.flatMap((thread) => thread.members));
-      const digest = this.pendingDigest(state, labels, now ?? Date.now(), jobId, contains, sinceMs, beforeMs);
+      const digest = this.pendingDigest(state, labels, now ?? Date.now(), jobId, contains, sinceMs, beforeMs, sender, id);
       return {
         peers: digest.members,
         claims: digest.claims,
@@ -682,10 +775,16 @@ export class BusBoard {
    * `[since, before)` window — the lower bound stays inclusive, the upper
    * exclusive, and an unparseable `createdAt` never satisfies either bound.
    * Tasks stay unmatchable under either bound and the thread rollup rule is
-   * unchanged.
+   * unchanged. `id`, when given, is the exact retained-envelope match every
+   * bus read's `--id` applies: deliveries keep only the post whose stored
+   * `id` — the envelope id `thread ack` and `hops` report — strictly equals
+   * it, while tasks record no envelope id and never match, the same
+   * "unknown stays out" rule a time bound applies to the undated rows; a
+   * thread rollup then lists only while that surviving delivery remains.
    */
   private pendingDigest(state: BoardState, labels: ReadonlySet<string>, now: number,
-    jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number): BusBoardDigest {
+    jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number,
+    sender?: BusBoardSenderFilter, id?: string): BusBoardDigest {
     const index = this.options.fleet.readClaimIndex();
     const acknowledged = new Set((state.receipts ?? []).map((receipt) => receipt.deliveryId));
     const jobThreads = jobId === undefined ? undefined : new Set(
@@ -697,16 +796,29 @@ export class BusBoard {
 
     // The shared helpers carry the one --contains/--since/--before rule
     // every board read applies: scrubbed normalized display text for the
-    // needle, the [since, before) window on createdAt for the bounds.
+    // needle, the [since, before) window on createdAt for the bounds. The
+    // sender slice applies only to deliveries — the one pending row
+    // carrying a `sender` label: `from` keeps posts the predicate accepts,
+    // `excludeFrom` drops posts the predicate accepts for the excluded
+    // ref. Tasks record no author, so under `from` they never match —
+    // unknown stays out — while under `excludeFrom` they stay listed:
+    // nothing proves a task came from the excluded sender.
     const textHit = boardContainsMatcher(contains) ?? (() => true);
+    const senderHit = (value: string): boolean =>
+      (sender?.from === undefined || sender.from(value)) &&
+      (sender?.excludeFrom === undefined || !sender.excludeFrom(value));
 
     const deliveries = state.deliveries.filter((delivery) =>
       labels.has(delivery.recipient) && joinedIds.has(delivery.threadId) &&
       !acknowledged.has(delivery.id) &&
       textHit(busBoardDeliveryText(delivery)) &&
-      boardTimeWindowHit(delivery.createdAt, sinceMs, beforeMs));
+      boardTimeWindowHit(delivery.createdAt, sinceMs, beforeMs) &&
+      senderHit(delivery.sender) &&
+      (id === undefined || delivery.id === id));
 
-    const tasks = state.tasks.filter((task) => sinceMs === undefined && beforeMs === undefined && joinedIds.has(task.threadId) &&
+    const tasks = state.tasks.filter((task) => id === undefined &&
+      sinceMs === undefined && beforeMs === undefined &&
+      sender?.from === undefined && joinedIds.has(task.threadId) &&
       (jobId === undefined || task.itemId === jobId) && textHit(task.title)).map((task): BusBoardPendingTask => {
       const entry = index.claims[task.itemId];
       let hold: BusBoardTaskHold = 'unknown';
@@ -736,8 +848,8 @@ export class BusBoard {
       holdCounts.set(task.threadId, counts);
     }
     const threads: BusBoardPendingThread[] = joined
-      .filter((thread) => sinceMs !== undefined || beforeMs !== undefined
-        ? deliveryCounts.has(thread.id)
+      .filter((thread) => id !== undefined || sinceMs !== undefined || beforeMs !== undefined || sender !== undefined
+        ? deliveryCounts.has(thread.id) || holdCounts.has(thread.id)
         : textHit(thread.title) || deliveryCounts.has(thread.id) || holdCounts.has(thread.id))
       .map((thread) => ({
         id: thread.id, members: [...thread.members],
@@ -827,15 +939,18 @@ export class BusBoard {
    * The thread's tasks. `contains`, when given, is the normalized
    * `--contains` needle `board pending` applies — a task stays only when
    * its stored title carries it under the same scrubbed display-text rule;
-   * tasks record no timestamp, so no time bound applies here.
+   * tasks record no timestamp, so no time bound applies here. `jobId`,
+   * when given, is the same fleet-item citation `board pending --job`
+   * applies — a task stays only when its `itemId` equals it.
    */
-  listTasks(actor: string, threadId: string, contains?: string): BusTaskView[] {
+  listTasks(actor: string, threadId: string, contains?: string, jobId?: string): BusTaskView[] {
     actor = this.peer(actor);
     const textHit = boardContainsMatcher(contains);
     return this.transaction(false, (state) => {
       this.member(state, threadId, actor);
       return state.tasks
         .filter((task) => task.threadId === threadId &&
+          (jobId === undefined || task.itemId === jobId) &&
           (textHit === undefined || textHit(task.title)))
         .map((task) => this.taskView(task));
     });
@@ -918,12 +1033,42 @@ export type BusBoardPendingRead =
   | { source: 'unavailable' };
 
 /**
+ * The pending digest's sender slice resolved from agent refs — the same
+ * `agentRefAddressMatcher` identity-label rule every bus `--from`/
+ * `--exclude-from` read applies: a handle, `agent:` address, stable id or
+ * alias of one registered identity matches every routing label that
+ * identity answers to, while an unresolvable ref or unreadable registry
+ * keeps exact-label matching — unknown identity state never widens the
+ * filter, and the two refs compose include-then-exclude so a sender both
+ * included and excluded matches nothing. `root` is the fleet root the
+ * identity registry lives under (default `<ashlrHome>/fleet`, the same
+ * root `readBusBoardPending`'s `busRoot` names); `registry` is a pre-read
+ * override for tests. Neither ref given returns undefined without touching
+ * the registry, so an unfiltered digest pays nothing.
+ */
+export function busBoardPendingSender(
+  refs: { from?: string; excludeFrom?: string },
+  options: { root?: string; registry?: AgentRegistry } = {},
+): BusBoardSenderFilter | undefined {
+  if (refs.from === undefined && refs.excludeFrom === undefined) return undefined;
+  let registry = options.registry;
+  if (registry === undefined) {
+    const read = readAgentRegistry({ root: options.root });
+    registry = read.status === 'ok' ? read.registry : undefined;
+  }
+  return {
+    ...(refs.from === undefined ? {} : { from: agentRefAddressMatcher(refs.from, registry) }),
+    ...(refs.excludeFrom === undefined ? {} : { excludeFrom: agentRefAddressMatcher(refs.excludeFrom, registry) }),
+  };
+}
+
+/**
  * Options for `readBusBoardPending`: `busRoot` overrides the fleet root the
  * board paths derive from — the same seam `phm comms inbox`'s board source
  * and tests use, unset resolving `<ashlrHome>/fleet` — `now` the epoch-ms
  * thunk the digest evaluates holds against, and
- * `jobId`/`contains`/`sinceMs`/`beforeMs` the same optional filters
- * `BusBoard.pendingAll` takes.
+ * `jobId`/`contains`/`sinceMs`/`beforeMs`/`from`/`excludeFrom`/`id` the same
+ * optional filters `BusBoard.pendingAll` takes.
  */
 export interface BusBoardPendingReadOptions {
   busRoot?: string;
@@ -932,6 +1077,21 @@ export interface BusBoardPendingReadOptions {
   contains?: string;
   sinceMs?: number;
   beforeMs?: number;
+  /** Keep only deliveries whose `sender` label the `from` agent ref
+   * resolves to through the identity registry under `busRoot` — the same
+   * `agentRefAddressMatcher` rule every bus `--from` read applies, with
+   * exact-label fallback on an unresolvable ref or unreadable registry.
+   * Board tasks record no author and never match under it. */
+  from?: string;
+  /** Drop deliveries whose `sender` label the `excludeFrom` agent ref
+   * resolves to under the same identity-label rule; board tasks stay
+   * listed — nothing proves a task came from the excluded sender. */
+  excludeFrom?: string;
+  /** Keep only the unacknowledged delivery whose stored envelope `id`
+   * strictly equals this value — the same exact retained-envelope match
+   * every bus read's `--id` applies; board tasks record no envelope id and
+   * never match under it. */
+  id?: string;
 }
 
 /**
@@ -959,10 +1119,13 @@ export function readBusBoardPending(options: BusBoardPendingReadOptions = {}): B
   try {
     const shared = cfg.fleet?.sharedQueue;
     const fleet = new SharedStore(paths.queueRoot, shared?.leaseMs);
+    const fleetRoot = options.busRoot ?? join(ashlrHome(), 'fleet');
+    const sender = busBoardPendingSender(
+      { from: options.from, excludeFrom: options.excludeFrom }, { root: fleetRoot });
     return {
       source: 'available',
       pending: new BusBoard({ root: paths.boardRoot, fleet, cfg })
-        .pendingAll(options.now?.(), options.jobId, options.contains, options.sinceMs, options.beforeMs),
+        .pendingAll(options.now?.(), options.jobId, options.contains, options.sinceMs, options.beforeMs, sender, options.id),
     };
   } catch {
     return { source: 'unavailable' };

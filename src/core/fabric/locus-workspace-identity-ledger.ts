@@ -5,7 +5,6 @@
  * release, or any effect authority.
  */
 
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
@@ -26,12 +25,29 @@ import {
   type ImmutablePrivateRecordStoreConfig,
 } from '../util/immutable-private-record-store.js';
 import {
+  GIT_COMMIT_RE as COMMIT_RE,
+  SHA256_PREFIXED_DIGEST_RE as DIGEST_RE,
+  canonicalJsonString,
+  deepFreeze,
+  hmacSha256Hex,
+  isCanonicalIsoTimestamp24 as canonicalIso,
+  isEnumValue,
+  isSafeIntegerInRange as safeInteger,
+  sha256Prefixed,
+  strictExactRecord,
+  timingSafeUtf8Equal as same,
+} from './external-contract-codec.js';
+import {
   compileExternalLocusWorkspaceIdentityObservationV1,
+  EXTERNAL_LOCUS_OBSERVATION_DIGEST_DOMAIN,
   EXTERNAL_LOCUS_WORKSPACE_IDENTITY_PROTOCOL,
+  LOCUS_OBSERVATION_DIGEST_DOMAIN,
+  LOCUS_SOURCE_VERSION_RE,
   LOCUS_WORKSPACE_IDENTITY_OBSERVATION_GENESIS_DIGEST,
   LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_FUTURE_SKEW_MS,
   LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_LIFETIME_MS,
   LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_SEQUENCE,
+  LOCUS_WORKSPACE_IDENTITY_OBSERVATION_PROTOCOL,
   type ExternalLocusWorkspaceIdentityObservationV1,
 } from './external-locus-workspace-identity.js';
 import {
@@ -49,13 +65,8 @@ const RECORD_DIGEST_DOMAIN = 'ashlr:locus-workspace-identity-ledger:record:v1\0'
 const ATTESTATION_DOMAIN = 'ashlr:locus-workspace-identity-ledger:attestation:v1\0';
 const CHAIN_KEY_DOMAIN = 'ashlr:locus-workspace-identity-ledger:chain-key:v1\0';
 const STAGE_DOMAIN = 'ashlr:locus-workspace-identity-ledger:stage:v1\0';
-const LOCUS_SOURCE_DIGEST_DOMAIN = 'ashlr:locus-workspace-identity-observation:v1\0';
-const EXTERNAL_DIGEST_DOMAIN = 'ashlr:external-locus-workspace-identity-observation:v1\0';
 const GENESIS_RECORD_DIGEST = `sha256:${'0'.repeat(64)}`;
-const DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
 const PLAIN_DIGEST_RE = /^[a-f0-9]{64}$/;
-const COMMIT_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const LOCUS_VERSION_RE = /^0\.5\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const RECORD_FILE_RE = /^[a-f0-9]{64}\.[0-9]{16}\.[a-f0-9]{64}\.json$/;
 const MAX_RECORD_BYTES = 32 * 1024;
 const MAX_RECORDS = 4_096;
@@ -277,83 +288,18 @@ const RECORD_FALSE_FLAGS = [
   'promotionEligible',
 ] as const;
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type UnsignedRecord = Omit<LocusWorkspaceIdentityLedgerRecordV1, 'recordDigest' | 'attestation'>;
 
-function object(value: unknown): Record<string, unknown> | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  try {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) return null;
-    const descriptors = Object.getOwnPropertyDescriptors(value);
-    if (Reflect.ownKeys(value).some((key) => typeof key !== 'string' ||
-      descriptors[String(key)]?.enumerable !== true ||
-      !Object.hasOwn(descriptors[String(key)]!, 'value'))) return null;
-    return value as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
-function canonical(value: unknown, ancestors = new Set<object>(), depth = 0): Json {
-  if (depth > 16) throw new TypeError('canonical depth exceeded');
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new TypeError('non-finite number');
-    return Object.is(value, -0) ? 0 : value;
-  }
-  if (typeof value !== 'object' || ancestors.has(value)) throw new TypeError('non-json value');
-  ancestors.add(value);
-  try {
-    if (Array.isArray(value)) return value.map((entry) => canonical(entry, ancestors, depth + 1));
-    const row = object(value);
-    if (!row) throw new TypeError('non-plain object');
-    return Object.fromEntries(Object.keys(row).sort().map((key) => [key, canonical(row[key], ancestors, depth + 1)]));
-  } finally {
-    ancestors.delete(value);
-  }
-}
-
 function canonicalBytes(value: unknown): Buffer {
-  return Buffer.from(JSON.stringify(canonical(value)), 'utf8');
+  return Buffer.from(canonicalJsonString(value, { maxDepth: 16 }), 'utf8');
 }
 
 function sha(domain: string, value: unknown): string {
-  return `sha256:${createHash('sha256').update(domain, 'utf8').update(canonicalBytes(value)).digest('hex')}`;
+  return sha256Prefixed(domain, canonicalBytes(value));
 }
 
 function hmac(key: Buffer, domain: string, values: readonly unknown[]): string {
-  return createHmac('sha256', key).update(domain, 'utf8').update(canonicalBytes(values)).digest('hex');
-}
-
-function same(left: unknown, right: unknown): boolean {
-  if (typeof left !== 'string' || typeof right !== 'string') return false;
-  const a = Buffer.from(left, 'utf8');
-  const b = Buffer.from(right, 'utf8');
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-function canonicalIso(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const time = Date.parse(value);
-  return Number.isFinite(time) && new Date(time).toISOString() === value;
-}
-
-function safeInteger(value: unknown, minimum: number, maximum: number): value is number {
-  return Number.isSafeInteger(value) && Number(value) >= minimum && Number(value) <= maximum;
-}
-
-function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
-  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
-  seen.add(value);
-  for (const nested of Object.values(value as Record<string, unknown>)) deepFreeze(nested, seen);
-  return Object.freeze(value);
+  return hmacSha256Hex(key, domain, canonicalBytes(values));
 }
 
 function clone<T>(value: T): T {
@@ -361,8 +307,8 @@ function clone<T>(value: T): T {
 }
 
 function validExternalObservation(value: unknown): value is ExternalLocusWorkspaceIdentityObservationV1 {
-  const row = object(value);
-  if (!row || !exactKeys(row, EXTERNAL_KEYS) || row['schemaVersion'] !== 1 ||
+  const row = strictExactRecord(value, EXTERNAL_KEYS);
+  if (!row || row['schemaVersion'] !== 1 ||
     row['protocol'] !== EXTERNAL_LOCUS_WORKSPACE_IDENTITY_PROTOCOL ||
     row['recordType'] !== 'external-locus-workspace-identity-observation' ||
     row['authority'] !== 'observation-only' || row['sourceState'] !== 'local-unverified' ||
@@ -381,34 +327,29 @@ function validExternalObservation(value: unknown): value is ExternalLocusWorkspa
     typeof row['phantomAvailable'] !== 'boolean' ||
     !safeInteger(row['unresolvedCredentials'], 0, MAX_AGGREGATE_COUNT)) return false;
 
-  const producer = object(row['producer']);
-  const posture = object(row['reportedPosture']);
-  const policy = object(posture?.['workspacePolicy']);
-  const mcp = object(row['mcpRegistered']);
-  const approval = object(row['approvalStore']);
-  const effects = object(row['effects']);
-  if (!producer || !exactKeys(producer, ['product', 'version', 'commit']) ||
+  const producer = strictExactRecord(row['producer'], ['product', 'version', 'commit']);
+  const posture = strictExactRecord(row['reportedPosture'], ['identity', 'pin', 'authorityAnchor', 'workspacePolicy']);
+  const policy = strictExactRecord(posture?.['workspacePolicy'], ['state', 'requirePin', 'pinAllowed']);
+  const mcp = strictExactRecord(row['mcpRegistered'], ['claude', 'cursor', 'codex', 'grok']);
+  const approval = strictExactRecord(row['approvalStore'], ['state', 'pending', 'dualControlWaiting']);
+  const effects = strictExactRecord(row['effects'], EFFECT_KEYS);
+  if (!producer ||
     producer['product'] !== 'locus' || typeof producer['version'] !== 'string' ||
-    producer['version'].length > 32 || !LOCUS_VERSION_RE.test(producer['version']) ||
+    producer['version'].length > 32 || !LOCUS_SOURCE_VERSION_RE.test(producer['version']) ||
     typeof producer['commit'] !== 'string' ||
     !COMMIT_RE.test(producer['commit']) || !posture ||
-    !exactKeys(posture, ['identity', 'pin', 'authorityAnchor', 'workspacePolicy']) ||
-    typeof posture['identity'] !== 'string' || !['ready', 'protected', 'unsafe', 'unknown'].includes(posture['identity']) ||
-    typeof posture['pin'] !== 'string' || !['absent', 'valid', 'frozen', 'expired', 'invalid', 'unknown'].includes(posture['pin']) ||
-    typeof posture['authorityAnchor'] !== 'string' ||
-    !['verified', 'unverified', 'unavailable'].includes(posture['authorityAnchor']) ||
-    !policy || !exactKeys(policy, ['state', 'requirePin', 'pinAllowed']) ||
-    typeof policy['state'] !== 'string' || !['valid', 'missing', 'invalid'].includes(policy['state']) ||
+    !isEnumValue(posture['identity'], ['ready', 'protected', 'unsafe', 'unknown']) ||
+    !isEnumValue(posture['pin'], ['absent', 'valid', 'frozen', 'expired', 'invalid', 'unknown']) ||
+    !isEnumValue(posture['authorityAnchor'], ['verified', 'unverified', 'unavailable']) ||
+    !policy || !isEnumValue(policy['state'], ['valid', 'missing', 'invalid']) ||
     typeof policy['requirePin'] !== 'boolean' ||
     (policy['pinAllowed'] !== null && typeof policy['pinAllowed'] !== 'boolean') ||
-    !mcp || !exactKeys(mcp, ['claude', 'cursor', 'codex', 'grok']) ||
-    Object.values(mcp).some((entry) => typeof entry !== 'boolean') ||
-    !approval || !exactKeys(approval, ['state', 'pending', 'dualControlWaiting']) ||
-    typeof approval['state'] !== 'string' || !['healthy', 'degraded', 'unavailable'].includes(approval['state']) ||
+    !mcp || Object.values(mcp).some((entry) => typeof entry !== 'boolean') ||
+    !approval || !isEnumValue(approval['state'], ['healthy', 'degraded', 'unavailable']) ||
     !safeInteger(approval['pending'], 0, MAX_AGGREGATE_COUNT) ||
     !safeInteger(approval['dualControlWaiting'], 0, MAX_AGGREGATE_COUNT) ||
     Number(approval['dualControlWaiting']) > Number(approval['pending']) ||
-    !effects || !exactKeys(effects, EFFECT_KEYS) || EFFECT_KEYS.some((key) => effects[key] !== false)) return false;
+    !effects || EFFECT_KEYS.some((key) => effects[key] !== false)) return false;
 
   if ((policy['state'] !== 'valid' &&
       (policy['requirePin'] !== false || policy['pinAllowed'] !== null)) ||
@@ -430,7 +371,7 @@ function validExternalObservation(value: unknown): value is ExternalLocusWorkspa
 
   const sourceUnsigned = {
     schemaVersion: 1,
-    protocol: 'ashlr-locus-workspace-identity-observation-v1',
+    protocol: LOCUS_WORKSPACE_IDENTITY_OBSERVATION_PROTOCOL,
     recordType: 'locus-workspace-identity-observation',
     authority: 'observation_only',
     sourceState: 'local_unverified',
@@ -471,16 +412,16 @@ function validExternalObservation(value: unknown): value is ExternalLocusWorkspa
       learning: false,
     },
   };
-  if (!same(row['sourceObservationDigest'], sha(LOCUS_SOURCE_DIGEST_DOMAIN, sourceUnsigned))) return false;
+  if (!same(row['sourceObservationDigest'], sha(LOCUS_OBSERVATION_DIGEST_DOMAIN, sourceUnsigned))) return false;
 
   const unsigned = { ...row };
   delete unsigned['observationDigest'];
-  return same(row['observationDigest'], sha(EXTERNAL_DIGEST_DOMAIN, unsigned));
+  return same(row['observationDigest'], sha(EXTERNAL_LOCUS_OBSERVATION_DIGEST_DOMAIN, unsigned));
 }
 
 function validChain(value: unknown): value is LocusWorkspaceIdentityChainV1 {
-  const row = object(value);
-  return Boolean(row && exactKeys(row, ['audienceDigest', 'workspaceDigest']) &&
+  const row = strictExactRecord(value, ['audienceDigest', 'workspaceDigest']);
+  return Boolean(row &&
     typeof row['audienceDigest'] === 'string' && DIGEST_RE.test(row['audienceDigest']) &&
     typeof row['workspaceDigest'] === 'string' && DIGEST_RE.test(row['workspaceDigest']));
 }
@@ -548,10 +489,10 @@ const DIRECT_UNVERIFIED_ADMISSION = Object.freeze({
 });
 
 function validBindingAdmission(value: unknown): value is LocusWorkspaceIdentityBindingAdmissionV1 {
-  const row = object(value);
-  if (!row || !exactKeys(row, [
+  const row = strictExactRecord(value, [
     'mode', 'capabilityId', 'purpose', 'policyGeneration', 'issuedAt', 'expiresAt',
-  ])) return false;
+  ]);
+  if (!row) return false;
   if (row['mode'] === 'direct-unverified') {
     return row['capabilityId'] === null && row['purpose'] === null &&
       row['policyGeneration'] === null && row['issuedAt'] === null && row['expiresAt'] === null;
@@ -601,8 +542,8 @@ function sealRecord(
 }
 
 function reconstructRecord(value: unknown, key: Buffer): LocusWorkspaceIdentityLedgerRecordV1 | null {
-  const row = object(value);
-  if (!row || key.length !== 32 || !exactKeys(row, RECORD_KEYS) || row['schemaVersion'] !== 1 ||
+  const row = strictExactRecord(value, RECORD_KEYS);
+  if (!row || key.length !== 32 || row['schemaVersion'] !== 1 ||
     row['protocol'] !== PROTOCOL || row['recordType'] !== RECORD_TYPE ||
     row['authority'] !== 'observation-only' || row['effectAuthority'] !== 'none' ||
     row['consistencyAssurance'] !== 'host-authenticated-local-lineage-only' ||
@@ -683,7 +624,7 @@ function config(
 }
 
 /** Uses only the strict read-only key path for reads and writes; never provisions a key. */
-export function defaultLocusWorkspaceIdentityLedgerDependenciesV1(): LocusWorkspaceIdentityLedgerDependenciesV1 | null {
+function defaultLocusWorkspaceIdentityLedgerDependenciesV1(): LocusWorkspaceIdentityLedgerDependenciesV1 | null {
   try {
     const home = resolve(homedir());
     if (!isAbsolute(home) || home === parse(home).root) return null;
@@ -1042,8 +983,8 @@ export function admitLocusWorkspaceIdentityObservationV1(
     defaultLocusWorkspaceIdentityLedgerDependenciesV1(),
   options: { lockWaitMs?: number } = {},
 ): LocusWorkspaceIdentityLedgerWriteResultV1 {
-  const row = object(input);
-  if (!row || !exactKeys(row, ['capabilityBytes', 'capabilityContext', 'observationBytes']) ||
+  const row = strictExactRecord(input, ['capabilityBytes', 'capabilityContext', 'observationBytes']);
+  if (!row ||
       !(row['capabilityBytes'] instanceof Uint8Array) || !(row['observationBytes'] instanceof Uint8Array)) {
     return failure('invalid-capability');
   }
@@ -1051,8 +992,8 @@ export function admitLocusWorkspaceIdentityObservationV1(
   const observationBytes = Buffer.from(row['observationBytes']);
   const capability = canonicalCapabilityFromBytes(capabilityBytes);
   if (!capability) return failure('invalid-capability');
-  const context = object(row['capabilityContext']);
-  if (!context || !exactKeys(context, ['capabilityId', 'purpose', 'policyGeneration'])) {
+  const context = strictExactRecord(row['capabilityContext'], ['capabilityId', 'purpose', 'policyGeneration']);
+  if (!context) {
     return failure('invalid-capability');
   }
   if (context['policyGeneration'] !== capability.policyGeneration) return failure('generation-mismatch');
