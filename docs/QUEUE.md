@@ -1480,8 +1480,9 @@ measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
 re-queued job's wait restarts at its re-arrival rather than its first-ever
-enqueue. It is `null` when there are no waiting jobs, the queue or metrics are
-unavailable, or any waiting job's arrival is unevidenced — including silent
+enqueue. The lane report replays dated queue events in timestamp order, using
+ledger order for equal timestamps. It is `null` when there are no waiting jobs,
+the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
 requeues (deferred launches, released batches) that leave no ledger row. The
 command reads up to 2 MiB at each end of the metrics ledger — the oldest
 events near the head and the newest at the tail — so a job whose arrival
@@ -1506,9 +1507,10 @@ Blocked jobs are the parked ones. Each lane has `blockedReasons`
 parked dependency jobs whose gates all show MERGED but were never unparked
 (capped at 50 per run). `totals` carries the same two fields across lanes. The
 top-level `sources` (`ready`, `running`, `ledger`: `healthy`, `missing` or
-`degraded`) and plain-words `notes` say which file made a count `null`, so an
-empty queue (zeros, no notes) is never confused with unavailable data
-(`null`, with a note).
+`degraded`) and `notes` describe each count’s evidence. Missing or unreadable
+`ready.tsv` leaves ready, parked and stale counts `null`; an observed empty
+file reports zeros. A readable queue with malformed rows reports observed
+counts with a note that they may be incomplete.
 
 ## Incident pipeline
 
