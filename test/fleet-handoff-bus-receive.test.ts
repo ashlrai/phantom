@@ -1,5 +1,5 @@
 import { existsSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -197,6 +197,30 @@ describe('fleet handoff-receive', () => {
     expect(await tmpFiles()).toEqual([]);
   });
 
+  it('finds the handoff past a damaged retained row and names the skip on a miss', async () => {
+    expect(await send()).toBe(0);
+    expect(appendBusInbox({ id: 'msg-2', from: 'planner', to: 'WORKER-9',
+      priority: 'P3', ttl: 86_400_000, body: { kind: 'note' } }, { root: busRoot }).status).toBe('posted');
+    // One structurally damaged retained row: the tolerant lookup skips and
+    // counts it instead of failing the whole receive the way the strict
+    // paged read did.
+    const file = join(busRoot, 'bus-inbox', 'messages.json');
+    const doc = JSON.parse(await readFile(file, 'utf8')) as { rows: unknown[] };
+    doc.rows.splice(1, 0, { cursor: 'x', receivedAt: 0, envelope: { id: 'broken' } });
+    await writeFile(file, JSON.stringify(doc), { mode: 0o600 });
+    const code = await recv(['--', process.execPath, '-e',
+      'process.stdin.resume();process.stdin.on("end",()=>process.exit(0))']);
+    expect(code).toBe(0);
+    expect(await tmpFiles()).toEqual([]);
+    // A miss cannot claim a clean absence while a row went unchecked.
+    err = '';
+    expect(await cmdFleetHandoffReceive(['--id', 'msg-9', '--to', 'WORKER-9',
+      '--snapshot', snapshot, ...spawnArgs()], { root: busRoot }, io())).toBe(1);
+    expect(err).toContain('no live handoff with that id (1 damaged record skipped)');
+    expect(existsSync(spawned())).toBe(false);
+    expect(await tmpFiles()).toEqual([]);
+  }, 30000);
+
   it('propagates the child exit status and cleans the private workspace', async () => {
     expect(await send()).toBe(0);
     const code = await recv(['--', process.execPath, '-e',
@@ -214,7 +238,7 @@ describe('fleet handoff-receive', () => {
     ['--file', 'x'],
     ['--json'],
     ['--'],
-  ])('rejects invalid arguments %j before touching the bus', async extra => {
+  ])('rejects invalid arguments %j before touching the bus', async (...extra: string[]) => {
     expect(await recv(extra)).toBe(2);
     expect(await tmpFiles()).toEqual([]);
   });

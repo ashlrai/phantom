@@ -13,7 +13,6 @@ import { signInFix } from './pools-waste.js';
 import type { QueueSupplyV1 } from './queue-supply.js';
 
 export const SPENDDOWN_SCHEMA = 'pools.spenddown.v1';
-export const SPENDDOWN_PATH = '/api/app/pools/spenddown';
 
 /** on-pace and under are the two good-to-know cases; idle is a freshly refilled pool whose lane has queued rows but nothing running; over runs dry early; drained is empty now; unknown has no reading. */
 export type SpendDownState = 'on-pace' | 'under' | 'idle' | 'over' | 'drained' | 'unknown';

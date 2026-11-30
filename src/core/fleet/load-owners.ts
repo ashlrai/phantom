@@ -8,12 +8,12 @@ import type { HostLoadReport } from './host-load.js';
  * Who owns the machine's load, by producer, and what the admission guard says about it. Read-only: it reads the
  * grouped host report, queue/admission-ctl.json and the job logs' modified times. It never kills, probes or calls a model.
  */
-export const LOAD_OWNERS_SCHEMA = 'host.load.owners.v1';
-export const IDLE_LOG_MINUTES = 45;
+const LOAD_OWNERS_SCHEMA = 'host.load.owners.v1';
+const IDLE_LOG_MINUTES = 45;
 /** ps CPU (100 = one busy core) below which a job is not "using CPU". */
-export const IDLE_CPU_PERCENT = 5;
+const IDLE_CPU_PERCENT = 5;
 
-export type LoadProducerId = 'dispatchd-jobs' | 'claude-loop' | 'devin-cloud' | 'local-models' | 'guardian' | 'other';
+type LoadProducerId = 'dispatchd-jobs' | 'claude-loop' | 'devin-cloud' | 'local-models' | 'guardian' | 'other';
 const PRODUCERS: ReadonlyArray<{ id: LoadProducerId; name: string; fleet: boolean }> = [
   { id: 'dispatchd-jobs', name: 'fleet jobs', fleet: true },
   { id: 'claude-loop', name: 'Claude loop jobs', fleet: true },
@@ -25,7 +25,7 @@ const PRODUCERS: ReadonlyArray<{ id: LoadProducerId; name: string; fleet: boolea
 const producerOfJob = (job: string): LoadProducerId =>
   /^RQ-CL-/.test(job) ? 'claude-loop' : /^RQ-(?:DVL|DEVINCLOUD)-/.test(job) ? 'devin-cloud' : 'dispatchd-jobs';
 
-export interface LoadProducer {
+interface LoadProducer {
   id: LoadProducerId; name: string; cpuPercent: number;
   /** Whole points of the machine's CPU use; the producers sum to exactly 100 (0 each when nothing is running). */
   sharePercent: number;

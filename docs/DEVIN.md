@@ -33,6 +33,13 @@ closed and unknown classes. Findings from `devin-ai-integration[bot]` are
 untrusted advisory evidence: they never change merge classification or gates,
 never merge or dismiss anything, and only supplement red-required fixup tasks.
 Fleet dry runs show a planned signal without network or journal writes.
+Each applied fleet review observation — `triggered` or `refused`, with the
+findings count on the verified head and the merge-state producer attribution —
+is appended to the private `review-signals.jsonl` in the Devin home (soft
+size bound; finding bodies are never journaled), accumulating the
+per-producer review-load evidence the self-improvement loop folds into
+`phm improve discover` backlog items
+(`src/core/improve/devin-review-signal-backlog.ts`).
 
 ## Headless ACP seat client
 
@@ -561,7 +568,10 @@ the standing policy, not proof of funding or exact dollar accounting. It takes w
 the shared cloud backlog: the Leader's `work.dispatch` items and bounded-fix
 areas (bug, issue, tests, reliability, accessibility, ux, charts, accounts and
 similar), on a repository in the grant, with a brief of at most 8,000
-characters. An item claimed by one lane is never taken by the other. Each
+characters. An item whose `doneWhen` acceptance already holds on the default
+branch is skipped without a session — the same check the cloud lane runs,
+fail-open when the read is unknown. An item claimed by one lane is never
+taken by the other. Each
 launch is written to the ledger before the call (`devin:fleet-launch`; if that
 row is refused, nothing launches), then `devin:fleet-launched` or
 `devin:fleet-launch-failed`; `devin:fleet-hold` records why it is holding,

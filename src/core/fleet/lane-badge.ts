@@ -11,13 +11,16 @@ export const LANE_HEALTH_STATES = ['ok', 'held', 'starved', 'wasteful', 'drained
 export type LaneHealthState = (typeof LANE_HEALTH_STATES)[number];
 
 /** Wasteful = at least this many starts in the merge window with fewer than 1 merged PR per this many starts. */
-export const WASTEFUL_MIN_STARTS = 5;
-export const WASTEFUL_STARTS_PER_MERGE = 5;
+const WASTEFUL_MIN_STARTS = 5;
+const WASTEFUL_STARTS_PER_MERGE = 5;
 
 export interface LaneHealthInput {
   lane: string;
   /** Credit left, 0..100; null when unknown. */
   remainingPct: number | null;
+  /** The launch gate's quota verdict: a status.budget meter reads spent even
+   * when the display credit does not (work_market quota_exhausted). */
+  drained: boolean;
   held: boolean;
   heldReason: string | null;
   /** The lane's slot target; the slots a held lane keeps from others. */
@@ -56,12 +59,12 @@ export function emptyNoteFor(top: string, count: number, total: number): string 
   return total > 0 && top !== 'unknown' ? `top empty reason: ${top} (${count} of ${plural(total, 'empty job', 'empty jobs')})` : null;
 }
 
-export function isWasteful(starts: number | null, merged: number | null): boolean {
+function isWasteful(starts: number | null, merged: number | null): boolean {
   return starts !== null && merged !== null && starts >= WASTEFUL_MIN_STARTS && merged * WASTEFUL_STARTS_PER_MERGE < starts;
 }
 
 export function laneHealthFor(input: LaneHealthInput, nowMs: number): LaneHealth {
-  if (input.remainingPct !== null && input.remainingPct <= 0) {
+  if (input.drained || (input.remainingPct !== null && input.remainingPct <= 0)) {
     return { state: 'drained', reason: 'drained: credit is spent, nothing launched here would run', number: 0 };
   }
   if (input.held) {

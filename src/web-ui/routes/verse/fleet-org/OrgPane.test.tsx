@@ -22,9 +22,9 @@ const office = {
 function orgMap() {
   const sessions = { generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions: [
     { job: 'RQ-A', lane: 'claude', repo: 'phantom', model: 'fixture-model', status: 'running', elapsedSeconds: 60, startedAt: AT, live: 'yes' }] } as unknown as FleetSessionsV1;
-  const map = fleetOrgMap(null, { sessions });
   const runs = { lastTick: AT, paused: false, events: [], sources: { status: 'healthy' }, lanes: [
     { lane: 'claude', running: 1, target: 8, queued: 0, held: false, heldReason: null }, { lane: 'grok', running: 0, target: 4, queued: 0, held: true, heldReason: 'quota' }] } as unknown as FleetRunsDirState;
+  const map = fleetOrgMap(null, { sessions, observedLanes: runs.lanes.map(row => row.lane) });
   return { ...map, tree: fleetOrgTree(map, { runs }) };
 }
 const MAP = '/api/verse/fleet/control/map', OFFICE = '/api/verse/leader/office';
@@ -85,13 +85,13 @@ it('Machines row: one chip per computer with its free slots (two machines, one o
   render(<OrgPane {...props} />);
   const machines = within(await screen.findByRole('region', { name: 'Machines' }));
   expect(await machines.findByText(/mac-one/)).toBeTruthy();
-  expect(machines.getAllByRole('listitem').map(li => li.textContent)).toEqual(['mac-one (this Mac) · 2 free', 'mac-two · offline']);
+  expect(machines.getAllByRole('listitem').map(li => li.textContent)).toEqual(['mac-one (this computer) · 2 free', 'mac-two · offline']);
 });
 
-it('Machines row says "Only this Mac." with one computer', async () => {
+it('Machines row says "Only this computer." with one computer', async () => {
   stub({ '/runtime-identity/nodes': { nodes: [{ name: 'mac-one', isSelf: true, stateCode: 'ready', state: 'ready for work', freeSlots: 1 }], reasons: [] }, [MAP]: orgMap(), [OFFICE]: { value: office } });
   render(<OrgPane {...props} />);
-  expect(await within(await screen.findByRole('region', { name: 'Machines' })).findByText('Only this Mac.')).toBeTruthy();
+  expect(await within(await screen.findByRole('region', { name: 'Machines' })).findByText('Only this computer.')).toBeTruthy();
 });
 
 it('shows the Leader chip with the model and warns above 95%', async () => {

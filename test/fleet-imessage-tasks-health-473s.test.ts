@@ -22,15 +22,15 @@ describe('fleet iMessage task collector health', () => {
   it('selects the exact job on a healthy ledger and preserves the private projection', async () => {
     ledger([row('wanted', 1), row('other', 2)]);
     const result = await readFleetImessageTasks(input, { runsDir });
-    expect(result).toMatchObject({ sourceState: 'ok', ledgerState: 'present', matched: true });
+    expect(result).toMatchObject({ sourceState: 'ok', ledgerState: 'present', matched: 1 });
     expect(result.tasks?.map(task => task.jobId)).toEqual(['wanted']);
     expect(JSON.stringify(result)).not.toMatch(/private scope|private format|00000000000000000000000000000001/);
   });
 
   it('reports healthy empty and missing ledgers as unmatched', async () => {
-    expect(await readFleetImessageTasks(input, { runsDir })).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: false, tasks: [] });
+    expect(await readFleetImessageTasks(input, { runsDir })).toMatchObject({ sourceState: 'ok', ledgerState: 'missing', matched: 0, tasks: [] });
     ledger([]);
-    expect(await readFleetImessageTasks(input, { runsDir })).toMatchObject({ sourceState: 'ok', ledgerState: 'present', matched: false, tasks: [] });
+    expect(await readFleetImessageTasks(input, { runsDir })).toMatchObject({ sourceState: 'ok', ledgerState: 'present', matched: 0, tasks: [] });
   });
 
   it.each(['unavailable', 'error'])('rejects %s reports even with an empty array', async state => {

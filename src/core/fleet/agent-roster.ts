@@ -370,7 +370,7 @@ export function parseOllamaPs(raw: unknown): RosterSession[] | null {
 }
 
 /** oMLX OpenAI-compatible GET /v1/models on loopback. A listed model is status, not a live generation. */
-export function parseOmlxModels(raw: unknown): RosterSession[] | null {
+function parseOmlxModels(raw: unknown): RosterSession[] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const data = (raw as Record<string, unknown>)['data'];
   if (!Array.isArray(data)) return null;

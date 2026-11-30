@@ -270,11 +270,10 @@ describe('write-once bookkeeping', () => {
   });
 
   it('marks candidates queue-full instead of writing past the queue limit', async () => {
-    const prompts = join(runsDir, 'queue', 'prompts');
-    await mkdir(prompts, { recursive: true });
-    for (let i = 0; i < DROP_JOB_QUEUE_LIMIT; i++) {
-      await writeFile(join(prompts, `RQ-PHX-QUEUE${String(i).padStart(2, '0')}.md`), 'x');
-    }
+    const queue = join(runsDir, 'queue');
+    await mkdir(queue, { recursive: true });
+    const rows = Array.from({ length: DROP_JOB_QUEUE_LIMIT }, (_, i) => `RQ-PHX-QUEUE${i}\tphantom`);
+    await writeFile(join(queue, 'ready.tsv'), rows.join('\n'));
     const report = await runRedPrFix(runOpts(true));
     expect(report.candidates[0]).toMatchObject({ fixId: FIX1, written: false, skipped: 'queue-full' });
   });

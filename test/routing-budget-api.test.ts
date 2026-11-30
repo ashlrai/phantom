@@ -19,6 +19,7 @@ import {
   setBudgetCapacitySourceForTest,
   setBudgetResetAuthoritySourceForTest,
   setCapacityPublishGateForTest,
+  setLearnedSeatEvidenceSourceForTest,
   setReadinessSourceForTest,
   startBudgetCapacityPublisher,
   type CapacityReading,
@@ -111,6 +112,7 @@ afterEach(() => {
   setBudgetCapacitySourceForTest();
   setBudgetResetAuthoritySourceForTest(null);
   setCapacityPublishGateForTest();
+  setLearnedSeatEvidenceSourceForTest();
   process.env['HOME'] = savedHome;
   fs.rmSync(home, { recursive: true, force: true });
 });
@@ -138,7 +140,7 @@ describe('allowance before resets settings', () => {
       const read = (await get<BudgetView>('/api/verse/budget')).body;
       expect(read.resetSpending).toEqual({ enabled });
       expect(read.resetSpendingStatus?.mode).toBe(enabled ? 'enabled' : 'disabled');
-      expect(read.effective.claude?.reservePercent).toBe(40);
+      expect(read.effective.claude?.reservePercent).toBe(0);
       expect(read.resetSpendingStatus?.accounts.claude?.effectiveReservePercent).toBeNull();
     }
   });
@@ -163,10 +165,10 @@ describe('allowance before resets settings', () => {
     } } }));
     const read = (await post<BudgetView>({ resetSpending: { enabled: true } })).body;
     expect(read.resetSpendingStatus).toMatchObject({ mode: 'enabled', authorityState: 'paused', accounts: {
-      claude: { savedReservePercent: 40, signedFloorPercent: 40, effectiveReservePercent: null, state: 'authority-paused', subscriptionOnly: 'unknown' },
+      claude: { savedReservePercent: 0, signedFloorPercent: 40, effectiveReservePercent: null, state: 'authority-paused', subscriptionOnly: 'unknown' },
     } });
     expect(read.resetSpendingStatus?.accounts.claude?.constraints).toContain('This account has no signed coding-producer role.');
-    expect(read.resetSpendingStatus?.accounts.claude?.constraints).toContain('Short-window usage ceiling is 70%.');
+    expect(read.resetSpendingStatus?.accounts.claude?.constraints).toContain('Short-window usage ceiling is 100%.');
   });
 
   it('does not turn a historical scheduling forecast into a current task admission', async () => {
@@ -204,10 +206,10 @@ describe('GET /api/verse/budget', () => {
     expect(body.mode).toBe('balanced');
     expect(body.seats).toEqual({});
     expect(body.seatInfo.map((s) => s.seatId)).toEqual(['claude', 'codex-personal', 'grok', 'local:qwen3.8:27b-ctx64k']);
-    expect(body.effective['claude']).toEqual({ seatId: 'claude', enabled: true, reservePercent: 40, maxSessionWindowPercent: 70 });
+    expect(body.effective['claude']).toEqual({ seatId: 'claude', enabled: true, reservePercent: 0, maxSessionWindowPercent: 100 });
     expect(body.effective['codex-personal']!.enabled).toBe(true);
     const byId = Object.fromEntries(body.headroom.map((h) => [h.seatId, h]));
-    expect(byId['claude']).toMatchObject({ eligibleForAutonomy: true, autonomyHeadroomPercent: 40, bindingWindow: 'weekly' });
+    expect(byId['claude']).toMatchObject({ eligibleForAutonomy: true, autonomyHeadroomPercent: 80, bindingWindow: 'weekly' });
     expect(byId['codex-personal']).toMatchObject({ eligibleForAutonomy: false });
     expect(byId['codex-personal']!.reasons[0]).toContain('weekly window is spent');
     expect(byId['grok']).toMatchObject({ eligibleForAutonomy: true, autonomyHeadroomPercent: 88 });
@@ -331,6 +333,26 @@ describe('GET /api/verse/budget/preview', () => {
     expect(body.exclusions.find((e) => e.seatId.startsWith('local:'))!.reasons.join(' ')).toContain('60k tokens');
   });
 
+  it('ranks seats with the fleet\'s learned outcome evidence, note included', async () => {
+    setLearnedSeatEvidenceSourceForTest(() => ({
+      learnedPenalty: { 'local:qwen3.8:27b-ctx64k': 10 },
+      learningNote: 'Outcome learning test note.',
+    }));
+    const { status, body } = await get<SeatDecision>('/api/verse/budget/preview?task=code&difficulty=medium&autonomous=true');
+    expect(status).toBe(200);
+    expect(body.seatId).not.toBe('local:qwen3.8:27b-ctx64k');
+    expect(body.why).toContain('Outcome learning test note.');
+    expect(body.summary).toContain('Outcome learning test note.');
+  });
+
+  it('fails closed to the evidence-free ranking when the learned source throws', async () => {
+    setLearnedSeatEvidenceSourceForTest(() => { throw new Error('ledger unreadable'); });
+    const { status, body } = await get<SeatDecision>('/api/verse/budget/preview?task=code&difficulty=medium&autonomous=true');
+    expect(status).toBe(200);
+    expect(body.seatId).toBe('local:qwen3.8:27b-ctx64k');
+    expect(body.why).not.toContain('Outcome learning');
+  });
+
   it.each([
     'task=nope', 'difficulty=extreme', 'autonomous=yes', 'contextTokens=-5', 'contextTokens=1e9', 'task=code&task=plan', 'foo=1',
   ])('refuses %s', async (query) => {
@@ -361,6 +383,18 @@ describe('shadow decisions', () => {
   it('routeSeatShadow never throws when capacity cannot be read', async () => {
     setBudgetCapacitySourceForTest(async () => { throw new Error('collector down'); });
     await expect(routeSeatShadow({} as AshlrConfig, { task: 'code', difficulty: 'low', autonomous: true }, 'gateway')).resolves.toBeNull();
+  });
+
+  it('routeSeatShadow ranks with the same learned seat evidence as the preview', async () => {
+    setLearnedSeatEvidenceSourceForTest(() => ({
+      learnedPenalty: { 'local:qwen3.8:27b-ctx64k': 10 },
+      learningNote: 'Outcome learning test note.',
+    }));
+    const decision = await routeSeatShadow({} as AshlrConfig,
+      { task: 'code', difficulty: 'medium', autonomous: true }, 'daemon', null);
+    expect(decision).not.toBeNull();
+    expect(decision!.seatId).not.toBe('local:qwen3.8:27b-ctx64k');
+    expect(decision!.why).toContain('Outcome learning test note.');
   });
 
   it('validates limit', async () => {

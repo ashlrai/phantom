@@ -52,7 +52,12 @@ phm apps open cursor --dry-run --json
 
 Each row also carries `kind` (`agent-app`, `browser`, `ide` or `phantom`),
 `processName` (the running main executable, or null) and `lastAction` (the
-latest open, focus, quit or restart in the feed, or null). Action answers are
+latest open, focus, quit or restart in the feed, or null). The report's
+`lastActions` coverage says whether that null is proven: `source` is the bus
+feed's own verdict (`missing` is a verified-empty feed, `unavailable` means
+the feed could not be read, so every `lastAction` is unknown rather than
+"none on record") and `skipped` counts damaged feed rows left out of the
+proof. Action answers are
 `schema: "phm.apps.action/1"`; the allowlist is `schema: "phm.apps.allowed/1"`.
 
 The report reads the filesystem, `plutil`, `ps` and `lsappinfo` only. It needs

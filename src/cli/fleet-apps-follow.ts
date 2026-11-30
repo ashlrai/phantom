@@ -105,7 +105,8 @@ export async function cmdFleetAppsFollow(args: string[], deps: Deps = {}): Promi
       if (abort) deps.signal?.removeEventListener('abort', abort);
     }
   };
-  let delivered = 0, outcome: unknown, reason: 'deadline' | 'event_limit' | 'cancelled' | 'unavailable' | 'invalid_cursor' | 'invocation_finished' | 'stopped';
+  let delivered = 0, outcome: unknown, skipped: number | undefined;
+  let reason: 'deadline' | 'event_limit' | 'cancelled' | 'unavailable' | 'invalid_cursor' | 'invocation_finished' | 'stopped';
   const checkStop = (): boolean => {
     if (!stopFile) return false;
     let fd: number | undefined;
@@ -128,6 +129,9 @@ export async function cmdFleetAppsFollow(args: string[], deps: Deps = {}): Promi
     // its lowercasing must never reach the reader on a case-sensitive host.
     const page = reader(root, after, Math.min(100, maxEvents - delivered), invocationId);
     if (page.availability !== 'available') { reason = page.availability === 'invalid-cursor' ? 'invalid_cursor' : 'unavailable'; break; }
+    // Whole-store damaged-row count the page scan proved — the summary
+    // reports the last verified value, never a per-page sum.
+    if (page.skipped !== undefined) skipped = page.skipped;
     let finished = false;
     for (const event of page.events) {
       if (!await deliver(JSON.stringify({ type: 'event', event }))) {
@@ -155,7 +159,9 @@ export async function cmdFleetAppsFollow(args: string[], deps: Deps = {}): Promi
     try { await sleep(Math.min(interval, stopFile ? 250 : Infinity, remaining), deps.signal); }
     catch (error) { if (!deps.signal?.aborted) throw error; }
   }
-  if (!await deliver(JSON.stringify({ type: 'summary', reason, delivered, nextCursor: after, ...(reason === 'invocation_finished' ? { outcome } : {}) }), true)) {
+  if (!await deliver(JSON.stringify({ type: 'summary', reason, delivered, nextCursor: after,
+    ...(skipped === undefined ? {} : { skipped }),
+    ...(reason === 'invocation_finished' ? { outcome } : {}) }), true)) {
     console.error('error: unable to deliver summary'); return 1;
   }
   return reason === 'invalid_cursor' ? 2 : reason === 'unavailable' || reason === 'stopped' || outcome === 'failed' ? 1 : 0;

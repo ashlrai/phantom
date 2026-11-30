@@ -6,7 +6,6 @@ import { cliReferenceRows } from '../src/cli/docs-cli.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { checkCliReference, registeredVerbs, renderCliReference, verbsMissingFromReference } from '../src/core/commands/cli-reference.js';
 import { dispatchedCommands } from './helpers/cli-command-table.js';
-// @ts-expect-error Standalone Node documentation checker has no declaration output.
 import { checkDocumentation } from '../scripts/check-documentation.mjs';
 
 const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -24,7 +23,7 @@ describe('generated CLI reference', () => {
     expect(dispatched.length).toBeGreaterThan(70);
     expect(dispatched.filter(command => !documented.has(command)), `Missing commands in ${path}`).toEqual([]);
 
-    for (const prefix of ['home ', 'map ', 'worklog ', 'nodes [', 'nodes pool ', 'nodes plan ', 'nodes offload ', 'autonomy ', 'admission explain ', 'job pause|resume|stop|move ']) {
+    for (const prefix of ['home ', 'map ', 'worklog ', 'nodes [', 'nodes pool ', 'nodes plan ', 'nodes offload ', 'nodes dispatch ', 'autonomy ', 'admission explain ', 'job pause|resume|stop|move ']) {
       const entries = HELP_ENTRIES.filter(entry => entry.cmd.startsWith(prefix));
       expect(entries, `Expected one registered help row for ${prefix}`).toHaveLength(1);
       const command = entries[0]!.cmd;

@@ -52,7 +52,7 @@ it('resumes an empty filtered bus page from a saved cursor and finds the address
   };
 
   const first = await read(before.cmdCommsBus, 0);
-  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 3 });
+  expect(first).toEqual({ status: 'ok', messages: [], nextCursor: 3, skipped: 0 });
   if (first.status !== 'ok') throw new Error('Expected a successful first page');
   writeFileSync(checkpoint, String(first.nextCursor), { mode: 0o600 });
 
@@ -76,5 +76,5 @@ it('resumes an empty filtered bus page from a saved cursor and finds the address
   expect(found).toEqual([{
     cursor: 6, receivedAt: 100, envelope: { ...target, ttl: 950 },
   }]);
-  expect(await read(resumed.cmdCommsBus, cursor)).toEqual({ status: 'ok', messages: [], nextCursor: 7 });
+  expect(await read(resumed.cmdCommsBus, cursor)).toEqual({ status: 'ok', messages: [], nextCursor: 7, skipped: 0 });
 }, 60_000);

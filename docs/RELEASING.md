@@ -241,8 +241,11 @@ What runs without a per-release approval:
   no write to that pull request — neither enqueue nor a blind sync — while
   still completing the rest of the observation, and retries the compare on
   the next tick.
-- Auto-tag can land `vX.Y.Z` on a later master commit once that commit's
-  release gate is green. The train treats that tagged SHA as the candidate
+- For an unchanged version with no `vX.Y.Z` tag, Auto-tag can qualify a later
+  canonical master commit that still carries `X.Y.Z` and has the matching
+  release-please commit in its history. It creates the tag only after the
+  required checks and release gate pass on that exact SHA.
+  The train treats that tagged SHA as the candidate
   when `package.json` there is `@ashlr/phantom` at `X.Y.Z` and the same
   release-gate receipt is green. The commit subject is not required. Receipt,
   digest, and attestation checks stay bound to that SHA. `v3.30.34` is never
@@ -315,10 +318,15 @@ What runs without a per-release approval:
 KILL fails closed. On a hosted runner the train proceeds only when the
 repository variable `PHANTOM_RELEASE_TRAIN` is `on`. Unset and `off` both
 stop it. `ashlr authority stop` and `ashlr fleet pause` arm `~/.ashlr/KILL`,
-create `~/.ashlr-runs/RELEASE_AUTORUN_OFF`, and best-effort set that variable
-to `off`. A failed variable write is logged and does not block the local stop.
-The Mac signer still stops when the OFF file exists. The npm publish job
-uses the same variable.
+create `~/.ashlr-runs/RELEASE_AUTORUN_OFF` with the `fleet-stop` marker, record
+the variable's previous state in `RELEASE_TRAIN_PAUSED_BY_STOP`, and
+best-effort set it to `off`. After a successful `ashlr authority clear-stop`
+or `ashlr fleet resume`, the helper removes only that exact marked OFF file and
+restores the variable to `on` only if it was `on` before the stop. A legacy or
+manually written OFF file is preserved; delete it manually if the hold is not
+intentional. GitHub failures are logged and never block clearing Stop. The Mac
+signer still stops when the OFF file exists. The npm publish job uses the same
+variable.
 
 Signing and notarization stay in `contrib/mac/release-autorun.sh` and the
 stock `release-sign.sh` wrapper. CI does not codesign and does not notarize.
@@ -428,6 +436,23 @@ For an existing managed CLI, see [managed upgrades](../desktop/README.md#upgrade
 `phm desktop install --upgrade` plans the switch; explicit `--apply` uses resident
 stop but never restarts it. Journaled `--rollback` is separate from release
 publication. Any Touch ID grant and resident restart remain owner actions.
+
+With Stop engaged, a fresh install or managed upgrade on `--apply` gives the
+quota collector a short chance to recover any pending marker and release its
+lease. Only the collector's existing dead-owner proof can clear a stale marker;
+a live owner or uncertain evidence still blocks the switch. Quit Phantom
+normally (or stop a foreground Verse or resource console with Ctrl-C) and wait
+for its native workers to settle before retrying. Never delete the marker by
+hand. The JSON result reports the specific hold, such as `stop-not-engaged`,
+`leases-active`, `app-running`, `sidecar-live`, or `collector-pending`, with
+a `remedyCommand`. Upgrade inspection also reports quiescence under `stop`.
+
+If an installer directory under HOME needs private permissions, inspection
+reports `unsafe-local-path`, the exact `path`, and a `chmod go-rwx` command when
+the directory can safely be tightened. On `--apply` the installer removes only
+group and other access on required, user-owned, non-symlink directories and
+reports them in `tightenedPaths`. It does not follow symlinks, change ownership,
+or chmod directories outside HOME.
 
 Website promotion, provider sign-ins, spending permissions and resident fleet
 activation are separate verified operations. Neither this guide nor a version

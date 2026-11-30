@@ -39,12 +39,16 @@ function ageText(seconds: number): string {
 }
 
 /** Age of the shared fleet-state file measured against the reply clock; the
- * reader's own ageSeconds is the fallback when its mtime is not parseable. */
+ * reader's own ageSeconds is the fallback when its mtime is not parseable.
+ * An invalid reply clock or a future mtime leaves freshness unknown. */
 function fleetAgeSeconds(state: RuntimeIdentity['fleetState'] | undefined, now: Date): number | null {
   if (!state) return null;
+  const nowMs = now.getTime();
+  if (!Number.isFinite(nowMs)) return null;
   const mtime = Date.parse(state.mtime);
-  if (Number.isFinite(mtime)) return Math.max(0, Math.floor((now.getTime() - mtime) / 1000));
-  return typeof state.ageSeconds === 'number' ? Math.max(0, state.ageSeconds) : null;
+  if (Number.isFinite(mtime)) return mtime > nowMs ? null : Math.floor((nowMs - mtime) / 1000);
+  const { ageSeconds } = state;
+  return typeof ageSeconds === 'number' && Number.isFinite(ageSeconds) && ageSeconds >= 0 ? ageSeconds : null;
 }
 
 /** "bridge process" for "imessage bridge process not running": the channel is

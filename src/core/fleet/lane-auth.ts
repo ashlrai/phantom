@@ -20,11 +20,10 @@ import { join } from 'node:path';
 import { poolLabel } from '../usage/runway.js';
 
 export const LANE_AUTH_SCHEMA = 'lanes.auth.v1';
-export const LANE_AUTH_WINDOW_HOURS = 24;
+const LANE_AUTH_WINDOW_HOURS = 24;
 /** A blocked lane raises an Asks card only when at least this many percent of its plan would go unused. */
-export const LANE_AUTH_UNUSED_PCT = 25;
-export const LANE_AUTH_STATES = ['ok', 'missing_signin', 'expired', 'unknown'] as const;
-export type LaneAuthState = typeof LANE_AUTH_STATES[number];
+const LANE_AUTH_UNUSED_PCT = 25;
+export type LaneAuthState = 'ok' | 'missing_signin' | 'expired' | 'unknown';
 export type Presence = 'present' | 'absent' | 'unknown';
 
 export interface LaneAuthRow {
@@ -71,7 +70,7 @@ const FIX: Readonly<Record<string, string>> = {
   devin: 'Run `ashlr devin connect` to add the Devin key',
   'devin-flash': 'Run `ashlr devin connect` to add the Devin key',
 };
-export const laneAuthFix = (lane: string): string => FIX[lane] ?? `Sign in to ${poolLabel(lane)} once in a terminal, then run \`phm fleet lane-auth\``;
+const laneAuthFix = (lane: string): string => FIX[lane] ?? `Sign in to ${poolLabel(lane)} once in a terminal, then run \`phm fleet lane-auth\``;
 const iso = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
 
 /** Pure: one row per lane, blocked lanes first, then by plan going unused. */
@@ -138,7 +137,7 @@ export function laneAuthDigestLine(data: LaneAuthV1): string | null {
   return `Sign-in: ${top.label} ${top.state === 'expired' ? 'sign-in expired' : 'is not signed in'}${unused}. ${top.fix}.${more}`;
 }
 
-export function laneAuthAskRequest(row: LaneAuthRow): string {
+function laneAuthAskRequest(row: LaneAuthRow): string {
   return `${row.fix}. ${row.label} will waste about ${Math.round(row.projected_unused_pct ?? 0)}% of its included usage until you do.`;
 }
 
