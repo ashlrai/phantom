@@ -1828,6 +1828,10 @@ measurements, the last valid finish in ledger order supplies usage.
 The report uses the first merge or close verdict in `state`, `outcome`,
 `status`, `phase`, `result` or `conclusion`. If none of those fields
 records a terminal verdict, a `merged` or `closed` event name can supply it.
+When merge and close receipts share the latest terminal timestamp for a job,
+the attempt is unscored (`disputed-outcome`) and its measured tokens still
+count. Only a newer dated terminal receipt resolves the dispute. If all
+terminal receipts for a job are undated, the last one in ledger order applies.
 A closed attempt needs a publish event, a published phase, or a recorded
 PR reference to receive the published reward of zero. Without publication
 evidence it stays unscored with reason `publication-unobserved`, and any
