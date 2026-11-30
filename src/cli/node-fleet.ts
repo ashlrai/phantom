@@ -300,7 +300,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (installed !== undefined && installed.length > 0) {
       const all = [...new Set([...(auto ?? []), ...installed])].sort();
       const keep = auto !== undefined && auto.length > 0;
-      lines.push(`Agent CLIs installed on this machine that --caps can advertise: ${installed.join(', ')}. Installed is not signed in — each CLI still needs its own login. --caps replaces the whole set, so ${keep ? 'to keep the sign-in lanes too' : 'to advertise them'}: --caps ${all.join(',')}`);
+      lines.push(`Agent CLIs installed on this machine that --caps can advertise: ${installed.join(', ')}. Installed is not signed in — each CLI still needs its own login. --caps replaces the whole set, so ${keep ? 'to keep the sign-in lanes too' : 'to advertise them'}:`);
+      // The re-join is paste-ready like every other join fix (dropped.restore,
+      // the route caps fix): --watch holds the standalone session live — this
+      // reply only prints on the non-pool path, where join --watch is the
+      // documented keep-alive — and join re-derives the version cap and the
+      // local-lane caps, so the hint carries only the caps the operator chose.
+      const joinSlots = out['slots'] as number | undefined;
+      lines.push(`  ${joinHintCommand(String(out['nodeId']), { owners, caps: all,
+        ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
     }
     // A provider CLI installed but not signed in never reached autoCaps — the
     // probe dropped it silently, so name it with its verdict and login fix:

@@ -75,6 +75,12 @@ provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
 provider's CLI) is checked for the CLI's binary at the usual install
 locations (file presence only; nothing is executed and no sign-in is
 checked). The reply names any cap it cannot
+advertise them — the text reply prints that re-join as a ready `phm node
+join` command naming this node, its owners, the caps and `--watch`. An
+explicit `--caps` that names an agent CLI — `codex`,
+`claude` or a community harness such as `aider` or `gemini` — is checked for
+the CLI's binary at the usual install locations (file presence only; nothing
+is executed and no sign-in is checked). The reply names any cap it cannot
 find under `unverifiedCaps` in `--json` and in a plain-words line in text
 mode: jobs requiring those caps will route here and cannot run until the CLI
 is installed, so install it or rejoin without the cap. `phm node status` and
