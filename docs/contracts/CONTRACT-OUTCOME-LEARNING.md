@@ -184,7 +184,13 @@ keys and the router censor config — through synchronous bounded readers, and
 hands `routeSeat` the pooled penalty and a one-line provenance note via
 `LeaderSeatDeps.route` (`loadDefaultLeaderSeatDeps`) and via the budget
 surface's preview and shadow route calls (`routing/budget-api.ts`), so the
-Fleet Router pane ranks seats the way production dispatch does. The result
+Fleet Router pane ranks seats the way production dispatch does. The
+daemon's beside-dispatch shadow (`shadowSeatRouteBeside` in
+`daemon/loop.ts`) scores its `routeSeat` call with the same evidence, so
+the shadow decision recorded for non-standing dispatches ranks on the
+router configuration its evidence-bearing surfaces actually run — a
+learned reordering can no longer read as a router-vs-actual disagreement
+that never happened. The result
 is cached
 for `LEARNED_SEAT_EVIDENCE_TTL_MS` (15 minutes) because planning calls
 `route` once per seat variant; a changed `ASHLR_RUNS_DIR` invalidates

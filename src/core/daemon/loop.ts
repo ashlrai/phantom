@@ -174,6 +174,10 @@ import { fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
 import { routeSeat } from '../routing/router.js';
 import { readCapacitySnapshot } from '../routing/budget-store.js';
 import { engineOfSeatId } from '../routing/policy.js';
+// Type-only: erased at compile time. The value import stays lazy inside
+// shadowSeatRouteBeside so the evidence module loads only when a shadow
+// actually fires (same pattern as the budget-store import there).
+import type { LearnedSeatRouteEvidence } from '../routing/learned-seat-evidence.js';
 // Type-only: erased at compile time, so this does NOT eagerly load
 // self-improve.js/post-merge-credit.js at module init (those are still
 // reached only via the lazy `await import(...)` calls in
@@ -1441,7 +1445,22 @@ function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string
       const snapshot = store.readCapacitySnapshot();
       if (!snapshot) return;
       const request = routingRequestFor(item);
-      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs: Date.now() });
+      const nowMs = Date.now();
+      // The seat router's evidence-bearing surfaces — the Leader route and
+      // the budget preview/shadow calls — already rank with the fleet's
+      // pooled outcome penalty. This shadow must score the same
+      // configuration: weights alone would record every learned reordering
+      // as a router-vs-actual disagreement that never happened. The
+      // evidence is cached upstream and fail-closed; a failure degrades to
+      // the weights-alone ranking rather than skipping the shadow.
+      let seatEvidence: LearnedSeatRouteEvidence | undefined;
+      try {
+        const { learnedSeatRouteEvidence } = await import('../routing/learned-seat-evidence.js');
+        seatEvidence = learnedSeatRouteEvidence(nowMs);
+      } catch {
+        seatEvidence = undefined;
+      }
+      const decision = routeSeat(request, snapshot.seats, store.loadBudgetPolicy(), { nowMs, ...(seatEvidence ?? {}) });
       store.recordShadowDecision({ source: 'daemon', request, decision, actual: { engine: backend, seatId: null } });
     } catch {
       // observation only
