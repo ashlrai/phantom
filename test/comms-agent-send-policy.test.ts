@@ -13,7 +13,7 @@ import { COMMS_TRANSPORTS, decideSend, readKillState, type CommsTransport, type 
 import { COMMS_AGENT_ROLE } from '../src/core/comms-agent/role.js';
 import { selectCommsLane } from '../src/core/comms-agent/route.js';
 import { commsDrafts, commsStatus, envelopeExternal, executeSend, preservedIds, runCommsAgent } from '../src/core/comms-agent/run.js';
-import { appendRunRecord, appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readInbox, readOwnerApprovals, readRunJournal, readSendLog, writeInbox, type CommsRunRecord } from '../src/core/comms-agent/store.js';
+import { appendRunRecord, appendSendLog, listDrafts, ownerApprovalsPath, privateOwnerFile, readApprovalsFile, readArchiveIds, readInbox, readOwnerApprovals, readRunJournal, readSendLog, writeInbox, type CommsRunRecord } from '../src/core/comms-agent/store.js';
 import { triageInbox, type InboxMessage } from '../src/core/comms-agent/triage.js';
 import { isPaused } from '../src/core/comms/pause.js';
 import { realHome, useAccountHomeForTest } from '../src/core/real-home.js';
@@ -55,7 +55,7 @@ describe('Comms send policy', () => {
       });
       expect(result.status, transport).toBe('drafted');
       expect(calls, transport).toEqual([]);
-      expect(await readSendLog(runsDir), transport).toEqual([]);
+      expect((await readSendLog(runsDir)).entries, transport).toEqual([]);
     }
   });
 
@@ -72,7 +72,7 @@ describe('Comms send policy', () => {
       expect(result.status, transport).toBe('sent');
       expect(calls, transport).toEqual([transport]);
       const log = await readSendLog(runsDir);
-      expect(log, transport).toEqual([expect.objectContaining({
+      expect(log.entries, transport).toEqual([expect.objectContaining({
         transport, recipient: 'ada@example.com', credentialHandle: 'phm_mail_token', result: 'sent',
       })]);
     }
@@ -109,7 +109,7 @@ describe('Comms send policy', () => {
       deliver,
     })).status).toBe('refused');
     expect(calls).toEqual([]);
-    expect(await readSendLog(runsDir)).toEqual([]);
+    expect((await readSendLog(runsDir)).entries).toEqual([]);
   });
 
   it('does not send approved LinkedIn mail without a sanctioned connector', async () => {
@@ -121,7 +121,7 @@ describe('Comms send policy', () => {
     });
     expect(result.status).toBe('drafted');
     expect(result.reason).toContain('sanctioned');
-    expect(await readSendLog(runsDir)).toEqual([]);
+    expect((await readSendLog(runsDir)).entries).toEqual([]);
   });
 
   it('does not treat another recipient or transport as approval', () => {
@@ -146,6 +146,29 @@ describe('Comms role and triage', () => {
     expect(selectCommsLane([], () => ({ engine: 'grok' })).lane).toBeNull();
     expect(selectCommsLane(['claude', 'local'], () => ({ engine: 'grok' })).lane).toBeNull();
     expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).lane).toBe('grok');
+  });
+
+  it('carries the router reason into laneReason and names a pick outside the set', () => {
+    // The router's own rationale reaches the report verbatim — bounded and
+    // scrubbed — instead of the content-free "selected an available lane".
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok', reason: 'bandit picked grok' })))
+      .toEqual({ lane: 'grok', reason: 'bandit picked grok' });
+    // A pick without a reason keeps the generic fallback.
+    expect(selectCommsLane(['claude', 'grok'], () => ({ engine: 'grok' })).reason)
+      .toBe('The router selected an available lane.');
+    // A pick outside the candidate set is still discarded, and the report
+    // names the lane the router actually wanted plus its own reason.
+    const outside = selectCommsLane(['claude'], () => ({ engine: 'grok', reason: 'why grok' }));
+    expect(outside.lane).toBeNull();
+    expect(outside.reason).toBe("The router named 'grok', which is not an available lane. Router reason: why grok");
+    // Secret-shaped text in a reason never reaches the run journal.
+    const dirty = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'picked with xai-abcdefghijklmnopqrst key' }));
+    expect(dirty.reason).not.toContain('xai-abcdefghijklmnopqrst');
+    expect(dirty.reason).toContain('[REDACTED]');
+    // Overlong reasons are capped like every other stored summary.
+    const long = selectCommsLane(['claude'], () => ({ engine: 'claude', reason: 'r'.repeat(900) }));
+    expect(long.reason.length).toBeLessThanOrEqual(500);
+    expect(long.reason.endsWith('…')).toBe(true);
   });
 
   it('archives bulk and bot mail, drafts a person reply, and deletes nothing', async () => {
@@ -318,7 +341,7 @@ describe('Comms role and triage', () => {
     // The answered message left the pending inbox for the archive; nothing deleted.
     expect((await readInbox(runsDir)).messages).toEqual([]);
     expect(readFileSync(join(runsDir, 'comms-agent', 'archive.jsonl'), 'utf8')).toContain('Question');
-    expect((await listDrafts(runsDir)).some(draft => draft.status === 'sent')).toBe(true);
+    expect((await listDrafts(runsDir)).drafts.some(draft => draft.status === 'sent')).toBe(true);
     expect(first.triage).toMatchObject({ kept: 0, archived: 1, deleted: 0 });
     // A re-delivered copy of the same mail resolves on the sent mark — no resend.
     await writeInbox(runsDir, [message]);
@@ -355,7 +378,7 @@ describe('Comms role and triage', () => {
     expect(calls).toHaveLength(1);
     // The reply still resolves: the sent mark landed before the refused audit append.
     expect((await readInbox(runsDir)).messages).toEqual([]);
-    expect((await listDrafts(runsDir)).some(draft => draft.status === 'sent')).toBe(true);
+    expect((await listDrafts(runsDir)).drafts.some(draft => draft.status === 'sent')).toBe(true);
     await expect(readSendLog(runsDir)).rejects.toThrow('Refusing a symlink.');
     // A re-delivered copy resolves on the sent mark — the broken audit log never resends.
     await writeInbox(runsDir, [message]);
@@ -693,7 +716,7 @@ describe('Comms draft lifecycle', () => {
       const result = await executeSend(attempt('imessage'), { runsDir, approvals: [], ...quiet });
       expect(result.status).toBe('drafted');
     }
-    const drafts = await listDrafts(runsDir);
+    const { drafts } = await listDrafts(runsDir);
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ status: 'pending', transport: 'imessage', recipient: 'ada@example.com' });
     expect(lines(runsDir, 'drafts.jsonl')).toHaveLength(1);
@@ -704,7 +727,7 @@ describe('Comms draft lifecycle', () => {
   it('resolves the pending draft when the reply is delivered', async () => {
     const runsDir = temp();
     expect((await executeSend(attempt('slack'), { runsDir, approvals: [], ...quiet })).status).toBe('drafted');
-    expect((await listDrafts(runsDir))[0]?.status).toBe('pending');
+    expect((await listDrafts(runsDir)).drafts[0]?.status).toBe('pending');
     const approved = {
       runsDir,
       approvals: [{ transport: 'slack' as const, recipient: 'ada@example.com' }],
@@ -712,7 +735,7 @@ describe('Comms draft lifecycle', () => {
       deliver: async () => ({ status: 'sent' as const, reason: 'accepted by adapter' }),
     };
     expect((await executeSend(attempt('slack'), approved)).status).toBe('sent');
-    const drafts = await listDrafts(runsDir);
+    const { drafts } = await listDrafts(runsDir);
     expect(drafts).toHaveLength(1);
     expect(drafts[0]).toMatchObject({ status: 'sent' });
     expect(typeof drafts[0]?.resolvedAt).toBe('string');
@@ -733,7 +756,7 @@ describe('Comms draft lifecycle', () => {
     // The approval is gone again: the identical reply drafts once more and the
     // collapsed record reads pending, not a stale 'sent'.
     expect((await executeSend(attempt('telegram'), { runsDir, approvals: [], ...quiet })).status).toBe('drafted');
-    const drafts = await listDrafts(runsDir);
+    const { drafts } = await listDrafts(runsDir);
     expect(drafts).toHaveLength(1);
     expect(drafts[0]?.status).toBe('pending');
     expect((await commsDrafts(runsDir)).drafts).toHaveLength(1);
@@ -781,5 +804,94 @@ describe('comms status standing approvals', () => {
     });
     // An unreadable verdict is unknown, never a guessed accept or refuse.
     expect(status.standingApprovals).toBeNull();
+  });
+});
+
+describe('comms store damaged-row coverage', () => {
+  const storeFile = (runsDir: string, name: string): string => join(runsDir, 'comms-agent', name);
+  const makeStore = (runsDir: string): void => {
+    mkdirSync(join(runsDir, 'comms-agent'), { recursive: true, mode: 0o700 });
+  };
+  const pendingDraft = {
+    id: 'd-1', status: 'pending', transport: 'email', recipient: 'ada@example.com',
+    subject: 'Question', body: 'Can you look?', messageId: 'm-1', createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const runRecord: CommsRunRecord = {
+    at: '2026-01-02T00:00:00.000Z',
+    schema: 'comms-agent.run.v1',
+    lane: null,
+    laneReason: 'No candidate lane. The Comms role does not choose one.',
+    triage: { kept: 1, archived: 0, drafted: 1, deleted: 0 },
+    sends: [],
+  };
+  const sendEntry = {
+    at: '2026-01-02T00:00:00.000Z', transport: 'email', recipient: 'ada@example.com',
+    credentialHandle: null, result: 'sent',
+  };
+
+  it('counts the damaged rows each tolerant store read skipped', async () => {
+    const runsDir = temp();
+    makeStore(runsDir);
+    // One verified record beside rows that are unparseable JSON and rows
+    // that parse but fail the store contract — both are unusable lines.
+    writeFileSync(storeFile(runsDir, 'drafts.jsonl'),
+      `${JSON.stringify(pendingDraft)}\n{ not json\n{"status":"pending"}\n`, { mode: 0o600 });
+    const drafts = await listDrafts(runsDir);
+    expect(drafts.drafts.map(draft => draft.id)).toEqual(['d-1']);
+    expect(drafts.skipped).toBe(2);
+
+    writeFileSync(storeFile(runsDir, 'send-log.jsonl'),
+      `${JSON.stringify(sendEntry)}\nnot json\n`, { mode: 0o600 });
+    const log = await readSendLog(runsDir);
+    expect(log.entries).toHaveLength(1);
+    expect(log.skipped).toBe(1);
+
+    writeFileSync(storeFile(runsDir, 'runs.jsonl'),
+      `${JSON.stringify(runRecord)}\n{ torn\n42\n`, { mode: 0o600 });
+    const journal = await readRunJournal(runsDir);
+    expect(journal.status).toBe('ok');
+    expect(journal.status === 'ok' && journal.skipped).toBe(2);
+
+    writeFileSync(storeFile(runsDir, 'archive.jsonl'),
+      `${JSON.stringify({ id: 'a-1' })}\n{ torn\n{"id":42}\n`, { mode: 0o600 });
+    const archive = await readArchiveIds(runsDir);
+    expect([...archive.ids]).toEqual(['a-1']);
+    expect(archive.skipped).toBe(2);
+
+    // A clean or verified-absent store reports a verified zero, never a guess.
+    const clean = temp();
+    expect((await listDrafts(clean)).skipped).toBe(0);
+    expect((await readSendLog(clean)).skipped).toBe(0);
+    expect((await readArchiveIds(clean)).skipped).toBe(0);
+    expect((await readRunJournal(clean))).toEqual({ status: 'missing', skipped: 0 });
+  });
+
+  it('status and the drafts read carry the skipped counts behind their totals', async () => {
+    const runsDir = temp();
+    makeStore(runsDir);
+    writeFileSync(storeFile(runsDir, 'drafts.jsonl'), `${JSON.stringify(pendingDraft)}\n{ torn\n`, { mode: 0o600 });
+    writeFileSync(storeFile(runsDir, 'send-log.jsonl'), 'not json\n', { mode: 0o600 });
+    writeFileSync(storeFile(runsDir, 'runs.jsonl'), `${JSON.stringify(runRecord)}\n{ torn\n`, { mode: 0o600 });
+
+    const status = await commsStatus(runsDir);
+    // The totals count verified rows only; skipped qualifies the coverage.
+    expect(status.drafts).toBe(1);
+    expect(status.sendsLogged).toBe(0);
+    expect(status.lastRun.source).toBe('available');
+    expect(status.skipped).toEqual({ drafts: 1, sendLog: 1, runJournal: 1 });
+
+    const page = await commsDrafts(runsDir);
+    expect(page.matched).toBe(1);
+    expect(page.skipped).toBe(1);
+
+    // A store that cannot be read at all keeps its count unknown and its
+    // skipped entry null — never a verified zero standing in for unreadable.
+    const unreadable = temp();
+    mkdirSync(join(unreadable, 'comms-agent', 'drafts.jsonl'), { recursive: true });
+    const partial = await commsStatus(unreadable);
+    expect(partial.drafts).toBeNull();
+    expect(partial.skipped.drafts).toBeNull();
+    expect(partial.skipped.sendLog).toBe(0);
+    expect(partial.skipped.runJournal).toBe(0);
   });
 });

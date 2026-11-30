@@ -40,6 +40,7 @@ import { checkIngestDrift, INGEST_MISSING, type IngestDriftReport } from './flee
 import { describeStaleGitLocks } from './sandbox/stale-git-locks.js';
 import { evalBudget } from './observability/budget-alert.js';
 import { findDoctorExecutable } from '../doctor/executable.js';
+import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from './util/node-runtime.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -346,24 +347,22 @@ function checkSpendBudget(
   return check('budget-spend', 'Spend budget', 'pass', budget.message);
 }
 
-/** Stable Node.js >= 22.15.0, matching package.json engines.node. */
+/** Stable Node.js >= the engines floor, matching package.json engines.node
+ * (the shared rule lives in util/node-runtime.ts; join enforces it too). */
 function checkNodeVersion(): DoctorCheck {
   try {
     const ver = process.version;
-    // Reject unknown/prerelease versions rather than reporting unsupported
-    // runtimes as ready. Major-only checks miss early Node 22 releases.
-    const stable = /^v(\d+)\.(\d+)\.(\d+)$/.exec(ver);
-    const major = Number(stable?.[1]);
-    const minor = Number(stable?.[2]);
-    if (stable && (major > 22 || (major === 22 && minor >= 15))) {
-      return check('node', 'Node.js version', 'pass', `${ver} (>= 22.15.0 required)`);
+    // Unknown/prerelease spellings fail the shared predicate rather than
+    // reporting unsupported runtimes as ready.
+    if (nodeRuntimeSupported(ver)) {
+      return check('node', 'Node.js version', 'pass', `${ver} (>= ${NODE_RUNTIME_MIN} required)`);
     }
     return check(
       'node',
       'Node.js version',
       'fail',
-      `${ver} — need stable Node.js >= 22.15.0`,
-      'Install Node.js 22.15.0+ from https://nodejs.org',
+      `${ver} — need stable Node.js >= ${NODE_RUNTIME_MIN}`,
+      `Install Node.js ${NODE_RUNTIME_MIN}+ from https://nodejs.org`,
     );
   } catch (err) {
     return check('node', 'Node.js version', 'fail', String(err));

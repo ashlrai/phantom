@@ -27,7 +27,10 @@
  *      more session's hard cap, the daily ACU cap, sessions per day, overall
  *      concurrency, Mason's ACU reserve, and the fleet's own caps —
  *      concurrency (default 1) and fleet sessions per day (default 3);
- *   8. a suitable, unclaimed item for a repo the grant's stage covers.
+ *   8. a suitable, unclaimed item for a repo the grant's stage covers whose
+ *      `doneWhen` acceptance does not already hold on the default branch —
+ *      the cloud lane's check (cloud/backlog-done.ts), fail-open on
+ *      'unknown' so a gh hiccup never blocks work.
  * The launch itself goes through launchDevinTask (service.ts), the ONLY
  * entry point, which re-checks opt-in, grant, repo, Devin authorization and
  * the fleet budget gate synchronously before the `queued` write. Every
@@ -58,6 +61,7 @@
  */
 import type { EffectivePolicy, LedgerAppendInput, LedgerAppendResult } from '../authority/types.js';
 import type { BacklogClaimTask } from '../cloud/backlog.js';
+import type { DoneCheck, DoneChecker } from '../cloud/backlog-done.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import type { BudgetPolicy } from '../routing/types.js';
 import type { AshlrConfig } from '../types.js';
@@ -208,6 +212,8 @@ export interface DevinFleetTickDeps {
     defaultRepo: string | null,
     accept: (item: CloudBacklogItem, repo: string) => boolean,
   ): { item: CloudBacklogItem; repo: string } | null;
+  /** The item's `doneWhen` acceptance check (cloud/backlog-done.ts); absent = checkDoneWhen over gh. */
+  doneCheck?: DoneChecker;
   launch(req: DevinInternalLaunch): Promise<DevinLaunchResponse>;
   appendLedger(input: LedgerAppendInput<'note'>): LedgerAppendResult<'note'>;
   now(): Date;
@@ -297,7 +303,24 @@ export async function runDevinFleetTick(depsIn?: Partial<DevinFleetTickDeps>): P
       pick: () => pickCandidate(),
     });
     if (decision.kind === 'hold') return held(policy, decision.code, decision.reason);
-    let chosen: { item: CloudBacklogItem; repo: string } | null = { item: decision.item, repo: decision.repo };
+    // doneWhen parity with the cloud lane (cloud/service.ts runSelfImprove):
+    // an item whose acceptance already holds on the default branch would only
+    // come back "no-change" — a paid session must not launch for it. 'open'
+    // and 'unknown' still launch (the cloud lane's fail-open rule).
+    const doneCheck: DoneChecker = deps.doneCheck
+      ?? ((item, repo) => import('../cloud/backlog-done.js').then((m) => m.checkDoneWhen(item, repo)));
+    const doneSkipped: string[] = [];
+    const pickClean = async (): Promise<{ item: CloudBacklogItem; repo: string } | null> => {
+      for (;;) {
+        const pick = pickCandidate();
+        if (pick === null || pick.item.doneWhen === undefined) return pick;
+        const verdict = await doneCheck(pick.item, pick.repo).catch((): DoneCheck => 'unknown');
+        if (verdict !== 'satisfied') return pick;
+        doneSkipped.push(pick.item.id);
+        excluded.add(pick.item.id);
+      }
+    };
+    let chosen = await pickClean();
     const advisedAway: string[] = [];
     if (deps.laneAdvisor) {
       // Every candidate launched was either confirmed or left alone by the
@@ -311,12 +334,18 @@ export async function runDevinFleetTick(depsIn?: Partial<DevinFleetTickDeps>): P
         }
         advisedAway.push(chosen.item.id);
         excluded.add(chosen.item.id);
-        chosen = pickCandidate();
+        chosen = await pickClean();
       }
       if (!settled) chosen = null;
     }
     if (!chosen) {
-      return held(policy, 'no-work', `The lane advisor sent the candidates to another lane this tick (${advisedAway.join(', ')}).`);
+      const reasons = [
+        advisedAway.length > 0 ? `the lane advisor sent the candidates to another lane this tick (${advisedAway.join(', ')})` : null,
+        doneSkipped.length > 0 ? `${doneSkipped.join(', ')} already satisfied on the default branch` : null,
+      ].filter((reason): reason is string => reason !== null);
+      return held(policy, 'no-work', reasons.length > 0
+        ? `No launchable backlog item remained: ${reasons.join('; ')}.`
+        : 'No unclaimed, well-scoped backlog item targets a repo in the grant\'s current stage.');
     }
 
     // KILL is re-read at the last moment: a Stop pressed while the backlog
@@ -374,9 +403,10 @@ function safeValue<T>(fn: () => T, fallback: T): T {
 
 /** Production wiring, loaded lazily so the daemon's static graph stays light. */
 async function defaultDevinFleetTickDeps(): Promise<DevinFleetTickDeps> {
-  const [effective, backlog, cloudStore, budgetStore, policyMod, store, budgetMod, service, ledger, sandbox, config] = await Promise.all([
+  const [effective, backlog, backlogDone, cloudStore, budgetStore, policyMod, store, budgetMod, service, ledger, sandbox, config] = await Promise.all([
     import('../authority/effective-config.js'),
     import('../cloud/backlog.js'),
+    import('../cloud/backlog-done.js'),
     import('../cloud/store.js'),
     import('../routing/budget-store.js'),
     import('../routing/policy.js'),
@@ -402,6 +432,7 @@ async function defaultDevinFleetTickDeps(): Promise<DevinFleetTickDeps> {
     budgetView: (tasks, budget, now, sourceState) => budgetMod.devinBudgetView(tasks, budget, now, sourceState),
     defaultRepo: () => cloudStore.readCloudBudget().selfImprove.repo ?? null,
     nextItem: (tasks, now, defaultRepo, accept) => backlog.nextBacklogItemWhere(tasks, now, defaultRepo, accept),
+    doneCheck: (item, repo) => backlogDone.checkDoneWhen(item, repo),
     launch: (req) => service.launchDevinTask(req),
     appendLedger: (input) => ledger.appendLedger(input),
     now: () => new Date(),

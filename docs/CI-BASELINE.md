@@ -5,10 +5,38 @@ Run `phm ci baseline --json` to inspect open PRs in ashlrai/phantom. Use
 read-only: it does not rerun jobs, change tests, merge PRs, or update branches.
 
 The version 1 JSON report contains failure groups, per-PR freshness, master
-evidence, unknown reasons, and proposed update-branch commands. Latest workflow
-runs are checked against the current head and full checkout SHA in job logs.
+evidence, unknown reasons, and proposed update-branch commands.
+
+An additive `repairShadow` object is a deterministic advisory sample for offline
+repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
+covers two exact generated-doc assertions on Phantom. It needs verified master
+failure and at least two unaffected PRs on distinct exact heads per assertion.
+It groups overlapping PRs once and returns at most eight example heads, without
+logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
+command to run a model.
+
+Latest workflow runs are checked against the current head and full checkout SHA in job logs.
 Master evidence queries GitHub Actions by both branch and current commit SHA,
 so a newer run on another branch at the same commit cannot replace a master run.
+Runs of workflows that automate releases and operations rather than check the
+ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
+`full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
+`publish-canonical-npm` and `preflight-fixer`, matched by workflow file
+basename) are not master check evidence. The release-automation set lands
+on nearly every tip through push, schedule and workflow_run triggers,
+checks out unpinned refs that can never satisfy the head-proof rule, and
+prints no failure shape the parsers recognize — a red run there is
+release-pipeline evidence carried by its own ledgers, not a
+`shared-baseline` group. `preflight-fixer` is excluded for a different
+reason: it checks out `ref: master`, which resolves at step time and can
+land on a different commit than the run's head, so its checkout can never
+prove the analyzed head — counted as evidence its runs (four crons a day
+plus every auto-tag dispatch) could only mark masterKnown false, never
+group. Leaving them in would mark every open PR unknown on every tip and
+leave probable-flake and update-branch readiness unreachable. The exclusion is deliberately narrow: a workflow that can
+print a recognized failure on a provable checkout — or one the list has
+never seen — still counts, so an unrecognized automation workflow fails
+toward unknown, never toward clean.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`
@@ -23,7 +51,19 @@ A later conflicting receipt invalidates earlier matching proof. For jobs
 using checkout ref echoes as proof, the ref must equal the analyzed head exactly. An
 unpinned checkout (which falls back to the event's merge commit on pull
 requests), a non-SHA ref or a second checkout of anything else leaves the
-job unverifiable. A log with a checkout step and no valid head proof keeps
+job unverifiable -- with one exception: on `push`, `schedule` and
+`workflow_dispatch` runs GITHUB_SHA is the run's head SHA by definition,
+so a checkout step whose `with:` block carries no `ref:` key at all
+resolves to the analyzed head and verifies without an echo. That is the
+checkout form the scheduled ops workflows (companion-smoke,
+install-smoke, perf-budget, unrelated-pr-recover, release-flow-metrics,
+custody) use; on `pull_request`/`pull_request_target` the fallback is the
+event merge commit or base ref, on `workflow_run` the triggering run's
+context, and on a missing or unrecognized event nothing is provable, so
+those keep requiring an explicit `ref:` echo or binding receipt. A `ref:`
+key of any value still counts as pinned -- `ref: master` resolves at step
+time and can land on a different commit than head_sha, so it never
+verifies. A log with a checkout step and no valid head proof keeps
 freshness unknown even when it contains no recognizable failure or test pass.
 Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
@@ -554,6 +594,72 @@ job-memory, lifecycle (`started`/`exited`), aggregate
 unparsed: `exited` lines fire on ordinary test failures and on the
 stop-others SIGTERM cascade, so they can never be runner identities.
 
+The scheduled companion smoke gets the same treatment.
+`.github/workflows/companion-smoke.yml` builds the ref and runs
+`node scripts/companion-workflow-smoke.mjs --published`, which prints
+one `<mark> <check-id>: <detail>` row per companion seam -- `ok  `,
+`warn`, `FAIL` or `skip` -- and closes with the tally `N pass, N
+warn, N fail, N skip`; only FAIL rows fail the step. Rows group under
+`scripts/companion-workflow-smoke.mjs > (companion-smoke)
+<check-id>` -- the check id is the unit a master fix restores -- and
+count only inside a log carrying the smoke's own tally whose fail
+count equals the FAIL rows, so a truncated or interleaved log stays
+unparsed. The dependency set is a closed input list (the script and
+the workflow step that invokes it): the checks exercise published
+companions plus the ref's built `dist/` graph, which has no enumerable
+closure. Like the other non-test identities these groups can never
+resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
+`unknown` -- never `probable-flake`.
+
+The custody workflow's verify job gets the same step attribution.
+`.github/workflows/custody.yml` runs three single-command gates on
+macos-15 -- `swift test --package-path tools/custody`, `swift build -c
+release --package-path tools/custody` and `bash -n
+scripts/install-custody.sh` -- and each prints only its own tool's
+diagnostics (swiftc `error:` lines, `** BUILD FAILED **`/`** TEST
+FAILED **`, bash `line N: syntax error`) plus the runner's step-failure
+marker, so a broken custody helper on master used to mark the whole tip
+unknown. The analyzer attributes the marker when every script line in
+the `##[group]Run` block is the same custody command; mixed steps,
+other swift invocations, `uses:` actions, cancelled and passing steps
+stay unattributed. Failures group per step kind under
+`tools/custody/Package.swift > (custody-test)` and `> (custody-build)`
+-- the package's Sources/Tests graph is Swift with no import closure
+the analyzer can walk, so each group's closed inputs are the workflow
+step definition and the package manifest -- and under
+`scripts/install-custody.sh > (custody-installer)` for the installer
+syntax check, whose inputs are the workflow and the script itself.
+Because the workflow triggers on master pushes to the custody paths, a
+weekly cron and dispatch -- never `pull_request` -- these groups are
+always master-observed shared-baseline evidence that queues a master
+fix, and like the other non-test identities they can never resolve
+through a vitest pass line.
+
+The weekly release-flow-metrics workflow joins the ci.yml helper gates
+through the same `##[group]Run` step tracking.
+`.github/workflows/release-flow-metrics.yml` runs on the Monday cron
+and dispatch on master tips (never `pull_request`); its "Record the
+window" step is a single `node
+.github/scripts/ci-release-metrics.mjs --write
+.github/metrics/release-flow.json` invocation whose assert and `gh api`
+failures print only the script's `error.message` line plus the runner's
+step-failure marker -- no vitest FAIL, TAP `not ok`, typecheck or
+report shape names it, and the workflow is not excluded from master
+evidence, so a broken metrics pass used to mark `masterKnown` false and
+leave every open PR freshness-unknown until the next weekly run.
+Whitelisting `ci-release-metrics.mjs` as `(release-metrics)` lets the
+helper-gate parser attribute the marker: the "Test metrics math"
+companion step's TAP failures stay TAP-owned under the test file,
+`uses:` steps (checkout, setup-node, upload-artifact), mixed commands,
+cancelled and passing steps stay unattributed, and a bare
+`Process completed with exit code` marker with no script output still
+groups under the script. The group's dependency set is the workflow
+step definition plus the script's import closure (the repository
+binding helper it calls); because the workflow never runs on
+`pull_request` heads these are always master-observed shared-baseline
+groups that queue a master fix, and like the other non-test identities
+they can never resolve through a vitest pass line.
+
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. PRs at the same commit remain visible in
 the group but contribute only one head toward that threshold. Test/import
@@ -589,6 +695,20 @@ at 100 each. A run or job listing supplies evidence only when its item count
 matches `total_count` and each item has a distinct, valid ID. Incomplete or
 capped listings leave that evidence unknown. Master reproduction remains an
 explicit step in the fix brief.
+
+Groups also come from master evidence alone. The observation groups
+above require an open PR to reproduce a failure, but master runs at
+the tip also carry scheduled and master-push workflows that never run
+on PR heads -- the companion smoke, custody, the daily perf-budget
+drift run, the weekly release-flow-metrics record -- plus suite breaks
+no open PR happens to hit. Each parsed master failure no open PR
+reproduced still emits a group: empty
+`prs`/`runs`/`unaffectedPrs`, `shared-baseline`, `queue-master-fix`,
+`master: 'fail'`, and a brief naming the master-run provenance. A test
+id an open PR did observe keeps its observation group -- the richer
+evidence wins -- and each id emits once. These groups queue a master
+fix through the same `--queue` path but never produce update-branch
+plans (no unaffected PRs) or rerun proposals (no PR runs).
 
 `phm ci baseline --queue --json` appends only master-fix briefs to
 `~/.ashlr-runs/queue/router-queue.md`, at tier `work`, deduplicated by queue

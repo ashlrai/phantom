@@ -9,10 +9,16 @@
  * reverted outside PR left evidence only in a report someone had to run
  * and read. This module journals each sync's outcome rows plus one
  * coverage receipt into <runs>/metrics/outside-pr-outcomes.jsonl
- * (schema fleet.outside-pr-outcome.v1 / fleet.outside-pr-scan.v1, the
- * contract in outside-pr-outcome-ledger.ts), where
+ * (schemas fleet.outside-pr-outcome.v1 / fleet.outside-pr-closed.v1 /
+ * fleet.outside-pr-scan.v1, the contract in
+ * outside-pr-outcome-ledger.ts), where
  * src/core/improve/outside-pr-backlog.ts folds recurring reverts into
- * backlog items on the same cadence.
+ * backlog items on the same cadence. The same pass also runs
+ * listOutsidePrClosures — `gh pr list --state closed` — and journals
+ * fleet.outside-pr-closed.v1 rows for outside PRs closed WITHOUT
+ * merging, the outcome the merged scan cannot see; the pass is
+ * best-effort beside the merged rows so a closures failure never costs
+ * merged evidence.
  *
  * THE RULES, sharing empty-tag-sync.ts's shape:
  *   - JOURNAL GATES THE PASS. The journal's own tail is read first
@@ -43,18 +49,24 @@ import { dirname, join } from 'node:path';
 
 import { readLedgerTail, type LedgerReadState } from '../router/outcomes.js';
 import {
+  listOutsidePrClosures,
   listOutsidePrOutcomes,
+  type ListOutsidePrClosuresOptions,
   type ListOutsidePrOutcomesOptions,
+  type OutsidePrClosureV1,
+  type OutsidePrClosuresV1,
   type OutsidePrOutcomeV1,
   type OutsidePrOutcomesV1,
   type OutsidePrReviewEvidence,
 } from './outside-pr-outcomes.js';
 import {
+  OUTSIDE_PR_CLOSED_SCHEMA,
   OUTSIDE_PR_OUTCOME_SCHEMA,
   OUTSIDE_PR_SCAN_SCHEMA,
   outsidePrJournalKey,
   outsidePrOutcomeJournalPath,
   parseOutsidePrOutcomeJournal,
+  type OutsidePrClosedJournalRow,
   type OutsidePrJournalParse,
   type OutsidePrOutcomeJournalRow,
   type OutsidePrScanJournalRow,
@@ -71,6 +83,12 @@ export interface OutsideOutcomeSyncOptions extends ListOutsidePrOutcomesOptions 
    * including `now`, `gh`, `days`, `limit` and the discovery seams.
    */
   list?: (opts: ListOutsidePrOutcomesOptions) => Promise<OutsidePrOutcomesV1>;
+  /**
+   * Injected closures read (tests); receives the same option fields the
+   * outcomes read gets. Absent, listOutsidePrClosures runs the
+   * `gh pr list --state closed` pass.
+   */
+  listClosures?: (opts: ListOutsidePrClosuresOptions) => Promise<OutsidePrClosuresV1>;
 }
 
 export interface OutsideOutcomeSyncResult {
@@ -81,6 +99,8 @@ export interface OutsideOutcomeSyncResult {
   sourceState: OutsidePrOutcomesV1['sourceState'] | null;
   /** fleet.outside-pr-outcome.v1 rows appended this pass. */
   appended: number;
+  /** fleet.outside-pr-closed.v1 rows appended this pass (0 when the closures read did not run or failed). */
+  closuresAppended: number;
   /** True when this pass's fleet.outside-pr-scan.v1 coverage row was appended. */
   scanAppended: boolean;
   /** Distinct outside PRs the journal tail already carried (plus this pass's). */
@@ -94,7 +114,7 @@ function skipped(
   journalPath: string,
   sourceState: OutsideOutcomeSyncResult['sourceState'] = null,
 ): OutsideOutcomeSyncResult {
-  return { state, journalPath, sourceState, appended: 0, scanAppended: false, seen: 0, truncated: false };
+  return { state, journalPath, sourceState, appended: 0, closuresAppended: 0, scanAppended: false, seen: 0, truncated: false };
 }
 
 /**
@@ -143,6 +163,45 @@ function outcomeJournalRow(at: string, repo: string, pr: OutsidePrOutcomeV1): Ou
   };
 }
 
+/**
+ * The mutable evidence one closed row records, as the dedup compares it —
+ * the outcome tuple minus `reverted` (a PR that never landed has nothing
+ * to revert) and minus the close stamp itself (gh freezes closedAt once
+ * the PR closes). A review or CI read arriving after the row was first
+ * journaled, or a pre-fields row being rewritten, appends once.
+ */
+function closedEvidence(row: {
+  closedAt: string;
+  createdAt: string | null;
+  reviews: OutsidePrReviewEvidence | null;
+  ci: OutsidePrClosedJournalRow['ci'];
+  diff: OutsidePrClosedJournalRow['diff'];
+}): string {
+  return JSON.stringify([
+    row.closedAt, row.createdAt, row.reviews?.decision ?? null, row.reviews?.latest ?? null, row.ci ?? null,
+    row.diff === null ? null : [row.diff.additions, row.diff.deletions, row.diff.changedFiles],
+  ]);
+}
+
+function closedJournalRow(at: string, repo: string, pr: OutsidePrClosureV1): OutsidePrClosedJournalRow {
+  return {
+    v: 1,
+    kind: OUTSIDE_PR_CLOSED_SCHEMA,
+    at,
+    repo,
+    number: pr.number,
+    title: pr.title,
+    author: pr.author,
+    agent: pr.agent,
+    model: null,
+    closedAt: pr.closedAt,
+    createdAt: pr.createdAt,
+    reviews: pr.reviews,
+    ci: pr.ci,
+    diff: pr.diff,
+  };
+}
+
 function scanJournalRow(at: string, outcomes: OutsidePrOutcomesV1): string {
   const row: OutsidePrScanJournalRow = {
     v: 1,
@@ -172,7 +231,7 @@ function scanJournalRow(at: string, outcomes: OutsidePrOutcomesV1): string {
 export async function syncOutsidePrOutcomes(
   opts: OutsideOutcomeSyncOptions = {},
 ): Promise<OutsideOutcomeSyncResult> {
-  const { journalPath: journalOverride, list, ...listOpts } = opts;
+  const { journalPath: journalOverride, list, listClosures, ...listOpts } = opts;
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   const journalPath = journalOverride ?? outsidePrOutcomeJournalPath(runsDir);
   try {
@@ -185,14 +244,14 @@ export async function syncOutsidePrOutcomes(
     const truncated = read.state === 'read' ? read.truncated : false;
     const parsed: OutsidePrJournalParse = read.state === 'read'
       ? parseOutsidePrOutcomeJournal(read.text)
-      : { verdicts: new Map(), outcomes: [], scan: null, ignored: 0 };
+      : { verdicts: new Map(), outcomes: [], closures: [], scan: null, scans: [], ignored: 0 };
 
     const outcomes = await (list ?? listOutsidePrOutcomes)(listOpts);
     const sourceState = outcomes.sourceState;
     if (sourceState === 'missing') {
       return {
         state: read.state, journalPath, sourceState,
-        appended: 0, scanAppended: false, seen: parsed.verdicts.size, truncated,
+        appended: 0, closuresAppended: 0, scanAppended: false, seen: parsed.verdicts.size, truncated,
       };
     }
 
@@ -215,6 +274,34 @@ export async function syncOutsidePrOutcomes(
         appended += 1;
       }
     }
+
+    // Closures pass: the same journal gains fleet.outside-pr-closed.v1
+    // rows for outside PRs closed WITHOUT merging — the outcome the
+    // merged scan cannot see. Best-effort beside the merged rows: a
+    // closures read that throws or reports 'missing' appends nothing
+    // and never costs the merged evidence already gathered, and an
+    // unchanged evidence tuple appends nothing so steady state still
+    // costs only the scan receipt.
+    let closuresAppended = 0;
+    let latestClosed: Map<string, OutsidePrClosedJournalRow> | null = null;
+    try {
+      const closures = await (listClosures ?? listOutsidePrClosures)(listOpts);
+      if (closures.sourceState !== 'missing') {
+        latestClosed = new Map(parsed.closures.map((row) => [outsidePrJournalKey(row.repo, row.number), row]));
+        for (const repo of closures.repos) {
+          for (const pr of repo.prs) {
+            const key = outsidePrJournalKey(repo.repo, pr.number);
+            const row = closedJournalRow(at, repo.repo, pr);
+            const prev = latestClosed.get(key);
+            if (prev !== undefined && closedEvidence(prev) === closedEvidence(row)) continue;
+            latestClosed.set(key, row);
+            lines.push(JSON.stringify(row));
+            closuresAppended += 1;
+          }
+        }
+      }
+    } catch { /* closures are additive evidence; never block the merged rows */ }
+
     lines.push(scanJournalRow(at, outcomes));
 
     await mkdir(dirname(journalPath), { recursive: true });
@@ -223,7 +310,14 @@ export async function syncOutsidePrOutcomes(
       state: read.state, journalPath, sourceState,
       // seen = distinct PRs known after this pass: the journaled keys plus
       // any first-seen ones (evidence-changed keys were already counted).
-      appended, scanAppended: true, seen: latestByKey.size, truncated,
+      appended, closuresAppended, scanAppended: true,
+      // seen = distinct PRs known after this pass across both row kinds:
+      // merged keys plus closed keys (a close→reopen→merge lifecycle
+      // shares the key, so the union, not the sum, is the count).
+      seen: latestClosed === null
+        ? latestByKey.size
+        : new Set([...latestByKey.keys(), ...latestClosed.keys()]).size,
+      truncated,
     };
   } catch {
     return skipped('error', journalPath);

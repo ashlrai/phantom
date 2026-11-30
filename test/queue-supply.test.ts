@@ -66,7 +66,18 @@ describe('buildQueueSupply', () => {
     expect(noQueue.gaps[0]).toBe('The ready queue could not be read.');
     const noLog = supply([lane('claude')], { claude: 4 }, null);
     expect(row(noLog, 'claude')).toMatchObject({ state: 'unknown', ready: 4, starts_per_hour: null, hours_queued: null, supply_low: false });
-    expect(row(noLog, 'claude').reason).toBe('launch window unavailable');
+    expect(row(noLog, 'claude').reason).toContain('launch window unavailable');
+  });
+
+  it('a pool with usage but no burn reading reports idle time as unknown, not time-to-reset', () => {
+    // Measured usage, too few stored readings for a burn (the pools view's
+    // "not enough readings"): idle_hours stays null and the reason says why,
+    // instead of claiming the whole window idles at an unmeasured burn of zero.
+    const data = supply([lane('claude', { usedPct: 40, resetAt: at(84) })], {}, { claude: 6 });
+    const r = row(data, 'claude');
+    expect(r).toMatchObject({ state: 'empty', idle_hours: null, supply_low: false, resets_in_h: 84 });
+    expect(r.verdict).toBe('Claude: 0 jobs queued, 60% left');
+    expect(r.reason).toMatch(/reading|burn/);
   });
 
   it('keeps observed zero starts distinct from an unknown queue duration', () => {

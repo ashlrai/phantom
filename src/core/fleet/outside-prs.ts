@@ -348,12 +348,6 @@ const RESULT_MAX_STALE_MS = 10 * 60_000;
 let resultCache: { key: string; at: number; value: OutsidePrsV1 } | null = null;
 let resultInFlight: Promise<OutsidePrsV1> | null = null;
 
-/** Test hook: drop the result cache and any in-flight reference. */
-export function resetOutsidePrsForTest(): void {
-  resultCache = null;
-  resultInFlight = null;
-}
-
 function refresh(opts: ListOutsidePrsOptions, key: string): Promise<OutsidePrsV1> {
   if (resultInFlight) return resultInFlight;
   resultInFlight = computeOutsidePrs(opts)

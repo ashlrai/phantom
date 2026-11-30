@@ -50,7 +50,7 @@ export function configurePool(config: PoolConfig): void {
 
 export interface NodeRpcRequest { kind: 'client' | 'witness'; request: PoolRequest }
 export type NodeSsh = (host: string, request: unknown) => unknown;
-export function parsePoolReply(value: unknown): PoolReply {
+function parsePoolReply(value: unknown): PoolReply {
   const r = value as PoolReply;
   if (!r || r.schemaVersion !== 1 || !['primary', 'backup'].includes(r.active) || !Number.isSafeInteger(r.epoch) ||
       r.epoch < 1 || typeof r.demoted !== 'boolean' || !r.result || typeof r.result !== 'object') throw new Error('Invalid node pool reply');

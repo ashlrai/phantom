@@ -2,9 +2,19 @@ import { constants } from 'node:fs';
 import { z } from 'zod';
 import { checkpointSession, listSessionHandoffs, parseSessionHandoffListArgs, planSessionResume, planSessionFailover, readSessionHandoff } from '../core/agents/session-handoff.js';
 import { HANDOFF_RECORD_BYTES, handoffId, handoffModel, handoffTier, handoffSignalSchema } from '../core/agents/session-handoff-schema.js';
+import { BUS_CLIS } from '../core/agents/bus-identity.js';
+import { frameSessionHandoff, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import { rejectUnknownOptions } from './args.js';
 
-const USAGE = 'phm checkpoint handoff save <request.json> <runs-dir> <worktree> | plan|failover <request.json> | show <runs-dir> <job> | list <runs-dir> [--state open|completed] [--job <id>] [--lane <id>] [--repo <owner/name>] [--signal <kind>] [--pressure] [--capabilities <id>]... [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--json]';
+const USAGE = `phm checkpoint handoff save <request.json> <runs-dir> <worktree>
+       phm checkpoint handoff plan|failover <request.json>
+       phm checkpoint handoff show <runs-dir> <job>
+       phm checkpoint handoff list <runs-dir> [--state open|completed] [--job <id>] [--lane <id>] [--repo <owner/name>] [--signal <kind>] [--pressure] [--capabilities <id>]... [--since <15m|2h|1d|ISO|epoch-ms>] [--before <15m|2h|1d|ISO|epoch-ms>] [--json]
+  --frame <cli> (${BUS_CLIS.join(', ')}) on show, plan or failover prints the
+  read as one bounded block marked untrusted under BEGIN/END UNTRUSTED
+  SESSION HANDOFF markers — data only, never execution authority — with
+  --json carrying it as framed beside the full result; save is a write and
+  list projects no authored text, so neither takes a frame.`;
 const LIST_VALUE_FLAGS = ['--state', '--job', '--lane', '--repo', '--signal', '--capabilities', '--since', '--before'] as const;
 const saveSchema = z.object({ draft: z.unknown(), signal: handoffSignalSchema, expectedRevision: z.number().int().nonnegative() }).strict();
 const planSchema = z.object({ runs: z.string(), worktree: z.string(), job: handoffId, attempt: handoffId,
@@ -49,6 +59,34 @@ function parseListArgs(more: string[]): { runs?: string; args?: Record<string, u
   return { runs: positionals[0], args };
 }
 
+/**
+ * The `--frame <cli>` slice on the record reads (`show`, `plan`,
+ * `failover`): one flag, either `--frame <cli>` or `--frame=<cli>`, its
+ * value a known bus CLI. `save` is a write and `list` projects no authored
+ * text, so neither reaches this walk — `save`'s dash check and `list`'s
+ * `rejectUnknownOptions` refuse the flag on their own. A repeat, a missing
+ * value or a value that is not a bus CLI is a usage error decided before
+ * any store read, the same rule every other `--frame` read applies.
+ */
+function splitFrameArg(more: string[]): { rest: string[]; frame?: string; error?: string } {
+  const rest: string[] = [];
+  let frame: string | undefined;
+  for (let i = 0; i < more.length; i++) {
+    const token = more[i]!;
+    if (token === '--frame' || token.startsWith('--frame=')) {
+      const value = token === '--frame' ? more[i + 1] : token.slice('--frame='.length);
+      if (frame !== undefined || value === undefined || value === '' || value.startsWith('-')) {
+        return { rest, error: 'frame takes one bus CLI.' };
+      }
+      if (token === '--frame') i++;
+      frame = value;
+      continue;
+    }
+    rest.push(token);
+  }
+  return { rest, ...(frame === undefined ? {} : { frame }) };
+}
+
 export async function cmdSessionHandoff(args: string[]): Promise<number> {
   if (args.includes('--help') || args[0] === 'help') { console.log(USAGE); return 0; }
   const rest = args.filter(arg => arg !== '--json');
@@ -58,6 +96,7 @@ export async function cmdSessionHandoff(args: string[]): Promise<number> {
     return 2;
   };
   if (args.length - rest.length > 1) return refuse();
+  const json = args.length !== rest.length;
   if (verb === 'list') {
     const parsed = parseListArgs(more);
     if (parsed.error !== undefined) return refuse(parsed.error);
@@ -69,18 +108,24 @@ export async function cmdSessionHandoff(args: string[]): Promise<number> {
       return 0;
     } catch { process.stderr.write('Session handoff refused; check request, journal, capabilities and repository state.\n'); return 2; }
   }
-  if (more.some(arg => arg.startsWith('-')) ||
-    !((verb === 'save' && more.length === 3) || (['plan', 'failover'].includes(verb) && more.length === 1) ||
-      (verb === 'show' && more.length === 2))) {
+  const slice: { rest: string[]; frame?: string; error?: string } =
+    verb === 'show' || verb === 'plan' || verb === 'failover' ? splitFrameArg(more) : { rest: more };
+  if (slice.error !== undefined) return refuse(slice.error);
+  const frame = slice.frame !== undefined ? getBusCliAdapter(slice.frame) : undefined;
+  if (slice.frame !== undefined && frame === undefined) return refuse();
+  const positional = slice.rest;
+  if (positional.some(arg => arg.startsWith('-')) ||
+    !((verb === 'save' && positional.length === 3) || (['plan', 'failover'].includes(verb) && positional.length === 1) ||
+      (verb === 'show' && positional.length === 2))) {
     return refuse();
   }
   try {
     let result: unknown;
-    if (verb === 'show') result = readSessionHandoff(more[0], more[1]);
+    if (verb === 'show') result = readSessionHandoff(positional[0], positional[1]);
     else {
       // Read at most one bounded request; no raw input or parser errors enter diagnostics.
       const { open } = await import('node:fs/promises');
-      const file = await open(more[0], constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const file = await open(positional[0], constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       let raw: Buffer;
       try {
         if (!(await file.stat()).isFile()) throw new Error('Invalid request');
@@ -94,9 +139,15 @@ export async function cmdSessionHandoff(args: string[]): Promise<number> {
         const parsed = failoverSchema.parse(request);
         result = await planSessionFailover(parsed.options, parsed.candidates);
       } else result = verb === 'save'
-          ? await checkpointSession({ ...saveSchema.parse(request), runs: more[1], worktree: more[2] })
+          ? await checkpointSession({ ...saveSchema.parse(request), runs: positional[1], worktree: positional[2] })
           : await planSessionResume(planSchema.parse(request));
     }
-    console.log(JSON.stringify(result)); return 0;
+    if (frame !== undefined) {
+      const framed = frameSessionHandoff(frame.cli, JSON.stringify(result, null, 2).split('\n'));
+      console.log(json ? JSON.stringify({ ...(result as Record<string, unknown>), framed }, null, 2) : framed);
+    } else {
+      console.log(JSON.stringify(result));
+    }
+    return 0;
   } catch { process.stderr.write('Session handoff refused; check request, journal, capabilities and repository state.\n'); return 2; }
 }

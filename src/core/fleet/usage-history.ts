@@ -30,7 +30,7 @@ const MAX_BYTES = 16 * 1024 * 1024;
 /** The ledger's used share is the weekly window (`weekly_used_pct`). */
 export const USAGE_WINDOW_MS = 7 * 86_400_000;
 /** Within this many percentage points of the ideal line reads as on pace. */
-export const PACE_BAND_PCT = 5;
+const PACE_BAND_PCT = 5;
 
 export type UsagePace = 'ahead' | 'on pace' | 'behind' | 'unknown';
 export interface UsageReading {
@@ -39,10 +39,10 @@ export interface UsageReading {
 /** A newest reading older than this says "unknown", never a pace. */
 export const USAGE_RUNWAY_STALE_MS = 3 * 3_600_000;
 /** With three or more readings, the longer pace looks back this far. */
-export const USAGE_RUNWAY_LONG_MS = 6 * 3_600_000;
-export type RunwayVerdict = 'runs dry early' | 'on pace' | 'will leave usage unspent' | 'unknown';
+const USAGE_RUNWAY_LONG_MS = 6 * 3_600_000;
+type RunwayVerdict = 'runs dry early' | 'on pace' | 'will leave usage unspent' | 'unknown';
 /** Will this pool run dry before its reset or leave usage unspent? Measured from consecutive readings only. */
-export interface PoolRunwayRead {
+interface PoolRunwayRead {
   verdict: RunwayVerdict;
   /** Points per hour between the two most recent distinct readings; null when unknown. */
   pace_per_hour: number | null;
@@ -64,7 +64,7 @@ export interface PoolRunwayRead {
   /** One plain sentence, e.g. "Claude: 23% used, 45 h to reset, running dry 28 h early at this pace; slow to 1.7 points per hour". */
   sentence: string;
 }
-export interface UsageResetEvent { at: string; from_pct: number; to_pct: number }
+interface UsageResetEvent { at: string; from_pct: number; to_pct: number }
 export interface UsagePoint { at: string; used_pct: number }
 export interface PoolUsageSeries {
   pool: string;

@@ -64,7 +64,7 @@ export interface StarvedState {
   noticed: Record<string, number>;
 }
 
-export function starvedFor(ms: number): string {
+function starvedFor(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   if (minutes < 1) return 'under a minute';
   if (minutes < 120) return `${minutes} min`;

@@ -9,16 +9,18 @@
  * unreadable queue/status.json throws, and the caller decides how to
  * report the failure.
  */
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
+import { readRunsDiskGate } from './disk-gate.js';
+import { diskGuardedJobIds } from './lane-starve.js';
 import {
   currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides,
-  foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
+  foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, type UnfedReport,
 } from './unfed-capacity.js';
 
-export const UNFED_DEFAULT_WINDOW_HOURS = 24;
+const UNFED_DEFAULT_WINDOW_HOURS = 24;
 export const UNFED_MAX_WINDOW_HOURS = 24 * 7;
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -49,10 +51,19 @@ async function readOptional(path: string, maxBytes = MAX_FILE_BYTES): Promise<st
   }
 }
 
-export interface UnfedReadOptions {
+/** Optional directory listing: an unlistable dir degrades to null, never to a wrong answer. */
+async function listOptional(dir: string): Promise<string[] | null> {
+  try {
+    return await readdir(dir);
+  } catch {
+    return null;
+  }
+}
+
+interface UnfedReadOptions {
   /** Runs root holding queue/ and metrics/. Default: ASHLR_RUNS_DIR, then ~/.ashlr-runs (as the CLI resolves it). */
   runsDir?: string;
-  /** Fold window in hours for the history/override/claims/outcome/rejection sections. Default 24. */
+  /** Fold window in hours for the history/override/claims/outcome/rejection/reroute sections. Default 24. */
   windowHours?: number;
   /** Evaluation clock; defaults to Date.now. */
   now?: () => number;
@@ -88,19 +99,27 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     throw new Error('unfed-status-invalid');
   }
   const ready = await readOptional(join(root, 'queue', 'ready.tsv'));
-  const [slots, models, budget, adaptive, hold, routerQueue] = await Promise.all([
+  const [slots, models, budget, adaptive, hold, routerQueue, runEntries] = await Promise.all([
     readOptional(join(root, 'queue', 'slots.json')),
     readOptional(join(root, 'models.json')),
     readOptional(join(root, 'queue', 'budget-overrides.json')),
     readOptional(join(root, 'queue', 'adaptive.json')),
     readOptional(join(root, 'HOLD')),
     readOptional(join(root, 'queue', 'router-queue.md'), ROUTER_QUEUE_MAX_BYTES),
+    // The .diskguard marks are optional evidence like the market inputs: an
+    // unlistable queue/run degrades diskGuardedRows and the disk_guarded
+    // blocked codes to null/absent, never to a guessed zero.
+    listOptional(join(root, 'queue', 'run')),
   ]);
   const nowMs = (options.now ?? Date.now)();
-  const [marketRead, jobsRead, capacity] = await Promise.all([
+  const [marketRead, jobsRead, capacity, diskGate] = await Promise.all([
     readTail(join(root, 'metrics', 'work-market.jsonl'), HISTORY_TAIL_BYTES),
     readTail(join(root, 'metrics', 'jobs.jsonl'), CLAIMS_TAIL_BYTES),
     (options.readCapacity ?? readFleetResourcePlan)(root, nowMs).catch(() => null),
+    // The disk-gate reading is optional evidence like the market inputs: an
+    // unmeasurable volume reports reuseOnly null and keeps `.diskguard` marks
+    // as evidence rather than guessing the gate state.
+    readRunsDiskGate(root),
   ]);
   const history = marketRead?.text ?? null;
   const jobsText = jobsRead?.text ?? null;
@@ -108,7 +127,8 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
   const jobsTruncated = jobsRead?.truncated ?? false;
   let current: ReturnType<typeof currentUnfed>;
   try {
-    current = currentUnfed(status, ready, { slots, models, budget, adaptive, hold, routerQueue, nowMs });
+    current = currentUnfed(status, ready, { slots, models, budget, adaptive, hold, routerQueue, nowMs },
+      runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {
     // Only status.json shape errors carry currentUnfed's 'invalid status'/
     // 'invalid lane' markers; a malformed market input (slots.json,
@@ -133,5 +153,6 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     claims: foldClaimOverrides(jobsText, nowMs, window, jobsTruncated),
     decisionOutcomes: foldDecisionOutcomes(history, jobsText, nowMs, window, jobsTruncated),
     rejections: foldRouteRejections(history, nowMs, window),
+    reroutes: foldReroutes(history, nowMs, window),
   };
 }

@@ -10,8 +10,11 @@ import {
   type FleetAutopilotState,
 } from '../src/core/fleet/autopilot.js';
 import { readFleetQueue } from '../src/core/fleet/runs-parked-queue.js';
+import { parseReadyMarketRows } from '../src/core/fleet/unfed-market.js';
 import { cmdFleetAutopilot, formatAutopilotReport } from '../src/cli/fleet-autopilot.js';
 import type { FleetAdmissionReport } from '../src/cli/fleet-admission.js';
+import { parseAdmissionCtl } from '../src/core/fleet/load-owners.js';
+import { settleAdvice } from '../src/core/fleet/settle-advice.js';
 import type { FleetQueueV1 } from '../src/core/fleet/runs-parked-queue.js';
 import type { LaneTargetsV1 } from '../src/core/fleet/runs-lane-targets.js';
 
@@ -42,6 +45,8 @@ const admission = (
       at_cap: at, closed: at || nonCapClosed, non_cap_closed: nonCapClosed,
     },
     lanes,
+    launchGuard: parseAdmissionCtl(null),
+    settleAdvice: settleAdvice(null, 0),
   };
 };
 
@@ -383,6 +388,67 @@ describe('planFleetAutopilot', () => {
       queue: queueView(),
     }));
     expect(lane).toMatchObject({ lane: 'devin', running: null, target: 3, freeSlots: null, utilization: null });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planFleetAutopilot — work-market launchable replay
+// ---------------------------------------------------------------------------
+
+const marketRows = (lines: string[]) => parseReadyMarketRows(lines.join('\n'), null).rows;
+const devinRows = (n: number) => Array.from({ length: n }, (_, i) => `RQ-M-${i}\tphantom\tdevin\twork\tp${i}.md`);
+const marketState = (
+  patch: Partial<FleetAutopilotState>, slots: unknown, rows: string[],
+): FleetAutopilotState => state({
+  ...patch,
+  market: {
+    inputs: { slots: JSON.stringify(slots), nowMs: Date.parse('2026-11-07T00:00:00Z') },
+    rows: marketRows(rows),
+  },
+});
+
+describe('planFleetAutopilot work-market replay', () => {
+  it('suppresses starvation when the market rejects every hinted row', () => {
+    // devin's slot advertises quota 0 — the market rejects all six hinted
+    // rows, so the lane is blocked on quota, not starved of slots.
+    const report = planFleetAutopilot(marketState({
+      admission: admission([admissionLane('devin', 0, 2, 6)], 18, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 6, parked: 0 }] }),
+    }, { devin: { quota: 0 } }, devinRows(6)));
+    expect(report.lanes[0]).toMatchObject({ lane: 'devin', ready: 6, launchable: 0 });
+    expect(report.gaps.every((g) => g.kind !== 'starved-lane')).toBe(true);
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'fleet-healthy' });
+  });
+
+  it('counts only the hinted rows the market would launch', () => {
+    // The lane drops the gh capability, so the two gh-needing rows are
+    // rejected while the two plain rows stay launchable.
+    const rows = [
+      ...devinRows(2),
+      'RQ-M-GH1\tphantom\tdevin\twork\tp.md\t{"needs":["gh"]}',
+      'RQ-M-GH2\tphantom\tdevin\twork\tp.md\t{"needs":["gh"]}',
+    ];
+    const report = planFleetAutopilot(marketState({
+      admission: admission([admissionLane('devin', 0, 2, 4)], 18, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 4, parked: 0 }] }),
+    }, { devin: { capabilities: ['git', 'node'] } }, rows));
+    expect(report.lanes[0]).toMatchObject({ lane: 'devin', ready: 4, launchable: 2 });
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.topGap?.evidence).toMatchObject({ waiting: 2, ready: 4, launchable: 2 });
+    expect(report.topGap?.detail).toContain('2 launchable jobs');
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'dispatch-stall' });
+  });
+
+  it('keeps the ready count when the market inputs cannot be read', () => {
+    const report = planFleetAutopilot(marketState({
+      admission: admission([admissionLane('devin', 0, 2, 4)], 18, 0),
+      queue: queueView({ byLane: [{ lane: 'devin', ready: 4, parked: 0 }] }),
+    }, 'not json', devinRows(4)));
+    // slots: 'not json' — marketContext cannot parse it, so launchable stays
+    // unmeasured and starvation falls back to the queue's ready count.
+    expect(report.lanes[0]).toMatchObject({ ready: 4, launchable: null });
+    expect(report.topGap).toMatchObject({ kind: 'starved-lane', lane: 'devin' });
+    expect(report.topGap?.evidence).toMatchObject({ waiting: 4 });
   });
 });
 
@@ -763,5 +829,53 @@ describe('fleet autopilot end-to-end on a fixture runs dir', () => {
     expect(report.action).toMatchObject({ kind: 'enqueue', type: 'restock', count: 2, lane: 'codex-local' });
     // The starved sibling (running 1/1) is at target — no starvation gap.
     expect(report.gaps).toHaveLength(1);
+  });
+
+  it('replays market eligibility so a quota-blocked lane earns no starvation gap', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
+    dirs.push(dir);
+    await mkdir(join(dir, 'queue'), { recursive: true });
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-B-1\tphantom\tdevin\twork\tp1.md',
+      'RQ-B-2\tphantom\tdevin\twork\tp2.md',
+      'RQ-B-3\tphantom\tdevin\twork\tp3.md',
+      'RQ-C-1\tphantom\tclaude\twork\tp4.md',
+      'RQ-C-2\tphantom\tclaude\twork\tp5.md',
+    ].join('\n') + '\n');
+    await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 0, load1: 1, reason: null },
+      lanes: {
+        devin: { running: 0, target: 2, queued: 3, held: false },
+        claude: { running: 0, target: 1, queued: 2, held: false },
+      },
+    }));
+    // devin's slot advertises zero quota: the market rejects its three hinted
+    // rows, so only claude's two launchable rows may claim starvation.
+    await writeFile(join(dir, 'queue', 'slots.json'), JSON.stringify({
+      devin: { target: 2, quota: 0 },
+      claude: { target: 1 },
+    }));
+
+    const st = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
+    expect(st.market?.rows).toHaveLength(5);
+    const report = planFleetAutopilot(st);
+    expect(report.lanes.find((l) => l.lane === 'devin')).toMatchObject({ ready: 3, launchable: 0 });
+    expect(report.lanes.find((l) => l.lane === 'claude')).toMatchObject({ ready: 2, launchable: 2 });
+    expect(report.gaps.map((g) => [g.kind, g.lane])).toEqual([['starved-lane', 'claude']]);
+    expect(report.action).toMatchObject({ kind: 'no-op', reason: 'dispatch-stall' });
+  });
+
+  it('leaves the market unmeasured when ready.tsv is absent', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fleet-autopilot-e2e-'));
+    dirs.push(dir);
+    await mkdir(join(dir, 'queue'), { recursive: true });
+    await writeFile(join(dir, 'queue', 'status.json'), JSON.stringify({
+      last_tick: '2026-11-07T00:00:00Z',
+      admission: { admit: true, cap: 4, running: 0, load1: 1, reason: null },
+      lanes: { devin: { running: 0, target: 2, queued: 0, held: false } },
+    }));
+    const st = await readFleetAutopilotState({ runsDir: dir, now: () => new Date('2026-11-07T00:00:00Z') });
+    expect(st.market).toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
+import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const FLEET_TRIM_SCHEMA = 'fleet.trim.v1';
@@ -41,7 +42,7 @@ WASTES: ${FLEET_TRIM_MIN_JOBS} or more jobs in 24 hours with a merge rate under 
 Each suggestion is a line "SLOTS <lane> <from> -> <to>" that takes one slot from a wasting lane. Nothing is applied.
 Related: ashlr fleet admission, ashlr fleet lane-idle.`;
 
-const UNREADABLE = 'Queue status is unreadable or invalid.';
+const COMMAND = 'phm fleet trim';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
@@ -133,15 +134,17 @@ export async function cmdFleetTrim(
     console.error(USAGE);
     return 2;
   }
-  try {
-    const report = sanitizePublicJson(trimFleet(JSON.parse(
-      await reader(join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json')),
-    ))) as FleetTrimReport;
-    console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetTrim(report));
-    return 0;
-  } catch {
-    const body = { schema: FLEET_TRIM_SCHEMA, readOnly: true, error: UNREADABLE };
-    console.log(args.includes('--json') ? JSON.stringify(body) : UNREADABLE);
+  const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
+  // The whole report is this one read, so its failure is classified like
+  // fleet starved's and unfed's: the probed path plus the no-fleet fix.
+  const result = await readQueueStatusReport(statusPath, reader, status =>
+    sanitizePublicJson(trimFleet(status)) as FleetTrimReport);
+  if (!result.ok) {
+    const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
+    console.log(args.includes('--json') ? JSON.stringify({ schema: FLEET_TRIM_SCHEMA, readOnly: true, error }) : error);
     return 2;
   }
+  const report = result.report;
+  console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetTrim(report));
+  return 0;
 }

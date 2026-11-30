@@ -13,7 +13,7 @@ import type { FleetLaneSnapshot, FleetLaneView } from './lane-console.js';
 import { hooksFromPlannerReport, type SelfTickHook } from './self-tick-hooks.js';
 import { LOCAL_LANES } from './unfed-market.js';
 
-export const LANE_SUPPLY_SCHEMA = 'fleet.lane-supply.v1' as const;
+const LANE_SUPPLY_SCHEMA = 'fleet.lane-supply.v1' as const;
 export const LANE_SUPPLY_PATH = '/api/verse/fleet/lane-supply';
 
 export type LaneSupplyVerdict =
@@ -89,7 +89,9 @@ export function laneSupplyLane(view: FleetLaneView, nowMs: number, openRows: num
   const leftPct = left === null ? null : Math.max(0, Math.min(100, left));
   const resetMs = view.credit.resetAt === null ? NaN : Date.parse(view.credit.resetAt);
   const hoursToReset = Number.isFinite(resetMs) ? Math.max(0, Math.round(((resetMs - nowMs) / HOUR_MS) * 10) / 10) : null;
-  const drained = leftPct !== null && leftPct <= 0;
+  // The lane badge is the single drained verdict: it also covers the launch
+  // gate's credits meter, which the display percent cannot see.
+  const drained = view.health.state === 'drained' || (leftPct !== null && leftPct <= 0);
   const free = held || drained ? 0 : launchHeadroom !== undefined ? launchHeadroom
     : running === null || target === null ? null : Math.max(0, target - running);
   const row = {

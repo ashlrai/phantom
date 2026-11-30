@@ -56,7 +56,7 @@ Read tokens per merged PR and merged PRs per dollar from a local hop-event
 journal. From a source checkout:
 
 ```sh
-npm run dev -- pulse --window 7d --json
+npx tsx src/cli/index.ts pulse --window 7d --json
 ```
 
 The additive `hopEfficiency` object appears in `pulse --json`, `GET /api/pulse`

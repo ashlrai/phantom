@@ -72,7 +72,7 @@ export function jobKind(id: string, repo = 'unknown'): string {
   return kind || id;
 }
 
-export type JobVerdict = 'keep' | 'watch' | 'stop';
+type JobVerdict = 'keep' | 'watch' | 'stop';
 /** Merged per launch at or above this is worth launching again. */
 export const JOB_KEEP_RATE = 0.3;
 /** Merged per launch under this, over enough launches, is a kind to stop. */
@@ -81,7 +81,7 @@ export const JOB_STOP_RATE = 0.1;
 export const JOB_STOP_MIN_LAUNCHES = 6;
 /** A merge in this many newest launches keeps a kind live, whatever its rate. */
 export const JOB_RECENT_LAUNCHES = 3;
-export const JOB_STOP_FIRST_LIMIT = 5;
+const JOB_STOP_FIRST_LIMIT = 5;
 
 export interface JobYieldFamily {
   family: string;
@@ -103,7 +103,7 @@ export interface JobYieldFamily {
   reason: string;
 }
 
-export interface JobYieldStop { family: string; slots: number; merged: number; reason: string }
+interface JobYieldStop { family: string; slots: number; merged: number; reason: string }
 
 /** `known: false` means the ledger could not be read: totals are null and the lists are empty. */
 export interface JobYieldReport {
@@ -282,7 +282,7 @@ export function unknownJobYield(hours: number): JobYieldReport {
     stop_slots: null, summary: 'Job yield: unknown (job metrics file unreadable)', families: [], stop_first: [] };
 }
 
-export function yieldVerdict(row: Omit<YieldRow, 'verdict'>): string {
+function yieldVerdict(row: Omit<YieldRow, 'verdict'>): string {
   const parts = [`${row.name}: ${plural(row.prs, 'PR')} from ${plural(row.launches, 'launch', 'launches')}`, `${row.merged} merged`];
   if (row.reverted) parts.push(`${row.reverted} reverted`);
   parts.push(`${row.empty} empty`);
@@ -537,8 +537,4 @@ export function jobYield(lines: Iterable<string>, now: number, hours: number): J
   const tally = yieldTally(now, hours);
   for (const line of lines) tally.add(line);
   return tally.jobYield();
-}
-
-export function unknownYield(hours: number): YieldReport {
-  return { schema: 'fleet.yield.v1', window_hours: hours, known: false, launches: 0, families: [], lanes: [], tiers: [] };
 }

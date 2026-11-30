@@ -64,14 +64,24 @@ it('keeps the lane-local verdict when a stop belongs to another tick', async () 
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetIdleLanes(['--json'], reader)).toBe(1);
 });
-it('accepts an empty fleet and rejects invalid input without echoing its contents', async () => {
+it('accepts an empty fleet and classifies invalid status without echoing its contents', async () => {
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleetIdleLanes([], await fixture({ lanes: {} }))).toBe(0);
   for (const contents of ['private malformed data', {}, { lanes: [] }, { lanes: { bad: { held: false, running: -1, target: 2, queued: 1 } } }]) {
     expect(await cmdFleetIdleLanes(['--json'], await fixture(contents))).toBe(2);
-    expect(JSON.parse(output.mock.calls.at(-1)![0]).error).toContain('Cannot read lane status');
+    expect(JSON.parse(output.mock.calls.at(-1)![0]).error).toContain('is not a valid dispatchd status document');
   }
   expect(await cmdFleetIdleLanes(['--json'], async () => { throw new Error('private'); })).toBe(2);
+  expect(JSON.parse(output.mock.calls.at(-1)![0]).error).toContain('exists but cannot be read');
+});
+it('names the probed path and the no-fleet fix when no dispatcher status exists', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  expect(await cmdFleetIdleLanes(['--json'], async () => { throw enoent; })).toBe(2);
+  const body = JSON.parse(output.mock.calls.at(-1)![0]);
+  expect(body.error).toContain('No dispatcher status at ');
+  expect(body.error).toContain('queue/status.json');
+  expect(body.error).toContain('phm fleet idle-lanes');
 });
 it('handles help and rejects unknown or duplicate flags without reading status', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);

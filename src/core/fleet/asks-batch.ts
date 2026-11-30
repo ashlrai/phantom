@@ -81,7 +81,7 @@ const LIMIT_LINE: Record<HardLimit, string> = {
 const norm = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
 const ms = (iso: string | null): number => { const n = iso === null ? NaN : Date.parse(iso); return Number.isFinite(n) ? n : Infinity; };
 
-export function choicesOf(ask: Pick<OpenAsk, 'kind' | 'choices'>): string[] {
+function choicesOf(ask: Pick<OpenAsk, 'kind' | 'choices'>): string[] {
   if (ask.kind === 'yes-no') return ['yes', 'no'];
   if (ask.kind === 'short-value') return [];
   return [...(ask.choices ?? [])];

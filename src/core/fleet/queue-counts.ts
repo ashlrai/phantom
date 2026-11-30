@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { getFleetLaneSnapshot } from './lane-console.js';
 import { readFleetQueue, readSourceEnds } from './runs-parked-queue.js';
 
-export interface LaneQueueCountsRow {
+interface LaneQueueCountsRow {
   lane: string;
   /** READY rows queued for the lane; null when ready.tsv was unreadable. */
   ready: number | null;
@@ -20,9 +20,9 @@ export interface LaneQueueCountsRow {
   stale: number | null;
 }
 
-export type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
+type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
 
-export interface LaneQueueCountsReport {
+interface LaneQueueCountsReport {
   schema: 'fleet.queue-counts.v1';
   generatedAt: string;
   windowMinutes: 60;
@@ -45,7 +45,7 @@ const rankReasons = (counts: ReadonlyMap<string, number>) => [...counts]
   .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
 
 /** Per-end bound on the metrics ledger read; the two windows can overlap on smaller files. */
-export const QUEUE_COUNTS_LEDGER_BYTES = 2 * 1024 * 1024;
+const QUEUE_COUNTS_LEDGER_BYTES = 2 * 1024 * 1024;
 
 /** Queue-arrival event spellings in metrics/jobs.jsonl — dispatchd writes `enqueue`; `queued` is the older alias. */
 const ARRIVAL_EVENTS = new Set(['enqueue', 'queued']);
@@ -77,7 +77,7 @@ export async function getLaneQueueCounts(
     }),
     readSourceEnds(join(opts.runsDir, 'metrics', 'jobs.jsonl'), opts.ledgerBytes ?? QUEUE_COUNTS_LEDGER_BYTES),
   ]);
-  // Queue marks per job in ledger order. dispatchd emits `enqueue` once per
+  // Queue marks per job, collected in ledger order. dispatchd emits `enqueue` once per
   // job (its .enqueued receipt), so a re-queued job's current wait starts at
   // its latest re-arrival — a launch_failed retry, a retried task_outcome or
   // a fresh enqueue — not its first-ever enqueue. A departure clears the
@@ -114,14 +114,17 @@ export async function getLaneQueueCounts(
   /** Current queue-dwell start for one job: the first entry mark after its last departure. */
   const arrivalOf = (id: string): number | null => {
     let arrival: number | null = null;
-    for (const mark of marks.get(id) ?? []) {
+    // A late receipt can describe an older dwell. Stable sorting keeps ledger
+    // order for transitions recorded at the same timestamp.
+    const ordered = marks.get(id)?.sort((a, b) => a.at - b.at) ?? [];
+    for (const mark of ordered) {
       if (!mark.entry) arrival = null;
       else if (mark.restart || arrival === null) arrival = mark.at;
     }
     return arrival;
   };
   const byLane = new Map(queue.byLane.map(row => [row.lane, row]));
-  const readyKnown = queue.sources.ready !== 'missing';
+  const readyKnown = typeof queue.health?.counts.ready === 'number';
   // Budget- and hold-only lanes carry no queue activity; leave them out.
   const lanes = new Set([
     ...byLane.keys(),
@@ -174,7 +177,9 @@ export async function getLaneQueueCounts(
     if (state === 'missing') notes.push(`${what} not found: ${effect}.`);
     else if (state === 'degraded' || state === 'unavailable') notes.push(`${what} is unreadable or has malformed rows: ${effect}.`);
   };
-  say('queue/ready.tsv', sources.ready, 'ready, parked and blocked reasons are unknown');
+  say('queue/ready.tsv', sources.ready, readyKnown
+    ? 'ready, parked and blocked reasons may be incomplete'
+    : 'ready, parked and blocked reasons are unknown');
   say('queue state (queue.v1.json)', sources.running, 'running counts are unknown');
   say('merge ledger (jobs.jsonl)', sources.ledger, 'merges are unknown');
   say('metrics/jobs.jsonl', metrics.state, 'oldest waits are unknown');

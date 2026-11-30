@@ -33,8 +33,6 @@
 /** api.ts route prefix: /api/fleet/sessions/<job>/guidance. */
 export const FLEET_SESSION_GUIDANCE_PREFIX = '/api/fleet/sessions/';
 export const FLEET_SESSION_GUIDANCE_SUFFIX = '/guidance';
-/** Aggregate read: one poll answers every session's pending/ack state. */
-export const FLEET_GUIDANCE_LIST_PATH = '/api/fleet/guidance';
 
 /** Directory under the runs dir holding one <job>.jsonl per session. */
 export const GUIDANCE_DIR = 'queue/guidance';

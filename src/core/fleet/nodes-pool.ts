@@ -16,7 +16,7 @@ import { NODES_POOL_SCHEMA, seenWords, type NodesPool, type PoolNode, type PoolS
 export { NODES_POOL_SCHEMA, type NodesPool, type PoolNode, type PoolOffload, type PoolStatus, seenWords } from './nodes-pool-types.js';
 
 type Unknown = typeof UNKNOWN;
-export interface NodesPoolDeps { view: NodesViewDeps; readOffload?: () => boolean }
+interface NodesPoolDeps { view: NodesViewDeps; readOffload?: () => boolean }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const gb = (bytes: number) => Math.round(bytes / 1e8) / 10;
@@ -40,9 +40,13 @@ export function buildNodesPool(view: NodesView, extra: { disk?: ReadonlyMap<stri
   const freeSlots = online.reduce((sum, n) => sum + (typeof n.freeSlots === 'number' ? n.freeSlots : 0), 0);
   const slotsUnknown = online.filter(n => n.freeSlots === UNKNOWN).length;
   const jobsRunning = nodes.reduce((sum, n) => sum + (n.jobsRunning === UNKNOWN ? 0 : n.jobsRunning.length), 0);
+  // Same rule as slotsUnknown: an online Mac whose running count the registry
+  // cannot say stays out of the sum, and the total says how many were skipped
+  // instead of letting the remainder read as the whole pool's count.
+  const jobsUnknown = online.filter(n => n.jobsRunning === UNKNOWN).length;
   const line = `${plural(nodes.length, 'Mac')}, ${plural(freeSlots, 'free slot')}${slotsUnknown ? ` (${slotsUnknown} not measured)` : ''}`;
   return { schema: NODES_POOL_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes,
-    total: { macs: nodes.length, online: online.length, freeSlots, slotsUnknown, jobsRunning, line }, reasons: view.reasons };
+    total: { macs: nodes.length, online: online.length, freeSlots, slotsUnknown, jobsRunning, jobsUnknown, line }, reasons: view.reasons };
 }
 
 /** Read every source through its seam and join; never throws. */
@@ -60,7 +64,7 @@ const MARK: Record<PoolStatus, string> = { online: '●', offline: '○', unknow
 const unknownOr = <T>(value: T | Unknown, show: (known: T) => string): string => (value === UNKNOWN ? 'unknown' : show(value as T));
 const JOB_NAMES = 3;
 
-export function jobsWords(jobs: string[] | Unknown): string {
+function jobsWords(jobs: string[] | Unknown): string {
   if (jobs === UNKNOWN) return 'running unknown';
   if (!jobs.length) return 'running nothing';
   return `running ${jobs.slice(0, JOB_NAMES).join(', ')}${jobs.length > JOB_NAMES ? ` +${jobs.length - JOB_NAMES} more` : ''}`;

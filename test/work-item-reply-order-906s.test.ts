@@ -16,7 +16,7 @@ const reply = (cursor: number, receivedAt: number, body: Record<string, unknown>
 const derive = (rows: BusInboxReceipt[]) => deriveBusWorkItemEvidence(id, rows, [], now);
 const classify = (rows: BusInboxReceipt[]) => classifyWorkItem(derive(rows).evidence, new Date(now).toISOString());
 
-it('selects each kind by cursor across permutations without changing the input', () => {
+it('selects the newest result by cursor across permutations without changing the input', () => {
   const rows = [request,
     reply(3, now - 100, { verified: { tests: 'older' }, blocked: { dependency: 'older' } }),
     reply(4, now - 200, { blocked: { dependency: 'newer' } }),
@@ -28,7 +28,7 @@ it('selects each kind by cursor across permutations without changing the input',
   ];
   const expected = derive(rows);
   expect(expected.evidence.verified).toMatchObject({ tests: 'newer', source: 'bus-reply:fake-reply-5' });
-  expect(expected.evidence.blocker).toMatchObject({ dependency: 'newer', source: 'bus-reply:fake-reply-4' });
+  expect(expected.evidence.blocker).toBeUndefined();
   expect(classify(rows)).toMatchObject({ state: 'VERIFIED', source: 'bus-reply:fake-reply-5' });
   for (let shift = 0; shift < rows.length; shift++) {
     for (const order of [rows.slice(shift).concat(rows.slice(0, shift)), [...rows].reverse().slice(shift).concat([...rows].reverse().slice(0, shift))]) {
@@ -38,7 +38,9 @@ it('selects each kind by cursor across permutations without changing the input',
       expect(order).toEqual(before);
     }
   }
-  const blocked = rows.filter(row => row.cursor !== 5 && row.cursor !== 3);
+  const blocked = rows.filter(row => row.cursor !== 5);
+  expect(derive(blocked).evidence.blocker).toMatchObject({ dependency: 'newer', source: 'bus-reply:fake-reply-4' });
+  expect(derive(blocked).evidence.verified).toBeUndefined();
   expect(classify(blocked)).toMatchObject({ state: 'BLOCKED', source: 'bus-reply:fake-reply-4' });
 });
 
@@ -54,7 +56,8 @@ it('collects cursor-selected evidence from a temporary durable inbox', () => {
     const before = readFileSync(file, 'utf8');
     const result = collectBusWorkItemEvidence(id, { root, now });
     expect(result.sources.inbox).toBe('found');
-    expect(result.evidence.blocker).toMatchObject({ dependency: 'second' });
+    expect(result.evidence.blocker).toBeUndefined();
+    expect(result.evidence.verified).toMatchObject({ tests: 'passed' });
     expect(classifyWorkItem(result.evidence, new Date(now).toISOString()))
       .toMatchObject({ state: 'VERIFIED', source: 'bus-reply:fake-reply-5' });
     expect(readFileSync(file, 'utf8')).toBe(before);

@@ -38,7 +38,7 @@ describe('collectBusWorkItemEvidence on real durable stores', { timeout: 60_000 
   it('RECEIVED from an inbox receipt with no claim', () => {
     post();
     const { evidence, sources } = collect();
-    expect(sources).toEqual({ inbox: 'found', claims: 'missing', coordination: 'missing' });
+    expect(sources).toEqual({ inbox: 'found', inboxSkipped: 0, claims: 'missing', coordination: 'missing' });
     expect(evidence).toEqual({ id: ID, receivedAt: iso(now) });
     const r = classifyWorkItem(evidence, iso(now));
     expect(r.state).toBe('RECEIVED');
@@ -52,7 +52,7 @@ describe('collectBusWorkItemEvidence on real durable stores', { timeout: 60_000 
     const claim = acquire();
     expect(claim.status).toBe('acquired');
     const { evidence, sources } = collect();
-    expect(sources).toEqual({ inbox: 'found', claims: 'available', coordination: 'available' });
+    expect(sources).toEqual({ inbox: 'found', inboxSkipped: 0, claims: 'available', coordination: 'available' });
     expect(evidence.owner).toBe('fake-owner');
     expect(evidence.claimReceipt).toBe(`bus-claim:${ID}:1:${now}`);
     expect(evidence.runningEvidence).toEqual({
@@ -78,7 +78,7 @@ describe('collectBusWorkItemEvidence on real durable stores', { timeout: 60_000 
     });
     expect(released.status).toBe('released');
     const { evidence, sources } = collect();
-    expect(sources).toEqual({ inbox: 'found', claims: 'available', coordination: 'available' });
+    expect(sources).toEqual({ inbox: 'found', inboxSkipped: 0, claims: 'available', coordination: 'available' });
     expect(evidence.owner).toBeUndefined();
     expect(evidence.claimReceipt).toBeUndefined();
     expect(classifyWorkItem(evidence, iso(now)).state).toBe('RECEIVED');
@@ -155,7 +155,7 @@ describe('cmdFleetWorkTrace', { timeout: 60_000 }, () => {
     expect(await cmdFleetWorkTrace(['--id', 'RQ-NOPE', '--root', root, '--json'])).toBe(0);
     expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({ id: 'RQ-NOPE', state: 'RECEIVED',
       asOf: 'unknown', source: 'unknown', missing: ['named owner', 'durable claim receipt'],
-      inbox: 'missing', claims: 'missing', coordination: 'missing', owner: null, claimReceipt: null });
+      inbox: 'missing', inboxSkipped: 0, claims: 'missing', coordination: 'missing', owner: null, claimReceipt: null });
   });
 
   it('exits 2 on bad args and prints nothing', async () => {

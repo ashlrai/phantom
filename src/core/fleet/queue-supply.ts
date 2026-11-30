@@ -49,7 +49,7 @@ export interface SupplyRow {
   starts_per_hour: number | null;
   /** ready / starts_per_hour; 0 for an empty queue; null when either input is unknown or nothing has started lately. */
   hours_queued: number | null;
-  /** Hours the usage left would last at the current burn (capped at the reset): the time it sits idle with no work; null when unknown. */
+  /** Hours the usage left would last at the current burn (capped at the reset): the time it sits idle with no work; null when the burn or a bound is unknown — never the bare time to reset. */
   idle_hours: number | null;
   /** The pool is behind (would leave usage unused at reset) or has waste risk high or medium. */
   at_risk: boolean;
@@ -112,8 +112,13 @@ function rowFor(pool: PoolRow, input: QueueSupplyInput, nowMs: number, windowH: 
   const left = used === null ? null : round1(Math.max(0, 100 - used));
   const known = used !== null;
   const burn = pool.burnPctPerHour;
-  const idle = !known || left === null || left <= 0 ? null
-    : burn !== null && burn > 0 ? round1(Math.min(left / burn, resetsIn ?? Infinity)) : resetsIn;
+  // idle_hours is measured at the current burn: a pool whose usage is read but
+  // whose burn is not (the pools view's "not enough readings") cannot say how
+  // long the left usage idles — the time to reset is only the optimistic bound,
+  // so the figure stays null like every other unmeasured number. A known zero
+  // burn (a held lane) still idles the whole window.
+  const idle = !known || left === null || left <= 0 || burn === null ? null
+    : burn > 0 ? round1(Math.min(left / burn, resetsIn ?? Infinity)) : resetsIn;
   const risk = known && atRisk(pool);
 
   const reasons: string[] = [];
@@ -121,6 +126,7 @@ function rowFor(pool: PoolRow, input: QueueSupplyInput, nowMs: number, windowH: 
   if (starts === null) reasons.push('launch window unavailable');
   else if (ready !== null && ready > 0 && starts === 0) reasons.push(`no launches in the last ${windowH} h to size the queue`);
   if (!known) reasons.push(pool.reason ?? 'no usage reading');
+  else if (burn === null && left !== null && left > 0) reasons.push(pool.reason ?? 'burn rate unknown');
 
   const base = { id: pool.id, label, used_pct: used, left_pct: left, resets_in_h: resetsIn, reset_at: pool.resetAt, ready, starts_per_hour: starts, hours_queued: hoursQueued, idle_hours: idle, at_risk: risk };
   const out = (state: SupplyState, verdict: string, supplyLow = false): SupplyRow =>

@@ -9,9 +9,13 @@ import { classifyWorkItem } from '../src/core/comms/work-item-state.js';
 const now = Date.parse('2026-11-22T12:00:00Z');
 const request = (id: string, cursor: number): BusInboxReceipt => ({ cursor, receivedAt: now - 1000,
   envelope: { id, from: 'fake-peer', to: 'fake-lane', priority: 'P1', ttl: 10_000_000, body: {} } });
-const reply = (cursor: number, target: Record<string, unknown>): BusInboxReceipt => ({
+const blocked = { blocked: { dependency: 'dependency' } };
+const verified = { verified: { tests: 'passed' } };
+const reply = (
+  cursor: number, target: Record<string, unknown>, result: Record<string, unknown> = { ...blocked, ...verified },
+): BusInboxReceipt => ({
   cursor, receivedAt: now - 100, envelope: { ...request('reply', 1).envelope, id: `reply-${cursor}`,
-    body: { ...target, blocked: { dependency: 'dependency' }, verified: { tests: 'passed' } } },
+    body: { ...target, ...result } },
 });
 const evidence = (id: string, rows: BusInboxReceipt[]) => deriveBusWorkItemEvidence(id, rows, [], now).evidence;
 const expectNoStateEvidence = (id: string, rows: BusInboxReceipt[]) => {
@@ -21,9 +25,12 @@ const expectNoStateEvidence = (id: string, rows: BusInboxReceipt[]) => {
 
 it('accepts either alias alone or both agreeing, for both evidence kinds', () => {
   for (const target of [{ inReplyTo: 'a' }, { in_reply_to: 'a' }, { inReplyTo: 'a', in_reply_to: 'a' }]) {
-    const result = evidence('a', [request('a', 1), reply(2, target)]);
-    expect(result.verified).toMatchObject({ tests: 'passed' });
-    expect(result.blocker).toMatchObject({ dependency: 'dependency' });
+    const ingress = request('a', 1);
+    const both = evidence('a', [ingress, reply(2, target)]);
+    expect(both.verified).toMatchObject({ tests: 'passed' });
+    expect(both.blocker).toBeUndefined();
+    expect(evidence('a', [ingress, reply(2, target, blocked)]).blocker)
+      .toMatchObject({ dependency: 'dependency' });
   }
   expectNoStateEvidence('a', [request('a', 1), { ...reply(2, {}), envelope: { ...reply(2, {}).envelope, body: { inReplyTo: 'a' } } }]);
 });
@@ -42,9 +49,12 @@ it('rejects malformed secondary aliases in either direction', () => {
 });
 
 it('preserves earlier valid evidence after an ambiguous reply', () => {
-  const rows = [request('a', 1), reply(2, { inReplyTo: 'a' }), reply(3, { inReplyTo: 'a', in_reply_to: 'b' })];
-  expect(evidence('a', rows).verified).toMatchObject({ source: 'bus-reply:reply-2' });
-  expect(evidence('a', rows).blocker).toMatchObject({ source: 'bus-reply:reply-2' });
+  const ingress = request('a', 1);
+  const ambiguous = reply(3, { inReplyTo: 'a', in_reply_to: 'b' });
+  const target = { inReplyTo: 'a' };
+  expect(evidence('a', [ingress, reply(2, target), ambiguous]).verified).toMatchObject({ source: 'bus-reply:reply-2' });
+  const validBlocker = reply(2, target, blocked);
+  expect(evidence('a', [ingress, validBlocker, ambiguous]).blocker).toMatchObject({ source: 'bus-reply:reply-2' });
 });
 
 it('does not classify conflicting durable replies as verified or blocked or mutate the inbox', () => {

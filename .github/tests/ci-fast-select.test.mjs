@@ -9,7 +9,7 @@ import process from 'node:process';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { RESOLVER, updateGraph } from '../scripts/ci-dep-graph.mjs';
 import {
-  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet,
+  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion,
   TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS, SMOKE_SCHEMA,
 } from '../scripts/ci-fast-select.mjs';
 import { commandsFor, failedTestFiles, settleJobs, shardWorkers } from '../scripts/ci-fast-run.mjs';
@@ -235,6 +235,57 @@ test('workflow and script edits select their node and m30 tests', (t) => {
   const r = plan({ cwd: dir, paths: ['.github/workflows/ci.yml', '.github/scripts/ci-x.mjs'] });
   assert.deepEqual(r.tests, ['test/m30.ci.test.ts']);
   assert.deepEqual(r.node, ['.github/tests/ci-x.test.mjs']);
+});
+
+test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'scripts/nested/deep.test.mjs': 'export {};\n',
+    'scripts/notes.txt': 'notes\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // No stem convention ties a scripts suite to one script, so any scripts/
+  // change runs the whole set — the same rule verify-changed applies.
+  for (const path of ['scripts/foo.mjs', 'scripts/notes.txt', 'scripts/foo.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), ['scripts/foo.test.mjs', 'scripts/nested/deep.test.mjs'], path);
+  }
+  const outside = planned(dir, ['test/unrelated.test.ts']);
+  assert.deepEqual(outside.node, []);
+});
+
+test('script-tree and repo suite edits select every repo node:test suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'tests/drain.test.mjs': 'export {};\n',
+    'test/retry.test.mjs': 'export {};\n',
+    'test/sweep.test.mjs': 'export {};\n',
+    'test/contracts/optin.test.mjs': 'export {};\n',
+    'contrib/mac/bridge.test.mjs': 'export {};\n',
+    '.github/scripts/gh-x.mjs': 'export {};\n',
+    '.github/tests/gh-x.test.mjs': 'export {};\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // scripts/**, tests/** and test/** .test.mjs suites guard the script trees
+  // but sit outside the .github stem mapping and vitest's test/** collection;
+  // test/contracts/ is the opt-in Secrets lane and contrib/mac is pinned
+  // host machinery — neither joins the set. A script-tree change or a suite
+  // file change runs all of them, the same rule verify-changed applies.
+  const repoSuites = ['scripts/foo.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs', 'tests/drain.test.mjs'];
+  for (const path of ['scripts/foo.mjs', 'tests/drain.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), repoSuites, path);
+  }
+  const gh = planned(dir, ['.github/scripts/gh-x.mjs']);
+  assert.deepEqual([...gh.node].sort(), [...repoSuites, '.github/tests/gh-x.test.mjs'].sort());
+  for (const path of ['test/contracts/optin.test.mjs', 'contrib/mac/bridge.test.mjs', 'test/unrelated.test.ts']) {
+    const r = planned(dir, [path]);
+    assert.ok(!r.node.some((p) => repoSuites.includes(p)), `${path} selects no repo suite`);
+  }
 });
 
 test('CLI registry edits select the anti-drift suite that reads the dispatch switch as text', (t) => {
@@ -581,8 +632,40 @@ test('web failures are named and web tests run under the web vitest config', () 
     node: [],
     shards: [['test/a.test.ts'], [], ['test/b.test.ts']],
   }, 4);
-  assert.equal(fallback.length, 3);
-  assert.ok(fallback[0].args.includes('--maxWorkers=2'));
-  assert.ok(fallback[0].args.includes('--bail=1'));
-  assert.deepEqual(fallback[2].args, ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx']);
+  assert.deepEqual(fallback.map(({ args }) => args), [
+    ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=4', 'test/a.test.ts', 'test/b.test.ts'],
+    ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx'],
+  ]);
+});
+
+test('a master push unions the diff selection with the bounded fallback sample', (t) => {
+  const { dir, commit } = repo(t, {
+    'test/alpha.test.ts': 'export {};\n',
+    'test/beta.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  const union = masterUnion({
+    mode: 'related',
+    reason: 'one file',
+    tests: ['test/alpha.test.ts'],
+    node: [],
+    web: ['src/web-ui/Widget.test.tsx'],
+  }, dir);
+  assert.equal(union.mode, 'fallback');
+  assert.ok(union.tests.includes('test/alpha.test.ts'));
+  assert.ok(union.tests.includes('test/beta.test.ts'));
+  assert.ok(union.shards.flat().includes('test/beta.test.ts'));
+  assert.deepEqual(union.web, ['src/web-ui/Widget.test.tsx']);
+});
+
+test('fallback does not oversubscribe a two-vCPU runner or drop any shard', () => {
+  const jobs = commandsFor({
+    mode: 'fallback', tests: ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    shards: [['test/a.test.ts'], ['test/b.test.ts'], ['test/c.test.ts']],
+    node: ['.github/tests/a.test.mjs'],
+  }, 2);
+  assert.deepEqual(jobs.map(({ args }) => args), [
+    ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=2', 'test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    ['--test', '.github/tests/a.test.mjs'],
+  ]);
 });

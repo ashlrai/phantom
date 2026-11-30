@@ -1,27 +1,33 @@
 /** `phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]`: per-node phm version drift. Plan only. */
 import type { NodeView } from '../core/drive/nodes/index.js';
 import { localPhmVersion, planNodeSelfUpdate } from '../core/drive/nodes/phm-version.js';
+import type { SelfUpdateTopology } from '../core/drive/nodes/phm-version.js';
 import { validId } from '../core/drive/nodes/state.js';
 
 export const SELF_UPDATE_USAGE = 'Usage: phm node self-update [--owner <scope>] [--target <x.y.z>] [--json]\n' +
-  'Plan only: reports which pool nodes run a different phm build than --target (default: this machine). Never updates anything.\n' +
+  'Plan only: reports which nodes run a different phm build than --target (default: this machine). Never updates anything.\n' +
   'With --json every failure prints {"schemaVersion":1,"command":"self-update","error":{"code","message","fix"}} on stdout.';
 
 export interface SelfUpdateDeps {
-  /** Pool-visible nodes for an owner scope; defaults to the configured pool, else the local registry. */
+  /** Nodes for an owner scope; defaults to the configured pool, else the local registry. */
   nodes?: (owner: string | null) => Promise<NodeView[]>;
   localVersion?: () => string | null;
+  /** Topology the steps describe. Only consulted when `nodes` is injected —
+   *  the default path detects pool vs standalone itself. Defaults to 'pool',
+   *  the topology the drift steps were written for. */
+  topology?: SelfUpdateTopology;
 }
 
-async function defaultNodes(owner: string | null): Promise<NodeView[]> {
+async function defaultNodes(owner: string | null): Promise<{ nodes: NodeView[]; topology: SelfUpdateTopology }> {
   const { readPoolConfig, callPool } = await import('../core/drive/nodes/pool-host.js');
   const pool = (await import('./node-pool.js')).hasNodePool() ? readPoolConfig() : null;
   const scope = owner ?? pool?.owner;
   if (!scope) throw new Error('--owner is required without a configured node pool');
-  if (pool) return (callPool(pool, 'status', ['--owner', scope]).result['nodes'] as NodeView[] | undefined) ?? [];
+  if (pool) return { nodes: (callPool(pool, 'status', ['--owner', scope]).result['nodes'] as NodeView[] | undefined) ?? [], topology: 'pool' };
   const [{ DriveNodes, LocalNodesStore }, { ashlrHome }, { canonicalPath, privateDirectory }, { join }] = await Promise.all([
     import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'), import('../core/universe/artifacts.js'), import('node:path')]);
-  return new DriveNodes({ transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) }).view([scope]).nodes;
+  const nodes = new DriveNodes({ transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) }).view([scope]).nodes;
+  return { nodes, topology: 'standalone' };
 }
 
 export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {}): Promise<number> {
@@ -46,12 +52,18 @@ export async function cmdNodeSelfUpdate(args: string[], deps: SelfUpdateDeps = {
   const target = values.get('--target') ?? (deps.localVersion ?? localPhmVersion)();
   if (target !== null && !/^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.-]*)?$/.test(target)) return fail('--target must look like 3.30.34.');
   try {
-    const nodes = await (deps.nodes ?? defaultNodes)(owner);
-    const plan = planNodeSelfUpdate(nodes, target);
+    const resolved = deps.nodes
+      ? { nodes: await deps.nodes(owner), topology: deps.topology ?? 'pool' }
+      : await defaultNodes(owner);
+    const plan = planNodeSelfUpdate(resolved.nodes, target, resolved.topology);
     if (json) console.log(JSON.stringify({ command: 'self-update', ...plan }));
     else {
       console.log(`target: ${plan.target ?? 'unknown'} (plan only)`);
-      for (const n of plan.nodes) console.log(`node ${n.nodeId} ${n.live ? 'live' : 'expired'} version=${n.version ?? 'unreported'} slots=${n.slots ?? '-'} ${n.status}`);
+      // slots is the advertised admission bound, the same field `phm node
+      // status` prints: a reported number, or 'unbounded' when none was ever
+      // reported — an absent bound is legacy routing, not a measured zero, so
+      // it must not read as the '-' placeholder an empty list uses.
+      for (const n of plan.nodes) console.log(`node ${n.nodeId} ${n.live ? 'live' : 'expired'} version=${n.version ?? 'unreported'} slots=${n.slots ?? 'unbounded'} ${n.status}`);
       plan.steps.forEach((s, i) => console.log(`${i + 1}. ${s}`));
     }
     return 0;

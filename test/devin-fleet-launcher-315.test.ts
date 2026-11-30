@@ -381,6 +381,54 @@ describe('runDevinFleetTick', () => {
     expect(await runDevinFleetTick(deps({ laneAdvisor: () => ({ lane: 'cloud', confidence: 7 } as never) }))).toMatchObject({ outcome: 'launched' });
   });
 
+  it('a doneWhen-satisfied item is skipped without a session; the next clean item launches', async () => {
+    appendUserBacklogItems([item({ id: 'already-done', title: 'Fix the closed issue', area: 'bug', priority: 1, doneWhen: { issue: 42 } })]);
+    const checked: string[] = [];
+    const result = await runDevinFleetTick(deps({
+      doneCheck: async (entry) => {
+        checked.push(entry.id);
+        return entry.id === 'already-done' ? 'satisfied' : 'open';
+      },
+    }));
+    expect(result).toMatchObject({ outcome: 'launched', itemId: 'leader-memo-1-0' });
+    // Only the doneWhen-bearing item was checked; the clean pick needs no read.
+    expect(checked).toEqual(['already-done']);
+    expect(creates()).toHaveLength(1);
+  });
+
+  it('holds no-work naming the item when every candidate\'s doneWhen already holds', async () => {
+    appendUserBacklogItems([item({ id: 'leader-memo-1-0', area: 'leader', priority: 2, doneWhen: { issue: 42 } })]);
+    const result = await runDevinFleetTick(deps({ doneCheck: async () => 'satisfied' }));
+    expect(result).toMatchObject({ outcome: 'held', code: 'no-work', reason: expect.stringMatching(/leader-memo-1-0 already satisfied on the default branch/) });
+    expect(creates()).toEqual([]);
+  });
+
+  it.each(['open', 'unknown'] as const)('a doneWhen verdict of %s still launches (fail-open, the cloud lane\'s rule)', async (verdict) => {
+    appendUserBacklogItems([item({ id: 'leader-memo-1-0', area: 'leader', priority: 2, doneWhen: { issue: 42 } })]);
+    const result = await runDevinFleetTick(deps({ doneCheck: async () => verdict }));
+    expect(result).toMatchObject({ outcome: 'launched', itemId: 'leader-memo-1-0' });
+    expect(creates()).toHaveLength(1);
+  });
+
+  it('a throwing doneCheck fails open like an unknown read, and the advisor is never asked about a satisfied item', async () => {
+    appendUserBacklogItems([item({ id: 'leader-memo-1-0', area: 'leader', priority: 2, doneWhen: { issue: 42 } })]);
+    expect(await runDevinFleetTick(deps({ doneCheck: () => Promise.reject(new Error('gh down')) })))
+      .toMatchObject({ outcome: 'launched', itemId: 'leader-memo-1-0' });
+    resetDevinFleetLauncherForTest();
+    rmSync(devinHome(), { recursive: true, force: true });
+    await storeDevinKey(FAKE_KEY, { run: keychain.run, platform: 'darwin' });
+    writeDevinConnection({ orgId: FAKE_ORG, principal: 'service_user', principalName: 'Ashlr Verse', keyStore: 'keychain', connectedAt: new Date().toISOString() });
+    updateDevinBudget({ acuBudgetTotal: 100, maxAcuPerDay: 60, reserveAcu: 10, maxAcuPerSession: 10 });
+    appendUserBacklogItems([item({ id: 'already-done', title: 'Fix the closed issue', area: 'bug', priority: 1, doneWhen: { issue: 42 } })]);
+    const asked: string[] = [];
+    const result = await runDevinFleetTick(deps({
+      doneCheck: async (entry) => entry.id === 'already-done' ? 'satisfied' : 'open',
+      laneAdvisor: (q) => { asked.push(q.itemId); return { lane: 'devin', confidence: 0.9 }; },
+    }));
+    expect(result).toMatchObject({ outcome: 'launched', itemId: 'leader-memo-1-0' });
+    expect(asked).toEqual(['leader-memo-1-0']);
+  });
+
   it('a recognized partial inventory holds before selecting or contacting work', async () => {
     const nextItem = vi.fn();
     expect(await runDevinFleetTick(deps({ taskInventory: () => ({ tasks: [], sourceState: 'unavailable' }),

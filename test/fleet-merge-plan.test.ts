@@ -166,6 +166,25 @@ it('keeps closed-origin references out of proposals', () => {
   expect(supersededOpenPrs([mk(200, { title: 'bridge: RQ-FIX-PHANTOM-199' })], 'ashlrai/phantom').proposals).toEqual([]);
 });
 
+it('never lets a draft PR supersede through a "superseded by" body claim', () => {
+  const mk = (number: number, over: Partial<MergePlanPr> = {}): MergePlanPr => ({
+    ...ghRow({ number, title: `bridge: X-${number}` }),
+    state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false,
+    checks: [], autoMerge: null, headSha: null, files: [], url: null,
+    ...over,
+  } as unknown as MergePlanPr);
+  const prs = [
+    mk(100),
+    mk(101, { body: 'superseded by #102', hasBody: true }),
+    mk(102, { isDraft: true }),
+  ];
+  const { edges, closedRefs } = reworkEdges(prs, 'ashlrai/phantom');
+  expect(edges).toEqual([]);
+  expect(closedRefs).toBe(1);
+  const { proposals } = supersededOpenPrs(prs, 'ashlrai/phantom');
+  expect(proposals).toEqual([]);
+});
+
 it('CLI emits the scoreboard from a piped snapshot and honours --previous', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'merge-plan-'));
   try {

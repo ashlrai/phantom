@@ -173,6 +173,34 @@ describe('join', () => {
     expect(() => joinOrg(o3, { member: 'newbie', machine: 'n-mac', optIn: [] }, { dir }))
       .toThrow(/Declared machines: none/);
   });
+  it('names the org.toml fields the leader must declare on identity refusals', () => {
+    const dir = tmp();
+    const o = org();
+    // A declarable member+machine pair gets the full [[members]] entry guidance.
+    expect(() => joinOrg(o, { member: 'ghost', machine: 'ghost-mac', optIn: [] }, { dir }))
+      .toThrow(/before join\. The leader adds a \[\[members\]\] entry — id "ghost", a name and a role — with "ghost-mac" under its machines and each offered lane under its contributions\./);
+    // An undeclared machine names the field it joins under the known member.
+    expect(() => joinOrg(o, { member: 'evan-deloria', machine: 'evan-laptop', optIn: [] }, { dir }))
+      .toThrow(/add this machine to org\.toml\. It is id "evan-laptop" under evan-deloria's machines list\./);
+    // An undeclared lane names the contribution fields under the member.
+    expect(() => joinOrg(o, { member: 'evan-deloria', machine: 'evan-mac', optIn: [{ lane: 'devin' }] }, { dir }))
+      .toThrow(/add the contribution in org\.toml\. It is lane "devin" with a share \(0-100\) under evan-deloria's contributions\./);
+  });
+  it('omits the add-this guidance when an id could never be declared', () => {
+    const dir = tmp();
+    const o = org();
+    const messageOf = (fn: () => unknown): string => { try { fn(); } catch (e) { return String(e); } return ''; };
+    // orgIdSchema ids only: quoting an undeclarable id would teach a broken edit.
+    expect(messageOf(() => joinOrg(o, { member: 'Bad ID!', machine: 'm!', optIn: [] }, { dir })))
+      .not.toContain('The leader adds');
+    expect(messageOf(() => joinOrg(o, { member: 'evan-deloria', machine: 'BAD!', optIn: [] }, { dir })))
+      .not.toContain('It is id');
+    expect(messageOf(() => joinOrg(o, { member: 'evan-deloria', machine: 'evan-mac', optIn: [{ lane: 'BAD!' }] }, { dir })))
+      .not.toContain('It is lane');
+    // A valid member beside an undeclarable machine still gets no member snippet.
+    expect(messageOf(() => joinOrg(o, { member: 'ghost', machine: 'BAD!', optIn: [] }, { dir })))
+      .not.toContain('The leader adds');
+  });
   it('replaces the whole record and names the lanes a re-join dropped', () => {
     const dir = tmp();
     const o = org();
@@ -301,13 +329,24 @@ describe('cmdOrg', () => {
     vi.stubEnv('ASHLR_HOME', home);
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
+      const orgToml = join(home, 'org.toml');
       expect(await cmdOrg(['plan', '--queue', join(home, 'unread-queue.json'), '--json'])).toBe(0);
+      // `message` carries the same remediation text mode prints — a --json
+      // consumer must not dead-end on nulls with no way to get an org.toml.
+      const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
       expect(JSON.parse(log.mock.lastCall![0])).toEqual({
         schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
+        file: orgToml, message: guidance,
       });
       expect(await cmdOrg(['plan'])).toBe(0);
-      expect(log).toHaveBeenLastCalledWith('Team org not configured; planning skipped.');
+      expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`);
+      // --file names the probed path, not the default: the skip reports the
+      // override the caller actually passed.
+      const override = join(home, 'elsewhere', 'org.toml');
+      expect(await cmdOrg(['plan', '--file', override, '--json'])).toBe(0);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ state: 'not-configured', file: override,
+        message: expect.stringContaining(`No org file at ${override}`) });
       expect(await cmdOrg(['plan', '--queue', '--json'])).toBe(1);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1', error: { code: 'rejected' } });
     } finally { vi.unstubAllEnvs(); }
@@ -455,6 +494,27 @@ describe('cmdOrg', () => {
     vi.unstubAllEnvs();
   });
 
+  it('join carries the record-delivery step as next in JSON and as the text last line', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const base = ['join', '--file', file, '--member', 'evan-deloria', '--machine', 'evan-mac', '--lane', 'claude=20'];
+    // The opt-in only counts once the record file reaches the leader's joins
+    // directory — a step text mode always printed but --json never carried,
+    // so an agent consumer had to re-run in text mode to learn it. `next` is
+    // the same follow-up slot org.init uses.
+    expect(await cmdOrg([...base, '--json'])).toBe(0);
+    const reply = JSON.parse(logs.pop()!);
+    expect(reply.schema).toBe('org.join.v1');
+    expect(reply.next).toBe(`Copy ${reply.recordFile} into the leader's joins directory to count this machine.`);
+    expect(reply.next).toContain(reply.recordFile);
+    expect(await cmdOrg(base)).toBe(0);
+    const text = logs.pop()!;
+    expect(text.trimEnd().endsWith(reply.next)).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
   it('join without --machine hands back the runnable fix or names the declared machines', async () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const logs: string[] = [];
@@ -566,6 +626,10 @@ describe('cmdOrg', () => {
     const init = JSON.parse(logs.pop()!);
     expect(init).toMatchObject({ schema: 'org.init.v1', file, leader: 'ada', member: 'ada', machine: 'ada-mac' });
     expect(init.lanes).toEqual([{ lane: 'claude', share: 100 }, { lane: 'devin', share: 20 }]);
+    // JSON carries the same opt-in command text mode prints: init declares the
+    // lanes but joins nothing, so `next` is the runnable step that opts this
+    // machine in — an agent consumer need not re-run in text mode to find it.
+    expect(init.next).toBe('phm org join --member ada --machine ada-mac --lane claude --lane devin --json');
     // The written file is a valid org the other verbs accept.
     expect(await cmdOrg(['show', '--file', file, '--json'])).toBe(0);
     expect(JSON.parse(logs.pop()!).org.leader).toBe('ada');
@@ -605,6 +669,46 @@ describe('cmdOrg', () => {
       ['claude,', 'needs a lane name'],
     ] as const) {
       expect(await cmdOrg(['join', '--file', file, '--member', 'ada', '--machine', 'ada-mac', '--lane', lane, '--json']), lane).toBe(1);
+      expect(JSON.parse(logs.pop()!).error.message).toContain(said);
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('accepts --flag=value spellings on join, init, show and plan', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    // --lane=codex-personal=20 is flag '--lane' with value 'codex-personal=20':
+    // the value's own '=' survives the flag split, so the opt-in lands at 20%.
+    expect(await cmdOrg(['join', `--file=${file}`, '--member=mason-scofield', '--machine=sco-mac',
+      '--lane=codex-personal=20', '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).record.lanes).toEqual([{ lane: 'codex-personal', share: 20 }]);
+    // Mixed spellings parse identically; --agent's <id>:<lane> value is inline too.
+    const initFile = join(home, 'org.toml');
+    expect(await cmdOrg(['init', `--file=${initFile}`, '--member', 'ada', '--machine=ada-mac', '--name=Ada',
+      '--lane=claude=100', '--lane', 'devin=50', '--agent=ada-claude:claude', '--json'])).toBe(0);
+    const init = JSON.parse(logs.pop()!);
+    expect(init).toMatchObject({ member: 'ada', machine: 'ada-mac' });
+    expect(init.lanes).toEqual([{ lane: 'claude', share: 100 }, { lane: 'devin', share: 50 }]);
+    expect(init.agents).toEqual([{ id: 'ada-claude', lane: 'claude', machine: 'ada-mac',
+      roles: ['implementer'], reports_to: 'ada' }]);
+    // show and plan read the same --file/--queue spellings.
+    expect(await cmdOrg(['show', `--file=${file}`, '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).schema).toBe('org.show.v1');
+    const queue = join(home, 'jobs.json');
+    writeFileSync(queue, '[{"id":"RQ-1","priority":3,"costPct":2,"lane":"claude"}]\n');
+    expect(await cmdOrg(['plan', `--file=${file}`, `--queue=${queue}`, '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).schema).toBe('org.plan.v1');
+    // A repeated flag across spellings is still a duplicate, and = with no
+    // value is a missing value — never an empty member or lane name.
+    for (const [args, said] of [
+      [['join', `--file=${file}`, '--member=evan-deloria', '--member', 'mason-wyatt', '--machine=evan-mac', '--json'], 'more than once'],
+      [['join', `--file=${file}`, '--member=', '--machine=evan-mac', '--json'], '--member needs a value'],
+      [['join', `--file=${file}`, '--member=evan-deloria', '--machine=evan-mac', '--lane=', '--json'], '--lane needs a value'],
+      [['show', `--file=${file}`, '--file', file, '--json'], 'more than once'],
+    ] as const) {
+      expect(await cmdOrg([...args]), args.join(' ')).toBe(1);
       expect(JSON.parse(logs.pop()!).error.message).toContain(said);
     }
     vi.unstubAllEnvs();
@@ -816,6 +920,54 @@ describe('cmdOrg', () => {
     const text = logs.pop()!;
     expect(text).toContain('held ada/devin: not opted in');
     expect(text).toContain('phm org join --member ada --machine ada-mac-a --lane claude=50 --lane devin');
+    vi.unstubAllEnvs();
+  });
+
+  it('ignores malformed join records instead of breaking org reads and plans', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const file = 'docs/examples/org.toml';
+    const dir = join(home, 'org', 'joins');
+    mkdirSync(dir, { recursive: true });
+    // Records are copied between machines by hand, so a truncated or edited
+    // file can sit in the joins directory. Each of these must opt nothing in:
+    // before the schema check a null lane crashed org show/plan on '.lane',
+    // a non-numeric share poisoned plan budgets with NaN (null in --json), and
+    // a corrupt prior crashed the re-join after it had already written.
+    const corrupt: [string, string][] = [
+      ['null-lane.json', '{"v":1,"member":"evan-deloria","machine":"evan-mac","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[null]}'],
+      ['string-share.json', '{"v":1,"member":"mason-wyatt","machine":"mason-mac","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[{"lane":"claude","share":"lots"}]}'],
+      ['missing-share.json', '{"v":1,"member":"mason-wyatt","machine":"mason-mac-2","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[{"lane":"claude"}]}'],
+      ['missing-machine.json', '{"v":1,"member":"evan-deloria","joinedAt":"2026-11-09T00:00:00.000Z","lanes":[{"lane":"claude","share":10}]}'],
+      ['bad-joined-at.json', '{"v":1,"member":"evan-deloria","machine":"evan-mac-2","joinedAt":"soon","lanes":[{"lane":"claude","share":10}]}'],
+      ['truncated.json', '{"v":1,"member":"evan-deloria","machine":"evan'],
+    ];
+    for (const [name, text] of corrupt) writeFileSync(join(dir, name), text);
+    expect(readJoins()).toEqual([]);
+    // show and plan answer normally with only malformed records present.
+    expect(await cmdOrg(['show', '--file', file, '--json'])).toBe(0);
+    expect(JSON.parse(logs.pop()!).joins).toEqual([]);
+    expect(await cmdOrg(['plan', '--file', file, '--json'])).toBe(0);
+    const empty = JSON.parse(logs.pop()!);
+    expect(empty.budgets).toEqual([]);
+    expect(empty.held.length).toBeGreaterThan(0);
+    // A valid record beside the corrupt ones still counts, with real numbers.
+    writeFileSync(join(dir, 'mason-scofield.sco-mac.json'), JSON.stringify({
+      v: 1, member: 'mason-scofield', machine: 'sco-mac', joinedAt: '2026-11-09T00:00:00.000Z',
+      lanes: [{ lane: 'codex-personal', share: 20 }] }));
+    expect(readJoins().map(j => `${j.member}/${j.machine}`)).toEqual(['mason-scofield/sco-mac']);
+    expect(await cmdOrg(['plan', '--file', file, '--json'])).toBe(0);
+    const budget = JSON.parse(logs.pop()!).budgets.find((b: { member: string }) => b.member === 'mason-scofield');
+    expect(budget).toMatchObject({ lane: 'codex-personal', share: 20, budgetPct: 5 });
+    // A corrupt record at the re-join's own path is replaced cleanly: it opts
+    // nothing in, so there is nothing valid to report as dropped.
+    writeFileSync(join(dir, 'mason-scofield.sco-mac.json'), corrupt[0]![1].replace('evan-deloria', 'mason-scofield').replace('evan-mac', 'sco-mac'));
+    expect(await cmdOrg(['join', '--file', file, '--member', 'mason-scofield', '--machine', 'sco-mac',
+      '--lane', 'codex-personal=10', '--json'])).toBe(0);
+    const reply = JSON.parse(logs.pop()!);
+    expect(reply.record.lanes).toEqual([{ lane: 'codex-personal', share: 10 }]);
+    expect(reply.droppedLanes).toEqual([]);
     vi.unstubAllEnvs();
   });
 });

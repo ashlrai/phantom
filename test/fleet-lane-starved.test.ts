@@ -395,6 +395,46 @@ describe('lanes read: starved object', () => {
     expect(snap.starved.open_rows).toBe(2);
     expect(snap.sources.queue).toMatchObject({ state: 'healthy', unhinted: 2 });
   });
+
+  it('marks a lane drained when the budget credits meter is spent, not just the weekly percent', async () => {
+    const root = await scratch();
+    const queueDir = join(root, 'queue');
+    await mkdir(queueDir, { recursive: true });
+    await writeFile(join(queueDir, 'ready.tsv'), [
+      'id\tstatus\tpool',
+      'RQ-A\tREADY\tcodex-personal',
+      'RQ-B\tREADY\tcodex-personal',
+      'RQ-C\tREADY\tcodex-personal',
+    ].join('\n'));
+    await writeFile(join(queueDir, 'slots.json'), JSON.stringify({
+      claude: { target: 8, floor: 8, ceiling: 12 },
+      'codex-personal': { target: 20, floor: 0, ceiling: 20 },
+    }), { mode: 0o600 });
+    // The launch gate reads min(remaining_pct, credits_remaining): credits at
+    // zero spend the lane even though 76% of the weekly window remains, and
+    // the gate applies no freshness gate of its own.
+    await writeFile(join(queueDir, 'status.json'), JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: {
+        claude: { running: 0, target: 8, queued: 0, held: false },
+        'codex-personal': { running: 0, target: 20, queued: 3, held: false },
+      },
+      budget: {
+        'codex-personal': {
+          weekly_used_pct: 24, credits_remaining: 0, stale: true,
+          observed_at: minutesAgo(600), reset_at: '2026-11-26T01:07:34+00:00',
+        },
+      },
+    }));
+    const snap = await getFleetLaneSnapshot({
+      queueDir, budgetsDir: join(root, 'budgets'), usageLogPaths: [], now: () => new Date(NOW), starvedStateDir: root,
+    });
+    const codex = snap.lanes.find(lane => lane.lane === 'codex-personal')!;
+    expect(codex.health.state).toBe('drained');
+    expect(snap.starved.lanes['codex-personal']).toMatchObject({ free_slots: 0, ready_rows: 3, starved: false });
+    expect(snap.starved.lanes.claude).toMatchObject({ free_slots: 8, ready_rows: 0, starved: true });
+    expect(snap.starved.waiting_elsewhere).toBe(3);
+  });
 });
 
 describe('phm fleet starved', () => {

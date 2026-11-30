@@ -1268,7 +1268,17 @@ export async function observeTrain(
       name: text(item?.name) ?? '', body: text(item?.body) ?? '', created_at: text(item?.created_at), assets,
     };
   });
-  const pulls = await pages(read, `repos/${REPOSITORY}/pulls?state=open`);
+  // The repo carries over a thousand open pull requests, past the 1000-result
+  // listing cap, so list only the open pulls on release-please branches.
+  const refRows = await read(`repos/${REPOSITORY}/git/matching-refs/heads/release-please--`);
+  if (!Array.isArray(refRows)) throw new Error('incomplete release inventory');
+  const pulls: unknown[] = [];
+  for (const row of refRows) {
+    const name = text(record(row)?.ref)?.replace(/^refs\/heads\//, '');
+    if (!name?.startsWith('release-please--')) continue;
+    const head = encodeURIComponent(`${REPOSITORY.split('/')[0]}:${name}`);
+    pulls.push(...await pages(read, `repos/${REPOSITORY}/pulls?state=open&head=${head}`));
+  }
   const candidates = pulls.filter((row) => {
     const item = record(row);
     const title = text(item?.title) ?? '';

@@ -42,6 +42,14 @@
         "responses": { "200": { "$ref": "#/components/responses/FleetJobWindowV1" }, "default": { "$ref": "#/components/responses/Error" } }
       }
     },
+    "/api/fleet/releases": {
+      "get": {
+        "operationId": "listFleetReleases", "tags": ["fleet"],
+        "summary": "Release cadence verdicts plus per-repo release status (ReleasesReport + releaseRepos).",
+        "description": "The release-cadence report `phm release status --json` shares — dueWhen, verdict counts, per-repo cadence rows and the single most-overdue next action — beside releaseRepos, the installed-build per-repo release status. Read-only; this report never tags or publishes.",
+        "responses": { "200": { "description": "Release cadence report and per-repo release status" }, "default": { "description": "Request rejected or service unavailable" } }
+      }
+    },
     "/api/inbox/{proposalId}/approve": {
       "post": {
         "operationId": "approveInboxProposal", "tags": ["inbox"],
@@ -114,7 +122,7 @@
         "responses": { "201": { "description": "Job written" }, "default": { "description": "Request rejected or service unavailable" } } }
     },
     "/api/verse/agent-bus": {
-      "get": { "operationId": "listAgentBus", "summary": "Read a cursor page of agent bus messages.", "description": "Optional filters apply the same shared bus page rules `phm comms bus read` and `fleet_bus_inbox` use: `to`/`from`/`excludeFrom` resolve routing labels through the agent identity registry, `id`/`inReplyTo` are exact own-field matches, `priority` is P0-P3, `kind` is a protocol kind, `topic` a topic name or `ns.*` prefix, `thread`/`job`/`bodyKind`/`channel`/`result`/`contains` are the shared body and address matches, and `since`/`before` take 15m, 2h, 1d, epoch ms or ISO cutoffs on the receipt time. The limit counts scanned records before filtering, so an unmatched page still advances nextCursor.", "parameters": [{ "name": "after", "in": "query", "schema": { "type": "integer", "minimum": 0 } }, { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }, { "name": "to", "in": "query", "schema": { "type": "string" } }, { "name": "from", "in": "query", "schema": { "type": "string" } }, { "name": "excludeFrom", "in": "query", "schema": { "type": "string" } }, { "name": "id", "in": "query", "schema": { "type": "string" } }, { "name": "inReplyTo", "in": "query", "schema": { "type": "string" } }, { "name": "priority", "in": "query", "schema": { "type": "string", "enum": ["P0", "P1", "P2", "P3"] } }, { "name": "kind", "in": "query", "schema": { "type": "string", "enum": ["task", "result", "review", "status", "question"] } }, { "name": "topic", "in": "query", "schema": { "type": "string" } }, { "name": "thread", "in": "query", "schema": { "type": "string" } }, { "name": "job", "in": "query", "schema": { "type": "string" } }, { "name": "channel", "in": "query", "schema": { "type": "string" } }, { "name": "bodyKind", "in": "query", "schema": { "type": "string" } }, { "name": "result", "in": "query", "schema": { "type": "string", "enum": ["reserved", "admitted", "complete", "failed"] } }, { "name": "since", "in": "query", "schema": { "type": "string" } }, { "name": "before", "in": "query", "schema": { "type": "string" } }, { "name": "contains", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Bus page" }, "default": { "description": "Request rejected or service unavailable" } } },
+      "get": { "operationId": "listAgentBus", "summary": "Read a cursor page of agent bus messages.", "description": "Optional filters apply the same shared bus page rules `phm comms bus read` and `fleet_bus_inbox` use: `to`/`from`/`excludeFrom` resolve routing labels through the agent identity registry, `with` keeps only the two-way exchange the `to` agent and one peer name (requiring `to`), `id`/`inReplyTo` are exact own-field matches, `priority` is P0-P3, `kind` is a protocol kind, `topic` a topic name or `ns.*` prefix, `thread`/`job`/`bodyKind`/`channel`/`result`/`contains` are the shared body and address matches, and `since`/`before` take 15m, 2h, 1d, epoch ms or ISO cutoffs on the receipt time. The limit counts scanned records before filtering, so an unmatched page still advances nextCursor. The page reads the tolerant retained-store scan: a damaged row is skipped and counted in `skipped` rather than failing the page.", "parameters": [{ "name": "after", "in": "query", "schema": { "type": "integer", "minimum": 0 } }, { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }, { "name": "to", "in": "query", "schema": { "type": "string" } }, { "name": "from", "in": "query", "schema": { "type": "string" } }, { "name": "excludeFrom", "in": "query", "schema": { "type": "string" } }, { "name": "with", "in": "query", "schema": { "type": "string" } }, { "name": "id", "in": "query", "schema": { "type": "string" } }, { "name": "inReplyTo", "in": "query", "schema": { "type": "string" } }, { "name": "priority", "in": "query", "schema": { "type": "string", "enum": ["P0", "P1", "P2", "P3"] } }, { "name": "kind", "in": "query", "schema": { "type": "string", "enum": ["task", "result", "review", "status", "question"] } }, { "name": "topic", "in": "query", "schema": { "type": "string" } }, { "name": "thread", "in": "query", "schema": { "type": "string" } }, { "name": "job", "in": "query", "schema": { "type": "string" } }, { "name": "channel", "in": "query", "schema": { "type": "string" } }, { "name": "bodyKind", "in": "query", "schema": { "type": "string" } }, { "name": "result", "in": "query", "schema": { "type": "string", "enum": ["reserved", "admitted", "complete", "failed"] } }, { "name": "since", "in": "query", "schema": { "type": "string" } }, { "name": "before", "in": "query", "schema": { "type": "string" } }, { "name": "contains", "in": "query", "schema": { "type": "string" } }], "responses": { "200": { "description": "Bus page" }, "default": { "description": "Request rejected or service unavailable" } } },
       "post": { "operationId": "postAgentBus", "summary": "Append an agent bus envelope.", "x-phantom-step-up": false, "security": [{ "mutationToken": [] }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["id", "from", "to", "priority", "ttl", "body"], "properties": { "id": { "$ref": "#/components/schemas/BusToken" }, "from": { "$ref": "#/components/schemas/BusToken" }, "to": { "$ref": "#/components/schemas/BusToken" }, "priority": { "type": "string", "enum": ["P0", "P1", "P2", "P3"] }, "ttl": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }, "body": {}, "channel": { "type": "string", "enum": ["bus", "slack", "imessage", "email", "telegram", "handoff"] }, "channel_ref": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" }, "sender": { "type": "object", "additionalProperties": false, "required": ["agent_id", "vendor", "human", "team"], "properties": { "agent_id": { "$ref": "#/components/schemas/BusToken" }, "vendor": { "$ref": "#/components/schemas/BusToken" }, "human": { "type": "boolean" }, "team": { "type": "boolean" } } }, "external": { "type": "boolean" }, "origin_bridge": { "$ref": "#/components/schemas/BusToken" } }, "dependentRequired": { "channel": ["channel_ref", "sender", "external"], "channel_ref": ["channel", "sender", "external"], "sender": ["channel", "channel_ref", "external"], "external": ["channel", "channel_ref", "sender"], "origin_bridge": ["channel", "channel_ref", "sender", "external"] }, "description": "Routing labels do not authenticate identities. A sender outside the team requires external=true. The complete JSON envelope is limited to 65536 bytes and depth 32." } } } },
         "responses": { "201": { "description": "Envelope posted" }, "200": { "description": "Duplicate envelope" }, "default": { "description": "Request rejected or service unavailable" } } }
@@ -379,6 +387,14 @@
         "responses": { "200": { "$ref": "#/components/responses/FleetSnapshot" }, "default": { "$ref": "#/components/responses/Error" } }
       }
     },
+    "/api/verse/fleet/admission": {
+      "get": {
+        "operationId": "getFleetAdmission", "tags": ["fleet"],
+        "summary": "Fleet start admission status (FleetStartStatus).",
+        "description": "The engine launch gate's current verdict — state blocked, settling, open or unknown with reason, summary, load averages, running-count caps and settle timing — whether new fleet work may start; an observation that cannot prove open reports unknown, never guessed open.",
+        "responses": { "200": { "description": "Fleet start admission status" }, "default": { "description": "Request rejected or service unavailable" } }
+      }
+    },
     "/api/verse/fleet/control": {
       "get": {
         "operationId": "getFleetControlState", "tags": ["fleet-control"],
@@ -562,6 +578,17 @@
         "responses": { "200": { "$ref": "#/components/responses/FleetQueueV1" }, "default": { "$ref": "#/components/responses/Error" } }
       }
     },
+    "/api/verse/fleet/memory/host-load": {
+      "get": {
+        "operationId": "getFleetHostLoad", "tags": ["fleet"],
+        "summary": "Host load report by group (host.load.v1).",
+        "description": "What is loading this host — the same HostLoadReport `phm host load --json` prints: state known, partial or unknown, load1, cores, job roots, process and CPU totals, the plain-words summary line, per-group items and producer ownership with the admission guard's state. `by=tree` adds the per-tree breakdown (`phm host load --by-tree`); the remote gateway admits the bare read only.",
+        "parameters": [
+          { "name": "by", "in": "query", "schema": { "type": "string" }, "description": "tree requests the per-tree process breakdown; omitted or any other value returns the group report. Hub-local: the remote gateway admits only the bare path." }
+        ],
+        "responses": { "200": { "description": "Host load report" }, "default": { "description": "Request rejected or service unavailable" } }
+      }
+    },
     "/api/verse/fleet/runs": {
       "get": {
         "operationId": "getFleetRuns", "tags": ["fleet"],
@@ -573,6 +600,7 @@
       "get": {
         "operationId": "readFleetInbox", "tags": ["fleet"],
         "summary": "Recent operator inbox entries (FleetInboxReadV1, or null when the inbox is missing).",
+        "description": "Filters apply across the whole bounded 256 KiB inbox tail before `limit` slices the page, so a match older than the newest entries still answers. `tailTruncated` marks a file that exceeded that tail (older entries were never observed) and `matched`/`omitted` count the filter-passing entries the page left out — each present only when it hides something.",
         "parameters": [
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } },
           { "name": "source", "in": "query", "schema": { "type": "string", "pattern": "^[A-Za-z0-9 ._-]{1,40}$" }, "description": "Optional source label filter (case-insensitive); requires `limit`." },
@@ -593,6 +621,14 @@
           "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "Remote gateway bound (UTF-8 bytes); the hub itself allows 6000 characters after trimming." }, "source": { "type": "string", "pattern": "^[A-Za-z0-9 ._-]{1,40}$" }, "requestId": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "Optional client-minted idempotency key: one per composed message. A repeat reposts the same id and the hub replays the first response without appending again." } } } } }
         },
         "responses": { "201": { "$ref": "#/components/responses/FleetInboxPostResult" }, "default": { "$ref": "#/components/responses/Error" } }
+      }
+    },
+    "/api/verse/fleet/yield": {
+      "get": {
+        "operationId": "getFleetYield", "tags": ["fleet"],
+        "summary": "Per-family launch yield over the trailing 24 hours (FamilyYieldReport).",
+        "description": "Precise launch families ranked by merged-per-launch with recurring empty-token recommendations, wasted-token subtotals and stop families — the same report `phm fleet yield --json` prints; counts the ledger cannot prove stay null, never an invented 0. Read-only.",
+        "responses": { "200": { "description": "Family yield report" }, "default": { "description": "Request rejected or service unavailable" } }
       }
     },
     "/api/verse/leader": {

@@ -11,6 +11,7 @@ import { CHANNEL_IDS, type ChannelAdapter, type ChannelId, type DeliverResult } 
 import { getChannelAdapter, listChannelRegistry } from '../agents/channel-registry.js';
 import { readLocalSendPolicy } from '../agents/send-gate.js';
 import { createDraft } from '../cos/drafts.js';
+import { scrubSecrets } from '../util/scrub.js';
 import { COMMS_AGENT_ROLE } from './role.js';
 import {
   decideSend, readKillState, readPauseState,
@@ -139,7 +140,7 @@ async function rememberDraft(runsDir: string, attempt: SendAttempt, at: string, 
   // One pending record per unique reply: a repeated pass over the same kept
   // message must not append a second draft or owner notice. A 'sent' record
   // does not block a fresh pending draft for the same reply.
-  const recorded = await listDrafts(runsDir);
+  const recorded = (await listDrafts(runsDir)).drafts;
   if (!recorded.some(row => row.id === draft.id && row.status === 'pending')) {
     await appendDraft(runsDir, draft);
     await appendOwnerNotice(runsDir, {
@@ -168,7 +169,7 @@ async function rememberDraft(runsDir: string, attempt: SendAttempt, at: string, 
 async function resolveSentDraft(runsDir: string, attempt: SendAttempt, at: string, messageId: string): Promise<void> {
   try {
     const id = draftId(attempt);
-    const recorded = (await listDrafts(runsDir)).find(row => row.id === id);
+    const recorded = (await listDrafts(runsDir)).drafts.find(row => row.id === id);
     if (recorded?.status === 'sent') return;
     const draft: CommsDraft = recorded ?? {
       id,
@@ -278,7 +279,7 @@ export async function runCommsAgent(options: CommsRunOptions): Promise<CommsRunR
   // A draft already marked sent — by an approved pass or an earlier run —
   // resolves its message without another delivery attempt; the sent record
   // is the only per-reply delivery evidence this store keeps.
-  const sentDraftIds = new Set((await listDrafts(options.runsDir))
+  const sentDraftIds = new Set((await listDrafts(options.runsDir)).drafts
     .filter(draft => draft.status === 'sent').map(draft => draft.id));
   const resolved = new Set<string>();
   const sends: CommsRunReport['sends'] = [];
@@ -407,11 +408,21 @@ export async function commsStatus(runsDir: string, deps: {
       summaries: TriageSummary[] | null;
     } | null;
   };
+  /** Damaged records each tolerant append-only store skipped while the
+   * counts above were read — `drafts` (drafts.jsonl), `sendLog`
+   * (send-log.jsonl) and `runJournal` (runs.jsonl). A nonzero count means
+   * the matching count covers verified rows only — a floor, never the
+   * complete store; null when that store could not be read at all (its
+   * count is already null — unknown stays unknown). */
+  skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null };
 }> {
-  const [inbox, drafts, sends, approvals, journal] = await Promise.all([
+  const [inbox, draftsRead, sendLogRead, approvals, journal] = await Promise.all([
     readInbox(runsDir).then(read => read.messages.length).catch(() => null),
-    listDrafts(runsDir).then(rows => rows.filter(draft => draft.status === 'pending').length).catch(() => null),
-    readSendLog(runsDir).then(rows => rows.length).catch(() => null),
+    listDrafts(runsDir).then(read => ({
+      count: read.drafts.filter(draft => draft.status === 'pending').length,
+      skipped: read.skipped,
+    })).catch(() => null),
+    readSendLog(runsDir).then(read => ({ count: read.entries.length, skipped: read.skipped })).catch(() => null),
     (deps.readApprovals ?? readOwnerApprovals)().then(found => ({
       accepted: found.accepted,
       reason: found.reason,
@@ -419,8 +430,9 @@ export async function commsStatus(runsDir: string, deps: {
       ownerCount: found.owners.length,
     })).catch(() => null),
     readRunJournal(runsDir).then(read => {
-      if (read.status === 'missing') return { source: 'missing' as const, run: null };
-      if (read.record === null) return { source: 'unavailable' as const, run: null };
+      const skipped = read.skipped;
+      if (read.status === 'missing') return { source: 'missing' as const, run: null, skipped };
+      if (read.record === null) return { source: 'unavailable' as const, run: null, skipped };
       const record = read.record;
       const sendOutcomes = { sent: 0, drafted: 0, refused: 0 };
       for (const send of record.sends) sendOutcomes[send.status] += 1;
@@ -433,8 +445,8 @@ export async function commsStatus(runsDir: string, deps: {
         drafted: record.triage.drafted,
         sendOutcomes,
         summaries: record.summaries ?? null,
-      } };
-    }).catch(() => ({ source: 'unavailable' as const, run: null })),
+      }, skipped };
+    }).catch(() => ({ source: 'unavailable' as const, run: null, skipped: null as number | null })),
   ]);
   let adapters: string[] | null = null;
   try { adapters = listChannelRegistry().filter(row => row.adapterRegistered).map(row => row.id); }
@@ -446,17 +458,29 @@ export async function commsStatus(runsDir: string, deps: {
     kill: readKillState(),
     paused: readPauseState(),
     inbox,
-    drafts,
-    sendsLogged: sends,
+    drafts: draftsRead?.count ?? null,
+    sendsLogged: sendLogRead?.count ?? null,
     adapters,
     standingApprovals: approvals,
-    lastRun: journal,
+    lastRun: { source: journal.source, run: journal.run },
+    skipped: {
+      drafts: draftsRead?.skipped ?? null,
+      sendLog: sendLogRead?.skipped ?? null,
+      runJournal: journal.skipped,
+    },
   };
 }
 
 /** Status slices the drafts read can select; the default stays `pending`. */
 export const COMMS_DRAFT_STATUSES = ['pending', 'sent', 'all'] as const;
 export type CommsDraftStatusFilter = (typeof COMMS_DRAFT_STATUSES)[number];
+
+/** Longest `--contains` needle the drafts read accepts; the subject/body text it matches is already bounded far shorter. */
+export const COMMS_DRAFTS_CONTAINS_MAX = 512;
+/** Longest `--to` recipient the drafts read accepts — the send policy's own recipient bound. */
+export const COMMS_DRAFTS_TO_MAX = 256;
+/** Largest page `--limit` returns — the unified inbox's own item cap. */
+export const COMMS_DRAFTS_LIMIT_MAX = 200;
 
 export interface CommsDraftsFilter {
   /** `pending` (default) lists only owner approvals; `sent` lists delivered
@@ -465,16 +489,89 @@ export interface CommsDraftsFilter {
   /** Narrow to one transport (`email`, `imessage`, `linkedin`, `bus`,
    * `slack`, `telegram`, `handoff`). */
   transport?: CommsTransport;
+  /** Keep only drafts addressed to this exact recipient — the same exact
+   * transport+recipient pairing standing approvals apply, never a
+   * case-folded or substring match. */
+  to?: string;
+  /** Keep only drafts whose scrubbed subject or body carries the needle as a
+   * case-insensitive substring; whitespace collapses on both sides so a
+   * phrase typed across a line break still finds its draft. Transport,
+   * recipient, ids and timestamps are not search text — `transport`, `to`,
+   * `id`, `since` and `before` cover those. */
+  contains?: string;
+  /** Keep only drafts whose `createdAt` stamp is at or after this epoch ms;
+   * `before` is the exclusive upper bound, composing into one
+   * [since, before) window on when the reply was drafted — never on
+   * `resolvedAt`, which only a sent record carries. A record whose
+   * `createdAt` does not parse can prove no window membership, so it drops
+   * out under either bound rather than guessing a time. */
+  since?: number;
+  before?: number;
+  /** Keep only the draft whose id strictly equals this value. */
+  id?: string;
+  /** Cap the returned page, oldest first; `matched` still reports the true
+   * filtered total. */
+  limit?: number;
 }
 
-export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {}): Promise<{ ok: true; drafts: CommsDraft[] }> {
+export interface CommsDraftsResult {
+  ok: true;
+  drafts: CommsDraft[];
+  /** The true filtered total before `limit` clipped the page — verified
+   * records only; `skipped` qualifies the coverage behind it. */
+  matched: number;
+  truncated: boolean;
+  /** Damaged drafts.jsonl rows the tolerant fold skipped while reading —
+   * the verified count, 0 on a clean or absent log, so a partial read never
+   * passes as the complete store. */
+  skipped: number;
+}
+
+/**
+ * The `--contains` verdict for one draft: the scrubbed subject and body —
+ * the only free-text fields a draft carries — lowercased with whitespace
+ * collapsed like every shared `--contains` haystack, so a secret-shaped
+ * value stays unfindable even though it sits in the stored record.
+ */
+function commsDraftContainsMatch(draft: CommsDraft, needle: string): boolean {
+  return scrubSecrets(`${draft.subject}\n${draft.body}`)
+    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
+
+/**
+ * The normalized form of a `contains` filter value: lowercase, whitespace
+ * collapsed, trimmed — the same fold `busReadContainsNeedle` applies. An
+ * absent or blank needle matches everything.
+ */
+function commsDraftsNeedle(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const needle = value.toLowerCase().replace(/\s+/g, ' ').trim();
+  return needle === '' ? undefined : needle;
+}
+
+export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {}): Promise<CommsDraftsResult> {
   const status = filter.status ?? 'pending';
-  return {
-    ok: true,
-    drafts: (await listDrafts(runsDir))
-      .filter(draft => (status === 'all' || draft.status === status)
-        && (filter.transport === undefined || draft.transport === filter.transport)),
-  };
+  const to = filter.to?.trim();
+  const needle = commsDraftsNeedle(filter.contains);
+  const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const store = await listDrafts(runsDir);
+  const matched = store.drafts.filter(draft => {
+    if (status !== 'all' && draft.status !== status) return false;
+    if (filter.transport !== undefined && draft.transport !== filter.transport) return false;
+    if (to !== undefined && to !== '' && draft.recipient !== to) return false;
+    if (needle !== undefined && !commsDraftContainsMatch(draft, needle)) return false;
+    if (filter.id !== undefined && draft.id !== filter.id) return false;
+    if (hasWindow) {
+      const created = Date.parse(draft.createdAt);
+      if (!Number.isFinite(created)
+          || (filter.since !== undefined && created < filter.since)
+          || (filter.before !== undefined && created >= filter.before)) return false;
+    }
+    return true;
+  });
+  const limit = filter.limit;
+  const page = limit === undefined ? matched : matched.slice(0, Math.max(0, limit));
+  return { ok: true, drafts: page, matched: matched.length, truncated: page.length < matched.length, skipped: store.skipped };
 }
 
 export function preservedIds(before: readonly InboxMessage[], kept: readonly InboxMessage[], archived: readonly InboxMessage[]): boolean {

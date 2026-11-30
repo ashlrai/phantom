@@ -25,7 +25,7 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { clockTime } from '../leader/thread-model.js';
 import { inboxHeld } from '../leader-thread/inbox-held-model.js';
 import { LeaderHealth } from '../leader-thread/LeaderHealth.js';
-import { sendLeaderInboxMessage } from '../leader-thread/leader-inbox-data.js';
+import { leaderComposeKey, sendLeaderInboxMessage, type LeaderComposeKey } from '../leader-thread/leader-inbox-data.js';
 import { MessageMarkdown } from '../MessageMarkdown.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { ThreadEarlier } from './ThreadEarlier.js';
@@ -78,6 +78,9 @@ function ReplyBox({ thread, onSent }: { thread: Thread; onSent: (line: SentLine)
   const [failure, setFailure] = useState<string | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const inFlight = useRef(false);
+  // One request id per composed message: a retry reposts it and the hub
+  // lands the compose once; a confirmed send clears it for the next message.
+  const composeKey = useRef<LeaderComposeKey | null>(null);
   if (route.to === 'none') return <p className={styles.noReply} role="note">{route.hint}</p>;
   const outgoing = replyText(route, draft);
   const tooLong = draft.trim() !== '' && outgoing === null;
@@ -89,7 +92,9 @@ function ReplyBox({ thread, onSent }: { thread: Thread; onSent: (line: SentLine)
     setSending(true);
     setFailure(null);
     try {
-      await sendLeaderInboxMessage(outgoing);
+      composeKey.current = leaderComposeKey(composeKey.current, outgoing);
+      await sendLeaderInboxMessage(outgoing, composeKey.current.id);
+      composeKey.current = null;
       const at = new Date().toISOString();
       onSent({ key: `sent:${at}`, at, text: outgoing });
       setDraft('');

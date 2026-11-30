@@ -289,16 +289,22 @@ describe('ashlr fleet admission', () => {
       status({ load1: Number.NaN }),
       status({ reason: 4 as unknown as string }),
     ];
+    const statusPath = join(homedir(), '.ashlr-runs', 'queue', 'status.json');
     for (const contents of samples) {
       const file = await fixture(contents);
       expect(await cmdFleetAdmission(['--details', '--json'], file.reader)).toBe(2);
       const body = JSON.parse(String(output.mock.calls.at(-1)![0]));
-      expect(body).toEqual({ schema: FLEET_ADMISSION_SCHEMA, readOnly: true, error: 'Queue status is unreadable or invalid.' });
+      expect(body).toEqual({
+        schema: FLEET_ADMISSION_SCHEMA, readOnly: true,
+        error: `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.`,
+      });
       expect(JSON.stringify(body)).not.toContain(SECRET);
       expect(await readFile(file.path, 'utf8')).toBe(file.text);
     }
     expect(await cmdFleetAdmission(['--details'], async () => { throw new Error(SECRET); })).toBe(2);
-    expect(output.mock.calls.at(-1)![0]).toBe('Queue status is unreadable or invalid.');
+    const unreadable = String(output.mock.calls.at(-1)![0]);
+    expect(unreadable).toBe(`Cannot read queue status: ${statusPath} exists but cannot be read.`);
+    expect(unreadable).not.toContain(SECRET);
   });
 
   it('prints help and rejects unknown flags before reading', async () => {

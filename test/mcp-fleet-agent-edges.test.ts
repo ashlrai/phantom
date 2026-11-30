@@ -20,7 +20,7 @@ import { readFleetEdges, type FleetEdges } from '../src/core/fleet/fleet-edges.j
 const connections: Client[] = [];
 
 const availableEdges = (over: Record<string, unknown> = {}): FleetEdges => ({
-  schema: 'fleet.edges.v1', source: 'available',
+  schema: 'fleet.edges.v1', source: 'available', messages: 3, skipped: 0,
   edges: [
     {
       from: { address: 'agent:sender', provider: 'devin' },
@@ -61,6 +61,14 @@ describe('fleet_agent_edges argument parsing', () => {
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 60 })).toEqual({ windowMinutes: 60 });
     expect(parseFleetAgentEdgesArgs({ from: 'agent:sender' })).toEqual({ from: 'agent:sender' });
     expect(parseFleetAgentEdgesArgs({ to: 'ops' })).toEqual({ to: 'ops' });
+    expect(parseFleetAgentEdgesArgs({ to: 'ops', with: 'peer' })).toEqual({ to: 'ops', with: 'peer' });
+    // `with` binds the `to` recipient's exchange — the same pairwise rule the
+    // CLI flag applies — so the bare form is refused, never a widened read.
+    expect(parseFleetAgentEdgesArgs({ with: 'peer' })).toBeNull();
+    expect(parseFleetAgentEdgesArgs({ excludeFrom: 'agent:bot' })).toEqual({ excludeFrom: 'agent:bot' });
+    expect(parseFleetAgentEdgesArgs({ thread: 'rollout-7' })).toEqual({ thread: 'rollout-7' });
+    expect(parseFleetAgentEdgesArgs({ bodyKind: 'work.result' })).toEqual({ bodyKind: 'work.result' });
+    expect(parseFleetAgentEdgesArgs({ result: 'failed' })).toEqual({ result: 'failed' });
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 1, from: 'a', to: 'b' }))
       .toEqual({ windowMinutes: 1, from: 'a', to: 'b' });
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 1440 })).toEqual({ windowMinutes: 1440 });
@@ -69,6 +77,18 @@ describe('fleet_agent_edges argument parsing', () => {
     expect(parseFleetAgentEdgesArgs({ topic: 'alerts' })).toEqual({ topic: 'alerts' });
     expect(parseFleetAgentEdgesArgs({ channel: 'ops', topic: 'general', from: 'a', windowMinutes: 5 }))
       .toEqual({ channel: 'ops', topic: 'general', from: 'a', windowMinutes: 5 });
+    // The shared row-slice filters take the same values the CLI flags and query params do:
+    // since/before resolve the 15m|2h|1d|ISO|epoch grammar to epoch-ms bounds, priority stays
+    // an exact P0..P3 member, kind lowercases into the classified-kind enum, job takes the
+    // printable label and contains the bounded needle normalized like every bus read's.
+    const sliced = parseFleetAgentEdgesArgs({ since: '15m', before: '2026-06-01T00:00:00.000Z',
+      priority: 'P1', kind: 'HANDOFF', job: 'RQ-1', contains: 'Deploy  Fix' });
+    expect(sliced).toMatchObject({ before: Date.parse('2026-06-01T00:00:00.000Z'),
+      priority: 'P1', kind: 'handoff', job: 'RQ-1', contains: 'deploy fix' });
+    expect(sliced!.since).toBeGreaterThan(0);
+    expect(parseFleetAgentEdgesArgs({ since: '1700000000000' })).toEqual({ since: 1_700_000_000_000 });
+    expect(parseFleetAgentEdgesArgs({ kind: 'Ask' })).toEqual({ kind: 'ask' });
+    expect(parseFleetAgentEdgesArgs({ contains: '   ' })).toBeNull();
   });
 
   it('rejects malformed channel and topic names', () => {
@@ -84,10 +104,36 @@ describe('fleet_agent_edges argument parsing', () => {
     }
   });
 
-  it('rejects malformed from/to labels', () => {
+  it('rejects malformed from/to/with/excludeFrom labels', () => {
     for (const bad of ['', 'has space', 'x'.repeat(129), 'line\nbreak', 5, null, true, ['a']]) {
       expect(parseFleetAgentEdgesArgs({ from: bad })).toBeNull();
       expect(parseFleetAgentEdgesArgs({ to: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ to: 'ops', with: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ excludeFrom: bad })).toBeNull();
+    }
+  });
+
+  it('rejects malformed slice-filter values', () => {
+    for (const bad of ['bogus', '', '-5', '0x10', '9'.repeat(40), 5, null, true, ['1h']]) {
+      expect(parseFleetAgentEdgesArgs({ since: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ before: bad })).toBeNull();
+    }
+    for (const bad of ['P4', 'p1', 'high', '', 1, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ priority: bad })).toBeNull();
+    }
+    for (const bad of ['unknown', 'asks', '', 5, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ kind: bad })).toBeNull();
+    }
+    for (const bad of ['', 'has space', 'x'.repeat(129), 5, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ job: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ thread: bad })).toBeNull();
+      expect(parseFleetAgentEdgesArgs({ bodyKind: bad })).toBeNull();
+    }
+    for (const bad of ['', 'done', 'COMPLETE', 'x'.repeat(129), 5, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ result: bad })).toBeNull();
+    }
+    for (const bad of ['', '   ', 'x'.repeat(513), 5, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ contains: bad })).toBeNull();
     }
   });
 
@@ -108,10 +154,17 @@ describe('fleet_agent_edges reader', () => {
       return availableEdges();
     };
     const result = await readFleetAgentEdges(
-      parseFleetAgentEdgesArgs({ windowMinutes: 30, from: 'agent:sender', to: 'ops', channel: 'ops', topic: 'alerts' })!,
+      parseFleetAgentEdgesArgs({ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer',
+        excludeFrom: 'agent:bot', channel: 'ops', topic: 'alerts',
+        since: '2026-01-01T00:00:00.000Z', before: '1700000000000', priority: 'P1', kind: 'handoff',
+        job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete', contains: 'Deploy' })!,
       { read },
     );
-    expect(seen).toEqual([{ windowMinutes: 30, from: 'agent:sender', to: 'ops', channel: 'ops', topic: 'alerts' }]);
+    expect(seen).toEqual([{ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer',
+      excludeFrom: 'agent:bot', channel: 'ops', topic: 'alerts',
+      since: Date.parse('2026-01-01T00:00:00.000Z'), before: 1_700_000_000_000,
+      priority: 'P1', kind: 'handoff', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note',
+      result: 'complete', contains: 'deploy' }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       schema: 'fleet.edges.v1', source: 'available',
@@ -127,7 +180,7 @@ describe('fleet_agent_edges reader', () => {
 
   it('passes missing and unavailable sources through with edges null', async () => {
     for (const source of ['missing', 'unavailable'] as const) {
-      const read: typeof readFleetEdges = () => ({ schema: 'fleet.edges.v1', source, edges: null });
+      const read: typeof readFleetEdges = () => ({ schema: 'fleet.edges.v1', source, edges: null, messages: null, skipped: 0 });
       const result = await readFleetAgentEdges({}, { read });
       expect(result).toMatchObject({ source, edges: null });
     }
@@ -151,17 +204,47 @@ describe('fleet_agent_edges MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['to'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['with'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['excludeFrom'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['channel'])
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
     expect(tool?.inputSchema.properties?.['topic'])
       .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
+    expect(tool?.inputSchema.properties?.['since']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['priority'])
+      .toMatchObject({ type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] });
+    expect(tool?.inputSchema.properties?.['kind'])
+      .toMatchObject({ type: 'string', enum: ['ask', 'reply', 'handoff', 'status', 'blocker'] });
+    expect(tool?.inputSchema.properties?.['job'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['thread'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['bodyKind'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['result'])
+      .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
+    expect(tool?.inputSchema.properties?.['contains'])
+      .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
 
   it.each([
     [{ windowMinutes: 0 }], [{ windowMinutes: 1441 }], [{ windowMinutes: 1.5 }], [{ windowMinutes: '60' }],
     [{ from: '' }], [{ from: 'has space' }], [{ from: 'x'.repeat(129) }], [{ to: 5 }],
+    [{ with: 'peer' }], [{ to: 'ops', with: '' }], [{ to: 'ops', with: 'has space' }], [{ to: 'ops', with: 5 }],
+    [{ excludeFrom: 'has space' }], [{ excludeFrom: '' }], [{ excludeFrom: 5 }],
     [{ channel: 'Bad Room' }], [{ channel: '' }], [{ channel: 'x'.repeat(33) }], [{ channel: 5 }],
     [{ topic: 'has space' }], [{ topic: 'group:ops' }], [{ topic: null }],
+    [{ since: 'bogus' }], [{ since: '' }], [{ since: 5 }], [{ before: 'soon' }], [{ before: null }],
+    [{ priority: 'P4' }], [{ priority: 'p1' }], [{ priority: 1 }],
+    [{ kind: 'unknown' }], [{ kind: '' }], [{ kind: 5 }],
+    [{ job: 'has space' }], [{ job: '' }], [{ job: 5 }],
+    [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 5 }],
+    [{ bodyKind: 'has space' }], [{ bodyKind: '' }], [{ bodyKind: 5 }],
+    [{ result: 'done' }], [{ result: 'COMPLETE' }], [{ result: '' }], [{ result: 5 }],
+    [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }], [{ contains: 5 }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentEdges = vi.fn();
@@ -175,7 +258,7 @@ describe('fleet_agent_edges MCP tool', () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
-      schema: 'fleet.edges.v1', source: 'available',
+      schema: 'fleet.edges.v1', source: 'available', messages: 2, skipped: 0,
       edges: [{
         from: { address: 'agent:sender', provider: 'devin' },
         to: { address: 'agent:ops', provider: null },
@@ -193,7 +276,7 @@ describe('fleet_agent_edges MCP tool', () => {
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
-      schema: 'fleet.edges.v1', source: 'missing', edges: null,
+      schema: 'fleet.edges.v1', source: 'missing', edges: null, messages: null, skipped: 0,
     };
     const agentEdges = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentEdges });

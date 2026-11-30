@@ -63,13 +63,22 @@ const FIT_USAGE = 'Usage: phm route fit --input <file|-> [--worktree <directory>
 /** Does this lane's sandbox fit the job? With gh_context and --worktree, also writes the gh context pack. */
 async function routeFit(args: string[]): Promise<number> {
   let input: string | undefined, worktree: string | undefined;
+  // Same seen-set rule the sibling parsers keep: a repeated flag is a usage
+  // error, never a silent last-wins — --input picks the file that gets
+  // evaluated, so "--input a --input b" must not quietly read b.
+  const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json') continue;
-    const value = args[i + 1];
-    if ((args[i] !== '--input' && args[i] !== '--worktree') || !value || value.startsWith('--')) { console.error(JSON.stringify({ error: FIT_USAGE })); return 2; }
-    if (args[i++] === '--input') input = value; else worktree = value;
+    const arg = args[i]!;
+    if (seen.has(arg) || (arg !== '--input' && arg !== '--worktree' && arg !== '--json')) {
+      console.error(JSON.stringify({ error: FIT_USAGE })); return 2;
+    }
+    seen.add(arg);
+    if (arg === '--json') continue;
+    const value = args[++i];
+    if (!value || value.startsWith('--')) { console.error(JSON.stringify({ error: FIT_USAGE })); return 2; }
+    if (arg === '--input') input = value; else worktree = value;
   }
-  if (!input || !args.includes('--json')) { console.error(JSON.stringify({ error: FIT_USAGE })); return 2; }
+  if (!input || !seen.has('--json')) { console.error(JSON.stringify({ error: FIT_USAGE })); return 2; }
   try {
     const { z } = await import('zod');
     const lane = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/);

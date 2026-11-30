@@ -36,7 +36,7 @@ const ownInReplyTo = (body: Record<string, unknown> | null): string | undefined 
   body !== null && Object.hasOwn(body, 'inReplyTo') && typeof body['inReplyTo'] === 'string' ? body['inReplyTo'] : undefined;
 
 /** Bus receipts → messages. Subjects come from the scrubbed `phm messages` projection; only ids and states are read from the body. */
-export function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMessage[] {
+function conversationMessages(rows: readonly BusInboxReceipt[]): ConversationMessage[] {
   const raw = new Map(rows.map(row => [row.envelope.id, record(row.envelope.body)]));
   // The `to` routing label verbatim — the `topic` member field parses it
   // through the shared `groupAddressTopicOf`, the same raw-label match
@@ -147,18 +147,19 @@ function waitingOnScope(ref: string, registry: AgentRegistry | undefined): (on: 
 /** Pure: a bus scan in, the typed JSON out. `identityOf` lets `--agent` match
  * every label of one registered identity while `refKeyFor` resolves the query
  * ref exactly; absent or unresolved, labels stay strict. */
-export function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
+function buildAgentConversations(scan: { source: AgentConversations['source']; rows: readonly BusInboxReceipt[]; skipped?: number },
   query: ConversationQuery, now: number, identityOf?: AgentIdentityKeyFor,
   waitingOnMatch?: (on: string, from: string) => boolean, refKeyFor?: AgentIdentityKeyFor,
   toMatch?: (value: string) => boolean): AgentConversations {
   const head = { schema: 'agents.conversations.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(), source: scan.source };
   const skipped = scan.skipped ?? 0;
-  if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, waiting: null, skipped };
+  if (scan.source === 'unavailable') return { ...head, conversations: null, matched: null, omitted: null, waiting: null, skipped };
   const rows = scan.rows.filter(row => agentToAgent(row.envelope) && row.receivedAt <= now);
   const all = buildConversations(conversationMessages(rows), now);
   const matched = filterConversations(all, query, identityOf, waitingOnMatch, refKeyFor, toMatch);
-  return { ...head, conversations: query.limit === undefined ? matched : matched.slice(0, query.limit),
-    matched: matched.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
+  const shown = query.limit === undefined ? matched : matched.slice(0, query.limit);
+  return { ...head, conversations: shown,
+    matched: matched.length, omitted: matched.length - shown.length, waiting: all.filter(c => c.state === 'waiting').length, skipped };
 }
 
 /** The one read behind the CLI, the API and the map. */

@@ -22,12 +22,27 @@
  * sibling tool already takes — `to`/`from`/`excludeFrom` resolved through
  * the server-side registry with exact-label fallback, `channel`, `topic`,
  * `job`, `priority`, `thread`, `inReplyTo`, `bodyKind`, `result`, the
- * `[since, before)` receivedAt window and `contains` — and they narrow the
+ * `[since, before)` receivedAt window and `contains` — and `with` keeps
+ * only the two-way exchange the `to` agent and one peer name, one endpoint
+ * an agent-identity label and the other the peer's in either direction,
+ * replacing the `to` addressed-to narrowing so both legs of the dialogue
+ * list — the same pairwise rule `phm messages --agent --with`,
+ * `agents conversations --with`, `work mine --with` and the v1 claim
+ * scan's `--with` apply, requiring `to` because with no addressed agent
+ * there is no exchange for the peer to pair with — and they narrow the
  * listed chain members only: the `inReplyTo` walk, `rootFound` and the
  * `scannedThrough`/`complete`/`sourceFailure` honesty fields still
  * describe the whole chain, so a root whose every member a filter
  * excludes reports `rootFound: true` with an empty `messages`, never a
- * proven miss. The read runs with live evidence: every message carries
+ * proven miss. `total` reports the unfiltered chain size — every live
+ * receipt the `inReplyTo` walk selected — so a filtered read shows its
+ * shown-of-total count (`messages.length` of `total`) and never reads as a
+ * chain that was genuinely small. `limit` pages the filtered members the
+ * way every sibling bus read's page bound does — the first `limit` rows
+ * of cursor order with `matched` the filtered total before the slice and
+ * `omitted` the members beyond the shown page — so a capped read never
+ * passes a truncated slice off as the whole chain; absent, every member
+ * returns and no counts are invented. The read runs with live evidence: every message carries
  * the same `held`/`holder`/`job`/`fromAgent` annotations `fleet_agent_inbox`,
  * `fleet_bus_channel` and `fleet_bus_show` report, through the shared
  * `annotateLiveEvidence` rule, so the chain answers whether its claimable
@@ -43,7 +58,7 @@
  */
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
-import { readBusThread, type BusThreadFilters, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
+import { BUS_THREAD_READ_LIMIT_MAX, readBusThread, type BusThreadFilters, type BusThreadResult } from '../core/fleet/bus-thread-context.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
 import { busReadContains } from '../core/agents/bus-unified.js';
 import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
@@ -53,15 +68,17 @@ const BUS_ID = /^[\x21-\x7e]{1,128}$/;
 /** The printable-label rule the shared filter refs take — the same grammar fleet_agent_messages applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const THREAD_KEYS = new Set(['id', 'to', 'from', 'excludeFrom', 'channel', 'topic', 'job', 'priority',
-  'thread', 'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains']);
-const LABEL_KEYS = ['to', 'from', 'excludeFrom', 'job', 'thread', 'inReplyTo', 'bodyKind'] as const;
+const THREAD_KEYS = new Set(['id', 'to', 'from', 'excludeFrom', 'with', 'channel', 'topic', 'job', 'priority',
+  'thread', 'inReplyTo', 'bodyKind', 'result', 'since', 'before', 'contains', 'limit']);
+const LABEL_KEYS = ['to', 'from', 'excludeFrom', 'with', 'job', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface FleetBusThreadArgs {
   /** Envelope wire id the reply thread roots at. */
   id: string;
   /** The shared bus-read filters narrowing the projected chain members — absent keys mean no filter. */
   filters?: BusThreadFilters;
+  /** Page bound on the filtered members — the same `--limit` the CLI flags take; absent means the whole chain. */
+  limit?: number;
 }
 
 /**
@@ -74,7 +91,9 @@ export interface FleetBusThreadArgs {
  * channel-name schema, `priority`/`result` their enums, `since`/`before` the shared
  * 15m/2h/1d/epoch-ms/ISO grammar resolved through `parseSince` to a safe
  * non-negative epoch-ms integer and `contains` the bounded
- * `busReadContains` needle. Unknown keys, wrong types, caller roots and
+ * `busReadContains` needle; `with` additionally requires `to`, the same
+ * pairing `validBusThreadFilters` enforces on the CLI path. Unknown keys,
+ * wrong types, caller roots and
  * malformed values are all refused before the store is touched.
  */
 export function parseFleetBusThreadArgs(args: Record<string, unknown>): FleetBusThreadArgs | null {
@@ -90,6 +109,10 @@ export function parseFleetBusThreadArgs(args: Record<string, unknown>): FleetBus
     filters[key] = value;
     any = true;
   }
+  // `with` pairs the addressed agent into the exchange — with no `to`
+  // there is no anchor for the peer to pair with, the same refusal
+  // `validBusThreadFilters` applies on the CLI path.
+  if (filters.with !== undefined && filters.to === undefined) return null;
   const channel = args.channel;
   if (channel !== undefined) {
     if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
@@ -126,6 +149,11 @@ export function parseFleetBusThreadArgs(args: Record<string, unknown>): FleetBus
   const contains = busReadContains(args.contains);
   if (contains === null) return null;
   if (contains !== undefined) { filters.contains = contains; any = true; }
+  const limit = args.limit;
+  if (limit !== undefined) {
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_THREAD_READ_LIMIT_MAX) return null;
+    return any ? { id, filters, limit } : { id, limit };
+  }
   return any ? { id, filters } : { id };
 }
 
@@ -145,10 +173,10 @@ export type FleetBusThreadResult = FleetBusThreadMeta & BusThreadResult;
 
 /**
  * One reply-thread read through the shared `readBusThread` projection —
- * the identical bounded page walk `ashlr fleet bus-thread --id` runs, so
+ * the identical tolerant store scan `ashlr fleet bus-thread --id` runs, so
  * the live-only TTL recheck, the `inReplyTo` descendant selection, the
- * `scannedThrough` cursor and the `complete`/`sourceFailure` honesty can
- * never diverge between the CLI and this tool. The read runs with
+ * `scannedThrough` cursor and the `complete`/`sourceFailure`/`skipped`
+ * honesty can never diverge between the CLI and this tool. The read runs with
  * `liveEvidence`, so each message also carries the `held`/`holder`/`job`/
  * `fromAgent` annotations the unified bus reads report, and any parsed
  * filters apply the same member-narrowing rule the CLI flags do. The
@@ -156,7 +184,9 @@ export type FleetBusThreadResult = FleetBusThreadMeta & BusThreadResult;
  * verdict — a live root whose every member a filter excludes still
  * reports `rootFound: true` with an empty `messages`, never a proven
  * miss — `messages` keeps every selected live receipt that satisfies the
- * filters in cursor order and a failed or incomplete walk keeps its own
+ * filters in cursor order, `skipped` counts the damaged retained rows the
+ * tolerant scan passed over (absent when the store is unreadable) and a
+ * failed or incomplete scan keeps its own
  * `complete: false` and `sourceFailure` reason — never an invented thread
  * or a proven-empty list passed off as a miss.
  */
@@ -165,7 +195,7 @@ export async function readFleetBusThread(
   deps: FleetBusThreadDeps = {},
 ): Promise<FleetBusThreadResult> {
   const read = deps.read ?? readBusThread;
-  const thread = read(args.id, { liveEvidence: true, filters: args.filters });
+  const thread = read(args.id, { liveEvidence: true, filters: args.filters, limit: args.limit });
   return {
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const,
     authority: 'none' as const, generatedAt: new Date().toISOString(),

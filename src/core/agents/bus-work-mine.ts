@@ -58,7 +58,7 @@ import { agentWakeClaimHolderSuffix, agentWakeMessageSuffix, busBodyFallbackSumm
   busBodySummary, busInboxJobMarker, busReadContains, busReadContainsMatch, jobAnnotationFromFeed, readAgentInbox, readAgentWakes,
   type AgentWakeRow, type BusEnvelopeLookupJob, type InboxKind, type InboxMessage } from './bus-unified.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { BUS_DEAD_LETTER_ADDRESS, busDeadLetterContainsText, busDeadLetterReport, busDeadLetterSummary,
   type BusDeadLetterReport } from './bus-dead-letter.js';
 import { BUS_PROTOCOL_KEY, BUS_PRIORITIES, isClaimableWork,
@@ -139,7 +139,8 @@ export interface BusWorkMineOptions {
   /** Keep only pending items whose displayed descriptive text carries this
    * search string — the same case-insensitive substring rule every other
    * bus read's `--contains` applies, matched over each section's scrubbed
-   * one-line display text (feed job title/detail/dispatch, body and thread
+   * one-line display text (feed job title/detail/dispatch/result-reason,
+   * body and thread
    * summaries, board post text and titles, claim-blocked job titles and
    * leased-message summaries, seat handoff work refs, session
    * checkpoint lane/model/repo/signal/tier/needs and work-board request
@@ -273,15 +274,13 @@ export interface BusWorkMineOptions {
    * applies. `board`, `channels`, `sessions`, `seats` and
    * `coordination` carry no per-item topic in their projections and stay
    * unfiltered, like they do under `channel`. `wakes` and `inbox`
-   * delegate to reads that carry no topic filter of their own, so the
-   * digest applies the same `groupAddressTopicOf` verdict to the rows
-   * those reads return: `wakes` filters the resolved page's hints on
-   * their own `to` labels — `matched` is exact when the bounded queue
-   * tail read is complete and a proven lower bound when `truncated`,
-   * the same convention the section's own `truncated` flag already
-   * documents — while `inbox` pages the delegated read to the store's
-   * end and applies the verdict itself, so its `matched` stays the true
-   * topic-filtered total across the retained store. The value takes the
+   * delegate to reads that carry the same group-topic filter, so the
+   * digest forwards `topic` to both verbatim: `wakes` counts the
+   * topic-matched hints inside the bounded queue-tail match — `matched`
+   * exact when the tail read is complete and a proven lower bound when
+   * `truncated`, the same convention the section's own `truncated` flag
+   * already documents — while `inbox`'s `matched:true` read reports the
+   * true topic-filtered total across the retained store. The value takes the
    * strict channel-name grammar `agentChannelNameSchema` validates —
    * the same grammar a `group:<room>:<topic>` label's topic segment
    * must satisfy — composing with `channel` into one room AND topic;
@@ -547,6 +546,58 @@ export interface BusWorkMineOptions {
    * and never a widened one. Every section's count stays the filtered
    * total, never the unfiltered one. */
   thread?: string;
+  /** Keep only pending items that ARE the two-way exchange the agent and
+   * one peer name — the same pairwise rule `agents bus inbox --with`,
+   * `agents conversations --with` and `phm messages --with` apply: an
+   * item lists only when its exchange endpoints provably pair the agent's
+   * own labels with the peer's — either direction — and an item naming no
+   * provable pair never lists, the same "unknown stays out" rule
+   * `priority`/`channel`/`from` apply. `inbox` forwards the value to
+   * `readAgentInbox`'s `with` (mail addressed to the agent's identity
+   * whose sender matches the peer — channel posts and
+   * channel-addressed handoffs carry a `group:` room address, never the
+   * peer, so they cannot match), `wakes` forwards it to
+   * `readAgentWakes`' `filter.with` (the hint's own `to`/`from`
+   * endpoints — an agent-identity `to` and a peer `from`, decided inside
+   * the queue-tail match), and the three thread sections pass `agent`
+   * and the value into the one shared `readAgentConversations` query's
+   * `agent`/`with` (a thread survives on any member message pairing the
+   * two, either direction — the same whole-thread member match
+   * `agents conversations --with` applies). `next`/`handoffs`/`mailbox`
+   * keep envelopes whose `to` is an agent-identity label and whose `from`
+   * matches the peer — a channel-addressed assignment's `group:` `to` is
+   * a room, never the peer — `deadLetters` keeps reports whose ORIGINAL
+   * `to`/`from` pair the same way (a letter naming no provable original
+   * sender never lists), `claims` keep only message claims whose
+   * resolved leased envelope's endpoints pair the two either direction —
+   * a claim naming no resolved message (a scope-key claim, an
+   * unresolvable or unreadable lease) names no provable exchange and
+   * never lists — `jobs`/`announced` keep feed jobs whose announcement
+   * `owner`/`to` labels pair the two either direction (the announcer is
+   * the `work.post` sender; a job announced into a `group:` room or by a
+   * third party never pairs), `workBoard` keeps requests whose `from`/`to`
+   * endpoints pair the two either direction — a request the agent only
+   * owns, or meets through a third party or a room, never lists — and
+   * `coordination` keeps ledger messages and return intents whose
+   * recorded `from`/`to` labels pair the two either direction under the
+   * section's own exact-label rule (never registry-resolved), while
+   * `proposals` — which record no sender — come back honestly empty the
+   * same way they do under `from`. `board` deliveries pair through their
+   * recorded `sender`/`recipient` — every listed delivery's recipient is
+   * already one of the agent's own labels, so the exchange reduces to the
+   * sender matching the peer, the same `agentRefAddressMatcher` rule —
+   * while the section's tasks and thread rollups record no endpoints and
+   * drop under the positive filter exactly like they do under `from`.
+   * `sessions` checkpoints, `channels` memberships and `seats` handoff
+   * records carry no exchange endpoint pair the digest could prove — a
+   * seat record names held work, never a peer — so those sections stay
+   * unfiltered, the same rule `priority`/`channel` apply to sections
+   * with no per-item band or room. The value takes the same printable-label bound every bus
+   * `--with`/`--from` read validates; a peer nothing on the bus carries
+   * is an honest empty match, never an error and never a widened one.
+   * Every section's count stays the filtered total, never the
+   * unfiltered one. */
+  with?: string;
   /** Injectable clock, frozen once so every section reads the same instant. */
   now?: () => number;
 }
@@ -601,7 +652,7 @@ export interface BusWorkMineAgent {
 /**
  * The live envelope an `origin:'message'` claim's `queue:<id>` key leases —
  * the same resolution `agents bus show` performs, shared across all of a
- * digest's message claims in one bounded store walk. The claim's journal row
+ * digest's message claims over the digest's one shared bus scan. The claim's journal row
  * pins the exact `(id, cursor, receivedAt)` receipt `bus next`/`bus-claim`
  * took, so a same-id receipt that replaced the pinned generation reports
  * `not-found` — the claim does not cover it — never the wrong message.
@@ -653,14 +704,27 @@ export type BusWorkMineClaim = BusClaimsListClaim & {
 
 export type BusWorkMineClaims =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusWorkMineClaim[];
-      owner: BusClaimsOwnerMatch }
+      owner: BusClaimsOwnerMatch;
+      /** Damaged retained rows the shared bus scan skipped while resolving
+       * message leases — present only when at least one `origin:'message'`
+       * claim ran the resolution over a readable scan, so a `not-found`
+       * verdict never passes off partial coverage as proven; absent when no
+       * scan backed the resolution or the store was unreadable (coverage
+       * unknown, never a verified zero). */
+      skipped?: number }
   | { status: 'unavailable' };
 
 export type BusWorkMineJobs =
   | { status: 'ok'; holds: BusWorkMineHoldCoverage; open: number; receipts: number;
-      truncated: boolean; jobs: BusWorkMineJob[] }
+      truncated: boolean; jobs: BusWorkMineJob[];
+      /** Damaged retained rows the feed's tolerant scan skipped while projecting —
+       * the same coverage qualifier the work-feed read reports, so a partial
+       * feed never passes as a complete jobs view. */
+      skipped: number }
   | { status: 'refused'; reason: Extract<BusWorkFeedReadResult, { status: 'refused' }>['reason'];
-      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'] }
+      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'];
+      /** The same damaged-row coverage the ok variant reports — the scan ran before the projection refused. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid' };
 
 /** An announced feed job plus the live claim coverage of its declared keys. */
@@ -682,9 +746,15 @@ export interface BusWorkMineAnnouncedJob extends BusWorkFeedJob {
 export type BusWorkMineAnnounced =
   | { status: 'ok'; matched: number; items: BusWorkMineAnnouncedJob[];
       /** True only when live announced jobs remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the feed's tolerant scan skipped while projecting —
+       * the same coverage qualifier the work-feed read reports, so a partial
+       * feed never passes as a complete announced view. */
+      skipped: number }
   | { status: 'refused'; reason: Extract<BusWorkFeedReadResult, { status: 'refused' }>['reason'];
-      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'] }
+      receipts: number; receipt?: Extract<BusWorkFeedReadResult, { status: 'refused' }>['receipt'];
+      /** The same damaged-row coverage the ok variant reports — the scan ran before the projection refused. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid' };
 
 export type BusWorkMineWakes =
@@ -695,7 +765,9 @@ export type BusWorkMineWakes =
       /** Every wake hint the bounded queue tail matched for the agent before its row cap; `wakes` shows only the newest digest cap. */
       matched: number;
       /** The queue tail or a row cap cut matches beyond `wakes` — matched is then a lower bound, never proven total. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged wake-queue rows the tail read skipped — the same coverage qualifier `agents bus wakes` reports, so a partial hint page never passes as complete. */
+      skipped?: number }
   | { status: 'unknown-agent' | 'unavailable' | 'invalid'; reason: string };
 
 /** One mail row addressed to the agent, summarized the way the inbox frame reads it. */
@@ -734,7 +806,11 @@ export type BusWorkMineInbox =
        * retained store; `messages` shows only the oldest cap. */
       matched: number;
       /** True only when mail beyond the shown page provably exists. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the inbox scan skipped while reading — the
+       * same coverage qualifier `agents bus inbox` reports, so a partial
+       * pending-mail page never passes as complete. */
+      skipped?: number }
   | { status: 'unknown-agent' | 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One pending legacy `phm bus` mailbox message addressed to any of the agent's labels. */
@@ -845,7 +921,11 @@ export type BusWorkMineNext =
       matched: number;
       items: BusWorkMineNextItem[];
       /** True only when matched items remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the shared bus scan skipped while reading —
+       * the same coverage qualifier `agents bus inbox` reports, so a
+       * partial pending-work page never passes as complete. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One live worker-handoff assignment addressed to the agent. */
@@ -883,7 +963,10 @@ export type BusWorkMineHandoffs =
       matched: number;
       items: BusWorkMineHandoff[];
       /** True only when matched items remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the shared bus scan skipped while reading —
+       * the same coverage qualifier `agents bus inbox` reports. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One live dead-letter report whose original mail was addressed to the agent. */
@@ -922,7 +1005,10 @@ export type BusWorkMineDeadLetters =
       matched: number;
       items: BusWorkMineDeadLetter[];
       /** True only when matched items remain beyond the shown page. */
-      truncated: boolean }
+      truncated: boolean;
+      /** Damaged retained rows the shared bus scan skipped while reading —
+       * the same coverage qualifier `agents bus inbox` reports. */
+      skipped: number }
   | { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One conversation thread whose latest message still wants this agent's answer. */
@@ -1181,8 +1267,12 @@ export interface BusWorkMineCoordinationClass<T> {
  * at `WORK_MINE_COORDINATION_MAX` newest-first with `matched` the filtered
  * total and `truncated` definitive. `options.job` empties every class —
  * ledger records carry no job citation the digest could prove; `contains`,
- * `since`/`before` and the `from`/`excludeFrom` exact sender-label match
- * narrow the records, every other filter leaves the section whole.
+ * `since`/`before`, the `from`/`excludeFrom` exact sender-label match and
+ * the `with` exact pairwise exchange match narrow the records — messages
+ * and return intents pair their recorded `from`/`to` against the agent's
+ * label set and the peer value verbatim, proposals record no sender and
+ * never match under a positive sender filter — every other filter leaves
+ * the section whole.
  */
 export type BusWorkMineCoordination =
   | { status: 'ok'; source: 'missing' | 'available';
@@ -1255,11 +1345,13 @@ export interface BusWorkMineWorkBoardItem {
  * is the shared bounded newest-`WORK_BOARD_MAX_LIMIT` request scan, so
  * `matched` counts involving pending items inside that read before the
  * display cap and `truncated` marks the board's own cap or the display
- * cap cutting more — never an invented total. `claims`/`coordination`
- * echo the board's own sub-read states: `unavailable` means claim or
- * lease evidence is unknown — owners may be null — never an empty
- * verified set. An unreadable inbox scan reports `unavailable`, never
- * an empty board passed off as fact. `job` and `inReplyTo` come back
+ * cap cutting more — never an invented total. `claims`/`coordination`/
+ * `skipped` echo the board's own sub-read states and inbox coverage:
+ * `unavailable` means claim or lease evidence is unknown — owners may be
+ * null — never an empty verified set, and `skipped` counts the damaged
+ * retained rows the board's tolerant inbox scan dropped so partial
+ * coverage never passes as complete. An unreadable inbox scan reports
+ * `unavailable`, never an empty board passed off as fact. `job` and `inReplyTo` come back
  * honestly empty — a board item is a request envelope that carries no
  * job citation the projection exposes and, by the board's own request
  * rule, no in-reply-to citation — while `contains` matches the item's
@@ -1267,7 +1359,11 @@ export interface BusWorkMineWorkBoardItem {
  * `before` bound `receivedAt` on the `[since, before)` window,
  * `channel` keeps requests whose `to` carries `group:<name>:`,
  * `from`/`excludeFrom` match the request's `from` label (an item naming
- * no provable `from` never lists under either), `id` keeps the request
+ * no provable `from` never lists under either), `with` keeps requests
+ * whose `from`/`to` endpoints pair an agent-identity label with the
+ * peer's in either direction under the same `agentRefAddressMatcher`
+ * rule — a request the agent only owns, or meets through a third party
+ * or a room, never lists — `id` keeps the request
  * whose envelope id equals the value, and `priority`/`bodyKind`/`result`/
  * `thread` leave the section whole — the board projection carries no
  * per-item band, body kind, wire result outcome or thread label.
@@ -1277,7 +1373,11 @@ export type BusWorkMineWorkBoard =
       /** The claims table state behind owner evidence, echoed from the board read. */
       claims?: 'missing' | 'available' | 'unavailable';
       /** The coordination lease table state behind the claim veto, echoed from the board read. */
-      coordination?: 'missing' | 'available' | 'unavailable' }
+      coordination?: 'missing' | 'available' | 'unavailable';
+      /** Damaged retained rows the board's settled inbox scan skipped —
+       * echoed from the board read so partial coverage never passes as
+       * complete; absent when the scan was unreadable (coverage unknown). */
+      skipped?: number }
   | { status: 'unavailable'; reason: string };
 
 export type BusWorkMineResult =
@@ -1310,6 +1410,8 @@ export type BusWorkMineResult =
       result?: WorkResultOutcome;
       /** The thread-label filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       thread?: string;
+      /** The exchange-peer filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      with?: string;
       claims: BusWorkMineClaims; jobs: BusWorkMineJobs; announced: BusWorkMineAnnounced;
       next: BusWorkMineNext;
       handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters;
@@ -1349,13 +1451,6 @@ const WORK_MINE_ANNOUNCED_MAX = 50;
 const WORK_MINE_THREADS_MAX = 20;
 /** Blocked conversation threads a digest shows, longest-standing first; `matched` keeps the true total. */
 const WORK_MINE_BLOCKED_MAX = 20;
-/** Bounded scan over the retained store, same page bound the inbox reader uses. */
-const WORK_MINE_NEXT_MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
-/** Delegated-inbox pages a topic-filtered digest collects: the shared read has
- * no topic filter of its own, so `inbox` under `topic` pages it to the store's
- * end and applies `groupAddressTopicOf` itself — the same page bound the
- * pending-work walk uses keeps the collect bounded by the retained store. */
-const WORK_MINE_INBOX_TOPIC_MAX_PAGES = WORK_MINE_NEXT_MAX_PAGES;
 /** Display clip for one mail summary; the digest carries no raw body, so JSON and human output share it. */
 const WORK_MINE_SUMMARY_MAX = 200;
 
@@ -1456,8 +1551,9 @@ function busWorkFeedJobCitesResultOutcome(job: BusWorkFeedJob, outcome: WorkResu
 function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | undefined,
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
-  resultOutcome?: WorkResultOutcome, topic?: string): BusWorkMineJobs {
+  resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
+    skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
   if (feed.status !== 'ok') return { status: feed.status };
   const { coverage, heldByJob, holdsByJob } = feedHoldIndex(feed);
@@ -1468,6 +1564,17 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   // or unreadable registry keeps exact-label matching and never widens.
   const fromOwner = from === undefined ? undefined : busWorkFeedOwnerMatcher(from, { root });
   const excludeOwner = excludeFrom === undefined ? undefined : busWorkFeedOwnerMatcher(excludeFrom, { root });
+  // `with` keeps only the exchange the agent and one peer name: the
+  // announcement's `owner` (the work.post sender) and `to` labels must
+  // pair an agent label with the peer's, in either direction — the same
+  // `agentRefAddressMatcher` identity-label rule every bus `--with` read
+  // applies through the feed's own matcher, so a job announced into a
+  // `group:` room (a `to` that is no agent label) or by a third party
+  // never pairs.
+  const agentLabel = busWorkFeedOwnerMatcher(agent, { root });
+  const peerLabel = withPeer === undefined ? undefined : busWorkFeedOwnerMatcher(withPeer, { root });
+  const exchange = (owner: string, to: string) => peerLabel !== undefined &&
+    ((agentLabel(owner) && peerLabel(to)) || (peerLabel(owner) && agentLabel(to)));
   const open = feed.jobs
     .filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0 &&
       (jobId === undefined || job.id === jobId) &&
@@ -1478,6 +1585,7 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
       (topic === undefined || groupAddressTopicOf(job.to) === topic) &&
       (fromOwner === undefined || fromOwner(job.owner)) &&
       (excludeOwner === undefined || !excludeOwner(job.owner)) &&
+      (peerLabel === undefined || exchange(job.owner, job.to)) &&
       (envelopeId === undefined || busWorkFeedJobCitesEnvelope(job, envelopeId)) &&
       (bodyKind === undefined || busWorkFeedJobCitesBodyKind(job, bodyKind)) &&
       (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)))
@@ -1490,7 +1598,7 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   const ownerMatch = busWorkFeedOwnerMatcher(agent, { root });
   return {
     status: 'ok', holds: coverage, open: open.length, receipts: feed.receipts,
-    truncated: open.length > WORK_MINE_JOBS_MAX,
+    truncated: open.length > WORK_MINE_JOBS_MAX, skipped: feed.skipped,
     jobs: open.slice(0, WORK_MINE_JOBS_MAX).map(job =>
       busWorkMineJobAnnotation(job, heldByJob.get(job.id), coverage, toMatch(job.to, job.owner),
         ownerMatch(job.owner), holdsByJob.get(job.id))),
@@ -1522,8 +1630,9 @@ const ANNOUNCED_DONE: ReadonlySet<BusWorkFeedJob['status']> = new Set(['done', '
 function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: string | undefined,
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
-  resultOutcome?: WorkResultOutcome, topic?: string): BusWorkMineAnnounced {
+  resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
+    skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
   if (feed.status !== 'ok') return { status: feed.status };
   const ownerMatch = busWorkFeedOwnerMatcher(agent, { root });
@@ -1533,6 +1642,14 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
   // `busWorkFeedOwnerMatcher` label rule, never widened on unknown state.
   const fromOwner = from === undefined ? undefined : busWorkFeedOwnerMatcher(from, { root });
   const excludeOwner = excludeFrom === undefined ? undefined : busWorkFeedOwnerMatcher(excludeFrom, { root });
+  // `with` keeps only the exchange the agent and one peer name: every
+  // listed job is already the agent's own announcement (`ownerMatch`), so
+  // the pairwise verdict reduces to the announcement's `to` matching the
+  // peer's labels — the same `agentRefAddressMatcher` identity-label rule
+  // every bus `--with` read applies through the feed's own matcher, so an
+  // announcement into a `group:` room or naming no peer label never
+  // pairs.
+  const peerLabel = withPeer === undefined ? undefined : busWorkFeedOwnerMatcher(withPeer, { root });
   const { coverage, heldByJob, holdsByJob } = feedHoldIndex(feed);
   const live = feed.jobs
     .filter(job => !ANNOUNCED_DONE.has(job.status) && ownerMatch(job.owner) &&
@@ -1544,6 +1661,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       (topic === undefined || groupAddressTopicOf(job.to) === topic) &&
       (fromOwner === undefined || fromOwner(job.owner)) &&
       (excludeOwner === undefined || !excludeOwner(job.owner)) &&
+      (peerLabel === undefined || peerLabel(job.to)) &&
       (envelopeId === undefined || busWorkFeedJobCitesEnvelope(job, envelopeId)) &&
       (bodyKind === undefined || busWorkFeedJobCitesBodyKind(job, bodyKind)) &&
       (resultOutcome === undefined || busWorkFeedJobCitesResultOutcome(job, resultOutcome)))
@@ -1552,7 +1670,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
     items: live.slice(0, WORK_MINE_ANNOUNCED_MAX)
       .map(job => busWorkMineAnnouncedAnnotation(job, heldByJob.get(job.id), coverage,
         holdsByJob.get(job.id))),
-    truncated: live.length > WORK_MINE_ANNOUNCED_MAX };
+    truncated: live.length > WORK_MINE_ANNOUNCED_MAX, skipped: feed.skipped };
 }
 
 /**
@@ -1567,10 +1685,7 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
  * resumes strictly before it and `agents bus inbox --after` redelivers nothing
  * shown and skips nothing pending.
  */
-/** The shared-read filters `work mine`'s inbox section forwards verbatim —
- * `topic` is deliberately absent: the delegated read carries no group-topic
- * filter of its own, so a topic-filtered digest applies `groupAddressTopicOf`
- * to the rows the read returns instead of asking it to. */
+/** The shared-read filters `work mine`'s inbox section forwards verbatim. */
 function workMineInboxFilters(options: BusWorkMineOptions, contains?: string) {
   return {
     ...(options.job === undefined ? {} : { job: options.job }),
@@ -1578,6 +1693,7 @@ function workMineInboxFilters(options: BusWorkMineOptions, contains?: string) {
     ...(options.before === undefined ? {} : { before: options.before }),
     ...(options.priority === undefined ? {} : { priority: options.priority }),
     ...(options.channel === undefined ? {} : { channel: options.channel }),
+    ...(options.topic === undefined ? {} : { topic: options.topic }),
     ...(options.from === undefined ? {} : { from: options.from }),
     ...(options.excludeFrom === undefined ? {} : { excludeFrom: options.excludeFrom }),
     ...(options.id === undefined ? {} : { id: options.id }),
@@ -1585,12 +1701,12 @@ function workMineInboxFilters(options: BusWorkMineOptions, contains?: string) {
     ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
     ...(options.result === undefined ? {} : { result: options.result }),
     ...(options.thread === undefined ? {} : { thread: options.thread }),
+    ...(options.with === undefined ? {} : { with: options.with }),
     ...(contains === undefined ? {} : { contains }),
   };
 }
 
-/** One inbox row's digest item — the same projection the unfiltered and
- * topic-filtered paths share, so a row reads identically either way. */
+/** One inbox row's digest item. */
 function workMineInboxItem(message: InboxMessage): BusWorkMineInboxMessage {
   return {
     cursor: message.cursor, id: message.envelope.id, ts: new Date(message.receivedAt).toISOString(),
@@ -1610,7 +1726,6 @@ function workMineInboxItem(message: InboxMessage): BusWorkMineInboxMessage {
 function inboxSection(agent: string, options: BusWorkMineOptions, nowMs: number,
   contains?: string): BusWorkMineInbox {
   const filters = workMineInboxFilters(options, contains);
-  if (options.topic !== undefined) return inboxTopicSection(agent, options, nowMs, filters);
   const page = readAgentInbox(agent, { ...filters, limit: WORK_MINE_INBOX_MAX + 1, matched: true },
     { root: options.root, now: () => nowMs });
   if (page.status !== 'ok') return { status: page.status, reason: page.reason };
@@ -1628,56 +1743,7 @@ function inboxSection(agent: string, options: BusWorkMineOptions, nowMs: number,
     status: 'ok', agent: page.agent, nextCursor, truncated,
     matched: page.matched ?? shown.length,
     messages: shown.map(workMineInboxItem),
-  };
-}
-
-/**
- * The `topic`-filtered twin of the inbox section: the delegated read carries
- * no group-topic filter, so the digest pages it to the store's end — the same
- * bounded collect `pendingWorkSections` runs — gathers every row the shared
- * filters accept, and applies the `groupAddressTopicOf` verdict itself.
- * `matched` is then the true topic-filtered total across the retained store,
- * the same honesty the unfiltered section's `matched:true` read reports; the
- * shown window keeps the oldest WORK_MINE_INBOX_MAX topic matches in cursor
- * order and `nextCursor` resumes strictly before the first undelivered one —
- * or at the store's end when the topic set fits — so `agents bus inbox
- * --after` redelivers nothing shown and skips nothing pending.
- */
-function inboxTopicSection(agent: string, options: BusWorkMineOptions, nowMs: number,
-  filters: ReturnType<typeof workMineInboxFilters>): BusWorkMineInbox {
-  const topic = options.topic!;
-  const collected: InboxMessage[] = [];
-  let agentName = agent, after = 0, nextCursor = 0, finished = false;
-  for (let index = 0; index < WORK_MINE_INBOX_TOPIC_MAX_PAGES && !finished; index += 1) {
-    const page = readAgentInbox(agent, { ...filters, after, limit: BUS_INBOX_MAX_READ },
-      { root: options.root, now: () => nowMs });
-    if (page.status !== 'ok') return { status: page.status, reason: page.reason };
-    agentName = page.agent;
-    collected.push(...page.messages);
-    nextCursor = page.nextCursor;
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= after) {
-      return { status: 'retryable', reason: 'Bus store cursor did not advance.' };
-    }
-    after = page.nextCursor;
-  }
-  if (!finished) {
-    return { status: 'retryable', reason: 'Bus store scan exceeded the bounded read.' };
-  }
-  // Cursor order is the store's own receipt order, so the oldest window is
-  // the smallest cursors — the same cap the unfiltered section keeps.
-  const matched = collected
-    .filter(message => groupAddressTopicOf(message.envelope.to) === topic)
-    .sort((a, b) => a.cursor - b.cursor);
-  const truncated = matched.length > WORK_MINE_INBOX_MAX;
-  const shown = matched.slice(0, WORK_MINE_INBOX_MAX);
-  const resumeCursor = truncated ? shown[shown.length - 1]!.cursor : nextCursor;
-  return {
-    status: 'ok', agent: agentName, nextCursor: resumeCursor, truncated,
-    matched: matched.length,
-    messages: shown
-      .sort((a, b) => a.priority.localeCompare(b.priority) || a.cursor - b.cursor)
-      .map(workMineInboxItem),
+    ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
   };
 }
 
@@ -1705,9 +1771,15 @@ function mailboxSection(agent: string, identity: AgentIdentity | undefined,
   // exact-label fallback on an unresolvable ref or unreadable registry.
   const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
   const excludeFromMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
+  // `with` keeps only the exchange the agent and one peer name: the
+  // envelope's `to` is already one of the agent's own labels by
+  // `pendingFor` construction, so the pairwise verdict reduces to the
+  // `from` matching the peer — the same identity-label rule every bus
+  // `--with`/`--from` read applies, never widened on unknown state.
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
   const match = job === undefined && contains === undefined && since === undefined && before === undefined &&
       priority === undefined && channelPrefix === undefined && options.topic === undefined &&
-      fromMatch === undefined && excludeFromMatch === undefined &&
+      fromMatch === undefined && excludeFromMatch === undefined && withPeer === undefined &&
       options.id === undefined && options.inReplyTo === undefined && options.bodyKind === undefined &&
       options.result === undefined && options.thread === undefined ? undefined
     : (message: BusMailboxPendingMessage) =>
@@ -1719,6 +1791,7 @@ function mailboxSection(agent: string, identity: AgentIdentity | undefined,
       (options.topic === undefined || groupAddressTopicOf(message.envelope.to) === options.topic) &&
       (fromMatch === undefined || fromMatch(message.envelope.from)) &&
       (excludeFromMatch === undefined || !excludeFromMatch(message.envelope.from)) &&
+      (withPeer === undefined || withPeer(message.envelope.from)) &&
       (options.id === undefined || message.envelope.id === options.id) &&
       (options.inReplyTo === undefined || busBodyInReplyToMatch(message.envelope.body, options.inReplyTo)) &&
       (options.bodyKind === undefined || busBodyKind(message.envelope.body) === options.bodyKind) &&
@@ -1795,16 +1868,25 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
   }
   try {
     const labels = identity === undefined ? [agent] : agentLabels(identity);
-    // The board's deliveries carry a `sender` peer label: `from` keeps only
-    // posts whose sender the `agentRefAddressMatcher` accepts and
-    // `excludeFrom` drops posts whose sender it accepts for the excluded
-    // ref — the same identity-label rule every bus `--from`/`--exclude-from`
-    // read applies, degrading to exact-label matching on an unresolvable
-    // ref or unreadable registry. Tasks record no author, so they never
-    // match under `from` and stay listed under `excludeFrom` — nothing
-    // proves a task came from the excluded sender.
-    const sender = options.from === undefined && options.excludeFrom === undefined ? undefined : {
-      ...(options.from === undefined ? {} : { from: agentRefAddressMatcher(options.from, registry) }),
+    // The board's deliveries carry a `sender` peer label and a `recipient`
+    // that is always one of the agent's own labels (`labels.has` inside the
+    // digest), so the exchange-peer filter reduces to the sender matching
+    // the peer — composed into the same `from` slot `options.from` fills,
+    // include-then-exclude order preserved. `from`/`excludeFrom`/`with`
+    // keep only posts whose `sender` the `agentRefAddressMatcher` accepts
+    // — the same identity-label rule every bus `--from`/`--exclude-from`/
+    // `--with` read applies, degrading to exact-label matching on an
+    // unresolvable ref or unreadable registry. Tasks record no author and
+    // thread rollups keep no endpoints, so under any positive sender
+    // filter they never match — unknown stays out — while under
+    // `excludeFrom` alone they stay listed: nothing proves a task came
+    // from the excluded sender.
+    const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
+    const withMatch = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+    const senderFrom = fromMatch === undefined && withMatch === undefined ? undefined
+      : (value: string) => (fromMatch === undefined || fromMatch(value)) && (withMatch === undefined || withMatch(value));
+    const sender = senderFrom === undefined && options.excludeFrom === undefined ? undefined : {
+      ...(senderFrom === undefined ? {} : { from: senderFrom }),
       ...(options.excludeFrom === undefined ? {} : { excludeFrom: agentRefAddressMatcher(options.excludeFrom, registry) }),
     };
     const digest = new BusBoard({ root: boardRoot, fleet, cfg })
@@ -1865,7 +1947,7 @@ interface HandoffCandidate {
   expiresAt: number;
 }
 
-/** One bounded-walk failure shared by the `next`, `handoffs` and `deadLetters` sections — same store, same read. */
+/** One shared-scan failure shared by the `next`, `handoffs` and `deadLetters` sections — same store, same read. */
 type PendingWorkScanFail = { status: 'unavailable' | 'retryable' | 'invalid'; reason: string };
 
 /** One live dead-letter letter whose original mail provably addresses the agent. */
@@ -1887,18 +1969,22 @@ interface DeadLetterCandidate {
 
 /**
  * The pending work `fleet bus-next` and `fleet handoff-receive` would find for
- * this agent, from one bounded walk of the retained store: every live envelope
- * whose body is claimable work (`kind:'work'` or a protocol-v1 `task`) or a
+ * this agent, from the digest's one shared tolerant scan of the retained
+ * store (`scanBusInbox`, the same snapshot every sibling bus read takes):
+ * every live envelope whose body is claimable work (`kind:'work'` or a
+ * protocol-v1 `task`) or a
  * receivable `worker-handoff`, and whose `to`/`from` pair satisfies the shared
  * `agentPendingAddressMatcher` rule `bus next` claims by — any label of the
  * resolved identity or a `group:<channel>:<topic>` address of a channel the
  * identity belongs to, minus the agent's own channel posts — ordered the way
- * `claimNextBusWork` claims — priority band, then cursor. The same walk also
+ * `claimNextBusWork` claims — priority band, then cursor. The same scan also
  * collects the transport dead-letter reports (`bus.dead-letter` letters) whose
  * ORIGINAL recipient satisfies that same addressed-to rule on the summary's
  * kept `to`/`from` — mail provably never delivered still wants the addressee's
  * attention even though the conversations, messages and inbox projections
- * exclude the letter as "not agent mail".
+ * exclude the letter as "not agent mail". Damaged retained rows are skipped
+ * and counted in each section's `skipped`, never fatal; an unreadable store
+ * fails all three sections together.
  * Each item reports its hold state against the same two stores the unified
  * inbox consults: a taken message-id claim row (live lease or completed) on
  * the exact receipt, or a live coordination row blocking `queue:<envelope
@@ -1908,9 +1994,13 @@ interface DeadLetterCandidate {
  * no claims, no mutations.
  */
 function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: number,
-  registry: AgentRegistry | undefined, contains?: string):
+  registry: AgentRegistry | undefined, contains: string | undefined,
+  scan: BusInboxScan):
   { next: BusWorkMineNext; handoffs: BusWorkMineHandoffs; deadLetters: BusWorkMineDeadLetters } {
   const scanFail = (result: PendingWorkScanFail) => ({ next: result, handoffs: result, deadLetters: result });
+  if (scan.source === 'unavailable') {
+    return scanFail({ status: 'unavailable', reason: 'Bus store is not readable.' });
+  }
   // "Addressed to this agent" is the shared pending-work rule `bus next`
   // claims by: any label of the resolved identity or a member channel's
   // `group:<name>:` address, minus the agent's own channel posts — never
@@ -1935,10 +2025,23 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
   // excluded matches nothing, the same order the inbox read applies.
   const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
   const excludeFromMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
+  // `with` keeps only the exchange the agent and one peer name — the same
+  // pairwise rule `inbox --with`/`conversations --with` apply, decided on
+  // each envelope's own `to`/`from`: one endpoint must be an
+  // agent-identity label (`agentAddress` — a member-channel `group:`
+  // address is a room, never the agent, so channel-addressed assignments
+  // drop) and the other must match the peer's labels (`withPeer`), in
+  // either direction. An unresolvable ref keeps exact-label matching on
+  // both sides and unknown identity state never widens.
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const agentAddress = agentRefAddressMatcher(agent, registry);
+  const withExchange = (to: string, from: string) =>
+    withPeer !== undefined &&
+    ((agentAddress(to) && withPeer(from)) || (withPeer(to) && agentAddress(from)));
   const nextCandidates: NextCandidate[] = [];
   const handoffCandidates: HandoffCandidate[] = [];
   const deadLetterCandidates: DeadLetterCandidate[] = [];
-  // Live reply citations collected across the same walk — a handoff's answer
+  // Live reply citations collected across the same scan — a handoff's answer
   // routes back to its assigner, so it is gathered for every envelope, not
   // only the ones pendingAddress keeps.
   const replyCites: BusReplyCitation[] = [];
@@ -1946,117 +2049,106 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
   const summaryOf = (body: unknown): string =>
     mineField(busBodySummary(body) ?? busBodyFallbackSummary(body), WORK_MINE_SUMMARY_MAX);
-  let cursor = 0, finished = false;
-  // The same bounded walk `bus next` and the unified inbox use: a short page
-  // proves the retained store was scanned to its end, a stalled cursor or an
-  // exhausted bound is retryable — never a silently truncated `matched`.
-  for (let index = 0; index < WORK_MINE_NEXT_MAX_PAGES && !finished; index += 1) {
-    const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: () => nowMs });
-    if (page.status !== 'ok') {
-      return scanFail({ status: page.status === 'retryable' ? 'retryable' : page.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' });
-    }
-    for (const row of page.messages) {
-      const envelope = row.envelope;
-      replyCites.push(...busReplyCitations(envelope));
-      // A dead letter is the router's delivery-failure report, never claimable
-      // work or a handoff itself — but the mail its summary names may be this
-      // agent's lost work. The letter's own `to`/`from` are the sink's
-      // (`bus-router` -> `bus.dead-letter`), so the addressed-to check runs on
-      // the ORIGINAL recipient and sender the summary kept; a letter whose
-      // summary cannot be read, or whose original `to` is absent, names no
-      // provable addressee and never lists.
-      if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
-        const report = busDeadLetterReport(envelope.body);
-        if (report !== null && report.to !== null && pendingAddress(report.to, report.from ?? '')) {
-          deadLetterCandidates.push({
-            cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-            id: envelope.id, expiresAt: nowMs + envelope.ttl, to: report.to,
-            report, summary: busDeadLetterSummary(report),
-            containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
-          });
-        }
-        continue;
-      }
-      if (!pendingAddress(envelope.to, envelope.from)) continue;
-      // A job filter keeps only envelopes whose body names the job — the same
-      // `busBodyJobMatch` citation rule `agents bus inbox --job` applies. It
-      // runs after replyCites so a job-filtered handoff still sees its answer;
-      // claimable work receipts name no job citation, so `next` comes back
-      // empty under `--job` while handoffs keep their `taskId` hits. A
-      // contains filter keeps only envelopes whose scrubbed one-line summary
-      // carries the needle — the same `busReadContainsMatch` rule `agents
-      // bus inbox --contains` applies — for both kinds alike. A since filter
-      // keeps only receipts at or after the cutoff — the same
-      // `receivedAt >= since` rule `agents bus inbox --since` applies — and
-      // runs in the same place so a since-filtered handoff still sees its
-      // answer in replyCites. A priority filter keeps only envelopes of that
-      // band — the same exact P0..P3 match `agents bus inbox --priority`
-      // applies — for both kinds alike. A channel filter keeps only
-      // envelopes addressed under `group:<name>:*` — the same room prefix
-      // every bus read's `--channel` matches — for both kinds alike.
-      if (options.job !== undefined && !busBodyJobMatch(envelope.body, options.job)) continue;
-      if (contains !== undefined && !busReadContainsMatch(envelope.body, contains)) continue;
-      if (options.since !== undefined && row.receivedAt < options.since) continue;
-      if (options.before !== undefined && row.receivedAt >= options.before) continue;
-      if (options.priority !== undefined && envelope.priority !== options.priority) continue;
-      if (channelPrefix !== undefined && !envelope.to.startsWith(channelPrefix)) continue;
-      if (topic !== undefined && groupAddressTopicOf(envelope.to) !== topic) continue;
-      if (fromMatch !== undefined && !fromMatch(envelope.from)) continue;
-      if (excludeFromMatch !== undefined && excludeFromMatch(envelope.from)) continue;
-      // An id filter keeps only the envelope whose own wire id equals the
-      // value — the same exact-envelope match `agents bus inbox --id`
-      // applies — and an in-reply-to filter keeps only envelopes whose
-      // body cites that id through its own `inReplyTo` field, the same
-      // own-property exact match `busBodyInReplyToMatch` gives every bus
-      // read, for both kinds alike. A body-kind filter keeps only
-      // envelopes whose body carries that discriminator — the same
-      // `busBodyKind` match `agents bus inbox --body-kind` applies — so
-      // claimable `work`/`task` receipts and `worker-handoff` bodies
-      // answer under their own kinds and a kindless body never matches.
-      // A result filter keeps only envelopes whose body is a `work.result`
-      // reporting that outcome — the same kind-scoped
-      // `busBodyResultOutcome` match every bus read's `--result` applies —
-      // which no claimable receipt or handoff body ever is, so both
-      // sections come back honestly empty under it. A thread filter keeps
-      // only envelopes whose body carries that v2 thread label — the same
-      // kind-scoped `busBodyThread` match every bus read's `--thread`
-      // applies — which no claimable receipt or handoff body ever
-      // declares, so both sections come back honestly empty under it too.
-      if (options.id !== undefined && envelope.id !== options.id) continue;
-      if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(envelope.body, options.inReplyTo)) continue;
-      if (options.bodyKind !== undefined && busBodyKind(envelope.body) !== options.bodyKind) continue;
-      if (options.result !== undefined && busBodyResultOutcome(envelope.body) !== options.result) continue;
-      if (options.thread !== undefined && busBodyThread(envelope.body) !== options.thread) continue;
-      const kind = claimableKind(envelope.body);
-      if (kind !== null) {
-        nextCandidates.push({
+  // The scan's envelopes are the stored originals — TTL unrewritten, the same
+  // receipts `includeOriginalEnvelope` produced — so an item's expiry is the
+  // receipt time plus the wire ttl the sender set, the live deadline.
+  for (const row of scan.rows) {
+    const envelope = row.envelope;
+    replyCites.push(...busReplyCitations(envelope));
+    // A dead letter is the router's delivery-failure report, never claimable
+    // work or a handoff itself — but the mail its summary names may be this
+    // agent's lost work. The letter's own `to`/`from` are the sink's
+    // (`bus-router` -> `bus.dead-letter`), so the addressed-to check runs on
+    // the ORIGINAL recipient and sender the summary kept; a letter whose
+    // summary cannot be read, or whose original `to` is absent, names no
+    // provable addressee and never lists.
+    if (envelope.to === BUS_DEAD_LETTER_ADDRESS) {
+      const report = busDeadLetterReport(envelope.body);
+      if (report !== null && report.to !== null && pendingAddress(report.to, report.from ?? '')) {
+        deadLetterCandidates.push({
           cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-          id: envelope.id, to: envelope.to, kind, from: envelope.from, fromAgent: sender(envelope.from),
-          summary: summaryOf(envelope.body),
-          // The reader decrements ttl to what remains; expiry is a real deadline.
-          expiresAt: nowMs + envelope.ttl,
+          id: envelope.id, expiresAt: row.receivedAt + envelope.ttl, to: report.to,
+          report, summary: busDeadLetterSummary(report),
+          containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
         });
-        continue;
       }
-      // Only bodies the handoff verbs themselves accept count as pending
-      // assignments — the shared contract, never a looser local shape.
-      if (!isWorkerHandoffBody(envelope.body)) continue;
-      handoffCandidates.push({
+      continue;
+    }
+    if (!pendingAddress(envelope.to, envelope.from)) continue;
+    // A job filter keeps only envelopes whose body names the job — the same
+    // `busBodyJobMatch` citation rule `agents bus inbox --job` applies. It
+    // runs after replyCites so a job-filtered handoff still sees its answer;
+    // claimable work receipts name no job citation, so `next` comes back
+    // empty under `--job` while handoffs keep their `taskId` hits. A
+    // contains filter keeps only envelopes whose scrubbed one-line summary
+    // carries the needle — the same `busReadContainsMatch` rule `agents
+    // bus inbox --contains` applies — for both kinds alike. A since filter
+    // keeps only receipts at or after the cutoff — the same
+    // `receivedAt >= since` rule `agents bus inbox --since` applies — and
+    // runs in the same place so a since-filtered handoff still sees its
+    // answer in replyCites. A priority filter keeps only envelopes of that
+    // band — the same exact P0..P3 match `agents bus inbox --priority`
+    // applies — for both kinds alike. A channel filter keeps only
+    // envelopes addressed under `group:<name>:*` — the same room prefix
+    // every bus read's `--channel` matches — for both kinds alike.
+    if (options.job !== undefined && !busBodyJobMatch(envelope.body, options.job)) continue;
+    if (contains !== undefined && !busReadContainsMatch(envelope.body, contains)) continue;
+    if (options.since !== undefined && row.receivedAt < options.since) continue;
+    if (options.before !== undefined && row.receivedAt >= options.before) continue;
+    if (options.priority !== undefined && envelope.priority !== options.priority) continue;
+    if (channelPrefix !== undefined && !envelope.to.startsWith(channelPrefix)) continue;
+    if (topic !== undefined && groupAddressTopicOf(envelope.to) !== topic) continue;
+    if (fromMatch !== undefined && !fromMatch(envelope.from)) continue;
+    if (excludeFromMatch !== undefined && excludeFromMatch(envelope.from)) continue;
+    // The pairwise exchange rule every bus `--with` read shares: the
+    // envelope's own `to`/`from` must pair an agent-identity label with
+    // the peer's — a `group:` room address on either side is never the
+    // agent or the peer, so channel-addressed work drops here exactly
+    // like it does under `inbox --with`.
+    if (withPeer !== undefined && !withExchange(envelope.to, envelope.from)) continue;
+    // An id filter keeps only the envelope whose own wire id equals the
+    // value — the same exact-envelope match `agents bus inbox --id`
+    // applies — and an in-reply-to filter keeps only envelopes whose
+    // body cites that id through its own `inReplyTo` field, the same
+    // own-property exact match `busBodyInReplyToMatch` gives every bus
+    // read, for both kinds alike. A body-kind filter keeps only
+    // envelopes whose body carries that discriminator — the same
+    // `busBodyKind` match `agents bus inbox --body-kind` applies — so
+    // claimable `work`/`task` receipts and `worker-handoff` bodies
+    // answer under their own kinds and a kindless body never matches.
+    // A result filter keeps only envelopes whose body is a `work.result`
+    // reporting that outcome — the same kind-scoped
+    // `busBodyResultOutcome` match every bus read's `--result` applies —
+    // which no claimable receipt or handoff body ever is, so both
+    // sections come back honestly empty under it. A thread filter keeps
+    // only envelopes whose body carries that v2 thread label — the same
+    // kind-scoped `busBodyThread` match every bus read's `--thread`
+    // applies — which no claimable receipt or handoff body ever
+    // declares, so both sections come back honestly empty under it too.
+    if (options.id !== undefined && envelope.id !== options.id) continue;
+    if (options.inReplyTo !== undefined && !busBodyInReplyToMatch(envelope.body, options.inReplyTo)) continue;
+    if (options.bodyKind !== undefined && busBodyKind(envelope.body) !== options.bodyKind) continue;
+    if (options.result !== undefined && busBodyResultOutcome(envelope.body) !== options.result) continue;
+    if (options.thread !== undefined && busBodyThread(envelope.body) !== options.thread) continue;
+    const kind = claimableKind(envelope.body);
+    if (kind !== null) {
+      nextCandidates.push({
         cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-        id: envelope.id, to: envelope.to, taskId: envelope.body.taskId, from: envelope.from,
-        fromAgent: sender(envelope.from), summary: summaryOf(envelope.body),
-        expiresAt: nowMs + envelope.ttl,
+        id: envelope.id, to: envelope.to, kind, from: envelope.from, fromAgent: sender(envelope.from),
+        summary: summaryOf(envelope.body),
+        expiresAt: row.receivedAt + envelope.ttl,
       });
+      continue;
     }
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= cursor) {
-      return scanFail({ status: 'retryable', reason: 'Bus store cursor did not advance.' });
-    }
-    cursor = page.nextCursor;
-  }
-  if (!finished) {
-    return scanFail({ status: 'retryable', reason: 'Bus store scan exceeded the bounded read.' });
+    // Only bodies the handoff verbs themselves accept count as pending
+    // assignments — the shared contract, never a looser local shape.
+    if (!isWorkerHandoffBody(envelope.body)) continue;
+    handoffCandidates.push({
+      cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
+      id: envelope.id, to: envelope.to, taskId: envelope.body.taskId, from: envelope.from,
+      fromAgent: sender(envelope.from), summary: summaryOf(envelope.body),
+      expiresAt: row.receivedAt + envelope.ttl,
+    });
   }
 
   // A handoff the addressee already answered is not pending work: a live reply
@@ -2106,6 +2198,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
       };
     }),
     truncated: nextCandidates.length > WORK_MINE_NEXT_MAX,
+    skipped: scan.skipped,
   };
 
   openHandoffs.sort(claimOrder);
@@ -2123,6 +2216,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
       };
     }),
     truncated: openHandoffs.length > WORK_MINE_HANDOFFS_MAX,
+    skipped: scan.skipped,
   };
 
   // Dead letters answer the same filters on the evidence the letter and its
@@ -2149,6 +2243,10 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
     if (topic !== undefined && groupAddressTopicOf(candidate.to) !== topic) return false;
     if (fromMatch !== undefined && (report.from === null || !fromMatch(report.from))) return false;
     if (excludeFromMatch !== undefined && (report.from === null || excludeFromMatch(report.from))) return false;
+    // The pairwise exchange rule on the ORIGINAL routing labels — the
+    // same evidence the sender filters read; a letter naming no provable
+    // original sender never lists, the same "unknown stays out" rule.
+    if (withPeer !== undefined && (report.from === null || !withExchange(candidate.to, report.from))) return false;
     if (options.id !== undefined && candidate.id !== options.id && report.id !== options.id) return false;
     if (options.bodyKind !== undefined && report.kind !== options.bodyKind) return false;
     return true;
@@ -2170,6 +2268,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
       summary: candidate.summary,
     })),
     truncated: deadLetterFiltered.length > WORK_MINE_DEAD_LETTERS_MAX,
+    skipped: scan.skipped,
   };
   return { next, handoffs, deadLetters };
 }
@@ -2180,29 +2279,18 @@ function claimMessageId(key: string): string | undefined {
   return parsed?.kind === 'queue' ? parsed.queue : undefined;
 }
 
-/** Every live receipt the bounded store walk serves, grouped by envelope id — the join behind claim-message resolution. */
-function claimMessageReceipts(options: BusWorkMineOptions, nowMs: number):
-  | { status: 'ok'; byId: Map<string, BusInboxReceipt[]> }
-  | { status: 'unavailable' | 'retryable' | 'invalid' } {
+/** Every live receipt the digest's shared bus scan serves, grouped by envelope id — the join behind claim-message resolution. The scan's rows carry the wire TTL unrewritten, the same originals the old `includeOriginalEnvelope` page read produced, so `resolveClaimMessage`'s expiry math is unchanged; damaged rows the scan skipped are counted in `skipped`, never fatal. */
+function claimMessageReceipts(scan: BusInboxScan):
+  | { status: 'ok'; byId: Map<string, BusInboxReceipt[]>; skipped: number }
+  | { status: 'unavailable' } {
+  if (scan.source === 'unavailable') return { status: 'unavailable' };
   const byId = new Map<string, BusInboxReceipt[]>();
-  let cursor = 0, finished = false;
-  for (let index = 0; index < WORK_MINE_NEXT_MAX_PAGES && !finished; index += 1) {
-    const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ,
-      { root: options.root, now: () => nowMs, includeOriginalEnvelope: true });
-    if (page.status !== 'ok') {
-      return { status: page.status === 'retryable' ? 'retryable' : page.status === 'invalid' ? 'invalid' : 'unavailable' };
-    }
-    for (const row of page.messages) {
-      const list = byId.get(row.envelope.id);
-      if (list === undefined) byId.set(row.envelope.id, [row]);
-      else list.push(row);
-    }
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= cursor) return { status: 'retryable' };
-    cursor = page.nextCursor;
+  for (const row of scan.rows) {
+    const list = byId.get(row.envelope.id);
+    if (list === undefined) byId.set(row.envelope.id, [row]);
+    else list.push(row);
   }
-  if (!finished) return { status: 'retryable' };
-  return { status: 'ok', byId };
+  return { status: 'ok', byId, skipped: scan.skipped };
 }
 
 /**
@@ -2219,10 +2307,10 @@ function claimMessageReceipts(options: BusWorkMineOptions, nowMs: number):
  * decorates `fromAgent` best-effort.
  */
 function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimView[] | null,
-  scan: ReturnType<typeof claimMessageReceipts>, nowMs: number,
+  receipts: ReturnType<typeof claimMessageReceipts>, nowMs: number,
   feed: BusWorkFeedReadResult, registry: AgentRegistry | undefined): BusWorkMineClaimMessage {
-  if (scan.status !== 'ok') return { status: scan.status, id };
-  const candidates = scan.byId.get(id) ?? [];
+  if (receipts.status !== 'ok') return { status: receipts.status, id };
+  const candidates = receipts.byId.get(id) ?? [];
   // The unpinned fallbacks take the newest same-id receipt — the scan walks
   // cursor order, so the last entry is the latest generation the id carried.
   let receipt: BusInboxReceipt | undefined;
@@ -2273,8 +2361,9 @@ function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimVie
   // `--result` applies — absent when the body is not a `work.result` or
   // carries no outcome, so it never matches a result filter.
   const resultOutcome = busBodyResultOutcome(body);
-  // The page receipt's ttl is elapsed-adjusted; the original envelope keeps
-  // the wire ttl, so expiry is receipt time plus the ttl the sender set.
+  // The shared scan leaves the wire ttl unrewritten, so expiry is receipt
+  // time plus the ttl the sender set; `originalEnvelope` is the page read's
+  // shape, kept as the fallback should a strict receipt ever arrive here.
   const ttl = receipt.originalEnvelope?.ttl ?? receipt.envelope.ttl;
   return { status: 'resolved', id, cursor: receipt.cursor,
     ts: new Date(receipt.receivedAt).toISOString(),
@@ -2294,24 +2383,30 @@ function resolveClaimMessage(id: string, owner: string, journal: BusWorkClaimVie
 /**
  * Annotate every `origin:'message'` claim with the live envelope its
  * `queue:<id>` key leases — the resolution `agents bus show` performs per
- * id, shared across all of a digest's message claims in one bounded store
- * walk and one journal read, so N claims never cost N scans. Claims of
+ * id, shared across all of a digest's message claims over the digest's one
+ * bus scan and one journal read, so N claims never cost N scans. Claims of
  * every other origin cover scope keys, not mail, and stay unannotated. A
  * store or journal that cannot be read degrades only the annotation — the
- * claim rows themselves still list, the same rule `held` follows.
+ * claim rows themselves still list, the same rule `held` follows. Returns
+ * the scan's skipped-row count when a readable scan backed the resolution —
+ * the claims section's coverage qualifier — and undefined when no scan ran
+ * or the store was unreadable, so coverage stays unknown rather than a
+ * verified zero.
  */
 function annotateClaimMessages(claims: BusWorkMineClaim[], options: BusWorkMineOptions,
-  nowMs: number, feed: BusWorkFeedReadResult, registry: AgentRegistry | undefined): void {
+  nowMs: number, feed: BusWorkFeedReadResult, registry: AgentRegistry | undefined,
+  scan: BusInboxScan): number | undefined {
   const targets = claims
     .map(claim => ({ claim, id: claim.origin === 'message' ? claimMessageId(claim.key) : undefined }))
     .filter((entry): entry is { claim: BusWorkMineClaim; id: string } => entry.id !== undefined);
-  if (targets.length === 0) return;
+  if (targets.length === 0) return undefined;
   const journalRead = inspectBusWorkClaims(options.root);
   const journal = journalRead.source === 'unavailable' ? null : journalRead.claims;
-  const scan = claimMessageReceipts(options, nowMs);
+  const receipts = claimMessageReceipts(scan);
   for (const { claim, id } of targets) {
-    claim.message = resolveClaimMessage(id, claim.owner, journal, scan, nowMs, feed, registry);
+    claim.message = resolveClaimMessage(id, claim.owner, journal, receipts, nowMs, feed, registry);
   }
+  return receipts.status === 'ok' ? receipts.skipped : undefined;
 }
 
 /**
@@ -2528,7 +2623,7 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * per-store timestamps `since` keys on: claims match the lease's recorded
  * `started` strictly below the cutoff (a null start never matches),
  * `jobs`/`announced` match `updatedAt`, `next`/`handoffs` match the
- * envelope receipt inside the shared pending-work walk (a before-filtered
+ * envelope receipt inside the shared pending-work scan (a before-filtered
  * handoff still sees its answer in the reply scan), `threads`/`awaiting`/
  * `blocked` pass `before` into the one shared conversations read (thread
  * `lastAt`, the same query `agents conversations --before` serves),
@@ -2589,12 +2684,12 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * resolved message never lists — the three thread sections keep threads
  * whose latest message is addressed to the topic, and work-board requests
  * keep those whose `to` parses to it — a board item naming no provable
- * `to` never lists. `wakes` and `inbox` delegate to reads carrying no
- * topic filter of their own, so the digest applies the verdict to the
- * rows they return: `wakes` filters the resolved page's own `to` labels
- * (`matched` exact on a complete tail read, a proven lower bound under
- * `truncated`) while `inbox` pages the delegated read to the store's end
- * and reports the true topic-filtered total. `board`, `channels`,
+ * `to` never lists. `wakes` and `inbox` forward `topic` to the shared
+ * reads verbatim: `wakes` counts the topic-matched hints inside the
+ * bounded queue-tail match (`matched` exact on a complete tail read, a
+ * proven lower bound under `truncated`) while `inbox` reports the true
+ * topic-filtered total its store-wide matched scan counts. `board`,
+ * `channels`,
  * `sessions`, `seats` and `coordination` carry no per-item topic and
  * stay unfiltered. `options.thread`
  * applies the thread-label rule every bus read's `--thread` shares across
@@ -2616,7 +2711,30 @@ function claimContainsMatch(claim: BusWorkMineClaim, needle: string): boolean {
  * bodies keep no thread label the board projection exposes, session
  * checkpoints
  * keep no retained envelope body and seat handoff
- * records keep no per-record body — and stay unfiltered. Counts
+ * records keep no per-record body — and stay unfiltered. `options.with`
+ * applies the pairwise exchange rule every bus read's `--with` shares —
+ * an item lists only when its exchange endpoints provably pair an
+ * agent-identity label with the peer's, either direction, under the same
+ * `agentRefAddressMatcher` identity-label rule — across the sections
+ * whose items carry provable endpoints: inbox forwards the value to
+ * `readAgentInbox`'s own `with` (the member-channel `toLabel` rule
+ * included), wakes to `readAgentWakes`' `filter.with` (the hint's own
+ * queue-row `to`/`from`), the three thread sections pass `agent`+`with`
+ * into the one shared conversations query (a thread survives on any
+ * member message pairing the two), next/handoffs/mailbox keep envelopes
+ * whose `to`/`from` pair the two (a `group:` room address is never the
+ * agent or the peer), dead letters pair the ORIGINAL routing labels the
+ * sender filters already read, claims keep only message claims whose
+ * resolved leased envelope pairs the two either direction — a claim
+ * naming no resolved message never lists — jobs/announced keep feed
+ * announcements whose `owner`/`to` labels pair the two (the announcer is
+ * the `work.post` sender), work-board requests pair their `from`/`to`
+ * labels the same way, board deliveries reduce to the sender matching
+ * the peer (every listed delivery's recipient is already an agent
+ * label), and coordination pairs recorded ledger labels verbatim —
+ * messages and return intents either direction, proposals honestly
+ * empty. `sessions`, `channels` and `seats` carry no exchange endpoint
+ * pair and stay unfiltered. Counts
  * stay filtered totals; a section that cannot prove the relation reports
  * its own read state, never a padded match.
  */
@@ -2691,6 +2809,11 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   if (options.thread !== undefined && (typeof options.thread !== 'string' || !AGENT_REF.test(options.thread))) {
     return { status: 'invalid', reason: 'invalid-thread' };
   }
+  // The same printable-label bound every bus `--with`/`--from` read
+  // validates: a peer ref is 1-128 visible ASCII characters.
+  if (options.with !== undefined && (typeof options.with !== 'string' || !AGENT_REF.test(options.with))) {
+    return { status: 'invalid', reason: 'invalid-with' };
+  }
   const sinceMs = options.since;
   const beforeMs = options.before;
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
@@ -2710,10 +2833,15 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
 
   const feed = readBusWorkFeed({ root: options.root, now: () => nowMs, claims: true });
   const jobs = jobsSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
-    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic);
+    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
-    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic);
-  const { next, handoffs, deadLetters } = pendingWorkSections(agent, options, nowMs, registry, contains);
+    options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with);
+  // The digest's one tolerant bus scan backs both the pending-work sections
+  // and claim-message resolution: damaged retained rows are skipped and
+  // counted as `skipped` coverage, never fatal; an unreadable store fails
+  // the pending sections and degrades claim annotations to `unavailable`.
+  const busScan = scanBusInbox({ root: options.root, now: () => nowMs });
+  const { next, handoffs, deadLetters } = pendingWorkSections(agent, options, nowMs, registry, contains, busScan);
   // One conversations read backs all three thread views: waits the agent
   // owes, its own unanswered asks and blocked threads it is a party to.
   // A job filter narrows the shared projection to threads naming the job —
@@ -2735,7 +2863,13 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       ...(options.inReplyTo === undefined ? {} : { inReplyTo: options.inReplyTo }),
       ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
       ...(options.result === undefined ? {} : { result: options.result }),
-      ...(options.thread === undefined ? {} : { thread: options.thread }) },
+      ...(options.thread === undefined ? {} : { thread: options.thread }),
+      // `with` narrows `agent` in the shared read's own pairwise rule —
+      // the same `agent`/`with` query `agents conversations --agent --with`
+      // serves — so all three thread sections stay consistent at the
+      // frozen instant; `agent` rides along only under `with` because the
+      // pairwise verdict needs both endpoints named.
+      ...(options.with === undefined ? {} : { agent, with: options.with }) },
     { root: options.root, now: () => nowMs });
   const scope = conversationScope(agent, registry, identity);
   const threads = threadsSection(conversations, scope, channelPrefix, options.topic);
@@ -2750,7 +2884,8 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
           .map(busClaimJobRef);
       }
     }
-    annotateClaimMessages(claims.claims, options, nowMs, feed, registry);
+    const messageSkipped = annotateClaimMessages(claims.claims, options, nowMs, feed, registry, busScan);
+    if (messageSkipped !== undefined) claims.skipped = messageSkipped;
     const job = options.job;
     if (job !== undefined) {
       // A claim lists under a job filter only when it provably relates to the
@@ -2897,6 +3032,24 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       claims.claims = claims.claims.filter(claim =>
         claim.message?.status === 'resolved' && claim.message.thread === options.thread);
     }
+    if (options.with !== undefined) {
+      // A claim lists under an exchange-peer filter only when its leased
+      // envelope's endpoints provably pair the agent and the peer — the
+      // resolved message's own `to`/`from` through the same
+      // `agentRefAddressMatcher` identity-label rule every bus `--with`
+      // read applies, in either direction (a claim can lease mail the
+      // agent sent as well as mail addressed to it). A claim naming no
+      // resolved message — a scope-key claim, an unresolvable or
+      // unreadable lease — names no provable exchange and never lists,
+      // the same "unknown stays out" rule the band and room filters
+      // apply.
+      const agentAddress = agentRefAddressMatcher(agent, registry);
+      const withPeer = agentRefAddressMatcher(options.with, registry);
+      claims.claims = claims.claims.filter(claim =>
+        claim.message?.status === 'resolved' &&
+        ((agentAddress(claim.message.to) && withPeer(claim.message.from)) ||
+          (withPeer(claim.message.to) && agentAddress(claim.message.from))));
+    }
   }
 
   const page = readAgentWakes(agent, sinceMs,
@@ -2905,6 +3058,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       ...(contains === undefined ? {} : { contains }),
       ...(options.priority === undefined ? {} : { priority: options.priority }),
       ...(options.channel === undefined ? {} : { channel: options.channel }),
+      ...(options.topic === undefined ? {} : { topic: options.topic }),
       ...(options.from === undefined ? {} : { from: options.from }),
       ...(options.excludeFrom === undefined ? {} : { excludeFrom: options.excludeFrom }),
       ...(options.id === undefined ? {} : { id: options.id }),
@@ -2912,27 +3066,14 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
       ...(options.result === undefined ? {} : { result: options.result }),
       ...(options.thread === undefined ? {} : { thread: options.thread }),
+      ...(options.with === undefined ? {} : { with: options.with }),
       ...(beforeMs === undefined ? {} : { before: beforeMs }) });
-  // The wakes read carries no group-topic filter of its own, so under
-  // `topic` the digest applies the same `groupAddressTopicOf` verdict to the
-  // resolved page's own `to` labels. `matched` is exact when the bounded
-  // queue tail read is complete (`page.truncated === false` proves every
-  // hint the other filters accept is on the page) and a proven lower bound
-  // when it is not — the same convention the section's `truncated` flag
-  // already documents — and `truncated` stays honest either way: the page's
-  // own truncation or a filtered set larger than the shown cap.
   const wakes: BusWorkMineWakes = page.status === 'ok'
-    ? (() => {
-        const rows = options.topic === undefined ? page.wakes
-          : page.wakes.filter(row => groupAddressTopicOf(row.to) === options.topic);
-        const complete = page.truncated === false;
-        return { status: 'ok' as const, agent: page.agent, scope: page.scope,
-          matched: options.topic === undefined ? page.matched : rows.length,
-          truncated: options.topic === undefined
-            ? (page.truncated || page.matched > WORK_MINE_WAKES_MAX)
-            : (!complete || rows.length > WORK_MINE_WAKES_MAX),
-          wakes: rows.slice(-WORK_MINE_WAKES_MAX) };
-      })()
+    ? { status: 'ok' as const, agent: page.agent, scope: page.scope,
+        matched: page.matched,
+        truncated: page.truncated || page.matched > WORK_MINE_WAKES_MAX,
+        ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
+        wakes: page.wakes.slice(-WORK_MINE_WAKES_MAX) }
     : { status: page.status, reason: page.reason };
 
   const inbox = inboxSection(agent, options, nowMs, contains);
@@ -2978,6 +3119,7 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     ...(options.bodyKind === undefined ? {} : { bodyKind: options.bodyKind }),
     ...(options.result === undefined ? {} : { result: options.result }),
     ...(options.thread === undefined ? {} : { thread: options.thread }),
+    ...(options.with === undefined ? {} : { with: options.with }),
     claims, jobs, announced, next, handoffs, deadLetters, threads, awaiting, blocked, wakes, inbox, mailbox, board,
     workBoard, sessions, coordination, channels };
 }
@@ -3082,7 +3224,13 @@ function coordinationSearchText(value: string): string {
  * window, and `from`/`excludeFrom` match the recorded sender label —
  * message `from` and return `agent` — exactly, proposals carrying no
  * sender dropping out under `from` and staying listed under `excludeFrom`,
- * the same rule `phm fleet coordination inbox --from` applies. Every other
+ * the same rule `phm fleet coordination inbox --from` applies. `with`
+ * keeps only the exchange the agent and one peer name: messages and
+ * return intents pair their recorded `from`/`to` labels against the
+ * agent's label set and the peer value verbatim — either direction —
+ * under the same never-registry-resolved rule, while proposals record
+ * no sender and come back honestly empty, the same class rule `from`
+ * already applies. Every other
  * filter leaves the section whole: a ledger record carries no envelope,
  * band, room, wire id, body citation, body kind, result or thread label
  * the digest could prove, the same "unknown stays unfiltered" rule
@@ -3113,6 +3261,17 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
   if (pending.state !== 'known') return { status: 'unavailable', reason: 'coordination-ledger-unreadable' };
   if (options.job !== undefined) return empty('available');
   const labels = new Set(identity === undefined ? [agent] : agentLabels(identity));
+  // `with` pairs the recorded ledger labels exactly — the same
+  // never-registry-resolved rule `from`/`excludeFrom` apply here: the
+  // peer value is a coordination label matched verbatim, and the agent
+  // side is the section's own label set. Messages and return intents
+  // carry `from`/`to` endpoints that can pair the two either direction;
+  // proposals record no sender, so none can prove the peer exchange and
+  // the class comes back honestly empty the same way it does under
+  // `from`.
+  const withPeer = options.with;
+  const exchange = (from: string, to: string) =>
+    (labels.has(from) && to === withPeer) || (from === withPeer && labels.has(to));
   const windowed = (at: number): boolean =>
     (sinceMs === undefined || at >= sinceMs) && (beforeMs === undefined || at < beforeMs);
   const from = options.from;
@@ -3137,6 +3296,7 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
     .filter(message => message.to === 'all' || labels.has(message.to))
     .filter(message => from === undefined || message.from === from)
     .filter(message => excludeFrom === undefined || message.from !== excludeFrom)
+    .filter(message => withPeer === undefined || exchange(message.from, message.to))
     .filter(message => windowed(message.at))
     .sort((a, b) => b.at - a.at)
     .map(messageItem)
@@ -3144,6 +3304,10 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
   const proposals = pending.proposals
     .filter(proposal => labels.has(proposal.to))
     .filter(() => from === undefined)
+    // A proposal records no sender, so no `with` exchange can ever be
+    // proven for one — the class comes back honestly empty under the
+    // peer filter, the same rule `from` already applies.
+    .filter(() => withPeer === undefined)
     .filter(proposal => windowed(proposal.at))
     .sort((a, b) => b.at - a.at)
     .map((proposal: FleetAssignment): BusWorkMineCoordinationProposal => ({
@@ -3156,6 +3320,10 @@ function coordinationSection(agent: string, identity: AgentIdentity | undefined,
     .filter(ret => labels.has(ret.agent))
     .filter(ret => from === undefined || ret.agent === from)
     .filter(ret => excludeFrom === undefined || ret.agent !== excludeFrom)
+    // The return intent's exchange evidence is its receipt's recorded
+    // `from`/`to` — the same pairwise rule messages apply, decided on the
+    // exact labels the ledger wrote, never widened on unknown state.
+    .filter(ret => withPeer === undefined || exchange(ret.message.from, ret.message.to))
     .filter(ret => windowed(ret.at))
     .sort((a, b) => b.at - a.at)
     .map((ret: FleetPendingReturn): BusWorkMineCoordinationReturn => ({
@@ -3223,6 +3391,7 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   const honesty = {
     ...(board.claims === undefined ? {} : { claims: board.claims }),
     ...(board.coordination === undefined ? {} : { coordination: board.coordination }),
+    ...(board.skipped === undefined ? {} : { skipped: board.skipped }),
   };
   // `job` and `inReplyTo` can never match a board item: the projection
   // exposes no job citation and every listed envelope is a request, which
@@ -3236,6 +3405,19 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
   const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
   const excludeFromMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
+  // `with` keeps only the exchange the agent and one peer name: the
+  // request's `from`/`to` endpoints must pair an agent-identity label
+  // with the peer's, in either direction — the same
+  // `agentRefAddressMatcher` rule every bus `--with` read applies. A
+  // request the agent only meets through a third party or a room — the
+  // `owner` role alone — names no agent↔peer endpoint pair and never
+  // lists; a request naming no provable `from` or `to` never lists
+  // either, the same "unknown stays out" rule the sender filters apply.
+  const agentAddress = agentRefAddressMatcher(agent, registry);
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const exchange = (from: string | null, to: string | null) => withPeer !== undefined &&
+    from !== null && to !== null &&
+    ((agentAddress(from) && withPeer(to)) || (withPeer(from) && agentAddress(to)));
   const candidates = board.items.flatMap((item): { item: WorkBoardItem; roles: BusWorkMineWorkBoardRole[] }[] => {
     if (!WORK_BOARD_PENDING_STATES.has(item.state)) return [];
     const from = item.from ?? null, to = item.to ?? null;
@@ -3244,6 +3426,7 @@ function workBoardSection(agent: string, identity: AgentIdentity | undefined,
     if (from !== null && scope.isSelf(from)) roles.push('sent');
     if (item.owner !== null && scope.denotes(item.owner)) roles.push('owner');
     if (roles.length === 0) return [];
+    if (withPeer !== undefined && !exchange(from, to)) return [];
     if (sinceMs !== undefined || beforeMs !== undefined) {
       const at = Date.parse(item.receivedAt);
       if (!Number.isFinite(at)) return [];
@@ -3320,7 +3503,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     (result.inReplyTo === undefined ? '' : ` in-reply-to=${result.inReplyTo}`) +
     (result.bodyKind === undefined ? '' : ` body-kind=${result.bodyKind}`) +
     (result.result === undefined ? '' : ` result=${result.result}`) +
-    (result.thread === undefined ? '' : ` thread=${result.thread}`));
+    (result.thread === undefined ? '' : ` thread=${result.thread}`) +
+    (result.with === undefined ? '' : ` with=${result.with}`));
 
   const claims = result.claims;
   if (claims.status !== 'ok') {
@@ -3344,7 +3528,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       ? `:${jobs.reason}${jobs.receipt === undefined ? '' : ` receipt=${jobs.receipt.id}`}` : ''}`);
   } else {
     lines.push(`jobs=${jobs.open} shown=${jobs.jobs.length}${jobs.truncated ? '+truncated' : ''} ` +
-      `holds=${jobs.holds} receipts=${jobs.receipts}`);
+      `holds=${jobs.holds} receipts=${jobs.receipts}` +
+      `${jobs.skipped === 0 ? '' : ` skipped=${jobs.skipped}`}`);
     for (const job of jobs.jobs) {
       const title = mineField(job.title, 80);
       const detail = job.detail === undefined ? '' : mineField(job.detail, 120);
@@ -3365,7 +3550,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         ? `:${announced.reason}${announced.receipt === undefined ? '' : ` receipt=${announced.receipt.id}`}` : ''}`);
   } else {
     lines.push(`announced=${announced.matched} shown=${announced.items.length}` +
-      `${announced.truncated ? '+truncated' : ''}`);
+      `${announced.truncated ? '+truncated' : ''}` +
+      `${announced.skipped === 0 ? '' : ` skipped=${announced.skipped}`}`);
     for (const job of announced.items) {
       const title = mineField(job.title, 80);
       const detail = job.detail === undefined ? '' : mineField(job.detail, 120);
@@ -3534,7 +3720,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`work-board=${workBoard.matched} shown=${workBoard.items.length}` +
       `${workBoard.truncated ? '+truncated' : ''}` +
       `${workBoard.claims === undefined ? '' : ` claims=${workBoard.claims}`}` +
-      `${workBoard.coordination === undefined ? '' : ` coordination=${workBoard.coordination}`}`);
+      `${workBoard.coordination === undefined ? '' : ` coordination=${workBoard.coordination}`}` +
+      `${workBoard.skipped === undefined || workBoard.skipped === 0 ? '' : ` skipped=${workBoard.skipped}`}`);
     for (const item of workBoard.items) {
       const owner = item.owner ?? 'unowned';
       const blocked = item.blockedOn === null ? '' : ` blocked-on=${mineField(item.blockedOn, 120)}`;

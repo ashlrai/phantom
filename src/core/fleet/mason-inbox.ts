@@ -212,7 +212,26 @@ export async function appendInboxEntry(text: string, opts: InboxAppendOptions = 
   }
 }
 
-export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<{ sourceState: 'healthy' | 'missing' | 'degraded'; entries: InboxEntry[] }> {
+export interface InboxEntriesRead {
+  sourceState: 'healthy' | 'missing' | 'degraded';
+  entries: InboxEntry[];
+  /** Present (true) only when MASON-INBOX.md exceeded the bounded 256 KiB
+   * tail read and older entries were never observed — the same
+   * `tailTruncated` signal `readInboxAcks` reports for this store. Absent
+   * on a healthy read means the whole file fit the window; a missing or
+   * degraded read carries no claim — `sourceState` already reports the
+   * failure and the unseen count stays unknown rather than an invented 0. */
+  tailTruncated?: true;
+  /** Present together with `omitted` only when the `limit` slice dropped
+   * parsed rows: the entries the observed window produced before the
+   * slice — a floor while `tailTruncated`, since older entries were never
+   * parsed. Absent means the shown page is the whole observed window. */
+  matched?: number;
+  /** Parsed entries the `limit` slice left out: `matched - entries.length`. */
+  omitted?: number;
+}
+
+export async function readInboxEntries(opts: { runsDir?: string; limit?: number } = {}): Promise<InboxEntriesRead> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
@@ -232,7 +251,16 @@ export async function readInboxEntries(opts: { runsDir?: string; limit?: number 
       const firstNewline = markdown.indexOf('\n');
       markdown = firstNewline < 0 ? '' : markdown.slice(firstNewline + 1);
     }
-    return { sourceState: 'healthy', entries: parseInbox(markdown, opts.limit) };
+    // Parse the whole observed window, then apply the caller's limit the
+    // same way parseInbox does — the pre-slice count is the coverage the
+    // matched/omitted pair reports when the slice actually drops rows.
+    const parsed = parseInbox(markdown, Number.MAX_SAFE_INTEGER);
+    const limit = opts.limit === undefined ? 20 : opts.limit;
+    const entries = !Number.isFinite(limit) || limit <= 0 ? [] : parsed.slice(0, Math.floor(limit));
+    const omitted = parsed.length - entries.length;
+    return { sourceState: 'healthy', entries,
+      ...(offset > 0 ? { tailTruncated: true as const } : {}),
+      ...(omitted > 0 ? { matched: parsed.length, omitted } : {}) };
   } catch (error) {
     const missing = !handle && (error as NodeJS.ErrnoException).code === 'ENOENT';
     return { sourceState: missing ? 'missing' : 'degraded', entries: [] };

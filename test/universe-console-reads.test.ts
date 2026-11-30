@@ -119,7 +119,7 @@ describe('scoped console bounded reader', () => {
     const transport = new URL('../src/core/web/universe-console-reads.ts', import.meta.url);
     const loader = pathToFileURL(createRequire(transport).resolve('tsx/esm/api')).href;
     const worker = new URL('./universe-console-worker.ts', transport).href;
-    const bootstrap = `import { register } from ${JSON.stringify(loader)}; register(); await import(${JSON.stringify(worker)});`;
+    const bootstrap = `import { tsImport } from ${JSON.stringify(loader)}; await tsImport(${JSON.stringify(worker)}, ${JSON.stringify(transport.href)});`;
     expect(factory.mock.calls[0]![0].href).toBe(`data:text/javascript,${encodeURIComponent(bootstrap)}`);
     expect(factory.mock.calls[0]![1]).toEqual({ workerData: { root }, execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 64 } });

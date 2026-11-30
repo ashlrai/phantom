@@ -7,6 +7,7 @@ import { ashlrHome } from '../core/cloud/store.js';
 import { callPool, configurePool, readPoolConfig, serveNodeRpc, type NodeRpcRequest, type PoolConfig } from '../core/drive/nodes/pool-host.js';
 import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/ssh.js';
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
+import { poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
 
@@ -35,11 +36,23 @@ function poolConfigMissing(): string {
 function flags(args: string[], values: string[], booleans: string[] = []): Map<string, string> {
   const out = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
-    const key = args[i]!;
+    // --flag=value spells the same flag as --flag value — the form the
+    // standalone fleet parser and the explicit-join pre-check already take,
+    // so first enrollment accepts it too instead of refusing the spelling.
+    const arg = args[i]!;
+    const eq = arg.indexOf('=');
+    const key = eq === -1 ? arg : arg.slice(0, eq);
+    const inline = eq === -1 ? undefined : arg.slice(eq + 1);
     if (out.has(key)) throw new PoolUsageError('Duplicate node pool flag');
-    if (key === '--json' || booleans.includes(key)) out.set(key, '');
-    else if (values.includes(key) && args[i + 1] && !args[i + 1]!.startsWith('--')) out.set(key, args[++i]!);
-    else throw new PoolUsageError('Invalid node pool flags; run phm node --help');
+    if ((key === '--json' || booleans.includes(key)) && inline === undefined) out.set(key, '');
+    else if (values.includes(key)) {
+      const value = inline ?? args[i + 1];
+      if (value === undefined || (inline === undefined && value.startsWith('--'))) {
+        throw new PoolUsageError('Invalid node pool flags; run phm node --help');
+      }
+      if (inline === undefined) i++;
+      out.set(key, value);
+    } else throw new PoolUsageError('Invalid node pool flags; run phm node --help');
   }
   return out;
 }
@@ -158,9 +171,17 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
             return 1;
           }
         }
+        // A registered join that is not ready names why in the same note slot
+        // the probe-release warning uses, so first-run operators are not left
+        // reading bare `ready: false` with empty lanes or a held capacity.
+        const readiness = poolJoinReadinessNote(lanes, capacity);
+        const notes = [
+          ...(released ? [] : ['the probe session was not released; it expires within about 30 seconds — a worker started now may report node-already-live once']),
+          ...(readiness === undefined ? [] : [readiness]),
+        ];
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ready: !capacity.held && lanes.length > 0,
-          ...(released ? {} : { note: 'the probe session was not released; it expires within about 30 seconds — a worker started now may report node-already-live once' }),
+          ...(notes.length ? { note: notes.join(' ') } : {}),
           next: 'phm node worker --runner /absolute/host-owned-runner --json', ...result.result });
         return 0;
       }
@@ -250,7 +271,14 @@ export async function cmdNodePool(verb: string, args: string[]): Promise<number>
       }
       const caps = take('--caps');
       if (caps !== undefined && !caps.startsWith('--')) {
-        const items = caps.split(',').map(c => c.trim()).filter(Boolean);
+        const parts = caps.split(',').map(c => c.trim());
+        const items = parts.filter(Boolean);
+        // A real entry beside an empty one is a stray comma that would
+        // silently narrow the advertisement — name it before the dial, the
+        // same refusal the standalone list parser makes.
+        if (items.length > 0 && items.length !== parts.length) {
+          throw new PoolUsageError('--caps has an empty entry — a stray, leading, trailing or doubled comma leaves nothing between separators.');
+        }
         if (items.length > 64 || !items.every(validCap)) {
           throw new PoolUsageError('--caps must be a comma-separated list of up to 64 capabilities.');
         }

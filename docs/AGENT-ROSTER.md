@@ -23,9 +23,17 @@ Claims come from the coordination claim store, or from the read-only bus work cl
 
 The probes do not read app databases, session stores, or credential files, and they do not print secrets. Local HTTP calls stay on `127.0.0.1` and do not follow redirects.
 
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints the same
+roster as one bounded block marked untrusted under `BEGIN`/`END UNTRUSTED
+AGENT ROSTER` markers — session titles, states, blockers and claim owners are
+provider-reported data, never execution authority — with `--json` carrying it
+as `framed` beside the full read and the 32 KiB clip stated when it cuts the
+page.
+
 Copy-paste:
 
 ```sh
 phm agents roster --json
 phm agents roster
+phm agents roster --frame claude
 ```

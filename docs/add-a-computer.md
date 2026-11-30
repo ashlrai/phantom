@@ -6,6 +6,11 @@ On the computer to add, install Node.js 22.15.0 or newer, then install Phantom:
 npm install -g @ashlr/phantom
 ```
 
+`phm node join` enforces that floor itself: on an older runtime — or a
+non-stable spelling of one — it refuses before joining and prints the
+install fix, the same verdict `phm doctor` reports, instead of letting the
+node fail later during beats.
+
 Join with the owner scope used by the jobs you want to run; the node ID
 defaults to this computer's hostname, so the shortest join is:
 
@@ -41,25 +46,67 @@ the way a pool worker does (exit codes only; no credential is read or sent),
 then advertises those lanes plus any local-model caps. The join reply names
 the detected set under `autoCaps` in `--json` and in a plain-words line in
 text mode; a probe that finds no sign-ins reports `autoCaps: []` and says so,
-since the node then advertises no sign-in lanes. Sign in to a provider CLI
+since the node then advertises no sign-in lanes. A provider CLI that is
+installed but not signed in never reaches `autoCaps`, so the reply names it
+under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
+check refuses, `unknown` when the check could not complete) and in a
+plain-words line with the provider's login command — the most common
+first-run gap is a CLI installed but never logged in. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
 yourself — an explicit list replaces the sign-in detection entirely
 (local-model and version caps still merge in), and a `--caps` that names no
 capability is refused: omit the flag to auto-detect or name at least one.
+The bare join also reports `installedClis` in `--json` (and names them in
+text mode): the community agent CLIs whose binaries are installed on this
+computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other
+measured harnesses — found by file presence at the usual install locations
+only. No CLI is executed, no sign-in is checked and no credential is read,
+so the list is `--caps` candidates, not advertised lanes: pass the names to
+keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
+advertise them. An explicit `--caps` that names an agent CLI — `codex`,
+`claude` or a community harness such as `aider` or `gemini` — or a
+provider-suffixed pack cap such as `pack:codex-file` (the pack runs that
+provider's CLI) is checked for the CLI's binary at the usual install
+locations (file presence only; nothing is executed and no sign-in is
+checked). The reply names any cap it cannot
+find under `unverifiedCaps` in `--json` and in a plain-words line in text
+mode: jobs requiring those caps will route here and cannot run until the CLI
+is installed, so install it or rejoin without the cap. `phm node status` and
+`phm node list` re-run the same file-presence check on every read and tag the
+node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
+a binary — a cap installed (or removed) after the join reads correctly, and
+the `--json` view stays the plain caps list.
+Capability names are open, not a fixed list: a job's `--requires` is matched
+against the caps a node advertises, so name the agent CLIs this computer can
+run — `codex`, `claude`, `aider`, `gemini`, `copilot`, `goose`, `droid` and the
+other measured harnesses — and a job that requires one routes here.
+`phm node capacity` measures this machine per harness and reports how many
+agent sessions each can start right now (unmeasured stays unknown).
 Either way, advertise only
 what this computer
 can actually do: jobs select nodes that advertise all their required
 capabilities and share their owner scope. For `gh` jobs, sign in locally
-with `gh auth login`; the keep-alive beat's `--probe-auth` reports that login
-so GitHub jobs can route here.
+with `gh auth login`. Whenever the join advertises `gh` — detected or
+passed explicitly — the join records this machine's login check on the
+node and the reply names it under `ghAuth` (`ok`, `missing` or `unknown`,
+the same exit-code-only check `--probe-auth` runs, paid once at join): an
+`ok` routes GitHub jobs from the start, while anything but `ok` means gh
+jobs cannot route here until `gh auth login` runs and a `--probe-auth`
+beat reports ok — text mode says so at join instead of letting the first
+unrouted plan discover it, and the keep-alive beat's `--probe-auth`
+refreshes the verdict.
 
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
-with `~/.ashlr/local-lanes.json` (`{"schemaVersion":1,"enabled":true}`), check
-the plan with `phm node lanes`, and `phm node join` advertises the resulting
-`omlx` caps automatically — the same merge a pool join or worker performs. A
-malformed `local-lanes.json` is named in the standalone join reply
-(`localLanes` under `--json`) instead of being skipped silently; `phm node
-lanes` prints the same parse error. See [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
+with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
+`$ASHLR_HOME/local-lanes.json` when `ASHLR_HOME` is set (the scratch-home
+setup above reads the latter) — containing
+`{"schemaVersion":1,"enabled":true}`. Check the plan with `phm node lanes`;
+when the lane is held its reason names the exact file to write. `phm node
+join` advertises the resulting `omlx` caps automatically — the same merge a
+pool join or worker performs. A malformed `local-lanes.json` is named in the
+standalone join reply (`localLanes` under `--json`) instead of being skipped
+silently; `phm node lanes` prints the same parse error. See
+[OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live
 
@@ -78,7 +125,18 @@ Linux; on a platform with no reader the sample reports `memory-unmeasured`, so
 the router keeps work away from that node until one exists.
 
 Check that `<nodeId>` appears live with the intended caps and, for GitHub jobs,
-that its auth is `ok`. A join does not start a worker or recurring heartbeat,
+that its auth is `ok` — `phm nodes` prints the verdict on the computer's row
+(`gh auth ok|missing|unknown`) and `phm nodes doctor` names a missing login as
+a fix line. The doctor judges each computer against the lanes it advertised:
+a community node is not told to install lanes it never claimed, an installed
+CLI with no Phantom sign-in check (a community harness, `devin`, `gemini`)
+reads ready on its advertised cap with the unverified sign-in kept as a
+caveat, and `caveat:` lines name ready or signed-out lanes left unadvertised.
+A computer that never joined the pool gets the enrollment command as its one
+fix line instead of per-check unknowns. This computer before its first join —
+or after `phm node leave` removed its record — is the same: it has advertised
+nothing, so the doctor prints only the `phm node join` line and no per-lane
+install demands, while the lane rows still show what the local probe found. A join does not start a worker or recurring heartbeat,
 so keep one running in the foreground:
 
 ```sh
@@ -127,13 +185,58 @@ when no node can take it — and `pull` (without `--json`) prints the claimed
 job, its lease tokens and the paste-ready `renew`, `complete` and `release`
 commands. Run the printed `complete` command with your result text before
 the 30-second claim lapses; for work that takes longer, `phm node renew`
-with the same lease flags under `--watch` keeps the claim alive (see
+with the same lease flags under `--watch` keeps the claim — and this node's
+session — alive on its own, though it is not a heartbeat: about five minutes
+after the last beat the router stops offering the node new jobs until
+`phm node beat` runs again, so keep `beat --watch` running alongside when the
+node should keep taking work (see
 [NODE-ROUTER.md](NODE-ROUTER.md)). If `plan` routed the job to a different
-node, pull on that node instead. Read the outcome back with:
+node, pull on that node instead. A `pull` that finds nothing new says why:
+`No job for this node` when the queue has nothing this node can take —
+including scoped jobs its caps, `gh` auth or a session decline fence out,
+which the line counts and names (the caps a `--caps` rejoin could add
+included) — or
+`No new job ... this node already holds job <id>` while earlier claims are
+still live — the node is busy, not idle, so keep working the held leases
+(`renew`, `complete` or `release` with the printed lease flags) rather than
+waiting for more work. Read the outcome back with:
 
 ```sh
 phm node result --job hello-1 --owner acme --json
 phm node status --owner acme --json
+```
+
+Job ids are single-use: a repeat `enqueue` under an existing id changes
+nothing, and its `--json` reply names the stored job's state and which spec
+fields differ — pick a new id for different work.
+
+`--requires` narrows which nodes may take the job: a comma-separated list of
+capabilities the claiming node must advertise, so a job that needs `codex`
+never lands on a node that only runs `aider`. An unmatched requirement is
+reported, not hidden — `plan` (and the enqueue reply) prints `nobody` with the
+missing caps and the rejoin that advertises them:
+
+```sh
+phm node enqueue --job codex-only-1 --owner acme --requires codex --json
+phm node plan --owner acme
+```
+
+A bare `enqueue` is a connectivity ping: the job carries no instructions.
+To hand the node real work, embed the task text — the prompt `pull` prints
+under `Task:` for the operator (or their agent) to run. `--task-part` carries
+the text (repeat the flag, in order, for long prompts; 16 KiB joined at
+most) and `--task-sha256` proves it arrived intact: `sha256:` plus the
+lowercase hex digest of the exact joined text. `phm node task-digest` prints
+that digest for the same `--task-part` values on every platform — no shell
+hashing tool needed — and any sha256 tool (`sha256sum`, `shasum -a 256`,
+`Get-FileHash`, Node's own crypto) produces the same hex. An embedded task
+requires `--pack codex-file`, and `codex-file` requires the embedded task —
+enqueue refuses the pair split either way:
+
+```sh
+TASK='Reply with exactly: phantom-node-ok'
+phm node enqueue --job demo-1 --owner acme --pack codex-file --task-part "$TASK" --task-sha256 "$(phm node task-digest --task-part "$TASK")" --json
+phm node pull --node <nodeId> --session 1
 ```
 
 Every command above runs on this computer: the standalone registry is local,
@@ -166,7 +269,10 @@ phm node leave --node <nodeId> --session 1 --json
 Use the current session number and check for `"left":true`. An expired or
 replaced session cannot leave a newer one; a refused leave answers
 `"left":false` with `liveSession` naming the session that is live and a `next`
-command that leaves it.
+command that leaves it. When the node has no live session but its last record
+expired, the reply names that session as `expiredSession` with the `next` leave
+command that clears it — leave matches the record without a liveness check —
+while a node that never joined or already left keeps the bare `"left":false`.
 
 The current router uses a private local state directory shared by processes on
 one host; joining does not connect separate computers over a network. The

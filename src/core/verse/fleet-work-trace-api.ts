@@ -51,7 +51,8 @@ export function createFleetWorkTraceApi(
             : undefined;
         return { id, ...classified, ...(proof ? { result: proof } : {}), owner: evidence.owner ?? null,
           claimReceipt: evidence.claimReceipt ?? null, inbox: sources.inbox, claims: sources.claims,
-          coordination: sources.coordination };
+          coordination: sources.coordination,
+          ...(sources.inboxSkipped === undefined ? {} : { inboxSkipped: sources.inboxSkipped }) };
       } catch {
         // Never send the thrown message; same shape as the CLI's unknown id.
         return { id, state: 'RECEIVED' as const, asOf: 'unknown', source: 'none', missing: ['work-item evidence'],

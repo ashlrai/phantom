@@ -50,7 +50,7 @@ export function laneYieldFromRuns(runs: readonly YieldRun[], hours: number): Lan
   return { schema: LANE_YIELD_SCHEMA, version: 1, window_hours: hours, known: true, launches: runs.length, merged, summary: laneYieldSummary(lanes, merged, hours), lanes };
 }
 
-export function laneYieldSummary(lanes: readonly LaneYieldRow[], merged: number, hours: number): string {
+function laneYieldSummary(lanes: readonly LaneYieldRow[], merged: number, hours: number): string {
   if (!lanes.length) return `No jobs in this window (last ${windowWords(hours)}).`;
   const best = lanes[0]!, weak = lanes[lanes.length - 1]!;
   const head = `Last ${windowWords(hours)}: ${plural(merged, 'merged PR')}.`;

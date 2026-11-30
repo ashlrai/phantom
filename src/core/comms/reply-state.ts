@@ -41,7 +41,11 @@ export interface ReplyState {
   source: string;
   /** Where each record was read: found, missing or unavailable. */
   records: { inbox: 'found' | 'missing' | 'unavailable'; claims: 'available' | 'missing' | 'unavailable';
-    coordination: 'missing' | 'available' | 'unavailable' };
+    coordination: 'missing' | 'available' | 'unavailable';
+    /** Damaged retained rows the settled inbox scan skipped — present only
+     * when the scan settled, so partial coverage never passes as complete;
+     * absent when the store was unreadable (coverage unknown). */
+    inboxSkipped?: number };
   /** The one plain line a channel adapter posts. */
   text: string;
 }
@@ -54,6 +58,7 @@ function clock(asOf: string): string {
 
 /** State, UTC evidence time and source, then one line of evidence. */
 function line(r: Omit<ReplyState, 'text'>): string {
+  // eslint-disable-next-line no-control-regex -- strip control bytes from untrusted receipt text.
   const safe = (value: string) => scrubSecrets(value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' '));
   const time = clock(r.asOf);
   const date = time === 'unknown' ? '' : `, evidence timestamp: ${new Date(r.asOf).toISOString()}`;
@@ -118,10 +123,12 @@ export function readReplyState(requestId: string, opts: { root: string; now: num
   const now = Number.isSafeInteger(opts.now) && opts.now >= 0 ? opts.now : 0;
   let receipts: BusInboxReceipt[] = [];
   let inboxOk = false;
+  let inboxSkipped: number | undefined;
   try {
     const read = readBusInboxEvidence(opts.root);
     inboxOk = read.status === 'ok';
     receipts = read.receipts;
+    inboxSkipped = read.status === 'ok' ? read.skipped : undefined;
   } catch { /* unavailable: reported below, state stays RECEIVED */ }
   let claims: BusWorkClaimView[] = [];
   let claimsSource: ReplyState['records']['claims'] = 'unavailable';
@@ -146,7 +153,8 @@ export function readReplyState(requestId: string, opts: { root: string; now: num
       verified: v ? { pr: v.pr ?? null, head: v.head ?? null, tests: v.tests ?? null, artifact: v.artifact ?? null } : null,
     },
     missing: c.missing, asOf: c.asOf, source: c.source,
-    records: { inbox: inboxOk ? inbox : 'unavailable', claims: claimsSource, coordination: authority.source },
+    records: { inbox: inboxOk ? inbox : 'unavailable', claims: claimsSource, coordination: authority.source,
+      ...(inboxSkipped === undefined ? {} : { inboxSkipped }) },
   };
   return { ...base, text: line(base) };
 }

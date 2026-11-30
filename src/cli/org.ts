@@ -1,10 +1,26 @@
 /** `phm org` - declarative co-founder org model. Thin: logic lives in src/core/org/org.ts. */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { FleetOrgTree } from '../core/fleet/org-tree.js';
-import { droppedJoinLanes, initOrg, joinOrg, joinsDir, loadOrg, openJoinLanes, orgFile, parseQueue, planOrg, readJoins, OrgError, OrgNotConfiguredError } from '../core/org/org.js';
+import {
+  droppedJoinLanes,
+  formatOrgJoinCommand,
+  initOrg,
+  joinOrg,
+  joinRecordPath,
+  joinsDir,
+  loadOrg,
+  openJoinLanes,
+  orgFile,
+  parseOrgAgentSpecs,
+  parseOrgLaneSpecs,
+  parseQueue,
+  planOrg,
+  readJoins,
+  OrgError,
+  OrgNotConfiguredError,
+} from '../core/org/org.js';
 
-export const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
+const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
        phm org <show|join|plan|init> [--file <org.toml>] [--json]
   (no verb)                     The live organization as a fleet.org.v1 JSON tree: the leader, its planners (executor,
                                 Core orchestrator, main guardian, comms), each lane, each job with tier, age and goal.
@@ -22,7 +38,8 @@ export const ORG_USAGE = `Usage: phm org [--json] [--text] [--minutes N]
                                 A re-join replaces this machine's opt-ins; dropped lanes are listed. Nothing is sent
                                 and no provider auth is read; sign in to your own CLIs here.
   plan [--queue <jobs.json>]    Propose queue assignments and agent roles within each member's contributed limits
-                                Skips team planning when no org.toml is configured.
+                                Skips team planning when no org.toml is configured; the skip names the
+                                probed file and how to get one.
   init --member <id> --machine <id> [--name <name>] [--lane <lane>[=<share>]]... [--agent <id>:<lane>]...
                                 Write a starter org.toml (default ~/.ashlr/org.toml, or --file)
                                 declaring <member> as leader (founder) of a new org on <machine>.
@@ -38,12 +55,27 @@ Default file: ~/.ashlr/org.toml (create one with init, or use a copy of the lead
 
 function take(args: string[], name: string): string[] {
   const out: string[] = [];
-  for (let i = args.indexOf(name); i >= 0; i = args.indexOf(name)) {
+  const inline = `${name}=`;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    // --flag=value spells the same flag as --flag value, the form the node
+    // pool and fleet parsers already take. The value runs to the end of the
+    // token, so --lane=devin=20 keeps the '=' inside its own value.
+    if (arg.startsWith(inline)) {
+      const v = arg.slice(inline.length);
+      if (v === '') throw new OrgError(`${name} needs a value.`);
+      out.push(v);
+      args.splice(i--, 1);
+      continue;
+    }
+    if (arg !== name) continue;
     const v = args[i + 1];
-    args.splice(i, 2);
-    // A flag where the value belongs is a missing value, never a value.
-    if (v === undefined || v.startsWith('--')) throw new OrgError(`${name} needs a value.`);
+    // A flag where the value belongs — or an empty one — is a missing value,
+    // never a value.
+    if (v === undefined || v === '' || v.startsWith('--')) throw new OrgError(`${name} needs a value.`);
     out.push(v);
+    args.splice(i, 2);
+    i--;
   }
   return out;
 }
@@ -98,9 +130,16 @@ function orgFailure(json: boolean, command: string, err: unknown): number {
 
 /** Bare `phm org`: the live tree the Fleet map draws. Reads only; the builder is src/core/fleet/org-tree.ts. */
 async function liveOrg(args: string[]): Promise<number> {
-  const asText = args.includes('--text'), asJson = args.includes('--json'), at = args.indexOf('--minutes');
-  const minutesArg = at < 0 ? undefined : args[at + 1];
-  const rest = args.filter((arg, i) => arg !== '--text' && arg !== '--json' && i !== at && (at < 0 || i !== at + 1));
+  const asText = args.includes('--text'), asJson = args.includes('--json');
+  // --minutes takes its value the same two ways the subcommand flags do:
+  // `--minutes N` consumes the next token, `--minutes=N` carries it inline.
+  const at = args.findIndex((a) => a === '--minutes' || a.startsWith('--minutes='));
+  const inlineMinutes = at >= 0 && args[at]!.startsWith('--minutes=');
+  const minutesArg = at < 0 ? undefined
+    : inlineMinutes ? args[at]!.slice('--minutes='.length)
+    : args[at + 1];
+  const rest = args.filter((arg, i) => arg !== '--text' && arg !== '--json' &&
+    i !== at && (inlineMinutes || at < 0 || i !== at + 1));
   if (rest.length || (at >= 0 && minutesArg === undefined)) return orgUsage(asJson, 'org');
   const [{ readFleetOrgMap }, { mapWindowMinutesOrNull }, { renderOrgTreeText }, { sanitizePublicJson }] = await Promise.all([
     import('../core/verse/fleet-org-map-api.js'), import('../core/fleet/org-map.js'), import('../core/fleet/org-tree.js'), import('../core/util/public-json.js')]);
@@ -109,14 +148,19 @@ async function liveOrg(args: string[]): Promise<number> {
   // operational 'error' a thrown mapWindowMinutes would surface as.
   const minutes = mapWindowMinutesOrNull(minutesArg);
   if (minutes === null) return orgUsage(asJson, 'org', '--minutes must be a whole number from 1 to 1440');
-  // Sanitizing keeps the shape; it only rewrites home paths and secret-shaped strings.
-  const tree = sanitizePublicJson((await readFleetOrgMap(minutes)).tree) as FleetOrgTree;
-  if (asText) { console.log(renderOrgTreeText(tree)); return 0; }
   // `groups` is the tree the Map's "By org" view draws (fleet.org-groups.v1: leader, lanes, jobs, guardian, loops, unassigned).
-  // An unreadable live map is null, not an empty tree, and does not fail the rest.
-  const { readFleetOrgGroups } = await import('../core/verse/fleet-org-groups-api.js');
-  const groups = await readFleetOrgGroups().then(value => sanitizePublicJson(value), () => null);
-  console.log(JSON.stringify({ ...tree, groups }, null, 2));
+  // It is a second projection over the same fleet sources through the live map,
+  // so on the JSON path it starts alongside the org-map read — the two source
+  // passes overlap instead of adding their waits. An unreadable live map is
+  // null, not an empty tree, and does not fail the rest; --text never fetches it.
+  const mapPromise = readFleetOrgMap(minutes);
+  const groupsPromise = asText ? null : import('../core/verse/fleet-org-groups-api.js')
+    .then(({ readFleetOrgGroups }) => readFleetOrgGroups())
+    .then(value => sanitizePublicJson(value), () => null);
+  // Sanitizing keeps the shape; it only rewrites home paths and secret-shaped strings.
+  const tree = sanitizePublicJson((await mapPromise).tree) as FleetOrgTree;
+  if (asText) { console.log(renderOrgTreeText(tree)); return 0; }
+  console.log(JSON.stringify({ ...tree, groups: await groupsPromise }, null, 2));
   return 0;
 }
 
@@ -133,8 +177,14 @@ export async function cmdOrg(argv: string[]): Promise<number> {
   if (json) args.splice(args.indexOf('--json'), 1);
   const print = (v: unknown, text: string) => { console.log(json ? JSON.stringify(v, null, 2) : text); return 0; };
   let command = 'org';
+  // `file` is hoisted so the not-configured plan catch can name the org.toml
+  // that was probed — including a --file override — the same path join and
+  // show report when they refuse. It stays undefined until line one of the
+  // try assigns it, and OrgNotConfiguredError can only come from loadOrg(file)
+  // after that assignment, so the catch always sees the resolved path.
+  let file: string | undefined;
   try {
-    const file = one(args, '--file') ?? orgFile();
+    file = one(args, '--file') ?? orgFile();
     const [sub, ...rest] = args;
     if (sub !== 'show' && sub !== 'join' && sub !== 'plan' && sub !== 'init') {
       return orgUsage(json, 'org', typeof sub === 'string' && !sub.startsWith('-') ? `Unknown org command '${sub}'` : undefined);
@@ -148,41 +198,21 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       if (!member || !machine) throw new OrgError('init needs --member and --machine.');
       // Same flag shape as join's --lane, except a bare lane declares the full share (100)
       // and the share itself is bounded by the schema's 0-100, not a prior declaration.
-      const lanes = laneArgs.map((s) => {
-        const eq = s.indexOf('=');
-        if (eq >= 0 && s.indexOf('=', eq + 1) >= 0) throw new OrgError(`--lane takes <lane> or <lane>=<share>: '${s}'`);
-        const laneName = eq < 0 ? s : s.slice(0, eq);
-        const shareText = eq < 0 ? undefined : s.slice(eq + 1);
-        if (laneName === '') throw new OrgError(`--lane needs a lane name: '${s}'`);
-        const share = shareText === undefined ? 100 : Number(shareText);
-        if (shareText !== undefined && (shareText.trim() === '' || !Number.isFinite(share) || share < 0 || share > 100)) {
-          throw new OrgError(`--lane share must be a number from 0 to 100: '${s}'`);
-        }
-        return { lane: laneName, share };
-      });
-      const seenLanes = new Set<string>();
-      for (const l of lanes) {
-        if (seenLanes.has(l.lane)) throw new OrgError(`--lane ${l.lane} was given more than once.`);
-        seenLanes.add(l.lane);
-      }
+      const lanes = parseOrgLaneSpecs(laneArgs, { defaultShare: 100 });
       // --agent takes <id>:<lane>; the schema allows one lane per agent id, so a
       // repeated id is refused here with the same shape as a repeated --lane.
-      const agents = agentArgs.map((s) => {
-        const parts = s.split(':');
-        if (parts.length !== 2 || parts[0] === '' || parts[1] === '') throw new OrgError(`--agent takes <id>:<lane>: '${s}'`);
-        return { id: parts[0]!, lane: parts[1]! };
-      });
-      const seenAgents = new Set<string>();
-      for (const a of agents) {
-        if (seenAgents.has(a.id)) throw new OrgError(`--agent ${a.id} was given more than once.`);
-        seenAgents.add(a.id);
-      }
+      const agents = parseOrgAgentSpecs(agentArgs);
       const r = initOrg({ member, machine, ...(name === undefined ? {} : { name }), lanes, agents }, file);
       const m = r.org.members[0]!;
       const laneText = m.contributions.length ? m.contributions.map((c) => `${c.lane} ${c.share}%`).join(', ') : 'none';
       const agentText = m.agents.length ? `, agents ${m.agents.map((a) => `${a.id} (${a.roles.join('/')} on ${a.lane})`).join(', ')}` : '';
-      return print({ schema: 'org.init.v1', file: r.file, leader: r.org.leader, member: m.id, machine: m.machines[0]!.id, lanes: m.contributions, agents: m.agents },
-        `Wrote ${r.file}: ${r.org.leader} leads ${m.name} on ${m.machines[0]!.id} with lanes ${laneText}${agentText}.\nEdit the file to add members, agents and lanes. Each machine opts in with:\n  phm org join --member ${m.id} --machine ${m.machines[0]!.id}${m.contributions.length ? ` --lane ${m.contributions.map((c) => c.lane).join(' --lane ')}` : ''} --json\nThe leader plans with: phm org plan --json`);
+      const joinHint = `${formatOrgJoinCommand(m.id, m.machines[0]!.id, m.contributions.map((c) => c.lane))} --json`;
+      // `next` carries the same opt-in command text mode prints: init declares
+      // the lanes but opts this machine into none, so without the join the
+      // machine's lanes all read "not opted in" at plan time. JSON consumers
+      // get the runnable command instead of having to re-run in text mode.
+      return print({ schema: 'org.init.v1', file: r.file, leader: r.org.leader, member: m.id, machine: m.machines[0]!.id, lanes: m.contributions, agents: m.agents, next: joinHint },
+        `Wrote ${r.file}: ${r.org.leader} leads ${m.name} on ${m.machines[0]!.id} with lanes ${laneText}${agentText}.\nEdit the file to add members, agents and lanes. Each machine opts in with:\n  ${joinHint}\nThe leader plans with: phm org plan --json`);
     }
     const queueFile = sub === 'plan' ? one(rest, '--queue') : undefined;
     if (sub === 'plan') noLeftovers(rest);
@@ -216,7 +246,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
         // name the declared machines or members when it does not.
         const row = member === undefined ? undefined : org.members.find((m) => m.id === member);
         if (machine === undefined && row?.machines.length === 1) {
-          const fix = `phm org join --member ${member} --machine ${row.machines[0]!.id}${laneArgs.map((l) => ` --lane ${l}`).join('')}`;
+          const fix = formatOrgJoinCommand(member!, row.machines[0]!.id, laneArgs);
           throw new OrgError(`join needs --machine: ${member} declares one machine — run: ${fix}`);
         }
         const missing = member === undefined && machine === undefined ? '--member and --machine'
@@ -229,27 +259,12 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       }
       // --lane takes <lane> or <lane>=<share>; a second '=', an empty name or a
       // non-numeric share is a usage error, and the same lane is never repeated.
-      const optIn = laneArgs.map((s) => {
-        const eq = s.indexOf('=');
-        if (eq >= 0 && s.indexOf('=', eq + 1) >= 0) throw new OrgError(`--lane takes <lane> or <lane>=<share>: '${s}'`);
-        const name = eq < 0 ? s : s.slice(0, eq);
-        const shareText = eq < 0 ? undefined : s.slice(eq + 1);
-        if (name === '') throw new OrgError(`--lane needs a lane name: '${s}'`);
-        if (shareText !== undefined && (shareText.trim() === '' || !Number.isFinite(Number(shareText)))) {
-          throw new OrgError(`--lane share must be a number: '${s}'`);
-        }
-        return { lane: name, share: shareText === undefined ? undefined : Number(shareText) };
-      });
-      const seen = new Set<string>();
-      for (const o of optIn) {
-        if (seen.has(o.lane)) throw new OrgError(`--lane ${o.lane} was given more than once.`);
-        seen.add(o.lane);
-      }
+      const optIn = parseOrgLaneSpecs(laneArgs);
       // Read the machine's current record before joinOrg replaces it, so a re-join that
       // stops naming a lane reports the opt-out instead of dropping it silently.
       const prior = readJoins().find((j) => j.member === member && j.machine === machine);
       const r = joinOrg(org, { member, machine, optIn });
-      const recordFile = join(joinsDir(), `${r.member}.${r.machine}.json`);
+      const recordFile = joinRecordPath(r.member, r.machine);
       const dropped = droppedJoinLanes(prior, r);
       const droppedNote = dropped.length
         ? `This machine no longer opts in: ${dropped.map((l) => `${l.lane} (was ${l.share}%)`).join(', ')}. Name the lane again with --lane to restore it.\n`
@@ -265,10 +280,15 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       const openNote = open.length
         ? `Not opted in on this machine: ${open.map((l) => `${l.lane} (declared ${l.share}%)`).join(', ')}. ` +
           `Opt in by re-joining — it replaces this record, so name every lane to keep: ` +
-          `phm org join --member ${r.member} --machine ${r.machine}` +
-          [...r.lanes.map((l) => ` --lane ${l.lane}=${l.share}`), ...open.map((l) => ` --lane ${l.lane}`)].join('') + '.\n'
+          `${formatOrgJoinCommand(r.member, r.machine, [...r.lanes, ...open.map((l) => l.lane)])}.\n`
         : '';
-      return print({ schema: 'org.join.v1', record: r, dir: joinsDir(), recordFile, droppedLanes: dropped, availableLanes: open }, `${r.member} joined on ${r.machine} with ${r.lanes.length ? r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ') : 'no lanes (nothing contributed)'}.\n${droppedNote}${openNote}Record: ${recordFile}\nSign in to your own provider CLIs on this machine; nothing was sent and no auth was read. Copy the record file into the leader's joins directory to count this machine.`);
+      // The step that makes the opt-in count is delivering the record file to
+      // the leader's joins directory — a path on another machine this command
+      // cannot know, so the instruction names the step rather than a runnable
+      // command. `next` is the same follow-up slot org.init uses; JSON
+      // consumers get it instead of having to re-run in text mode.
+      const next = `Copy ${recordFile} into the leader's joins directory to count this machine.`;
+      return print({ schema: 'org.join.v1', record: r, dir: joinsDir(), recordFile, droppedLanes: dropped, availableLanes: open, next }, `${r.member} joined on ${r.machine} with ${r.lanes.length ? r.lanes.map((l) => `${l.lane} ${l.share}%`).join(', ') : 'no lanes (nothing contributed)'}.\n${droppedNote}${openNote}Record: ${recordFile}\nSign in to your own provider CLIs on this machine; nothing was sent and no auth was read. ${next}`);
     }
     const queue = queueFile ? parseQueue(readFileSync(queueFile, 'utf8')) : [];
     let view = null;
@@ -299,8 +319,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       const machineArg = record?.machine ?? (machines.length === 1 ? machines[0]! : machines.length ? `<${machines.join('|')}>` : null);
       if (machineArg === null) return `  held ${h.member}/${h.lane}: ${h.reason} — add a machine for this member in org.toml before join`;
       const kept = (record?.lanes ?? []).filter((l) => l.lane !== h.lane && declared.has(l.lane));
-      const laneArgs = [...kept.map((l) => ` --lane ${l.lane}=${l.share}`), ` --lane ${h.lane}`].join('');
-      return `  held ${h.member}/${h.lane}: ${h.reason} — on that member's machine run: phm org join --member ${h.member} --machine ${machineArg}${laneArgs}`;
+      return `  held ${h.member}/${h.lane}: ${h.reason} — on that member's machine run: ${formatOrgJoinCommand(h.member, machineArg, [...kept, h.lane])}`;
     });
     // An empty queue makes the headline counts read like a broken org: with no
     // jobs to assign, "0 assigned, 0 unassigned" is the honest answer, not a
@@ -321,9 +340,15 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       `Opt-in counts join records held on this machine (${joinsDir()}); the plan covers only those records.`].join('\n'));
   } catch (err) {
     if (command === 'plan' && err instanceof OrgNotConfiguredError) {
+      // A first run on a machine with no org.toml must not dead-end: name the
+      // probed file and print the same guidance join/show give — where a copy
+      // comes from and how to start a new org — instead of a bare skip notice.
+      // --json carries it too: a parsing consumer never sees the text line, so
+      // `message` holds the same remediation `error.message` gives join/show.
       return print({ schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
-        budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null },
-      'Team org not configured; planning skipped.');
+        budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
+        file: file ?? orgFile(), message: err.message },
+      `Team org not configured; planning skipped. ${err.message}`);
     }
     return orgFailure(json, command, err);
   }

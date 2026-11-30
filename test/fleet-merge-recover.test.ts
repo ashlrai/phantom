@@ -45,6 +45,14 @@ function fixture(remainingPaths = source.remainingPaths) {
   return { run, state, inspected, liveSource, liveReplacement, calls, onSearch(fn: () => void) { afterSearch = fn; }, get writes() { return writes; }, get body() { return body; }, get report() { return JSON.parse(output); } };
 }
 describe('fleet merge-recover', () => {
+  it.each(['--help', '-h'])('prints usage for %s without inspecting', async flag => {
+    const lines: string[] = [];
+    expect(await cmdFleetMergeRecover([flag], {
+      output: text => lines.push(text),
+      inspect: async () => { throw new Error('must not inspect'); },
+    })).toBe(0);
+    expect(lines.join('\n')).toContain('Usage: phm fleet merge-recover');
+  });
   it.each([
     { mergeable: 'CONFLICTING', mergeStateStatus: 'UNKNOWN' },
     { mergeable: 'CONFLICTING', mergeStateStatus: 'CLEAN' },
@@ -322,9 +330,10 @@ describe('fleet merge-recover', () => {
     expect(f.calls.some(args => args[1] === 'merge')).toBe(false);
   });
   it('does not spend recut attempts while the drop queue is full', async () => {
-    const dir = join(runsDir, 'queue', 'prompts');
+    const dir = join(runsDir, 'queue');
     await mkdir(dir, { recursive: true });
-    await Promise.all(Array.from({ length: 40 }, (_, i) => writeFile(join(dir, `RQ-PHX-JOB${i}.md`), 'queued')));
+    const rows = Array.from({ length: 40 }, (_, i) => `RQ-PHX-JOB${i}\tphantom\tclaude\twork\tprompts/RQ-PHX-JOB${i}.md`);
+    await writeFile(join(dir, 'ready.tsv'), rows.join('\n'));
     let reserved = false;
     const result = await cmdFleetMergeRecover(['--apply', '--json', '--runs-dir', runsDir], {
       inspect: async () => [source], output: () => {},

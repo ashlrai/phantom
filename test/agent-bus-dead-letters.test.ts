@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,6 +82,7 @@ describe('readBusDeadLetters', () => {
     const result = ok(readBusDeadLetters({ root: options.root, now: options.now }));
     expect(result.source).toBe('available');
     expect(result.matched).toBe(4);
+    expect(result.omitted).toBe(0);
     expect(result.truncated).toBe(false);
     // Claim order: the P0 letter first, then cursor order.
     expect(result.letters.map(item => item.id)).toEqual(['dl-p0', 'dl-alias', 'dl-bare', 'dl-bogus']);
@@ -155,6 +156,50 @@ describe('readBusDeadLetters', () => {
     expect(ok(readBusDeadLetters({ ...base, priority: 'P0' })).matched).toBe(0);
   });
 
+  it('keeps only the --to agent and --with peer exchange on the ORIGINAL endpoints, either direction', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova', 'ghost');
+    // The exchange's two legs: peer -> agent and agent -> peer.
+    postLetter(options, 'dl-in', deadLetterBody({ id: 'orig-in', from: 'agent:nova', to: 'agent:atlas' }));
+    postLetter(options, 'dl-out', deadLetterBody({ id: 'orig-out', from: 'agent:atlas', to: 'agent:nova' }));
+    // Same recipient, third-party sender: not the exchange.
+    postLetter(options, 'dl-third', deadLetterBody({ id: 'orig-third', from: 'agent:ghost', to: 'agent:atlas' }));
+    // A room-addressed report: a group: address is never an identity label.
+    postLetter(options, 'dl-room', deadLetterBody({ id: 'orig-room', from: 'agent:nova', to: 'group:eng:alerts' }));
+    // A report proving no original endpoints never lists under --with.
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    // Both legs of the atlas<->nova exchange list; claim order is cursor
+    // order inside one priority band.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'nova' })).letters.map(i => i.id))
+      .toEqual(['dl-in', 'dl-out']);
+    // Refs resolve through the registry like every bus sender filter —
+    // handle, agent: address and alias spellings name the same exchange.
+    expect(ok(readBusDeadLetters({ ...base, to: 'agent:atlas', with: 'agent:nova' })).matched).toBe(2);
+    // The pairwise replaces the --to recipient predicate, so the agent's
+    // own outbound leg lists even though its ORIGINAL recipient is the
+    // peer — `--to atlas` alone would never show it.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas' })).letters.map(i => i.id))
+      .toEqual(['dl-in', 'dl-third']);
+    // The pairwise names whichever peer the exchange is with: atlas<->ghost
+    // keeps the third-party leg that `--to atlas --with nova` excluded.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'ghost' })).letters.map(i => i.id))
+      .toEqual(['dl-third']);
+    // A peer nothing pairs with is an honest empty match — an unresolvable
+    // ref keeps exact-label matching and never widens.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'phantom' })).matched).toBe(0);
+    // --from still composes on the ORIGINAL sender inside the exchange.
+    expect(ok(readBusDeadLetters({ ...base, to: 'atlas', with: 'nova', from: 'atlas' })).letters.map(i => i.id))
+      .toEqual(['dl-out']);
+    // --with requires --to: with no addressed agent there is no exchange
+    // for the peer to pair with — invalid before any store read.
+    expect(readBusDeadLetters({ ...base, with: 'nova' }))
+      .toMatchObject({ status: 'invalid' });
+    expect(readBusDeadLetters({ ...base, to: 'atlas', with: 'has space' }))
+      .toMatchObject({ status: 'invalid' });
+  });
+
   it('caps the page at --limit while matched reports the filtered total', () => {
     const options = setup();
     register(options.root, 'atlas');
@@ -164,8 +209,17 @@ describe('readBusDeadLetters', () => {
     const result = ok(readBusDeadLetters({ root: options.root, now: options.now, limit: 2 }));
     expect(result.matched).toBe(5);
     expect(result.letters).toHaveLength(2);
+    // `omitted` counts the filtered rows the cap hid — the same
+    // matched-before-slice / omitted-beyond-page pair the claims list and
+    // work feed report, never a partial matched.
+    expect(result.omitted).toBe(3);
     expect(result.truncated).toBe(true);
-    expect(ok(readBusDeadLetters({ root: options.root, now: options.now })).truncated).toBe(false);
+    const whole = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(whole.truncated).toBe(false);
+    expect(whole.omitted).toBe(0);
+    // A filter that matches fewer than the cap still reports an honest zero.
+    expect(ok(readBusDeadLetters({ root: options.root, now: options.now, limit: 2, priority: 'P0' })))
+      .toMatchObject({ matched: 0, omitted: 0, truncated: false, letters: [] });
   });
 
   it('skips expired letters and reports a verified-missing store honestly', () => {
@@ -179,7 +233,33 @@ describe('readBusDeadLetters', () => {
 
     const empty = setup();
     const missing = ok(readBusDeadLetters({ root: empty.root, now: empty.now }));
-    expect(missing).toMatchObject({ source: 'missing', matched: 0, truncated: false, letters: [] });
+    expect(missing).toMatchObject({ source: 'missing', matched: 0, omitted: 0, truncated: false, letters: [] });
+  });
+
+  it('skips a damaged retained row and counts it instead of failing the whole read', () => {
+    const options = setup();
+    register(options.root, 'atlas');
+    postLetter(options, 'dl-1', deadLetterBody({ to: 'agent:atlas' }));
+    postLetter(options, 'dl-2', deadLetterBody({ id: 'orig-2', to: 'agent:atlas', reason: 'expired' }));
+    appendBusInbox({ id: 'plain', from: 'agent:nova', to: 'agent:atlas', priority: 'P1', ttl: 60_000,
+      body: { kind: 'note', text: 'hi' } }, { root: options.root, now: options.now });
+
+    // A clean scan verifies every row: skipped is the real zero, never absent.
+    const clean = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(clean).toMatchObject({ source: 'available', matched: 2, skipped: 0 });
+
+    // Corrupting the first retained row must not hide the surviving letter —
+    // the strict paged read answered unavailable for the whole fleet list.
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const result = ok(readBusDeadLetters({ root: options.root, now: options.now }));
+    expect(result).toMatchObject({ source: 'available', matched: 1, skipped: 1 });
+    expect(result.letters.map(item => item.id)).toEqual(['dl-2']);
+    // The surviving letter keeps its real expiry deadline.
+    expect(Date.parse(result.letters[0]!.expiresAt)).toBeGreaterThan(Date.parse(result.letters[0]!.ts));
   });
 
   it('reports unavailable on an unreadable store and invalid on bad filters', () => {
@@ -208,7 +288,7 @@ describe('agents bus dead-letters (cli)', () => {
     const out: string[] = [], err: string[] = [];
     const code = await runAgentsBusUnified([...args, '--root', root, '--json'], t => out.push(t), t => err.push(t), env);
     return { code, out: out.join('\n'), err: err.join('\n'),
-      json: out.length ? JSON.parse(out) : err.length ? JSON.parse(err) : null };
+      json: out.length ? JSON.parse(out.join('\n')) : err.length ? JSON.parse(err.join('\n')) : null };
   }
 
   it('lists dead letters as JSON and as human lines', async () => {
@@ -218,7 +298,7 @@ describe('agents bus dead-letters (cli)', () => {
 
     const json = await run(['dead-letters'], options.root);
     expect(json.code).toBe(0);
-    expect(json.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, truncated: false });
+    expect(json.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, omitted: 0, truncated: false });
     expect(json.json.letters[0]).toMatchObject({ id: 'dl-1', reasonKind: 'no-route', to: 'agent:atlas' });
 
     const filtered = await run(['dead-letters', '--reason', 'expired'], options.root);
@@ -240,6 +320,24 @@ describe('agents bus dead-letters (cli)', () => {
     expect(badTopic.code).toBe(2);
   });
 
+  it('filters to the --to/--with exchange and refuses --with without --to', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova', 'ghost');
+    postLetter(options, 'dl-in', deadLetterBody({ id: 'orig-in', from: 'agent:nova', to: 'agent:atlas' }));
+    postLetter(options, 'dl-out', deadLetterBody({ id: 'orig-out', from: 'agent:atlas', to: 'agent:nova' }));
+    postLetter(options, 'dl-third', deadLetterBody({ id: 'orig-third', from: 'agent:ghost', to: 'agent:atlas' }));
+
+    const exchange = await run(['dead-letters', '--to', 'atlas', '--with', 'nova'], options.root);
+    expect(exchange.code).toBe(0);
+    expect(exchange.json).toMatchObject({ matched: 2 });
+    expect(exchange.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-in', 'dl-out']);
+
+    // --with without --to is a usage-level invalid, exit 2.
+    const anchorless = await run(['dead-letters', '--with', 'nova'], options.root);
+    expect(anchorless.code).toBe(2);
+    expect(anchorless.json).toMatchObject({ status: 'invalid' });
+  });
+
   it('prints human lines, a missing-store note and usage errors', async () => {
     const options = setup(Date.now());
     register(options.root, 'atlas');
@@ -250,7 +348,7 @@ describe('agents bus dead-letters (cli)', () => {
     const text = out.join('\n');
     expect(text).toContain('dl-1');
     expect(text).toContain('dead letter no-route');
-    expect(text).toContain('matched=1 shown=1');
+    expect(text).toContain('matched=1 shown=1 omitted=0');
 
     const empty = setup();
     const emptyOut: string[] = [];
@@ -258,12 +356,67 @@ describe('agents bus dead-letters (cli)', () => {
       t => emptyOut.push(t), () => {});
     expect(emptyCode).toBe(0);
     expect(emptyOut.join('\n')).toContain('dead-letter store missing');
-    expect(emptyOut.join('\n')).toContain('matched=0 shown=0');
+    expect(emptyOut.join('\n')).toContain('matched=0 shown=0 omitted=0');
 
     const bad = await run(['dead-letters', '--reason', 'bogus'], options.root);
     expect(bad.code).toBe(2);
 
     const extra = await run(['dead-letters', 'surplus'], options.root);
     expect(extra.code).toBe(2);
+  });
+
+  it('reports damaged-row coverage on human and JSON output', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas');
+    postLetter(options, 'dl-1', deadLetterBody({ to: 'agent:atlas' }));
+    postLetter(options, 'dl-2', deadLetterBody({ id: 'orig-2', to: 'agent:atlas' }));
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const out: string[] = [];
+    expect(await runAgentsBusUnified(['dead-letters', '--root', options.root],
+      t => out.push(t), () => {})).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('dl-2');
+    expect(text).not.toContain('dl-1 ');
+    expect(text).toContain('Skipped 1 damaged bus record.');
+
+    const json = await run(['dead-letters'], options.root);
+    expect(json.code).toBe(0);
+    expect(json.json).toMatchObject({ status: 'ok', source: 'available', matched: 1, skipped: 1 });
+  });
+
+  it('frames the dead-letter list as bounded untrusted data', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova');
+    postLetter(options, 'dl-1', deadLetterBody({ to: 'agent:atlas', reason: 'no-route' }));
+
+    // --json carries the frame as `framed` beside the full projection.
+    const framed = await run(['dead-letters', '--frame', 'claude'], options.root);
+    expect(framed.code).toBe(0);
+    expect(framed.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS DEAD LETTERS');
+    expect(framed.json.framed).toContain('dl-1');
+    expect(framed.json.framed).toContain('matched=1 shown=1 omitted=0');
+    expect(framed.json.framed).toContain('END UNTRUSTED AGENT BUS DEAD LETTERS');
+
+    // Human (non-json) output is the bare frame, not a JSON envelope.
+    const text: string[] = [];
+    expect(await runAgentsBusUnified(['dead-letters', '--frame', 'grok', '--root', options.root],
+      t => text.push(t), () => {}, {})).toBe(0);
+    expect(text.join('\n')).toContain('BEGIN UNTRUSTED AGENT BUS DEAD LETTERS');
+    expect(text.join('\n')).not.toContain('"status"');
+
+    // A verified-missing store frames its own missing line, never an
+    // invented letter.
+    const missing = setup();
+    const missingJson = await run(['dead-letters', '--frame', 'claude'], missing.root);
+    expect(missingJson.code).toBe(0);
+    expect(missingJson.json.framed).toContain('dead-letter store missing');
+    expect(missingJson.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS DEAD LETTERS');
+
+    const bad = await run(['dead-letters', '--frame', 'gemini'], options.root);
+    expect(bad.code).toBe(2);
   });
 });

@@ -228,11 +228,15 @@ phm fleet imessage-tasks list --json
 `imessage-tasks list` accepts `--job <id>` plus the bounded `--peer
 dot|instinct`, `--state queued|sending|pending|replied|expired|cancelled` and
 `--kind research|triage|report|rebase` selectors; every supplied flag must
-match the stored row, and the report echoes the selection with an honest
-`matched` flag. The MCP `fleet_imessage_tasks` tool (`jobId`, `peer`,
+match the stored row, and the report echoes the selection with `matched`,
+the true filtered total the selectors admit (0 on an honest miss, null when
+the read is unfiltered or unavailable). The MCP `fleet_imessage_tasks` tool (`jobId`, `peer`,
 `state`, `kind`, `limit`) and the
 `/api/verse/fleet/control/teammate-tasks` read (`?job=`, `?peer=`, `?state=`,
-`?kind=`) apply the same ANDed selectors.
+`?kind=`) apply the same ANDed selectors; the MCP tool's `limit` page also
+reports `omitted`, the collected rows beyond the shown page (0 when the page
+shows them all, null when the collector is unavailable) — so a capped read
+names what it left behind even when `matched` stays null unfiltered.
 
 `imessage-tasks enqueue` requires `--peer dot|instinct`, `--job`,
 `--kind research|triage|report|rebase`, bounded `--scope`, `--repo owner/name`,
@@ -265,12 +269,19 @@ phm fleet teammate-latency --window-hours 24 --target-minutes 5 --json
 transport and unsupported-collaborator states do not assess the separate
 teammate task transport described above. `imessage-acks` reads the
 acknowledgement journal; no match in its bounded tail does not prove a message
-was never ingested. Legacy journal labels such as `recorded-not-sent` are
+was never ingested. The read reports its own coverage honestly: `matched`
+counts the valid rows the scanned window held before `--limit`, `omitted` the
+ones beyond the shown page, and `tailTruncated` marks a journal larger than
+the 256 KiB tail whose older records were never scanned — all null when the
+journal is unreadable, never an invented count. Legacy journal labels such as
+`recorded-not-sent` are
 normalized to `delivery: "unknown"` in CLI/MCP evidence; the original journal
 remains unchanged. This source cannot prove delivery or non-delivery, even if
 a row claims a successful native return. `deliveryProof` remains false.
 `teammates` shows
-declared counterparts and masked handles with observed text times. Latency
+declared counterparts and masked handles with observed text times;
+`--frame <cli>` prints the same table as one bounded block marked
+untrusted under BEGIN/END UNTRUSTED TEAMMATE ROSTER markers. Latency
 summarizes recorded replies and unanswered age; missing sources remain unknown.
 The read-only fleet MCP equivalents are in the
 [fleet MCP onramp](FLEET-MCP-ONRAMP.md#coordination-and-imessage-observations).
@@ -315,7 +326,11 @@ Replies go only to `comms.imessageHandle`, never to anyone else. Each reply is
 recorded by hash in `~/.ashlr-runs/imessage/leader-sent.jsonl` (mode 0600), so it
 is never sent twice. The first live pass marks existing replies as already seen,
 so old history is not texted out. At most three go out per pass, and only one
-pass runs at a time. `phm imessage poll --apply` runs the same pass after intake;
+pass runs at a time. A ledger row the pass cannot use — torn JSON or a row
+outside the `{at, hash, status}` contract — fails the pass closed (`error`,
+nothing sent or recorded) rather than deduping on partial coverage: a skipped
+row could be the recorded claim that keeps a reply from being texted twice.
+`phm imessage poll --apply` runs the same pass after intake;
 the sidecar worker does not send replies yet. Texts from any other handle never
 reach `MASON-INBOX.md`. Replies still owed a proven delivery are listed in
 `phm comms inbox` as the `leader-replies` source: a reply whose ledger hash
@@ -323,7 +338,10 @@ ended `failed` lists as `leader-reply-failed` and is retried by the next live
 pass; one stuck `pending` past the one-hour in-flight bound lists as
 `leader-reply-orphaned` — `readClaimed` counts it as sent forever, so the
 inbox is the only place it surfaces, alongside `phm comms send-owner` as the
-manual resend act.
+manual resend act. A ledger row the read cannot use — torn JSON or a row
+outside the `{at, hash, status}` contract — is skipped and counted, and any
+skipped row reports the source `degraded` rather than `healthy`: the listed
+pending set is then a stated lower bound, never a fabricated total.
 
 ## Poll
 

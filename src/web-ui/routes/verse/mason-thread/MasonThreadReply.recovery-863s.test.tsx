@@ -33,7 +33,7 @@ describe('desktop Mason thread reply', () => {
     expect(box).toBeDisabled();
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
     const [, options] = vi.mocked(globalThis.fetch).mock.calls[1]!;
-    expect(JSON.parse(String(options?.body))).toEqual({ text: 'ship it', source: 'Phantom desktop' });
+    expect(JSON.parse(String(options?.body))).toEqual({ text: 'ship it', source: 'Phantom desktop', requestId: expect.stringMatching(/^req-/) });
     resolvePost(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }));
     await waitFor(() => expect(box).toHaveValue(''));
     await waitFor(() => expect(net.calls.filter((call) => call.method === 'GET')).toHaveLength(2));

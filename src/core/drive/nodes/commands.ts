@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { DriveNodes, JobClaim, NodeProfile } from './index.js';
+import { NODE_JOB_RESULT_LIMIT, type DriveNodes, type JobClaim, type JobSpec, type NodeProfile } from './index.js';
+import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import type { NodeAuth, NodeCapacitySample } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { jobBlockers, nodeCapacityView, routable, type RouteAssignment } from './router.js';
-import { NODE_TASK_LIMIT, validNodeTask } from './task.js';
+import { jobBlockers, nodeCanAcceptWork, nodeCapacityView, routable, type RouteAssignment } from './router.js';
+import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
   constructor(readonly code: string, message: string, readonly fix: string, readonly exit = 2) { super(message); }
@@ -43,7 +44,7 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
       if (name === '--task-part') {
         // Task text is carried in bounded parts and reassembled here; errors never echo it.
         const text = (flags.get(name) ?? '') + value;
-        if (value.length > 4000 || Buffer.byteLength(text) > NODE_TASK_LIMIT) {
+        if (value.length > NODE_TASK_PART_LIMIT || Buffer.byteLength(text) > NODE_TASK_LIMIT) {
           throw new UsageError('bad-task', 'Invalid embedded node task: --task-part is limited to 4000 characters per part and 16 KiB in total.',
             'Split the task into smaller --task-part values or shorten it. Run: phm node --help');
         }
@@ -54,13 +55,12 @@ export function parseNodeFleetFlags(verb: string, args: string[]): Map<string, s
   return flags;
 }
 
-const need = (flags: Map<string, string>, name: string): string => {
+const need = (flags: Map<string, string>, name: string, fix?: () => string | undefined): string => {
   const value = flags.get(name);
-  if (value === undefined) throw new UsageError('missing-flag', `${name} is required.`, `Add ${name} <value>. Run: phm node --help`);
+  if (value === undefined) throw new UsageError('missing-flag', `${name} is required.`, fix?.() ?? `Add ${name} <value>. Run: phm node --help`);
   return value;
 };
 
-const csv = (value: string | undefined): string[] => (value ? value.split(',').map(v => v.trim()).filter(Boolean) : []);
 /** The default fix names where lease numbers come from; self-reported flags
  * (--slots, --usage) pass their own, since join and pull never print them. */
 const num = (flags: Map<string, string>, name: string, fix = 'Pass the number printed by phm node join or pull.'): number => {
@@ -101,8 +101,27 @@ const joinFix = (...parts: string[]): string => {
 const badFlag = (name: string, message: string, fix: string): UsageError =>
   new UsageError(`bad-${name.slice(2)}`, message, fix);
 
-const needId = (flags: Map<string, string>, name: string): string => {
-  const value = need(flags, name);
+/** Items of a comma-list flag value (`--owner`, `--caps`, `--requires`,
+ * `--secrets`). An absent flag or an all-separator value (`''`, `','`, `' , '`) is
+ * an empty list — the same contract callers already handle for a missing flag.
+ * A real entry beside an empty one is a stray, leading, trailing or doubled
+ * comma: refused rather than silently dropped, which would narrow the owner
+ * scopes, caps, requirements or secret names the operator asked for. The flag
+ * name rides along so the refusal is the same bad-<flag> usage error the item
+ * validators raise. */
+export function nodeFleetListItems(value: string | undefined, name: string): string[] {
+  if (value === undefined) return [];
+  const parts = value.split(',').map(v => v.trim());
+  const items = parts.filter(Boolean);
+  if (items.length > 0 && items.length !== parts.length) {
+    throw badFlag(name, `${name} has an empty entry — a stray, leading, trailing or doubled comma leaves nothing between separators.`,
+      'Separate entries with single commas and keep a value between each pair. Run: phm node --help');
+  }
+  return items;
+}
+
+const needId = (flags: Map<string, string>, name: string, fix?: () => string | undefined): string => {
+  const value = need(flags, name, fix);
   if (!validId(value)) throw badFlag(name, `${name} is not a valid id.`, ID_FIX);
   return value;
 };
@@ -112,29 +131,31 @@ const optId = (flags: Map<string, string>, name: string): string | undefined => 
   return value;
 };
 const needIdList = (flags: Map<string, string>, name: string): string[] => {
-  const items = csv(need(flags, name));
+  const items = nodeFleetListItems(need(flags, name), name);
   if (items.length === 0 || items.length > 64 || !items.every(validId)) {
     throw badFlag(name, `${name} must be a comma-separated list of 1-64 ids.`, joinFix(ID_FIX, LIST_FIX));
   }
   return items;
 };
 const optCapList = (flags: Map<string, string>, name: string): string[] => {
-  const items = csv(flags.get(name));
+  const items = nodeFleetListItems(flags.get(name), name);
   if (items.length > 64 || !items.every(validCap)) {
     throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, joinFix(CAP_FIX, LIST_FIX));
   }
   return items;
 };
 const optSecretList = (flags: Map<string, string>, name: string): string[] => {
-  const items = csv(flags.get(name));
+  const items = nodeFleetListItems(flags.get(name), name);
   if (items.length > 64 || !items.every(validSecretName)) {
     throw badFlag(name, `${name} must be a comma-separated list of up to 64 secret NAMES such as DEPLOY_KEY, never values.`, SECRET_FIX);
   }
   return items;
 };
 
-function claimOf(flags: Map<string, string>): JobClaim {
-  return { nodeId: needId(flags, '--node'), session: num(flags, '--session'), jobId: needId(flags, '--job'),
+function claimOf(flags: Map<string, string>, nodeFix: (() => string | undefined) | undefined,
+  sessionNumber: (nodeId: string) => number): JobClaim {
+  const nodeId = needId(flags, '--node', nodeFix);
+  return { nodeId, session: sessionNumber(nodeId), jobId: needId(flags, '--job'),
     token: num(flags, '--token'), leaderToken: num(flags, '--leader-token'), expiresAt: 0 };
 }
 
@@ -167,9 +188,17 @@ export function joinHintCommand(nodeId: string, profile: { owners?: string[]; ca
     ...watch].join(' ');
 }
 
-/** Rejoin command for a dead session's fix text. */
+/** Rejoin command for a dead session's fix text. When the store holds no
+ * profile for the id — the node never joined or left — joinHintCommand can
+ * only print `--owner <scope>`; name the scopes the store does know, the same
+ * "this store knows" hint missingOwnerFix prints, so the rejoin does not
+ * invent a scope label that splits the registry. */
 function joinHint(nodes: DriveNodes, nodeId: string, watch = false): string {
-  return joinHintCommand(nodeId, nodes.nodeProfile(nodeId), { watch });
+  const profile = nodes.nodeProfile(nodeId);
+  const command = joinHintCommand(nodeId, profile, { watch });
+  if (profile?.owners?.length) return command;
+  const scopes = knownOwnerScopes(nodes);
+  return scopes !== null && scopes.length > 0 ? `${command} — this store knows: ${scopes.join(', ')}` : command;
 }
 
 /** What a join stops advertising relative to the expired profile it replaces.
@@ -221,6 +250,19 @@ function liveSession(nodes: DriveNodes, nodeId: string): number | null {
   } catch { return null; }
 }
 
+/** The session a node id's stored record sits under when that record is dead —
+ * expired, the only way a stored record fails liveSession (one record per node
+ * id: join replaces the whole set). Read-only like liveSession; null when the
+ * store holds no record for the id — never joined or already left — or the
+ * read fails, so a fix never names a session the store cannot prove. */
+function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
+  try {
+    const state = nodes.snapshot();
+    const node = state.nodes.find(n => n.nodeId === nodeId);
+    return node !== undefined && node.expiresAt <= state.observedAt ? node.session : null;
+  } catch { return null; }
+}
+
 /** The owner scopes a store already knows — node profiles and job owners —
  * deduped and sorted, for the missing --owner refusal and the empty-scope
  * status/list hint. null when the store cannot be read, so a fix never
@@ -257,9 +299,126 @@ function requireOwnerFlag(flags: Map<string, string>, nodes: DriveNodes, verb: s
   }
 }
 
+/** Node ids this store holds — the same single snapshot read knownOwnerScopes
+ * does for scopes, deduped and sorted. null when the store cannot be read, so
+ * a fix never claims ids it could not see. Left nodes are gone from the
+ * record set; expired ones stay, and their ids still rejoin. */
+function knownNodeIds(nodes: DriveNodes): string[] | null {
+  try {
+    return [...new Set(nodes.snapshot().nodes.map(n => n.nodeId))].sort();
+  } catch { return null; }
+}
+
+/** A missing --node on the session verbs (beat, pull, leave, renew, complete,
+ * release) is the first-run dead end missingOwnerFix covers for --owner: a
+ * store that never held a node has no id to pass, so the fix names the join
+ * that prints one; a store that knows node ids names them, the same "this
+ * store knows" hint the scoped verbs print. undefined when the store cannot
+ * be read, leaving the bare flag error. */
+function missingNodeFix(nodes: DriveNodes): string | undefined {
+  const ids = knownNodeIds(nodes);
+  if (ids === null) return undefined;
+  if (ids.length === 0) {
+    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope>. Run: phm node --help';
+  }
+  return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
+}
+
+/** --session is the fencing number a node's join or pull printed; it stays
+ * required — the store never guesses which session a caller means — but on
+ * the standalone path its missing-flag fix names the session the node is
+ * live under when the store can prove one, the same recovery a
+ * session-expired refusal prints. That is the common first-run gap: an
+ * agent that restarted or a member who retyped the command loses the number
+ * join printed, and "add --session" alone cannot say which value to pass.
+ * A node with no live session — expired, never joined, or left — and the
+ * pool endpoint keep the generic pointer: naming a session the store cannot
+ * prove would invent fencing state, and leave still needs the expired
+ * record's own number rather than a rejoin. */
+function missingSessionFix(nodes: DriveNodes, nodeId: string, standalone: boolean): string {
+  if (standalone) {
+    const live = liveSession(nodes, nodeId);
+    if (live !== null) return `Node '${nodeId}' is live as session ${live} — pass --session ${live}. Run: phm node --help`;
+  }
+  return 'Add --session <value>. Run: phm node --help';
+}
+
+/** One spec field an enqueue retry conflicts on, both sides rendered for display. */
+interface EnqueueDiff { field: 'owner' | 'requires' | 'pack' | 'secrets' | 'task'; queued: string; requested: string }
+
+/** Canonical list form: deduped and sorted, so flag order and repeats — which
+ * carry no meaning, the store's names() normalizes the same way — never read
+ * as a difference. */
+const specCanon = (value: string[] | undefined): string[] => [...new Set(value ?? [])].sort();
+const sameSpec = (a: string[] | undefined, b: string[] | undefined): boolean =>
+  JSON.stringify(specCanon(a)) === JSON.stringify(specCanon(b));
+
+/** Display form for one spec side: names, ids and digest prefixes only —
+ * never task text. `(none)` cannot collide with a real value: ids, caps and
+ * secret names admit no parentheses. */
+const specLabel = (value: string[] | undefined): string => {
+  const sorted = specCanon(value);
+  return sorted.length ? sorted.join(',') : '(none)';
+};
+const specScalar = (value: string | undefined): string => value ?? '(none)';
+const specTaskLabel = (task: EmbeddedNodeTask | undefined): string =>
+  task === undefined ? '(none)' : `embedded ${task.sha256.slice(0, 12)}`;
+
+/** The fields where the stored job's spec differs from this enqueue request.
+ * Job ids are single-use — the record is never removed, so even a completed or
+ * withdrawn job keeps its id reserved — which makes a silent spec mismatch the
+ * difference between "already queued as asked" and "queued differently than
+ * asked". */
+function enqueueDiffs(stored: QueueJobV1, requested: JobSpec): EnqueueDiff[] {
+  const diffs: EnqueueDiff[] = [];
+  const diff = (field: EnqueueDiff['field'], differs: boolean, queued: string, asked: string) => {
+    if (differs) diffs.push({ field, queued, requested: asked });
+  };
+  diff('owner', stored.owner !== requested.owner, specScalar(stored.owner), specScalar(requested.owner));
+  diff('requires', !sameSpec(stored.requires, requested.requires), specLabel(stored.requires), specLabel(requested.requires));
+  diff('pack', stored.pack !== requested.pack, specScalar(stored.pack), specScalar(requested.pack));
+  diff('secrets', !sameSpec(stored.secrets, requested.secrets), specLabel(stored.secrets), specLabel(requested.secrets));
+  diff('task', stored.task?.sha256 !== requested.task?.sha256, specTaskLabel(stored.task), specTaskLabel(requested.task));
+  return diffs;
+}
+
+/** The sample `beat --capacity` applies. `phm node measure` prints the bare
+ * sample in text mode but wraps it in a `{command:'measure', capacity}` report
+ * under --json; a caller reaching for the parseable spelling pastes that
+ * envelope, so unwrap the measure report and take its sample. Every other
+ * shape — including a different command's envelope — stays a refusal. */
+function capacitySampleOf(value: unknown): NodeCapacitySample | null {
+  if (isNodeCapacity(value)) return value;
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const report = value as Record<string, unknown>;
+    const inner = report['capacity'];
+    if (report['command'] === 'measure' && isNodeCapacity(inner)) return inner;
+  }
+  return null;
+}
+
 export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: DriveNodes, probeAuth: () => NodeAuth,
-  opts: { rejoinWatch?: boolean } = {}): Record<string, unknown> {
-  const session = (): { nodeId: string; session: number } => ({ nodeId: needId(flags, '--node'), session: num(flags, '--session') });
+  opts: { rejoinWatch?: boolean; joinAuth?: NodeAuth } = {}): Record<string, unknown> {
+  /** --node is the first flag every session verb requires; on the standalone
+   * path its missing-flag fix reads the store (the join that creates the
+   * first node, or the ids the store already knows). The thunk runs only
+   * inside need()'s throw path, so the per-beat cost stays zero. It is wired
+   * only here: executeNodeFleet's pool endpoint leaves it unset — workers
+   * learn node ids from the pool join reply, and endpoint refusals are masked
+   * on the wire anyway. */
+  const nodeFix = opts.rejoinWatch === true ? () => missingNodeFix(nodes) : undefined;
+  /** --session stays required on every session verb; only its missing-flag fix
+   * reads the store, and only on the standalone path — the same wiring rule
+   * nodeFix follows, so the pool endpoint's refusals keep their masked bare
+   * flag error and pay no store read. */
+  const sessionNumber = (nodeId: string): number => {
+    if (flags.has('--session')) return num(flags, '--session');
+    throw new UsageError('missing-flag', '--session is required.', missingSessionFix(nodes, nodeId, opts.rejoinWatch === true));
+  };
+  const session = (): { nodeId: string; session: number } => {
+    const nodeId = needId(flags, '--node', nodeFix);
+    return { nodeId, session: sessionNumber(nodeId) };
+  };
   const stale = (nodeId: string, attempted?: number) => {
     const live = liveSession(nodes, nodeId);
     return new UsageError('session-expired',
@@ -295,7 +454,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const caps = optCapList(flags, '--caps');
       const nodeId = needId(flags, '--node');
       const slots = flags.has('--slots') ? boundedNum(flags, '--slots', 64, SLOTS_FIX) : undefined;
-      const profile: NodeProfile = { owners, caps, ...(slots === undefined ? {} : { slots }) };
+      // joinAuth is the gh-login verdict the caller already measured for its
+      // reply; recording it here routes gh work from join instead of leaving
+      // the node unreported until a --probe-auth beat. The SSH endpoint never
+      // sets it — a pool join's auth stays self-reported on worker beats.
+      const profile: NodeProfile = { owners, caps, ...(slots === undefined ? {} : { slots }),
+        ...(opts.joinAuth === undefined ? {} : { auth: opts.joinAuth }) };
       // The profile this join replaces is still readable before join swaps it
       // (a live record makes join refuse below, so `prior` only ever describes
       // an expired predecessor or nothing). The read is advisory like
@@ -343,11 +507,12 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
             'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
         }
-        if (!isNodeCapacity(parsed)) {
+        const sample = capacitySampleOf(parsed);
+        if (sample === null) {
           throw new UsageError('bad-capacity', '--capacity is not a valid node capacity sample.',
             'Pass the object `phm node measure` prints, unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');
         }
-        capacity = parsed;
+        capacity = sample;
       }
       const auth = flags.has('--probe-auth') ? probeAuth() : flags.get('--auth');
       if (auth !== undefined && !['ok', 'missing', 'unknown'].includes(auth)) {
@@ -357,7 +522,17 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const s = session();
       const beat = nodes.heartbeat(s, { ...(capacity === undefined ? {} : { capacity }), ...(isHostStats(hostStats) ? { hostStats } : {}), ...(flags.has('--slots') ? { slots: boundedNum(flags, '--slots', 64, SLOTS_FIX) } : {}), ...(usage === undefined ? {} : { usage }), ...(auth === undefined ? {} : { auth: auth as NodeAuth }) });
       if (!beat) throw stale(s.nodeId, s.session);
-      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, ...(auth === undefined ? {} : { auth }) };
+      // expiresAt is the session's new deadline (epoch ms, same convention as
+      // renew/complete): a beater outside `beat --watch` learns when its next
+      // beat must land instead of discovering the lapse on the next pull. The
+      // reply also carries the node's admission state the heartbeat just
+      // applied — advertised slots and the measured capacity hold — so a
+      // keep-alive pass can say the node is held instead of only that it is
+      // alive. Both are absent when never reported: unknown stays unknown.
+      return { nodeId: s.nodeId, leader: beat.leader?.nodeId === s.nodeId, expiresAt: beat.expiresAt,
+        ...(beat.slots === undefined ? {} : { slots: beat.slots }),
+        ...(beat.held === undefined ? {} : { held: beat.held }),
+        ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
       const jobId = needId(flags, '--job');
@@ -368,16 +543,20 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const secrets = optSecretList(flags, '--secrets');
       let task;
       if (flags.has('--task-part') || flags.has('--task-sha256')) {
-        const text = need(flags, '--task-part');
-        const digest = need(flags, '--task-sha256');
+        // The half-given pair is the first embedded-task dead end: name the
+        // store-free digest helper in the fix, the same pointer the malformed
+        // and mismatched digest refusals below already carry, so a contributor
+        // never has to discover `phm node task-digest` on their own.
+        const text = need(flags, '--task-part', () => 'Add --task-part <text> — the embedded task text; repeat the flag for long text and pass the same parts to phm node task-digest. Run: phm node --help');
+        const digest = need(flags, '--task-sha256', () => 'Add --task-sha256 sha256:<hex> — phm node task-digest --task-part <text> prints the digest of the exact joined text. Run: phm node --help');
         if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
           throw new UsageError('bad-task-sha256', 'Invalid embedded node task: --task-sha256 must be sha256: followed by 64 lowercase hex characters.',
-            'Digest the exact --task-part text — sha256sum on Linux or shasum -a 256 on macOS — for example: printf %s "$TASK" | sha256sum. Run: phm node --help');
+            'Digest the exact --task-part text — phm node task-digest --task-part <text> prints the value on every platform, or any sha256 tool (sha256sum, shasum -a 256, Get-FileHash) gives the same hex. Run: phm node --help');
         }
         const sha256 = digest.slice(7);
         if (createHash('sha256').update(text, 'utf8').digest('hex') !== sha256) {
           throw new UsageError('bad-task-sha256', 'Invalid embedded node task: --task-sha256 does not match the --task-part text.',
-            'Recompute the digest over the exact text being sent; the store refuses a mismatch. Run: phm node --help');
+            'Recompute the digest over the exact text being sent — phm node task-digest --task-part <text> prints it — the store refuses a mismatch. Run: phm node --help');
         }
         task = { text, sha256 };
         if (!validNodeTask(task)) {
@@ -395,11 +574,25 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // node discover the dead job after pull.
       if (pack === 'codex-file' && task === undefined) {
         throw new UsageError('bad-pack', 'Invalid embedded node task: --pack codex-file requires --task-part and --task-sha256.',
-          'Add --task-part <text> and --task-sha256 sha256:<hex> to embed the task the pack runs, or drop --pack. Run: phm node --help');
+          'Add --task-part <text> and --task-sha256 sha256:<hex> (phm node task-digest prints the digest) to embed the task the pack runs, or drop --pack. Run: phm node --help');
       }
-      const added = nodes.enqueue(jobId, { owner, requires,
-        ...(pack === undefined ? {} : { pack }), secrets, ...(task ? { task } : {}) });
-      return { jobId, enqueued: added };
+      const spec: JobSpec = { owner, requires,
+        ...(pack === undefined ? {} : { pack }), secrets, ...(task ? { task } : {}) };
+      const added = nodes.enqueue(jobId, spec);
+      if (added) return { jobId, enqueued: true };
+      // The id is taken for good — job records are never removed, so a
+      // withdrawn or completed job keeps its id reserved too. Name the stored
+      // job's state and which spec fields differ, so a retry with corrected
+      // flags is not silently swallowed by the first enqueue's spec. A job
+      // absent from the snapshot cannot happen (the id was just refused), but
+      // the bare answer stays the honest fallback if the store raced.
+      const stored = nodes.snapshot().jobs.find(j => j.id === jobId);
+      if (stored === undefined) return { jobId, enqueued: false };
+      return { jobId, enqueued: false, existing: {
+        state: stored.state, owner: stored.owner ?? null,
+        ...(stored.producerWithdrawn === true ? { producerWithdrawn: true as const } : {}),
+        differs: enqueueDiffs(stored, spec),
+      } };
     }
     case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optId(flags, '--owner')), opts.rejoinWatch === true) };
     case 'pull': {
@@ -415,28 +608,85 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         const state = nodes.snapshot();
         const rec = state.nodes.find(n => n.nodeId === s.nodeId && n.session === s.session);
         if (rec === undefined || rec.expiresAt <= state.observedAt) throw stale(s.nodeId, s.session);
+        // A live session is not the same as a node the router will feed: claim
+        // renewals re-arm expiresAt but never heartbeatAt, so a node kept alive
+        // only by `renew --watch` stays session-live while its heartbeat
+        // evidence ages past NODE_OFFLINE_MS — planRoutes then offers it
+        // nothing, and "open" jobs below would read as routed elsewhere when
+        // the real cause is this node's own stale heartbeat. Name it, with the
+        // node and session a beat needs, instead of letting the counts imply
+        // an eligible node that simply lost the draw.
+        const heartbeatStale = !nodeCanAcceptWork(rec, state.observedAt);
         // An empty pull has three honest readings: nothing open to this
         // session's scopes, open work this session cannot run (a cap, auth or
-        // decline fence — not counted), or open work that fit but routed to
+        // decline fence — never `open`), or open work that fit but routed to
         // other nodes or waits on a free slot. `open` counts the last group
         // from the same snapshot, so "no job" never masquerades as an empty
-        // queue while work this node could do sits elsewhere.
-        const open = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
-          routable(j, state.observedAt) && jobBlockers(rec, j).length === 0).length;
+        // queue while work this node could do sits elsewhere. The fenced
+        // group gets its own count: `fenced` names how many in-scope routable
+        // jobs this node's fences exclude, split by fence kind, with the
+        // union of required caps those jobs name that a --caps rejoin could
+        // advertise — so "no job" never reads as an empty queue while work
+        // waits on a lane this node does not have. A required phm-<version>
+        // build marker counts under caps but is never listed: no --caps
+        // choice serves it (self-update does), the same rule
+        // versionCapNote applies to route fixes.
+        const scoped = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
+          routable(j, state.observedAt)).map(j => jobBlockers(rec, j));
+        const open = scoped.filter(blockers => blockers.length === 0).length;
+        const fencedBy = { caps: 0, auth: 0, declined: 0 };
+        const capsNeeded = new Set<string>();
+        let fenced = 0;
+        for (const blockers of scoped) {
+          if (blockers.length === 0) continue;
+          fenced++;
+          for (const b of blockers) {
+            const kind = b.split(':')[0];
+            if (kind === 'caps') {
+              fencedBy.caps++;
+              if (b.startsWith('caps:')) {
+                for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap)) capsNeeded.add(cap);
+              }
+            } else if (kind === 'auth') fencedBy.auth++;
+            else if (kind === 'declined') fencedBy.declined++;
+          }
+        }
+        // Claims this session still holds are none of the above: the jobs are
+        // running under this node and session, so they are not routable and
+        // never counted in `open` — yet "no job" would read as an idle node
+        // while it is busy. Report each held claim's id and lease expiry so an
+        // operator (or agent) that lost the pull output can tell "queue empty"
+        // from "finish what you hold". The fencing tokens are never re-issued:
+        // they were delivered once at pull, and an expired claim simply becomes
+        // routable again.
+        const heldClaims = state.jobs
+          .filter(j => j.state === 'running' && j.claim !== undefined &&
+            j.claim.nodeId === s.nodeId && j.claim.session === s.session &&
+            j.claim.expiresAt > state.observedAt)
+          .map(j => ({ jobId: j.id, expiresAt: j.claim!.expiresAt }))
+          .sort((a, b) => a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0);
         const held = state.pool
           ? nodeCapacityView(state, state.observedAt).find(host => host.nodeIds.includes(rec.nodeId))?.held
           : rec.capacity?.held;
         return { pulled: false,
+          // nodeId/session ride only with heartbeatStale: they are what a beat
+          // needs to bring this node back, and every other empty pull already
+          // knows them from its own arguments.
+          ...(heartbeatStale ? { nodeId: s.nodeId, session: s.session, heartbeatStale: true as const } : {}),
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
-          ...(open > 0 ? { open } : {}) };
+          ...(open > 0 ? { open } : {}),
+          ...(fenced > 0 ? { fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
+            declined: fencedBy.declined,
+            ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}) } } : {}),
+          ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;
       return { pulled: true, job, claim: { jobId: claim.jobId, nodeId: claim.nodeId, session: claim.session,
         token: claim.token, leaderToken: claim.leaderToken, expiresAt: claim.expiresAt } };
     }
     case 'renew': {
-      const request = claimOf(flags);
+      const request = claimOf(flags, nodeFix, sessionNumber);
       const claim = nodes.renewClaim(request);
       if (!claim) throw claimRefusal(request, new UsageError('lease-lost',
         'The lease is gone: it expired, was reassigned, or the leader changed. Stop work on this job.',
@@ -444,15 +694,24 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       return { jobId: claim.jobId, expiresAt: claim.expiresAt };
     }
     case 'complete': {
-      const request = claimOf(flags);
-      const done = nodes.complete(request, flags.get('--result') ?? '');
+      const request = claimOf(flags, nodeFix, sessionNumber);
+      const result = flags.get('--result') ?? '';
+      // --result is the one free-text flag with a store bound; over it the
+      // store's plain 'Invalid drive job result' would surface with the
+      // wrong fix (ids/caps/secrets) and exit 1. Refuse as usage first, the
+      // same rule every other bounded flag follows.
+      if (Buffer.byteLength(result) > NODE_JOB_RESULT_LIMIT) {
+        throw new UsageError('bad-result', `--result is limited to ${NODE_JOB_RESULT_LIMIT} bytes (64 KiB).`,
+          'Shorten the result text, or pass a reference to where the full output is stored. Run: phm node --help');
+      }
+      const done = nodes.complete(request, result);
       if (!done) throw claimRefusal(request, new UsageError('lease-lost',
         'Completion refused: the lease is gone or the job is already complete.',
         'Discard this run\'s result. Another node holds a newer token or the job finished.', 1));
       return { jobId: need(flags, '--job'), completed: true };
     }
     case 'release': {
-      const request = claimOf(flags);
+      const request = claimOf(flags, nodeFix, sessionNumber);
       if (!nodes.release(request, flags.has('--decline'))) throw claimRefusal(request, new UsageError('lease-lost',
         'Release refused: the lease is gone or the job is already complete.',
         'Nothing to hand back. Another node holds a newer token or the job finished.', 1));
@@ -468,7 +727,24 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // live state while it is still pending or running. Never a fence.
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'result');
-      return { jobId, ...nodes.jobOutcome(jobId, needId(flags, '--owner')) };
+      const owner = needId(flags, '--owner');
+      const outcome = nodes.jobOutcome(jobId, owner);
+      // A pending job — or a running one whose claim lapsed — is still
+      // routable, so the plan already knows whether a live node can take it.
+      // An unrouted one carries the same fix status and plan print; naming it
+      // here answers "why is this stuck" without a second command. A routed
+      // job keeps the bare state — its node will pull it — and a completed
+      // or absent job is never in the plan. The standalone path's --watch
+      // rule applies to the fix's join command exactly as plan/status apply
+      // it; the pool path leaves rejoinWatch unset like every other verb.
+      if (outcome.state === 'pending' || outcome.state === 'running') {
+        const route = nodes.plan(owner).find(a => a.jobId === jobId);
+        if (route !== undefined && route.nodeId === null && route.fix !== undefined) {
+          return { jobId, ...outcome,
+            fix: opts.rejoinWatch === true ? routeFixWithJoinWatch(route.fix) : route.fix };
+        }
+      }
+      return { jobId, ...outcome };
     }
     case 'list':
     case 'status': {
@@ -479,13 +755,44 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     default: {
       const s = session();
       const left = nodes.leave(s);
-      if (left) return { nodeId: s.nodeId, left };
+      if (left) {
+        // The departure fences every claim this session still holds: those
+        // jobs stay 'running' until each lease expires but no node can act on
+        // them, so the reply names them rather than silently stranding work —
+        // the same fencing a rejoin applies, reported instead of implied.
+        // Advisory like liveSession's read: a failed snapshot keeps the bare
+        // left:true answer. Claims already past expiry were re-routable before
+        // the leave and stay out of the list.
+        let fenced: { jobId: string; expiresAt: number }[] | undefined;
+        try {
+          const state = nodes.snapshot();
+          const held = state.jobs.flatMap(j => {
+            const claim = j.claim;
+            return j.state === 'running' && claim !== undefined &&
+              claim.nodeId === s.nodeId && claim.session === s.session &&
+              claim.expiresAt > state.observedAt
+              ? [{ jobId: j.id, expiresAt: claim.expiresAt }] : [];
+          }).sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
+          if (held.length > 0) fenced = held;
+        } catch { /* the leave already happened; the annotation is best-effort */ }
+        return { nodeId: s.nodeId, left, ...(fenced === undefined ? {} : { fenced }) };
+      }
       // A refused leave is silent today: name the live session so the operator
       // can retry with it or replace the node, instead of a bare `left:false`.
       const live = liveSession(nodes, s.nodeId);
+      if (live !== null && live !== s.session) {
+        return { nodeId: s.nodeId, left, liveSession: live,
+          next: `phm node leave --node ${s.nodeId} --session ${live}` };
+      }
+      // No live session: when the store still holds the node's expired record,
+      // name the session that would leave — leave matches the record without
+      // a liveness check — instead of a bare false that reads like "nothing
+      // to say". A node with no record at all (never joined or already left)
+      // keeps the bare answer: there is no session to name.
+      const expired = live === null ? expiredSession(nodes, s.nodeId) : null;
       return { nodeId: s.nodeId, left,
-        ...(live === null || live === s.session ? {} : { liveSession: live,
-          next: `phm node leave --node ${s.nodeId} --session ${live}` }) };
+        ...(expired === null ? {} : { expiredSession: expired,
+          next: `phm node leave --node ${s.nodeId} --session ${expired}` }) };
     }
   }
 }

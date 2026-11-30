@@ -227,8 +227,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
 - **Discovered items** are added by `phm improve discover` and the
   scheduler's refresh: a red default branch, issues someone with triage
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
-  outcome learning — recurring breakage, revert, dirty, fixup and low-merge
-  patterns the jobs ledger and dispatch log already prove become items
+  outcome learning — recurring breakage, revert, dirty, fixup,
+  empty-failure, launch-death and low-merge patterns the jobs ledger and
+  dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new
   patterns — the nightly local retro's proposals, the recurring
   verification, scope, safety, review and execution findings it mines from
@@ -266,6 +267,42 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   item while `state-persistence-failed` or `activation-refused` recurs;
   policy reasons like `budget-exhausted` never do. A missing or unreadable
   state file emits nothing —
+  and the resident daemon's own heartbeat journal, the metadata-only
+  `DaemonActivityRowV1` rows `writeDaemonActivity` appends to
+  `daemon-activity/<UTC-date>.jsonl` under the state home on every
+  lock-heartbeat beat and phase transition (otherwise only visible
+  through `phm fleet status`'s daemon card and the web journal model,
+  both point-in-time freshness views — and the tick ledger only sees
+  exits inside a recorded tick). Each daemon process run mints one
+  `instanceId`, and the loop's cleanup writes a final `stopping` row on
+  every handled exit, so an instance whose heartbeats stop on any other
+  phase provably never ran it — SIGKILL, an OOM kill, a native crash,
+  power loss or an ownership loss that suppressed the heartbeat. The
+  cell — unclean exits — becomes an item only while its count reaches
+  three across two distinct UTC days inside the 7-day window; clean
+  `stopping` exits and the possibly-live instance that owns the
+  journal's newest heartbeat never count, malformed lines drop like the
+  writer's contract, a truncated partition tail is stated as a lower
+  bound, and rows emit only for the fleet's own repository since the
+  journal describes this install's daemon and carries no repository
+  column —
+  and the auto-merge canary store's recurring adverse shadow outcomes
+  and unresolved store/epoch health, the signed `AutoMergeCanaryStateV1`
+  revisions `appendShadowObservation` writes under
+  `fleet/automerge-canary` in the state home while a manually activated
+  shadow epoch classifies each staged auto-merge proposal (otherwise
+  only visible through the point-in-time `phm fleet automerge-canary
+  status` card — `AUTOMERGE_CANARY_ENFORCE_SUPPORTED` stays false, so
+  the canary never grants merge authority). Each observation appends
+  one revision whose `lastShadowEvidence` records eligible, rejected,
+  binding-mismatch or inspection-error; an outcome cell becomes an
+  item only at three adverse observations inside the 7-day window —
+  'eligible' rows are context, never evidence — and one health item
+  emits while the read is degraded, critical or halt-requested, a
+  missing store stays a clean empty source, terminal summaries'
+  per-observation counters are stated as not retained, and rows emit
+  only for the fleet's own repository since the canary describes this
+  install's merge path —
   and the post-merge credit release funnel's recurring machinery
   failures, the per-reason skip tallies and source-completeness verdicts
   `sweepPostMergeCreditReleases` records on each producer-maintenance
@@ -278,6 +315,24 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   holds — the observation window, missing merge or stability witnesses,
   recorded adverse outcomes and the operational-release ops gate — never
   do. A missing or unreadable state file emits nothing —
+  and the daemon producer-maintenance passes' recurring machinery
+  failures, the per-pass health counters
+  `queueProposalRepairWorkForPendingProposals` and the dispatch
+  selection record on each tick's `producerMaintenance.*` fields in
+  `daemon.json` — the proposals-inbox and dispatch-event-source abort
+  verdicts, the repair-handoff journal's read health and compaction,
+  unexplained repair-queue failures, lifecycle and prune errors,
+  ambiguous attempt-reservation blocks, missing reslice parents and
+  the rejection-learning sweep's source completeness (otherwise only
+  visible through `phm daemon status`'s last-tick summary, and the
+  repair queue is what turns failed dispatches back into proposals,
+  so a pass that keeps aborting starves the self-improvement loop's
+  own repair lane). A cell becomes an item while its recorded evidence
+  recurs across in-window ticks — the two abort paths each get their
+  own cell and never double-count, designed holds (cadence skips, the
+  proposalRepair config gate, 'missing' sources, lifecycle
+  dispositions, admission guards) and every postMergeCredit* field
+  never do. A missing or unreadable state file emits nothing —
   and the cross-model review journal's recurring findings, the reject
   reason codes and review failures `fleet/cross-review.jsonl` records for
   each repository's pull requests (otherwise only visible through
@@ -314,19 +369,25 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   prompts quote only the measured merged/adverse counts and the
   deterministic/heuristic confidence split — never a durability rate the
   gh-less fold cannot support —
-  and the resident ci-rerun journal's recurring fail verdicts and failed
-  rerun calls, the probable-flake classifications whose reruns keep
-  concluding failure and the `gh run rerun --failed` calls that keep
-  erroring, journaled to `ci-reruns/journal.jsonl` under the Phantom state
+  and the resident ci-rerun journal's recurring fail verdicts, failed
+  rerun calls and fired reruns that expire without a verdict, the
+  probable-flake classifications whose reruns keep
+  concluding failure, the `gh run rerun --failed` calls that keep
+  erroring and the fired reruns that age past the 24-hour verdict
+  polling expiry without a verdict row ever landing, journaled to
+  `ci-reruns/journal.jsonl` under the Phantom state
   directory by the daemon's ci-rerun pass (otherwise only visible through
   `phm ci reruns` and `phm daemon status`'s last-pass status). A test
   becomes an item while its recorded fail verdicts reach the recurring
   bar across at least two distinct heads inside the journal's own
   7-day window — the probable-flake classification is not holding, so
-  the grouping or the test itself needs work — and a repository becomes
+  the grouping or the test itself needs work — a repository becomes
   an item while its failed rerun calls reach the recurring bar and
   outnumber the window's successful calls, the signature of a rerun loop
-  that cannot fire. Verdict rows without a recorded test id never emit,
+  that cannot fire, and a repository becomes an item while its
+  expired-unresolved fired reruns reach the recurring bar and outnumber
+  the same-age resolved calls, the signature of a verdict half of the
+  loop that has gone dark. Verdict rows without a recorded test id never emit,
   and a missing or unreadable journal emits nothing —
   and the lost-launch report's corroborated losses, the launches whose
   `<ID>.launch` first line records the launcher dying or whose launch
@@ -593,8 +654,11 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   loop's own measured verdicts never became work). A signal becomes
   an item at the recurring bar of three distinct proposals: registered
   proposals with a recorded PR but no `measured` event past the
-  24-hour grace — registration is automated but the later verbs are
-  manual and unscheduled, so the scorecard starves — is a
+  24-hour grace — registration, checkout-free observation and bounded
+  measurement (`syncImproveMeasurements`, its own scheduler job driving
+  `measureAt` on the fleet mirror) are all automated, so a stall now
+  means the pass cannot reach the proposal — no mirror, a closed PR, a
+  metric that never measures — is a
   current-state stall tally; in-window `measured` events that keep
   returning no value become an item at three recorded events across
   two distinct proposals, quoting the recorded reasons; measured
@@ -1007,6 +1071,36 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   emit only for the fleet's own repository since the journal
   describes this install's machinery and carries no repository
   column,
+  and the empty-stop apply stage's commit health, the
+  `queue/empty-family-actions.json` action record
+  (jobs.empty.actions.v1 — last_run_ms plus the stop/reroute
+  entries still nominally in force) that applyEmptyFamilies in
+  `src/core/fleet/empty-family-apply.ts` commits at most once an
+  hour inside the planner-tick step of every `ashlr fleet
+  self-tick` — a stage that never fails the tick and whose
+  ran/reason is merged into the step's --json output but never
+  journaled, so a stage that stopped committing looked exactly
+  like a healthy quiet fleet and last_run_ms had no reader but
+  `phm jobs empty --by-family --undo`. Three cells — a stalled
+  last_run_ms older than three times the stage's hourly gate
+  with at least two apply-mode self-tick records stamped at or
+  past the gate boundary, a record that fails the writer's own
+  parseState contract (runEmptyApplyTick then skips 'action
+  record unknown' on every tick forever), and a record never
+  created while apply-mode records prove the stage attempts
+  every tick — become items only while at least one apply-mode
+  record sits inside the recent window (dry-run ticks never
+  count, since they cannot commit by design), the corrupt and
+  missing cells additionally need two such records, the
+  empty_stop.off kill switch suppresses every cell while a
+  degraded config read leaves the evidence standing with the
+  uncertainty named, a missing or unreadable self-tick journal
+  yields nothing since the stage's health is then
+  unverifiable, item ids key on the cell kind so a refresh
+  re-adds nothing and a resumed stage simply stops re-adding,
+  a truncated journal tail is stated as a lower bound, and
+  items emit only for the fleet's own repository since the
+  evidence describes this install's machinery,
   and the autonomous-action audit journal's recurring adverse
   outcomes, the per-action {ts, action, repo, sandboxId, summary,
   result} rows audit() in `src/core/sandbox/audit.ts` appends to
@@ -1470,7 +1564,29 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   lower bounds, recorded exception/result text is scrubbed and capped,
   and items emit only for the fleet's own repository since the journal
   describes this install's dispatch machinery and carries no repo
-  column —
+  column,
+  and the dispatchd degradation journal's recurring failure cells, the
+  `<local-ts> <msg>` lines contrib/mac/dispatchd.py's log() appends to
+  <runs>/dispatchd.log from its own per-tick failure paths —
+  `job_watchdog err`/`batch reap err`/`metric finish err` per-job
+  sweeps, `autobackoff err`/`authbackoff err` per-lane scans, the
+  autopilot disk-gate, fleet-controller plan/state and backpressure
+  writes, and the repo-freshness, restock-budget, disk-maintenance and
+  worktree-maintenance availability checks (dispatchdHealthBacklogItems).
+  Every handler is a try/except so the tick survives and the line is
+  the only trace; until now nothing folded them — the postrun feed
+  reads only POSTRUN_PR on the same file, process-snapshot reads the
+  state file, ready-lock reads dispatch-events.log, and SLOW/TICK
+  telemetry feeds reports — so a sweep, emit, scan or write that kept
+  throwing every tick looked like quiet ticks. Cells key on the
+  failure kind (plus lane for the backoff scans) and emit at three
+  adverse rows across two distinct UTC days inside the 7-day window;
+  job-subject err lines aggregate per kind since jobs are ephemeral,
+  covered-elsewhere lines are never re-counted, truncated tails are
+  stated as lower bounds, recorded exception/helper text is scrubbed
+  and capped, and items emit only for the fleet's own repository since
+  the journal describes this install's dispatch machinery and carries
+  no repo column —
   and the jobs ledger's Git-operation observations' recurring adverse
   cells, the `git_operation` rows `observeGit`/`observeGitSync`/
   `observeGitAsync` (src/core/fleet/git-observations.ts) and
@@ -1547,6 +1663,25 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   bounds, and items emit only for the fleet's own repository since
   the ledger is this install's rescue record and carries no
   repository column —
+  and the session-handoff checkpoint journals' recurring failover
+  pressure, stranded open state and unreadable files, the
+  session-handoff.v1 revision records checkpointSession atomically
+  rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
+  handoff save` — rate-limit, quota-exhausted and budget signals
+  beside plain checkpoints and completions (otherwise only visible
+  through `phm checkpoint handoff list|show`, the
+  fleet_session_handoffs MCP tool, unified-inbox, bus-status and
+  bus-work-mine — point-in-time surfaces answering what one
+  checkpoint says now, never what keeps happening). A (lane, signal)
+  cell becomes an item while its handoffPressure revisions — the
+  fleet's own failover verdict — span enough distinct UTC days
+  inside the 7-day window, a lane's stranded cell becomes an item
+  while distinct jobs' latest open revisions sit past
+  planSessionResume's 24-hour expiry, unreadable journals become one
+  item at the recurring count, journals are read under the same
+  validation `show` applies, truncated scans are stated as lower
+  bounds, and items emit only for the fleet's own repository since
+  the journals describe this install's session machinery —
   and the route shadow journal's recurring adverse divergence
   cells, the advisory route.shadow.v1 records `phm route shadow
   eval --record` appends to metrics/route.shadow.jsonl under the
@@ -1571,9 +1706,29 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   outcome stays counterfactual and unobserved, truncated tails
   are stated as lower bounds, and items emit only for the fleet's
   own repository since the journal describes this install's
-  routing.
+  routing —
+  and the scheduled disk-maintenance journals' recurring adverse
+  run verdicts, the pretty-printed disk-maint.v1 documents
+  `phm disk-maint schedule --install`'s units append to
+  ~/.ashlr/logs/disk-maint.jsonl (daily, all classes) and
+  disk-maint-worktrees.jsonl (every 30 minutes, worktree classes
+  only) — applied runs' per-class failures, jobsSource reads of
+  'missing'/'degraded', worktree protectReasons on the
+  evidence-unknown family and report-only reclaimAdvice verdicts
+  of 'insufficient' (otherwise only visible through the units' own
+  log files and a hand-run `phm disk-maint --json` — the standing
+  mitigation's recorded outcomes never became work). A cell becomes
+  an item while its adverse documents span enough distinct UTC
+  days inside the 7-day window measured on the documents' own
+  generatedAt — per class for apply failures, per state for the
+  jobs source, per worktree class and reason for evidence-unknown
+  protects, per unit for the advice verdict; malformed documents,
+  torn mid-writes, stray stderr lines, exact replays and truncated
+  tails count as coverage, and items emit only for the fleet's own
+  repository since the journals describe this install's host and
+  maintenance policy and carry no repo column.
   Fleet, nightly, policy, local-gate, pass^k, friction, tick-health,
-  credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
+  daemon-activity, automerge-canary, credit-release, cross-review, empty-tag, post-merge, ci-rerun, lost-launch,
   claude-recovery, memory-pressure, fleet-controller, skill-outcome, precheck-skip,
   source-yield, gateway-shadow, recheck, stuck-job, stray-stop, lesson-trial,
   work-market, dupcheck, improve-outcome, typed-route, branch-gardener,
@@ -1582,7 +1737,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   recut-loop, judge-verdicts, disk-pressure, devin-autoland, host-load,
   audit-trail, desktop-console, fleet-self-tick, repair-handoff,
   catalog-refresh, mcp-gateway, routines, rate-limit, queue-visit,
-  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue and route-shadow items carry priority 3;
+  devin-review, custody, launch-cost, knowledge-outcome, knowledge-serve, playbook-outcome, landed-close, live-config, delivery-receipts, postrun, git-contention, job-latency, job-reissue, route-shadow, producer-maintenance, session-handoff and disk-maintenance items carry priority 3;
   fleet items name the fleet repo label in the prompt, nightly items keep the
   proposal's advisory framing and name the evidence record ids to
   inspect, policy items keep the suggestion's advisory framing and name
@@ -1604,7 +1759,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   failing-closed framing — a degraded ledger, witness producer or
   eligibility path this repository owns versus a designed hold or the
   ops gate — and emit only for the fleet's own repository since the
-  sweep is this install's machinery. Cross-review items name the review
+  sweep is this install's machinery. Producer-maintenance items name the
+  daemon state ledger and the proposal-repair pass's recorded fields,
+  keep the find-which-ledger-or-lock-keeps-failing framing per cell —
+  inbox, dispatch source, handoff journal, compaction, lifecycle, prune,
+  reservations, reslice parents or the learning sweep — and emit only
+  for the fleet's own repository since the repair machinery is this
+  install's. Cross-review items name the review
   journal and keep the find-why-review-keeps-failing framing, emitting
   only when a review row's recorded repository matches the discovery
   target — findings on another repository's pull requests never land on
@@ -1939,12 +2100,172 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   quoting the report's own fix_line and the recorded totals, counts
   and mean wait, with the same owner-side no-change escape, and emit
   only for the fleet's own repository since the phases describe this
-  install's job lifecycle and carry no repository column. They
+  install's job lifecycle and carry no repository column —
+  and the fleet scorecard history journal's sustained week-over-week
+  regressions, the ScorecardSnapshotRecord lines appendScorecardSnapshot
+  writes to ~/.ashlr/scorecard-history/<YYYY-MM>.jsonl — one '7d' and
+  one '30d' computeFleetScorecard snapshot per daily
+  snapshotScorecardIfDue pass while the Verse fleet-history service is
+  up (otherwise only visible through readScorecardTrend's Growth
+  charts and the fleet-history API — trend surfaces answering what the
+  scorecard looks like now, never what kept getting worse). A
+  (window, signal) cell becomes an item when the window's newest
+  snapshot sits inside the freshness bound, a same-window snapshot at
+  least 7 days older supplies the baseline, both endpoints' section
+  source reads were healthy and complete at snapshot time, and the
+  recorded values cross the signal's own bar — realized merges at
+  least halved against a >=5 baseline, the newest persisted eval
+  resolve rate down >=10 points to <=70% of the prior on >=20-task
+  reports, cost per merged change up >=50%
+  from a positive baseline or recorded tokens per realized merge
+  (cost.totalTokensIn/totalTokensOut over cost.mergedChanges) up
+  >=50% on >=3-merge endpoints, proposals filed or rejection lessons
+  written stalled at zero against theirs, judge calls stalled at zero
+  while the newest endpoint still filed >=3 proposals, judge failure
+  rate up >=15 points to >=25% on >=10-call endpoints, zero real
+  judge verdicts on >=10-call endpoints against a verdict-landing
+  prior, judge failure mixes whose >=70%-dominant class flipped
+  between parse and network on >=10-call, >=5-failure endpoints,
+  dispatch-to-verdict median latency doubled past 4h on >=8-pair
+  endpoints, the
+  partial-capture proposal share up >=20 points to >=40%, per-job
+  recorded memory footprint (RSS·hours per memory-accounted job) up
+  >=50% on >=5-job endpoints, or recorded merges per GB·hour of job
+  memory (memory.impactPerGbHour — realized merges among
+  memory-accounted jobs over recorded RSS·hours) down >=33% to <=2/3
+  of the prior on >=5-job endpoints with >=3 prior recorded merges,
+  or verified skill-card writes
+  ('skill-library:written' decision rows) stalled at zero against a
+  >=1 prior-window baseline; the cost section's own capped flag
+  emits when the newest endpoint records the per-proposal join
+  bound was hit — its degraded sourceQuality is the evidence, so
+  the healthy+complete gate that guards the numeric reads cannot
+  apply to the flag itself; the capability section's own recorded
+  availability flag emits when the newest endpoint records state
+  'unavailable' where the baseline endpoint recorded 'observed' —
+  the eval report store's 'missing' shape (no persisted swe-bench
+  report) or 'degraded' shape (the eval directory read threw,
+  'eval-report-read-error') — quoting both endpoints' state, the
+  newest sourceQuality.sourceState and recorded reason and the
+  prior's last persisted report, read directly off the section
+  body since the unavailable shape's degraded or missing
+  sourceQuality is the evidence the healthy+complete gate cannot
+  apply to, while capability-resolve-drop and every numeric
+  capability read go dark for as long as the section stays down;
+  the snapshot's byEngine split folds the
+  same endpoint comparison per (engine, model) cell — a lane that
+  recorded >=3 realized merges at the baseline, kept >=3 dispatches
+  coming and recorded zero realized merges at the newest endpoint
+  (engine-merge-stall), or whose cost per realized merge rose >=50%
+  with >=3 merges on both endpoints (engine-cost-rise), or whose
+  recorded tokens per realized merge (the cell's tokensIn+tokensOut
+  over its realized merges) rose >=50% from a positive baseline with
+  >=3 merges on both endpoints (engine-token-spend-rise — the
+  per-lane read of the subscription-seat token axis a no-USD lane's
+  flat cost-per-merge cannot show) — each cell
+  emitting its own hash-suffixed item naming the engine and model so
+  a second regressing lane still becomes work, at most 3 offenders
+  per (window, signal); a frozen
+  journal, degraded endpoints, thin series and improving moves emit
+  nothing, degraded reads are stated inside the prompts, and items
+  emit only for the fleet's own repository since the journal describes
+  this install's fleet scorecard. Disk-maintenance items name the two scheduled
+  journals and the `phm disk-maint [--apply] --json` reports they
+  record, keep the
+  find-why-the-mitigation-keeps-failing framing per cell — the
+  removal path inside applyDiskMaint, the jobs-ledger read bound or
+  path resolution, the failing evidence read behind an
+  evidence-unknown protect, or the reclaim shortlist's coverage of
+  the 150 GB target — with the same owner-side no-change escape, and
+  emit only for the fleet's own repository since the journals
+  describe this install's host and carry no repository column —
+  and the retro sweep outcome journal's recurring source failures,
+  the learn.retro-sweep.v1 rows recordRetroSweep appends to
+  ~/.ashlr/learn/retro-sweeps.jsonl at the end of every completed
+  runSweep — {sweptAt, created, candidates, modelRefined,
+  unavailable} (otherwise the outcome reached only the POST
+  /api/verse/learning/lessons/sweep response, since the hourly
+  sweep-timer and the stale-GET kick discard the result and
+  retro-sweep.json keeps cursors only, so a sweep whose sources kept
+  failing produced created:0 with a fresh sweptAt — indistinguishable
+  from a quiet window — and the learning pipeline could stall
+  silently forever). A source cell becomes an item while in-window
+  completed sweep rows carrying it in their unavailable list span
+  enough distinct UTC days inside the 7-day window, partial-evidence
+  labels (execution-feedback-partial, execution-proposal-join)
+  count as degradation the sweep itself flags, missing or degraded
+  journals and off-vocabulary rows emit nothing, a truncated tail
+  read is stated as a lower bound, and items emit only for the
+  fleet's own repository since the journal describes this install's
+  learning machinery — and the nightly retro run journal's recurring
+  adverse outcomes, the learn.nightly-retro.v1 rows
+  recordNightlyRetroRun appends to ~/.ashlr/learn/nightly-retro.jsonl
+  per terminal runNightlyRetro attempt — 'completed' carrying the
+  mined jobs/reviews/proposals counts, 'unavailable' or 'busy'
+  carrying none — whose {status, jobs, reviews, proposals} result
+  otherwise reached only the sweep timer's onNightly observability
+  callback, which production never wires, so a due night that threw
+  inside the state transaction returned 'unavailable' with the same
+  empty counts a quiet night carries and retried silently forever,
+  stalling the priors/lessons/proposals mining
+  (~/.ashlr/learn/retro-proposals.json) with no surface. An
+  adverse-status cell becomes an item while in-window journaled rows
+  carrying it span enough distinct UTC days inside the 7-day window —
+  'completed' is the healthy baseline the prompts quote, never
+  evidence; routine gate outcomes ('disabled', 'not-due') write no
+  row; missing or degraded journals and off-contract rows emit
+  nothing; a truncated tail read is stated as a lower bound; and
+  items emit only for the fleet's own repository since the journal
+  describes this install's learning machinery — and the planner-pass
+  stream's recurring per-executor failures, the LEADER rows of
+  queue/dispatch-events.log (falling back to dispatch-events.log)
+  that the planner-tick pass's runPlannerPass and the
+  ops-side hourly executor append — `ok` on a clean exit, the `rc=`
+  shape on a failure whose value is unreliable — beside the
+  PLANNER_TICK rows that record only the tick's run/skip decision
+  (otherwise only visible through `phm fleet brains` staleness,
+  `phm fleet leader-health` streaks and readPlannerHealth's
+  newest-streak read — point-in-time reports someone had to run, so
+  a planner login that kept dying still ticked on time and never
+  became work). An executor cell becomes an item while its failed
+  LEADER rows reach three across two distinct UTC days inside the
+  7-day window, pass rows count as recovery context, other event
+  kinds on the stream stay with their own feeds, a truncated tail is
+  stated as a lower bound, and rows emit only for the fleet's own
+  repository since the stream describes this install's planner
+  machinery —
+  and the leader orchestration cycle's assignment journal, the
+  `queue/specialists/orchestration.json` receipts `orchestrateFleet`
+  appends under the specialists directory (~/.ashlr-runs, or
+  <runsDir>/queue/specialists when ASHLR_RUNS_DIR redirects the CLI
+  while the CoS peer-plan path and MCP read always use the default)
+  for every advisory `phm fleet orchestrate --apply` assignment
+  (otherwise only visible through the apply report's ephemeral
+  unresolved list and the fleet-orchestration-read MCP tool). A
+  'reserved' receipt — persisted before sendPeerMessage so a crash
+  cannot duplicate a send, with no transition path out — becomes an
+  item at the first stuck send since each one pins its specialist
+  busy and forces attention verdicts forever; 'admitted' receipts
+  released only by a later observed finish become an item at three
+  receipts older than the module's own 168-hour outcome window; a
+  journal file that exists but fails the read or the writer's own
+  schema becomes an item since every apply run throws on it; and the
+  never-pruned receipt count becomes an item at 80% of the schema's
+  2000-receipt cap where every apply run throws
+  'Orchestration receipt capacity reached'. Receipts merge by key
+  across the writer resolutions, fields are scrubbed and capped, and
+  items emit only for the fleet's own repository since the journal
+  describes this install's coordination machinery and carries no
+  repo column. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
-  again 3 days after that task ends `closed`, `failed` or `expired`, and never
+  again 3 days after that task ends `closed`, `failed` or `expired` —
+  doubling per consecutive unmerged ending (6, 12, 24 days) and capped at
+  30 days, so a persistently failing item still retries about monthly
+  instead of spending a session every 3 days forever — and never
   after it ends `merged` or its session reported `no-change` (the work was
-  already done) — with one exception: every append stamps the item
+  already done); a merged, no-change or still-running older task breaks the
+  consecutive-ending count — with one exception: every append stamps the item
   `assertedAt`, and re-emitting an id already in the file refreshes its
   prompt and stamp in place instead of duplicating. When the newest task
   ended `merged` but the item's `assertedAt` is later than that task's
@@ -1957,7 +2278,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   priority, areas whose measured outcomes improved their metric go first
   (higher measured leverage first), unmeasured areas next, and areas with a
   measured zero or negative record last (`phm improve outcomes` shows the
-  ledger); then built-in order.
+  ledger). Most discovered items declare no metric, so their areas never
+  leave "unmeasured"; for those, merge/revert evidence folded from the
+  tasks' own post-merge records (merged task outcomes, fleet merge state,
+  the revert journal — the same checkout-free evidence `improve observe`
+  syncs) orders the unmeasured tier: areas whose carrier PRs still stand
+  ahead of areas with none, and an area whose items keep ending in
+  standing reverts drops behind the clean ones. Then built-in order.
 
 There are two ways to launch backlog items:
 
@@ -1986,8 +2313,12 @@ There are two ways to launch backlog items:
   Scheduled launches need
   self-improvement switched on **and** the self-improvement gate open. So with
   the defaults Phantom starts at most 4 sessions a day on its own, and stops
-  when the estimate reaches the $40 reserve. The two jobs never overlap
-  themselves, and each distinct error is logged once.
+  when the estimate reaches the $40 reserve. A sibling hourly job scores
+  launched bets (`syncBetScoring`, the same cycle `phm bets score` runs): it
+  folds `metrics/bets.jsonl` first and only pays for the full loop collection
+  — `gh` reads, the installed-bundle probe, node and teammate sources — while
+  a bet is actually launched, so the common tick is one small file read. The
+  jobs never overlap themselves, and each distinct error is logged once.
 
 ---
 

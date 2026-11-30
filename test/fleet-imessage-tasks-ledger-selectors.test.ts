@@ -72,7 +72,7 @@ describe('phm fleet imessage-tasks list', () => {
   };
   it('filters by peer, state and kind, alone and ANDed with job', async () => {
     const peer = await call(['--peer', 'instinct']);
-    expect(peer.body).toMatchObject({ selection: { peer: 'instinct' }, matched: true });
+    expect(peer.body).toMatchObject({ selection: { peer: 'instinct' }, matched: 2 });
     expect(peer.body.tasks.map((t: { jobId: string }) => t.jobId)).toEqual(['FAKE-SEL-B', 'FAKE-SEL-D']);
     const kind = await call(['--kind', 'triage']);
     expect(kind.body.tasks.map((t: { jobId: string }) => t.jobId)).toEqual(['FAKE-SEL-C']);
@@ -80,13 +80,13 @@ describe('phm fleet imessage-tasks list', () => {
     expect(state.body.tasks.map((t: { jobId: string }) => t.jobId)).toEqual(['FAKE-SEL-A', 'FAKE-SEL-B']);
     const combo = await call(['--job', 'FAKE-SEL-D', '--peer', 'instinct', '--state', 'replied', '--kind', 'report']);
     expect(combo.body).toMatchObject({ selection: { jobId: 'FAKE-SEL-D', peer: 'instinct', state: 'replied', kind: 'report' },
-      matched: true });
+      matched: 1 });
     expect(combo.body.tasks.map((t: { jobId: string }) => t.jobId)).toEqual(['FAKE-SEL-D']);
     // Every supplied dimension must match: job+peer that disagree is an honest miss.
     const miss = await call(['--job', 'FAKE-SEL-A', '--peer', 'instinct']);
-    expect(miss.body).toMatchObject({ matched: false, tasks: [] });
+    expect(miss.body).toMatchObject({ matched: 0, tasks: [] });
     const absent = await call(['--state', 'expired']);
-    expect(absent.body).toMatchObject({ matched: false, tasks: [] });
+    expect(absent.body).toMatchObject({ matched: 0, tasks: [] });
     // No selector keeps the unfiltered report shape.
     const all = await call([]);
     expect(all.body.tasks).toHaveLength(4);
@@ -124,23 +124,31 @@ describe('fleet_imessage_tasks over MCP args and reader', () => {
     const read = (input: Parameters<typeof readFleetImessageTasks>[0]) =>
       readFleetImessageTasks(input, { runsDir });
     const instinct = await read({ peer: 'instinct', limit: 20 });
-    expect(instinct).toMatchObject({ jobId: null, peer: 'instinct', matched: true });
+    expect(instinct).toMatchObject({ jobId: null, peer: 'instinct', matched: 2 });
     expect(instinct).not.toHaveProperty('state');
     expect(instinct).not.toHaveProperty('kind');
     expect(instinct.tasks!.map(t => t.jobId)).toEqual(['FAKE-SEL-B', 'FAKE-SEL-D']);
     const combo = await read({ jobId: 'FAKE-SEL-D', peer: 'instinct', state: 'replied', kind: 'report', limit: 20 });
-    expect(combo).toMatchObject({ jobId: 'FAKE-SEL-D', peer: 'instinct', state: 'replied', kind: 'report', matched: true });
+    expect(combo).toMatchObject({ jobId: 'FAKE-SEL-D', peer: 'instinct', state: 'replied', kind: 'report', matched: 1 });
     expect(combo.tasks!.map(t => t.jobId)).toEqual(['FAKE-SEL-D']);
     const miss = await read({ state: 'expired', limit: 20 });
-    expect(miss).toMatchObject({ state: 'expired', matched: false, tasks: [] });
+    expect(miss).toMatchObject({ state: 'expired', matched: 0, tasks: [] });
     const all = await read({ limit: 20 });
-    expect(all).toMatchObject({ jobId: null, matched: null });
+    expect(all).toMatchObject({ jobId: null, matched: null, omitted: 0 });
     expect(all.tasks).toHaveLength(4);
     expect(all).not.toHaveProperty('peer');
     expect(all).not.toHaveProperty('kind');
-    // The selection applies before limit truncation: newest match survives.
+    // The selection applies before limit truncation: newest match survives,
+    // and matched still reports the full filtered total beyond the page.
     const capped = await read({ peer: 'dot', limit: 1 });
+    expect(capped.matched).toBe(2);
+    expect(capped.omitted).toBe(1);
     expect(capped.tasks!.map(t => t.jobId)).toEqual(['FAKE-SEL-C']);
+    // An unfiltered capped page reports omitted even though matched stays
+    // null: the collected rows beyond the shown page are never invisible.
+    const unfiltered = await read({ limit: 2 });
+    expect(unfiltered).toMatchObject({ matched: null, omitted: 2 });
+    expect(unfiltered.tasks!.map(t => t.jobId)).toEqual(['FAKE-SEL-C', 'FAKE-SEL-D']);
   });
 });
 
@@ -168,18 +176,18 @@ describe('teammate-tasks verse API', () => {
   it('accepts each bounded selector and ANDs them, echoing the selection', async () => {
     const peer = await call('?peer=instinct');
     expect(peer.status).toBe(200);
-    expect(peer.body).toMatchObject({ selection: { peer: 'instinct' }, matched: true });
+    expect(peer.body).toMatchObject({ selection: { peer: 'instinct' }, matched: 2 });
     // API rows sort by createdAt descending.
     expect(peer.body.rows.map((r: { jobId: string }) => r.jobId)).toEqual(['FAKE-SEL-D', 'FAKE-SEL-B']);
     expect(peer.filters).toEqual([{ peer: 'instinct' }]);
     const combo = await call('?job=FAKE-SEL-D&peer=instinct&state=replied&kind=report');
     expect(combo.body).toMatchObject({ selection: { jobId: 'FAKE-SEL-D', peer: 'instinct', state: 'replied', kind: 'report' },
-      matched: true });
+      matched: 1 });
     expect(combo.body.rows.map((r: { jobId: string }) => r.jobId)).toEqual(['FAKE-SEL-D']);
     expect(combo.body.rows[0]).toMatchObject({ workState: 'REPORTED_DONE' });
     expect(combo.filters).toEqual([{ jobId: 'FAKE-SEL-D', peer: 'instinct', state: 'replied', kind: 'report' }]);
     const miss = await call('?state=expired');
-    expect(miss.body).toMatchObject({ selection: { state: 'expired' }, matched: false, rows: [] });
+    expect(miss.body).toMatchObject({ selection: { state: 'expired' }, matched: 0, rows: [] });
     const all = await call('');
     expect(all.body).not.toHaveProperty('selection');
     expect(all.body.rows).toHaveLength(4);
