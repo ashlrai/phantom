@@ -231,6 +231,7 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 }
 
 /** Deterministic plan: pools rank measured free host slots per observed execution millisecond;
+ * a flexible job leaves room on a host that later jobs can use only there, and
  * workers on the same host prefer fewer active and planned claims. Standalone
  * legacy queues retain their load policy. Remaining ties break by node ID.
  * Pure: the same state and clock always produce the same plan. Jobs without an
@@ -245,13 +246,42 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
   const claims = new Map(nodes.map(n => [n.nodeId, activeClaims(state, n, now)]));
+  // Jobs with exactly one feasible physical host, counted before any
+  // reservation. A later flexible job then prefers a host that still has
+  // room beyond that demand. Several workers on one host are one option.
+  const soleHost = new Map<string, string>();
+  const demand = new Map<string, number>();
+  if (state.pool) {
+    const available = nodes.filter(node => {
+      const host = hosts.get(node.nodeId);
+      return (node.slots === undefined || claims.get(node.nodeId)! < node.slots) &&
+        host?.eligibleNodeIds.includes(node.nodeId) === true && (host.freeSlots ?? 0) > 0;
+    });
+    for (const job of state.jobs) {
+      if (!job.owner || (owner !== undefined && job.owner !== owner) || !routable(job, now)) continue;
+      let onlyHost: string | undefined;
+      for (const node of available) {
+        if (shortfall(node, job)) continue;
+        const hostId = hosts.get(node.nodeId)!.hostId;
+        if (onlyHost !== undefined && onlyHost !== hostId) { onlyHost = undefined; break; }
+        onlyHost = hostId;
+      }
+      if (onlyHost === undefined) continue;
+      soleHost.set(job.id, onlyHost);
+      demand.set(onlyHost, (demand.get(onlyHost) ?? 0) + 1);
+    }
+  }
   const plan: RouteAssignment[] = [];
   for (const job of state.jobs) {
     if (!job.owner || (owner !== undefined && job.owner !== owner) || !routable(job, now)) continue;
+    const reservedFor = soleHost.get(job.id);
+    if (reservedFor !== undefined) demand.set(reservedFor, demand.get(reservedFor)! - 1);
     const reasons = new Map<string, number>();
     const capacityBlocks = new Set<CapacityBlock>();
     const heldWhys = new Set<string>();
     let best: NodeRecord | null = null;
+    let bestScore = Number.NEGATIVE_INFINITY;
+    let bestProtected = false;
     for (const node of nodes) {
       const why = shortfall(node, job);
       if (why) { reasons.set(why.split(':')[0]!, 1); continue; }
@@ -288,13 +318,21 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
         else capacityBlocks.add('full');
         continue;
       }
-      const score = (n: NodeRecord) => {
-        const h = hosts.get(n.nodeId)!;
-        return state.pool ? ((h.freeSlots ?? 0) - (reserved.get(h.hostId) ?? 0)) / Math.max(1, h.latency.medianMs ?? neutralLatency) : -load.get(n.nodeId)!;
-      };
-      if (!best || score(node) > score(best) ||
-          (state.pool && host === hosts.get(best.nodeId) &&
-            claims.get(node.nodeId)! < claims.get(best.nodeId)!)) best = node;
+      const room = state.pool && host ? (host.freeSlots ?? 0) - (reserved.get(host.hostId) ?? 0) : 0;
+      // Prefer a host that is not the only place a not-yet-placed job can run.
+      // When every candidate is protected, the job is still placed.
+      const protectedSlot = Boolean(state.pool && host && room <= (demand.get(host.hostId) ?? 0));
+      const score = state.pool && host
+        ? room / Math.max(1, host.latency.medianMs ?? neutralLatency)
+        : -load.get(node.nodeId)!;
+      const fewerClaims = best !== null && state.pool !== undefined && host === hosts.get(best.nodeId) &&
+        claims.get(node.nodeId)! < claims.get(best.nodeId)!;
+      if (!best || (bestProtected && !protectedSlot) ||
+          (protectedSlot === bestProtected && (score > bestScore || (score === bestScore && fewerClaims)))) {
+        best = node;
+        bestProtected = protectedSlot;
+        bestScore = score;
+      }
     }
     if (best) {
       const host = hosts.get(best.nodeId);
