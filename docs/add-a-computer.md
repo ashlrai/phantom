@@ -190,7 +190,9 @@ session — alive on its own, though it is not a heartbeat: about five minutes
 after the last beat the router stops offering the node new jobs until
 `phm node beat` runs again, so keep `beat --watch` running alongside when the
 node should keep taking work (see
-[NODE-ROUTER.md](NODE-ROUTER.md)). If `plan` routed the job to a different
+[NODE-ROUTER.md](NODE-ROUTER.md)). A `complete` reply names the `pull` that
+asks for the next job on the same live session — run it to keep the loop
+going while work remains. If `plan` routed the job to a different
 node, pull on that node instead. A `pull` that finds nothing new says why:
 `No job for this node` when the queue has nothing this node can take —
 including scoped jobs its caps, `gh` auth or a session decline fence out,

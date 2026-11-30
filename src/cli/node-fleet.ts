@@ -480,7 +480,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const expires = typeof out['expiresAt'] === 'number' ? new Date(out['expiresAt']).toISOString() : 'unknown';
     return `Renewed ${String(out['jobId'])}; the lease expires ${expires}.`;
   }
-  if (verb === 'complete') return `Completed ${String(out['jobId'])}.`;
+  if (verb === 'complete') {
+    // next is the pull that asks for more work on the still-live session —
+    // set by the dispatcher, absent only if a caller reached text() without it.
+    const next = typeof out['next'] === 'string' ? ` Run: ${out['next']} for the next job.` : '';
+    return `Completed ${String(out['jobId'])}.${next}`;
+  }
   if (verb === 'release') {
     // The claim is already fenced dead by the time this prints; declined means
     // this session is barred from the job, not that the job is gone.
@@ -954,6 +959,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(drive)
       : undefined;
+    // complete closes the manual claim loop pull opened; name the pull that
+    // asks for the next job on the still-live session, the same way join
+    // names its keep-alive beat. This stays in the CLI layer like join's
+    // next: runNodeFleet is shared with the SSH endpoint, where a pool worker
+    // pulls on its own loop and a hand-typed `phm node pull` would mislead.
+    if (verb === 'complete') {
+      const nodeId = flags.get('--node'), session = flags.get('--session');
+      if (nodeId !== undefined && session !== undefined) {
+        out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
+      }
+    }
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
