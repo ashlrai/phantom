@@ -3274,7 +3274,13 @@ lifecycle for one named receipt — `acquire` takes `--lease-ms` and an
 `--owner` defaulting to `PHM_AGENT_ID`, the other verbs take `--token`, and
 the result echoes the id with exit 0 on acquired/renewed/released/completed,
 2 on invalid, 1 otherwise) keeps working for
-single-message work. Resource claims
+single-message work. When the strict inbox receipt read behind a verb
+fails, the `unavailable`/`retryable` result carries `skipped` — the
+verified count of damaged retained rows the tolerant scan skipped past,
+absent when the store cannot be read at all so coverage stays unknown
+rather than an invented clean refusal; failures from the claims journal,
+coordination store or filesystem carry no `skipped`, since the count is
+inbox-specific. Resource claims
 are the v2 layer above it. `bus next`/`bus-next --to` — and `agents bus
 work next [<agent>]`, which defaults the address to the agent itself —
 matches work addressed to

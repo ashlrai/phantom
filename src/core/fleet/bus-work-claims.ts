@@ -5,7 +5,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
-import { BusInboxChurnError, findBusInboxReceipt, type BusInboxReceipt } from './bus-inbox.js';
+import { BusInboxChurnError, findBusInboxReceipt, scanBusInbox, type BusInboxReceipt } from './bus-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
 import { acquireCoordination, renewCoordination, settleCoordination } from '../agents/claim-store.js';
 
@@ -16,7 +16,7 @@ interface Row {
   id: string; cursor: number; receivedAt: number; ttl: number; token: string; owner: string;
   leaseMs: number; leaseUntil: number; completedAt: number | null;
 }
-export interface BusClaimResult { status: string; token?: string; leaseUntil?: number }
+export interface BusClaimResult { status: string; token?: string; leaseUntil?: number; skipped?: number }
 const label = (s: unknown): s is string => typeof s === 'string' && /^[\x21-\x7e]{1,128}(?![\s\S])/.test(s);
 const token = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{64}(?![\s\S])/.test(s);
 const integer = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
@@ -90,12 +90,24 @@ function receipt(id: string, root: string): BusInboxReceipt | undefined {
   // 'unavailable' for work the store still held.
   return findBusInboxReceipt(id, { root });
 }
+/** One strict inbox read failed inside a claim mutation. The tolerant
+ * `scanBusInbox` probe names the retained damaged-row count when it can prove
+ * one — the strict receipt read stays the claim gate, so `skipped` reports
+ * coverage rather than claiming the well was clean; it stays absent when the
+ * probe cannot read the store, because coverage is then unknown. */
+function inboxClaimFailure(error: unknown, root: string): BusClaimResult {
+  const status = error instanceof BusInboxChurnError ? 'retryable' : 'unavailable';
+  const scan = scanBusInbox({ root });
+  return scan.source === 'unavailable' ? { status } : { status, skipped: scan.skipped };
+}
 export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
   if (!validBusClaimRequest(request)) return { status: 'invalid' };
   try {
     const root = request.root ?? join(ashlrHome(), 'fleet');
     // The inbox must already exist; invalid/missing messages never create a root.
-    const first = receipt(request.id, root);
+    let first: BusInboxReceipt | undefined;
+    try { first = receipt(request.id, root); }
+    catch (error) { return inboxClaimFailure(error, root); }
     if (!first) return { status: 'missing' };
     const directory = join(root, 'bus-work-claims'), file = join(directory, 'claims.json');
     privatePath(root, 'directory', root);
@@ -104,7 +116,11 @@ export function mutateBusWorkClaim(request: BusClaimRequest): BusClaimResult {
     const lock = acquireLocalStoreLockWithOutcome(join(directory, 'writer.lock'), 0, { anchorPath: root, exactPrivateStorage: true });
     if (lock.state !== 'acquired') return { status: lock.state === 'contended' ? 'retryable' : 'unavailable' };
     try {
-      const rows = load(file, root), current = receipt(request.id, root), now = Date.now();
+      const rows = load(file, root);
+      let current: BusInboxReceipt | undefined;
+      try { current = receipt(request.id, root); }
+      catch (error) { return inboxClaimFailure(error, root); }
+      const now = Date.now();
       if (!current) return { status: 'lost' };
       const { cursor, receivedAt, envelope } = current;
       if (!integer(now) || now < receivedAt) return { status: 'invalid' };
