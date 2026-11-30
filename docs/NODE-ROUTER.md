@@ -572,7 +572,8 @@ host still establishes zero capacity.
 Within a session, capacity uses the newest sample timestamp at or before
 witness time. A delayed or future-dated sample leaves the previous capacity
 and slot limit in place while the heartbeat still renews the session.
-Equal timestamps use the last accepted heartbeat.
+Equal timestamps use the last accepted heartbeat. A valid sample can replace
+a future-dated sample stored by an older router.
 Upgrade the witness and workers together; older workers stay unknown in a pool.
 Standalone legacy queues retain their existing compatibility policy.
 

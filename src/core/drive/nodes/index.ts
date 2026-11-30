@@ -300,6 +300,7 @@ export class DriveNodes implements QueueV1 {
       } else {
         const previousSample = node.capacity?.sampledAtMs;
         // A delayed or future-dated observation must not replace current host admission evidence.
+        // A valid sample can still replace a future-dated sample stored by an older router.
         const accepted = capacity.sampledAtMs <= now &&
           (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample);
         if (accepted) node.capacity = structuredClone(capacity);
