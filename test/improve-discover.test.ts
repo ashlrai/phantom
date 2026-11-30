@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_DISCOVER_EMPTY_EVERY_MS, AUTO_DISCOVER_EVERY_MS, autoDiscover, discoverBacklog, fleetLearningBacklogItems, resetAutoDiscoverForTests } from '../src/core/improve/discover.js';
 import { nightlyLearningBacklogItems } from '../src/core/improve/nightly-backlog.js';
 import { fleetPolicyBacklogItems } from '../src/core/improve/policy-backlog.js';
@@ -139,7 +139,8 @@ describe('scheduled auto-discover', () => {
 });
 
 // Fleet outcome learning → backlog items: the jobs ledger and dispatch log's
-// recurring failure patterns (breakage/revert/dirty/fixup/low-merge) become items.
+// recurring failure patterns (breakage/revert/dirty/fixup/empty-failure/
+// launch-death/low-merge) become items.
 describe('fleet outcome-learning items', () => {
   const FTS = '2026-11-01T00:00:00Z';
   const fleetFile = (rel: string, text: string): string => {
@@ -550,20 +551,26 @@ describe('fleet policy suggestions', () => {
   });
 
   it('appends policy items through discovery and dedupes on refresh', async () => {
-    ledgerFile('.ashlr-runs/metrics/jobs.jsonl', policyLedger());
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    const policy = first.items.filter((i) => i.id.startsWith('fleet-policy-'));
-    expect(policy).toHaveLength(2);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(policy)).toBe(2);
-    const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('fleet-policy-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('fleet-policy-'))).toHaveLength(2);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      ledgerFile('.ashlr-runs/metrics/jobs.jsonl', policyLedger());
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      const policy = first.items.filter((i) => i.id.startsWith('fleet-policy-'));
+      expect(policy).toHaveLength(2);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(policy)).toBe(2);
+      const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('fleet-policy-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('fleet-policy-'))).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -832,6 +839,45 @@ describe('pass^k eval alert items', () => {
     expect(await passkAlertBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toHaveLength(1);
   });
 
+  it('drops alerts stamped past the evaluation-time future skew', async () => {
+    // A still-measured regression whose only alert is stamped two hours
+    // ahead of the clock: corrupt or replayed evidence, no item.
+    writeEvalStore({
+      alerts: [alertRow(-2, 'passk-r1', TASK_REGRESSED)],
+      reports: [{ id: 'passk-r1', generatedAt: iso(-2), lanes: [evalLane()] }],
+      latestId: 'passk-r1',
+    });
+    expect(await passkAlertBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toEqual([]);
+    // A future stamp cannot fake recurrence either: one legit alert plus
+    // one beyond the skew stays a one-report identity the cleared newest
+    // report silences.
+    writeEvalStore({
+      alerts: [
+        alertRow(50, 'passk-r1', TASK_REGRESSED),
+        alertRow(-2, 'passk-r2', TASK_REGRESSED),
+      ],
+      reports: [{
+        id: 'passk-r3', generatedAt: iso(2),
+        lanes: [evalLane({
+          tasks: [{
+            taskId: 'fix-add', trials: 4, passes: 4, pass1: 1, ci95: null, passAtK: 1, passPowK: 1,
+            dimensionRates: { tests: 1, diffQuality: 1, instructions: 1 }, trialsDetail: [],
+          }],
+        })],
+      }],
+      latestId: 'passk-r3',
+    });
+    expect(await passkAlertBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toEqual([]);
+    // A stamp inside the skew still counts as same-host clock drift:
+    // -1/120 h = 30 s ahead of NOW.
+    writeEvalStore({
+      alerts: [alertRow(-1 / 120, 'passk-r1', TASK_REGRESSED)],
+      reports: [{ id: 'passk-r1', generatedAt: iso(-1 / 120), lanes: [evalLane()] }],
+      latestId: 'passk-r1',
+    });
+    expect(await passkAlertBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toHaveLength(1);
+  });
+
   it('emits nothing for a missing or degraded journal, or another repository', async () => {
     // Missing journal entirely.
     expect(await passkAlertBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toEqual([]);
@@ -876,24 +922,30 @@ describe('pass^k eval alert items', () => {
   });
 
   it('appends pass^k items through discovery and dedupes on refresh', async () => {
-    writeEvalStore({
-      alerts: [alertRow(5, 'passk-r1', TASK_REGRESSED)],
-      reports: [{ id: 'passk-r1', generatedAt: iso(5), lanes: [evalLane()] }],
-      latestId: 'passk-r1',
-    });
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    const passk = first.items.filter((i) => i.id.startsWith('passk-alert-'));
-    expect(passk).toHaveLength(1);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(passk)).toBe(1);
-    const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('passk-alert-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('passk-alert-'))).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      writeEvalStore({
+        alerts: [alertRow(5, 'passk-r1', TASK_REGRESSED)],
+        reports: [{ id: 'passk-r1', generatedAt: iso(5), lanes: [evalLane()] }],
+        latestId: 'passk-r1',
+      });
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      const passk = first.items.filter((i) => i.id.startsWith('passk-alert-'));
+      expect(passk).toHaveLength(1);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(passk)).toBe(1);
+      const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('passk-alert-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('passk-alert-'))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -974,7 +1026,7 @@ describe('fleet friction items', () => {
   it('turns firing friction categories into valid priority-3 backlog items in score order', async () => {
     const runsDir = frictionDir('runs-rich', richFiles());
     const items = await frictionBacklogItems({ repo: 'ashlrai/phantom', runsDir, now: NOW });
-    // The catalog is thirteen categories; the default limit emits the top eight.
+    // The catalog is fourteen categories; the default limit emits the top eight.
     expect(items).toHaveLength(8);
     expect(items[0]!.id).toBe('friction-empty-finishes');
     expect(items.map((i) => i.id)).toEqual([
@@ -1040,6 +1092,26 @@ describe('fleet friction items', () => {
     expect(items.map((i) => i.id)).toEqual(['friction-invalid-tier']);
     expect(items[0]!.prompt).toContain('ready_rows=1');
     expect(items[0]!.prompt).toContain('enqueued=unknown');
+  });
+
+  it('emits merge-queue friction from the merge-events ledger alone', async () => {
+    // Only metrics/merge-events.jsonl is present: the merge-queue category
+    // fires on its own drag rows while every dispatch-side category stays
+    // quiet — its sources were never read, so unknown is never a zero.
+    const runsDir = frictionDir('runs-mq', {
+      'metrics/merge-events.jsonl': [
+        J({ repo: 'ashlrai/phantom', pr: 11, type: 'conflict', at: at(30) }),
+        J({ repo: 'ashlrai/phantom', pr: 11, type: 'recut_requested', at: at(29) }),
+        J({ repo: 'ashlrai/phantom', pr: 12, type: 'auto_merge_disabled', at: at(20) }),
+        J({ repo: 'ashlrai/phantom', pr: 13, type: 'queued', at: at(10) }),
+      ].join('\n'),
+    });
+    const items = await frictionBacklogItems({ repo: 'ashlrai/phantom', runsDir, now: NOW });
+    expect(items.map((i) => i.id)).toEqual(['friction-merge-queue']);
+    expect(items[0]!.prompt).toContain('merge_drag=2');
+    expect(items[0]!.prompt).toContain('auto_merge_dropped=1');
+    expect(items[0]!.prompt).toContain('metrics/merge-events.jsonl');
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
   });
 
   it('respects operator notes: in-progress and wontfix suppress, fixed-but-firing regresses', async () => {
@@ -1195,6 +1267,18 @@ describe('cross-review findings', () => {
     expect(await crossReviewBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toHaveLength(1);
   });
 
+  it.each([rejectFindings, failureFindings])('counts exact replays once and waits for future receipts', async (findings) => {
+    const [first, , second] = findings();
+    const future = JSON.stringify({ ...JSON.parse(second!), at: iso(-1) });
+    writeJournal([first!, second!, `  ${first!}  `, future]);
+
+    expect(await crossReviewBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toEqual([]);
+
+    const items = await crossReviewBacklogItems({ repo: 'ashlrai/phantom', now: new Date(iso(-1)) });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toMatch(/3 recorded (reject|failed-review) rows across 2 distinct pull requests/);
+  });
+
   it('turns recurring review failures into failure items and ignores non-finding rows', async () => {
     writeJournal([
       ...failureFindings(),
@@ -1235,19 +1319,25 @@ describe('cross-review findings', () => {
   });
 
   it('appends cross-review items through discovery and dedupes on refresh', async () => {
-    writeJournal(rejectFindings());
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    const xreview = first.items.filter((i) => i.id.startsWith('xreview-'));
-    expect(xreview).toHaveLength(1);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(xreview)).toBe(1);
-    const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('xreview-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('xreview-'))).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      writeJournal(rejectFindings());
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      const xreview = first.items.filter((i) => i.id.startsWith('xreview-'));
+      expect(xreview).toHaveLength(1);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(xreview)).toBe(1);
+      const second = await discoverBacklog('ashlrai/phantom', { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('xreview-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('xreview-'))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

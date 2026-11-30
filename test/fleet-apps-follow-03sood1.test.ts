@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, chmodSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -32,6 +32,21 @@ it('follows real published pages once and resumes after unrelated messages', asy
   time = 0;
   await cmdFleetAppsFollow([...args, '--root', dir, '--after', '2', '--invocation-id', id], { now: () => time, sleep: async ms => { time += ms; }, emit });
   expect(rows().at(-1)).toMatchObject({ delivered: 0, nextCursor: 3 });
+});
+
+it('reports the verified skipped damaged-row count on the summary', async () => {
+  const dir = root(), publish = createAppsWatchPublisher(dir);
+  expect(publish(summary)).toBe(true);
+  // A malformed retained row is skipped and counted, never fatal.
+  const file = join(dir, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+  snapshot.rows.splice(1, 0, { cursor: 'x', receivedAt: 0, envelope: { id: 'broken' } });
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  const { rows, emit } = output(); let time = 0;
+  expect(await cmdFleetAppsFollow([...args, '--root', dir], { now: () => time, sleep: async ms => { time += ms; }, emit })).toBe(0);
+  const lines = rows();
+  expect(lines.filter(row => row.type === 'event')).toHaveLength(1);
+  expect(lines.at(-1)).toMatchObject({ reason: 'deadline', delivered: 1, skipped: 1 });
 });
 
 it('caps events before draining and sleeps on empty history', async () => {

@@ -51,7 +51,6 @@ import { FLEET_OWNER } from './fleet-truth.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 
-export const INCIDENT_GATE_SCHEMA = 'fleet.incident-gate.v1';
 export const INCIDENT_WINDOW_MS = 7 * 24 * 3_600_000;
 export const INCIDENT_MIN_REPEATS = 3;
 /** Bounded lane hold; placeLaneHold itself caps at 24 h. */

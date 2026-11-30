@@ -4,7 +4,7 @@
  * and temp dirs, no network, no real home.
  */
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +33,17 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await rm(runsDir, { recursive: true, force: true }); });
 
 describe('checkModels', () => {
+  it('warns about a configured auto only when this runs directory has the Mac dispatcher', async () => {
+    await writeFile(join(runsDir, 'models.json'), JSON.stringify({ codex: 'auto' }));
+    const input = opts('registry-confirmed.json');
+    expect((await checkModels(input)).summary).toBe(NO_DOCS);
+    await mkdir(join(runsDir, 'bin'));
+    await writeFile(join(runsDir, 'bin', 'dispatchd.py'), '');
+    const report = await checkModels(input);
+    expect(formatModelCheck(report)[0]).toContain('it needs the Security re-pinned launcher before use');
+    expect(report.models.some(row => row.id === 'auto')).toBe(false);
+  });
+
   it('reports an all-confirmed registry with a stable, versioned shape', async () => {
     const report = await checkModels(opts('registry-confirmed.json'));
     expect(report).toEqual({
@@ -79,6 +90,19 @@ describe('checkModels', () => {
       error: 'The model registry could not be read, so every model is unknown and none is routable.',
     });
     expect(formatModelCheck(report)).toEqual([`Models: unknown. ${report.error}`]);
+  });
+  it('flags Antigravity retirement notices without treating them as Gemini API coverage', async () => {
+    await writeFile(join(runsDir, 'models.json'), JSON.stringify({
+      'agy.fast': 'gemini-3.8-flash-medium', 'agy.work': 'claude-sonnet-4-6-thinking', gemini: 'gemini-4-argon',
+    }));
+    for (const [date, verdict] of [['2026-11-29', 'deprecated'], ['2026-11-30', 'retired']]) {
+      const report = await checkModels({ runsDir, localRegistryPath: null, now: () => Date.parse(date!) });
+      const byId = new Map(report.models.map(row => [row.id, row]));
+      expect(byId.get('gemini-3.8-flash-medium')).toMatchObject({ docs: verdict, routable: false });
+      expect(byId.get('claude-sonnet-4-6-thinking')).toMatchObject({ docs: verdict, routable: false });
+      expect(byId.get('gemini-4-argon-high')).toMatchObject({ docs: verdict, routable: verdict !== 'retired' });
+      expect(byId.get('gemini-4-argon')).toMatchObject({ docs: 'unknown', routable: true });
+    }
   });
 });
 

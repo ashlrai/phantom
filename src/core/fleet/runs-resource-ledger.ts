@@ -1,5 +1,5 @@
 /** Projection of dispatchd's resource ledger and API spend tail. Read-only unless `recordHistory` is set. */
-import { quotaEvidence, type QuotaEvidence, type QuotaMeasurement } from './resource-reset-evidence.js';
+import { budgetTimestamp, quotaEvidence, type QuotaEvidence, type QuotaMeasurement } from './resource-reset-evidence.js';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -16,7 +16,7 @@ export interface ResourceLaneRow {
   usedPct: number | null; creditsRemaining: number | null; resetAt: string | null;
   /** Set when `creditsRemaining` is a gift credit in US dollars (status `budget.<lane>.gift` or `.pools.gift`). */
   creditUnit?: 'usd';
-  /** Gift credit only: when the balance was last read (null when never dated) and whether the lane's grant is closed. */
+  /** For gift credit, the last balance reading time (null when never dated) and whether the lane's grant is closed. */
   creditAsOf?: string | null;
   creditClosed?: boolean;
   burnPctPerHour: number | null; tokensPerHour6h: number | null; projectedExhaustion: string | null;
@@ -151,7 +151,7 @@ export function summarizeApiSpend(lines: string, nowMs: number, tzOffsetMinutes 
  * usage-history.ts). Off by default: most callers only read.
  */
 export async function readResourceLedger(opts: { runsDir?: string; now?: () => number; personalCodexHome?: string; recordHistory?: boolean } = {}): Promise<ResourceLedgerV1> {
-  const root = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const now = (opts.now ?? Date.now)();
   const result: ResourceLedgerV1 = { v: 1, generatedAt: new Date(now).toISOString(), sources: { status: 'missing', apiSpend: 'missing', jobs: 'missing' }, asOf: null, lanes: [], apiSpend: null, jobsMalformedRows: null };
   // A controller tick republishes cached quotas; it never recaptures them.
@@ -169,13 +169,13 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
           if (!safeName(lane)) { result.sources.status = 'degraded'; continue; }
           const l = object(data.lanes[lane]) ? data.lanes[lane] : {};
           const b = object(budget[lane]) ? budget[lane] : {};
-          statusQuotaObservedAt.set(lane, timestamp(b.observed_at));
+          statusQuotaObservedAt.set(lane, b.estimated === true || b.stale === true ? null : budgetTimestamp(b.observed_at) ?? budgetTimestamp(b.as_of));
           if ((lane in data.lanes && !object(data.lanes[lane])) || (lane in budget && !object(budget[lane]))) result.sources.status = 'degraded';
           const gift = giftCredit(b, data.last_tick, now);
           const credits = number(b.credits_remaining) ?? gift.usd;
           result.lanes.push({ lane, running: number(l.running), target: number(l.target), held: typeof l.held === 'boolean' ? l.held : null,
             window: lane === 'claude' || lane.startsWith('codex-') ? 'weekly' : credits !== null || gift.present ? 'credits' : 'none',
-            usedPct: number(b.weekly_used_pct), creditsRemaining: credits, resetAt: timestamp(b.reset_at) ?? gift.expires,
+            usedPct: number(b.weekly_used_pct), creditsRemaining: credits, resetAt: budgetTimestamp(b.reset_at) ?? gift.expires,
             ...(gift.present ? { creditUnit: 'usd' as const, creditAsOf: gift.asOf, creditClosed: gift.closed } : {}),
             burnPctPerHour: number(b.burn_pct_per_hour), tokensPerHour6h: number(b.tokens_per_hour_6h), projectedExhaustion: timestamp(b.projected_exhaustion),
             source: typeof b.source === 'string' ? redactHomePaths(scrubPrivateText(b.source, { emails: true })).replace(/\p{Cc}/gu, ' ').slice(0, 160) : null, deadSignal: null });
@@ -212,17 +212,21 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
   if (isAbsolute(personalHome) && personalHome === personalHome.trim() && personalHome.length <= 4096 &&
       !/\p{Cc}/u.test(personalHome) && resolve(personalHome) !== parse(personalHome).root &&
       !personalHome.split(/[\\/]+/).some(part => part === '.codex' || part === '..')) {
-    const usages = collectCodexSessionUsages({ env: { CODEX_HOME: personalHome, CODEX_HOME_ALT: personalHome }, homeDir: homedir() });
+    const usages = collectCodexSessionUsages({ env: { CODEX_HOME: process.env.CODEX_HOME, CODEX_HOME_ALT: personalHome }, homeDir: homedir() });
     const report = buildCodexResourceReport(usages.map(usage => ({ ...usage, accountId: 'codex-personal', slot: 'secondary' as const })), [], now);
     const personal = report.resources[0];
     const observed = personal?.observedAt ? Date.parse(personal.observedAt) : NaN;
     let lane = result.lanes.find(row => row.lane === 'codex-personal');
-    const quotaAt = statusMeasurements.get('codex-personal')?.observedAt;
+    const statusQuota = statusMeasurements.get('codex-personal') ?? null;
+    const quotaAt = statusQuota?.observedAt;
     const statusAt = quotaAt ? Date.parse(quotaAt) : NaN;
+    const statusHasDatedReading = statusQuota?.usedPct != null && statusAt <= now &&
+      (statusQuota.resetAt === null || Date.parse(statusQuota.resetAt) > now);
     if (personal?.weekly?.usedPct != null &&
         (personal.weekly.windowMinutes === null || personal.weekly.windowMinutes > 315) &&
+        (personal.weekly.resetsAt === null || Date.parse(personal.weekly.resetsAt) > now) &&
         Number.isFinite(observed) && observed <= now &&
-        (!lane || !Number.isFinite(statusAt) || statusAt > now || observed > statusAt)) {
+        (!statusHasDatedReading || observed > statusAt)) {
       if (!lane) {
         lane = { lane: 'codex-personal', running: null, target: null, held: null,
           window: 'weekly', usedPct: null, creditsRemaining: null, resetAt: null,
@@ -233,7 +237,7 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
       const measured: QuotaMeasurement = { lane: lane.lane, window: 'weekly',
         usedPct: personal.weekly.usedPct, resetAt: personal.weekly.resetsAt,
         source: 'codex-personal-sessions', observedAt: personal.observedAt };
-      lane.quotaEvidence = quotaEvidence(statusMeasurements.get(lane.lane) ?? null, measured, lane.held, now);
+      lane.quotaEvidence = quotaEvidence(statusQuota, measured, lane.held, now);
       lane.usedPct = personal.weekly.usedPct;
       lane.resetAt = personal.weekly.resetsAt;
       lane.burnPctPerHour = personal.weekly.burnPctPerHour;
@@ -243,10 +247,14 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
       lane.observation = { source: 'codex-personal-sessions', asOf: personal.observedAt! };
     }
   }
-  // Native Claude weekly usage. The status value is hand-typed and ticks never refresh it,
-  // so a fresh bounded reading wins without a last_tick comparison. Invalid input changes nothing.
+  // A newer dispatcher capture wins only while its weekly window is current.
   const claude = usableClaudeWeekly(await readClaudeQuotaReading(root), now);
-  if (claude) {
+  const claudeStatus = statusMeasurements.get('claude');
+  const claudeStatusAt = Date.parse(claudeStatus?.observedAt ?? '');
+  const newerClaudeStatus = claude && claudeStatus?.usedPct != null &&
+    (claudeStatus.resetAt === null || Date.parse(claudeStatus.resetAt) > now) &&
+    claudeStatusAt <= now && claudeStatusAt > Date.parse(claude.observedAt);
+  if (claude && !newerClaudeStatus) {
     let lane = result.lanes.find(row => row.lane === 'claude');
     if (!lane) {
       lane = { lane: 'claude', running: null, target: null, held: null,
@@ -257,7 +265,7 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     }
     const measured: QuotaMeasurement = { lane: 'claude', window: 'weekly', usedPct: claude.weekly.usedPct,
       resetAt: claude.weekly.resetAt, source: 'claude-native-usage', observedAt: claude.observedAt };
-    lane.quotaEvidence = quotaEvidence(statusMeasurements.get('claude') ?? null, measured, lane.held, now);
+    lane.quotaEvidence = quotaEvidence(claudeStatus ?? null, measured, lane.held, now);
     lane.usedPct = claude.weekly.usedPct;
     lane.resetAt = claude.weekly.resetAt;
     lane.source = 'claude-native-usage';

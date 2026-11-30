@@ -37,7 +37,7 @@ async function request(url: string, opts: { method?: string; session?: boolean }
   req.url = url; req.method = method;
   req.headers = { 'content-type': 'application/json' };
   let status = 0, wire: Record<string, unknown> = {};
-  const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
+  const res = { headersSent: false, writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
     end(body: string) { wire = JSON.parse(body) as Record<string, unknown>; } } as unknown as ServerResponse;
   const ctx = { cfg: {}, token, allowDispatch: true,
     ...(opts.session === false ? {} : { readSession: { id: 'fake-session', expiresAt: Date.now() + 60_000 } }) } as VerseApiContext;
@@ -59,7 +59,7 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
     for (const query of ['?after=0', '?limit=0', '?limit=201', '?limit=abc', '?limit=', '?limit=1.5', '?limit=-1',
       '?claims=1', '?claims=false', '?claims', '?claims=true&claims=true',
       '?status=bogus', '?status=QUEUED', '?job=', '?repo=not-a-repo', '?provider=bogus', '?provider=DEVIN',
-      '?tier=bogus', '?tier=FAST', '?to=', '?owner=', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?open=false', '?claimable=1',
+      '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1',
       '?status=queued&status=done', '?bogus=1']) {
       expect((await request(`${FEED}${query}`)).status, query).toBe(400);
     }
@@ -69,8 +69,8 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
   it('maps every projection status to its HTTP answer', async () => {
     const asOf = '2026-11-18T00:00:00.000Z';
     const cases: Array<[BusWorkFeedReadResult, number]> = [
-      [{ status: 'ok', jobs: [], receipts: 0, asOf }, 200],
-      [{ status: 'refused', reason: 'duplicate-job', receipts: 2, asOf }, 200],
+      [{ status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf }, 200],
+      [{ status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 0, asOf }, 200],
       [{ status: 'unavailable', asOf }, 503],
       [{ status: 'retryable', asOf }, 503],
       [{ status: 'invalid', asOf }, 503],
@@ -80,7 +80,7 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
       const req = Readable.from([]) as unknown as IncomingMessage;
       req.url = FEED; req.method = 'GET'; req.headers = {};
       let status = 0, wire: Record<string, unknown> = {};
-      const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
+      const res = { headersSent: false, writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
         end(body: string) { wire = JSON.parse(body) as Record<string, unknown>; } } as unknown as ServerResponse;
       const ctx = { cfg: {}, token, allowDispatch: true,
         readSession: { id: 'fake-session', expiresAt: Date.now() + 60_000 } } as VerseApiContext;
@@ -102,14 +102,14 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
 
   it('passes claims=true through to the work-feed reader', async () => {
     const asOf = '2026-11-18T00:00:00.000Z';
-    const result: BusWorkFeedReadResult = { status: 'ok', jobs: [], receipts: 0, asOf,
+    const result: BusWorkFeedReadResult = { status: 'ok', jobs: [], receipts: 0, skipped: 0, asOf,
       claims: { source: 'missing', holds: [], truncated: false } };
     const workFeed = vi.fn(() => result);
     const api = createAgentBusApi({ workFeed });
     const req = Readable.from([]) as unknown as IncomingMessage;
     req.url = `${FEED}?claims=true`; req.method = 'GET'; req.headers = {};
     let status = 0, wire: Record<string, unknown> = {};
-    const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
+    const res = { headersSent: false, writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
       end(body: string) { wire = JSON.parse(body) as Record<string, unknown>; } } as unknown as ServerResponse;
     const ctx = { cfg: {}, token, allowDispatch: true,
       readSession: { id: 'fake-session', expiresAt: Date.now() + 60_000 } } as VerseApiContext;
@@ -158,12 +158,13 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
   });
   const jobs = [
     job({ id: 'job-a', title: 'Review the parser', status: 'queued', updatedAt: 1_000,
-      dispatch: { tier: 'fast', scope: 'docs only', acceptance: 'links pass' } }),
+      dispatch: { tier: 'fast', scope: 'docs only', acceptance: 'links pass' },
+      result: { id: 'res-1', from: 'agent:worker', outcome: 'complete', receivedAt: 1_500 } }),
     job({ id: 'job-b', owner: 'other-agent', to: 'group:release:deploy', provider: 'codex-cmp',
       repo: 'other/repo', title: 'Fix the flake', status: 'done', updatedAt: 2_000,
-      detail: 'retry budget exhausted', statusId: 'status-9' }),
+      detail: 'retry budget exhausted', postId: 'post-2', statusId: 'status-9' }),
   ];
-  const feedResult: BusWorkFeedReadResult = { status: 'ok', jobs, receipts: 2, asOf };
+  const feedResult: BusWorkFeedReadResult = { status: 'ok', jobs, receipts: 2, skipped: 0, asOf };
 
   async function feedRequest(query: string, result: BusWorkFeedReadResult = feedResult) {
     const workFeed = vi.fn(() => result);
@@ -171,7 +172,7 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     const req = Readable.from([]) as unknown as IncomingMessage;
     req.url = `${FEED}${query}`; req.method = 'GET'; req.headers = {};
     let status = 0, wire: Record<string, unknown> = {};
-    const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
+    const res = { headersSent: false, writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
       end(body: string) { wire = JSON.parse(body) as Record<string, unknown>; } } as unknown as ServerResponse;
     const ctx = { cfg: {}, token, allowDispatch: true,
       readSession: { id: 'fake-session', expiresAt: Date.now() + 60_000 } } as VerseApiContext;
@@ -188,6 +189,13 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     expect(ids((await feedRequest('?tier=fast')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?to=leaders')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?owner=other-agent')).wire)).toEqual(['job-b']);
+    // excludeOwner drops jobs announced by that agent under the same
+    // identity-label rule, inverted; with owner the pair composes
+    // include-then-exclude.
+    expect(ids((await feedRequest('?excludeOwner=other-agent')).wire)).toEqual(['job-a']);
+    expect(ids((await feedRequest('?excludeOwner=fake-agent')).wire)).toEqual(['job-b']);
+    expect(ids((await feedRequest('?owner=fake-agent&excludeOwner=fake-agent')).wire)).toEqual([]);
+    expect(ids((await feedRequest('?owner=fake-agent&excludeOwner=other-agent')).wire)).toEqual(['job-a']);
     expect(ids((await feedRequest('?since=1500')).wire)).toEqual(['job-b']);
     // before is the exclusive upper bound on the same updatedAt field.
     expect(ids((await feedRequest('?before=1500')).wire)).toEqual(['job-a']);
@@ -198,7 +206,48 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     expect(ids((await feedRequest('?contains=retry%20budget')).wire)).toEqual(['job-b']);
     expect(ids((await feedRequest('?channel=release')).wire)).toEqual(['job-b']);
     expect(ids((await feedRequest('?channel=ops')).wire)).toEqual([]);
+    // topic keeps jobs announced to a well-formed group:<room>:<topic>
+    // address carrying that exact topic component — job-b's
+    // group:release:deploy matches 'deploy' in any room; job-a's 'leaders'
+    // label carries no topic and never matches.
+    expect(ids((await feedRequest('?topic=deploy')).wire)).toEqual(['job-b']);
+    expect(ids((await feedRequest('?topic=general')).wire)).toEqual([]);
+    expect(ids((await feedRequest('?channel=release&topic=deploy')).wire)).toEqual(['job-b']);
+    expect(ids((await feedRequest('?channel=ops&topic=deploy')).wire)).toEqual([]);
+    // result keeps jobs whose newest work.result citation carries the outcome;
+    // job-b has no retained result and never matches.
+    expect(ids((await feedRequest('?result=complete')).wire)).toEqual(['job-a']);
+    expect(ids((await feedRequest('?result=failed')).wire)).toEqual([]);
+    // id keeps jobs whose retained envelope citations include the wire id —
+    // the post announcement, newest status receipt or newest result receipt.
+    expect(ids((await feedRequest('?id=post-1')).wire)).toEqual(['job-a']);
+    expect(ids((await feedRequest('?id=status-9')).wire)).toEqual(['job-b']);
+    expect(ids((await feedRequest('?id=res-1')).wire)).toEqual(['job-a']);
+    expect(ids((await feedRequest('?id=missing')).wire)).toEqual([]);
     expect(ids((await feedRequest('?status=queued&provider=devin&contains=docs')).wire)).toEqual(['job-a']);
+  });
+
+  it('keeps only the to-agent and with-peer exchange on the announcement endpoints, either direction', async () => {
+    const asOf = '2026-11-18T00:00:00.000Z';
+    // No registry identities resolve here, so the shared matchers keep
+    // exact-label matching: bare labels pair literally, never widened.
+    const exchangeJobs = [
+      job({ id: 'in', owner: 'fake-peer', to: 'fake-agent', updatedAt: 500 }),
+      job({ id: 'out', owner: 'fake-agent', to: 'fake-peer', updatedAt: 400 }),
+      job({ id: 'third', owner: 'fake-gamma', to: 'fake-agent', updatedAt: 300 }),
+      job({ id: 'room', owner: 'fake-peer', to: 'group:eng:alerts', updatedAt: 200 }),
+    ];
+    const result: BusWorkFeedReadResult = { status: 'ok', jobs: exchangeJobs, receipts: 4, skipped: 0, asOf };
+    // Both legs of the fake-agent<->fake-peer exchange list, newest first —
+    // the agent's own outbound announcement included, which `--to` alone
+    // (the addressed-to predicate the pairwise replaces) never shows.
+    expect(ids((await feedRequest('?to=fake-agent&with=fake-peer', result)).wire)).toEqual(['in', 'out']);
+    expect(ids((await feedRequest('?to=fake-agent', result)).wire)).toEqual(['in', 'third']);
+    // A peer nothing pairs with is an honest empty match.
+    expect(ids((await feedRequest('?to=fake-agent&with=ghost', result)).wire)).toEqual([]);
+    // `with` still composes with the other filters inside the exchange.
+    expect(ids((await feedRequest('?to=fake-agent&with=fake-peer&status=queued', result)).wire))
+      .toEqual(['in', 'out']);
   });
 
   it('serves jobs newest-first, the same order the feed CLIs print', async () => {
@@ -237,7 +286,7 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
   });
 
   it('passes non-ok projections through untouched by the view', async () => {
-    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 3, asOf };
+    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 3, skipped: 0, asOf };
     const { status, wire } = await feedRequest('?status=done&contains=anything', refused);
     expect(status).toBe(200);
     expect(wire).toEqual({ v: 1, ...refused });

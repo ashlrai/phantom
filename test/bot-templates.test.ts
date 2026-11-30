@@ -109,7 +109,7 @@ describe('bot template API', () => {
   it('serves a read-only external seat roster without requiring dispatch or a mutation token', async () => {
     const result = await call('GET', '/api/bots/seats', undefined, { allowDispatch: false, token: 'wrong' });
     expect(result.status).toBe(200);
-    expect(result.body).toEqual({ schema: 'phantom-bot-seats.v1', seats: [] });
+    expect(result.body).toEqual({ schema: 'phantom-bot-seats.v1', seats: [], handoffsSkipped: 0 });
     expect((await call('POST', '/api/bots/seats', {})).status).toBe(405);
   });
   it('returns a value-free error when seat configuration is unavailable', async () => {
