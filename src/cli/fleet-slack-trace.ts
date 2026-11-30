@@ -16,7 +16,7 @@ const usage = 'Usage: ashlr fleet slack-trace [--thread <ts>] [--channel <Slack 
 /**
  * Read-only per-request trace: ingress receipt to same-thread reply outcome.
  * Exit 0 requires both sources ok, a complete journal projection
- * (`journalProjectionOmitted` absent — an omitted tail leaves older requests
+ * (`journalProjectionOmitted` / `projectionOmitted` absent — an omitted tail leaves older requests
  * unproven), at least one request, and every row both
  * `answered` and carrying durable bus ingress evidence (`ingress !== 'unknown'`,
  * the same join fleet slack-evidence enforces). `answered` is reply transport
@@ -177,7 +177,9 @@ export async function cmdFleetSlackTrace(
     console.log(`slack trace as of ${trace.asOf} (journal=${trace.sources.journal} sends=${trace.sources.sends}) ` +
       `scope: channel=${channelId ?? 'all'} thread=${selectedThread ?? 'all'}` +
       `${message !== undefined ? ` message=${message}` : ''}; ${scope}`);
-    if (trace.journalProjectionOmitted === true) {
+    if (trace.journalProjectionOmitted === true || trace.projectionOmitted === true) {
+      console.log('Incomplete coverage: journal projection omitted observations; counts cover returned rows only. ' +
+        'Selected filters cannot establish complete coverage; verification unsuccessful.');
       console.log('journal projection omitted valid stored rows; rows and counts cover the retained window only.');
     }
     const journalSkipped = trace.journalSkipped ?? 0;
@@ -195,6 +197,6 @@ export async function cmdFleetSlackTrace(
   const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok' && trace.journalProjectionOmitted !== true &&
     (trace.journalSkipped ?? 0) === 0;
   // An answered row whose ingress is unknown has reply evidence but no bus receipt for the request itself; refuse it.
-  return clean && (!workState || (claimSources?.board === 'ok' && claimSources.bindings === 'ok')) && trace.rows.length > 0 &&
+  return clean && trace.projectionOmitted !== true && (!workState || (claimSources?.board === 'ok' && claimSources.bindings === 'ok')) && trace.rows.length > 0 &&
     trace.rows.every((row) => row.outcome === 'answered' && row.ingress !== 'unknown') ? 0 : 1;
 }

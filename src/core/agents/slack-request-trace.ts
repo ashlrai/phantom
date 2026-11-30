@@ -41,6 +41,7 @@ export interface SlackTraceRow {
 export interface SlackRequestTrace {
   asOf: string;
   rows: SlackTraceRow[];
+  /** Counts cover returned rows only, never observations omitted by the journal projection. */
   counts: { total: number; answered: number; uncertain: number; busFailed: number; unanswered: number };
 }
 
@@ -51,8 +52,11 @@ export interface SlackRequestTraceRead extends SlackRequestTrace {
    * (`SlackJournalRead.projectionOmitted`): `rows`/`counts` then cover only
    * the retained newest window, never the whole journal — a verdict drawn
    * from them is unproven for the omitted tail. Present only when true.
+   * `projectionOmitted` is the same fact under the coverage-check name.
    */
   journalProjectionOmitted?: boolean;
+  /** True when valid observations were omitted; absent when none are reported. Independent of source state. */
+  projectionOmitted?: boolean;
   /**
    * Damaged stored observations the bounded journal parse skipped and
    * counted (`SlackJournalRead.skipped`): `rows`/`counts` then cover only
@@ -171,7 +175,7 @@ export function readSlackRequestTrace(options: SlackRequestTraceOptions = {}): S
   return {
     ...trace,
     sources: { journal: journal.state, sends: sends.state },
-    ...(journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...(journal.projectionOmitted === true ? { journalProjectionOmitted: true, projectionOmitted: true } : {}),
     ...((journal.skipped ?? 0) > 0 ? { journalSkipped: journal.skipped } : {}),
   };
 }
