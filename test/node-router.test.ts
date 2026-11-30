@@ -788,7 +788,7 @@ describe('phm node CLI', () => {
     expect(light.out).not.toContain('phm node pool --role');
 
     const lanes = await cli('lanes', '--help');
-    expect(lanes.out).toContain('phm node lanes [--json]');
+    expect(lanes.out).toContain('phm node lanes [--init] [--json]');
 
     // `replica` rides the pool dispatch but needs no pool enrollment, so its
     // help is its own two usage lines — not the pool cluster or the full list.
