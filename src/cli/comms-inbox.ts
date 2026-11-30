@@ -51,7 +51,7 @@ in one read (--contains searches title/detail only, never the id, and
 provably name one job id — a bus or mailbox
 body's job citation, a feed job's id, a board task's fleet item or a
 delivery on a job-carrying thread, a conversation thread's jobs, a wake hint's cited job, a teammate
-task's job, a seat's node-job handoff or a peer-dispatch receipt's job — and --since only items whose
+task's job, a seat's node-job handoff or a feed job its bus-claim handoff key provably blocks, or a peer-dispatch receipt's job — and --since only items whose
 recorded appearance time reaches the cutoff (15m, 2h, 1d, epoch ms or an
 ISO time; an item whose store keeps no timestamp never matches, so unknown
 never counts as new), with --before the exclusive upper bound keeping only

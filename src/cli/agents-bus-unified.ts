@@ -538,7 +538,8 @@ honest empties — a ledger record carries no job citation the digest
 could prove — the work-board section reporting honest empties — a board
 item is a request envelope carrying no job citation the projection
 exposes — and
-the seats section by node-job handoff refs — with every count the
+the seats section by node-job handoff refs and bus-claim refs whose key
+provably overlaps an announced job's declared claim keys — with every count the
 filtered total. --contains on work mine narrows the whole digest to the
 rows whose displayed descriptive text carries the needle as a
 case-insensitive substring — the same rule every other bus --contains

@@ -4533,8 +4533,11 @@ and `now` default to the digest's `root`, `runsRoot` and frozen clock so
 seat work joins the same coordination table, identity registry and quota
 evidence. A throwing plan read reports `{status:'unavailable',
 reason:'seat-handoff-plan-unreadable'}`, never an empty plan passed off as
-fact; `busWorkMineSeatsFromPlan(plan, denotes, job?, contains?)` is the exported pure
-shaping rule. The section takes no `since`/`before`: a pending handoff
+fact; `busWorkMineSeatsFromPlan(plan, denotes, job?, contains?, blockedJobIds?)` is the exported pure
+shaping rule — `blockedJobIds` is the caller's claim-key to announced-feed-job
+citation (`busWorkFeedJobIdsBlockedByKey` over an ok `readBusWorkFeed` read,
+built lazily under `--job` only) the `job` filter consults for `bus-claim`
+records. The section takes no `since`/`before`: a pending handoff
 record's `createdAt` stamps the plan read instant, not the held work's
 age, so no per-record recency exists to filter on — every listed record
 is current
@@ -4568,9 +4571,14 @@ passes it to `BusBoard.pendingFor`, which scopes the digest to threads
 carrying a task whose `itemId` equals the job id — the fleet item and
 bus job share the id namespace — with that thread's deliveries and
 rollup riding along while `tasks` list only on the per-item citation.
-The `seats` section keeps only `node-job` handoff records whose ref is
-the job id — a `bus-claim` ref is a coordination claim key, not a job
-citation — and seats left with no records drop out of `matched`.
+The `seats` section keeps `node-job` handoff records whose ref is
+the job id plus `bus-claim` records whose claim key provably overlaps one of
+the announced job's declared claim keys — the same `claimKeysOverlap`
+verdict `claim list --job` applies, decided on key text alone, so a `team:`
+or `board:` key that parses to no claim kind cites nothing — read lazily
+from the work feed only when a `bus-claim` record meets the filter and left
+uncited when the feed cannot complete; seats left with no records drop out
+of `matched`.
 `sessions` keeps only the open checkpoint whose journal job id equals
 it, delegating to the shared list filter, `coordination` reports
 honest empties — a ledger record carries no job citation the digest
@@ -5377,7 +5385,10 @@ citations, board tasks by `itemId` with deliveries riding their thread's
 citations, conversations by `thread.jobs`, wake hints by their cited job —
 a claim-holder hint's `jobId` or a resolved referent's feed citation —
 teammate tasks by `jobId`, seat
-handoffs by `node-job` refs, peer-dispatch receipts by their peer-announced
+handoffs by `node-job` refs plus the feed jobs each `bus-claim` ref's key
+provably blocks (`busWorkFeedJobIdsBlockedByKey`, read lazily through the
+bus source's `readFeed` seam and absent when the feed cannot complete),
+peer-dispatch receipts by their peer-announced
 `jobId`, session-handoff items by their journal's job id, router-queue rows
 by their own READY id, jobs-stuck markers by their own job id, queue-parked
 rows by their own job id plus the gate ids they name, stuck-fix

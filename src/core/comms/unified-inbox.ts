@@ -949,7 +949,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
@@ -1109,7 +1109,8 @@ export interface UnifiedInboxItem extends AttentionItem {
    * `itemId` (a delivery carries the itemIds of the tasks on its thread,
    * the job-carrying-thread rule `BusBoard.pendingFor` applies), a
    * conversation thread's `jobs`, a teammate task's `jobId`, a seat handoff's
-   * node-job refs, a peer-dispatch receipt's peer-announced `jobId`, a
+   * node-job refs plus the feed jobs each bus-claim ref's key provably
+   * blocks, a peer-dispatch receipt's peer-announced `jobId`, a
    * session-handoff journal's job id, a router-queue row's own READY id, a
    * jobs-stuck marker's own job id, a queue-parked row's own job id plus
    * the gate ids it names, a stuck-fix row's own job id, a
@@ -1170,9 +1171,10 @@ export interface UnifiedInboxFilter {
   id?: string;
   /** Keep only items that provably name this job id — the same citation
    * rule every `--job` bus read shares, joined with the feed-id, board
-   * `itemId`, conversation-thread, teammate-task, seat node-job,
-   * peer-dispatch `jobId` and session-handoff journal citations each
-   * source already records in `jobIds`. */
+   * `itemId`, conversation-thread, teammate-task, seat handoff
+   * (node-job refs plus the feed jobs each bus-claim ref's key provably
+   * blocks), peer-dispatch `jobId` and session-handoff journal
+   * citations each source already records in `jobIds`. */
   job?: string;
   /** Keep only items whose recorded `since` (ISO appearance time) parses to
    * at or after this epoch-ms cutoff — the same inclusive `>=` match every
@@ -3009,10 +3011,30 @@ const SEAT_DETAIL_REFS = 4;
  * 'unavailable', never an empty plan passed off as fact.
  */
 async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs']>,
-  now: () => number): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  now: () => number, options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   let plan: SeatHandoffsPlan;
   try { plan = await read({ now }); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   if (plan.seats.length === 0) return { report: { state: 'missing', pending: 0 }, items: [] };
+  // A `bus-claim` ref is a coordination claim key; it cites the announced
+  // feed jobs its key provably blocks — the same `claimKeysOverlap` verdict
+  // `claim list --jobs` applies, decided on key text alone (a `team:` or
+  // `board:` key parses to no claim kind and cites nothing). The feed read
+  // is lazy: it runs once, on the first bus-claim handoff a listed seat
+  // carries, through the same `readFeed` seam the bus source uses, and a
+  // feed that cannot complete leaves those citations absent rather than
+  // failing the seats source — an item with no provable job relation simply
+  // carries no `jobIds`, the same "unproven stays out" rule every source
+  // follows.
+  let feedJobs: readonly BusWorkFeedJob[] | undefined;
+  const blockedJobIds = (claimKey: string): readonly string[] => {
+    if (feedJobs === undefined) {
+      try {
+        const feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, now });
+        feedJobs = feed.status === 'ok' ? feed.jobs : [];
+      } catch { feedJobs = []; }
+    }
+    return busWorkFeedJobIdsBlockedByKey(feedJobs, claimKey);
+  };
   const items = plan.seats
     .filter(seat => seat.eligible && seat.handoffs.length > 0)
     .map((seat): Omit<UnifiedInboxItem, 'priority'> => {
@@ -3020,10 +3042,11 @@ async function seatItems(read: NonNullable<UnifiedInboxOptions['readSeatHandoffs
       const refs = seat.handoffs.slice(0, SEAT_DETAIL_REFS)
         .map(handoff => `${handoff.work.kind} ${handoff.work.ref}`).join(', ');
       const overflow = count > SEAT_DETAIL_REFS ? ` +${count - SEAT_DETAIL_REFS} more` : '';
-      // A `node-job` ref is the queue job id the seat must drain; a `bus-claim`
-      // ref is a coordination claim key, not a job id.
-      const jobIds = seat.handoffs.filter(handoff => handoff.work.kind === 'node-job')
-        .map(handoff => handoff.work.ref);
+      // A `node-job` ref is the queue job id the seat must drain; a
+      // `bus-claim` ref is a coordination claim key citing every announced
+      // feed job it provably blocks.
+      const jobIds = seat.handoffs.flatMap(handoff => handoff.work.kind === 'node-job'
+        ? [handoff.work.ref] : blockedJobIds(handoff.work.ref));
       return {
         id: `seats:${seat.seatId}`,
         source: 'seats',
@@ -5570,7 +5593,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const workBoard = workBoardItems(options.readWorkBoard ?? listWorkBoard, options, bus.covered);
   const conversations = conversationItems(options.readConversations ?? readAgentConversations, options, now, bus.covered);
   const wakes = wakeItems(options.readWakes ?? ((o) => readAllWakes(undefined, { root: o.root, runsRoot: o.runsRoot, now: o.now })), options);
-  const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs, now);
+  const seats = await seatItems(options.readSeatHandoffs ?? planSeatHandoffs, now, options);
   const peerDispatch = peerDispatchItems(options.readPeerDispatch ?? readPeerDispatchJournal, options);
   const peerInbox = peerInboxItems(options.readPeerInbox ?? readPeerInboxSource, options);
   const sessionHandoffs = sessionHandoffItems(options.readSessionHandoffs ?? ((o) => listSessionHandoffs(
