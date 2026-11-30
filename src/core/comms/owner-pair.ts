@@ -261,17 +261,27 @@ export async function checkOwnerPair(deps: PairDeps): Promise<PairCheckResult> {
   if (pending.expiresAt <= now) { writePairState(deps.configDir, { ...state, pending: null }); return { status: 'expired' }; }
   const inbound = await deps.bridge.replies(pending.afterRowId, pending.handles);
   if (inbound === null) return { status: 'unreadable' };
-  const own = new Set(pending.handles.map(h => h.toLowerCase()));
+  // Another poll, unpair, or explicit pairing may have changed this operation while
+  // Messages was being read. Never consume a reply or write a cursor for that state.
+  const current = readPairState(deps.configDir);
+  if (current.status === 'unavailable') return { status: 'state-unavailable' };
+  const active = current.state.pending;
+  if (!active || current.state.autoOff || active.startedAt !== pending.startedAt || active.expiresAt !== pending.expiresAt
+    || active.afterRowId !== pending.afterRowId || active.handles.length !== pending.handles.length
+    || active.handles.some((handle, i) => handle !== pending.handles[i])) {
+    return { status: active ? 'waiting' : 'none' };
+  }
+  const own = new Set(active.handles.map(h => h.toLowerCase()));
   // Rows at or before the send are older than the pairing; only the chats with pending own handles count.
-  const mine = inbound.filter(m => m.rowid > pending.afterRowId && own.has(m.handle.toLowerCase())).sort((a, b) => a.rowid - b.rowid);
+  const mine = inbound.filter(m => m.rowid > active.afterRowId && own.has(m.handle.toLowerCase())).sort((a, b) => a.rowid - b.rowid);
   const yes = mine.find(isYes);
   if (!yes) {
-    const top = mine.reduce((max, m) => Math.max(max, m.rowid), pending.afterRowId);
-    if (top > pending.afterRowId) writePairState(deps.configDir, { ...state, pending: { ...pending, afterRowId: top } });
+    const top = mine.reduce((max, m) => Math.max(max, m.rowid), active.afterRowId);
+    if (top > active.afterRowId) writePairState(deps.configDir, { ...current.state, pending: { ...active, afterRowId: top } });
     return { status: 'waiting' };
   }
-  const handle = pending.handles.find(h => h.toLowerCase() === yes.handle.toLowerCase())!;
-  return bindOwnerHandle(deps.configDir, handle, state, () => new Date(now));
+  const handle = active.handles.find(h => h.toLowerCase() === yes.handle.toLowerCase())!;
+  return bindOwnerHandle(deps.configDir, handle, current.state, () => new Date(now));
 }
 
 async function bindOwnerHandle(configDir: string, handle: string, state: PairState, at: () => Date): Promise<PairCheckResult> {
