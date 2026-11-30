@@ -215,6 +215,43 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('emits a digit lane as preferred_lane with pool=any, never a truncated pool tag', () => {
+    // restock reads pool= with [a-z-]+ only: pool=lane2 would route as "lane".
+    const lines = planSupply([{ title: 'Fix the digit bug', source: 'src/d.ts:4' }], '', 'lane2', 3);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^- READY RQ-[\w-]+ \(P1, preferred_lane=lane2, pool=any, tier=work, repo=phantom, size<=200\): /);
+    expect(lines[0]).not.toContain('pool=lane2');
+    const report = lintRestockDocument(lines.join('\n'), { isDir: () => true });
+    expect(report.accepted).toHaveLength(1);
+    expect(report.drops).toEqual([]);
+  });
+
+  it('keeps pool=<lane> for lanes the queue pool tag can carry whole', () => {
+    const lines = planSupply([{ title: 'Fix the hyphen bug', source: 'src/e.ts:5' }], '', 'claude-api', 3);
+    expect(lines[0]).toContain('(P1, pool=claude-api, tier=work');
+    expect(lines[0]).not.toContain('preferred_lane=');
+  });
+
+  it('refuses a leading-digit lane and emits preferred_lane for an embedded one', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetSupplyWork(['--lane', '3pool', '--n', '5'])).toBe(2);
+    expect(err.mock.calls.at(-1)?.[0]).toContain('phm fleet supply --lane <lane>');
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'lane2', '--n', '5', '--json'], supplyDeps(root))).toBe(0);
+      const report = JSON.parse(out[0]!) as { lines: string[] };
+      expect(report.lines).toHaveLength(2);
+      for (const line of report.lines) {
+        expect(line).toContain('preferred_lane=lane2, pool=any');
+        expect(line).not.toContain('pool=lane2');
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   describe('readIssues gh fallback', () => {
     const starterIssue = (n: number) => ({ title: `Starter ${n}`, number: n, labels: [{ name: 'good first issue' }] });
     // The issue-search endpoint wraps each page in { total_count, items }.

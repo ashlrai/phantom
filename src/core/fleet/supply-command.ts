@@ -41,7 +41,15 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     }
     else { console.error(usage); return 2; }
   }
-  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(lane) || n < 1 || n > 100) { console.error(usage); return 2; }
+  // The lane id is the work market's: a leading letter, then letters, digits
+  // and hyphens. Embedded digits are fine — planSupply emits those as
+  // preferred_lane= because the queue's pool= tag cannot carry them; a leading
+  // digit is no lane id at all and is refused here.
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(lane)) {
+    console.error(`--lane must be a lane id (leading letter, then letters, digits and hyphens): ${usage}`);
+    return 2;
+  }
+  if (n < 1 || n > 100) { console.error(usage); return 2; }
   const sources: Record<string, SupplySource> = {};
   const candidates: SupplyCandidate[] = [];
   // Every emitted line is stamped repo=phantom, so the checkout-local sources
