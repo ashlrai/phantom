@@ -55,7 +55,7 @@ function checkFile(fd: number, file: string, p: Pin): number {
   stillPinned(p);
   return Number(stat.size);
 }
-function tail(fd: number, size: number): { rows: BusWakeRow[]; cut: boolean } {
+function tail(fd: number, size: number): { rows: BusWakeRow[]; cut: boolean; skipped: number } {
   const length = Math.min(size, BUS_HOPLOG_READ_BYTES);
   const buffer = Buffer.alloc(length), offset = size - length;
   let read = 0;
@@ -65,7 +65,12 @@ function tail(fd: number, size: number): { rows: BusWakeRow[]; cut: boolean } {
     read += count;
   }
   const lines = buffer.subarray(0, read).toString('utf8').split('\n');
-  lines.pop(); // Ignore a torn final row, or the terminating newline artifact.
+  // A file that does not end in a newline left a torn tail row — the same
+  // damaged evidence the hop log's skippedRows counts — while the
+  // terminating-newline artifact pops as an empty string.
+  let skipped = lines.pop() === '' ? 0 : 1;
+  // The window's first line may be a partial row cut mid-line; `cut`
+  // already marks that coverage gap, so it is never counted as damage.
   if (offset > 0) lines.shift();
   const rows: BusWakeRow[] = [];
   for (const line of lines) {
@@ -74,12 +79,13 @@ function tail(fd: number, size: number): { rows: BusWakeRow[]; cut: boolean } {
       const ids = busMessageIds(parsed);
       if (ids && parsed.kind === 'bus.send' && Number.isSafeInteger(parsed.at) && parsed.at >= 0) {
         rows.push({ kind: 'bus.send', ...ids, at: parsed.at });
-      }
-    } catch { /* Malformed rows are not wake evidence. */ }
+      } else skipped++;
+    } catch { skipped++; /* Malformed rows are not wake evidence. */ }
   }
   // `cut` marks bytes older than the read window: complete rows may sit
   // beyond it, so any count over `rows` is a lower bound, never a total.
-  return { rows, cut: offset > 0 };
+  // `skipped` counts the damaged rows the observed window itself held.
+  return { rows, cut: offset > 0, skipped };
 }
 /**
  * The queue is a bounded hint buffer, not an archive: readers only observe the
@@ -131,25 +137,28 @@ export function readBusWakes(opts: { root?: string; sinceAt?: number;
   matched: number | null;
   /** Older bytes or matched rows sit beyond what `wakes` returned; null when the queue state is unknown. */
   truncated: boolean | null;
+  /** Malformed or unvalidated rows inside the observed tail window — degraded evidence, never wake hints; 0 on a verified-missing queue, null when the queue state is unknown. */
+  skipped: number | null;
 } {
   let fd: number | undefined;
   try {
     const file = busWakeQueuePath(opts.root);
     const pinned = pin(dirname(dirname(file)), dirname(file));
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const { rows, cut } = tail(fd, checkFile(fd, file, pinned));
+    const { rows, cut, skipped } = tail(fd, checkFile(fd, file, pinned));
     checkFile(fd, file, pinned); // Recheck after reading; later renames remain possible before return.
     const limit = Number.isSafeInteger(opts.limit) && opts.limit! > 0 ? Math.min(opts.limit!, 500) : 500;
     const matched = rows.filter(row => (opts.sinceAt === undefined || row.at > opts.sinceAt) &&
       (opts.beforeAt === undefined || row.at < opts.beforeAt) &&
       (opts.match === undefined || opts.match(row)));
     const kept = matched.slice(-limit);
-    return { state: 'ok', wakes: kept, matched: matched.length, truncated: cut || kept.length < matched.length };
+    return { state: 'ok', wakes: kept, matched: matched.length,
+      truncated: cut || kept.length < matched.length, skipped };
   } catch (error) {
     const missing = fd === undefined && (error as NodeJS.ErrnoException).code === 'ENOENT';
     return missing
-      ? { state: 'missing', wakes: [], matched: 0, truncated: false }
-      : { state: 'unreadable', wakes: [], matched: null, truncated: null };
+      ? { state: 'missing', wakes: [], matched: 0, truncated: false, skipped: 0 }
+      : { state: 'unreadable', wakes: [], matched: null, truncated: null, skipped: null };
   } finally { if (fd !== undefined) closeSync(fd); }
 }
 export function enqueueBusWake(request: BusWakeRequest, opts: WakeOptions = {}): 'queued' | 'duplicate' {

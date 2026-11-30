@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { branchGardenerBacklogItems } from '../src/core/improve/branch-gardener-backlog.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
@@ -244,6 +244,40 @@ describe('branchGardenerBacklogItems', () => {
     expect(await branchGardenerBacklogItems({ repo: REPO, journalPath: writeJournal(stale), now: NOW })).toEqual([]);
   });
 
+  it('drops events stamped past the evaluation-time future skew', async () => {
+    // Both flag observations sit beyond now + skew: corrupt or replayed
+    // evidence, no stranded cell.
+    const future = await branchGardenerBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        result(REPO, NOW_S + 7200, [flag('fleet/future-alpha'), flag('fleet/future-beta')]),
+        result(REPO, NOW_S + 86400, [flag('fleet/future-alpha'), flag('fleet/future-beta')]),
+      ]),
+    });
+    expect(future).toEqual([]);
+    // A future stamp cannot stretch a persisting branch's span either:
+    // one real observation plus one beyond the skew leaves a lone flag.
+    const stretched = await branchGardenerBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        result(REPO, at(1), [flag('fleet/alpha'), flag('fleet/beta')]),
+        result(REPO, NOW_S + 86400, [flag('fleet/alpha'), flag('fleet/beta')]),
+      ]),
+    });
+    expect(stretched).toEqual([]);
+    // Inside the one-minute skew the stamp still counts as same-host drift:
+    // the same two branches now span a full day and emit.
+    const within = await branchGardenerBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        result(REPO, at(1), [flag('fleet/alpha'), flag('fleet/beta')]),
+        result(REPO, NOW_S + 30, [flag('fleet/alpha'), flag('fleet/beta')]),
+      ]),
+    });
+    expect(within).toHaveLength(1);
+    expect(within[0]!.id).toMatch(/^branch-gardener-stranded-/);
+  });
+
   it('yields nothing for a missing or malformed journal', async () => {
     expect(await branchGardenerBacklogItems({ repo: REPO, journalPath: path.join(home, 'no-such.jsonl'), now: NOW })).toEqual([]);
     const file = writeJournal([
@@ -294,23 +328,29 @@ describe('branchGardenerBacklogItems', () => {
   });
 
   it('appends branch-gardener items through discovery and dedupes on refresh', async () => {
-    process.env.ASHLR_RUNS_DIR = path.join(home, 'runs');
-    const dir = path.join(home, 'runs', 'metrics');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'branch-gardener.jsonl'), journal(strandedRows()));
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog(REPO, { gh: greenGh });
-    const gardener = first.items.filter((i) => i.id.startsWith('branch-gardener-'));
-    expect(gardener).toHaveLength(1);
-    expect(gardener[0]!.id).toMatch(/^branch-gardener-stranded-/);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(gardener)).toBe(gardener.length);
-    const second = await discoverBacklog(REPO, { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('branch-gardener-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('branch-gardener-'))).toHaveLength(gardener.length);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      process.env.ASHLR_RUNS_DIR = path.join(home, 'runs');
+      const dir = path.join(home, 'runs', 'metrics');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'branch-gardener.jsonl'), journal(strandedRows()));
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog(REPO, { gh: greenGh });
+      const gardener = first.items.filter((i) => i.id.startsWith('branch-gardener-'));
+      expect(gardener).toHaveLength(1);
+      expect(gardener[0]!.id).toMatch(/^branch-gardener-stranded-/);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(gardener)).toBe(gardener.length);
+      const second = await discoverBacklog(REPO, { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('branch-gardener-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('branch-gardener-'))).toHaveLength(gardener.length);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

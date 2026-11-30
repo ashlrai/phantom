@@ -196,6 +196,10 @@ describe('phm improve CLI', () => {
     const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
     expect(report.outcomes[0]).toMatchObject({ proposalId: '0123456789', status: 'unknown', pr: { repository: 'acme/p', number: 7 }, predictedDelta: 0.1 });
     expect(report.sources[0]).toMatchObject({ key: 'model:claude/claude-opus-5-5', improvementRate: null });
+    // The pick-order evidence the backlog ordering ranks on: the registered
+    // kind has no measured outcome, so it reports unmeasured with unknown
+    // (null) merge/revert cells — never zeroed.
+    expect(report.pickOrder).toEqual([{ kind: 'team-feedback', tier: 1, leverage: null, held: null, reverted: null }]);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     fs.writeFileSync(file, JSON.stringify({ title: 'x', kind: 'k', source: { kind: 'deterministic', rule: 'k' }, metric: { ...metric, runner: { kind: 'node', path: '../escape.mjs' } } }));
     expect(await cmdImprove(['register', file])).toBe(1);

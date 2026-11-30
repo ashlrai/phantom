@@ -15,7 +15,7 @@ All files live under `$ASHLR_RUNS_DIR` or `~/.ashlr-runs`.
 | `phm metrics loop [--since 24h] [--dry-run] [--json]` | Print where the loop waits (`stages`, schema `metrics.loop-stages.v1`), then collect the loop report and write the loop, hint and share files; merge morning fields. `--dry-run` writes nothing. The desktop Metrics card serves the same report from `GET /api/verse/fleet/runs/metrics?since=24h|7d` (`loopStages`), reading releases through the same reader and keeping them for 10 minutes; when releases cannot be read, `releases` is `unavailable` and `releases_reason` says why; `jobs_truncated` is true when the jobs ledger tail was cut at the read cap, and the loop report's `truncated_sources` names every bounded ledger tail that was cut. |
 | `phm bets list [--json]` | Current state of every bet (fold of the ledger). |
 | `phm bets launch --id RQ-BET-<slug> --hypothesis <text> --metric <key> --max-lane-hours <n> --max-cycles <n>` | Append a launch. Baseline defaults to the metric's value in today's loop file, or unknown. |
-| `phm bets score [--dry-run] [--json]` | One kill-fast cycle over every launched bet; appends each decision with its numbers and refreshes `bets-share.json`. |
+| `phm bets score [--dry-run] [--json]` | One kill-fast cycle over every launched bet; appends each decision with its numbers and refreshes `bets-share.json`. The cloud scheduler's hourly `bets` job (`syncBetScoring`) runs the same cycle unattended — gated on a cheap ledger read so the tick costs nothing while no bet is launched — so `phm bets score` is the manual verb, not the only one. |
 | `phm bets kill <id> --reason <text>` | Operator kill, appended to the ledger. |
 | `phm bets suggest [--json] [--limit N]` | Rank the next jobs worth queuing (default 10, at most 50). Read-only: it never queues anything. |
 | `phm bets explain <id> [--json]` | One suggestion's inputs and each term of its score. Exit 1 when the id is not on the current list. |
@@ -50,8 +50,8 @@ guardian fix jobs. Lane suggestions take the tier with the best merged-per-launc
 
 | File | Schema | Writer | Notes |
 | --- | --- | --- | --- |
-| `metrics/bets.jsonl` | `bets.ledger.v1` | `phm bets` | Append-only events: `launch`, `score`, `kill`. Events after a terminal state are ignored. |
-| `metrics/bets-share.json` | `bets.share.v1` | `phm metrics loop`, `phm bets score` | `reserved` and `usable` bet slots this cycle, stamped `at`. |
+| `metrics/bets.jsonl` | `bets.ledger.v1` | `phm bets`, cloud scheduler `bets` job | Append-only events: `launch`, `score`, `kill`. Events after a terminal state are ignored. |
+| `metrics/bets-share.json` | `bets.share.v1` | `phm metrics loop`, `phm bets score`, cloud scheduler `bets` job | `reserved` and `usable` bet slots this cycle, stamped `at`. |
 | `metrics/loop-YYYYMMDD.json` | `metrics.loop.v1` | `phm metrics loop` | Full report. Unknown values are `{"missing": "<reason>"}`. `truncated_sources` names ledger files whose bounded tail read was cut; counts folded from them cover only the newest bytes. |
 | `metrics/selection-hints.json` | `metrics.selection-hints.v1` | `phm metrics loop` | Advisory: ranked lanes, nodes with spare slots, top constraint, and `loop_wait` — the where-the-loop-waits summary (headline, slowest stage, window, truncation flag) folded from the same jobs.jsonl tail as `metrics.loop-stages.v1`. `phm ideas list` reads it as the `loop-hints` signal: a named binding constraint becomes a `loop-constraint:*` idea and a slowest stage at p50 ≥ 60 min becomes a `loop-wait:*` idea; a report older than 72 h, a missing file or a non-advisory document leaves the signal unknown. |
 | `metrics/dupcheck.jsonl` | `queue.dupcheck-event.v1` | `phm queue dupcheck --gate`, `empty-tag-sync`, `phm jobs empty --record` | Append-only pre-launch gate decisions and `already_done` outcome rows. `phm ideas list` reads it as the `dupcheck-gate` signal: recurring false skips become `dupcheck-gate:false-skips` and cleared jobs that still ended `already_done` become `dupcheck-gate:missed-duplicates`; a missing or unreadable file leaves the signal unknown. |
@@ -82,6 +82,16 @@ A bet's jobs are every jobs-ledger id that starts with the bet id. Per cycle:
 
 An unknown metric value or baseline never counts as moved. Every decision row
 carries value, baseline, delta, lane-hours, merged and job counts, and budget.
+
+Scoring runs on a cadence, not only by hand: the Phantom server's cloud
+scheduler ticks a `bets` job every 60 minutes (two minutes after start, then
+hourly — the same cadence as the measurement job). Each tick first folds
+`metrics/bets.jsonl`; with no launched bet it stops there — one bounded file
+read, no `gh` calls — and only while a bet waits does it run one
+`scoreCycle`, appending that cycle's decisions and refreshing
+`bets-share.json`. Stop and Pause hold the job like the other unattended
+jobs, and each score event is one cycle of the bet's `maxCycles` budget, so
+hourly scoring is what makes the kill-fast bar a wall-clock bound.
 
 Metric keys: `merges_per_hour.1h`, `merges_per_hour.6h`, `opens_per_hour.1h`,
 `opens_per_hour.6h`, `idea_to_merged_minutes.p50`,

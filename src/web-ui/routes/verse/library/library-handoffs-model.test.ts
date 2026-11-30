@@ -14,6 +14,19 @@ describe('handoffs model', () => {
     ]) expect(narrowHandoffs(bad)).toBeNull();
   });
 
+  it('accepts partial reads with rows and validates coverage counts', () => {
+    expect(narrowHandoffs({ ...body, state: 'partial' })).toEqual({ ...body, state: 'partial' });
+    expect(narrowHandoffs({ ...body, coverage: { matched: 5, omitted: 4 } })).not.toBeNull();
+    expect(narrowHandoffs({ ...body, coverage: { matched: null, omitted: null } })).not.toBeNull();
+    for (const coverage of [
+      { matched: -1, omitted: 0 }, { matched: 1.5, omitted: 0 }, { matched: 'x', omitted: 0 },
+      { matched: 1 }, { omitted: 0 }, 'x',
+    ]) expect(narrowHandoffs({ ...body, coverage })).toBeNull();
+    // The empty states still must not carry rows.
+    expect(narrowHandoffs({ ...body, state: 'unavailable' })).toBeNull();
+    expect(narrowHandoffs({ v: 1, observedAt: body.observedAt, handoffs: [], state: 'partial' })).not.toBeNull();
+  });
+
   it('orders groups and files by newest and formats ages and sizes', () => {
     const groups = handoffGroups([
       { ...row, folder: 'older', name: 'old.md', modifiedAt: new Date(now - 2 * 86_400_000).toISOString() },

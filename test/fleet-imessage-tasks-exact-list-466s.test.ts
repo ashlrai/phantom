@@ -39,14 +39,14 @@ it.each([cmdFleetImessageTasks, cmdFleetTeammateTasks])('selects persisted exact
     const output = vi.fn();
     expect(await command(['list', '--job', 'FAKE-466-B', ...flags], { list, config, output })).toBe(0);
     const raw = output.mock.calls[0][0]; const report = JSON.parse(raw);
-    expect(report).toMatchObject({ selection: { jobId: 'FAKE-466-B' }, matched: true, state: 'healthy',
+    expect(report).toMatchObject({ selection: { jobId: 'FAKE-466-B' }, matched: 1, state: 'healthy',
       coverage: 'local-evidence-only-peer-reported-results-unverified', claimKeyEvidence: 'label-only-queue-binding-unverified' });
     expect(report.tasks.map((task: { jobId: string }) => task.jobId)).toEqual(['FAKE-466-B']);
     expect(report.tasks[0]).toMatchObject({ peer: 'instinct', state: 'queued' });
     for (const value of ['FAKE_PRIVATE_', runsDir, ...JSON.parse(before).tasks.map((task: { token: string }) => task.token)])
       expect(raw).not.toContain(value);
     expect(await command(['list', '--job', 'FAKE-466-UNKNOWN', ...flags], { list, config, output })).toBe(0);
-    expect(JSON.parse(output.mock.lastCall![0])).toMatchObject({ matched: false, tasks: [], selection: { jobId: 'FAKE-466-UNKNOWN' } });
+    expect(JSON.parse(output.mock.lastCall![0])).toMatchObject({ matched: 0, tasks: [], selection: { jobId: 'FAKE-466-UNKNOWN' } });
   }
   expect(readFileSync(ledger, 'utf8')).toBe(before);
   expect(list).toHaveBeenCalledTimes(4); expect(list).toHaveBeenCalledWith();

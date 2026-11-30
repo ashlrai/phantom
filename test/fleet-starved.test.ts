@@ -48,7 +48,7 @@ async function fixture(contents: unknown) {
 async function run(contents: unknown, args: string[]) {
   const file = await fixture(contents);
   const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  const code = await cmdFleetStarved(args, file.reader, async () => ({ lanes: {}, waiting_elsewhere: 0 }));
+  const code = await cmdFleetStarved(args, file.reader, async () => ({ lanes: {}, waiting_elsewhere: 0, open_rows: null }));
   expect(file.reader).toHaveBeenCalledExactlyOnceWith(join(homedir(), '.ashlr-runs', 'queue', 'status.json'));
   expect(await readFile(file.path, 'utf8')).toBe(file.text);
   const printed = String(output.mock.calls[0]?.[0] ?? '');
@@ -225,16 +225,30 @@ describe('ashlr fleet starved', () => {
       status({ reason: 4 as unknown as string }),
       status({ running: -1 }),
     ];
+    const statusPath = join(homedir(), '.ashlr-runs', 'queue', 'status.json');
     for (const contents of samples) {
       const file = await fixture(contents);
       expect(await cmdFleetStarved(['--json'], file.reader)).toBe(2);
       const body = JSON.parse(String(output.mock.calls.at(-1)![0]));
-      expect(body).toEqual({ schema: FLEET_STARVED_SCHEMA, readOnly: true, error: 'Queue status is unreadable or invalid.' });
+      expect(body).toEqual({
+        schema: FLEET_STARVED_SCHEMA, readOnly: true,
+        error: `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.`,
+      });
       expect(JSON.stringify(body)).not.toContain(SECRET);
       expect(await readFile(file.path, 'utf8')).toBe(file.text);
     }
+    // A non-ENOENT reader failure is 'unreadable'; ENOENT is 'missing'. Neither
+    // echoes the thrown error's text, and missing names the probed path plus fix.
     expect(await cmdFleetStarved([], async () => { throw new Error(SECRET); })).toBe(2);
-    expect(output.mock.calls.at(-1)![0]).toBe('Queue status is unreadable or invalid.');
+    const unreadable = String(output.mock.calls.at(-1)![0]);
+    expect(unreadable).toBe(`Cannot read queue status: ${statusPath} exists but cannot be read.`);
+    expect(unreadable).not.toContain(SECRET);
+    const enoent = Object.assign(new Error(SECRET), { code: 'ENOENT' });
+    expect(await cmdFleetStarved([], async () => { throw enoent; })).toBe(2);
+    const missing = String(output.mock.calls.at(-1)![0]);
+    expect(missing).toContain(`No dispatcher status at ${statusPath}`);
+    expect(missing).toContain('run it on a node running the fleet');
+    expect(missing).not.toContain(SECRET);
   });
 
   it('prints help and rejects unknown flags before reading', async () => {
