@@ -72,7 +72,17 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
 }
 
 export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
-  const text = await readFile(join(root, 'ROADMAP.md'), 'utf8');
+  let text: string;
+  try {
+    text = await readFile(join(root, 'ROADMAP.md'), 'utf8');
+  } catch (error) {
+    // An absent ROADMAP.md is a positive read — the checkout has no roadmap
+    // items — so the source reports ok with count 0, the same missing-vs-
+    // degraded split the queue file gets. Any other failure (permissions, a
+    // directory at the path) still leaves the count unverifiable: unknown.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   return text.split(/\r?\n/).flatMap((line, i) => {
     const match = line.match(/^\s*[-*]\s+\[ \]\s+(.+?)\s*$/);
     return match ? [{ title: match[1]!, source: `ROADMAP.md:${i + 1}` }] : [];
