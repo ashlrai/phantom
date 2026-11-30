@@ -67,8 +67,10 @@ const adverse = (commit: number, outcome: EvalObservationRow['outcome'], confide
  *     claude-api/mid locus c10 followed-up — repo ashlrai/locus;
  *   unattributed phantom c11-13 — repo cell evidence with no lane/tier.
  * Group tallies: lane devin 5 adverse, tier work 5, tier frontier 3,
+ * lane+tier devin:work 4 (its locus merge counts toward the cell too),
  * repo phantom 9, repo locus 3, repo lexicon 1; lane codex 2,
- * lane claude-api 2, lane stack 1, tier fast 1, tier mid 1.
+ * lane claude-api 2, lane stack 1, tier fast 1, tier mid 1, and every
+ * other lane+tier cell 1.
  */
 function fixture(): { jobs: string; observations: EvalObservationRow[] } {
   jobSeq = 0;
@@ -99,7 +101,7 @@ function fixture(): { jobs: string; observations: EvalObservationRow[] } {
   return { jobs: ledger(rows), observations };
 }
 
-const byPrefix = (items: { id: string }[], prefix: string) => items.filter((i) => i.id.startsWith(prefix));
+const byPrefix = <T extends { id: string }>(items: T[], prefix: string): T[] => items.filter((i) => i.id.startsWith(prefix));
 
 describe('postMergeBacklogItems', () => {
   it('turns a recurring lane adverse fold into a valid priority-3 backlog item', async () => {
@@ -139,6 +141,28 @@ describe('postMergeBacklogItems', () => {
     expect(items.filter((i) => i.title.includes('codex') || i.title.includes('claude-api') || i.title.includes('stack'))).toHaveLength(0);
   });
 
+  it('emits a lane+tier item for a recurring lane-tier cell', async () => {
+    const { jobs, observations } = fixture();
+    const items = await postMergeBacklogItems({ repo: 'ashlrai/phantom', jobsText: jobs, observations: obs(observations), now: NOW });
+    const cells = byPrefix(items, 'postmerge-laneTier-');
+    // Only devin:work recurs (4 adverse across phantom and locus merges);
+    // codex:fast, claude-api:frontier, stack:frontier, devin:frontier,
+    // codex:work, claude-api:mid all stay at 1.
+    expect(cells).toHaveLength(1);
+    const item = cells[0]!;
+    expect(item.id).toMatch(/^postmerge-laneTier-[0-9a-f]{16}$/);
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'post-merge-outcomes' });
+    expect(item.title).toContain('devin:work');
+    expect(item.prompt).toContain("lane 'devin' at tier 'work'");
+    expect(item.prompt).toContain('4 merged PR(s)');
+    expect(item.prompt).toContain('2 reverted, 1 regressed, 1 followed-up');
+    expect(item.prompt).toContain('3 deterministic, 1 heuristic');
+    expect(item.prompt).toContain('/pull/101');
+    expect(item.prompt).toContain('no-change');
+    for (const item of items) expect(item.prompt).not.toContain('unattributed:');
+  });
+
   it('emits the matching repo item for that repository only', async () => {
     const { jobs, observations } = fixture();
     const items = await postMergeBacklogItems({ repo: 'ashlrai/locus', jobsText: jobs, observations: obs(observations), now: NOW });
@@ -149,9 +173,11 @@ describe('postMergeBacklogItems', () => {
     expect(repos[0]!.prompt).toContain("repo 'ashlrai/locus'");
     expect(repos[0]!.prompt).toContain('3 merged PR(s)');
     expect(repos[0]!.prompt).toContain('1 reverted, 1 regressed, 1 followed-up');
-    // Lane and tier cells describe this fleet's machinery — never another target's.
+    // Lane, tier and lane+tier cells describe this fleet's machinery —
+    // never another target's.
     expect(byPrefix(items, 'postmerge-lane-')).toHaveLength(0);
     expect(byPrefix(items, 'postmerge-tier-')).toHaveLength(0);
+    expect(byPrefix(items, 'postmerge-laneTier-')).toHaveLength(0);
   });
 
   it('emits nothing below the recurring bar or with clean evidence', async () => {
@@ -251,7 +277,7 @@ describe('postMergeBacklogItems', () => {
     for (const [i, outcome] of (['reverted', 'regressed', 'followed-up'] as const).entries()) {
       const commit = sha(600 + i);
       rows.push(...mergeJob(token, 'work', 'phantom', 'ashlrai/phantom', 701 + i, commit, 5 + i));
-      observations.push(adverse(commit, outcome));
+      observations.push(adverse(600 + i, outcome));
     }
     const items = await postMergeBacklogItems({
       repo: 'ashlrai/phantom', jobsText: ledger(rows), observations: obs(observations), now: NOW,

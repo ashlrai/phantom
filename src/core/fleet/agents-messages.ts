@@ -60,6 +60,8 @@ export interface AgentsMessages {
   pairs: AgentsMessagePair[] | null;
   /** Messages the filters kept before `limit`; null when unknown. */
   matched: number | null;
+  /** Matched messages beyond the shown page (`matched` minus `messages.length`); null when `matched` is null. */
+  omitted: number | null;
   skipped: number;
 }
 
@@ -77,7 +79,7 @@ export function buildAgentsMessages(scan: { source: AgentsMessages['source']; ma
   const head = { schema: 'agents.messages.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(),
     since: new Date(query.since).toISOString(), source: scan.source };
   const skipped = scan.skipped ?? 0;
-  if (scan.source === 'unavailable') return { ...head, messages: null, pairs: null, matched: null, skipped };
+  if (scan.source === 'unavailable') return { ...head, messages: null, pairs: null, matched: null, omitted: null, skipped };
   const node = (name: string, lane: string | null) => mapEdgeAgent({ name, lane }).node ?? UNKNOWN_NODE;
   const all: AgentsMessage[] = scan.matched.map(m => ({
     at: m.ts, from: node(m.from.name, m.from.lane), to: node(m.to.name, m.to.lane), kind: m.kind, summary: m.summary,
@@ -92,7 +94,8 @@ export function buildAgentsMessages(scan: { source: AgentsMessages['source']; ma
     if (pair.recent.length < AGENTS_MESSAGES_RECENT) pair.recent.push({ at: m.at, kind: m.kind, summary: m.summary });
     pairs.set(key, pair);
   }
-  return { ...head, messages: all.slice(0, query.limit ?? AGENTS_MESSAGES_DEFAULT_LIMIT), pairs: [...pairs.values()], matched: all.length, skipped };
+  const shown = all.slice(0, query.limit ?? AGENTS_MESSAGES_DEFAULT_LIMIT);
+  return { ...head, messages: shown, pairs: [...pairs.values()], matched: all.length, omitted: all.length - shown.length, skipped };
 }
 
 /**

@@ -16,6 +16,8 @@
  * reads /proc/meminfo (MemAvailable, swap), /proc/pressure/memory PSI `some
  * avg10` — the same bands host admission applies — and /proc/vmstat
  * `pswpout`. A platform or file with no reader stays unknown, never normal.
+ * Windows has no reader for load average, memory pressure or swap, and
+ * os.loadavg()'s [0,0,0] stub there is not a measurement.
  */
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -45,7 +47,7 @@ const MAX_OUTPUT = 4 * 1024 * 1024;
 /** /proc files are small; anything larger is not the telemetry this reads. */
 const MAX_PROC_BYTES = 256 * 1024;
 
-export const defaultMeasureHost: MeasureHost = {
+const defaultMeasureHost: MeasureHost = {
   platform: process.platform, now: Date.now, hostname: os.hostname, cpus: os.cpus, loadavg: os.loadavg,
   totalmem: os.totalmem, freemem: os.freemem,
   run: (file, args, timeoutMs) => new Promise(resolve => {
@@ -99,7 +101,7 @@ export function parsePgrepList(text: string | null): Array<{ pid: number; name: 
   return out;
 }
 
-export function parsePids(text: string | null): number[] {
+function parsePids(text: string | null): number[] {
   return (text ?? '').split('\n').map(s => Number(s.trim())).filter(n => Number.isSafeInteger(n) && n > 0);
 }
 
@@ -117,7 +119,7 @@ export function parseSwapouts(text: string | null): number | null {
 }
 
 /** `/proc/vmstat` `pswpout` cumulative swap-out counter — the Linux counterpart of vm_stat swapouts. */
-export function parseLinuxSwapouts(text: string | null): number | null {
+function parseLinuxSwapouts(text: string | null): number | null {
   const n = Number(text?.match(/^pswpout\s+(\d+)\s*$/m)?.[1]);
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
@@ -223,12 +225,13 @@ export async function measureNode(options: MeasureOptions = {}): Promise<NodeSna
   const swapGb = swap ? parseSwapUsage(swap) : null;
   const linuxMem = linux ? parseLinuxMemory(meminfo) : null;
   const linuxLevel = linux ? parseLinuxPressureLevel(psi) : null;
-  const load = io.loadavg();
+  // os.loadavg() always returns [0,0,0] on Windows; that stub is not a load reading.
+  const load = io.platform === 'win32' ? null : io.loadavg();
   return {
     node: options.node ?? io.hostname().replace(/\.local$/, ''),
     measuredAtMs: io.now(),
     platform: io.platform,
-    cpu: { cores: after.length, load: load.length === 3 && load.every(Number.isFinite) ? [load[0]!, load[1]!, load[2]!] : null,
+    cpu: { cores: after.length, load: load !== null && load.length === 3 && load.every(Number.isFinite) ? [load[0]!, load[1]!, load[2]!] : null,
       busyPercent: cpuBusyPercent(before, after) },
     mem: {
       totalBytes,

@@ -5,19 +5,27 @@
  * labels are coordination names, not bus routing labels: `agent` is required
  * and matched exactly (plus the `all` broadcast), and `from` matches the
  * recorded sender exactly — nothing resolves through the agent registry.
- * `from`, `since`, `before` and `contains` take the same names and rules the
- * CLI flags share — validation delegates to the one
- * `parseCoordinationInboxFilters` parser, so an MCP client can never
+ * `from`, `excludeFrom`, `id`, `repo`, `since`, `before` and `contains` take
+ * the same names and rules the CLI flags share — validation delegates to the
+ * one `parseCoordinationInboxFilters` parser, so an MCP client can never
  * disagree with the CLI about what a filter means; `since` is the inclusive
  * lower bound and `before` the exclusive upper bound composing one
- * `[since, before)` window on each record's `at` stamp.
+ * `[since, before)` window on each record's `at` stamp. `excludeFrom` drops
+ * the named sender's messages while proposals — which record no sender —
+ * stay listed; `id` keeps only the row whose own id strictly equals it;
+ * `repo` keeps only proposals on that owner/name repo compared
+ * case-insensitively — messages record no repo and drop out of a repo read,
+ * the same "positive filters require the field on the row" rule the board
+ * view's matchers keep.
  *
  * Read-only: the ledger path stays server-owned (`reap: false`, so the read
  * never appends an expiry row), no caller root, path or cwd is accepted, and
  * the tool never posts, assigns, claims, releases or writes. An unreadable
  * ledger projects `state: 'unknown'` with empty lists — unknown stays
  * unknown, never an invented inbox; labels and bodies are untrusted
- * coordination data, never authenticated identity or authority.
+ * coordination data, never authenticated identity or authority. Each class
+ * returns up to 50 rows in ledger order and reports matched and omitted
+ * counts, or null counts when the ledger is unreadable.
  */
 import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
 import {
@@ -27,7 +35,7 @@ import {
 
 /** The ledger's own agent-label grammar — the same bound `from` validates under. */
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const FILTER_KEYS = ['from', 'since', 'before', 'contains'] as const;
+const FILTER_KEYS = ['from', 'excludeFrom', 'id', 'repo', 'since', 'before', 'contains'] as const;
 const INBOX_KEYS: ReadonlySet<string> = new Set(['agent', ...FILTER_KEYS]);
 
 /** Resolved inbox read — the addressed agent plus the shared filter set the CLI read applies. */

@@ -30,7 +30,7 @@ const MAX_BYTES = 16 * 1024 * 1024;
 /** The ledger's used share is the weekly window (`weekly_used_pct`). */
 export const USAGE_WINDOW_MS = 7 * 86_400_000;
 /** Within this many percentage points of the ideal line reads as on pace. */
-export const PACE_BAND_PCT = 5;
+const PACE_BAND_PCT = 5;
 
 export type UsagePace = 'ahead' | 'on pace' | 'behind' | 'unknown';
 export interface UsageReading {
@@ -39,10 +39,10 @@ export interface UsageReading {
 /** A newest reading older than this says "unknown", never a pace. */
 export const USAGE_RUNWAY_STALE_MS = 3 * 3_600_000;
 /** With three or more readings, the longer pace looks back this far. */
-export const USAGE_RUNWAY_LONG_MS = 6 * 3_600_000;
-export type RunwayVerdict = 'runs dry early' | 'on pace' | 'will leave usage unspent' | 'unknown';
+const USAGE_RUNWAY_LONG_MS = 6 * 3_600_000;
+type RunwayVerdict = 'runs dry early' | 'on pace' | 'will leave usage unspent' | 'unknown';
 /** Will this pool run dry before its reset or leave usage unspent? Measured from consecutive readings only. */
-export interface PoolRunwayRead {
+interface PoolRunwayRead {
   verdict: RunwayVerdict;
   /** Points per hour between the two most recent distinct readings; null when unknown. */
   pace_per_hour: number | null;
@@ -64,7 +64,7 @@ export interface PoolRunwayRead {
   /** One plain sentence, e.g. "Claude: 23% used, 45 h to reset, running dry 28 h early at this pace; slow to 1.7 points per hour". */
   sentence: string;
 }
-export interface UsageResetEvent { at: string; from_pct: number; to_pct: number }
+interface UsageResetEvent { at: string; from_pct: number; to_pct: number }
 export interface UsagePoint { at: string; used_pct: number }
 export interface PoolUsageSeries {
   pool: string;
@@ -153,19 +153,20 @@ function prune(rows: UsageReading[], nowMs: number): UsageReading[] {
 /**
  * Append new readings. A reading is skipped when it is not newer than its
  * pool's last row, or when value and reset time are both unchanged.
+ * The retention cap keeps the newest observations across pools.
  */
 export function appendUsageReadings(rows: readonly UsageReading[], readings: readonly UsageReading[], nowMs: number): { rows: UsageReading[]; changed: boolean } {
-  const next = prune([...rows], nowMs);
-  let changed = next.length !== rows.length;
+  const previous = prune([...rows], nowMs);
+  const next = [...previous];
   for (const reading of readings) {
     if (!validRow(reading) || !inHistoryWindow(reading, nowMs)) continue;
     const last = lastFor(next, reading.pool);
     if (last && (ms(reading.observed_at) <= ms(last.observed_at)
       || (last.used_pct === reading.used_pct && last.reset_at === reading.reset_at))) continue;
     next.push(row(reading));
-    changed = true;
   }
-  return { rows: next.slice(-USAGE_HISTORY_MAX_ROWS), changed };
+  const retained = next.length === previous.length ? previous : prune(next, nowMs);
+  return { rows: retained, changed: retained.length !== rows.length || retained.some((reading, i) => reading !== previous[i]) };
 }
 
 /** The ledger's current per-pool readings. A pool without a measured share or a reading time is skipped. */
@@ -279,7 +280,9 @@ export function poolUsageSeries(pool: string, rows: readonly UsageReading[], now
     }
     previous = reading;
   }
-  const resetAt = mine.at(-1)?.reset_at ?? null;
+  // Use the last eligible reading for window selection too. With no eligible
+  // points, retain the reported reset for the empty-window explanation.
+  const resetAt = (previous ?? mine.at(-1))?.reset_at ?? null;
   const resetMs = ms(resetAt);
   const startMs = resetMs - windowMs;
   const known = Number.isFinite(resetMs);
@@ -343,13 +346,13 @@ export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, now
 
 /** Stored readings for the burn rate (`phm pools`): read-only, empty when the file is absent or damaged. */
 export async function readUsageSamples(opts: { runsDir?: string; nowMs?: number } = {}): Promise<UsageReading[]> {
-  const runsDir = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   return parseUsageHistory(await readHistoryFile(usageHistoryPath(runsDir)), opts.nowMs ?? Date.now());
 }
 
 /** Take a fresh ledger reading (recording it), then project every pool's current window. */
 export async function readUsageHistory(opts: { runsDir?: string; now?: () => number; pool?: string } = {}): Promise<UsageHistoryV1> {
-  const runsDir = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+  const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const nowMs = (opts.now ?? Date.now)();
   const result: UsageHistoryV1 = { schema: USAGE_HISTORY_SCHEMA, v: 1, generated_at: new Date(nowMs).toISOString(), source_state: 'missing', pools: [] };
   try {

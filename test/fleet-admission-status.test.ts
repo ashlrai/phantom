@@ -10,6 +10,12 @@ import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 const now = 1795350000 * 1000;
 const fixture = (name: string) => readFile(new URL(`./fixtures/fleet-admission/${name}.json`, import.meta.url), 'utf8');
+/** Local wall-clock stamp in the `%F %T` dialect the dispatcher writes to admission-ctl.json. */
+const localStamp = (ms: number): string => {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 it.each(['blocked', 'settling', 'open'] as const)('projects the %s fixture and the pacing cap', async state => {
@@ -47,6 +53,31 @@ it.each(['2026-11-26T02:26:30-0500', '2026-11-26T02:26:30-05:00', '2026-11-26T07
   expect(admissionStatus(text, captured)).toMatchObject({ state: 'blocked', reason: 'host busy', ts: written / 1000 });
   expect(admissionStatus(text, written - 1).reason).toBe('invalid admission timestamp');
   expect(admissionStatus(text, written + 300_001).reason).toBe('admission file older than 5 min');
+});
+
+it('reads the dispatcher local wall-clock timestamp as local time', async () => {
+  const guard = JSON.parse(await fixture('blocked'));
+  const text = JSON.stringify({ ...guard, ts: localStamp(guard.ts * 1000) });
+  expect(admissionStatus(text, now)).toMatchObject({ state: 'blocked', reason: 'host busy', ts: guard.ts });
+  expect(admissionStatus(text, guard.ts * 1000 - 1).reason).toBe('invalid admission timestamp');
+  expect(admissionStatus(text, guard.ts * 1000 + 300_001).reason).toBe('admission file older than 5 min');
+  for (const bad of ['2026-11-26T07:26:30', '2026-13-45 99:99:99', '2026-11-26 07:26:30.5']) {
+    expect(admissionStatus(JSON.stringify({ ...guard, ts: bad }), now).state).toBe('unknown');
+  }
+});
+
+it('classifies the guard reason token when it carries detail, and stays blocked on guard waits it cannot name', async () => {
+  const open = JSON.parse(await fixture('open'));
+  const settling = JSON.parse(await fixture('settling'));
+  const overHost = admissionStatus(JSON.stringify({ ...open, why: 'over_host load1=38.3 host_max=36.0 owned=1.7 target=18', load1: 38.28076171875, owned_load1: 1.7149999999999996 }), now);
+  expect(overHost).toMatchObject({ state: 'blocked', reason: 'host busy', why: 'over_host' });
+  expect(overHost.summary).toContain('host busy (load 38.3, fleet owns 1.7)');
+  expect(admissionStatus(JSON.stringify({ ...settling, why: 'settling 240s<300s' }), now))
+    .toMatchObject({ state: 'settling', reason: 'waiting between starts', why: 'settling' });
+  for (const why of ['over_target load1=38.3 load5=44.5 target=18', 'pressure_2', 'no_free_slot', 'load_unreadable']) {
+    expect(admissionStatus(JSON.stringify({ ...open, why }), now))
+      .toMatchObject({ state: 'blocked', reason: 'guard reports a wait', why: null });
+  }
 });
 
 it('does not use a dispatcher load snapshot as a launch-guard verdict', () => {

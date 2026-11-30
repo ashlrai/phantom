@@ -83,7 +83,7 @@ export async function readStraySlots(readers: StrayReaders = defaultStrayReaders
 }
 
 /** An evidence file that cannot be used; the message names the file and says what is wrong. */
-export class StraySourceError extends Error {
+class StraySourceError extends Error {
   constructor(path: string, problem: 'missing' | 'not JSON' | 'not a regular file' | 'unexpected shape') {
     super(problem === 'unexpected shape' ? `${path} has an unexpected shape` : `${path} is ${problem}`);
     this.name = 'StraySourceError';
@@ -185,7 +185,7 @@ export const defaultStrayReaders: StrayReaders = {
 };
 
 /** Lane names from a dispatchd.status.v1 document: `lanes` is an object keyed by lane name. */
-export function strayStatusLanes(body: string, file: string): string[] {
+function strayStatusLanes(body: string, file: string): string[] {
   let doc: unknown;
   try { doc = JSON.parse(body); } catch { throw new StraySourceError(file, 'not JSON'); }
   const lanes = doc && typeof doc === 'object' ? (doc as { lanes?: unknown }).lanes : undefined;

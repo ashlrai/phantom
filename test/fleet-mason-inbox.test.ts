@@ -96,9 +96,28 @@ describe('Mason inbox', () => {
     await mkdir(join(runsDir, 'leader'));
     const recent = '\n## 2026-01-02 00:04 ET (Mason, terminal) PRIORITY P0\nrecent\n';
     await writeFile(inboxPath(), '## old\n' + 'x'.repeat(256 * 1024) + recent);
+    // The file exceeds the bounded tail, so the read says older entries were
+    // never observed instead of passing the slice off as the whole inbox.
     expect(await readInboxEntries({ runsDir })).toEqual({ sourceState: 'healthy', entries: [
       { at: '2026-01-02 00:04', source: 'terminal', priority: 'P0', text: 'recent' },
-    ] });
+    ], tailTruncated: true });
+  });
+
+  it('reports matched and omitted coverage only when the limit slice drops rows', async () => {
+    await mkdir(join(runsDir, 'leader'));
+    const entries = Array.from({ length: 5 }, (_, i) =>
+      `## 2026-01-02 00:0${i} ET (Mason, terminal) PRIORITY P0\nentry ${i}\n`).join('');
+    await writeFile(inboxPath(), entries);
+    // Whole observed window fits the page: no coverage fields.
+    expect(await readInboxEntries({ runsDir, limit: 5 })).toEqual({ sourceState: 'healthy', entries: expect.any(Array) });
+    const sliced = await readInboxEntries({ runsDir, limit: 2 });
+    expect(sliced.matched).toBe(5);
+    expect(sliced.omitted).toBe(3);
+    expect(sliced.entries).toHaveLength(2);
+    expect(sliced.entries[0]?.text).toBe('entry 4');
+    // A missing or degraded read carries no invented coverage.
+    await rm(inboxPath());
+    expect(await readInboxEntries({ runsDir, limit: 2 })).toEqual({ sourceState: 'missing', entries: [] });
   });
 
   it('reports unreadable paths and failed writes', async () => {

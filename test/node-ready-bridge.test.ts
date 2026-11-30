@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
-import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
+import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeInertFix, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
 import { probeRunnerPacks } from '../src/core/drive/nodes/runner-packs.js';
@@ -299,10 +299,13 @@ describe('ready.tsv -> node router bridge', () => {
   });
 
   it('reports each live node\'s full advertised caps beside the model-lane subset', async () => {
-    const f = fixture([row('RQ-REVIEW-A')], [{ id: 'worker', caps: [...READ, 'gh', 'build'], slots: 1 }]);
+    // 'aider' is a community harness cap: it is a capability lane in caps but
+    // maps to no remote-offloadable market lane, so the bridge's lanes subset
+    // still names only codex.
+    const f = fixture([row('RQ-REVIEW-A')], [{ id: 'worker', caps: [...READ, 'gh', 'build', 'aider'], slots: 1 }]);
     const report = await f.pass(false);
     expect(report.nodes).toEqual([expect.objectContaining({
-      nodeId: 'worker', lanes: ['codex'], caps: ['build', 'codex', 'gh', 'pack:codex-file'] })]);
+      nodeId: 'worker', lanes: ['codex'], caps: ['aider', 'build', 'codex', 'gh', 'pack:codex-file'] })]);
   });
 
   it('keeps work ready during a shared host hold and resumes within measured headroom', async () => {
@@ -343,6 +346,35 @@ describe('ready.tsv -> node router bridge', () => {
     const report = await f.pass(false);
     expect(report.nodes.map(n => [n.nodeId, n.freeSlots])).toEqual([['node-a', 0], ['node-b', 0]]);
     expect(report.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+  });
+
+  it('uses fresh workers on a host while still charging a stale sibling’s claim', async () => {
+    const job = 'RQ-REVIEW-HEARTBEAT';
+    const f = fixture([row(job)], [
+      { id: 'sibling', caps: ['build'], slots: 1 },
+      { id: 'worker', caps: READ, slots: 1 },
+    ]);
+    const sample = { hostId: 'shared-host', ramBytes: 8 * 1024 ** 3, slots: 1, held: null, sampledAtMs: 1_000_000 };
+    const sibling = f.sessions.get('sibling')!;
+    f.nodes.heartbeat(sibling, { capacity: sample });
+    f.advance(5_999);
+    f.nodes.enqueue('needs-build', { owner: 'ashlr', requires: ['build'] });
+    const pulled = f.nodes.pull(sibling)!;
+    expect(pulled.job.id).toBe('needs-build');
+
+    f.advance(2);
+    f.nodes.heartbeat(f.sessions.get('worker')!, {
+      capacity: { ...sample, sampledAtMs: 1_006_001 },
+    });
+    const busy = await f.pass();
+    expect(busy.nodes).toMatchObject([{ nodeId: 'worker', freeSlots: 0 }]);
+    expect(busy.rows[0]).toMatchObject({ offload: false, reasons: ['no_free_slot'] });
+    expect(busy.claimed).toEqual([]);
+
+    f.advance(1_000);
+    const available = await f.pass();
+    expect(available.claimed).toEqual([job]);
+    expect(available.rows[0]).toMatchObject({ offload: true, nodeId: 'worker' });
   });
 
   it('reports unknown headroom when a shared host has incomplete slot telemetry', async () => {
@@ -608,6 +640,20 @@ describe('ready.tsv -> node router bridge', () => {
     rmSync(join(f.host.runsRoot, 'bin', 'dispatchd.py'));
     expect(nodeBridgeReadiness(f.host)).toBe('dispatcher-absent');
     expect((await f.pass(true, { owner: null })).inert).toBe('bridge-owner-unset');
+  });
+
+  it('names a remediation for every inert reason the bridge can report', () => {
+    // docs/NODE-ROUTER.md enumerates the inert codes; each must map to a fix,
+    // and an unknown code must stay unmapped rather than inventing guidance.
+    for (const code of ['bridge-owner-unset', 'bridge-config-invalid', 'bridge-disabled',
+      'pool-config-invalid', 'not-pool-primary', 'owner-not-pool-scope', 'router-unavailable',
+      'stopped', 'queue-absent', 'dispatcher-absent', 'dispatcher-lease-unsupported']) {
+      expect(nodeBridgeInertFix(code, '/x/node-bridge.json'), code).toBeTruthy();
+    }
+    expect(nodeBridgeInertFix('bridge-owner-unset', '/x/node-bridge.json')).toContain('/x/node-bridge.json');
+    expect(nodeBridgeInertFix('bridge-config-invalid')).toContain('{"enabled": true, "owner": "<scope>"}');
+    expect(nodeBridgeInertFix(null)).toBeNull();
+    expect(nodeBridgeInertFix('some-future-code')).toBeNull();
   });
   it('starts no router call that cannot finish before the pass deadline', async () => {
     const f = fixture([row('RQ-REVIEW-A'), row('RQ-REVIEW-B'), row('RQ-REVIEW-C')]);

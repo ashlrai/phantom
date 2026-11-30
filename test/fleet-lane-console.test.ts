@@ -24,6 +24,7 @@ import * as http from 'node:http';
 
 import {
   getFleetLaneSnapshot,
+  launchQuotaSpent,
   parseJobsJsonl,
   parseQueueV1Document,
   parseReadyTsv,
@@ -362,6 +363,27 @@ describe('parseUsageJournals', () => {
   });
 });
 
+describe('launchQuotaSpent', () => {
+  it('mirrors the launch gate: min(remaining_pct, credits_remaining) at zero spends the lane', () => {
+    // credits_remaining 0 spends the lane even with most of the week left —
+    // and the gate applies no freshness gate of its own.
+    expect(launchQuotaSpent({ weekly_used_pct: 24, credits_remaining: 0, stale: true })).toBe(true);
+    expect(launchQuotaSpent({ weekly_used_pct: 100 })).toBe(true);
+    expect(launchQuotaSpent({ weekly_used_pct: 150 })).toBe(true);
+    expect(launchQuotaSpent({ credits_remaining: 0 })).toBe(true);
+    expect(launchQuotaSpent({ weekly_used_pct: 24, credits_remaining: 5 })).toBe(false);
+    expect(launchQuotaSpent({ weekly_used_pct: 24 })).toBe(false);
+    expect(launchQuotaSpent({ credits_remaining: 0.5 })).toBe(false);
+  });
+
+  it('keeps unknown unknown: missing or non-numeric readings never spend the lane', () => {
+    expect(launchQuotaSpent(null)).toBe(false);
+    expect(launchQuotaSpent({})).toBe(false);
+    expect(launchQuotaSpent({ weekly_used_pct: '24', credits_remaining: '0' })).toBe(false);
+    expect(launchQuotaSpent({ weekly_used_pct: Number.NaN, credits_remaining: null })).toBe(false);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // getFleetLaneSnapshot against the committed fixture (anchor 2026-10-28T02:00Z)
 // ---------------------------------------------------------------------------
@@ -429,6 +451,26 @@ describe('getFleetLaneSnapshot (fixture)', () => {
     });
     expect(snapshot.lanes.find(l => l.lane === 'devin')?.mergesPerHour).toBe(2);
     expect(snapshot.lanes.find(l => l.lane === 'codex-personal')?.mergesPerHour).toBe(1);
+    expect(snapshot.lanes.find(l => l.lane === 'claude')?.mergesPerHour).toBe(0);
+  });
+
+  it('attributes a lane-less merge without borrowing lane evidence from future events', async () => {
+    const dir = join(scratch, 'queue');
+    await mkdir(dir, { recursive: true });
+    const at = '2026-10-28T01:50:00Z';
+    const future = '2026-10-28T02:00:01Z';
+    const rows = [
+      { job: 'known-lane', lane: 'devin', event: 'launch', at },
+      { job: 'known-lane', outcome: 'MERGED', mergedAt: at },
+      { job: 'known-lane', lane: 'claude', event: 'launch', at: future },
+      { job: 'unknown-lane', outcome: 'MERGED', mergedAt: at },
+      { job: 'unknown-lane', lane: 'claude', outcome: 'MERGED', at, mergedAt: future },
+    ];
+    await writeFile(join(dir, 'jobs.jsonl'), rows.map(row => JSON.stringify(row)).join('\n'));
+    const snapshot = await getFleetLaneSnapshot({
+      queueDir: dir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [], now: () => ANCHOR,
+    });
+    expect(snapshot.lanes.find(l => l.lane === 'devin')?.mergesPerHour).toBe(1);
     expect(snapshot.lanes.find(l => l.lane === 'claude')?.mergesPerHour).toBe(0);
   });
 
@@ -513,6 +555,35 @@ describe('getFleetLaneSnapshot (fixture)', () => {
     });
     expect(snapshot.sources.ledger).toMatchObject({ state: 'degraded', dropped: 1, mergeWindow: 'partial' });
     expect(snapshot.lanes.find(l => l.lane === 'devin')!.mergesPerHour).toBe(1); // observed merge still reports
+  });
+
+  it('uses only quota observations through report time for credit and starvation', async () => {
+    const dir = join(scratch, 'queue');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'ready.tsv'), '');
+    await writeFile(join(dir, 'status.json'), JSON.stringify({
+      last_tick: ANCHOR.toISOString(),
+      lanes: { claude: { running: 0, target: 4 }, codex: { running: 0, target: 4 } },
+    }));
+    const usagePath = join(dir, 'usage-readings.jsonl');
+    const future = new Date(ANCHOR.getTime() + 1).toISOString();
+    await writeFile(usagePath, [
+      { pool: 'claude', observedAt: future, pctUsed: 10 },
+      { pool: 'claude', observedAt: ANCHOR.toISOString(), pctUsed: 100 },
+      { pool: 'codex', observedAt: future, pctUsed: 100 },
+    ].map(row => JSON.stringify(row)).join('\n'));
+    const snapshot = await getFleetLaneSnapshot({
+      queueDir: dir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [usagePath], now: () => ANCHOR,
+    });
+    expect(snapshot.lanes.find(lane => lane.lane === 'claude')).toMatchObject({
+      credit: { state: 'observed', remainingPct: 0, observedAt: ANCHOR.toISOString() },
+      health: { state: 'drained' },
+    });
+    expect(snapshot.starved.lanes.claude?.starved).toBe(false);
+    expect(snapshot.lanes.find(lane => lane.lane === 'codex')?.credit).toMatchObject({
+      state: 'unknown', remainingPct: null, observedAt: null,
+    });
+    expect(snapshot.sources.usage.dropped).toBe(0);
   });
 
   it('projects credit, queue depth, live jobs and merges per lane', async () => {

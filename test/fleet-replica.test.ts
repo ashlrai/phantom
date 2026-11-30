@@ -4,8 +4,10 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLaneSlots } from '../src/cli/fleet-lane-slots.js';
 import { cmdOrg } from '../src/cli/org.js';
+import { cmdReposRank } from '../src/cli/repos-rank.js';
 import { fleetReplicaStatus, machineReport, serveFleetReplica, syncFleetReplica } from '../src/core/fleet/fleet-replica.js';
 import { renderOrgTreeText } from '../src/core/fleet/org-tree.js';
+import { listManagedRepos, requestRepoPriority } from '../src/core/fleet/repos-manager.js';
 import { readFleetOrgMap } from '../src/core/verse/fleet-org-map-api.js';
 
 const { location, readOnlySsh } = vi.hoisted(() => ({
@@ -74,6 +76,31 @@ describe('authenticated fleet projection across two homes', () => {
     useHost('leader-mac');
     try { return await serveFleetReplica({ report }); } finally { useHost('muse'); }
   }
+  it('shows only applied leader priorities on workers, with source, age and expiry', async () => {
+    put('.ashlr/repo-priority/ashlrai@phantom', 'boost\n');
+    expect(requestRepoPriority('ashlrai/phantom', 'pause')).toBe(true);
+    useHost('muse');
+    put('.ashlr/repo-priority/ashlrai@phantom', 'pause\n');
+    await syncFleetReplica({ leader: 'leader-mac', ssh: leaderRpc });
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdReposRank(['priority', 'phantom', 'pause', '--json'])).toBe(1);
+    expect(JSON.parse(output.mock.lastCall![0])).toMatchObject({ code: 'priority-leader-only' });
+    expect(existsSync(join(process.env.HOME!, '.ashlr', 'repo-priority-requests'))).toBe(false);
+    const options = { run: async () => ({ stdout: '{}', stderr: '', code: 0, timedOut: false, truncated: false, missing: false }) };
+    vi.setSystemTime(NOW + 12_000);
+    expect(await listManagedRepos(options)).toMatchObject({
+      prioritySync: 'synced', prioritySource: { machine: 'leader-mac', ageSeconds: 12, stale: false },
+      repos: expect.arrayContaining([
+        expect.objectContaining({ repo: 'ashlrai/phantom', priority: 'boost' }),
+        expect.objectContaining({ repo: 'ashlrai/locus', priority: 'normal' }),
+      ]),
+    });
+    vi.setSystemTime(NOW + 120_001);
+    expect(await listManagedRepos(options)).toMatchObject({
+      prioritySync: 'unavailable', prioritySource: { stale: true },
+      repos: expect.arrayContaining([expect.objectContaining({ repo: 'ashlrai/phantom', priority: null, allocation: null })]),
+    });
+  });
   it('uses the leader view from org and lane-slots with no worker coordination or grant', async () => {
     useHost('muse');
     expect(existsSync(join(process.env.HOME!, '.ashlr-runs'))).toBe(false);
@@ -133,6 +160,26 @@ describe('authenticated fleet projection across two homes', () => {
     expect(log.mock.lastCall?.[0]).not.toContain('leader unreachable');
   });
 
+  it('withholds counts after a worker clock rollback and retries on the next read', async () => {
+    useHost('muse');
+    await syncFleetReplica({ leader: 'leader-mac', ssh: leaderRpc });
+    vi.setSystemTime(NOW - 60_000);
+    expect(fleetReplicaStatus().source).toMatchObject({
+      stale: true, ageSeconds: null, reason: 'leader replica receipt is ahead of the worker clock',
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await cmdFleetLaneSlots(['--json']);
+    expect(readOnlySsh).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(log.mock.lastCall![0]).lanes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ lane: 'claude-cli', slots: null, busy: null }),
+    ]));
+    vi.setSystemTime(NOW - 1_000);
+    readOnlySsh.mockImplementation(leaderRpc);
+    await cmdFleetLaneSlots(['--json']);
+    expect(readOnlySsh).toHaveBeenCalledTimes(2);
+    expect(fleetReplicaStatus().source).toMatchObject({ stale: false, ageSeconds: 0 });
+  });
+
   it('abandons an unresponsive replica pull at five seconds and retains the observation', async () => {
     useHost('muse');
     await syncFleetReplica({ leader: 'leader-mac', ssh: leaderRpc });
@@ -154,6 +201,27 @@ describe('authenticated fleet projection across two homes', () => {
     expect(signal?.aborted).toBe(true);
     expect(log.mock.lastCall?.[0]).toContain('leader unreachable since 2026-11-24T12:00:00.000Z');
     expect(fleetReplicaStatus().lastError).toBe('Fleet leader snapshot unavailable over SSH');
+  });
+
+  it('names an unconfigured leader instead of answering bare nulls', async () => {
+    useHost('muse');
+    const status = fleetReplicaStatus();
+    expect(status).toMatchObject({ leader: null, source: null, receivedAt: null,
+      lastAttemptAt: null, lastError: null });
+    expect(status.reason).toContain('phm node replica sync --leader');
+    // sync with no leader configured answers the same named state without dialing.
+    expect(await syncFleetReplica({})).toMatchObject({ leader: null, reason: status.reason });
+    expect(readOnlySsh).not.toHaveBeenCalled();
+    // A saved leader clears the reason.
+    await syncFleetReplica({ leader: 'leader-mac', ssh: leaderRpc });
+    expect(fleetReplicaStatus().reason).toBeNull();
+  });
+
+  it('reports the pool primary as serving the snapshot, not missing a leader', () => {
+    useHost('muse');
+    put('.ashlr/node-pool/config.json', { role: 'primary', node: 'muse', owner: 'ashlr',
+      primary: 'leader-alias', backup: 'backup-alias' });
+    expect(fleetReplicaStatus().reason).toContain('pool primary');
   });
 
   it('refuses malformed peer input and distinguishes an empty cache from zero capacity', async () => {

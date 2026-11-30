@@ -23,7 +23,8 @@
  *     vocabulary: reverted:true, reverted_at/revertedAt, revert event/state
  *     names) at or after the latest effective merge resolves the job as merged:false —
  *     the v1 schema has no revert dimension and consumers score held merges.
- *     A revert that names a PR can only discount that PR's merge.
+ *     A revert that names a PR can only discount that PR's merge. An
+ *     unusable repository label cannot make a revert job-wide.
  *     A later merge is a fresh held merge. For a known merge, its merge time
  *     bounds dispatch and CI evidence even when a revert changes the verdict.
  *     Reverts only git history or the
@@ -34,7 +35,8 @@
  *     claim never resolves, and absent keys change nothing.
  *   - dispatchedAt IS THE LAST DISPATCH BEFORE THE OUTCOME. claim,
  *     batch_claim and launch rows are dispatch evidence; the latest at or
- *     before the outcome produced it. Without an eligible dispatch row
+ *     before the outcome produced it. Claims marked launch_dedupe are
+ *     pre-spawn reservations and supply no dispatch evidence. Without an eligible dispatch row
  *     in the window, or with an undated dispatch that could supersede it,
  *     the dispatch time is unknown: skip.
  *   - ciWallMs IS THE LEDGER'S CI BOUNDARIES. jobs.jsonl's optional
@@ -169,6 +171,7 @@ function standingReverted(
 interface DispatchMark {
   ms: number;
   lane: string | null;
+  prKeys: string[];
   /** null means conflicting evidence, undefined means no repository was observed. */
   repo: string | null | undefined;
 }
@@ -209,6 +212,7 @@ interface RewardJobAccum {
   dispatches: DispatchMark[];
   dispatchUndated: boolean;
   batchClaims: Set<number>;
+  launchReservations: Set<number | null>;
   /** Latest merge-resolution row: row time, the GitHub mergedAt it reported, and its PR keys. */
   merge: ResolutionMark | null;
   /** Latest closed-unmerged resolution time, falling back to the row stamp. */
@@ -228,7 +232,7 @@ interface RewardJobAccum {
 function newAccum(): RewardJobAccum {
   return {
     dispatches: [],
-    dispatchUndated: false, batchClaims: new Set(),
+    dispatchUndated: false, batchClaims: new Set(), launchReservations: new Set(),
     merge: null, close: null, reverts: new Map(), latestRevert: null, standingReverted: false,
     ciBoundaryUndated: false, ciStarts: new Map(), ciCompletions: new Map(),
   };
@@ -265,6 +269,9 @@ function ciWallEvidence(
   if (complete < start) return {};
   for (const claim of acc.batchClaims) {
     if (claim >= start && claim <= complete) return {};
+  }
+  for (const reservation of acc.launchReservations) {
+    if (reservation === null || (reservation > start && reservation <= complete)) return {};
   }
   const startMark = acc.ciStarts.get(start)!;
   const completeMark = acc.ciCompletions.get(complete)!;
@@ -322,7 +329,8 @@ export function foldJobsLedgerRewards(
     // A future verdict cannot establish PR ownership or supply other evidence yet.
     if (resolvedAt !== null && resolvedAt > nowMs) continue;
     const name = firstLedgerString(row, LEDGER_EVENT_KEYS)?.toLowerCase();
-    const dispatch = name !== undefined && DISPATCH_EVENTS.has(name);
+    const reservation = name === 'claim' && row['launch_dedupe'] === true;
+    const dispatch = name !== undefined && DISPATCH_EVENTS.has(name) && !reservation;
     const ciBoundary = name === 'ci_start' || name === 'ci_complete';
     // A standalone future revert cannot contest a PR claim yet. Mixed
     // receipts can still supply independent resolution or execution evidence.
@@ -338,17 +346,19 @@ export function foldJobsLedgerRewards(
       }
     }
     if (!REWARD_JOB_ID_PATTERN.test(id)) continue;
-    if (receiptAt === null && !dispatch && !ciBoundary) continue;
+    if (receiptAt === null && !dispatch && !reservation && !ciBoundary) continue;
     let acc = jobs.get(id);
     if (!acc) {
       acc = newAccum();
       jobs.set(id, acc);
     }
-    if (at === null) {
+    if (reservation) {
+      acc.launchReservations.add(at);
+    } else if (at === null) {
       if (dispatch) acc.dispatchUndated = true;
       if (ciBoundary) acc.ciBoundaryUndated = true;
     } else if (dispatch) {
-      acc.dispatches.push({ ms: at, lane: dispatchLane(row), repo: repoOf(row, prKeys) });
+      acc.dispatches.push({ ms: at, lane: dispatchLane(row), repo: repoOf(row, prKeys), prKeys });
       if (name === 'batch_claim') acc.batchClaims.add(at);
     } else if (ciBoundary) {
       noteCiBoundary(acc, name === 'ci_start' ? 'start' : 'complete', at, prKeys, repoOf(row, prKeys));
@@ -357,7 +367,10 @@ export function foldJobsLedgerRewards(
     if (revertedAtMs !== null && revertedAtMs <= nowMs) {
       const repo = repoOf(row, prKeys);
       const pr = prKeys.length === 1 ? prKeys[0]! : null;
-      if (pr !== null || firstLedgerString(row, LEDGER_URL_KEYS) === null) {
+      const repoLabel = row['repo'];
+      const repoOmitted = repoLabel == null || (typeof repoLabel === 'string' && repoLabel.trim() === '');
+      if (pr !== null || (firstLedgerString(row, LEDGER_URL_KEYS) === null
+          && (typeof repo === 'string' || repoOmitted))) {
         const key = pr ?? repo ?? null;
         acc.reverts.set(key, Math.max(acc.reverts.get(key) ?? 0, revertedAtMs));
         acc.latestRevert = latestResolution(acc.latestRevert, {
@@ -390,20 +403,31 @@ export function foldJobsLedgerRewards(
 }
 
 /** Latest dispatch at or before the outcome, regardless of ledger row order. */
-function dispatchBefore(acc: RewardJobAccum, boundMs: number) {
+function dispatchBefore(acc: RewardJobAccum, resolution: ResolutionMark) {
   if (acc.dispatchUndated) return null;
   let latestMs: number | null = null;
   const lanes = new Set<string>();
   const repos = new Set<string | null>();
+  const prKeys = new Set<string>();
   for (const dispatch of acc.dispatches) {
-    if (dispatch.ms > boundMs || (latestMs !== null && dispatch.ms < latestMs)) continue;
+    if (dispatch.ms > resolution.resolvedMs || (latestMs !== null && dispatch.ms < latestMs)) continue;
     if (dispatch.ms !== latestMs) {
       latestMs = dispatch.ms;
       lanes.clear();
       repos.clear();
+      prKeys.clear();
     }
     if (dispatch.lane !== null) lanes.add(dispatch.lane);
     if (dispatch.repo !== undefined) repos.add(dispatch.repo);
+    for (const key of dispatch.prKeys) prKeys.add(key);
+  }
+  const executionPrKeys = [...new Set([...prKeys, ...resolution.prKeys])];
+  if (prKeys.size > 0 && executionPrKeys.length > 1) return null;
+  // A repository-only verdict still cannot resolve a dispatch tied to a PR
+  // in another repository.
+  if (resolution.prKeys.length === 0 && typeof resolution.repo === 'string') {
+    const repoPrefix = `${resolution.repo}#`;
+    if ([...prKeys].some((key) => !key.startsWith(repoPrefix))) return null;
   }
   // The dispatcher stamps receipts to the second. Conflicting lanes at the
   // same timestamp cannot prove which pool earned the reward.
@@ -411,6 +435,7 @@ function dispatchBefore(acc: RewardJobAccum, boundMs: number) {
     ms: latestMs,
     lane: lanes.size === 1 ? [...lanes][0]! : null,
     repo: repos.size > 1 ? null : repos.values().next().value,
+    prKeys: executionPrKeys,
   };
 }
 
@@ -428,7 +453,7 @@ function rewardInput(
   if (acc.merge !== null) {
     const merge = acc.merge;
     const key = merge.prKeys.length === 1 ? merge.prKeys[0]! : null;
-    const dispatch = dispatchBefore(acc, merge.resolvedMs);
+    const dispatch = dispatchBefore(acc, merge);
     if (dispatch === null) return null;
     const repo = merge.repo === undefined ? dispatch.repo : merge.repo;
     const revertedAt = Math.max(
@@ -441,7 +466,7 @@ function rewardInput(
       jobId: id, pool: dispatch.lane, repo: repo ?? null,
       merged: heldMerge, dispatchedAt: iso(dispatch.ms), mergedAt: heldMerge ? iso(merge.resolvedMs) : null,
       costUsd: cost,
-      ...ciWallEvidence(acc, dispatch.ms, merge.resolvedMs, merge.prKeys, repo),
+      ...ciWallEvidence(acc, dispatch.ms, merge.resolvedMs, dispatch.prKeys, repo),
     };
   }
   // A revert can resolve a job on its own, but it cannot extend the
@@ -449,14 +474,14 @@ function rewardInput(
   const resolution = acc.close ?? acc.latestRevert;
   if (resolution !== null && resolution.resolvedMs > 0) {
     const resolutionMs = resolution.resolvedMs;
-    const dispatch = dispatchBefore(acc, resolutionMs);
+    const dispatch = dispatchBefore(acc, resolution);
     if (dispatch === null) return null;
     const repo = resolution.repo === undefined ? dispatch.repo : resolution.repo;
     return {
       jobId: id, pool: dispatch.lane, repo: repo ?? null,
       merged: false, dispatchedAt: iso(dispatch.ms), mergedAt: null,
       costUsd: cost,
-      ...ciWallEvidence(acc, dispatch.ms, resolutionMs, resolution.prKeys, repo),
+      ...ciWallEvidence(acc, dispatch.ms, resolutionMs, dispatch.prKeys, repo),
     };
   }
   return null;

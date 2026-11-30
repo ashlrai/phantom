@@ -47,12 +47,12 @@ function writeStatus(runsDir: string, lanes: Record<string, unknown>): void {
 
 const report = (over: Partial<UnfedReport> = {}): UnfedReport => ({
   schema: 'fleet.unfed.v1', readOnly: true, source: 'derived', derivedReasons: false,
-  statusAsOf: new Date(NOW).toISOString(), statusFresh: true, fleetStop: null,
-  waiting: 0, invalidRows: 0, unfedLanes: [], unfedSlots: 0, resources: [],
+  statusAsOf: new Date(NOW).toISOString(), statusFresh: true, fleetStop: null, fleetStopWhy: null,
+  waiting: 0, invalidRows: 0, diskGuardedRows: null, diskGate: null, unfedLanes: [], unfedSlots: 0, feedableLanes: [], feedableSlots: 0, resources: [],
   marketTruncated: false,
   history: { windowHours: 24, available: false, ticks: 0, lanes: [] },
   overrides: { available: false, decided: 0, overridden: 0, byReason: {}, lanes: [] },
-  claims: { available: false, truncated: false, claimed: 0, overridden: 0, byReason: {}, lanes: [] },
+  claims: { available: false, truncated: false, claimed: null, overridden: null, unclaimedLaunches: null, byReason: {}, lanes: [] },
   decisionOutcomes: {
     available: false, jobsAvailable: false, jobsTruncated: false, decided: 0,
     hinted: { decided: 0, known: 0, merged: 0, unmerged: 0, reverted: 0, unresolved: 0 },
@@ -63,6 +63,7 @@ const report = (over: Partial<UnfedReport> = {}): UnfedReport => ({
     byReason: {}, byClass: {},
   },
   rejections: { available: false, decided: 0, unrouted: 0, lanes: [], byReason: {} },
+  reroutes: { available: false, receipts: 0, jobs: 0, byReason: {}, lanes: [] },
   ...over,
 });
 
@@ -153,6 +154,7 @@ describe('readFleetUnfed', () => {
       schema: 'fleet.unfed.v1', readOnly: true, source: 'derived',
       waiting: 4, unfedLanes: ['codex-cmp'], unfedSlots: 3,
       statusAsOf: new Date(NOW).toISOString(), statusFresh: true,
+      claims: { available: false, claimed: null, overridden: null },
     });
     const resources = (result as UnfedReport).resources;
     expect(resources.find(r => r.lane === 'codex-cmp')).toMatchObject({

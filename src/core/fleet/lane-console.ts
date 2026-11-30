@@ -67,6 +67,7 @@
 import { constants } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { scrubSecrets } from '../util/scrub.js';
+import { launchVerdictLine } from './fleet-held.js';
 import { HELD_LOOKBACK_MS, summarizeLaneHeld, type LaneHeld, type LaunchFile } from './lane-held.js';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -77,7 +78,7 @@ import { readLaneTargets } from './runs-lane-targets.js';
 import { laneHealthFor, type LaneHealth } from './lane-badge.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import { parseStarvedState, readStarved, STARVED_STATE_FILE, type StarvedRead } from './lane-starved.js';
-import { readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
+import { KNOWN_STATUSES, readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { readTelemetryFile } from '../resources/telemetry.js';
 import { budgetTimestamp } from './resource-reset-evidence.js';
@@ -225,13 +226,7 @@ const DEFAULT_MERGE_WINDOW_MS = 60 * 60_000;
 const LANE_ID = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,127}$/;
 
-/** Statuses that make the first bare cell of a positional row a status column. */
-export const KNOWN_STATUSES = new Set([
-  'READY', 'CLAIMED', 'PR-OPEN', 'BLOCKED', 'HOLD', 'DONE', 'PROPOSED', 'LAND',
-  'LANDED', 'MERGED', 'RUNNING', 'STARTING', 'QUEUED', 'WAITING', 'FAILED',
-  'CANCELLED', 'SPLIT-PARENT', 'HELD', 'PUBLISHING', 'PUBLISHED', 'FINISHED',
-  'PUBLISH_UNKNOWN', 'DISPATCHED', 'IN-PROGRESS', 'WORKING',
-]);
+export { KNOWN_STATUSES };
 
 /** In-flight = occupies a lane slot right now. READY is queue, not live. */
 const LIVE_STATUSES = new Set([
@@ -693,7 +688,7 @@ export interface UsageJournalRow {
  * ({observedAt, status, reason}) parse but contribute nothing. One malformed
  * line degrades the source's state, not its other rows.
  */
-export function parseUsageJournals(texts: readonly string[]): { latest: Map<string, UsageJournalRow>; dropped: number } {
+export function parseUsageJournals(texts: readonly string[], asOfMs = Infinity): { latest: Map<string, UsageJournalRow>; dropped: number } {
   const latest = new Map<string, UsageJournalRow>();
   let dropped = 0;
   const freshness = (row: UsageJournalRow): number => Date.parse(row.observedAt);
@@ -707,6 +702,7 @@ export function parseUsageJournals(texts: readonly string[]): { latest: Map<stri
       if (!row || typeof row.pool !== 'string' || !LANE_ID.test(row.pool)) { dropped++; continue; }
       const observed = row.writtenAt ?? row.fetchedAt ?? row.observedAt;
       if (typeof observed !== 'string' || !validTimestamp(observed)) { dropped++; continue; }
+      if (Date.parse(observed) > asOfMs) continue;
       const pctUsed = typeof row.pctUsed === 'number' && Number.isFinite(row.pctUsed) && row.pctUsed >= 0 && row.pctUsed <= 100
         ? row.pctUsed : null;
       const resetAt = typeof row.resetAt === 'string' && validTimestamp(row.resetAt) ? row.resetAt : null;
@@ -797,6 +793,24 @@ function creditFor(
   if (usageView?.state === 'observed') return usageView;
   if (budget && budget.state !== 'unknown') return budget;
   return usageView ?? budget ?? UNKNOWN_CREDIT;
+}
+
+/**
+ * The launch gate's quota verdict for one status.budget entry: work_market
+ * takes min(remaining_pct, credits_remaining) over the lane's known readings
+ * and refuses it at <= 0 (quota_exhausted). The gate applies no freshness
+ * gate of its own — the budget reader owns staleness — so a stale
+ * credits_remaining of 0 still spends the lane. No finite reading, no verdict.
+ */
+export function launchQuotaSpent(budget: unknown): boolean {
+  const row = record(budget);
+  if (row === null) return false;
+  const readings: number[] = [];
+  const used = row.weekly_used_pct;
+  if (typeof used === 'number' && Number.isFinite(used)) readings.push(Math.max(0, 100 - used));
+  const credits = row.credits_remaining;
+  if (typeof credits === 'number' && Number.isFinite(credits)) readings.push(credits);
+  return readings.length > 0 && Math.min(...readings) <= 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -942,7 +956,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') usageFailed = true;
     }
   }
-  const usage = parseUsageJournals(usageTexts);
+  const usage = parseUsageJournals(usageTexts, now.getTime());
   sources.usage = {
     state: usageFiles.length === 0 ? (usageFailed ? 'degraded' : 'missing') : usage.dropped > 0 || usageFailed ? 'degraded' : 'healthy',
     files: usageFiles,
@@ -997,10 +1011,15 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   for (const pool of Object.keys(budgets.pools)) lanes.add(pool);
 
   // Merge outcome rows carry no lane; the same job's launch/publish/finish
-  // rows do. Last write wins in ledger order — the lane that ran the job.
+  // rows do. Use the last lane in ledger order, excluding future evidence.
   const ledgerJobPool = new Map<string, string>();
   for (const event of ledgerEvents) {
-    if (event.job !== null && event.pool !== null) ledgerJobPool.set(event.job, event.pool);
+    if (event.job === null || event.pool === null) continue;
+    const observedAt = eventTimestamp(event.at);
+    const mergedAt = eventTimestamp(event.mergedAt);
+    if ((observedAt !== null && observedAt > now.getTime()) ||
+        (mergedAt !== null && mergedAt > now.getTime())) continue;
+    ledgerJobPool.set(event.job, event.pool);
   }
 
   const mergeCounts = new Map<string, number>();
@@ -1088,6 +1107,9 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   });
   for (const lane of heldByLane.keys()) lanes.add(lane);
 
+  const statusBudget = record(status?.budget);
+  const quotaSpentLanes = new Set([...lanes].filter(lane => launchQuotaSpent(statusBudget?.[lane])));
+
   const views: FleetLaneView[] = [...lanes].map(lane => {
     const dispatch = currentDispatch ? record(dispatchLanes.get(lane)) : null;
     const queueDepth = count(dispatch?.queued) ?? (sources.queue.state !== 'missing'
@@ -1112,7 +1134,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       since: row.lastChange,
     } : operatorHeld ? { held: true, reason: 'operator HOLD file', until: null, by: 'manual', since: null }
       : typeof dispatch?.held === 'boolean' ? { held: dispatch.held, reason: null, until: null, by: null, since: null } : null;
-    const budget = record(record(status?.budget)?.[lane]);
+    const budget = record(statusBudget?.[lane]);
     const observedAt = budgetTimestamp(budget?.observed_at) ?? budgetTimestamp(budget?.as_of);
     const resetAt = budgetTimestamp(budget?.reset_at);
     const credit = creditFor(lane, budgets, usage.latest, now.getTime());
@@ -1142,7 +1164,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
   });
 
   // Starved = free slots and no ready rows. A held lane is waiting, not starved; a drained one cannot run what it is given.
-  // Lane-open rows are open supply the market may place on any lane, so they keep a free lane from reading as starved.
+  // Lane-open rows suppress starvation for executors that accept open work.
   let stateText: string | null = null;
   try { stateText = await readBounded(join(options.starvedStateDir ?? join(homedir(), '.ashlr', 'vision', 'leader'), STARVED_STATE_FILE), 16 * 1024); } catch { /* no record yet */ }
   const freshAdmission = tick <= now.getTime() && now.getTime() - tick <= 60_000;
@@ -1163,7 +1185,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       running: liveJobs,
       ready: openQueueRows === null ? null : readyCounts.get(view.lane) ?? 0,
       held: view.hold?.held === true,
-      drained: view.credit.remainingPct !== null && view.credit.remainingPct <= 0,
+      drained: (view.credit.remainingPct !== null && view.credit.remainingPct <= 0) || quotaSpentLanes.has(view.lane),
     };
   }), parseStarvedState(stateText).since, now.getTime(), openQueueRows);
 
@@ -1173,6 +1195,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
     view.health = laneHealthFor({
       lane: view.lane,
       remainingPct: view.credit.remainingPct,
+      drained: quotaSpentLanes.has(view.lane),
       held: view.hold?.held === true,
       heldReason: view.hold?.reason ?? null,
       slotTarget: view.slotTarget,
@@ -1217,9 +1240,9 @@ async function readLaunchFiles(runsDir: string, nowMs: number): Promise<LaunchFi
         if (!info.isFile() || info.size > 4096 || info.mtimeMs > nowMs || nowMs - info.mtimeMs > HELD_LOOKBACK_MS) return;
         const buffer = Buffer.alloc(4096);
         const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-        const line = buffer.toString('utf8', 0, bytesRead).split(/\r?\n/).find(l => l.trim())?.trim() ?? '';
-        const firstLine = scrubSecrets(line).replace(/(?:~\/|\/)[^\s"'<>]*/g, '[path]').slice(0, 300);
-        found.push({ job: name.slice(0, -7), atMs: info.mtimeMs, firstLine });
+        const line = launchVerdictLine(buffer.toString('utf8', 0, bytesRead));
+        const verdict = scrubSecrets(line).replace(/(?:~\/|\/)[^\s"'<>]*/g, '[path]').slice(0, 300);
+        found.push({ job: name.slice(0, -7), atMs: info.mtimeMs, verdict });
       } catch { /* A record removed mid-scan is not a launch. */ }
       finally { await file.close(); }
     }));

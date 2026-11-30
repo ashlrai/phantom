@@ -1,13 +1,13 @@
 import { isAbsolute } from 'node:path';
-import type { BusInboxOptions, listBusInboxAfter } from '../core/fleet/bus-inbox.js';
+import type { BusInboxOptions, scanBusInbox } from '../core/fleet/bus-inbox.js';
 import type { ContextWorkerIO } from '../core/fleet/context-worker-run.js';
 import { runThreadWorker, THREAD_RUN_MAX_BYTE_BUDGET } from '../core/fleet/thread-worker-run.js';
 
 const usage = 'Usage: ashlr fleet thread-run --id <root message id> --snapshot <absolute JSON path> --prompt <absolute text path> --byte-budget <1..65536> [--cwd <absolute existing directory>] [--timeout-ms <1..3600000>] -- <program> [args...]';
 
 export interface ThreadRunIO extends ContextWorkerIO {
-  /** Injectable inbox reader for tests; defaults to the durable local bus inbox. */
-  list?: typeof listBusInboxAfter;
+  /** Injectable inbox scanner for tests; defaults to the durable local bus inbox. */
+  scan?: typeof scanBusInbox;
 }
 
 export async function cmdFleetThreadRun(args: string[], options: BusInboxOptions = {}, io: ThreadRunIO = {}): Promise<number> {
@@ -34,5 +34,5 @@ export async function cmdFleetThreadRun(args: string[], options: BusInboxOptions
       !Number.isSafeInteger(parsed) || parsed < 1 || parsed > THREAD_RUN_MAX_BYTE_BUDGET ||
       (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3600000))) return invalid();
   return runThreadWorker({ id, snapshot, prompt, byteBudget: parsed, argv: args.slice(split + 1), cwd, timeoutMs },
-    options, { stdout: io.stdout, stderr: io.stderr }, { list: io.list });
+    options, { stdout: io.stdout, stderr: io.stderr }, { scan: io.scan });
 }

@@ -7,11 +7,12 @@
  * cursor). `work mine` keeps only letters whose ORIGINAL recipient is the
  * agent; this read is the operator surface the unified inbox's
  * `bus-dead-letter` items and `agents bus status`'s deadLetters probe point
- * at — the same bounded `listBusInboxAfter` live-receipt walk, never a
- * second store. Read-only: no claims, no mutations.
+ * at — the same bounded `scanBusInbox` live-receipt scan every sibling bus
+ * view uses, never a second store. Read-only: no claims, no mutations.
  */
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter } from '../fleet/bus-inbox.js';
-import { agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
+import { groupAddressTopicOf } from '../fleet/bus-group.js';
+import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busReadContains } from './bus-unified.js';
 import { BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, busDeadLetterContainsText, busDeadLetterReason,
   busDeadLetterReport, busDeadLetterSummary, type BusDeadLetterReason, type BusDeadLetterReport } from './bus-dead-letter.js';
@@ -19,9 +20,6 @@ import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 
 /** Letters one page returns at most — the same bound `agents bus inbox --limit` keeps. */
 export const BUS_DEAD_LETTERS_LIMIT_MAX = 100;
-/** The same bounded walk `work mine`'s pending-work sections run: enough pages
- * to reach the store's own row cap, plus one for the short-page proof. */
-const DEAD_LETTERS_MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 
 export interface BusDeadLettersOptions {
   /** Fleet root shared by the bus store and the identity registry. */
@@ -50,12 +48,31 @@ export interface BusDeadLettersOptions {
   excludeFrom?: string;
   /** Keep only letters whose ORIGINAL recipient label the ref resolves to. */
   to?: string;
+  /** Keep only the two-way exchange the `--to` agent and this peer name —
+   * the same pairwise rule `work mine --with`'s deadLetters section and the
+   * reply-thread read's `--with` apply, decided on the report's ORIGINAL
+   * `to`/`from`: one endpoint a label of the `--to` identity, the other a
+   * label of the peer, in either direction. It requires `to` and replaces
+   * the `--to` recipient predicate rather than narrowing it, so both legs
+   * of the exchange list; a report naming no provable original endpoint
+   * pair never lists — unknown stays out, never a widened match. */
+  with?: string;
   /** Keep only letters whose ORIGINAL recipient carries `group:<name>:` —
    * the same raw room prefix every bus read's `--channel` matches. */
   channel?: string;
+  /** Keep only letters whose ORIGINAL recipient is a well-formed
+   * `group:<room>:<topic>` address carrying this exact topic component —
+   * the same `groupAddressTopicOf` match every bus read's `--topic`
+   * applies, composing with `channel` into one room AND one topic while a
+   * report naming an agent address, a bare label or a `group:<room>`
+   * without a topic never matches. The value takes the strict
+   * channel-name grammar; a report proving no group-address recipient
+   * never matches either. */
+  topic?: string;
   /** Keep only letters whose ORIGINAL envelope kind equals the value. */
   bodyKind?: string;
-  /** Cap the returned `letters`; `matched` still reports the filtered total. */
+  /** Cap the returned `letters`; `matched` still reports the filtered total
+   * and `omitted` the filtered rows beyond the shown page. */
   limit?: number;
 }
 
@@ -94,7 +111,11 @@ export interface BusDeadLetterItem {
 
 export type BusDeadLettersResult =
   | { status: 'ok'; source: 'missing' | 'available'; letters: BusDeadLetterItem[];
-      matched: number; truncated: boolean; asOf: string }
+      matched: number; omitted: number; truncated: boolean;
+      /** Damaged retained rows the tolerant scan skipped while reading —
+       * 0 on a clean scan or a verified-absent store, the verified count
+       * otherwise, so a partial letter list never passes as complete. */
+      skipped: number; asOf: string }
   | { status: 'invalid' | 'unavailable' | 'retryable'; reason: string };
 
 interface DeadLetterCandidate {
@@ -113,9 +134,17 @@ const invalid = (reason: string): BusDeadLettersResult => ({ status: 'invalid', 
 /**
  * List the live dead-letter letters, filtered and capped. A verified-missing
  * store reports `source:'missing'` with real zeros; an unreadable one reports
- * `unavailable` — never an empty page pretending health. A scan that cannot
- * reach the store's end reports `retryable`, so `matched` is always the true
- * filtered total, never a partial count.
+ * `unavailable` — never an empty page pretending health. The store is read
+ * through the same tolerant `scanBusInbox` every sibling bus view uses: a
+ * damaged retained row is skipped and counted in `skipped` rather than
+ * failing the whole fleet-wide letter list the way the strict paged read
+ * did — one bad row must not hide every letter that provably never landed.
+ * A damaged file header, unsafe path or invalid clock still answers
+ * `unavailable`, and `matched` is always the true filtered total over the
+ * rows the scan verified, never a partial count — `omitted` the filtered
+ * rows beyond the `--limit` page, the same honest-truncation pair every
+ * other bounded bus list reports (`matched` before the slice, `omitted`
+ * the rest) with `skipped` qualifying the coverage behind both.
  */
 export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDeadLettersResult {
   const nowMs = (options.now ?? Date.now)();
@@ -139,13 +168,34 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
   if (options.reason !== undefined && !(BUS_DEAD_LETTER_REASONS as readonly string[]).includes(options.reason)) {
     return invalid(`--reason must be one of ${BUS_DEAD_LETTER_REASONS.join(', ')}.`);
   }
-
-  const store = inspectBusInbox({ root: options.root, now: () => nowMs });
-  if (store.source === 'missing') {
-    return { status: 'ok', source: 'missing', letters: [], matched: 0, truncated: false, asOf };
+  // The same strict channel-name grammar every bus read's `--topic`
+  // validates; matching itself is the shared `groupAddressTopicOf` parse,
+  // so an unknown topic is an honest empty match, never an error and
+  // never a widened one.
+  if (options.topic !== undefined && !agentChannelNameSchema.safeParse(options.topic).success) {
+    return invalid('--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).');
   }
-  if (store.source !== 'available') {
+  // `with` takes the same printable-label bound every bus `--with` read
+  // validates and binds the `--to` ref into the pairwise exchange — with
+  // no addressed agent there is no exchange for the peer to pair with,
+  // the same refusal the reply-thread read and `fleet bus-follow --with`
+  // apply.
+  if (options.with !== undefined && (typeof options.with !== 'string' ||
+      !/^[\x21-\x7e]{1,128}$/.test(options.with) || options.to === undefined)) {
+    return invalid('--with takes a printable routing label and requires --to.');
+  }
+
+  // One tolerant snapshot scan replaces the strict page walk: it keeps every
+  // live retained receipt in cursor order, skips and counts damaged rows,
+  // and applies the same TTL liveness rule the paged read enforced — so the
+  // candidate set is identical minus the rows no valid letter could parse
+  // from anyway.
+  const scan = scanBusInbox({ root: options.root, now: () => nowMs });
+  if (scan.source === 'unavailable') {
     return { status: 'unavailable', reason: 'Bus store is not readable.' };
+  }
+  if (scan.source === 'missing') {
+    return { status: 'ok', source: 'missing', letters: [], matched: 0, omitted: 0, truncated: false, skipped: 0, asOf };
   }
 
   // Sender/recipient refs resolve through the registry exactly like every
@@ -156,40 +206,43 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
   const fromMatch = options.from === undefined ? undefined : agentRefAddressMatcher(options.from, registry);
   const excludeFromMatch = options.excludeFrom === undefined ? undefined : agentRefAddressMatcher(options.excludeFrom, registry);
   const toMatch = options.to === undefined ? undefined : agentRefAddressMatcher(options.to, registry);
+  // `with` keeps only the two-way exchange the `--to` agent and one peer
+  // name — the same pairwise rule `work mine --with`'s deadLetters section
+  // applies to these same ORIGINAL labels: one endpoint a label of the
+  // `--to` identity (`toMatch`), the other a label of the peer
+  // (`withPeer`), in either direction. Like the reply-thread read it
+  // replaces the `--to` recipient predicate rather than narrowing it, so
+  // both legs of the exchange list; a `group:` room address resolves to
+  // no identity label on either side, so room-addressed reports never
+  // match.
+  const withPeer = options.with === undefined ? undefined : agentRefAddressMatcher(options.with, registry);
+  const withExchange = (() => {
+    if (withPeer === undefined || toMatch === undefined) return undefined;
+    const agentAddress: (value: string) => boolean = toMatch;
+    const peerMatch: (value: string) => boolean = withPeer;
+    return (to: string, from: string) =>
+      (agentAddress(to) && peerMatch(from)) || (peerMatch(to) && agentAddress(from));
+  })();
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
   const sender = (from: string | null): string | null =>
     from === null || registry === undefined ? null : resolveAgent(registry, from)?.handle ?? null;
 
   const candidates: DeadLetterCandidate[] = [];
-  let cursor = 0, finished = false;
-  for (let index = 0; index < DEAD_LETTERS_MAX_PAGES && !finished; index += 1) {
-    const page = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, { root: options.root, now: () => nowMs });
-    if (page.status !== 'ok') {
-      return { status: page.status === 'retryable' ? 'retryable' : page.status === 'invalid' ? 'invalid' : 'unavailable',
-        reason: 'Bus store is not readable.' };
-    }
-    for (const row of page.messages) {
-      const envelope = row.envelope;
-      if (envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
-      const report = busDeadLetterReport(envelope.body);
-      candidates.push({
-        cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
-        id: envelope.id,
-        // The reader decrements ttl to what remains; expiry is a real deadline.
-        expiresAt: nowMs + envelope.ttl,
-        report,
-        summary: busDeadLetterSummary(report),
-        containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
-      });
-    }
-    if (page.messages.length < BUS_INBOX_MAX_READ) { finished = true; break; }
-    if (page.nextCursor <= cursor) {
-      return { status: 'retryable', reason: 'Bus store cursor did not advance.' };
-    }
-    cursor = page.nextCursor;
-  }
-  if (!finished) {
-    return { status: 'retryable', reason: 'Bus store scan exceeded the bounded read.' };
+  for (const row of scan.rows) {
+    const envelope = row.envelope;
+    if (envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
+    const report = busDeadLetterReport(envelope.body);
+    candidates.push({
+      cursor: row.cursor, receivedAt: row.receivedAt, priority: envelope.priority,
+      id: envelope.id,
+      // The scan keeps the stored ttl unrewritten; the remaining budget the
+      // page read reported is ttl minus elapsed receipt time, so expiry
+      // stays the same real deadline under the same frozen clock.
+      expiresAt: nowMs + envelope.ttl - Math.max(0, nowMs - row.receivedAt),
+      report,
+      summary: busDeadLetterSummary(report),
+      containsText: busDeadLetterContainsText(report).toLowerCase().replace(/\s+/g, ' '),
+    });
   }
 
   const filtered = candidates.filter(candidate => {
@@ -203,9 +256,21 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     if (options.bodyKind !== undefined && report?.kind !== options.bodyKind) return false;
     if (channelPrefix !== undefined && (report?.to === null || report?.to === undefined ||
         !report.to.startsWith(channelPrefix))) return false;
+    if (options.topic !== undefined && (report?.to === null || report?.to === undefined ||
+        groupAddressTopicOf(report.to) !== options.topic)) return false;
     if (fromMatch !== undefined && (report?.from === null || report?.from === undefined || !fromMatch(report.from))) return false;
     if (excludeFromMatch !== undefined && (report?.from === null || report?.from === undefined || excludeFromMatch(report.from))) return false;
-    if (toMatch !== undefined && (report?.to === null || report?.to === undefined || !toMatch(report.to))) return false;
+    // `with`+`to` is the exchange read, not a recipient narrowing: the
+    // pairwise verdict on the ORIGINAL routing labels replaces the `--to`
+    // predicate the way the reply-thread read swaps its addressed-to rule,
+    // so both legs of the agent↔peer exchange list — and a report naming
+    // no provable original endpoint pair never lists, the same "unknown
+    // stays out" rule the sender filters keep.
+    if (withExchange !== undefined) {
+      if (report?.to === null || report?.to === undefined || report?.from === null ||
+          report?.from === undefined || !withExchange(report.to, report.from)) return false;
+    } else if (toMatch !== undefined &&
+        (report?.to === null || report?.to === undefined || !toMatch(report.to))) return false;
     return true;
   });
   // The same claim order `work mine`'s deadLetters section lists: priority
@@ -224,5 +289,6 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     summary: candidate.summary,
   }));
   return { status: 'ok', source: 'available', letters, matched: filtered.length,
-    truncated: filtered.length > letters.length, asOf };
+    omitted: filtered.length - letters.length,
+    truncated: filtered.length > letters.length, skipped: scan.skipped, asOf };
 }

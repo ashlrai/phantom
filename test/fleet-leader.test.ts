@@ -1,10 +1,11 @@
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLeader, readFleetLeader } from '../src/cli/fleet-leader.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 const event = (minute: string, rc: number) => `2026-11-02 08:${minute}:00 OPUS-LEADER rc=${rc}`;
 const now = new Date(2026, 10, 2, 9, 0, 0).getTime();
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('ashlr fleet leader', () => {
   it('reads the matching first line for each failure and calculates the streak and age', async () => {
@@ -29,6 +30,22 @@ describe('ashlr fleet leader', () => {
     const report = await readFleetLeader({ readEvents: async () => [event('01', 1), event('02', 0)].join('\n'), readOutput: async () => '', now: now - 3600000 });
     expect(report.failedInRow).toBe(0);
     expect(report.lastOkAgeSeconds).toBeNull();
+  });
+  it('reads the dispatch log and leader outputs under ASHLR_RUNS_DIR', async () => {
+    // fleet leader-health resolves the same two files under the documented
+    // override; the default reader must not keep reaching for ~/.ashlr-runs.
+    vi.stubEnv('ASHLR_RUNS_DIR', '/fleet/runs');
+    const seen: string[] = [];
+    const report = await readFleetLeader({
+      readEvents: async (path: string) => { seen.push(path); return event('01', 1); },
+      readOutput: async (path: string) => { seen.push(path); return 'failure reason\nignored'; },
+      now,
+    });
+    expect(seen).toEqual([
+      join('/fleet/runs', 'queue', 'dispatch-events.log'),
+      join('/fleet/runs', 'leader', 'opus-run-11020801.out'),
+    ]);
+    expect(report.runs[0]).toMatchObject({ status: 'failed', reason: 'failure reason' });
   });
   it('prints plain and JSON output, handles invalid input and dispatch errors', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});

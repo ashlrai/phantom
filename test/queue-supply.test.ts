@@ -66,7 +66,18 @@ describe('buildQueueSupply', () => {
     expect(noQueue.gaps[0]).toBe('The ready queue could not be read.');
     const noLog = supply([lane('claude')], { claude: 4 }, null);
     expect(row(noLog, 'claude')).toMatchObject({ state: 'unknown', ready: 4, starts_per_hour: null, hours_queued: null, supply_low: false });
-    expect(row(noLog, 'claude').reason).toBe('launch window unavailable');
+    expect(row(noLog, 'claude').reason).toContain('launch window unavailable');
+  });
+
+  it('a pool with usage but no burn reading reports idle time as unknown, not time-to-reset', () => {
+    // Measured usage, too few stored readings for a burn (the pools view's
+    // "not enough readings"): idle_hours stays null and the reason says why,
+    // instead of claiming the whole window idles at an unmeasured burn of zero.
+    const data = supply([lane('claude', { usedPct: 40, resetAt: at(84) })], {}, { claude: 6 });
+    const r = row(data, 'claude');
+    expect(r).toMatchObject({ state: 'empty', idle_hours: null, supply_low: false, resets_in_h: 84 });
+    expect(r.verdict).toBe('Claude: 0 jobs queued, 60% left');
+    expect(r.reason).toMatch(/reading|burn/);
   });
 
   it('keeps observed zero starts distinct from an unknown queue duration', () => {
@@ -166,6 +177,36 @@ describe('readers', () => {
       expect(row(await readQueueSupply(opts), pool)).toMatchObject({
         ready: 1, starts_per_hour: 1 / 6, hours_queued: 6,
       });
+    } finally {
+      await rm(runsDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads stored usage samples from the same runs dir as the ledger', async () => {
+    const runsDir = await mkdtemp(join(tmpdir(), 'phantom-queue-supply-'));
+    try {
+      const queue = join(runsDir, 'queue');
+      const pool = 'codex-supply-test';
+      const reset = at(31);
+      await mkdir(queue);
+      await mkdir(join(runsDir, 'metrics'));
+      await writeFile(join(queue, 'status.json'), JSON.stringify({
+        last_tick: at(0), lanes: { [pool]: { running: 0, target: 2 } },
+        // No reported burn: the burn can only come from the stored readings.
+        budget: { [pool]: { weekly_used_pct: 72, observed_at: at(-0.1), reset_at: reset } },
+      }));
+      await writeFile(join(queue, 'ready.tsv'), '');
+      await writeFile(join(runsDir, 'dispatch-events.log'), '');
+      await writeFile(join(runsDir, 'metrics', 'usage-history.json'), JSON.stringify({
+        schema: 'fleet.usage-history.v1',
+        rows: [
+          { pool, used_pct: 40, observed_at: at(-5), reset_at: reset, source: 'test' },
+          { pool, used_pct: 56, observed_at: at(-2.5), reset_at: reset, source: 'test' },
+        ],
+      }));
+      const data = await readQueueSupply({ runsDir, now: () => NOW });
+      // The stored readings fit a ~6.5 %/h burn: 28% left idles about 4.3 h, not the 31 h to reset.
+      expect(row(data, pool)).toMatchObject({ state: 'empty', ready: 0, idle_hours: 4.3 });
     } finally {
       await rm(runsDir, { recursive: true, force: true });
     }

@@ -15,9 +15,9 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, readFileSync, readdirSync, renameSync, realpathSync, unlinkSync, writeFileSync, writeSync, openSync, fstatSync, readSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { NODE_TASK_LIMIT, validNodeTask, nodeTaskArgs, type EmbeddedNodeTask } from './task.js';
-import { type DriveNodes, type JobView, type NodeView, type WithdrawOutcome } from './index.js';
+import { nodeModelLaneCaps, type DriveNodes, type JobView, type NodeView, type WithdrawOutcome } from './index.js';
 import { NODE_HEARTBEAT_MS, validCap } from './state.js';
-import type { RouteAssignment } from './router.js';
+import { NODE_OFFLINE_MS, type RouteAssignment } from './router.js';
 import { LOCAL_LANES, MARKET_LANE_ID, readyEnvelopeSpec, remoteLaneCap } from '../../fleet/unfed-market.js';
 import { scrubSecrets } from '../../util/scrub.js';
 
@@ -46,7 +46,8 @@ export const NODE_BRIDGE_CALL_MS = 12_000;
 export const NODE_BRIDGE_PASS_BUDGET_MS = 25_000;
 
 const JID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const HOST_BOUND = ['RQ-FIX-MAIN-', 'RQ-REL-', 'RQ-DESK-', 'RQ-BATCH-'];
+/** Ready-row prefixes bound to this host: the bridge never offers them to a node, and the offload plan mirrors that. */
+export const NODE_BRIDGE_HOST_BOUND = ['RQ-FIX-MAIN-', 'RQ-REL-', 'RQ-DESK-', 'RQ-BATCH-'];
 const DATA_CLASSES: Record<string, number> = { public: 0, internal: 1, confidential: 2, restricted: 3 };
 /** work_market.py's clearance for a remote built-in executor. */
 const REMOTE_CLEARANCE = 'internal';
@@ -160,14 +161,31 @@ function reservesReadyId(row: ReadyRow): boolean {
 export function planNodeBridge(input: BridgeRouterView & {
   rows: ReadyRow[]; claimed: (job: string) => boolean; now: number; maxPerPass?: number;
 }): { nodes: BridgeNodeView[]; rows: BridgeRowDecision[] } {
-  const live = input.nodes.filter(n => n.live).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
-  const running = (id: string) => input.jobs.filter(j => j.state === 'running' && j.claimedBy === id).length;
+  const joined = input.nodes.filter(n => n.live);
+  const heartbeatAge = (n: NodeView) => n.heartbeatAt > 0 && n.heartbeatAt <= input.now
+    ? input.now - n.heartbeatAt : Infinity;
+  const live = joined.filter(n => n.capacity
+    ? heartbeatAge(n) <= 2 * NODE_HEARTBEAT_MS : heartbeatAge(n) < NODE_OFFLINE_MS)
+    .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
+  const claimsByNode = new Map<string, number>();
+  for (const job of input.jobs) {
+    if (job.state === 'running' && job.claimedBy) {
+      claimsByNode.set(job.claimedBy, (claimsByNode.get(job.claimedBy) ?? 0) + 1);
+    }
+  }
+  const running = (id: string) => claimsByNode.get(id) ?? 0;
   const free = new Map<string, number | null>(live.map(n => [n.nodeId, n.slots === undefined ? null : Math.max(0, n.slots - running(n.nodeId))]));
   // Count the physical host's budget once, including claims held by siblings.
   // Legacy nodes without samples still use their advertised slot bounds.
   const hostOf = (n: NodeView): string => n.capacity?.hostId ?? n.nodeId;
   const hostGroups = new Map<string, NodeView[]>();
   for (const n of live) { const host = hostOf(n); const members = hostGroups.get(host) ?? []; members.push(n); hostGroups.set(host, members); }
+  // An expired heartbeat stops new placement before the session and its claims expire.
+  const hostRunning = new Map<string, number>();
+  for (const node of joined) {
+    const host = hostOf(node);
+    hostRunning.set(host, (hostRunning.get(host) ?? 0) + running(node.nodeId));
+  }
   const hostFree = new Map<string, number | null>();
   const freshCapacity = (node: NodeView) => {
     const sample = node.capacity;
@@ -186,7 +204,7 @@ export function planNodeBridge(input: BridgeRouterView & {
       return member.slots ?? null;
     });
     hostFree.set(host, budgets.every((budget): budget is number => budget !== null)
-      ? Math.max(0, Math.min(...budgets) - members.reduce((sum, m) => sum + running(m.nodeId), 0))
+      ? Math.max(0, Math.min(...budgets) - (hostRunning.get(host) ?? 0))
       : null);
   }
   const reserve = (node: NodeView) => {
@@ -220,7 +238,10 @@ export function planNodeBridge(input: BridgeRouterView & {
     // Older router views lack assignments. Keep their capability-based estimate.
     for (const job of input.jobs) if (job.state === 'pending' || (job.state === 'running' && !job.claimedBy)) take(job.requires);
   }
-  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: n.lanes, caps: n.caps, slots: n.slots ?? null, running: running(n.nodeId), freeSlots: available(n) }));
+  // BridgeNodeView.lanes stays the codex/claude/omlx model-lane subset the
+  // contract pins — NodeView.lanes now reports every advertised capability
+  // lane (community harnesses included), so the subset is recomputed from caps.
+  const nodes = live.map(n => ({ nodeId: n.nodeId, lanes: nodeModelLaneCaps(n.caps), caps: n.caps, slots: n.slots ?? null, running: running(n.nodeId), freeSlots: available(n) }));
   const limit = input.maxPerPass ?? NODE_BRIDGE_MAX_PER_PASS;
   const seen = new Set<string>();
   let planned = 0;
@@ -237,7 +258,7 @@ export function planNodeBridge(input: BridgeRouterView & {
     if (row.invalid) reasons.push(row.invalid);
     else {
       if (seen.has(row.job)) reasons.push('duplicate_row');
-      if (HOST_BOUND.some(p => row.job.startsWith(p))) reasons.push('host_bound_job');
+      if (NODE_BRIDGE_HOST_BOUND.some(p => row.job.startsWith(p))) reasons.push('host_bound_job');
       if (input.claimed(row.job)) reasons.push('local_claim_present');
       if (spec['exclusive'] === true) reasons.push('exclusive');
       if (LOCAL_LANES.has(lane) || LOCAL_LANES.has(row.lane)) reasons.push('local_execution_required');
@@ -353,6 +374,41 @@ export function nodeBridgeReadiness(host: NodeBridgeHost): string | null {
   if (!dispatcher.includes('SKIP_BATCHED') || !dispatcher.includes('LEASE_ORPHANED') ||
       !dispatcher.includes('dispatchd.tick.lock') || !dispatcher.includes('batcher.BATCH_PREFIX')) return 'dispatcher-lease-unsupported';
   return null;
+}
+
+/**
+ * The operator-facing remediation for each `inert` reason a bridge report can
+ * carry, or null for a code this build does not know. `configPath` is the
+ * bridge config path spelled for the operator (contracted to `~` on a default
+ * install); callers pass the same label the help and error text use.
+ */
+export function nodeBridgeInertFix(reason: string | null, configPath = '~/.ashlr/node-bridge.json'): string | null {
+  switch (reason) {
+    case 'bridge-owner-unset':
+      return `Pass --owner <scope> or set "owner" in ${configPath} to name the scope this bridge claims ready rows for.`;
+    case 'bridge-config-invalid':
+      return `${configPath} is not a valid bridge config; it must hold {"enabled": true, "owner": "<scope>"}.`;
+    case 'bridge-disabled':
+      return `Set "enabled": true in ${configPath} for --apply to claim; a dry run already lists what would offload.`;
+    case 'pool-config-invalid':
+      return 'The node pool config (node-pool/config.json under the Phantom home) could not be read; repair or remove it so the bridge can resolve its router.';
+    case 'not-pool-primary':
+      return 'Only the pool primary claims ready rows for nodes; run the bridge on the primary.';
+    case 'owner-not-pool-scope':
+      return 'The --owner scope does not match this pool\'s owner; omit --owner to use the pool scope.';
+    case 'router-unavailable':
+      return 'The node router is unavailable; check the node registry or pool config the bridge reads.';
+    case 'stopped':
+      return 'A KILL/PAUSE marker or queue/NODE_BRIDGE_OFF is present; remove it to let the bridge claim.';
+    case 'queue-absent':
+      return 'No queue/ready.tsv exists on this host; the bridge only runs where the dispatcher queue lives.';
+    case 'dispatcher-absent':
+      return 'No dispatcher is installed at ~/.ashlr-runs/bin/dispatchd.py; install it before bridging ready rows.';
+    case 'dispatcher-lease-unsupported':
+      return 'The installed dispatchd.py predates the lease protocol the bridge needs; update the dispatcher to enable it.';
+    default:
+      return null;
+  }
 }
 
 const LOCK_SCRIPT = `import fcntl,sys,time

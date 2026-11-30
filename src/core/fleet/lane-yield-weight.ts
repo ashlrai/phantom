@@ -5,7 +5,7 @@
  * Per lane and size (a launch row's `size`, else "unknown"), plus a per-lane
  * "all" row, the window is the lane's last 50 launches. A job's merge counts
  * once on its latest launch, and outcome evidence must follow that launch.
- * Exact replays of timestamped launch receipts count once.
+ * Timestamped launch receipts with identical JSON content count once.
  * Rows fold through the fleet's jobs-ledger dialect: reconciler
  * outcome rows keyed by `jobId`/`prUrl`/`outcome`/`status`, `type`/`kind`
  * event spellings, the `pool` lane alias and terminal empty phases
@@ -17,12 +17,14 @@
  *
  * weight = yield / 0.5, clamped to 0.1..2, so a yield of 0.5 is exactly neutral.
  */
+import { canonicalJson } from '../authority/canonical-json.js';
 import { parseLedgerTs } from '../metrics/loop.js';
+import { isNodePoolLedgerRow } from './jobs-ledger-dialect.js';
 import { hasRevertEvidence } from './slot-yield.js';
 
 export const LANE_YIELD_SCHEMA = 'lanes.yield.v1';
-export const YIELD_WINDOW_JOBS = 50;
-export const YIELD_MIN_JOBS = 10;
+const YIELD_WINDOW_JOBS = 50;
+const YIELD_MIN_JOBS = 10;
 /** A known yield at or above this counts as high; below it is low. */
 export const YIELD_HIGH = 0.5;
 export const NEUTRAL_WEIGHT = 1;
@@ -80,6 +82,18 @@ const EVENT_KEYS = ['event', 'type', 'kind'] as const;
 const PHASE_KEYS = ['state', 'outcome', 'status', 'phase', 'result', 'conclusion'] as const;
 const LANE_KEYS = ['lane', 'pool', 'arm'] as const;
 const TS_FIELDS = ['ts', 'timestamp', 'at', 'time', 'mergedAt', 'closedAt', 'recordedAt', 'updatedAt', 'revertedAt', 'reverted_at'] as const;
+/**
+ * RQ-BATCH-* ids are batch-session infrastructure, not jobs: dispatchd runs
+ * related ready lines as one session whose members arrive through
+ * `batch_claim`/`task_outcome` rows, while the session id's own launch/finish
+ * rows carry session-aggregate evidence no single job owns (the bundle
+ * publishes nothing itself; its lines publish on their own). Every sibling
+ * reader — outcome-metrics, lane-reward, the router outcome fold and the
+ * unfed claims fold — skips the prefix; counting the session here would add
+ * a launch that can never merge or finish empty, diluting every batched
+ * lane's yield toward zero.
+ */
+const BATCH_SESSION_PREFIX = 'RQ-BATCH-';
 
 /** Terminal "no work" phases: the fleet's empty-outcome vocabulary (skill-nudge EMPTY_PHASES, launch_precheck _TERMINAL_EMPTY). */
 const EMPTY_PHASES: ReadonlySet<string> = new Set(['DONE-NOOP', 'EMPTY', 'EMPTY_DONE', 'SKIPPED-EMPTY', 'NOOP']);
@@ -132,7 +146,7 @@ const emptyEvidence = (row: Row, event: string | null, phase: string): boolean =
     (FINISH_EVENTS.has(event) && row['empty'] === true)
     || (OUTCOME_EVENTS.has(event) && (row['empty'] === true || EMPTY_PHASES.has(phase))));
 
-export function yieldWeight(yieldRate: number | null): number {
+function yieldWeight(yieldRate: number | null): number {
   if (yieldRate === null) return NEUTRAL_WEIGHT;
   return Math.round(Math.min(WEIGHT_MAX, Math.max(WEIGHT_MIN, yieldRate / YIELD_HIGH)) * 100) / 100;
 }
@@ -151,15 +165,22 @@ export function computeLaneYield(ledger: string | null): LaneYieldReport {
     let row: Row;
     try { const value: unknown = JSON.parse(line); if (!value || typeof value !== 'object' || Array.isArray(value)) continue; row = value as Row; } catch { continue; }
     const id = firstString(row, JOB_KEYS);
-    if (!id) continue;
+    if (!id || id.startsWith(BATCH_SESSION_PREFIX) || isNodePoolLedgerRow(row)) continue;
     const phase = phaseOf(row);
     const event = ledgerEvent(row, phase);
     if (event === 'launch') {
+      if (row.launched === false) continue;
       const lane = firstString(row, LANE_KEYS);
       if (!lane) continue;
       const at = eventTs(row, phase);
       if (at !== null) {
-        const receipt = line.trim();
+        let receipt: string;
+        try {
+          receipt = canonicalJson(row);
+        } catch {
+          // Retain exact-text deduplication for rows that cannot be canonicalized.
+          receipt = line.trim();
+        }
         if (seenLaunchReceipts.has(receipt)) continue;
         seenLaunchReceipts.add(receipt);
       }

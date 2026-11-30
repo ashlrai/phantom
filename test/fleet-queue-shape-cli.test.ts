@@ -19,6 +19,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -114,7 +115,29 @@ it('rejects bad arguments with exit 2 and answers --help', async () => {
     ['--queue-dir', 'relative/path'], ['--queue-dir'], ['--bogus'], ['--json', '--json'],
   ]) expect(await cmdFleetQueueShape(args)).toBe(2);
   expect(err).toHaveBeenCalled();
-  // No args reads the default ~/.ashlr-runs/queue (absent under the test home).
+  // No args reads the default queue under the runs root (absent here).
+  vi.stubEnv('ASHLR_RUNS_DIR', join(root, 'empty-runs'));
+  expect(await cmdFleetQueueShape([])).toBe(0);
+  expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
+});
+
+it('reads <ASHLR_RUNS_DIR>/queue by default; --queue-dir still wins', async () => {
+  const runsDir = join(root, 'runs');
+  const envQueue = join(runsDir, 'queue');
+  await mkdir(envQueue, { recursive: true });
+  await writeFile(join(envQueue, 'ready.tsv'), ready('j-1', 'devin', 'example/side-repo'));
+  await writeFile(join(envQueue, 'slots.json'), JSON.stringify({ devin: slot(2) }));
+  vi.stubEnv('ASHLR_RUNS_DIR', runsDir);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  expect(await cmdFleetQueueShape([])).toBe(0);
+  const out = log.mock.calls.map(call => String(call[0]));
+  expect(out).toContain('devin  ready 1 / target 2 (0.5x)  top: example/side-repo 100%');
+  // An explicit --queue-dir overrides the env default.
+  expect(await cmdFleetQueueShape(['--queue-dir', queueDir])).toBe(0);
+  expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
+  // A relative ASHLR_RUNS_DIR is not honored; the default runs root applies.
+  vi.stubEnv('ASHLR_RUNS_DIR', 'relative/runs');
+  log.mockClear();
   expect(await cmdFleetQueueShape([])).toBe(0);
   expect(log).toHaveBeenCalledWith('queue: missing (ready.tsv)');
 });

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { realHome } from '../real-home.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { isCommsTransport, type CommsTransport, type StandingApproval } from './policy.js';
-import { parseInboxDocument, type InboxMessage } from './triage.js';
+import { MAIL_CLASSES, parseInboxDocument, type InboxMessage, type TriageSummary } from './triage.js';
 
 export interface CommsDraft {
   id: string;
@@ -67,19 +67,55 @@ export interface CommsRunRecord {
   /** The pass's triage depth, verbatim from its report. */
   triage: { kept: number; archived: number; drafted: number; deleted: number };
   sends: CommsRunSend[];
+  /** The pass's per-message triage decisions — one `{id, class, summary}`
+   * per inbox message, verbatim from its report — so the journal says which
+   * mail was kept, archived or drafted, not only how many. Absent on records
+   * written before the field existed: those passes recorded counts only, so
+   * a reader reports the decisions as unknown rather than empty. */
+  summaries?: TriageSummary[];
 }
 
 /** The run journal read: `missing` is a verified-empty store (no pass ever
  * completed); `ok` carries the last readable record, or null when the file
  * exists but holds none — a pass may have run, the record cannot be
- * verified. Unreadable stores throw like every other private read. */
+ * verified. Unreadable stores throw like every other private read.
+ * `skipped` counts the non-blank lines the tolerant fold could not use on
+ * both variants — 0 on a verified-absent journal, the verified damaged-row
+ * count otherwise, so a journal with torn rows never reads as a complete
+ * pass history. */
 export type CommsRunJournal =
-  | { status: 'missing' }
-  | { status: 'ok'; record: CommsRunRecord | null };
+  | { status: 'missing'; skipped: number }
+  | { status: 'ok'; record: CommsRunRecord | null; skipped: number };
 
 export interface InboxRead {
   messages: InboxMessage[];
   rows: Record<string, unknown>[];
+}
+
+/** The drafts log read: the verified records plus the damaged-line count —
+ * the same coverage honesty every bus journal read keeps. `skipped` is the
+ * verified count of non-blank `drafts.jsonl` lines the tolerant fold could
+ * not use (unparseable JSON or a row failing the draft contract), so a
+ * partial read never passes as the complete store; 0 on a clean or absent
+ * log. */
+export interface CommsDraftsRead {
+  drafts: CommsDraft[];
+  skipped: number;
+}
+
+/** The send-log read on the same contract: verified entries plus the
+ * damaged-line count, 0 on a clean or absent log. */
+export interface CommsSendLogRead {
+  entries: SendLogEntry[];
+  skipped: number;
+}
+
+/** The archive dedupe read on the same contract: verified ids plus the
+ * damaged-line count — a skipped row could hide an archived id, so intake
+ * reports the partial coverage rather than pass dedupe off as complete. */
+export interface CommsArchiveIdsRead {
+  ids: Set<string>;
+  skipped: number;
 }
 
 export type ApprovalsReason = 'missing' | 'ok' | 'malformed' | 'symlink' | 'mode' | 'owner' | 'not-file';
@@ -229,6 +265,32 @@ export async function appendArchive(runsDir: string, message: Record<string, unk
   await appendPrivate(runsDir, 'archive.jsonl', JSON.stringify(message));
 }
 
+/** Every id the archive already holds, plus the damaged-line count.
+ * Intake dedupes against it so a re-delivered message can never resurrect
+ * a resolved or bulk-archived row into the pending inbox. Bad lines are
+ * skipped like every append-only log and counted in `skipped` — a skipped
+ * row could hide an archived id, so partial coverage is reported, never
+ * passed off as complete; an absent archive is a verified-empty set, never
+ * an error. */
+export async function readArchiveIds(runsDir: string): Promise<CommsArchiveIdsRead> {
+  const text = await readPrivate(runsDir, 'archive.jsonl');
+  const ids = new Set<string>();
+  if (text === null) return { ids, skipped: 0 };
+  let skipped = 0;
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const id = (parsed as Record<string, unknown>).id;
+        if (typeof id === 'string' && id !== '') { ids.add(id); continue; }
+      }
+      skipped += 1;
+    } catch { skipped += 1; }
+  }
+  return { ids, skipped };
+}
+
 function isDraft(value: unknown): value is CommsDraft {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const draft = value as Record<string, unknown>;
@@ -249,20 +311,26 @@ export async function appendDraft(runsDir: string, draft: CommsDraft): Promise<v
   await appendPrivate(runsDir, 'drafts.jsonl', JSON.stringify(draft));
 }
 
-export async function listDrafts(runsDir: string): Promise<CommsDraft[]> {
+export async function listDrafts(runsDir: string): Promise<CommsDraftsRead> {
   const text = await readPrivate(runsDir, 'drafts.jsonl');
-  if (text === null) return [];
+  if (text === null) return { drafts: [], skipped: 0 };
   // Append-only store: the last record per id wins, so a 'sent' resolution
   // supersedes its 'pending' line and repeated passes cannot duplicate one.
+  // Damaged lines are skipped like every append-only log and counted in
+  // `skipped` — a torn row could be the pending approval or the 'sent'
+  // mark a dedupe relies on, so partial coverage is reported, never
+  // passed off as the complete store.
   const byId = new Map<string, CommsDraft>();
+  let skipped = 0;
   for (const line of text.split('\n')) {
     if (!line) continue;
     try {
       const parsed: unknown = JSON.parse(line);
       if (isDraft(parsed)) byId.set(parsed.id, parsed);
-    } catch { /* skip a bad line */ }
+      else skipped += 1;
+    } catch { skipped += 1; }
   }
-  return [...byId.values()];
+  return { drafts: [...byId.values()], skipped };
 }
 
 export async function appendSendLog(runsDir: string, entry: SendLogEntry): Promise<void> {
@@ -273,10 +341,11 @@ export async function appendSendLog(runsDir: string, entry: SendLogEntry): Promi
   await appendPrivate(runsDir, 'send-log.jsonl', JSON.stringify(entry));
 }
 
-export async function readSendLog(runsDir: string): Promise<SendLogEntry[]> {
+export async function readSendLog(runsDir: string): Promise<CommsSendLogRead> {
   const text = await readPrivate(runsDir, 'send-log.jsonl');
-  if (text === null) return [];
+  if (text === null) return { entries: [], skipped: 0 };
   const entries: SendLogEntry[] = [];
+  let skipped = 0;
   for (const line of text.split('\n')) {
     if (!line) continue;
     try {
@@ -285,11 +354,13 @@ export async function readSendLog(runsDir: string): Promise<SendLogEntry[]> {
         const entry = parsed as Partial<SendLogEntry>;
         if (entry.result === 'sent' && typeof entry.transport === 'string' && isCommsTransport(entry.transport) && typeof entry.recipient === 'string') {
           entries.push(entry as SendLogEntry);
+          continue;
         }
       }
-    } catch { /* skip */ }
+      skipped += 1;
+    } catch { skipped += 1; }
   }
-  return entries;
+  return { entries, skipped };
 }
 
 function isRunSend(value: unknown): value is CommsRunSend {
@@ -308,6 +379,14 @@ function isRunTriage(value: unknown): value is CommsRunRecord['triage'] {
     && typeof triage.drafted === 'number' && typeof triage.deleted === 'number';
 }
 
+function isTriageSummary(value: unknown): value is TriageSummary {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const summary = value as Record<string, unknown>;
+  return typeof summary.id === 'string' && summary.id.length > 0 && summary.id.length <= 128
+    && typeof summary.class === 'string' && (MAIL_CLASSES as readonly string[]).includes(summary.class)
+    && typeof summary.summary === 'string';
+}
+
 function isRunRecord(value: unknown): value is CommsRunRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
@@ -316,7 +395,9 @@ function isRunRecord(value: unknown): value is CommsRunRecord {
     && (record.lane === null || typeof record.lane === 'string')
     && typeof record.laneReason === 'string'
     && isRunTriage(record.triage)
-    && Array.isArray(record.sends) && record.sends.every(isRunSend);
+    && Array.isArray(record.sends) && record.sends.every(isRunSend)
+    && (record.summaries === undefined
+      || (Array.isArray(record.summaries) && record.summaries.every(isTriageSummary)));
 }
 
 /** Append one completed pass to the run journal. The record is the pass's
@@ -328,19 +409,24 @@ export async function appendRunRecord(runsDir: string, record: CommsRunRecord): 
 }
 
 /** The last readable run record. Bad lines are skipped like every other
- * append-only log; a file with no valid record returns `record: null`. */
+ * append-only log and counted in `skipped` — a torn row could be the pass
+ * that ran, so partial coverage is reported rather than folded into a
+ * complete pass history. A file with no valid record returns
+ * `record: null`. */
 export async function readRunJournal(runsDir: string): Promise<CommsRunJournal> {
   const text = await readPrivate(runsDir, 'runs.jsonl');
-  if (text === null) return { status: 'missing' };
+  if (text === null) return { status: 'missing', skipped: 0 };
   let record: CommsRunRecord | null = null;
+  let skipped = 0;
   for (const line of text.split('\n')) {
     if (!line) continue;
     try {
       const parsed: unknown = JSON.parse(line);
       if (isRunRecord(parsed)) record = parsed;
-    } catch { /* skip a bad line */ }
+      else skipped += 1;
+    } catch { skipped += 1; }
   }
-  return { status: 'ok', record };
+  return { status: 'ok', record, skipped };
 }
 
 export async function appendOwnerNotice(runsDir: string, notice: OwnerThreadNotice): Promise<void> {

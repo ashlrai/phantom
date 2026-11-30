@@ -10,7 +10,7 @@ const credit = (leftPct: number | null, resetAt: string | null = '2026-11-22T12:
 });
 const lane = (name: string, over: Partial<FleetLaneView> = {}): FleetLaneView => ({
   lane: name, queueDepth: 0, liveJobs: 0, mergesPerHour: null, startsInWindow: null, credit: credit(50),
-  slotTarget: 4, hold: null, health: { verdict: 'ok', reason: '' } as FleetLaneView['health'], ...over,
+  slotTarget: 4, hold: null, health: { state: 'ok', reason: '', number: null }, ...over,
 });
 const snapshot = (lanes: FleetLaneView[], openRows: number | null = 0): FleetLaneSnapshot => ({
   lanes,
@@ -44,10 +44,18 @@ describe('lane supply verdicts', () => {
     expect(report.alarm).toBeNull();
   });
 
-  it('says out of usage until the reset for a 100% pool, even with free slots', () => {
+  it('reports zero launchable slots and the reset for an exhausted pool below target', () => {
     const [row] = buildLaneSupply(snapshot([lane('codex', { credit: credit(0, '2026-11-21T06:30:00Z') })]), null, NOW).lanes;
-    expect(row).toMatchObject({ verdict: 'out-of-usage', usedPct: 100, hoursToReset: 18.5 });
+    expect(row).toMatchObject({ verdict: 'out-of-usage', freeSlots: 0, target: 4, running: 0, usedPct: 100, hoursToReset: 18.5 });
     expect(row!.text).toBe('codex out of usage until 2026-11-21 06:30 UTC');
+  });
+
+  it('trusts the lane badge drained verdict when the credits meter is spent but the percent reads high', () => {
+    const [row] = buildLaneSupply(snapshot([lane('codex-personal', {
+      credit: credit(76),
+      health: { state: 'drained', reason: 'drained: credit is spent, nothing launched here would run', number: 0 },
+    })]), null, NOW).lanes;
+    expect(row).toMatchObject({ verdict: 'out-of-usage', freeSlots: 0, leftPct: 76 });
   });
 
   it('reports a held lane as held and never as idle', () => {
@@ -78,6 +86,12 @@ describe('lane supply verdicts', () => {
     expect(report.lanes[0]!.text).toBe('claude open supply: 6 free slots, 68% left, 12 open rows wait');
     expect(report.idle).toEqual([]);
     expect(report.alarm).toBeNull();
+  });
+
+  it.each(['codex-local', 'omlx'])('keeps the idle alarm for %s when only open work waits', local => {
+    const report = buildLaneSupply(snapshot([lane(local, { credit: credit(68) })], 12), null, NOW);
+    expect(report.lanes[0]).toMatchObject({ verdict: 'idle-with-usage-left', leftPct: 68 });
+    expect(report.idle).toEqual([local]);
   });
 
   it('withholds the idle alarm when lane-open supply is unknown despite a known empty lane queue', () => {

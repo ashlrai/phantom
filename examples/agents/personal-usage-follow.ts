@@ -35,7 +35,7 @@ type Sample = { type: 'sample'; sampledAt: string; resource: CodexAccountResourc
 
 // The collector follows symlinks within sessions. Refuse them before calling it
 // so a personal sessions tree cannot redirect ordinary reads to another home.
-function readPersonal(opts: NonNullable<Parameters<typeof collectCodexSessionUsages>[0]>): CodexSessionUsage[] {
+function readPersonal(opts: NonNullable<Parameters<typeof collectCodexSessionUsages>[0]> = {}): CodexSessionUsage[] {
   const home = opts.env?.['CODEX_HOME_ALT'];
   if (!home) throw new Error();
   let visited = 0;

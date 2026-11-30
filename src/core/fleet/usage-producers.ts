@@ -16,9 +16,9 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ledgerRows, readText } from './empty-cause.js';
 
-export const USAGE_PRODUCERS_SCHEMA = 'fleet.usage-producers.v1';
+const USAGE_PRODUCERS_SCHEMA = 'fleet.usage-producers.v1';
 export const USAGE_PRODUCERS_DEFAULT_HOURS = 6;
-export const USAGE_PRODUCERS_MAX_HOURS = 168;
+const USAGE_PRODUCERS_MAX_HOURS = 168;
 const HOUR = 3_600_000;
 /** Outcome rows this far back still say whether a PR published inside the window merged. */
 const OUTCOME_LOOKBACK_HOURS = 72;
@@ -45,7 +45,7 @@ export interface UsageProducer {
   prs_merged: number | Unknown;
 }
 
-export interface UsageProducerGap { producer: string; reason: string }
+interface UsageProducerGap { producer: string; reason: string }
 
 export interface UsageProducersReport {
   schema: typeof USAGE_PRODUCERS_SCHEMA;
@@ -61,7 +61,7 @@ export interface UsageProducersReport {
 /** One outside loop's log text, or null when it could not be read. */
 export interface LoopRecord { name: string; log: string | null; hasLedger: boolean }
 
-export interface UsageProducersInput {
+interface UsageProducersInput {
   /** Contents of metrics/jobs.jsonl, or null when unreadable. */
   ledger: string | null;
   loops: readonly LoopRecord[];
@@ -229,7 +229,7 @@ export function usageProducersText(report: UsageProducersReport): string[] {
 }
 
 /** Names of outside loops found in the runs dir: every `<loop>-ledger.tsv` and every `<loop>.log`. */
-export async function findLoops(runsDir: string): Promise<{ name: string; hasLedger: boolean }[]> {
+async function findLoops(runsDir: string): Promise<{ name: string; hasLedger: boolean }[]> {
   let names: string[];
   try { names = await readdir(runsDir); } catch { return []; }
   const found = new Map<string, boolean>();

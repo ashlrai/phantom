@@ -16,9 +16,8 @@ function maybeCount(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-/** Parse dispatcher observations without I/O. */
-export function parseIdleLanes(statusJson: string): IdleLane[] {
-  const data: unknown = JSON.parse(statusJson);
+/** Parse an already-decoded status document without I/O. */
+export function parseIdleLanesDoc(data: unknown): IdleLane[] {
   const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
@@ -39,4 +38,9 @@ export function parseIdleLanes(statusJson: string): IdleLane[] {
     }
   }
   return lanes;
+}
+
+/** Parse dispatcher observations without I/O. */
+export function parseIdleLanes(statusJson: string): IdleLane[] {
+  return parseIdleLanesDoc(JSON.parse(statusJson));
 }

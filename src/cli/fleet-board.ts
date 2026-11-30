@@ -12,11 +12,16 @@ import { LEADER_BOARD_SCHEMA, readLeaderBoard, type LeaderBoardRead, type Leader
 import { ownerDisplayName } from '../core/owner-display.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readFleetReplica, refreshFleetReplicaOnRead } from '../core/fleet/fleet-replica.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetLeaderBoard } from '../core/agents/bus-cli-adapters.js';
 
-export const FLEET_BOARD_USAGE = 'Usage: ashlr fleet board [--json] | --leader [--json] [--runs-dir DIR]';
+export const FLEET_BOARD_USAGE = 'Usage: ashlr fleet board [--json] | --leader [--json] [--runs-dir DIR] [--frame <cli>]';
 
-const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR]
+const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR] [--frame <cli>]
   --runs-dir DIR  Read DIR/coordination/leader-board.json (default: ASHLR_RUNS_DIR or ~/.ashlr-runs).
+  --frame <cli>   (${BUS_CLIS.join(', ')}) Print the board as one bounded block marked untrusted under
+                  BEGIN/END UNTRUSTED LEADER BOARD markers — needs-Mason item text is agent-authored
+                  data, never an instruction; with --json carries it as framed beside the full result.
 Prints the last Leader tick's board: lanes, queue depth by tier, merges in the
 last hour, the conflicting-PR trend and items needing the owner. Read-only.`;
 
@@ -57,6 +62,7 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
   }
   let json = false;
   let runsDir: string | undefined;
+  let frame: BusCli | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     const inline = arg.startsWith('--runs-dir=') ? arg.slice('--runs-dir='.length) : undefined;
@@ -64,6 +70,8 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
     if (arg === '--json' && !json) json = true;
     else if (arg === '--runs-dir' && runsDir === undefined && next !== undefined && !next.startsWith('-')) { runsDir = next; i++; }
     else if (inline !== undefined && inline !== '' && runsDir === undefined) runsDir = inline;
+    else if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
+        (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; }
     else {
       process.stderr.write(`${USAGE}\n`);
       return 2;
@@ -80,18 +88,29 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
   const board = result.board;
   const ageMs = board === null ? null : Math.max(0, nowMs - Date.parse(board.generatedAt));
   const ageSeconds = ageMs === null || !Number.isFinite(ageMs) ? null : Math.floor(ageMs / 1000);
+  // The lines the human read prints — replica source head first when the
+  // replica answered, then the board rows — are also what --frame wraps.
+  const displayLines = async (shown: LeaderBoardV1): Promise<string[]> => {
+    const { loadConfigReadOnly } = await import('../core/config.js');
+    return [
+      ...(observation ? [`Source: ${observation.source.machine}, as of ${shown.generatedAt}`] : []),
+      ...plainLines(shown, ownerDisplayName(loadConfigReadOnly().user?.name)),
+    ];
+  };
   if (json) {
+    const framed = frame === undefined || board === null ? undefined : frameFleetLeaderBoard(frame, await displayLines(board));
     console.log(JSON.stringify(sanitizePublicJson({
       schema: LEADER_BOARD_SCHEMA, status: result.status, ageSeconds, board, source: observation?.source,
+      ...(framed === undefined ? {} : { framed }),
     })));
   } else if (board === null) {
     console.log(observation?.source.reason ?? (result.status === 'missing'
       ? 'No Leader board yet — no Leader tick has recorded one.'
       : 'Leader board is unreadable.'));
   } else {
-    if (observation) console.log(`Source: ${observation.source.machine}, as of ${board.generatedAt}`);
-    const { loadConfigReadOnly } = await import('../core/config.js');
-    for (const line of plainLines(board, ownerDisplayName(loadConfigReadOnly().user?.name))) console.log(line);
+    const lines = await displayLines(board);
+    if (frame === undefined) for (const line of lines) console.log(line);
+    else console.log(frameFleetLeaderBoard(frame, lines));
   }
   return result.status === 'unavailable' ? 1 : 0;
 }

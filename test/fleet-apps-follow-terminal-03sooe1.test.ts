@@ -27,7 +27,7 @@ it.each(['completed', 'failed', 'cancelled'] as const)('stops on %s and resumes 
   expect(sleep).not.toHaveBeenCalled();
   expect(output()).toHaveLength(3);
   expect(output()[1].event).toMatchObject({ kind: 'apps-watch.summary.v1', outcome });
-  expect(output()[2]).toEqual({ type: 'summary', reason: 'invocation_finished', delivered: 2, nextCursor: 2, outcome });
+  expect(output()[2]).toEqual({ type: 'summary', reason: 'invocation_finished', delivered: 2, nextCursor: 2, skipped: 0, outcome });
   expect(readAppsRecoveryHistory(dir, output()[2].nextCursor, 100, id).events).toMatchObject([{ cursor: 3, kind: 'apps-watch.observation.v1' }]);
 });
 

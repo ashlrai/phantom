@@ -17,6 +17,7 @@ import type { FleetOrgTree } from './org-tree.js';
 import type { ResourceLedgerV1 } from './runs-resource-ledger.js';
 import type { LeaderBoardRead } from './leader-board.js';
 import type { FleetQueueV1 } from './runs-parked-queue.js';
+import { parseRepoPriorities, readAppliedRepoPriorities, type RepoPriority } from './repo-market.js';
 
 const MAX_BYTES = 1024 * 1024;
 const PEER_BYTES = 16 * 1024;
@@ -57,6 +58,7 @@ interface FleetReplica {
   queue: FleetQueueV1;
   grant: { id: string; seq: number; host: string } | null;
   peers: PeerReport[];
+  repoPriorities?: Record<string, RepoPriority> | null;
 }
 interface Cache {
   leader: string;
@@ -178,7 +180,7 @@ function parseReplica(value: unknown): FleetReplica {
         (!replica.grant || typeof replica.grant.id !== 'string' || !Number.isSafeInteger(replica.grant.seq) || replica.grant.host !== replica.machine))) {
     throw new Error('Invalid fleet replica');
   }
-  return replica;
+  return { ...replica, repoPriorities: parseRepoPriorities(replica.repoPriorities) };
 }
 
 /** The existing SSH account authenticates the exchange; the sender's report is observational, not admission evidence. */
@@ -210,7 +212,8 @@ export async function serveFleetReplica(envelope: { report?: unknown }): Promise
   const policy = displayStandingPolicy();
   const replica = parseReplica(sanitizePublicJson({ schema: 'fleet.replica.v1', role: 'leader', machine, generatedAt,
     map, usage, live, board, queue: { ...queue, stuck },
-    grant: policy ? { id: policy.grantId, seq: policy.grantSeq, host: machine } : null, peers: fleetPeerReports() }));
+    grant: policy ? { id: policy.grantId, seq: policy.grantSeq, host: machine } : null, peers: fleetPeerReports(),
+    repoPriorities: readAppliedRepoPriorities() }));
   if (Buffer.byteLength(JSON.stringify(replica)) + 1 > MAX_BYTES) throw new Error('Fleet replica exceeds its size limit');
   return replica;
 }
@@ -234,20 +237,38 @@ export function readFleetReplica(now = Date.now()): { source: FleetReplicaSource
   let replica: FleetReplica | null = null;
   try { replica = parseReplica(cache?.replica); } catch { /* no valid observation */ }
   const asOf = replica?.generatedAt ?? null;
-  const age = asOf && validStamp(cache?.receivedAt)
-    ? Math.max(0, now - Date.parse(asOf), now - Date.parse(cache.receivedAt)) : null;
+  const receivedAt = validStamp(cache?.receivedAt) ? Date.parse(cache.receivedAt) : null;
+  const clockMovedBack = receivedAt !== null && receivedAt > now;
+  const age = asOf && receivedAt !== null && !clockMovedBack
+    ? Math.max(now - Date.parse(asOf), now - receivedAt) : null;
   const stale = age === null || age > FRESH_MS;
   return { source: {
     machine: replica?.machine ?? leader, via: 'leader-replica', asOf,
     ageSeconds: age === null ? null : Math.floor(age / 1000), stale,
-    reason: stale ? `leader unreachable since ${cache?.receivedAt ?? 'never reached'}` : null,
+    reason: clockMovedBack ? 'leader replica receipt is ahead of the worker clock'
+      : stale ? `leader unreachable since ${cache?.receivedAt ?? 'never reached'}` : null,
   }, replica: stale ? null : replica };
+}
+/** Why `status` has no leader to report. This describes the replica this
+ * computer reads, never whether a leader exists: a pool primary serves the
+ * snapshot to workers instead of reading one, and every other unconfigured
+ * computer learns the `sync --leader` command that saves an alias. */
+function noLeaderReason(): string {
+  try {
+    if (readPoolConfig()?.role === 'primary') {
+      return 'This computer is the pool primary: it serves the fleet snapshot to workers rather than reading a replica.';
+    }
+  } catch { /* an unreadable pool config leaves the generic answer */ }
+  return 'This computer has no fleet leader configured to read a replica from. ' +
+    'Save an approved SSH alias with: phm node replica sync --leader <alias> ' +
+    '(docs/NODE-ROUTER.md#one-fleet-across-enrolled-macs).';
 }
 export function fleetReplicaStatus(now = Date.now()) {
   const leader = configuredFleetLeader();
   const cache = leader ? readCache(leader) : null;
   return { leader, source: readFleetReplica(now)?.source ?? null, receivedAt: cache?.receivedAt ?? null,
-    lastAttemptAt: cache?.lastAttemptAt ?? null, lastError: cache?.lastError ?? null };
+    lastAttemptAt: cache?.lastAttemptAt ?? null, lastError: cache?.lastError ?? null,
+    reason: leader === null ? noLeaderReason() : null };
 }
 
 export function readFleetLiveReplica(now = Date.now()): FleetLiveSnapshotV1 | null {
@@ -289,7 +310,8 @@ export async function syncFleetReplica(options: { leader?: string; claims?: read
   if (!leader) return fleetReplicaStatus();
   const cache = readCache(leader);
   const now = Date.now();
-  if (!options.force && cache && now - Date.parse(cache.lastAttemptAt) < SYNC_MS) return fleetReplicaStatus();
+  const attemptAge = cache ? now - Date.parse(cache.lastAttemptAt) : null;
+  if (!options.force && attemptAge !== null && attemptAge >= 0 && attemptAge < SYNC_MS) return fleetReplicaStatus();
   const root = poolDirectory();
   const next: Cache = { leader, lastAttemptAt: new Date(now).toISOString(), lastError: null,
     receivedAt: cache?.receivedAt ?? null, replica: cache?.replica ?? null };

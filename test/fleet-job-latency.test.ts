@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ it('reads observations from real local Git calls and reports a held index lock',
   const git = async (...args: string[]) => (await defaultGitRunner('git', args, { cwd })).code;
   const home = await mkdtemp(join(tmpdir(), 'phantom-git-observations-home-'));
   vi.stubEnv('HOME', home);
+  vi.stubEnv('ASHLR_RUNS_DIR', undefined);
   try {
     expect(await git('init', '-q')).toBe(0);
     expect(await git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--allow-empty', '-m', 'initial')).toBe(0);
@@ -83,6 +84,25 @@ it('reads the production ledger dialects: enqueue arrival, PUBLISHED/published p
   // publish→merged is measurable even though no ci_start/ci_complete exists.
   const merge = mergeQueueLatency(text);
   expect(merge.phases.find(p => p.phase === 'open_to_merge')).toMatchObject({ total_seconds: 150, measured_jobs: 1, missing_jobs: 1 });
+});
+
+it('excludes non-execution receipts without losing recorded timings for the same job', () => {
+  const rows = [
+    { job: 'RQ-SKIPPED', event: 'outcome', state: 'DONE-NOOP', launched: false, ts: '2026-01-01T00:00:00Z' },
+    { job: 'RQ-A', event: 'launch', ts: '2026-01-01T00:00:10Z' },
+    { job: 'RQ-A', event: 'finish', ts: '2026-01-01T00:00:20Z' },
+    { job: 'RQ-A', event: 'publish', ts: '2026-01-01T00:00:30Z' },
+    { job: 'RQ-A', event: 'claim', launched: false, ts: '2026-01-01T00:00:40Z' },
+    { job: 'RQ-A', event: 'merged', ts: '2026-01-01T00:00:50Z' },
+  ];
+  const ledger = rows.map(row => JSON.stringify(row)).join('\n');
+  const jobs = jobLatency(ledger);
+  const merges = mergeQueueLatency(ledger);
+  for (const report of [jobs, merges]) expect(report).toMatchObject({ jobs: 1, ignored_events: 0 });
+  expect(jobs.phases.find(p => p.phase === 'worker'))
+    .toMatchObject({ total_seconds: 10, measured_jobs: 1, missing_jobs: 0 });
+  expect(merges.phases.find(p => p.phase === 'open_to_merge'))
+    .toMatchObject({ total_seconds: 20, measured_jobs: 1, missing_jobs: 0 });
 });
 
 it('uses terminal verdicts even when earlier fields carry publish or unknown states', () => {
@@ -175,15 +195,26 @@ it('reports measured local Git operations and exact cross-lane overlaps only', a
 });
 
 const event = (event: string, ts: string | null) => ({ job: 'attempt-1', event, ts });
-it('counts exact dated Git-operation replays once in the contention report', async () => {
+it('counts dated Git-operation replays once even when JSON serialization changes', async () => {
   const lockFailure = JSON.stringify({ event: 'git_operation', machine: 'mac-a', lane: 'work',
     operation: 'index.lock', ts: '2026-01-01T00:00:01Z', elapsed_ms: 110, failed: true });
   const original = [(await readFile(gitFixture, 'utf8')).trimEnd(), lockFailure].join('\n');
   const datedReceipts = original.split('\n').filter(line => line.includes('"git_operation"') && line.includes('"ts"'));
   expect(datedReceipts).toHaveLength(6);
 
-  const replayed = [original, ...datedReceipts.map(line => `  ${line}  `)].join('\n');
+  const reordered = datedReceipts.map(line =>
+    JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(line)).reverse())));
+  const replayed = [original, ...datedReceipts.map(line => `  ${line}  `), ...reordered].join('\n');
   expect(jobLatency(replayed)).toEqual(jobLatency(original));
+});
+
+it('preserves repeated Git-operation measurements without a timestamp', () => {
+  const receipt = JSON.stringify({ event: 'git_operation', machine: 'mac-a', lane: 'work',
+    operation: 'fetch', elapsed_ms: 900, retries: 2 });
+  const operations = jobLatency([receipt, receipt].join('\n')).git_contention?.machines?.[0]?.lanes[0]?.operations;
+  expect(operations?.find(op => op.operation === 'fetch')).toMatchObject({
+    timed_samples: 2, retries: { samples: 2, total: 4 }, concurrent_retries: { samples: null, total: null },
+  });
 });
 
 const start = '2026-01-01T00:00:00Z', end = '2026-01-01T00:01:00Z';
@@ -257,6 +288,96 @@ it('uses batch claims to separate attempts while requiring a launch for worker t
   }
   expect(mergeQueueLatency(text).phases.find(phase => phase.phase === 'open_to_merge'))
     .toMatchObject({ total_seconds: 60, measured_jobs: 1, missing_jobs: 0 });
+});
+
+it('withholds latency across a solo re-claim inside a measured span', () => {
+  const text = [
+    event('launch', start),
+    event('finish', '2026-01-01T00:01:30Z'),
+    event('claim', '2026-01-01T00:01:45Z'),
+    event('publish', '2026-01-01T00:02:00Z'),
+    event('merged', '2026-01-01T00:03:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  const report = jobLatency(text);
+  // worker ended before the re-claim: still one clean attempt.
+  expect(report.phases.find(p => p.phase === 'worker'))
+    .toMatchObject({ total_seconds: 90, measured_jobs: 1, missing_jobs: 0 });
+  // publish_wait contains the re-claim: the publish may belong to attempt two.
+  expect(report.phases.find(p => p.phase === 'publish_wait'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+  // The re-claim precedes the PR span, so open_to_merge stays measured.
+  expect(mergeQueueLatency(text).phases.find(p => p.phase === 'open_to_merge'))
+    .toMatchObject({ total_seconds: 60, measured_jobs: 1, missing_jobs: 0 });
+});
+
+it('withholds timings when a solo re-claim ties a non-launch start boundary', () => {
+  const text = [
+    event('launch', start),
+    event('checkout_complete', end),
+    event('claim', end),
+    event('finish', '2026-01-01T00:01:30Z'),
+    event('publish', '2026-01-01T00:02:00Z'),
+    event('claim', '2026-01-01T00:02:00Z'),
+    event('merged', '2026-01-01T00:03:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  expect(jobLatency(text).phases.find(phase => phase.phase === 'model'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+  expect(mergeQueueLatency(text).phases.find(phase => phase.phase === 'open_to_merge'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+});
+
+it('keeps a claim stamped with its own launch inside post-queue spans', () => {
+  const text = [
+    event('claim', start),
+    event('launch', start),
+    event('checkout_complete', '2026-01-01T00:00:30Z'),
+    event('finish', '2026-01-01T00:01:30Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  const report = jobLatency(text);
+  expect(report.phases.find(p => p.phase === 'checkout'))
+    .toMatchObject({ total_seconds: 30, measured_jobs: 1, missing_jobs: 0 });
+  expect(report.phases.find(p => p.phase === 'worker'))
+    .toMatchObject({ total_seconds: 90, measured_jobs: 1, missing_jobs: 0 });
+});
+
+it('keeps queue wait measured across claims inside the admission span', () => {
+  const text = [
+    event('enqueue', start),
+    event('claim', '2026-01-01T00:00:05Z'),
+    event('claim', '2026-01-01T00:00:10Z'),
+    event('launch', '2026-01-01T00:00:20Z'),
+    event('finish', '2026-01-01T00:01:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  const report = jobLatency(text);
+  expect(report.phases.find(p => p.phase === 'queue_wait'))
+    .toMatchObject({ total_seconds: 20, measured_jobs: 1, missing_jobs: 0 });
+  expect(report.phases.find(p => p.phase === 'worker'))
+    .toMatchObject({ total_seconds: 40, measured_jobs: 1, missing_jobs: 0 });
+});
+
+it.each([null, 'bad-date'])('withholds post-queue phase timings when a claim timestamp is %s', timestamp => {
+  const text = [
+    event('enqueue', start),
+    event('claim', timestamp),
+    event('launch', '2026-01-01T00:00:20Z'),
+    event('finish', '2026-01-01T00:01:00Z'),
+    event('publish', '2026-01-01T00:02:00Z'),
+    event('merged', '2026-01-01T00:03:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  const report = jobLatency(text);
+  expect(report.phases.find(p => p.phase === 'queue_wait'))
+    .toMatchObject({ total_seconds: 20, measured_jobs: 1, missing_jobs: 0 });
+  for (const name of ['worker', 'publish_wait']) {
+    expect(report.phases.find(p => p.phase === name))
+      .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
+  }
+  expect(mergeQueueLatency(text).phases.find(p => p.phase === 'open_to_merge'))
+    .toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
 });
 
 it.each([null, 'bad-date'])('withholds phase timings when a launch timestamp is %s', timestamp => {
@@ -424,4 +545,27 @@ it('exposes versioned pulse JSON and plain text, including unreadable ledgers an
   expect(await cmdPulse(['merge-latency', '--jobs'])).toBe(2);
   expect(await cmdPulse(['merge-latency', '--json', '--json'])).toBe(2);
   expect(await cmdPulse(['merge-latency', '--help'])).toBe(0);
+});
+
+it('reads metrics/jobs.jsonl under ASHLR_RUNS_DIR for both latency reports', async () => {
+  const runs = await mkdtemp(join(tmpdir(), 'phantom-job-latency-runs-'));
+  try {
+    await mkdir(join(runs, 'metrics'), { recursive: true });
+    await writeFile(join(runs, 'metrics', 'jobs.jsonl'), [
+      { job: 'attempt-1', event: 'enqueue', ts: '2026-01-01T00:00:00Z' },
+      { job: 'attempt-1', event: 'launch', ts: '2026-01-01T00:00:10Z' },
+      { job: 'attempt-1', event: 'finish', ts: '2026-01-01T00:01:00Z' },
+      { job: 'attempt-1', event: 'publish', ts: '2026-01-01T00:01:30Z' },
+      { job: 'attempt-1', outcome: 'MERGED', mergedAt: '2026-01-01T00:04:00Z' },
+    ].map(row => JSON.stringify(row)).join('\n'));
+    vi.stubEnv('ASHLR_RUNS_DIR', runs);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetJobLatency(['--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'fleet.job-latency.v1', known: true, jobs: 1 });
+    expect(await cmdPulse(['merge-latency', '--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'pulse.merge-latency.v1', known: true, jobs: 1 });
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(runs, { recursive: true, force: true });
+  }
 });

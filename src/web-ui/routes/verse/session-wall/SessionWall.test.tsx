@@ -181,7 +181,7 @@ it('opens a card as the whole conversation, sends a reply aimed at it, and comes
   expect(document.activeElement).not.toBe(box);
   fireEvent.change(box, { target: { value: 'Keep the diff small.' } });
   fireEvent.keyDown(box, { key: 'Enter' });
-  await waitFor(() => expect(sentToInbox(fetch)).toEqual([{ text: '@RQ-A Keep the diff small.', source: 'Phantom desktop' }]));
+  await waitFor(() => expect(sentToInbox(fetch)).toEqual([{ text: '@RQ-A Keep the diff small.', source: 'Phantom desktop', requestId: expect.stringMatching(/^req-/) }]));
   expect(await screen.findByText(/In the Leader's inbox\./)).toBeTruthy();
   expect(pane.openPane).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Live log' }));
@@ -263,7 +263,7 @@ it('offers no reply box to a finished session, and writes to the leader as the L
   expect(screen.queryByRole('button', { name: 'Live log' })).toBeNull();
   fireEvent.change(box, { target: { value: 'How is the fleet?' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  await waitFor(() => expect(sentToInbox(fetch)).toEqual([{ text: 'How is the fleet?', source: 'Phantom desktop' }]));
+  await waitFor(() => expect(sentToInbox(fetch)).toEqual([{ text: 'How is the fleet?', source: 'Phantom desktop', requestId: expect.stringMatching(/^req-/) }]));
   expect(pane.openPane).not.toHaveBeenCalled();
 });
 
