@@ -949,7 +949,7 @@ terminal `outcome`, the safe `cursor` resume point and a 200-record bound
 reported as `limit`, so an MCP-connected agent waits for mail without a
 poll loop or a stdio stream.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
-[--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3]
+[--from <agent>] [--exclude-from <agent>] [--to <agent>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>]` lists wake
 hints for the agent — addressed under any spelling that resolves to its
@@ -980,7 +980,16 @@ spelling of one identity through the same matcher and exact-label
 fallback `--from` applies — composing with `--from` so a sender both
 included and excluded matches nothing — so "everyone's wakes except the
 noisy bot's" is one filtered read, and `matched` stays the count the
-whole filter set accepts. `--with` keeps only the two-way exchange the
+whole filter set accepts. `--to` keeps only hints addressed to one ref —
+the same `agentRefAddressMatcher` identity-label rule `--from` applies
+on the sender side, so a handle, `agent:<handle>`, stable id or alias
+matches every label of that identity and an unresolvable ref keeps
+exact-label matching — decided on the hint's own `to` label inside the
+queue-tail match, so it needs no referent resolution and composes with
+the addressee scope and every other filter: under `--all` it answers
+"which hints is agent X being paged with" in one fleet read, and on the
+addressed read it intersects the agent's own addressing, so a different
+addressee is an honest empty page. `--with` keeps only the two-way exchange the
 addressee and one peer name — the same pairwise rule `inbox --with`,
 `agents conversations --with` and `phm messages --with` apply, decided
 on the hint row's own `to`/`from` endpoints: the `to` must be an
