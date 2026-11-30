@@ -49,7 +49,8 @@ phm node measure [--json] (print the measured --capacity sample for phm node bea
 phm node task-digest --task-part <text> [--task-part <text>...] [--json] (print the --task-sha256 digest for embedded task text)
 phm node route --capacity <file>... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <p,p>] [--json] (node, provider, model scoring; --outcomes-ledger derives lane merge tallies from metrics/jobs.jsonl)
 phm node self-update [--owner <scope>] [--target <x.y.z>] [--json] (plan only: per-node phm version drift)
-phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)`;
+phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)
+phm node contributor [join|status|leave] [--json] (planned public compute enrollment; broker not deployed — prints the plan and today's real paths)`;
 
 /** Usage lines for the given extra verbs, in command-list order. */
 function extraUsageLines(...verbs: string[]): string {
@@ -189,6 +190,12 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}` : ''}`);
     for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
     return init?.status === 'error' ? 1 : 0;
+  }
+  // `contributor` is the planned public compute enrollment surface (a plan,
+  // not a registry verb): it answers before the fleet parser and before the
+  // dispatcher --help, so `contributor --help` prints its own usage.
+  if (args[0] === 'contributor') {
+    return (await import('./node-contributor.js')).cmdNodeContributor(args.slice(1));
   }
   const fleetVerb = NODE_FLEET_VERBS.find(verb => verb === args[0]);
   if (args.includes('--help') || args.includes('-h')) {

@@ -60,6 +60,27 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   // non-authoritative shadow observation, not a check of the ref's code.
   'pr-topology.yml',
 ]);
+// The PR-side analogue of NON_CHECK_MASTER_WORKFLOWS: basenames of
+// workflows whose pull_request checkout can never prove the analyzed
+// head, so their runs on a PR head branch are not head-check evidence.
+// Both members check out actions/checkout with no `ref:` key: on
+// pull_request the runner's default is the event merge commit, never
+// the head, so checkoutRefsVerify can never pass and every one of their
+// PR runs returns null from logs() -- freshness 'unknown' (or 'stale'
+// when the advisory workflow's frozen head_sha trails the current head,
+// since perf-budget fires only on open/reopen/ready_for_review, never on
+// synchronize). Both workflows are advisory and not required checks;
+// their merge-commit smoke was never head evidence and its failures
+// could never be attributed anyway. Their schedule, dispatch and
+// master-push runs still count as master evidence, where an unpinned
+// checkout does resolve to the head. The exclusion is deliberately
+// narrow like the master set: a workflow that could prove the head --
+// or one the list has never seen -- still counts, so an unrecognized
+// advisory workflow fails toward unknown, the safe direction.
+const NON_CHECK_PR_WORKFLOWS = new Set([
+  'perf-budget.yml',
+  'install-smoke.yml',
+]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
 // PR-head runs that are not checks of the ref. `pr-topology.yml` checks
@@ -676,6 +697,11 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   // metrics script outside ci.yml; its step definition is likewise a
   // direct input alongside the script's import closure.
   '.github/scripts/ci-release-metrics.mjs': ['.github/workflows/release-flow-metrics.yml'],
+  // unrelated-pr-recover.yml's "Test and recover" step likewise runs
+  // outside ci.yml on the */20 schedule and dispatch; its step
+  // definition is a direct input alongside the script's import closure
+  // (node builtins only, so the closure adds nothing).
+  '.github/scripts/ci-unrelated-recover.mjs': ['.github/workflows/unrelated-pr-recover.yml'],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1518,12 +1544,25 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   // metrics pass marks masterKnown false and leaves every open PR
   // freshness-unknown until the next weekly run.
   'ci-release-metrics.mjs': '(release-metrics)',
+  // unrelated-pr-recover.yml's "Test and recover" step pairs a
+  // `node --test` companion with `node .github/scripts/ci-unrelated-
+  // recover.mjs` behind a `set -euo pipefail` preamble on the */20
+  // schedule and dispatch runs: its abort paths (`recover abort
+  // reason=...`) print one line and exit 1, so without the group every
+  // failed recovery pass marks masterKnown false and leaves every
+  // open PR freshness-unknown until the next cron tick.
+  'ci-unrelated-recover.mjs': '(unrelated-recover)',
 };
 const CI_SCRIPT_GATE_FILES = new Set(Object.keys(CI_SCRIPT_GATES).map(base => `.github/scripts/${base}`));
 const CI_STEP_GROUP = /^##\[group\]Run(?:\s+(.*))?$/;
 const CI_STEP_END = /^##\[endgroup\]$/;
 const CI_STEP_META = /^(?:shell|env)\s*:/;
 const CI_STEP_NODE_TEST = /^node\s+--test(?:\s|$)/;
+// `set -euo pipefail`-style option lines are shell preambles: they invoke
+// no command, so they cannot hide which helper a step runs. Steps like
+// unrelated-pr-recover.yml's lead their run block with one before the
+// node --test companion and the gate script.
+const CI_STEP_SET_OPTIONS = /^set\s+[-+][a-zA-Z]+(?:\s+[A-Za-z][A-Za-z-]*)?\s*$/;
 const CI_STEP_GATE = /^node\s+\.github\/scripts\/([A-Za-z0-9][A-Za-z0-9._-]*\.mjs)(?=\s|$)/;
 const CI_STEP_FAILED = /^##\[error\]Process completed with exit code \d+\.$/;
 
@@ -1565,14 +1604,15 @@ function parseCiScriptGateFailures(log: string): Failure[] {
   let suppressed = false;
   let recent: string[] = [];
   const noteScriptLine = (line: string) => {
-    if (line === '' || CI_STEP_NODE_TEST.test(line)) return;
+    if (line === '' || CI_STEP_NODE_TEST.test(line) || CI_STEP_SET_OPTIONS.test(line)) return;
     const match = CI_STEP_GATE.exec(line);
     const names = match === null ? undefined : CI_SCRIPT_GATES[match[1]!];
     if (names === undefined) { disqualified = true; return; }
     bases.add(match![1]!);
   };
   // A step attributes to a gate only when its script lines name exactly one
-  // whitelisted helper; node --test companions and blank lines are allowed.
+  // whitelisted helper; node --test companions, set option preambles and
+  // blank lines are allowed.
   const resolveGate = (): { file: string; names: string } | null => {
     const base = !disqualified && bases.size === 1 ? [...bases][0]! : null;
     return base === null ? null : { file: `.github/scripts/${base}`, names: CI_SCRIPT_GATES[base]! };
@@ -3338,9 +3378,11 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       continue;
     }
     // Advisory and shadow workflows that cannot prove the head are not
-    // check evidence: they neither verify nor stale the PR. A branch left
-    // with only those runs has no head-verifiable check.
-    const checkRuns = runs.filter(run => prRunIsHeadEvidence(run));
+    // check evidence: they neither verify nor stale the PR. perf-budget
+    // and install-smoke are excluded on every event; their schedule and
+    // dispatch runs still count as master evidence. A branch left with
+    // only those runs has no head-verifiable check.
+    const checkRuns = runs.filter(run => prRunIsHeadEvidence(run) && !NON_CHECK_PR_WORKFLOWS.has(workflowBaseName(run.path)));
     if (checkRuns.length === 0) {
       freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'no-head-verifiable-runs' });
       continue;

@@ -530,13 +530,18 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         try { const raw = flags.get('--host-stats')!; hostStats = raw.length <= 128 * 1024 ? JSON.parse(raw) : null; } catch { hostStats = null; }
         if (!isHostStats(hostStats)) throw new UsageError('bad-host-stats', 'Host stats must be a numeric host observation.', 'Use the node worker to collect host stats.');
       }
-      // --capacity is the documented `$(phm node measure)` paste, so a bad value
-      // is a usage error naming the flag — never the masked store failure a
-      // bare JSON.parse or shape Error would surface as downstream.
+      // --capacity is the documented `$(phm node measure)` paste. An empty
+      // value is that paste with a producer that printed nothing — measure
+      // exits 1 without output on a hold the sample cannot express — so it
+      // carries no sample and the beat proceeds without one, the same
+      // empty-means-absent contract the optional list flags follow. Any other
+      // bad value is a usage error naming the flag — never the masked store
+      // failure a bare JSON.parse or shape Error would surface as downstream.
       let capacity: NodeCapacitySample | undefined;
-      if (flags.has('--capacity')) {
+      const capacityRaw = flags.get('--capacity');
+      if (capacityRaw !== undefined && capacityRaw !== '') {
         let parsed: unknown;
-        try { parsed = JSON.parse(flags.get('--capacity')!); }
+        try { parsed = JSON.parse(capacityRaw); }
         catch {
           throw new UsageError('bad-capacity', '--capacity must be one JSON object.',
             'Run: phm node measure, then pass its output unchanged: --capacity "$(phm node measure)". Omit --capacity when measure exits 1.');

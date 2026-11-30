@@ -145,6 +145,18 @@ describe('phm node capacity and route', () => {
     expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route',
       error: { code: 'usage', fix: 'Run: phm node route --help' } });
   });
+
+  it('capacity --json success keeps the envelope around the versioned document', async () => {
+    const lines = capture();
+    expect(await cmdNodeCapacity(['--json'])).toBe(0);
+    const out = lastJson(lines);
+    expect(out).toMatchObject({ schemaVersion: 1, command: 'capacity',
+      schema: 'phantom.node-capacity.v1' });
+    // The document's own fields stay top-level, so stdout captured to a file
+    // still parses as a capacity document for `phm node route --capacity`.
+    const { parseNodeCapacityDoc } = await import('../src/core/drive/nodes/capacity-model.js');
+    expect(parseNodeCapacityDoc(out)).not.toBeNull();
+  });
 });
 
 describe('phm node dispatcher and bridge', () => {

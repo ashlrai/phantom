@@ -219,6 +219,13 @@ describe('the conflict proxy and tier counts are pure', () => {
     ].join('\n');
     expect(queueDepthByTier(readyRowsForDepth(text))).toEqual({ frontier: 1, work: 1, mid: 1 });
   });
+
+  it('resolves spec-less rows through the router-queue envelope for tier depth', () => {
+    const text = 'RQ-ENV\tphantom\tNOT-A-LANE\twork\tprompt.md\nRQ-OPEN\tphantom\t\tfast\tprompt.md';
+    expect(queueDepthByTier(readyRowsForDepth(text))).toEqual({ fast: 1 });
+    const routerQueue = '- READY RQ-ENV (preferred_lane=devin): spec\n';
+    expect(queueDepthByTier(readyRowsForDepth(text, routerQueue))).toEqual({ work: 1, fast: 1 });
+  });
 });
 
 describe('phm fleet board --leader', () => {

@@ -49,6 +49,23 @@ leave probable-flake and update-branch readiness unreachable. The exclusion is d
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails
 toward unknown, never toward clean.
+The PR side applies the same idea one level down: runs of workflows whose
+`pull_request` checkout can never prove the analyzed head are not
+head-check evidence at all. `perf-budget.yml` and `install-smoke.yml`
+check out `actions/checkout` with no `ref:` key, so on `pull_request` the
+runner's default is the event merge commit — never the head — and every
+their PR run reads unverifiable (`unknown`, or `stale` while the
+advisory workflow's frozen `head_sha` trails the current head, since
+perf-budget fires only on open, reopen and ready_for_review, never on
+synchronize). Both are advisory, non-required checks whose merge-commit
+smoke was never head evidence; their runs are dropped before the
+per-workflow dedup and head comparison, and a branch left with no check
+runs reads the same `missing-or-capped-runs` unknown as an unreadable
+list. Their schedule, dispatch and master-push runs still count as
+master evidence, where an unpinned checkout does resolve to the head.
+Like the master set the exclusion is deliberately narrow: a workflow
+that could prove the head — or one the list has never seen — still
+counts, so an unrecognized advisory workflow fails toward unknown.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`
@@ -59,7 +76,10 @@ dependency-audit job), recording `actions/checkout` steps whose resolved
 `with: ref:` input is the analyzed head in every checkout group of the log.
 Every Git SHA echo and source-binding receipt in the same job log must
 identify the analyzed head, even when both forms of proof appear together.
-A later conflicting receipt invalidates earlier matching proof. For jobs
+A later conflicting receipt invalidates earlier matching proof. A checkout
+step after a matching direct receipt requires fresh proof of the revision,
+either a subsequent direct receipt or checkout ref echoes that pin every
+checkout step to the analyzed head. For jobs
 using checkout ref echoes as proof, the ref must equal the analyzed head exactly. An
 unpinned checkout (which falls back to the event's merge commit on pull
 requests), a non-SHA ref or a second checkout of anything else leaves the
@@ -114,6 +134,15 @@ a master failure. A run record that includes `run_attempt` is read at
 `.../attempts/<n>/jobs` so a newer attempt cannot replace the observed
 one; a missing attempt keeps the run-level job list, and an invalid
 attempt reads unknown. A workflow whose conclusion is `failure` is also
+a verdict. Verified master failures still contribute evidence. A missing log for a job that
+reached a verdict still makes the run's logs unusable. `skipped` and `neutral` conclusions are
+deliberate non-verdicts. Jobs with either conclusion are omitted before
+checkout verification and log retrieval, so their output cannot supply a
+test verdict and missing logs do not invalidate sibling evidence.
+A workflow whose conclusion is `failure` is also
+deliberate non-verdicts. The analyzer skips their job logs, so neither log
+output nor log availability affects failure evidence or freshness. A workflow
+whose conclusion is `failure` is also
 incomplete when it lists no failed job, including when it lists no jobs
 at all. A passing job in such a workflow cannot supply master pass
 evidence for a flake rerun.
@@ -545,8 +574,9 @@ script's `console.error` line plus the runner's
 `##[error]Process completed with exit code` step marker -- no vitest,
 TAP, typecheck or report shape names them. GitHub wraps each `run:`
 step in a `##[group]Run <script>` block, so the analyzer attributes the
-marker to the step's script when every script line is a `node --test`
-invocation or one whitelisted gate script, all gate lines naming the
+marker to the step's script when every script line is a `set` option
+preamble, a `node --test` invocation or one whitelisted gate script,
+all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
 `ci-green-reuse`, `ci-mcp-selection`, `ci-os-paths` and
@@ -758,6 +788,30 @@ binding helper it calls); because the workflow never runs on
 `pull_request` heads these are always master-observed shared-baseline
 groups that queue a master fix, and like the other non-test identities
 they can never resolve through a vitest pass line.
+
+The unrelated-pr-recover workflow joins the helper gates through the
+same `##[group]Run` step tracking.
+`.github/workflows/unrelated-pr-recover.yml` runs on the */20 schedule
+and dispatch on master tips (never `pull_request`); its "Test and
+recover" step leads with `set -euo pipefail`, then pairs a `node
+--test .github/tests/ci-unrelated-recover.test.mjs` companion with `node
+.github/scripts/ci-unrelated-recover.mjs`. The script's abort paths
+print a single `recover abort reason=<reason>` line and exit 1, and a
+companion-test failure prints spec-reporter output (`✖`/`ℹ`, no TAP
+`not ok` line) no failure shape owns, so without the group every failed
+recovery pass marked `masterKnown` false and left every open PR
+freshness-unknown until the next cron tick. Whitelisting
+`ci-unrelated-recover.mjs` as `(unrelated-recover)` lets the
+helper-gate parser attribute the marker: `uses:` steps (checkout,
+cache), mixed commands, cancelled and passing steps stay
+unattributed, a vitest `FAIL` line in the step's output still
+suppresses the group, and the `set` preamble qualifies because it
+invokes no command. The group's dependency set is the workflow step
+definition plus the script's import closure (node builtins only); because
+the workflow never runs on `pull_request` heads these are always
+master-observed shared-baseline groups that queue a master fix, and
+like the other non-test identities they can never resolve through a
+vitest pass line.
 
 Two unaffected fresh PRs at distinct head commits sharing a failure produce
 `queue-master-fix` and a ready brief. Head SHAs compare case-insensitively.

@@ -152,6 +152,21 @@ describe('standalone join installed-CLI candidates', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('prints a paste-ready re-join that keeps the node, owners, caps, slots and --watch', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // --slots 4 proves the hint carries the advertised bound through, the
+      // same profile-restore rule dropped.restore's command follows; --watch
+      // is the standalone keep-alive every join fix on this path names.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--slots', '4'],
+        { store, phmVersion: () => null, providerLanes: () => [], installedClis: () => ['aider'] });
+      expect(code).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('phm node join --node laptop --owner acme --caps aider --slots 4 --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('does not claim sign-in lanes to keep when the sign-in probe found none', async () => {
     const lines = capture();
     try {

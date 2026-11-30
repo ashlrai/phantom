@@ -56,6 +56,10 @@ const REBASE_BATCH_RE = /^RQ-REBASE-BATCH-([A-Z0-9][A-Z0-9._-]*?)-((?:\d{1,7}-)*
 /** queuegen retries a failed dirty rebase as `<base id>-retry<N>`; the suffix is attempt noise. */
 const RETRY_SUFFIX_RE = /-retry\d+$/i;
 const KEYED_JOB_ID = /^(?:id|job|job[._-]?id|task|name)=\s*/i;
+const KEYED_STATUS = /^(?:status|state)=\s*/i;
+/** Queued conflict rows. In-flight and historical statuses stay out; a row
+ * with no status cell is still a queued export. Parked rows always count. */
+const QUEUED_CONFLICT_STATUSES = new Set(['READY', 'QUEUED', 'WAITING', 'BLOCKED', 'HOLD', 'HELD']);
 
 export interface LeaderBoardLane {
   lane: string;
@@ -167,18 +171,28 @@ export function readyRowsForDepth(text: string, routerQueue?: string): { status:
 export function conflictingPrIds(readyTsvText: string): Set<string> {
   const prs = new Set<string>();
   let idColumn: number | null = null;
+  let statusColumn = -1;
   for (const raw of readyTsvText.split('\n')) {
     if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
     const cells = raw.trimEnd().split('\t').map(cell => cell.trim());
     const header = readyTsvHeader(cells);
     if (header !== null) {
       idColumn = header.indexOf('id');
+      statusColumn = header.indexOf('status');
       continue;
     }
     const first = cells[0] ?? '';
+    const positionalStatus = KNOWN_STATUSES.has(first.toUpperCase()) || parkedCell(first);
+    const keyed = first.includes('=');
+    const status = idColumn !== null ? (statusColumn >= 0 ? cells[statusColumn] : undefined)
+      : keyed ? cells.find(cell => KEYED_STATUS.test(cell))?.replace(KEYED_STATUS, '')
+      : positionalStatus ? first : undefined;
+    // A later draft counted only READY. That drops waiting, blocked and held
+    // rows an earlier draft still requires, so those queued statuses stay.
+    if (status && !QUEUED_CONFLICT_STATUSES.has(status.toUpperCase()) && !parkedCell(status)) continue;
     const id = idColumn !== null ? cells[idColumn]
-      : first.includes('=') ? cells.find(cell => KEYED_JOB_ID.test(cell))
-      : KNOWN_STATUSES.has(first.toUpperCase()) || parkedCell(first) ? cells[1]
+      : keyed ? cells.find(cell => KEYED_JOB_ID.test(cell))
+      : positionalStatus ? cells[1]
       : first;
     const jobId = (id?.replace(KEYED_JOB_ID, '') ?? '').replace(RETRY_SUFFIX_RE, '');
     const batch = REBASE_BATCH_RE.exec(jobId);
