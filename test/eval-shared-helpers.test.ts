@@ -8,6 +8,7 @@ import {
   parseStrictEvalFlags,
   writeEvalJsonOutput,
 } from '../src/cli/eval-cli-helpers.js';
+import { cmdEval } from '../src/cli/eval.js';
 import { assertValidEvalLanes } from '../src/core/eval/agent-output.js';
 import {
   asRecord,
@@ -152,6 +153,7 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
     expect(() => assertValidEvalLanes([{ lane: '', model: 'm1', runner }])).toThrow(/invalid or duplicate/);
     expect(() => assertValidEvalLanes([{ lane: 'local', model: 'm1', runner }, { lane: 'local', model: 'm1', runner }])).toThrow(/invalid or duplicate/);
   });
+
 });
 
 describe('src/cli/eval-cli-helpers', () => {
@@ -173,6 +175,11 @@ describe('src/cli/eval-cli-helpers', () => {
     expect(parseStrictEvalFlags(['--dataset'], spec).usageError).toBe('--dataset requires a value');
     expect(parseStrictEvalFlags(['--dataset', '--json'], spec).usageError).toBe('--dataset requires a value');
     expect(parseStrictEvalFlags(['toString'], spec).usageError).toBe('unknown argument: toString');
+  });
+
+  it('does not dispatch Object.prototype properties as eval subcommands', async () => {
+    expect(await cmdEval(['toString'])).toBe(2);
+    expect(await cmdEval(['constructor'])).toBe(2);
   });
 
   it('writes pretty JSON with trailing newline and reports failures cleanly', () => {
