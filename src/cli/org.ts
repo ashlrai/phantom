@@ -251,8 +251,31 @@ export async function cmdOrg(argv: string[]): Promise<number> {
         }
         const missing = member === undefined && machine === undefined ? '--member and --machine'
           : member === undefined ? '--member' : '--machine';
+        // member is the identity the join asserts, and org.toml is the only
+        // place machine ids are declared (`phm org show` lists members, not
+        // machines), so a missing --member names the member→machine pairs the
+        // file holds. When the org declares exactly one member on one machine —
+        // or --machine was given and exactly one member declares that id — the
+        // runnable command is unambiguous and printed like the --machine fix.
+        if (member === undefined) {
+          if (machine === undefined && org.members.length === 1 && org.members[0]!.machines.length === 1) {
+            const only = org.members[0]!;
+            throw new OrgError(`join needs ${missing} — this org.toml declares one member on one machine; run: ${formatOrgJoinCommand(only.id, only.machines[0]!.id, laneArgs)}`);
+          }
+          if (machine !== undefined) {
+            const owners = org.members.filter((m) => m.machines.some((x) => x.id === machine));
+            if (owners.length === 1) {
+              throw new OrgError(`join needs --member — '${machine}' is declared under ${owners[0]!.id}; run: ${formatOrgJoinCommand(owners[0]!.id, machine, laneArgs)}`);
+            }
+          }
+          const declared = org.members.map((m) => `${m.id} (${m.machines.map((x) => x.id).join(', ') || 'no machines'})`).join(', ');
+          const undeclared = machine !== undefined && !org.members.some((m) => m.machines.some((x) => x.id === machine))
+            ? ` Machine '${machine}' is not declared under any member.` : '';
+          const ask = machine === undefined ? 'Pass --member <id> and --machine <id>.' : 'Pass --member <id>.';
+          throw new OrgError(`join needs ${missing}. This org.toml declares: ${declared}.${undeclared} ${ask}`);
+        }
         const detail = row === undefined
-          ? (member === undefined ? '' : ` Unknown member ${member}. This org.toml declares: ${org.members.map((m) => m.id).join(', ')}.`)
+          ? ` Unknown member ${member}. This org.toml declares: ${org.members.map((m) => m.id).join(', ')}.`
           : row.machines.length === 0 ? ` ${member} declares no machines in org.toml; ask the leader to add one before join.`
           : ` ${member} declares machines: ${row.machines.map((x) => x.id).join(', ')} — pass --machine <id>.`;
         throw new OrgError(`join needs ${missing}.${detail}`);
