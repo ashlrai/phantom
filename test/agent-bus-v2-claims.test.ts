@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +26,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
+
+/** Tear one retained inbox row's envelope — valid JSON, valid snapshot header,
+ * one damaged row: exactly what the tolerant scan skips and counts. */
+function damageBusInboxRow(root: string, index: number): void {
+  const file = join(root, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ envelope: unknown }> };
+  snapshot.rows[index]!.envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+}
 
 const acquire = (claimKey: string, owner = 'dot-main', leaseMs = 600_000, opId = 'op-1', root = tempDir('v2claim-'), now = NOW) =>
   executeBusClaimBody({ kind: 'work.claim', op: 'acquire', claimKey, owner, leaseMs }, opId, { root, now });
@@ -999,7 +1008,7 @@ describe('claimBusWorkJob', () => {
     const first = claimBusWorkJob({ root, now: NOW, job: 'RQ-C', owner: 'worker-1', leaseMs: 600_000, id: 'op-c1' });
     if (first.status !== 'acquired') throw new Error('expected acquired');
     const second = claimBusWorkJob({ root, now: NOW, job: 'RQ-C', owner: 'worker-2', leaseMs: 600_000, id: 'op-c2' });
-    expect(second).toEqual({ status: 'conflict',
+    expect(second).toEqual({ status: 'conflict', skipped: 0,
       job: { id: 'RQ-C', owner: 'agent-1', repo: 'a/b', title: 'Job RQ-C', status: 'queued',
         postId: 'w-post-RQ-C', statusId: null, to: 'leaders', provider: 'devin',
         claimKeys: ['queue:RQ-C'], updatedAt: NOW },
@@ -1120,12 +1129,41 @@ describe('claimBusWorkJob', () => {
     expect(appendBusInbox({ id: 'w-noprovider', from: 'agent-1', to: 'leaders', priority: 'P2',
       ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
     expect(claimBusWorkJob({ root, now: NOW, job: 'RQ-NP', owner: 'w', leaseMs: 1_000 }))
-      .toEqual({ status: 'refused', reason: 'work-feed-missing-provider' });
+      .toEqual({ status: 'refused', reason: 'work-feed-missing-provider', skipped: 0 });
     // A damaged inbox snapshot makes the feed unavailable, never a guessed claim.
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), 'corrupt');
     expect(claimBusWorkJob({ root, now: NOW, job: 'RQ-NP', owner: 'w', leaseMs: 1_000 }))
       .toEqual({ status: 'unavailable', reason: 'work-feed-unavailable' });
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
+  });
+
+  it('carries the tolerant scan\'s damaged-row count on every feed-resolved outcome', () => {
+    const root = tempDir('v2jobclaim-');
+    postWork(root, 'RQ-SK', ['queue:RQ-SK']);
+    postWork(root, 'RQ-SK-DONE', ['queue:RQ-SK-DONE']);
+    postStatus(root, 'RQ-SK-DONE', 'done');
+    // An opaque note is the row torn below: the work jobs still project and
+    // the claim proceeds, but every outcome reports the row the scan skipped
+    // — a skipped work.status could have moved the job out of the open set.
+    appendBusInbox({ id: 'sk-note', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'opaque' } }, { root, now: () => NOW });
+    damageBusInboxRow(root, 3);
+    expect(claimBusWorkJob({ root, now: NOW, job: 'RQ-SK', owner: 'worker-1', leaseMs: 600_000 }))
+      .toMatchObject({ status: 'acquired', skipped: 1 });
+    expect(claimBusWorkJob({ root, now: NOW, job: 'RQ-SK-DONE', owner: 'w', leaseMs: 1_000 }))
+      .toMatchObject({ status: 'refused', reason: 'job-not-open', skipped: 1 });
+    expect(claimBusWorkJob({ root, now: NOW, job: 'RQ-SK', owner: 'worker-2', leaseMs: 600_000 }))
+      .toMatchObject({ status: 'conflict', skipped: 1 });
+    // A refused feed still reports the damaged rows its scan proved.
+    const refused = tempDir('v2jobclaim-');
+    const post = { kind: 'work.post', jobId: 'RQ-NP', title: 'T', repo: 'a/b', claimKeys: ['queue:RQ-NP'] };
+    expect(appendBusInbox({ id: 'sk-np', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: post }, { root: refused, now: () => NOW }).status).toBe('posted');
+    appendBusInbox({ id: 'sk-note2', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'opaque' } }, { root: refused, now: () => NOW });
+    damageBusInboxRow(refused, 1);
+    expect(claimBusWorkJob({ root: refused, now: NOW, job: 'RQ-NP', owner: 'w', leaseMs: 1_000 }))
+      .toMatchObject({ status: 'refused', reason: 'work-feed-missing-provider', skipped: 1 });
   });
 });
 
@@ -1186,9 +1224,9 @@ describe('claimNextBusWorkJob', () => {
     postWork(root, 'RQ-DONE', ['queue:RQ-DONE'], 'a/b');
     postStatus(root, 'RQ-DONE', 'done');
     const result = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000 });
-    expect(result).toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0 });
+    expect(result).toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0, skipped: 0 });
     const dry = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000, jobId: 'RQ-EMPTY' });
-    expect(dry).toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+    expect(dry).toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
   });
 
   it('narrows the candidate set with the feed filters', () => {
@@ -1206,7 +1244,7 @@ describe('claimNextBusWorkJob', () => {
       .toMatchObject({ status: 'acquired', job: { id: 'RQ-FILTER-C' } });
     // A ref no announcement addresses is an honest empty, never a widened claim.
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, to: 'agent:ghost' }))
-      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
     // Repo and contains narrow the same way the feed filters do.
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, repo: 'C/D' }))
       .toMatchObject({ status: 'acquired', job: { id: 'RQ-FILTER-B', repo: 'c/d' } });
@@ -1248,11 +1286,11 @@ describe('claimNextBusWorkJob', () => {
     ]) {
       expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
         to: 'agent:atlas', with: 'bee', ...filters }))
-        .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+        .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
     }
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
       to: 'agent:atlas', with: 'ghost' }))
-      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+      .toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
     // With no addressed agent there is no exchange for the peer to bind.
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, with: 'bee' }))
       .toEqual({ status: 'invalid', reason: 'invalid-with', attempted: 0 });
@@ -1273,7 +1311,7 @@ describe('claimNextBusWorkJob', () => {
     // jobs are not candidates, so the counts stay observed, never guessed.
     const dry = claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
       excludeAnnouncer: 'agent-1', announcer: 'agent-1' });
-    expect(dry).toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0 });
+    expect(dry).toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
     // agent-10's job survives an agent-1 exclusion: exact-label matching, not a
     // prefix, so a near-miss label never widens the drop.
     const near = claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000,
@@ -1318,12 +1356,31 @@ describe('claimNextBusWorkJob', () => {
     expect(appendBusInbox({ id: 'wn-noprovider', from: 'agent-1', to: 'leaders', priority: 'P2',
       ttl: 86_400_000, body: post }, { root, now: () => NOW }).status).toBe('posted');
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000 }))
-      .toEqual({ status: 'refused', reason: 'work-feed-missing-provider', attempted: 0 });
+      .toEqual({ status: 'refused', reason: 'work-feed-missing-provider', attempted: 0, skipped: 0 });
     // A damaged inbox snapshot makes the feed unavailable, never a guessed claim.
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), 'corrupt');
     expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000 }))
       .toEqual({ status: 'unavailable', reason: 'work-feed-unavailable', attempted: 0 });
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
+  });
+
+  it('reports the candidate scan\'s damaged-row count on acquired and empty verdicts', () => {
+    const root = tempDir('v2jobnext-');
+    postWork(root, 'RQ-SK-A', ['queue:RQ-SK-A'], 'a/b', 'leaders', NOW - 2_000);
+    postWork(root, 'RQ-SK-B', ['queue:RQ-SK-B'], 'a/b', 'leaders', NOW - 1_000);
+    // The torn row is opaque traffic: both jobs still project, but every
+    // verdict says the candidate set was scanned over one damaged row — a
+    // skipped work.post could have announced work the scan never saw.
+    appendBusInbox({ id: 'skn-note', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'opaque' } }, { root, now: () => NOW });
+    damageBusInboxRow(root, 2);
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 600_000 }))
+      .toMatchObject({ status: 'acquired', attempted: 1, job: { id: 'RQ-SK-B' }, skipped: 1 });
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 600_000 }))
+      .toMatchObject({ status: 'acquired', job: { id: 'RQ-SK-A' }, skipped: 1 });
+    // The drained well is only proven over the rows the tolerant scan verified.
+    expect(claimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 600_000 }))
+      .toEqual({ status: 'empty', candidates: 2, held: 2, attempted: 0, skipped: 1 });
   });
 });
 
@@ -1358,12 +1415,14 @@ describe('waitClaimNextBusWorkJob', () => {
       ttl: 86_400_000, body: { kind: 'work.status', jobId: 'RQ-WAIT-DONE', status: 'done' } },
       { root, now: () => NOW });
     expect(await waitClaimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, waitMs: 30 }))
-      .toEqual({ status: 'timeout' });
+      .toEqual({ status: 'timeout', skipped: 0 });
     const controller = new AbortController();
     const waiting = waitClaimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, waitMs: 10_000 },
       controller.signal);
     controller.abort();
-    expect(await waiting).toEqual({ status: 'cancelled' });
+    // The first poll completes before the abort lands, so the cancelled end
+    // state still carries the proven coverage of that finished scan.
+    expect(await waiting).toEqual({ status: 'cancelled', skipped: 0 });
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
   });
 
@@ -1375,7 +1434,7 @@ describe('waitClaimNextBusWorkJob', () => {
     // A job the filter excludes lands mid-wait and still never becomes a
     // candidate — the wait times out honestly instead of widening the claim.
     postWork(root, 'RQ-WAIT-OTHER', ['queue:RQ-WAIT-OTHER']);
-    expect(await waiting).toEqual({ status: 'timeout' });
+    expect(await waiting).toEqual({ status: 'timeout', skipped: 0 });
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
   });
 
@@ -1390,6 +1449,24 @@ describe('waitClaimNextBusWorkJob', () => {
     expect(await waitClaimNextBusWorkJob({ root, now: NOW, owner: 'bad owner', leaseMs: 1_000, waitMs: 10_000 }))
       .toMatchObject({ status: 'invalid', reason: 'invalid-owner', attempted: 0 });
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
+  });
+
+  it('carries the last completed poll\'s damaged-row count on timeout, and none when no poll ran', async () => {
+    const root = tempDir('v2jobwait-');
+    // The torn row is opaque traffic: the well stays dry and every finished
+    // poll proves the same one-row coverage gap behind its empty verdict.
+    appendBusInbox({ id: 'wk-note', from: 'agent-1', to: 'leaders', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'note', text: 'opaque' } }, { root, now: () => NOW });
+    damageBusInboxRow(root, 0);
+    expect(await waitClaimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, waitMs: 30 }))
+      .toEqual({ status: 'timeout', skipped: 1 });
+    // An abort before the first poll completes proves no coverage at all —
+    // the cancelled end state stays bare rather than inventing a count.
+    const controller = new AbortController();
+    controller.abort();
+    expect(await waitClaimNextBusWorkJob({ root, now: NOW, owner: 'w', leaseMs: 1_000, waitMs: 10_000 },
+      controller.signal))
+      .toEqual({ status: 'cancelled' });
   });
 });
 
