@@ -236,6 +236,7 @@ const mockReadCommsRequests = vi.fn((..._args: unknown[]): {
   status: 'available' | 'missing' | 'unavailable';
   requests: { kind: string; id: string }[];
   windowed?: true;
+  skipped?: number;
 } => ({ status: 'available', requests: [{ kind: 'decision-needed', id: 'req-001' }] }));
 vi.mock('../src/core/comms/requests.js', () => ({
   listRequests: vi.fn(() => [
@@ -536,6 +537,13 @@ describe('M262 — buildVisibilitySnapshot sections', () => {
 
   it('director.escalationWindowed flags a tail-windowed store read so the count reads as a floor', async () => {
     mockReadCommsRequests.mockReturnValueOnce({ status: 'available', requests: [{ kind: 'decision-needed', id: 'req-001' }], windowed: true });
+    const vis = await makeVisSnap();
+    expect(vis.director.escalationCount).toBe(1);
+    expect(vis.director.escalationWindowed).toBe(true);
+  });
+
+  it('director.escalationWindowed flags a store read that skipped damaged rows so the count reads as a floor', async () => {
+    mockReadCommsRequests.mockReturnValueOnce({ status: 'available', requests: [{ kind: 'decision-needed', id: 'req-001' }], skipped: 2 });
     const vis = await makeVisSnap();
     expect(vis.director.escalationCount).toBe(1);
     expect(vis.director.escalationWindowed).toBe(true);

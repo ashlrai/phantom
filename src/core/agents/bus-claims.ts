@@ -86,6 +86,19 @@ export interface BusClaimsListOptions {
    */
   origin?: CoordinationOrigin;
   /**
+   * When set, keep only live claims scoped to this repo — an `owner/name`
+   * slug normalized through `busWorkFeedRepoKey`, the same lowercase key
+   * the work feed's `--repo` and `work claim-next --repo` filters apply:
+   * a `repo:`, `path:` or `pr:` claim key naming it, or a `team` claim
+   * whose recorded repo target equals it case-insensitively — the same
+   * comparison `teamHitsKey` applies between a team target and a bus
+   * claim key. `queue:` keys, `board:` keys and claims recording no repo
+   * name no provable repo and never match — a claim whose scope cannot be
+   * proven to sit inside the repo stays out rather than being guessed in.
+   * A value that is not an `owner/name` slug answers `invalid`.
+   */
+  repo?: string;
+  /**
    * When true, join each returned claim with the announced work-feed jobs its
    * keys block (the reverse of `work feed --claims`). Read-only; an
    * unreadable feed reports its state and leaves `jobs` absent — blocked work
@@ -295,7 +308,13 @@ export interface BusClaimsJobMatch {
  * With `origin`, the list narrows to one claim class — the same rows the
  * claim's own `origin` field reports — so "which message-id claims do I
  * hold" is one filtered read instead of paging every team's leases and
- * board claims. With `excludeOwner`, the list drops one holder under the
+ * board claims. With `repo`, the list narrows to claims scoped to one
+ * repo — the same lowercase `owner/name` key the work feed's `--repo`
+ * filter applies, matched against each claim's own scope: a `repo:`,
+ * `path:` or `pr:` claim key naming it, or a team claim whose recorded
+ * repo target equals it case-insensitively, while `queue:` keys, `board:`
+ * keys and claims recording no repo name no provable repo and never
+ * match. With `excludeOwner`, the list drops one holder under the
  * same identity-label rule `owner` applies, inverted — "what do the other
  * seats hold" is one read. With `contains`, the list keeps claims whose
  * rendered fields carry the needle under the shared bus `--contains` rule.
@@ -342,6 +361,21 @@ function busClaimRowContains(row: CoordinationView, needle: string): boolean {
     (row.path !== null && busReadContainsMatch(row.path, needle));
 }
 
+/**
+ * The `repo` filter's verdict for one claim row: true when the claim's own
+ * scope provably sits inside the named repo — a `repo:`/`path:`/`pr:` claim
+ * key whose parsed repo equals the normalized slug (`parseClaimKey` already
+ * lowercases it), or a team claim whose recorded `repo` target equals it
+ * case-insensitively, the same comparison `teamHitsKey` applies between a
+ * team target and a bus claim key. `queue:` keys, `board:` keys and claims
+ * recording no repo name no provable repo and never match.
+ */
+function busClaimRepoMatch(row: CoordinationView, repo: string): boolean {
+  const parsed = parseClaimKey(row.key);
+  if (parsed !== undefined && parsed.kind !== 'queue' && parsed.repo === repo) return true;
+  return row.repo !== null && row.repo.toLowerCase() === repo;
+}
+
 export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsListResult {
   const now = options.now ?? Date.now();
   const asOf = new Date(now).toISOString();
@@ -355,6 +389,8 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
   if (containsNeedle === null) return { status: 'invalid', asOf };
   const origin = options.origin;
   if (origin !== undefined && !COORDINATION_ORIGINS.includes(origin)) return { status: 'invalid', asOf };
+  const repo = options.repo === undefined ? undefined : busWorkFeedRepoKey(options.repo);
+  if (options.repo !== undefined && repo === undefined) return { status: 'invalid', asOf };
   const job = options.job;
   if (job !== undefined && !JOB_LABEL.test(job)) return { status: 'invalid', asOf };
   const since = options.since;
@@ -395,6 +431,7 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     live = live.filter(row => !(identity === undefined ? row.owner === excludeOwner : ownerId(row.owner) === identity));
   }
   if (origin !== undefined) live = live.filter(row => row.origin === origin);
+  if (repo !== undefined) live = live.filter(row => busClaimRepoMatch(row, repo));
   if (containsNeedle !== undefined) live = live.filter(row => busClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
     // A claim lists under a time window only when its recorded start lands
@@ -529,13 +566,28 @@ export interface BusWorkJobClaimScope {
   holds: BusWorkJobKeyHold[];
 }
 
+/**
+ * The feed scan's damaged-row coverage behind one job claim: `skipped` is
+ * the verified count of retained rows the tolerant `scanBusInbox` read
+ * dropped before projecting — 0 on a clean or verified-missing store — so a
+ * claim decided on partial coverage says so instead of passing a truncated
+ * feed off as complete. It is required on `acquired`/`conflict`, which only
+ * exist after an ok feed read that always proves the count, and optional on
+ * the failure variant: present whenever the feed read proved one (ok or
+ * refused scans ran before either verdict), absent when coverage is
+ * unknown — a malformed argument rejected before any read, or a feed that
+ * could not be scanned at all.
+ */
 export type BusWorkJobClaimResult =
   | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
-      claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number } }
+      claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
+      skipped: number }
   | { status: 'conflict'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
-      holder: { owner: string; claimKey: string; leaseUntil: number } }
+      holder: { owner: string; claimKey: string; leaseUntil: number };
+      skipped: number }
   | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string;
-      job?: BusWorkJobClaimRef; scope?: BusWorkJobClaimScope };
+      job?: BusWorkJobClaimRef; scope?: BusWorkJobClaimScope;
+      skipped?: number };
 
 function jobClaimRef(job: BusWorkFeedJob): BusWorkJobClaimRef {
   return { ...busClaimJobRef(job), repo: job.repo, to: job.to, provider: job.provider,
@@ -552,8 +604,14 @@ function jobClaimRef(job: BusWorkFeedJob): BusWorkJobClaimRef {
  * every other claim origin still decides in one place. Claims coordinate
  * scope only; they grant no execution authority. A feed that cannot be read
  * refuses rather than claiming against a guessed job, and a non-open status,
- * empty or undeclared key set refuses before any lease is attempted. The
- * fencing token returns only inside the acquired claim, to its acquirer.
+ * empty or undeclared key set refuses before any lease is attempted. Every
+ * outcome the feed read produced also carries `skipped` — the tolerant
+ * scan's verified damaged-row count — so a claim decided on partial
+ * coverage (a skipped `work.status` could have moved the job out of the
+ * open set) says how complete its verdict was; a refused feed carries the
+ * same count, and a feed or argument that never scanned carries none.
+ * The fencing token returns only inside the acquired claim, to its
+ * acquirer.
  * `acquired` and `conflict` also carry `scope`: the live holds on the job's
  * other declared claim keys, read through the same `coordinationRowBlocks`
  * overlap the feed's `--claims` join applies, so a sibling scope already held
@@ -577,10 +635,16 @@ export function claimBusWorkJob(options: BusWorkJobClaimOptions): BusWorkJobClai
   try { feed = readBusWorkFeed({ root: options.root, now: () => now }); }
   catch { feed = { status: 'unavailable', asOf: new Date(now).toISOString() }; }
   if (feed.status !== 'ok') {
-    return { status: feed.status, reason: `work-feed-${feed.status === 'refused' ? feed.reason : feed.status}` };
+    return { status: feed.status, reason: `work-feed-${feed.status === 'refused' ? feed.reason : feed.status}`,
+      ...(feed.status === 'refused' ? { skipped: feed.skipped } : {}) };
   }
+  // The tolerant scan's damaged-row count rides every outcome the ok feed
+  // produced: a job that still projected may sit on partial coverage — a
+  // skipped work.status could have moved it out of the open set the claim
+  // just verified — so the claim says how complete that verdict was.
+  const skipped = feed.skipped;
   const job = feed.jobs.find(entry => entry.id === options.job);
-  if (job === undefined) return { status: 'invalid', reason: 'unknown-job' };
+  if (job === undefined) return { status: 'invalid', reason: 'unknown-job', skipped };
   const ref = jobClaimRef(job);
   const listed = listCoordination(options.root, now);
   const holdsOn = (keys: string[]): BusWorkJobKeyHold[] =>
@@ -593,11 +657,11 @@ export function claimBusWorkJob(options: BusWorkJobClaimOptions): BusWorkJobClai
   // its scope covers all declared claim keys — the full hold map, queue key
   // included.
   const fullScope: BusWorkJobClaimScope = { source: listed.source, holds: holdsOn(job.claimKeys) };
-  if (!BUS_FEED_OPEN_STATUSES.has(job.status)) return { status: 'refused', reason: 'job-not-open', job: ref, scope: fullScope };
-  if (job.claimKeys.length === 0) return { status: 'refused', reason: 'no-claim-keys', job: ref, scope: fullScope };
+  if (!BUS_FEED_OPEN_STATUSES.has(job.status)) return { status: 'refused', reason: 'job-not-open', job: ref, scope: fullScope, skipped };
+  if (job.claimKeys.length === 0) return { status: 'refused', reason: 'no-claim-keys', job: ref, scope: fullScope, skipped };
   const queueKey = `queue:${job.id}`;
   const key = options.key ?? (job.claimKeys.includes(queueKey) ? queueKey : job.claimKeys[0]!);
-  if (!job.claimKeys.includes(key)) return { status: 'refused', reason: 'undeclared-key', job: ref, scope: fullScope };
+  if (!job.claimKeys.includes(key)) return { status: 'refused', reason: 'undeclared-key', job: ref, scope: fullScope, skipped };
   const scope: BusWorkJobClaimScope = {
     source: listed.source,
     holds: holdsOn(job.claimKeys.filter(claimKey => claimKey !== key)),
@@ -605,13 +669,13 @@ export function claimBusWorkJob(options: BusWorkJobClaimOptions): BusWorkJobClai
   const result = executeBusClaimBody(
     { kind: 'work.claim', op: 'acquire', jobId: job.id, claimKey: key, owner: options.owner, leaseMs: options.leaseMs },
     options.id ?? newBusClaimOpId(), { root: options.root, now });
-  if (result === undefined) return { status: 'unavailable', reason: 'claim-unexpected', job: ref, scope: fullScope };
-  if (result.status === 'acquired') return { status: 'acquired', job: ref, scope, claim: result.claim };
-  if (result.status === 'conflict') return { status: 'conflict', job: ref, scope, holder: result.holder };
-  if (result.status === 'invalid') return { status: 'invalid', reason: 'claim-invalid', job: ref, scope: fullScope };
-  if (result.status === 'unavailable') return { status: 'unavailable', reason: 'claim-unavailable', job: ref, scope: fullScope };
-  if (result.status === 'full') return { status: 'full', reason: 'claim-full', job: ref, scope: fullScope };
-  return { status: 'unavailable', reason: 'claim-unexpected', job: ref, scope: fullScope };
+  if (result === undefined) return { status: 'unavailable', reason: 'claim-unexpected', job: ref, scope: fullScope, skipped };
+  if (result.status === 'acquired') return { status: 'acquired', job: ref, scope, claim: result.claim, skipped };
+  if (result.status === 'conflict') return { status: 'conflict', job: ref, scope, holder: result.holder, skipped };
+  if (result.status === 'invalid') return { status: 'invalid', reason: 'claim-invalid', job: ref, scope: fullScope, skipped };
+  if (result.status === 'unavailable') return { status: 'unavailable', reason: 'claim-unavailable', job: ref, scope: fullScope, skipped };
+  if (result.status === 'full') return { status: 'full', reason: 'claim-full', job: ref, scope: fullScope, skipped };
+  return { status: 'unavailable', reason: 'claim-unexpected', job: ref, scope: fullScope, skipped };
 }
 
 // ─── Next-job claims ────────────────────────────────────────────────
@@ -725,14 +789,23 @@ export interface BusWorkJobNextOptions extends BusClaimOptions, BusWorkJobNextFi
  * other status is an honest failure: `invalid` rejects malformed arguments
  * before any read, and `refused`/`unavailable`/`retryable`/`full` pass
  * through the feed or coordination store's own state — a feed that cannot
- * be read never produces a guessed claim.
+ * be read never produces a guessed claim. `skipped` is the claims-joined
+ * candidate scan's verified damaged-row count — required on `acquired` and
+ * `empty`, which only exist after an ok scan that always proves it, and
+ * optional on the failure variant: present whenever a scan proved a count
+ * (ok or refused reads ran before either verdict) and absent when coverage
+ * is unknown — malformed arguments rejected before any read, or a feed
+ * that could not be scanned — so an `empty` well or a picked "next" job
+ * says how complete the candidate set was: a skipped `work.post` could
+ * have announced work the scan never saw.
  */
 export type BusWorkJobNextResult =
   | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
       claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
-      attempted: number }
-  | { status: 'empty'; candidates: number; held: number; attempted: number }
-  | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string; attempted: number };
+      attempted: number; skipped: number }
+  | { status: 'empty'; candidates: number; held: number; attempted: number; skipped: number }
+  | { status: 'invalid' | 'refused' | 'unavailable' | 'retryable' | 'full'; reason: string; attempted: number;
+      skipped?: number };
 
 /** The keys one candidate tries, `queue:<jobId>` first like `claimBusWorkJob`'s default: the provably-free set the claims join computed when it is non-empty, else every declared key — unknown coverage means a "held" key might still be free, so the attempt itself decides. */
 function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
@@ -798,8 +871,14 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   try { feed = readBusWorkFeed({ root: options.root, now: () => now, claims: true }); }
   catch { feed = { status: 'unavailable', asOf: new Date(now).toISOString() }; }
   if (feed.status !== 'ok') {
-    return { status: feed.status, reason: `work-feed-${feed.status === 'refused' ? feed.reason : feed.status}`, attempted: 0 };
+    return { status: feed.status, reason: `work-feed-${feed.status === 'refused' ? feed.reason : feed.status}`, attempted: 0,
+      ...(feed.status === 'refused' ? { skipped: feed.skipped } : {}) };
   }
+  // The candidate scan's damaged-row count rides every outcome it produced:
+  // `empty` is only a proven dry well over the rows the tolerant scan
+  // verified, and `acquired` picked its "next" job over the same partial
+  // view — a skipped work.post could have announced work never seen.
+  const skipped = feed.skipped;
   const view = projectBusWorkFeedView(feed, {
     jobId: options.jobId, repo, provider: options.provider, tier: options.tier,
     since: options.since, before: options.before, contains: options.contains,
@@ -815,7 +894,7 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     excludeOwnerMatch: options.excludeAnnouncer === undefined ? undefined
       : busWorkFeedOwnerMatcher(options.excludeAnnouncer, { root: options.root }),
   });
-  if (view.status !== 'ok') return { status: 'unavailable', reason: 'work-feed-view', attempted: 0 };
+  if (view.status !== 'ok') return { status: 'unavailable', reason: 'work-feed-view', attempted: 0, skipped };
   // The candidate set is every filtered open job with declared claim keys —
   // the feed `--open` rule minus its complete-coverage exclusion, so a job
   // whose every key is provably held still counts as a held candidate the
@@ -835,11 +914,11 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
       const result = claimBusWorkJob({ job: job.id, owner: options.owner, leaseMs: options.leaseMs,
         key, root: options.root, now, id: opId });
       if (result.status === 'acquired') {
-        return { status: 'acquired', job: result.job, scope: result.scope, claim: result.claim, attempted };
+        return { status: 'acquired', job: result.job, scope: result.scope, claim: result.claim, attempted, skipped };
       }
       if (result.status === 'conflict') { conflicted = true; continue; }
       if (result.status === 'unavailable' || result.status === 'retryable' || result.status === 'full') {
-        return { status: result.status, reason: result.reason, attempted };
+        return { status: result.status, reason: result.reason, attempted, skipped };
       }
       // refused/invalid: the job moved between the scan and this attempt —
       // unknown-job, job-not-open or a claim-layer refusal. Job-level stale:
@@ -849,7 +928,7 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     }
     if (conflicted && !stale) held += 1;
   }
-  return { status: 'empty', candidates: candidates.length, held, attempted };
+  return { status: 'empty', candidates: candidates.length, held, attempted, skipped };
 }
 
 // ─── Wait-for-work claims ───────────────────────────────────────────
@@ -871,8 +950,12 @@ export interface BusWorkJobNextWaitOptions extends BusWorkJobNextOptions {
  * and `cancelled` when the caller's signal aborts. Neither carries scan
  * totals — the last poll's `empty` counts describe a moment that has
  * already passed, so the wait reports its own honest end state instead of
- * re-serving stale numbers. */
-export type BusWorkJobNextWaitResult = BusWorkJobNextResult | { status: 'timeout' | 'cancelled' };
+ * re-serving stale numbers. `skipped` is the exception: it is not a work
+ * count but the last completed poll's proven damaged-row coverage, still
+ * fact about the store when the wait ends — present whenever a poll
+ * finished a scan that proved one, absent when no poll did (an abort
+ * before the first scan, or scans that never completed). */
+export type BusWorkJobNextWaitResult = BusWorkJobNextResult | { status: 'timeout' | 'cancelled'; skipped?: number };
 
 export function validBusWorkJobNextWaitOptions(options: BusWorkJobNextWaitOptions): boolean {
   return Number.isSafeInteger(options.waitMs) && options.waitMs >= 1 && options.waitMs <= BUS_WORK_JOB_WAIT_MAX_MS;
@@ -897,20 +980,27 @@ export async function waitClaimNextBusWorkJob(
     return { status: 'invalid', reason: 'invalid-wait', attempted: 0 };
   }
   const deadline = performance.now() + request.waitMs;
+  // The freshest proven damaged-row count any completed poll reported rides
+  // the wait's own end states: timeout/cancelled stay bare of work totals,
+  // but the coverage of the last finished scan is still store fact.
+  let lastSkipped: number | undefined;
+  const end = (status: 'timeout' | 'cancelled'): BusWorkJobNextWaitResult =>
+    ({ status, ...(lastSkipped === undefined ? {} : { skipped: lastSkipped }) });
   for (;;) {
-    if (signal?.aborted) return { status: 'cancelled' };
+    if (signal?.aborted) return end('cancelled');
     const result = claimNextBusWorkJob(request);
     // A successful claim always wins, even if cancellation arrived during the call.
     if (result.status !== 'empty' && result.status !== 'retryable') return result;
-    if (signal?.aborted) return { status: 'cancelled' };
+    if (result.skipped !== undefined) lastSkipped = result.skipped;
+    if (signal?.aborted) return end('cancelled');
     const remaining = deadline - performance.now();
-    if (remaining <= 0) return { status: 'timeout' };
+    if (remaining <= 0) return end('timeout');
     try { await delay(Math.min(250, remaining), undefined, { signal }); }
     catch (error) {
-      if (signal?.aborted) return { status: 'cancelled' };
+      if (signal?.aborted) return end('cancelled');
       throw error;
     }
-    if (signal?.aborted) return { status: 'cancelled' };
-    if (performance.now() >= deadline) return { status: 'timeout' };
+    if (signal?.aborted) return end('cancelled');
+    if (performance.now() >= deadline) return end('timeout');
   }
 }

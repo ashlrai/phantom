@@ -47,4 +47,11 @@ describe('buildStatusText queue coverage', () => {
     expect(text).toContain('Queue: 1 pending');
     expect(text).not.toContain('newest store tail only');
   });
+
+  it('marks the queue count as a floor when the store read skipped damaged rows', async () => {
+    const live = { id: 'live', kind: 'test', type: 'question', text: 'live?', options: ['y'], status: 'pending', createdAt: new Date().toISOString() };
+    seedRequestsFile(`${JSON.stringify(live)}\n{not json\nnull\n`);
+    const text = await buildStatusText();
+    expect(text).toContain('Queue: 1 pending (2 damaged rows skipped)');
+  });
 });

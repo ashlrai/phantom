@@ -40,9 +40,9 @@ import { capServesLane, readNodesRegistry, readNodesView, registryDiskFree, type
 
 export const NODES_DOCTOR_SCHEMA = 'phantom.nodes-doctor.v1';
 /** Below this the node pool already holds jobs (see drive/nodes/capacity.ts). */
-export const DOCTOR_MIN_DISK_GB = 20;
-export const DOCTOR_LANES = ['claude', 'codex', 'devin', 'gemini', 'local-model'] as const;
-export type DoctorLane = typeof DOCTOR_LANES[number];
+const DOCTOR_MIN_DISK_GB = 20;
+const DOCTOR_LANES = ['claude', 'codex', 'devin', 'gemini', 'local-model'] as const;
+type DoctorLane = typeof DOCTOR_LANES[number];
 type Unknown = typeof UNKNOWN;
 export type LaneStatus = 'ready' | 'not-installed' | 'signed-out' | 'unknown';
 
@@ -58,7 +58,7 @@ export interface NodeProbeReply {
 /** The node adapter. Resolve null when the computer cannot be probed; it must not throw secrets. */
 export type NodeProbe = (node: string, isSelf: boolean) => Promise<NodeProbeReply | null>;
 
-export interface LaneCheck {
+interface LaneCheck {
   lane: string;
   status: LaneStatus;
   reason?: string;

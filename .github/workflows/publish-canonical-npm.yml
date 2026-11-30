@@ -187,8 +187,8 @@ jobs:
           mkdir "$RUNNER_TEMP/phantom-consumer"
           cd "$RUNNER_TEMP/phantom-consumer"
           npm init --yes >/dev/null
-          npm install --ignore-scripts --no-audit --no-fund --save-exact --registry=https://registry.npmjs.org "@ashlr/phantom@$VERSION"
-          test "$(node -p "require('./node_modules/@ashlr/phantom/package.json').version")" = "$VERSION"
+          # Bounded ETARGET retry plus installed identity and integrity proof.
+          node "$GITHUB_WORKSPACE/scripts/canonical-npm-publisher.mjs" install "$RUNNER_TEMP/phantom-npm-admitted" "$PWD"
           npm audit signatures --json --include-attestations > "$RUNNER_TEMP/phantom-signatures.json"
           node "$GITHUB_WORKSPACE/scripts/canonical-npm-publisher.mjs" provenance "$RUNNER_TEMP/phantom-npm-admitted"
 

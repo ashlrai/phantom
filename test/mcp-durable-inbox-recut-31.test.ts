@@ -179,19 +179,21 @@ describe('RQ-PHX-MCPDURABLEINBOXRECUT31 fleet_bus_inbox MCP tool', () => {
     const client = await connect();
     // limit still counts scanned records: two rows show while matched counts all three.
     const page = await callInbox(client, { limit: 2, matched: true });
-    expect(page.parsed).toMatchObject({ sourceState: 'ok', returnedMessages: 2, nextCursor: 2, matched: 3 });
+    expect(page.parsed).toMatchObject({ sourceState: 'ok', returnedMessages: 2, nextCursor: 2, matched: 3, matchedSkipped: 0 });
     expect(rows(page.parsed).map(row => row.envelope.id)).toEqual(['m1', 'm2']);
     const filtered = await callInbox(client, { matched: true, priority: 'P0' });
-    expect(filtered.parsed).toMatchObject({ sourceState: 'ok', matched: 1 });
+    expect(filtered.parsed).toMatchObject({ sourceState: 'ok', matched: 1, matchedSkipped: 0 });
     expect(rows(filtered.parsed).map(row => row.envelope.id)).toEqual(['m2']);
     // The count starts at the request's own cursor: rows at or below it stay out.
     const rest = await callInbox(client, { after: 2, matched: true });
     expect(rest.parsed).toMatchObject({ sourceState: 'ok', matched: 1 });
-    // matched: false asks for nothing — the field stays absent like a plain read.
+    // matched: false asks for nothing — the fields stay absent like a plain read.
     const plain = await callInbox(client, { matched: false });
     expect(plain.parsed).not.toHaveProperty('matched');
+    expect(plain.parsed).not.toHaveProperty('matchedSkipped');
     const unasked = await callInbox(client, {});
     expect(unasked.parsed).not.toHaveProperty('matched');
+    expect(unasked.parsed).not.toHaveProperty('matchedSkipped');
   });
 
   it('applies exact case-sensitive to/from filters combined', async () => {

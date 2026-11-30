@@ -1,7 +1,7 @@
 /** Bounded resumable local observation only. Bodies are untrusted data, never dispatched. */
 import { performance } from 'node:perf_hooks';
 import { isAbsolute } from 'node:path';
-import { BUS_INBOX_MAX_READ, listBusInboxAfter, type BusInboxPage } from './bus-inbox.js';
+import { BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxPage } from './bus-inbox.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { BUS_PRIORITIES, BUS_PROTOCOL_KINDS, isTopicPattern, protocolOf, topicMatches,
   type BusEnvelope, type BusPriority, type BusProtocolKind } from './bus-envelope.js';
@@ -217,7 +217,13 @@ export function validBusFollowRequest(request: BusFollowRequest): boolean {
 
 export type BusFollowRecord =
   | { type: 'message'; cursor: number; receivedAt: number; envelope: BusEnvelope }
-  | { type: 'checkpoint'; cursor: number };
+  | { type: 'checkpoint'; cursor: number;
+      /** Damaged retained rows the page scan behind this checkpoint skipped —
+       * the same verified count `scanBusInboxPage` reports as `skipped`,
+       * carried from the most recent successful page read (0 on a clean or
+       * verified-absent store). Absent only when no ok page ever ran, so a
+       * stream that never verified coverage never claims the clean 0. */
+      skipped?: number };
 
 export type BusFollowStatus = 'expired' | 'cancelled' | 'source-unavailable' | 'output-unavailable' | 'invalid';
 
@@ -228,12 +234,16 @@ export interface BusFollowResult {
   /** Message records accepted by the output stream. */
   delivered: number;
   elapsedMs: number;
+  /** Damaged retained rows the most recent successful page scan skipped —
+   * the same verified count every tolerant bus read reports as `skipped`;
+   * absent when no ok page ever ran. */
+  skipped?: number;
 }
 
 export interface BusFollowDependencies {
   /** Resolves when the record is accepted by the output stream; throws or rejects on failure. */
   emit: (record: BusFollowRecord) => void | Promise<void>;
-  list?: typeof listBusInboxAfter;
+  list?: typeof scanBusInboxPage;
   signal?: AbortSignal;
   /** Wall clock forwarded to the reader for TTL evaluation (defaults to Date.now). */
   now?: () => number;
@@ -266,7 +276,14 @@ function sanePage(page: OkPage, cursor: number): boolean {
  * matching receipt once and a checkpoint whenever the safe resume position
  * advances. A checkpoint is offered only after every preceding message record
  * was accepted, so the returned cursor is always a safe at-least-once resume
- * point. While the identity registry is unreadable the include matchers
+ * point. The page read is the tolerant `scanBusInboxPage` walk every raw
+ * page read shares: a damaged retained row is skipped and counted in the
+ * page's `skipped` instead of failing the stream, and every checkpoint —
+ * including the final one an expired stream emits — and the result carry
+ * that verified count, 0 on a clean or verified-absent store and absent
+ * only until an ok page first verifies the store, so a stream parked on a
+ * partially damaged store never passes as complete coverage. While the
+ * identity registry is unreadable the include matchers
  * (`--to`, `--from`, `--with`) degrade to exact labels, so a row only they
  * reject may match after recovery: the checkpoint then holds behind the first
  * such row — the scan still moves forward and later matches still emit —
@@ -281,7 +298,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   }
   const deadline = started + request.durationMs;
   const interval = request.intervalMs ?? BUS_FOLLOW_DEFAULT_INTERVAL_MS;
-  const list = deps.list ?? listBusInboxAfter;
+  const list = deps.list ?? scanBusInboxPage;
   const options = { root: request.root, now: deps.now };
   const registryRead = readAgentRegistry({ root: request.root });
   const registry = registryRead.status === 'ok' ? registryRead.registry : undefined;
@@ -310,6 +327,9 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
   // include matchers rejected, and every checkpoint stays behind it so a
   // resume after recovery replays that span instead of skipping it.
   let checkpointCursor = request.after, holdCursor: number | undefined;
+  // The damaged-row count the latest ok page verified; absent until one runs
+  // so an unverified stream never reports the clean 0 a verified scan does.
+  let skipped: number | undefined;
   try {
     for (;;) {
       if (aborted()) { status = 'cancelled'; break; }
@@ -318,6 +338,7 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
       if (aborted()) { status = 'cancelled'; break; }
       if (page.status === 'retryable') { await pause(); continue; }
       if (page.status !== 'ok' || !sanePage(page, cursor)) { status = 'source-unavailable'; break; }
+      skipped = page.skipped;
       let accepted = true;
       for (const row of page.messages) {
         // Registry-free filters first: a row failing one can never match,
@@ -359,7 +380,8 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
       cursor = page.nextCursor;
       const safeCursor = holdCursor === undefined ? page.nextCursor : holdCursor - 1;
       if (safeCursor > checkpointCursor) {
-        if (!(await emit({ type: 'checkpoint', cursor: safeCursor }))) {
+        if (!(await emit({ type: 'checkpoint', cursor: safeCursor,
+            ...(skipped === undefined ? {} : { skipped }) }))) {
           status = aborted() ? 'cancelled' : 'output-unavailable';
           break;
         }
@@ -369,6 +391,8 @@ export async function followBusStream(request: BusFollowRequest, deps: BusFollow
       await pause();
     }
   } catch { status = 'source-unavailable'; }
-  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor: checkpointCursor }))) status = 'output-unavailable';
-  return { status, cursor: checkpointCursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)) };
+  if (status === 'expired' && !(await emit({ type: 'checkpoint', cursor: checkpointCursor,
+      ...(skipped === undefined ? {} : { skipped }) }))) status = 'output-unavailable';
+  return { status, cursor: checkpointCursor, delivered, elapsedMs: Math.max(0, Math.floor(clock() - started)),
+    ...(skipped === undefined ? {} : { skipped }) };
 }

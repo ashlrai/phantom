@@ -100,10 +100,11 @@ export interface DirectorState {
    * comms request store is unreadable — unknown stays unknown, never an
    * invented zero. */
   escalationCount: number | null;
-  /** `true` when the request-store read covered only its newest tail, so
-   * `escalationCount` is a proven floor over the observed window rather than
-   * the whole queue. Absent on a complete read and whenever the store could
-   * not be read (the count is already null then — the window is unknown). */
+  /** `true` when the request-store read had partial coverage — it covered
+   * only its newest tail or it skipped damaged rows — so `escalationCount`
+   * is a proven floor over the observed records rather than the whole
+   * queue. Absent on a complete read and whenever the store could not be
+   * read (the count is already null then — the coverage is unknown). */
   escalationWindowed?: true;
   /** Whether the director cycle is enabled in config. */
   directorEnabled: boolean;
@@ -518,9 +519,11 @@ async function buildDirectorState(cfg: AshlrConfig): Promise<DirectorState> {
       const read = readCommsRequests();
       if (read.status !== 'unavailable') {
         escalationCount = read.requests.filter((r) => r.kind === 'decision-needed').length;
-        // A tail-windowed store read leaves older records unobserved, so the
-        // count is a floor — flagged, never passed off as the whole queue.
-        if (read.windowed === true) escalationWindowed = true;
+        // A tail-windowed store read leaves older records unobserved, and a
+        // read that skipped damaged rows drops records inside the window —
+        // either way the count is a floor, flagged, never passed off as the
+        // whole queue.
+        if (read.windowed === true || (read.skipped ?? 0) > 0) escalationWindowed = true;
       }
     } catch { /* degrade */ }
 

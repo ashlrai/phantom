@@ -7,17 +7,18 @@
  * time, never message text or ids.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory } from '../verse/preferences.js';
 import type { LeaderReply } from '../fleet/mason-outbox.js';
-import type { OwnerChannel } from './leader-mailbox.js';
 import { PHONE_CHANNELS, readOwnerLiveStatus, type PhoneChannel } from './owner-live-status.js';
 import { readOwnerThread, type OwnerThreadOptions } from './owner-thread.js';
 
 export const OWNER_LIVE_REPLY_INTERVAL_MS = 60 * 60 * 1000;
 const KEEP_HASHES = 50;
+// 1 MiB comfortably exceeds a normal 50-hash ledger while bounding parse and I/O cost.
+const MAX_STATE_BYTES = 1024 * 1024;
 const STATE_FILE = 'owner-live-reply.json';
 
 interface ReplyState { lastSentAt: number; hashes: string[]; delivered: Record<string, string[]>; recoveryAt?: number }
@@ -42,10 +43,25 @@ type StateRead = { kind: 'ready'; state: ReplyState } | { kind: 'unknown' };
 // Only ENOENT is a first run; anything unreadable or malformed is unknown history (never sent from, never rewritten).
 function readState(path: string): StateRead {
   const first: StateRead = { kind: 'ready', state: { lastSentAt: 0, hashes: [], delivered: {} } };
-  let text: string;
-  try { text = readFileSync(path, 'utf8'); } catch (error) {
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK); } catch (error) {
     return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? first : { kind: 'unknown' };
   }
+  let text: string;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_STATE_BYTES) return { kind: 'unknown' };
+    // Read one extra byte to detect growth after fstat without ever reading unbounded data.
+    const bytes = Buffer.allocUnsafe(MAX_STATE_BYTES + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length > MAX_STATE_BYTES) return { kind: 'unknown' };
+    text = bytes.subarray(0, length).toString('utf8');
+  } catch { return { kind: 'unknown' }; } finally { try { closeSync(fd); } catch { /* best effort */ } }
   let raw: unknown = null;
   try { raw = JSON.parse(text); } catch { /* falls through to the shape check */ }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { kind: 'unknown' };
@@ -117,15 +133,14 @@ export async function sendLeaderReplyToPhone(
     if ('unavailable' in thread) return done('not-delivered');
     if (!input.apply) return done('planned', [], pending);
     // Slack needs the DM it last spoke in; every other channel needs only the owner id.
-    const refs = new Map<OwnerChannel, string>();
-    for (const m of thread.messages) if (m.direction === 'inbound' && m.channelRef) refs.set(m.channel, m.channelRef);
     const sent: PhoneChannel[] = [];
     const receipts: string[] = [];
     for (const channel of pending) {
       const transport = options.transports?.[channel];
       const ownerId = options.settings.owners[channel];
       if (!transport || !ownerId) continue;
-      const ref = refs.get(channel);
+      const ref = [...thread.messages].reverse().find(m =>
+        m.direction === 'inbound' && m.channel === channel && m.senderId === ownerId && m.channelRef)?.channelRef;
       try {
         const destination = destinationHash(channel, ownerId);
         const result = await transport.deliver({ idempotencyKey: `owner-live-${hash.slice(0, 24)}-${destination.slice(7, 31)}`, text: newest.text, ownerId, ...(ref ? { channelRef: ref } : {}) });

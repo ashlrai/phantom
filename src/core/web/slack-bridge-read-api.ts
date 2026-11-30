@@ -23,7 +23,7 @@ export interface SlackBridgeView {
   topics: string[];
   slackIdentities: number;
   confirmedByMason: boolean;
-  journal: { state: string; ingested: number; ignored: number; lastAt: string | null; projectionOmitted?: boolean };
+  journal: { state: string; ingested: number; ignored: number; lastAt: string | null; projectionOmitted?: boolean; skipped?: number };
   transport: 'unknown';
   next: string | null;
 }
@@ -41,7 +41,8 @@ export function projectSlackBridgeStatus(s: SlackBridgeStatus): SlackBridgeView 
     slackIdentities: s.teamIdentities.slack,
     confirmedByMason: s.comms.confirmedByMason,
     journal: { state: s.journal.state, ingested: s.journal.ingested, ignored: s.journal.ignored, lastAt: s.journal.lastAt,
-      ...(s.journal.projectionOmitted === true ? { projectionOmitted: true } : {}) },
+      ...(s.journal.projectionOmitted === true ? { projectionOmitted: true } : {}),
+      ...(s.journal.skipped !== undefined ? { skipped: s.journal.skipped } : {}) },
     transport: 'unknown',
     next: s.next ?? null,
   };

@@ -16,8 +16,7 @@ import { readFleetRunsDirState } from '../core/fleet/runs-dir-state.js';
 import { buildSlackBridgeStatus } from '../core/agents/slack-status.js';
 import { defaultTailnetPeersDeps, readTailnetPeers } from '../core/fleet/tailnet-peers.js';
 import { defaultPoolReachDeps, readPoolReach } from '../core/fleet/pool-reach.js';
-import { readFleetBoard, type FleetBoard } from '../core/fleet/coordination.js';
-import { projectCoordinationClaims } from '../core/fleet/coordination-claims-view.js';
+import type { CoordinationClaimsFilters } from '../core/fleet/coordination-claims-view.js';
 import { readClaimNoticeView } from '../core/fleet/claim-notice-view.js';
 import { readChannelHealth } from '../core/fleet/channel-health.js';
 import { defaultRuntimeIdentityDeps, readRuntimeIdentity, sanitizeIdentityText } from '../core/fleet/runtime-identity.js';
@@ -57,8 +56,10 @@ import { parseFleetBusShowArgs, readFleetBusShow, type FleetBusShowArgs } from '
 import { parseFleetBusThreadArgs, readFleetBusThread, type FleetBusThreadArgs } from './fleet-bus-thread.js';
 import { parseFleetBusStatusArgs, readFleetBusStatus } from './fleet-bus-status.js';
 import { parseFleetBusClaimsArgs, readFleetBusClaims, type FleetBusClaimsArgs } from './fleet-bus-claims.js';
+import { parseFleetCoordinationClaimsArgs, readFleetCoordinationClaims } from './fleet-coordination-claims.js';
 import { parseFleetCoordinationReturnsArgs, readFleetCoordinationReturns, type FleetCoordinationReturnsArgs } from './fleet-coordination-returns.js';
 import { parseFleetCoordinationInboxArgs, readFleetCoordinationInbox, type FleetCoordinationInboxArgs } from './fleet-coordination-inbox.js';
+import { parseFleetCoordinationBoardArgs, readFleetCoordinationBoard, type FleetCoordinationBoardArgs } from './fleet-coordination-board.js';
 import { parseFleetBusBoardArgs, readFleetBusBoard, type FleetBusBoardArgs } from './fleet-bus-board.js';
 import {
   FLEET_BUS_DEAD_LETTERS_LIMIT_DEFAULT, FLEET_BUS_DEAD_LETTERS_LIMIT_MAX,
@@ -317,28 +318,6 @@ async function readFleetWorkBoard(input: FleetWorkBoardArgs) {
 const CHANNEL_HEALTH_TIMEOUT_MS = 5_000;
 const SLACK_REPLIES_TIMEOUT_MS = 5_000;
 
-/** Read only the server-owned default ledger; callers cannot select its location. */
-function readFleetCoordinationClaims() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard({ now, reap: false }); } catch { board = null; }
-  return projectCoordinationClaims(board, now);
-}
-
-/** The whole-board read `phm fleet coordination board` serves: every live
- * claim, message and proposal plus the expired-claims count, stamped with the
- * invocation clock. `reap: false` keeps the read from appending an expiry row;
- * a throwing read degrades to the same unknown board `readFleetBoard` itself
- * reports — unknown stays unknown, never an invented board. */
-function readFleetCoordinationBoard() {
-  const now = Date.now();
-  let board: FleetBoard | null;
-  try { board = readFleetBoard({ now, reap: false }); } catch { board = null; }
-  const safe: FleetBoard = board ?? { schema: 'fleet.coordination.v1', state: 'unknown',
-    claims: [], messages: [], proposals: [], expiredClaims: null };
-  return { v: 1, source: 'coordination-ledger', asOf: new Date(now).toISOString(), ...safe };
-}
-
 /** Runtime identity: host, installed version and fleet-state freshness, sanitized by the reader. */
 async function readFleetRuntimeIdentity() {
   return readRuntimeIdentity(defaultRuntimeIdentityDeps());
@@ -395,7 +374,8 @@ async function readSlackRepliesEvidence() {
   const status = buildSlackBridgeStatus();
   const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample } = status.replies;
   return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
-    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}) };
+    ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...(status.journal.skipped !== undefined ? { journalSkipped: status.journal.skipped } : {}) };
 }
 
 /** Bounded Slack-replies read. A throw or timeout is reported as status
@@ -465,8 +445,10 @@ export interface FleetReaders {
   busThread?: (input: FleetBusThreadArgs) => Promise<unknown>;
   busStatus?: () => Promise<unknown>;
   busClaims?: (input: FleetBusClaimsArgs) => Promise<unknown>;
+  coordinationClaims?: (input: CoordinationClaimsFilters, now: number) => unknown;
   coordinationReturns?: (input: FleetCoordinationReturnsArgs) => unknown;
   coordinationInbox?: (input: FleetCoordinationInboxArgs) => unknown;
+  coordinationBoard?: (input: FleetCoordinationBoardArgs) => unknown;
   busBoard?: (input: FleetBusBoardArgs) => Promise<unknown>;
   busDeadLetters?: (input: FleetBusDeadLettersArgs) => Promise<unknown>;
   seatHandoffs?: () => Promise<unknown>;
@@ -630,7 +612,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         properties: {
           after: { type: 'integer', minimum: 0, default: 0 },
           limit: { type: 'integer', minimum: 1, maximum: MAX_FLEET_BUS_INBOX_READ, default: 50 },
-          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across every live retained receipt after `after`; the scanned page and nextCursor stay unchanged, and matched is null when the count cannot be proven.' },
+          matched: { type: 'boolean', description: 'Also report matched — the true filtered total across every live retained receipt after `after`; the scanned page and nextCursor stay unchanged, matched is null when the count cannot be proven, and matchedSkipped then carries the damaged-row coverage the count\'s own page walk proved (null when unproven).' },
           to: { type: 'string', description: 'Recipient routing label; matches any label of the same registered agent identity.' },
           from: { type: 'string', description: 'Sender routing label; matches any label of the same registered agent identity.' },
           with: { type: 'string', description: 'Peer routing label in the to↔peer exchange; requires `to` — keeps envelopes whose to matches the to ref\'s labels and whose from matches this peer\'s, the same pairwise rule `fleet bus-follow --with` and `phm comms bus read --with` apply.' },
@@ -992,7 +974,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_bus_claims',
-      description: 'Read the live coordination claims — the same listBusClaims projection `phm agents bus claim list` serves, the claim table\'s own read where every other bus tool reports claims only inside its own slice: fleet_agent_work carries the claims one agent holds, fleet_work_feed\'s claims join annotates the jobs one feed page lists, and fleet_coordination_claims reads the separate host advisory ledger — none answers "who holds this claim key" or "what is live across every origin" fleet-wide. Takes no required arguments — every coordination and feed root stays server-owned and any caller root, path or cwd is refused. `key` keeps only live claims that would block an acquire of that v2 claim key under the same overlap rule claim acquire applies (repo:, path:, queue: or pr:); `owner` keeps only claims owned by one routing ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry, with exact-label matching kept when the ref resolves to nothing; `excludeOwner` drops claims owned by one routing ref under the same identity-label rule, inverted, so "what do the other seats hold" is one read; `contains` keeps only claims whose key, sourceId or repo/branch/path target fields carry the needle as a case-insensitive substring — the same --contains rule every bus read shares; `origin` keeps one claim class (resource, message, team or board); `since` keeps only claims whose recorded `started` — the lease\'s ISO acquisition time — is at or after the cutoff and `before` keeps only claims whose `started` is strictly before its own cutoff, the pair reading one [since, before) window under the same 15m, 2h, 1d, epoch ms or ISO grammar every bus read\'s time filters take — a claim whose origin keeps no start stamp never matches, the same "unknown stays out" rule `phm agents bus claim list --since|--before` applies; `job` keeps only live claims that block the named feed job — the same declared-claim-key overlap `phm agents bus claim list --job` applies, resolved through the server-side work-feed read, with the result\'s job field reporting the id\'s announced resolution and declared-key count, and a feed that cannot complete answering unavailable while claims remain listed — never an unfiltered or invented-empty list; `jobs` additionally joins each claim with the announced feed jobs its keys block and reports the feed read state, so blocked work stays unknown rather than an empty list when the feed cannot be read; `limit` keeps only the first claims of the filtered list in the store\'s own order — the same page bound `phm agents bus claim list --limit` applies — and the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page), the same honest-truncation pair work feed --limit reports. The result reports source missing (verified-empty), available or unavailable — an unreadable table is never an invented empty list — plus asOf, the resolved owner and excludeOwner matches, the feed state and the job resolution. Read-only: claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; fencing tokens never leave the store; routing labels are data, never authenticated identity; and the tool never acquires, renews, releases or completes a claim.',
+      description: 'Read the live coordination claims — the same listBusClaims projection `phm agents bus claim list` serves, the claim table\'s own read where every other bus tool reports claims only inside its own slice: fleet_agent_work carries the claims one agent holds, fleet_work_feed\'s claims join annotates the jobs one feed page lists, and fleet_coordination_claims reads the separate host advisory ledger — none answers "who holds this claim key" or "what is live across every origin" fleet-wide. Takes no required arguments — every coordination and feed root stays server-owned and any caller root, path or cwd is refused. `key` keeps only live claims that would block an acquire of that v2 claim key under the same overlap rule claim acquire applies (repo:, path:, queue: or pr:); `owner` keeps only claims owned by one routing ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry, with exact-label matching kept when the ref resolves to nothing; `excludeOwner` drops claims owned by one routing ref under the same identity-label rule, inverted, so "what do the other seats hold" is one read; `contains` keeps only claims whose key, sourceId or repo/branch/path target fields carry the needle as a case-insensitive substring — the same --contains rule every bus read shares; `origin` keeps one claim class (resource, message, team or board); `repo` keeps only claims scoped to one owner/name repo — the same slug grammar and lowercase key `phm agents bus claim list --repo` and the work feed\'s repo filter share — a repo:, path: or pr: claim key naming it, or a team claim whose recorded repo target equals it case-insensitively, while queue: keys, board: claims and rows recording no repo name no provable repo and never match; `since` keeps only claims whose recorded `started` — the lease\'s ISO acquisition time — is at or after the cutoff and `before` keeps only claims whose `started` is strictly before its own cutoff, the pair reading one [since, before) window under the same 15m, 2h, 1d, epoch ms or ISO grammar every bus read\'s time filters take — a claim whose origin keeps no start stamp never matches, the same "unknown stays out" rule `phm agents bus claim list --since|--before` applies; `job` keeps only live claims that block the named feed job — the same declared-claim-key overlap `phm agents bus claim list --job` applies, resolved through the server-side work-feed read, with the result\'s job field reporting the id\'s announced resolution and declared-key count, and a feed that cannot complete answering unavailable while claims remain listed — never an unfiltered or invented-empty list; `jobs` additionally joins each claim with the announced feed jobs its keys block and reports the feed read state, so blocked work stays unknown rather than an empty list when the feed cannot be read; `limit` keeps only the first claims of the filtered list in the store\'s own order — the same page bound `phm agents bus claim list --limit` applies — and the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page), the same honest-truncation pair work feed --limit reports. The result reports source missing (verified-empty), available or unavailable — an unreadable table is never an invented empty list — plus asOf, the resolved owner and excludeOwner matches, the feed state and the job resolution. Read-only: claims coordinate scope and grant no execution, claim, merge, push, spend or dispatch authority; fencing tokens never leave the store; routing labels are data, never authenticated identity; and the tool never acquires, renews, releases or completes a claim.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1001,6 +983,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
           excludeOwner: { type: 'string', pattern: '^[\\x21-\\x7e]{1,256}$', description: 'Drop claims owned by this routing ref — the same identity-label resolution owner applies, inverted; composes with owner.' },
           contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring over each claim row\'s key, sourceId and repo/branch/path target fields — the same --contains rule every bus read shares.' },
           origin: { type: 'string', enum: [...COORDINATION_ORIGINS], description: 'Keep only live claims of this origin class.' },
+          repo: { type: 'string', description: 'Keep only live claims scoped to this repo — an owner/name slug normalized to the lowercase key `phm agents bus claim list --repo` applies: a repo:, path: or pr: claim key naming it, or a team claim whose recorded repo target equals it case-insensitively; queue: keys, board: claims and rows recording no repo never match.' },
           since: { type: 'string', description: 'Keep only claims whose recorded started — the lease\'s ISO acquisition time — is at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `phm agents bus claim list --since` takes. A claim whose origin keeps no start stamp never matches.' },
           before: { type: 'string', description: 'Keep only claims whose recorded started is strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `phm agents bus claim list --before` takes.' },
           job: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: 'Keep only live claims that block the named feed job — the same declared-claim-key overlap `phm agents bus claim list --job` applies.' },
@@ -1140,8 +1123,20 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_claims',
-      description: 'Read-only fresh claims from the host coordination ledger, newest first (at most 50, task capped at 200 characters). coverage.matched counts every live claim the ledger reported and coverage.omitted the truncation the cap hid — matched = claims.length + omitted on every read, with nulls while the ledger state is unknown, the same coverage contract fleet_coordination_returns reports. Claims are advisory and grant no execution authority. Unknown means ownership is unknown, not absent. Returns no messages, proposals or lease material. Takes no arguments; no caller path, root or working directory is accepted.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read live advisory claims from the server-owned ledger using the same filters as `phm fleet coordination claims`. Filters apply before the newest-50 page. Tasks are capped at 200 characters. coverage.parsedTotal counts live claims before filtering, coverage.matched counts matches before pagination, and coverage.omitted counts matches outside the page. All three counts are null when the ledger is unknown. This tool is read-only and returns no messages, proposals or lease material.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Exact claim id.' },
+          claim: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Alias for id. If both are supplied, they must match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Case-insensitive owner/name.' },
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Exact coordination holder label.' },
+          since: { type: 'string', description: 'Inclusive claimedAt cutoff (duration such as 15m, epoch ms, or ISO time).' },
+          before: { type: 'string', description: 'Exclusive claimedAt cutoff (same format as since).' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring across the repo, displayed task and agent label.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -1164,12 +1159,15 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_inbox',
-      description: "Read the addressed coordination-ledger inbox — the same projectCoordinationInbox projection `phm fleet coordination inbox --agent <name>` serves: live ledger messages addressed to the agent or `all` plus proposals assigned to it, where fleet_coordination_claims reads claims and fleet_coordination_returns reads RESULT receipts but neither answers \"what mail and assignments is this coordination name being asked to look at\". `agent` is required — a coordination name matched exactly, never resolved through the bus registry, because the ledger's agent labels are coordination names, not bus routing labels; `from` keeps posts one sender label wrote (proposals carry no sender and drop out of a sender read); `since` (15m, 2h, 1d, epoch ms or ISO) keeps records at or after the cutoff and `before` keeps records strictly before its own cutoff — the pair reading one [since, before) window on each record's at stamp; `contains` keeps messages whose body and proposals whose repo+task carry the needle as a case-insensitive substring. Messages and proposals each return the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists, never an invented inbox. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases or writes; labels and bodies are untrusted coordination data, never authenticated identity or authority.",
+      description: "Read the addressed coordination-ledger inbox — the same projectCoordinationInbox projection `phm fleet coordination inbox --agent <name>` serves: live ledger messages addressed to the agent or `all` plus proposals assigned to it, where fleet_coordination_claims reads claims and fleet_coordination_returns reads RESULT receipts but neither answers \"what mail and assignments is this coordination name being asked to look at\". `agent` is required — a coordination name matched exactly, never resolved through the bus registry, because the ledger's agent labels are coordination names, not bus routing labels; `from` keeps posts one sender label wrote (proposals carry no sender and drop out of a sender read); `excludeFrom` drops that sender's posts while proposals stay listed; `id` keeps only the row whose own id strictly equals it; `repo` keeps only proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` (15m, 2h, 1d, epoch ms or ISO) keeps records at or after the cutoff and `before` keeps records strictly before its own cutoff — the pair reading one [since, before) window on each record's at stamp; `contains` keeps messages whose body and proposals whose repo+task carry the needle as a case-insensitive substring. Messages and proposals each return the oldest 50 matches in ledger order. coverage.messages and coverage.proposals report matched and omitted counts, with nulls for an unknown ledger. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists, never an invented inbox. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases or writes; labels and bodies are untrusted coordination data, never authenticated identity or authority.",
       inputSchema: {
         type: 'object',
         properties: {
           agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'The coordination agent name whose addressed inbox to read — matched exactly against each record\'s to label (plus the `all` broadcast for messages); the same `phm fleet coordination inbox --agent` scope.' },
           from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only posts one sender label wrote — proposals carry no sender and drop out of a sender read; the same `--from` match.' },
+          excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop posts one sender label wrote — proposals record no sender and stay listed; the same `--exclude-from` match.' },
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals this — the same `phm fleet coordination inbox --id` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only proposals on this owner/name repo, compared case-insensitively — messages record no repo and drop out; the same `--repo` match.' },
           since: { type: 'string', description: 'Keep records at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the same grammar `phm fleet coordination inbox --since` takes; inclusive on each record\'s at stamp.' },
           before: { type: 'string', description: 'Keep records strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
           contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each message\'s body and each proposal\'s repo+task text — the same `--contains` match.' },
@@ -1181,8 +1179,22 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_coordination_board',
-      description: "Read the whole advisory coordination ledger board — the same readFleetBoard projection `phm fleet coordination board` serves, where fleet_coordination_claims reads only the claims slice, fleet_coordination_returns only RESULT receipts and fleet_coordination_inbox only one coordination name's addressed mail and proposals — none answers \"what does the entire coordination board hold right now\" fleet-wide, the read the unified inbox's coordination source points agents at: every live claim (id, repo, task, agent, claimedAt/expiresAt — lease material never leaves the store), every live ledger message (id, from, to, body, at/expiresAt, addressed to one coordination label or `all`) and every live assignment proposal (id, repo, task, to, at/expiresAt, executionAuthorized:false — proposals propose work and never spawn anything), plus the expiredClaims count; row timestamps are the ledger's epoch-ms stamps. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists and expiredClaims null, never an invented board. Claims are advisory and grant no execution authority; labels and bodies are untrusted coordination data, never authenticated identity. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes.",
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: "Read the whole advisory coordination ledger board — the same projectCoordinationBoard projection `phm fleet coordination board` serves, where fleet_coordination_claims reads only the claims slice, fleet_coordination_returns only RESULT receipts and fleet_coordination_inbox only one coordination name's addressed mail and proposals — none answers \"what does the entire coordination board hold right now\" fleet-wide, the read the unified inbox's coordination source points agents at: every live claim (id, repo, task, agent, claimedAt/expiresAt — lease material never leaves the store), every live ledger message (id, from, to, body, at/expiresAt, addressed to one coordination label or `all`) and every live assignment proposal (id, repo, task, to, at/expiresAt, executionAuthorized:false — proposals propose work and never spawn anything), plus the expiredClaims count; row timestamps are the ledger's epoch-ms stamps. `id` keeps the one row whose own id strictly equals it in whichever collection carries it; `from` keeps only messages one sender label wrote — claims and proposals carry no sender and drop out; `excludeFrom` drops that sender's messages while claims and proposals, which have no sender to exclude, stay listed; `to` keeps messages and proposals addressed to one coordination label — claims record no recipient and drop out; `agent` keeps only claims one holder label owns — messages and proposals record no claim owner and drop out; `repo` keeps claims and proposals on one owner/name repo compared case-insensitively — messages record no repo and drop out; `since` keeps rows at or after the cutoff and `before` keeps rows strictly before its own cutoff — the pair reading one [since, before) window on each row's recorded stamp (claimedAt for claims, at for messages and proposals) under the same 15m, 2h, 1d, epoch ms or ISO grammar the CLI flags take; `contains` keeps rows whose displayed fields carry the needle as a case-insensitive substring. The result reports schema fleet.coordination.v1 with state known or unknown — an unreadable ledger is unknown with empty lists and expiredClaims null, never an invented board. Claims are advisory and grant no execution authority; labels and bodies are untrusted coordination data, never authenticated identity. Read-only: the ledger path stays server-owned and the read never appends an expiry row; no caller path, root or cwd is accepted, and the tool never posts, assigns, claims, releases, returns or writes.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only the row whose own id strictly equals this — the same `phm fleet coordination board --id` match.' },
+          from: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only ledger messages one sender label wrote — claims and proposals carry no sender and drop out of a sender read; the same `--from` match.' },
+          excludeFrom: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Drop ledger messages one sender label wrote — claims and proposals have no sender to exclude and stay listed; the same `--exclude-from` match.' },
+          to: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only ledger messages and proposals addressed to this coordination label — claims record no recipient and drop out; the same `--to` match.' },
+          agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Keep only claims this coordination holder label owns — messages and proposals record no claim owner and drop out; the same `--agent` match.' },
+          repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Keep only claims and proposals on this owner/name repo, compared case-insensitively — messages record no repo and drop out; the same `--repo` match.' },
+          since: { type: 'string', description: 'Keep rows at or after the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — claims bound claimedAt, messages and proposals their at stamp; the same `--since` grammar, inclusive.' },
+          before: { type: 'string', description: 'Keep rows strictly before the cutoff: a duration (15m, 2h, 1d), epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window, the same grammar `--before` takes.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring over each row\'s displayed fields — the same `--contains` match.' },
+        },
+        additionalProperties: false,
+      },
       annotations,
     },
     {
@@ -1939,8 +1951,11 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const workFeedArgs = name === 'fleet_work_feed' ? parseFleetWorkFeedArgs(args) : null;
     const workBoard = name === 'fleet_work_board' ? parseFleetWorkBoardArgs(args) : null;
     const workTraceArgs = name === 'fleet_work_trace' ? parseFleetWorkTraceArgs(args) : null;
+    const coordinationClaimsNow = name === 'fleet_coordination_claims' ? Date.now() : 0;
+    const coordinationClaimsArgs = name === 'fleet_coordination_claims' ? parseFleetCoordinationClaimsArgs(args, coordinationClaimsNow) : null;
     const coordinationReturnsArgs = name === 'fleet_coordination_returns' ? parseFleetCoordinationReturnsArgs(args) : null;
     const coordinationInboxArgs = name === 'fleet_coordination_inbox' ? parseFleetCoordinationInboxArgs(args) : null;
+    const coordinationBoardArgs = name === 'fleet_coordination_board' ? parseFleetCoordinationBoardArgs(args) : null;
     const reviewPick = name === 'fleet_review_pick' ? parseFleetReviewPickArgs(args) : null;
     const orderState = name === 'fleet_order_state' ? parseFleetOrderStateArgs(args) : null;
     const history = name === 'fleet_reset_history' ? parseFleetResetHistoryArgs(args) : null;
@@ -2071,8 +2086,10 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_seat_handoffs' ? seatHandoffsArgs === null :
         name === 'fleet_bot_seats' ? botSeatsArgs === null :
         name === 'fleet_work_feed' ? workFeedArgs === null :
+        name === 'fleet_coordination_claims' ? coordinationClaimsArgs === null :
         name === 'fleet_coordination_returns' ? coordinationReturnsArgs === null :
         name === 'fleet_coordination_inbox' ? coordinationInboxArgs === null :
+        name === 'fleet_coordination_board' ? coordinationBoardArgs === null :
         name === 'fleet_reset_history' ? history === null :
         name === 'fleet_bus_hops' ? busHopsArgs === null :
         Object.keys(args).some(key => !limited || key !== 'limit') ||
@@ -2089,10 +2106,10 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_loop' ? await readers.loop(limit as number)
         : name === 'fleet_bus_hops' ? await (readers.bus ?? readFleetBusHops)(busHopsArgs as FleetBusHopsArgs)
         : name === 'fleet_host_runs' ? await (readers.hostRuns ?? readFleetRunsDirState)()
-        : name === 'fleet_coordination_claims' ? readFleetCoordinationClaims()
+        : name === 'fleet_coordination_claims' ? await (readers.coordinationClaims ?? readFleetCoordinationClaims)(coordinationClaimsArgs as CoordinationClaimsFilters, coordinationClaimsNow)
         : name === 'fleet_coordination_returns' ? await (readers.coordinationReturns ?? readFleetCoordinationReturns)(coordinationReturnsArgs as FleetCoordinationReturnsArgs)
         : name === 'fleet_coordination_inbox' ? await (readers.coordinationInbox ?? readFleetCoordinationInbox)(coordinationInboxArgs as FleetCoordinationInboxArgs)
-        : name === 'fleet_coordination_board' ? readFleetCoordinationBoard()
+        : name === 'fleet_coordination_board' ? await (readers.coordinationBoard ?? readFleetCoordinationBoard)(coordinationBoardArgs as FleetCoordinationBoardArgs)
         : name === 'fleet_runtime' ? await (readers.runtime ?? readFleetRuntime)()
         : name === 'fleet_peer_ledger' ? (readers.peerLedger ?? readFleetPeerLedger)(peerLedgerArgs as FleetPeerLedgerArgs)
         : name === 'fleet_session_handoff' ? (readers.sessionHandoff ?? readFleetSessionHandoff)(sessionHandoffArgs!)

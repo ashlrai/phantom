@@ -20,11 +20,10 @@ import { join } from 'node:path';
 import { poolLabel } from '../usage/runway.js';
 
 export const LANE_AUTH_SCHEMA = 'lanes.auth.v1';
-export const LANE_AUTH_WINDOW_HOURS = 24;
+const LANE_AUTH_WINDOW_HOURS = 24;
 /** A blocked lane raises an Asks card only when at least this many percent of its plan would go unused. */
-export const LANE_AUTH_UNUSED_PCT = 25;
-export const LANE_AUTH_STATES = ['ok', 'missing_signin', 'expired', 'unknown'] as const;
-export type LaneAuthState = typeof LANE_AUTH_STATES[number];
+const LANE_AUTH_UNUSED_PCT = 25;
+export type LaneAuthState = 'ok' | 'missing_signin' | 'expired' | 'unknown';
 export type Presence = 'present' | 'absent' | 'unknown';
 
 export interface LaneAuthRow {

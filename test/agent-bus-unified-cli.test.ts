@@ -2146,6 +2146,45 @@ describe('phm agents bus (unified)', () => {
     expect(text.join('\n')).toContain('empty candidates=');
   });
 
+  it('reports skipped damaged rows on work claim and work claim-next', async () => {
+    expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-SKIP-1', '--title', 'Coverage job',
+      '--repo', 'ashlrai/phantom', '--claim', 'queue:RQ-SKIP-1', '--to', 'agent:atlas', '--id', 'sk-wp'])).json)
+      .toMatchObject({ status: 'posted' });
+    expect(appendBusInbox({ id: 'sk-note', from: 'agent:atlas', to: 'leaders', priority: 'P2',
+      ttl: 3_600_000, body: { kind: 'note', text: 'opaque' } }, { root }).status).toBe('posted');
+
+    // Tear the note's retained row: the job still projects and claims
+    // proceed, but every verdict names the one row the tolerant scan skipped.
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    const torn = snapshot.rows.findIndex((row: { envelope: { id?: string } }) => row.envelope?.id === 'sk-note');
+    snapshot.rows[torn].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+
+    const env = { PHM_AGENT_ID: 'atlas' };
+    const claimed = await run(['work', 'claim', '--job', 'RQ-SKIP-1', '--lease-ms', '60000',
+      '--owner', 'worker-1'], env);
+    expect(claimed.code).toBe(0);
+    expect(claimed.json).toMatchObject({ status: 'acquired', skipped: 1 });
+    // The job's only key is now held, so claim-next drains to an honest empty
+    // that still qualifies the coverage behind its verdict.
+    const next = await run(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--owner', 'worker-2'], env);
+    expect(next.code).toBe(0);
+    expect(next.json).toMatchObject({ status: 'empty', candidates: 1, held: 1, skipped: 1 });
+
+    // Human output spells the count out on both claim surfaces.
+    const claimText: string[] = [];
+    expect(await runAgentsBusUnified(['work', 'claim', '--job', 'RQ-SKIP-1', '--lease-ms', '60000',
+      '--owner', 'worker-3', '--root', root], t => claimText.push(t), () => {}, env)).toBe(1);
+    expect(claimText.join('\n')).toContain('skipped=1');
+    const nextText: string[] = [];
+    expect(await runAgentsBusUnified(['work', 'claim-next', 'agent:atlas', '--lease-ms', '60000',
+      '--job', 'RQ-SKIP-1', '--root', root], t => nextText.push(t), () => {}, env)).toBe(0);
+    expect(nextText.join('\n')).toContain('skipped=1');
+  });
+
   it('frames the echoed job ref on work claim and work claim-next', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude'])).json).toMatchObject({ status: 'created' });
     expect((await run(['work', 'post', '--from', 'atlas', '--job', 'RQ-FRAME-1', '--title', 'Frame the claim order',

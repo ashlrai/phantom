@@ -396,4 +396,23 @@ describe('bounded peer work feed dispatch', () => {
       expect(await cmdAgentnet(['peers', 'dispatch', ...flag, '--json'], options(), session(1))).toBe(2);
     }
   });
+  it('reports the skipped damaged-row coverage the tolerant bus scan proved', async () => {
+    admit();
+    // A second retained row that is never admitted — the row corrupted below.
+    expect(appendBusInbox({ id: `peer-${randomUUID()}`, from: 'agent0', to: 'agent1',
+      priority: 'P2' as const, ttl: 86_400_000, body: { kind: 'note', text: 'unadmitted filler' } },
+      { root, now: () => now }).status).toBe('posted');
+    // Clean store: the verified zero rides the same ok page.
+    expect(await consumePeerWork(session(1), {}, options()))
+      .toMatchObject({ status: 'ok', skipped: 0, admitted: 1, matched: 1 });
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    // The damaged row is skipped and counted, never fatal: the surviving
+    // work.post still proposes and `skipped` reports the verified coverage.
+    expect(await consumePeerWork(session(1), {}, options()))
+      .toMatchObject({ status: 'ok', dryRun: true, skipped: 1, admitted: 1, matched: 1,
+        results: [{ status: 'proposed' }] });
+  });
 });

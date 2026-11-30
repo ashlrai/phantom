@@ -231,6 +231,28 @@ describe('phm bus inbox read filters', () => {
     expect(ids(excluded.value)).toEqual(['via-other']);
   });
 
+  it('keeps only the peer→to leg of the named exchange for --with', async () => {
+    const registered = registerAgentIdentity({ handle: 'peerbot', aliases: ['old-peerbot'] });
+    expect(registered.status).toBe('created');
+    bus.send(envelope({ id: 'peer-handle', from: 'agent:peerbot', priority: 'P0' }));
+    bus.send(envelope({ id: 'peer-alias', from: 'old-peerbot' }));
+    bus.send(envelope({ id: 'other-sender', from: 'other' }));
+    bus.send(envelope({ id: 'peer-other-box', from: 'agent:peerbot', to: 'other' }));
+    // --with resolves the peer through the registry like --from: every label
+    // of the identity matches, and only this mailbox's pending rows list —
+    // the agent→peer leg lives in the peer's own mailbox, never here.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot'])).value).sort())
+      .toEqual(['peer-alias', 'peer-handle']);
+    // An unresolvable peer ref keeps exact-label matching: no identity named 'carol' exists.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'carol'])).value)).toEqual([]);
+    // The peer's mail to a different recipient never enters this mailbox's page.
+    expect(ids((await json(['inbox', '--to', 'other', '--with', 'peerbot'])).value)).toEqual(['peer-other-box']);
+    // The exchange filter composes with the sender and band filters like every other flag.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot', '--exclude-from', 'peerbot'])).value)).toEqual([]);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot', '--priority', 'P0'])).value)).toEqual(['peer-handle']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot', '--from', 'other'])).value)).toEqual([]);
+  });
+
   it('keeps mail inside the [since, before) acceptance-time window', async () => {
     // ttl outlives the whole window so expiry never masquerades as a filter miss.
     const live = { ttl: 86_400_000 };
@@ -408,6 +430,12 @@ describe('phm bus inbox read filters', () => {
       ['inbox', '--to', 'fleet', '--topic='],
       ['inbox', '--to', 'fleet', '--job', 'two words'],
       ['inbox', '--to', 'fleet', '--from', ''],
+      ['inbox', '--to', 'fleet', '--with', ''],
+      ['inbox', '--to', 'fleet', '--with='],
+      ['inbox', '--to', 'fleet', '--with', 'two words'],
+      ['inbox', '--to', 'fleet', '--with'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--with', 'peer'],
+      ['ack', 'a', '--to', 'fleet', '--with', 'peer'],
       ['inbox', '--to', 'fleet', '--in-reply-to', 'has space'],
       ['inbox', '--to', 'fleet', '--id', 'has space'],
       ['inbox', '--to', 'fleet', '--id='],

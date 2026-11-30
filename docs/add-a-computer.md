@@ -186,7 +186,10 @@ job, its lease tokens and the paste-ready `renew`, `complete` and `release`
 commands. Run the printed `complete` command with your result text before
 the 30-second claim lapses; for work that takes longer, `phm node renew`
 with the same lease flags under `--watch` keeps the claim — and this node's
-session — alive on its own (see
+session — alive on its own, though it is not a heartbeat: about five minutes
+after the last beat the router stops offering the node new jobs until
+`phm node beat` runs again, so keep `beat --watch` running alongside when the
+node should keep taking work (see
 [NODE-ROUTER.md](NODE-ROUTER.md)). If `plan` routed the job to a different
 node, pull on that node instead. A `pull` that finds nothing new says why:
 `No job for this node` when the queue has nothing this node can take —

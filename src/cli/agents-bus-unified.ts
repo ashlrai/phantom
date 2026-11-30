@@ -60,7 +60,7 @@ ashlr agents bus adapters
 ashlr agents bus claim acquire --key <claimKey> --lease-ms <1..3600000> [--owner <label>] [--id <opId>]
 ashlr agents bus claim renew --key <claimKey> --token <64hex> --lease-ms <1..3600000>
 ashlr agents bus claim release --key <claimKey> --token <64hex> --outcome released|completed
-ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
+ashlr agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1-${BUS_CLAIMS_LIST_LIMIT_MAX}>] [--frame <cli>]
 ashlr agents bus claim message acquire --id <envelope-id> --lease-ms <1..3600000> [--owner <label>]
 ashlr agents bus claim message renew|release|complete --id <envelope-id> --token <64hex>
 ashlr agents bus work post --job <id> --title <text> --repo <owner/name> [--claim <key>]... [--to <label>]
@@ -430,7 +430,13 @@ takes one of
 a shown job's declared claim keys — queue:<jobId> preferred, --key picks
 another declared key — into the shared coordination table, reporting live
 holds on the job's other declared keys; claims coordinate,
-never authenticate. work claim and work claim-next take --frame <cli>:
+never authenticate. Both job-claim reads carry skipped — the verified
+count of damaged retained rows the tolerant feed scan passed over, 0 on a
+clean store and absent only when no scan proved a count — so an acquired,
+conflict, empty or feed-resolved refusal says how complete the coverage
+behind its verdict was, and claim-next --wait-ms's timeout/cancelled
+carry the last completed poll's count. work claim and work claim-next
+take --frame <cli>:
 every outcome that echoes the announced job — acquired, conflict and the
 job-resolved refusals — carries its announcement-authored title, status
 detail and dispatch scope/acceptance, so --frame renders that job ref as
@@ -438,7 +444,12 @@ the same bounded untrusted block under BEGIN/END UNTRUSTED AGENT BUS JOB
 CLAIM markers, the feed job line's own scrub and clip, carried as framed
 beside the JSON result or printed under the human line in text mode; the
 fencing token and lease fields are the acquirer's own data and stay out of
-the block, and outcomes carrying no job frame nothing. claim list reads that table back, and --job keeps only
+the block, and outcomes carrying no job frame nothing. claim list reads that table back —
+--repo keeps only claims scoped to one owner/name repo, the same slug
+grammar and lowercase key work feed's --repo applies: a repo:, path: or
+pr: claim key naming it, or a team claim whose recorded repo target
+equals it case-insensitively, while queue: keys, board: claims and rows
+recording no repo name no provable repo and never match — and --job keeps only
 the live claims blocking one announced feed job's declared claim keys —
 the claims-side answer to work feed --job --claims, with the feed read
 state and the job's announced/key-count resolution reported honestly.
@@ -998,17 +1009,24 @@ function claimScopeSuffix(scope: BusWorkJobClaimScope): string {
   return ` scope-held=${scope.holds.map(hold => `${hold.claimKey}@${hold.owner}`).join(',')}`;
 }
 
+/** ` skipped=N` when the feed scan proved damaged retained rows — the same nonzero-only note the work feed summary prints; absent or 0 means verified-clean or unknown coverage, never an invented count. */
+function claimSkippedSuffix(skipped: number | undefined): string {
+  return skipped !== undefined && skipped > 0 ? ` skipped=${skipped}` : '';
+}
+
 function workJobClaimHuman(result: BusWorkJobClaimResult): string {
   if (result.status === 'acquired') {
     return `acquired ${result.claim.claimKey} for ${claimJobLabel(result.job)} owner=${result.claim.owner} ` +
-      `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}${claimScopeSuffix(result.scope)}`;
+      `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}` +
+      `${claimScopeSuffix(result.scope)}${claimSkippedSuffix(result.skipped)}`;
   }
   if (result.status === 'conflict') {
     return `conflict ${result.holder.claimKey} for ${claimJobLabel(result.job)} held by ${result.holder.owner} ` +
-      `until ${new Date(result.holder.leaseUntil).toISOString()}${claimScopeSuffix(result.scope)}`;
+      `until ${new Date(result.holder.leaseUntil).toISOString()}${claimScopeSuffix(result.scope)}` +
+      `${claimSkippedSuffix(result.skipped)}`;
   }
   return `${result.status}: ${result.reason}${result.job === undefined ? '' : ` (${claimJobLabel(result.job)})`}` +
-    `${result.scope === undefined ? '' : claimScopeSuffix(result.scope)}`;
+    `${result.scope === undefined ? '' : claimScopeSuffix(result.scope)}${claimSkippedSuffix(result.skipped)}`;
 }
 
 /** `claim message` human lines: the envelope id leads; the fencing token prints only on acquire. */
@@ -1025,16 +1043,19 @@ function workJobClaimExitCode(result: BusWorkJobClaimResult): number {
   return result.status === 'acquired' ? 0 : result.status === 'invalid' ? 2 : 1;
 }
 
-/** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and failures report the observed totals, a wait's own end states print bare. */
+/** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and failures report the observed totals, a wait's own end states print bare — `skipped` still qualifies the last proven scan coverage on every line that carries one. */
 function workJobNextHuman(result: BusWorkJobNextWaitResult): string {
   if (result.status === 'acquired') {
     return `acquired ${result.claim.claimKey} for ${claimJobLabel(result.job)} owner=${result.claim.owner} ` +
       `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}` +
-      `${claimScopeSuffix(result.scope)} attempted=${result.attempted}`;
+      `${claimScopeSuffix(result.scope)} attempted=${result.attempted}${claimSkippedSuffix(result.skipped)}`;
   }
-  if (result.status === 'empty') return `empty candidates=${result.candidates} held=${result.held} attempted=${result.attempted}`;
-  if (!('attempted' in result)) return result.status;
-  return `${result.status}: ${result.reason} attempted=${result.attempted}`;
+  if (result.status === 'empty') {
+    return `empty candidates=${result.candidates} held=${result.held} attempted=${result.attempted}` +
+      `${claimSkippedSuffix(result.skipped)}`;
+  }
+  if (!('attempted' in result)) return `${result.status}${claimSkippedSuffix(result.skipped)}`;
+  return `${result.status}: ${result.reason} attempted=${result.attempted}${claimSkippedSuffix(result.skipped)}`;
 }
 
 /** `work next` human lines: the claimed receipt's id, lease and token, then its routing and scrubbed summary. */
@@ -1957,12 +1978,20 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
         if (limit !== undefined && (limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX)) {
           throw new UsageError(`--limit must be an integer from 1 to ${BUS_CLAIMS_LIST_LIMIT_MAX}.`);
         }
+        // --repo takes the same owner/name slug grammar work feed's --repo
+        // applies: a bad slug is a usage error here and an 'invalid' result
+        // inside the core read.
+        const repoRaw = one('--repo');
+        const repo = repoRaw === undefined ? undefined : busWorkFeedRepoKey(repoRaw);
+        if (repoRaw !== undefined && repo === undefined) {
+          throw new UsageError('--repo must be an owner/name repo slug.');
+        }
         const result = listBusClaims({ root: options.root, key: one('--key'), owner: one('--owner'),
           excludeOwner: one('--exclude-owner'), contains: one('--contains'), origin: originArg(),
-          since: sinceArg(), before: beforeArg(), jobs: wantsJobs, job: one('--job'),
+          repo, since: sinceArg(), before: beforeArg(), jobs: wantsJobs, job: one('--job'),
           ...(limit === undefined ? {} : { limit }) });
         if (result.status === 'invalid') {
-          out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner and --exclude-owner must be printable labels; --origin must be resource, message, team or board; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
+          out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner and --exclude-owner must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
           return 2;
         }
         if (result.status !== 'ok') {

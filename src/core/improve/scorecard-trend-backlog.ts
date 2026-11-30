@@ -11,10 +11,11 @@
  * `readScorecardTrend` feeding the Growth charts and the fleet-history
  * API, each answering what the trend looks like now, never what kept
  * getting worse. A fleet whose realized merges kept halving week over
- * week, whose cost per merged change kept climbing, whose recorded token
- * spend per realized merge kept climbing on seats that record no USD
- * cost, whose cost join outgrew its per-proposal read bound and left
- * every cost figure degraded, whose judge calls
+ * week — or stopped landing entirely on a merge volume too small for
+ * the halving bar to see — whose cost per merged change kept climbing,
+ * whose recorded token spend per realized merge kept climbing on seats
+ * that record no USD cost, whose cost join outgrew its per-proposal
+ * read bound and left every cost figure degraded, whose judge calls
  * kept failing to verdict or stopped recording judgments while
  * proposals kept filing, whose proposals waited twice as long for
  * judgment or whose verdict waits doubled at the tail while the
@@ -61,6 +62,16 @@
  *  - The bars are the fleet's own recurring-evidence convention. A
  *    merges-decline cell fires only when realized merges at least
  *    halved against a ≥SCORECARD_MERGES_BASELINE prior;
+ *    merges-stall is its sub-baseline complement: it fires only when
+ *    the prior endpoint recorded ≥SCORECARD_MERGES_STALL_BASELINE but
+ *    under SCORECARD_MERGES_BASELINE realized merges (the band
+ *    merges-decline cannot see, since newest 0 always satisfies its
+ *    halving bar at ≥5), the newest recorded exactly zero, and the
+ *    newest proposals.filed still cleared
+ *    SCORECARD_PROPOSALS_BASELINE — intake continuing is what
+ *    separates a dead merge pipeline from a quiet fleet, and dead
+ *    intake remains proposals-stall's claim rather than
+ *    double-reporting;
  *    capability-resolve-drop only when both endpoints' latest eval
  *    report carried ≥SCORECARD_CAPABILITY_MIN_TASKS tasks and the
  *    newest resolve rate fell ≥SCORECARD_CAPABILITY_DROP points to
@@ -118,6 +129,12 @@
  *    mean reached ≥SCORECARD_TAIL_MEDIAN_RATIO× the newest median —
  *    the tail-divergence clause that keeps it a tail claim rather than
  *    a second read of the median signal's typical-wait move;
+ *    verdict-pairing-starved only when the prior endpoint carried
+ *    ≥SCORECARD_LATENCY_MIN_SAMPLES proposed→judged pairs, the newest
+ *    recorded zero while its 'judged' calls still cleared
+ *    SCORECARD_JUDGE_MIN_CALLS and its filed proposals still cleared
+ *    SCORECARD_PROPOSALS_BASELINE — the join itself broke, the one
+ *    state that takes every latency signal dark at once;
  *    partial-capture-rise only when both endpoints filed ≥
  *    SCORECARD_PARTIAL_MIN_FILED proposals, the newest held ≥
  *    SCORECARD_PARTIAL_MIN_COUNT partials, and the partial share jumped
@@ -211,6 +228,14 @@ const SCORECARD_COMPARE_LAG_MS = 7 * 24 * 60 * 60 * 1000;
 const SCORECARD_MIN_SERIES_POINTS = 3;
 /** Realized-merge baseline the halving bar is measured against. */
 const SCORECARD_MERGES_BASELINE = 5;
+/**
+ * Realized-merge prior baseline the stall bar is measured against. Kept
+ * under SCORECARD_MERGES_BASELINE on purpose: merges-decline owns every
+ * ≥5-prior collapse (newest 0 satisfies its halving bar), so this cell
+ * exists only for the sub-baseline band where a fleet landing 3–4
+ * merges per window can stop landing entirely without any signal.
+ */
+const SCORECARD_MERGES_STALL_BASELINE = 3;
 /** Tasks each endpoint's latest eval report must record before its resolve rate can speak. */
 const SCORECARD_CAPABILITY_MIN_TASKS = 20;
 /** Absolute resolveRate drop (fraction) that counts as a regression. */
@@ -657,6 +682,23 @@ const SIGNALS: readonly SignalSpec[] = [
     title: (window) => `Fleet scorecard ${window}: realized merges at least halved week over week`,
   },
   {
+    key: 'merges-stall',
+    section: 'merges',
+    field: 'realized',
+    sectionName: 'merges',
+    fires: ({ newest, priorValue, newestValue }) => {
+      const newestFiled = proposalFiled(newest.record);
+      return priorValue >= SCORECARD_MERGES_STALL_BASELINE &&
+        priorValue < SCORECARD_MERGES_BASELINE &&
+        newestValue === 0 &&
+        newestFiled !== undefined && newestFiled >= SCORECARD_PROPOSALS_BASELINE;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} realized merges: ${priorValue} (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — zero authenticated merges against the ≥${SCORECARD_MERGES_STALL_BASELINE} prior baseline, under merges-decline's ≥${SCORECARD_MERGES_BASELINE} bar so the halving signal cannot see this collapse, while ${shown(proposalFiled(newest.record))} proposal(s) still filed at the newest endpoint.`,
+    body: `merges.realized is the count of authenticated realized-merge witnesses inside the window — buildMergesSection (src/core/fleet/scorecard.ts) joins the proposal store's realized-merge evidence (authenticatedRealizedMergeOf/canonicalRealizedMergeIdentity in src/core/inbox/realized-merge.ts) against the decisions ledger, so a recorded zero means no witnessed merge landed, not merely that merges went uncounted. Zero after a ≥${SCORECARD_MERGES_STALL_BASELINE}-merge baseline while proposals keep filing means the merge pipeline produced nothing for the whole window — separate the causes on the same snapshots: judge.verdicts and judge.failureRate show whether proposals are still reaching 'ship' verdicts (every proposal rejected at the verdict step is a healthy filter, not a stall — check the decisions ledger's 'judged' rows), the merge path itself shows whether 'ship' verdicts are converting (the inbox merge gate's autoMergeProposal gates in src/core/inbox/merge.ts, the auto-merge pass in src/core/fleet/automerge-pass.ts and the standing merge pass in src/core/fleet/standing-merge-pass.ts), and merges.sourceQuality plus the recorded reasons show whether realized-merge witnessing itself degraded ('duplicate-canonical-realized-merge-identity' nulls the whole section — scorecard-source-backlog owns that claim). Prior endpoints at ≥${SCORECARD_MERGES_BASELINE} merges are merges-decline's claim — newest 0 satisfies its halving bar — so this cell exists only for the sub-baseline band where a smaller fleet's merge pipeline can die silently. \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: realized merges fell to zero week over week`,
+  },
+  {
     key: 'capability-resolve-drop',
     section: 'capability',
     field: 'latest.resolveRate',
@@ -877,6 +919,24 @@ const SIGNALS: readonly SignalSpec[] = [
     },
     body: `dispatchToVerdictMsMean is the MEAN of the same proposed→judged deltas dispatchToVerdictMsMedian medians (ScorecardLatency over the decisions ledger in src/core/fleet/scorecard.ts) — verdict-latency-rise watches the typical wait, this signal watches the tail. A newest mean at least ${SCORECARD_TAIL_MEDIAN_RATIO}× the newest median means a subset of proposals waits orders of magnitude longer than typical while the median stays healthy: judge scheduling that starves a class of proposals (large diffs, specific engines or kinds), verdicts that only land after repeated judge failures and retries, 'proposed' rows journaled long before the work actually reached the judge, or a few ancient stuck proposals finally judging inside the window. Find the outlier pairs in the decisions ledger — the longest proposed→judged deltas name the stuck proposals — then check judge throttle and queue ordering on the daemon tick, per-engine judge availability, and whether 'proposed' timestamps precede real dispatch. \`phm fleet scorecard\` shows the live window.`,
     title: (window) => `Fleet scorecard ${window}: dispatch-to-verdict mean latency at least doubled with a ≥3× median tail week over week`,
+  },
+  {
+    key: 'verdict-pairing-starved',
+    section: 'latency',
+    field: 'sampleSize',
+    sectionName: 'latency',
+    fires: ({ newest, priorValue, newestValue }) => {
+      const newestCalls = judgeCalls(newest.record);
+      const newestFiled = proposalFiled(newest.record);
+      return priorValue >= SCORECARD_LATENCY_MIN_SAMPLES &&
+        newestValue === 0 &&
+        newestCalls !== undefined && newestCalls >= SCORECARD_JUDGE_MIN_CALLS &&
+        newestFiled !== undefined && newestFiled >= SCORECARD_PROPOSALS_BASELINE;
+    },
+    evidenceLine: ({ prior, newest, priorValue, newestValue }, window) =>
+      `- ${window} proposed→judged latency pairs: ${priorValue} recorded pair(s) (${utcDay(prior.tsMs)}) → ${newestValue} (${utcDay(newest.tsMs)}) — zero pairs while the newest endpoint still recorded ${shown(judgeCalls(newest.record))} 'judged' call(s) and ${shown(proposalFiled(newest.record))} filed proposal(s); the ≥${SCORECARD_LATENCY_MIN_SAMPLES}-pair prior baseline makes the collapse a starve rather than a quiet window.`,
+    body: `latency.sampleSize is buildLatencySection's proposed→judged pair count (src/core/fleet/scorecard.ts over the decisions ledger): each 'judged' row joins the earliest 'proposed' row recorded for the same proposalId and counts only when the judged timestamp parses and is not earlier than the proposed one — dispatchToVerdictMsMedian/Mean are computed over exactly those pairs, so sampleSize is the latency section's evidence denominator. 'proposed' rows are journaled by the producer dispatch path at run completion (src/core/run/sandboxed-engine.ts) and 'judged' rows by the manager's judge sweep, the inbox merge gate's Gate 7, the auto-merge pass and the racing recorder — the same writers the judge signals name. Zero recorded pairs while 'judged' calls and filed proposals continue means the JOIN broke, not the pipeline: 'proposed' journaling stopped or moved (an action rename, a capture gate, a ledger split across homes), the proposalId linkage drifted between the two action rows, or judged timestamps now precede proposed ones — reversed deltas are discarded rather than counted, so clock skew across the fleet's nodes drops pairs silently. The sibling signals cannot see the collapse: judge-stall needs calls at zero, judge-failure-rise and judge-verdicts-starved need failure movement on live calls, and verdict-latency-rise/verdict-latency-tail require ≥${SCORECARD_LATENCY_MIN_SAMPLES} pairs at BOTH endpoints — they go permanently dark the moment pairing starves, which is exactly when this signal fires. The cost is silent telemetry loss: dispatchToVerdictMsMedian/Mean read null and every verdict-wait regression after the break is unmeasurable until the join heals. Check the decisions ledger for the window — whether 'proposed' rows exist at all, whether their proposalIds match the 'judged' rows', whether timestamps order — then the sandboxed-engine capture path's action string and clock sync across fleet nodes. A legitimately pair-free window — every judged proposal dispatched before the window opened while every filed proposal still awaits dispatch — explains a zero too, which is why this stays a question, not a verdict. \`phm fleet scorecard\` shows the live window.`,
+    title: (window) => `Fleet scorecard ${window}: proposed→judged latency pairs fell to zero while judge calls and filings continued`,
   },
   {
     key: 'partial-capture-rise',

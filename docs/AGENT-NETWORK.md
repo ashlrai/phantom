@@ -355,7 +355,12 @@ names (never values), journal counts and the next step. The journal read is a
 bounded newest-first projection: when valid stored rows fall past it the
 report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
 `replies` counts cover only the retained window, and the all-ignored `next`
-step is not claimed over a partial window. `map` prints the
+step is not claimed over a partial window. Damaged stored rows — lines that
+fail JSON parsing or the observation contract — are skipped and counted in
+`journal.skipped`, a verified count absent on clean, missing and unreadable
+reads; a nonzero count means the read is `degraded` and every journal-derived
+count covers verified rows only, so the all-ignored `next` step is not
+claimed over it either. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no
@@ -540,13 +545,17 @@ phm agentnet identity register reviewer --json
 ```
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
-`--to`, `--since`, `--before`, `--contains`, `--id`, `--kind`, `--body-kind`,
-`--priority`, `--peer-kind`, `--thread`, `--job`, `--result`) applied to the
+`--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
+`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--job`, `--result`)
+applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
 still advances over every scanned row. `--body-kind` is the shared bus reads'
 spelling of the body-kind discriminator `--kind` also selects; both may appear
 but must agree. `--priority` keeps one exact P0..P3 envelope band — the same
-match every other bus read's `--priority` applies. `peers work-feed` accepts
+match every other bus read's `--priority` applies. `--with` keeps the
+two-way exchange the `--to` label and one peer name — both legs of the pair
+list under the same verbatim-label rule every peer filter applies, and it
+requires `--to`, the same pairing every other bus read's `--with` enforces. `peers work-feed` accepts
 the shared work-feed query instead —
 `--claims`, `--open`, `--claimable`, `--status`, `--job`, `--repo`,
 `--provider`, `--tier`, `--to`, `--with`, `--owner`, `--exclude-owner`,

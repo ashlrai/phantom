@@ -117,6 +117,18 @@
  *     per-tier, per-lane+tier and per-repo durability tallies
  *     (postMergeBacklogItems below), so merges that keep not holding
  *     become work instead of sitting in a report someone had to run;
+ *   - the post-merge watch store's own machinery health: the
+ *     authority/post-merge-watch.json watches the daemon tick's
+ *     advancePostMergeWatches pass steps every tick — a store the
+ *     writer's reader rejects (every pass fails before stepping a
+ *     watch), 'watching' watches past watchUntil +
+ *     CI_PENDING_GRACE_MS, 'reverting' watches open over a day,
+ *     repairError records fileRepair never retries, pendingLedger
+ *     rows surviving the per-pass flush, and open watches nearing the
+ *     store's 1000-watch cap (postMergeWatchBacklogItems below), so a
+ *     dead or stalled watch pass — merges that went red after landing
+ *     silently losing their verify, revert and repair evidence —
+ *     becomes work instead of rendering "unknown" on the Fleet API;
  *   - the resident ci-rerun journal's recurring fail verdicts and failed
  *     rerun calls: the probable-flake classifications whose reruns keep
  *     concluding failure and the `gh run rerun` calls that keep erroring,
@@ -433,6 +445,22 @@
  *     someone had to run and read, so a capture path that kept failing
  *     starved the router's weight, calibration and cost evidence while
  *     looking like ordinary absent data;
+ *   - the router outcome fold's uncaptured review_findings channel:
+ *     router.outcome.v1's per-job {fixed, rejected, ignored}
+ *     review-disposition counts — validated, standing-PR-bound and
+ *     tallied as review_findings_known by the weight proposals, yet
+ *     carried by no jobs-ledger producer, so every retained outcome
+ *     folds the field to null (reviewFindingsBacklogItems below).
+ *     Until now the only place the gap showed was a
+ *     `review_findings=...(0)` suffix inside `phm fleet
+ *     router-weights`, a report someone had to run and read, so a
+ *     designed outcome signal that has never carried a row never
+ *     became work. The feed emits one item when a material
+ *     resolved-verdict cohort joins zero findings, with a bounded
+ *     row-level scan of the same jobs tail distinguishing "no
+ *     producer writes the field" from "producer rows the fold
+ *     rejects", and the prompt names both honest fixes — wire a real
+ *     evidence source or retire the channel;
  *   - the fleet runtime journal's recurring adverse dispatch evidence:
  *     the seat-router exclusions whose reason kinds mean broken or
  *     missing eligibility evidence (unknown-usage, unreachable,
@@ -1412,6 +1440,53 @@
  *     recorded floors, and items emit only for the fleet's own
  *     repository since the journal describes this install's bridge
  *     and carries no repo column;
+ *   - the claim → Slack-thread bindings store's measured health:
+ *     claim-thread-bindings.jsonl under the runs root — one
+ *     {v: 1, claimId, repo, threadKey, pr?, head?, at} row per bind or
+ *     rebind appended by appendClaimThreadBinding
+ *     (src/core/fleet/claim-thread-binding-write.ts), read by
+ *     runClaimNoticePass through readClaimThreadBindingsState
+ *     (src/core/fleet/claim-notice-send.ts) to route claim notices
+ *     (claimBindingsBacklogItems below). Unlike its sibling
+ *     claim-notice-sent.jsonl, which trims itself to
+ *     CLAIM_NOTICE_SENT_MAX_KEYS on every append, this store is
+ *     append-only with no reaper: ended claims keep their latest row
+ *     and every head rebind appends another, so it only grows toward
+ *     two fail-closed bounds — BINDINGS_MAX_BYTES (4 MiB, the reader
+ *     returns null on the truncated read) and SNAPSHOT_MAX_ROWS
+ *     (5000 distinct claimId+repo pairs) — plus one poisoned row,
+ *     which makes the whole file untrusted the same way while the
+ *     writer keeps appending against it. A store-untrusted cell emits
+ *     the moment the reader's contract would return null, naming
+ *     every detected cause; a capacity cell emits per axis once
+ *     measured utilization reaches
+ *     CLAIM_BINDINGS_CAPACITY_WARN_RATIO of its bound. Until now the
+ *     file's only readers were the notice pass and point-in-time
+ *     surfaces, and the outbound journal's halt cells name only
+ *     'bindings-unavailable' — never which bound or row broke it;
+ *   - the claim-notice durable stores' measured health: the three
+ *     files runClaimNoticePass keeps under the runs root —
+ *     claim-notice-prev.json (the snapshot each pass diffs, rewritten
+ *     atomically only after a fully clean pass), claim-notice-sent.jsonl
+ *     (the dedupe fence, self-trimming to CLAIM_NOTICE_SENT_MAX_KEYS on
+ *     append) and claim-notice-clocks.jsonl (the noticeTime attempt
+ *     clocks, retired only by a clean pass) — read through
+ *     readClaimNoticePrevState / readClaimNoticeSentRows
+ *     (src/core/fleet/claim-notice-send.ts) and driven by the channels
+ *     slack run tick every 30 seconds
+ *     (claimNoticeStateBacklogItems below). A present-but-unusable
+ *     store fails closed with no self-repair: 'unavailable'/'null'
+ *     reads halt every pass as 'prev-unavailable' or
+ *     'ledger-unavailable', the clocks file's 5000-key and
+ *     future-dated-row bounds wedge new notices the same way, and an
+ *     oversize sent ledger can never self-trim because both the reader
+ *     and the append refuse truncated reads — while the outbound
+ *     journal's halt cells name only the status, never which file,
+ *     bound or row broke it. A store-untrusted cell emits the moment
+ *     the reader's contract would fail, naming every detected cause;
+ *     a capacity cell emits per axis once measured utilization reaches
+ *     CLAIM_NOTICE_STATE_WARN_RATIO of its bound. The claim-thread
+ *     bindings store has its own sibling fold;
  *   - the selector picks journal's recurring adverse outcome classes:
  *     the {at, rank, id, repo, jobType, score, predictedValue,
  *     mergeRate, minutes, usage, basis, frictionId?} rows `phm select`
@@ -2101,6 +2176,34 @@
  *     7-day window, truncated tails are stated as lower bounds,
  *     and items emit only for the fleet's own repository since
  *     the journal describes this install's comms machinery;
+ *   - the bandit sampler running live on the Comms lane while its
+ *     arm registry never records an outcome: the same
+ *     comms-agent.run.v1 journal's laneReason field carries
+ *     routeTaskBandit's own 'bandit[' receipt whenever
+ *     cfg.router.bandit === true puts the contextual Thompson
+ *     sampler ahead of the static policy — joined against
+ *     ~/.ashlr/routing/arms.json under the OS home, a store only
+ *     saveArmRegistry writes and only recordOutcome mutates,
+ *     neither of which has a production caller, so every pick
+ *     draws a frozen prior (the gap
+ *     docs/router/censored-reward.md already records) — until now
+ *     the journal's laneReason field had no reader beyond
+ *     commsStatus's last-pass display and the send-outcome fold,
+ *     and the registry's only reader was the sampler itself, so a
+ *     sampler choosing lanes while its posteriors stayed frozen
+ *     never became work (banditOutcomeBacklogItems below). Passes count
+ *     only under the producer's contract — the run schema, an
+ *     in-window completion timestamp, the lane field and a
+ *     laneReason string — the
+ *     item emits only at the recurring bars of three
+ *     bandit-sampled passes across two UTC days inside the 7-day
+ *     window AND a registry showing no recorded outcome (absent,
+ *     unreadable, or every posterior still the flat prior; any
+ *     posterior departed from armPrior() suppresses it),
+ *     laneReason is never quoted, truncated tails are stated as
+ *     lower bounds, and items emit only for the fleet's own
+ *     repository since both surfaces describe this install's
+ *     routing machinery;
  *   - the amplify advisory engine's own recommendation journal:
  *     the amplify.tick.v1 records amplifyTick appends to
  *     metrics/amplify.jsonl under the runs root on every leader
@@ -2450,8 +2553,9 @@
  *     pattern while a reason spread across routes — or letters no
  *     report can attribute at all — still does. Live letters only:
  *     expired receipts are already gone evidence, a degraded store or
- *     failed first page yields nothing, truncated walks are stated as
- *     lower bounds, and items emit only for the fleet's own repository
+ *     unreadable scan yields nothing, and damaged retained rows the
+ *     tolerant scan skips are counted so every emitted tally stays a
+ *     stated lower bound; items emit only for the fleet's own repository
  *     since the bus describes this install's machinery and carries no
  *     repo column;
  *   - the job steering-notes ledger: one queue/job-notes.jsonl row per
@@ -3178,6 +3282,58 @@
  *     stated as lower bounds, and items emitted only for the
  *     fleet's own repository since the journal describes this
  *     install's release pipeline for ashlrai/phantom;
+ *   - the leader orchestration cycle's assignment journal:
+ *     orchestrateFleet appends one receipt per advisory assignment
+ *     to queue/specialists/orchestration.json under the specialists
+ *     directory (~/.ashlr-runs, or <runsDir>/queue/specialists when
+ *     ASHLR_RUNS_DIR redirects the CLI while the CoS peer-plan path
+ *     and MCP read always use the default) — 'reserved' rows
+ *     persisted before sendPeerMessage that no code path ever
+ *     resolves, 'admitted' rows released only by a later observed
+ *     finish, and 'complete' rows never pruned toward the schema's
+ *     2000-receipt cap that throws on every apply once reached
+ *     (orchestrationBacklogItems below). Until now the only readers
+ *     were the ephemeral apply report's unresolved list and the
+ *     fleet-orchestration-read MCP tool; the fold emits an
+ *     invalid-journal cell when a candidate file fails the read or
+ *     the writer's own schema, a reserved cell at the first stuck
+ *     send, a stale-admitted cell at three receipts older than the
+ *     module's own 168-hour outcome window, and a capacity cell at
+ *     80% of the hard cap, with receipts merged by key across the
+ *     writer resolutions and items emitted only for the fleet's own
+ *     repository since the journal describes this install's
+ *     coordination machinery and carries no repo column;
+ *   - the bridge router-queue store's health cells:
+ *     ~/.ashlr/router-queue/ is the intake queue every independently
+ *     verified GitHub observation lands in — config.json naming
+ *     exactly seven ashlrai/* repositories, state.json holding
+ *     {v:1, receipts[], observed{sha256,lines,lineCount,reads}},
+ *     router-queue.md the untrusted job document serialize()
+ *     rebuilds each transaction, and read-diffs.jsonl the hash-only
+ *     audit journal auditRead appends once per transaction — and
+ *     every `phm fleet queue` command runs the same transaction
+ *     that fails closed on the first violated invariant. Merge
+ *     follow-ups (event-bus.ts → enqueueRouterFollowup) and
+ *     conflict recuts (`phm fleet queue conflicted` →
+ *     enqueueRouterRecut) drain only through the supervisor
+ *     bridge's own read → work → complete loop, while
+ *     state.receipts grows monotonically toward the 10,000 cap
+ *     that bricks the whole store (routerQueueBacklogItems
+ *     below). The fold replays the writer's own contract
+ *     read-only — the configured gate, the private-file checks,
+ *     state.json's receipt/observed validation, the journal's
+ *     file gate and parseQueue's job-chunk checks — and emits a
+ *     degraded-store cell at the first failed invariant, a
+ *     capacity cell at 80% of the receipt ceiling, a stalled
+ *     cell for 'queued' receipts older than 48h since their
+ *     recorded arrival, an audit cell for three malformed
+ *     journal rows or transactions the journal cannot account
+ *     for, and a whole-file cell when whole-file audit hunks
+ *     recur inside the week — all only for the fleet's own
+ *     repository since the store describes this install's
+ *     bridge for ashlrai/phantom and the unified-inbox
+ *     router-queue source already folds the DIFFERENT
+ *     <runsDir>/queue/router-queue.md dispatch queue;
  *
  * Items land in the operator backlog (`appendUserBacklogItems`), which dedupes
  * by id and title: running discovery again adds only what is new and
@@ -3227,6 +3383,7 @@ import { emptyTagBacklogItems } from './empty-tag-backlog.js';
 import { scannerCoverageBacklogItems } from './scanner-coverage-backlog.js';
 import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js';
 import { postMergeBacklogItems } from './postmerge-backlog.js';
+import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
@@ -3328,6 +3485,8 @@ import { betAuditBacklogItems } from './bet-audit-backlog.js';
 import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
 import { slackBridgeBacklogItems } from './slack-bridge-backlog.js';
 import { slackOutboundBacklogItems } from './slack-outbound-backlog.js';
+import { claimBindingsBacklogItems } from './claim-bindings-backlog.js';
+import { claimNoticeStateBacklogItems } from './claim-notice-state-backlog.js';
 import { selectorPicksBacklogItems } from './selector-picks-backlog.js';
 import { pickGradeBacklogItems } from './pick-grade-backlog.js';
 import { pickAccuracyBacklogItems } from './pick-accuracy-backlog.js';
@@ -3368,6 +3527,7 @@ import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
 import { sessionFailoverBacklogItems } from './session-failover-backlog.js';
 import { commsRunBacklogItems } from './comms-run-backlog.js';
+import { banditOutcomeBacklogItems } from './bandit-outcome-backlog.js';
 import { cruiseShadowBacklogItems } from './cruise-shadow-backlog.js';
 import { cruiseAlertsBacklogItems } from './cruise-alerts-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
@@ -3400,6 +3560,7 @@ import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
+import { reviewFindingsBacklogItems } from './review-findings-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
 import { modelRadarRunBacklogItems } from './model-radar-run-backlog.js';
@@ -3434,6 +3595,9 @@ import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
 import { sessionGuidanceBacklogItems } from './session-guidance-backlog.js';
+import { orchestrationBacklogItems } from './orchestration-backlog.js';
+import { routerQueueBacklogItems } from './router-queue-backlog.js';
+import { resourceLiveBacklogItems } from './resource-live-backlog.js';
 
 export interface DiscoverDeps {
   gh?: AutomationGh;
@@ -3705,6 +3869,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // for the fleet's own repository, and repo cells only when the fold's
   // recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
+
+  // Post-merge watch store health: the watch store's own machinery
+  // evidence — a store the writer's reader rejects (every pass fails
+  // before stepping a watch), watching watches past watchUntil +
+  // CI_PENDING_GRACE_MS, reverts open over a day, repairError records
+  // nothing retries, pendingLedger rows surviving the per-pass flush,
+  // and open watches nearing the store cap — becomes backlog items too.
+  // Until now the only readers were the Fleet API's display view (which
+  // throws on a corrupt store and renders "unknown") and the cloud
+  // timeline's per-task lookup: a dead or stalled watch pass meant
+  // merges that went red after landing silently lost their verify,
+  // revert and repair evidence. Same bounded no-follow read at the
+  // writer's own store bound; a missing store is a clean empty source,
+  // and every cell emits only for the fleet's own repository.
+  await feed('postMergeWatchBacklogItems', () => postMergeWatchBacklogItems({ repo }));
 
   // CI rerun journal: the resident ci-rerun pass's recorded fail verdicts
   // — probable-flake classifications whose reruns keep concluding failure —
@@ -5471,6 +5650,62 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // carries no repo column.
   await feed('slackOutboundBacklogItems', () => slackOutboundBacklogItems({ repo }));
 
+  // Claim → Slack-thread bindings store health: the durable map
+  // runClaimNoticePass reads (readClaimThreadBindingsState in
+  // src/core/fleet/claim-notice-send.ts) to route claim notices, one
+  // {v: 1, claimId, repo, threadKey, pr?, head?, at} row per bind or
+  // rebind appended by appendClaimThreadBinding
+  // (src/core/fleet/claim-thread-binding-write.ts). Unlike its sibling
+  // claim-notice-sent.jsonl — which trims itself to
+  // CLAIM_NOTICE_SENT_MAX_KEYS on every append — this store is
+  // append-only with no reaper: ended claims keep their latest row
+  // forever and every head rebind appends another, so it only grows
+  // toward two fail-closed bounds. Over BINDINGS_MAX_BYTES (4 MiB) the
+  // reader returns null on the truncated read and over SNAPSHOT_MAX_ROWS
+  // (5000) distinct pairs it returns null on the count — either way
+  // EVERY notice pass halts 'bindings-unavailable' — and any single
+  // invalid row (a torn append tail, a hand edit) poisons the whole
+  // file the same way, while the writer keeps "succeeding" against a
+  // store the reader already distrusts. Until now the file's only
+  // readers were the pass itself and point-in-time surfaces, and the
+  // outbound journal's halt cells name only 'bindings-unavailable' —
+  // never which bound or row broke it. A store-untrusted cell emits
+  // the moment the reader's contract would return null, naming every
+  // detected cause; a capacity cell emits per axis once measured
+  // utilization reaches CLAIM_BINDINGS_CAPACITY_WARN_RATIO of its
+  // bound, while a session can still compact to the reader's own
+  // latest-row-per-pair semantics or reap dead claims. The store
+  // describes this install's fleet claim machinery and carries no
+  // repo column, so only the fleet's own repository inherits the
+  // items.
+  await feed('claimBindingsBacklogItems', () => claimBindingsBacklogItems({ repo }));
+
+  // Claim-notice durable state health: the three files
+  // runClaimNoticePass keeps under the runs root —
+  // claim-notice-prev.json (the snapshot each pass diffs, rewritten
+  // atomically only after a fully clean pass), claim-notice-sent.jsonl
+  // (the dedupe fence, self-trimming to CLAIM_NOTICE_SENT_MAX_KEYS on
+  // append) and claim-notice-clocks.jsonl (the noticeTime attempt
+  // clocks, retired only by a clean pass) — read through
+  // readClaimNoticePrevState / readClaimNoticeSentRows
+  // (src/core/fleet/claim-notice-send.ts) and driven by the channels
+  // slack run tick every 30 seconds. A present-but-unusable store
+  // fails closed with no self-repair: 'unavailable'/null reads halt
+  // every pass as 'prev-unavailable' or 'ledger-unavailable', the
+  // clocks file's 5000-key and future-dated-row bounds wedge new
+  // notices the same way, and an oversize sent ledger can never
+  // self-trim because both the reader and the append refuse truncated
+  // reads — while the outbound journal's halt cells name only the
+  // status, never which file, bound or row broke it. A
+  // store-untrusted cell emits the moment the reader's contract would
+  // fail, naming every detected cause; a capacity cell emits per axis
+  // once measured utilization reaches CLAIM_NOTICE_STATE_WARN_RATIO of
+  // its bound. The claim-thread bindings store has its own sibling
+  // fold. The stores describe this install's fleet claim machinery and
+  // carry no repo column, so only the fleet's own repository inherits
+  // the items.
+  await feed('claimNoticeStateBacklogItems', () => claimNoticeStateBacklogItems({ repo }));
+
   // Selector pick outcomes: the funded picks `phm select` journals to
   // selector/picks.jsonl — each carrying the predictedValue and
   // mergeRate CONTRACT-SELECTOR says exist "so a later run can compare
@@ -6263,6 +6498,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // carries no repo column.
   await feed('commsRunBacklogItems', () => commsRunBacklogItems({ repo }));
 
+  // Bandit sampler live on the Comms lane with an outcome-less arm
+  // registry (banditOutcomeBacklogItems below): the same
+  // comms-agent.run.v1 journal — a 'bandit[' laneReason is
+  // routeTaskBandit's own receipt that cfg.router.bandit === true put
+  // the contextual Thompson sampler ahead of the static policy —
+  // joined against ~/.ashlr/routing/arms.json under the OS home, a
+  // store only saveArmRegistry writes and only recordOutcome mutates,
+  // neither of which has a production caller (the gap
+  // docs/router/censored-reward.md already records). Until now the
+  // journal's laneReason field had no reader beyond commsStatus's
+  // last-pass display and the send-outcome fold, and the registry's
+  // only reader was the sampler itself — so a sampler choosing lanes
+  // while its posteriors stayed frozen never became work. The item emits
+  // only at the recurring bars of three bandit-sampled passes across
+  // two UTC days inside the 7-day window AND a registry showing no
+  // recorded outcome — absent, unreadable, or every posterior still
+  // the flat prior; any posterior departed from armPrior() suppresses
+  // it since recorded outcomes and persisted seed priors are
+  // indistinguishable here. laneReason is never quoted (producer free
+  // text at the boundary), truncated tails are stated as lower
+  // bounds, and only the fleet's own repository inherits the item
+  // since both surfaces describe this install's routing machinery.
+  await feed('banditOutcomeBacklogItems', () => banditOutcomeBacklogItems({ repo }));
+
   // MASON-INBOX channel-ack owed set (leader/MASON-INBOX.md +
   // queue/inbox-acks.jsonl + the reply journals, read through
   // readInboxAcks — the same bounded read `phm fleet inbox-acks` and
@@ -6770,6 +7029,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // bounds; items emit only for the fleet's own repository since the
   // ledgers describe this install's routing machinery.
   await feed('routerWeightBacklogItems', () => routerWeightBacklogItems({ repo }));
+
+  // Router-outcome review_findings channel: router.outcome.v1's
+  // per-job {fixed, rejected, ignored} counts are validated,
+  // standing-PR-bound by the outcome fold and tallied as
+  // review_findings_known by the weight proposals above — yet no
+  // jobs.jsonl producer writes the field, so every retained outcome
+  // folds it to null and the weight evidence, eval pass-through and
+  // `phm router outcomes` field all read a signal nobody captures.
+  // Until now the gap surfaced only as a `review_findings=...(0)`
+  // suffix inside `phm fleet router-weights`, a report someone had to
+  // run and read. One item emits when the retained window resolves at
+  // least the weight fold's 20-outcome evidence floor of merge verdicts
+  // and not one outcome joined findings; a bounded row-level scan of
+  // the same jobs tail distinguishes "no producer writes the field"
+  // from "producer rows the fold rejects", truncated tails are stated
+  // as lower bounds, and only the fleet's own repository inherits the
+  // item since the ledger describes this install's dispatch machinery.
+  await feed('reviewFindingsBacklogItems', () => reviewFindingsBacklogItems({ repo }));
 
   // Prompt-variant promotion registry (~/.ashlr/eval/prompts/
   // promotions.json): gate-passed prompt-variant winners that
@@ -7433,6 +7710,80 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository since guidance describes this install's
   // operator-to-session channel and carries no repo column.
   await feed('sessionGuidanceBacklogItems', () => sessionGuidanceBacklogItems({ repo }));
+
+  // Orchestration assignment journal (queue/specialists/orchestration.json
+  // under the specialists directory — ~/.ashlr-runs by default, or
+  // <runsDir>/queue/specialists when ASHLR_RUNS_DIR redirects the CLI
+  // while the CoS peer-plan path and MCP read always use the default):
+  // the leader orchestration cycle's own record of every advisory
+  // assignment, {version: 1, receipts: [...]} capped at 2000 by the
+  // writer's journalSchema. 'reserved' receipts are permanent by
+  // construction — persisted before sendPeerMessage so a crash cannot
+  // duplicate a send, with no transition path out — each one pinning
+  // its specialist busy and forcing attention verdicts forever;
+  // 'admitted' receipts release only when a later apply run observes
+  // the job's finish inside the snapshot's bounded outcomes window,
+  // so jobs that died silently or finished unobserved pin the same
+  // way; and the journal never prunes 'complete' rows, growing
+  // monotonically to the cap where every apply run throws
+  // 'Orchestration receipt capacity reached'. Until now the only
+  // readers were the ephemeral apply report's unresolved list and
+  // the fleet-orchestration-read MCP tool — reports an operator had
+  // to run and read.
+  // orchestrationBacklogItems emits an invalid-journal cell when a
+  // candidate file exists but fails the read or the writer's own
+  // schema (the state that makes every apply throw), a reserved cell
+  // at the first stuck send, a stale-admitted cell at three receipts
+  // older than the module's own 168-hour outcome window, and a
+  // capacity cell at 80% of the hard cap; receipts merge by key
+  // across the writer resolutions, fields are scrubbed and capped,
+  // and items emit only for the fleet's own repository since the
+  // journal describes this install's coordination machinery and
+  // carries no repo column.
+  await feed('orchestrationBacklogItems', () => orchestrationBacklogItems({ repo }));
+
+  // Bridge router-queue store health: ~/.ashlr/router-queue/ is the
+  // intake queue verified merge follow-ups and conflict recuts land
+  // in — every `phm fleet queue` command runs one transaction that
+  // fails closed on the first violated invariant, receipts never
+  // prune toward the 10,000 cap that bricks the store, 'queued'
+  // receipts leave only through completeRouterJob, and
+  // read-diffs.jsonl is a write-only audit journal nothing parses.
+  // The fold replays the writer's contract read-only and cells the
+  // degraded store, the capacity climb, the stalled outstanding
+  // set and the audit journal's damage/divergence/whole-file
+  // degradation, emitting only for the fleet's own repository —
+  // this store is this install's bridge for ashlrai/phantom, not
+  // the <runsDir>/queue/router-queue.md dispatch queue the
+  // unified-inbox router-queue source already folds.
+  await feed('routerQueueBacklogItems', () => routerQueueBacklogItems({ repo }));
+
+  // Resource-live sidecar health (state/resource-live.json plus its
+  // resource-live-history.json and resource-evidence.json siblings
+  // under the runs dir): `phm usage resource-live` — run by hand or by
+  // the daemon capacity publisher — is the only writer, and every
+  // quota consumer reads it through tolerant parsers that turn
+  // missing, oversized, malformed or off-contract files into "no
+  // prior state". Until now none of the three files had a reader in
+  // the improvement backlog, so a stalled refresh (the sidecar's own
+  // next_poll_at passing unmet while readings age past
+  // RESOURCE_LIVE_STALE_MS), a contract drift that silently darkens
+  // every allowance, one allowance's verified evidence stopping while
+  // the loop stays fresh, the 7-day history file losing samples the
+  // sidecar still carries, a codex reset-bank status reporting the
+  // bank unreadable inside the consumer's currency bound, or an
+  // unreadable evidence file freezing every custom source never became
+  // work. resourceLiveBacklogItems emits a schedule cell on the
+  // writer's own committed wake, a contract cell naming every
+  // deviation from the engine's resource-live.v1 shape, per-allowance
+  // cells capped at four on corroborated evidence darkness (never on
+  // a bare unverified reason, never on verified readings, never on
+  // expired catalog entries), a history cell when the 7-day series
+  // loses samples the sidecar records, a reset-status cell inside the
+  // consumer's own staleness bound, and an evidence cell on file-level
+  // problems; items emit only for the fleet's own repository since
+  // the sidecar describes this install's allowances.
+  await feed('resourceLiveBacklogItems', () => resourceLiveBacklogItems({ repo }));
   return { items, errors };
 }
 

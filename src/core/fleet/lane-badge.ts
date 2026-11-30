@@ -11,8 +11,8 @@ export const LANE_HEALTH_STATES = ['ok', 'held', 'starved', 'wasteful', 'drained
 export type LaneHealthState = (typeof LANE_HEALTH_STATES)[number];
 
 /** Wasteful = at least this many starts in the merge window with fewer than 1 merged PR per this many starts. */
-export const WASTEFUL_MIN_STARTS = 5;
-export const WASTEFUL_STARTS_PER_MERGE = 5;
+const WASTEFUL_MIN_STARTS = 5;
+const WASTEFUL_STARTS_PER_MERGE = 5;
 
 export interface LaneHealthInput {
   lane: string;

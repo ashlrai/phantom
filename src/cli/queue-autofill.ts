@@ -15,8 +15,12 @@ export interface AutofillDeps {
 
 async function snapshotLane(lane: string) {
   const { getFleetLaneSnapshot } = await import('../core/fleet/lane-console.js');
-  const view = (await getFleetLaneSnapshot()).lanes.find(l => l.lane === lane);
-  return { running: view?.liveJobs ?? null, target: view?.slotTarget ?? null, queued: view?.queueDepth ?? null };
+  const snapshot = await getFleetLaneSnapshot();
+  const view = snapshot.lanes.find(l => l.lane === lane);
+  // queued is the market-resolved READY count (the starved read's ready_rows),
+  // not queueDepth's dispatcher lane-column depth, which counts rows whose
+  // envelope resolved to another lane — a lane can sit at depth while starved.
+  return { running: view?.liveJobs ?? null, target: view?.slotTarget ?? null, queued: snapshot.starved.lanes[lane]?.ready_rows ?? null };
 }
 
 export async function cmdQueueAutofill(args: string[], deps: AutofillDeps = {}): Promise<number> {

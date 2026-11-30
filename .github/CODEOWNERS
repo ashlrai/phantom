@@ -397,6 +397,7 @@
 /test/devin-lane-adapter-contracts.test.ts @masonwyatt23
 /test/devin-pr-review.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
+/test/disk-gate.test.ts @masonwyatt23
 /test/dispatch-router-310b.test.ts @masonwyatt23
 /test/doctor-dedupe.test.ts @masonwyatt23
 /test/doctor-merge-path-cli.test.ts @masonwyatt23
@@ -619,6 +620,7 @@
 /test/improve-autopilot-backlog.test.ts @masonwyatt23
 /test/improve-backlog-leverage.test.ts @masonwyatt23
 /test/improve-backoff-skip-backlog.test.ts @masonwyatt23
+/test/improve-bandit-outcome-backlog.test.ts @masonwyatt23
 /test/improve-bet-audit-backlog.test.ts @masonwyatt23
 /test/improve-bet-outcome-backlog.test.ts @masonwyatt23
 /test/improve-board-notify-backlog.test.ts @masonwyatt23
@@ -626,6 +628,7 @@
 /test/improve-bottleneck-backlog.test.ts @masonwyatt23
 /test/improve-boundary.test.ts @masonwyatt23
 /test/improve-branch-gardener-backlog.test.ts @masonwyatt23
+/test/improve-builtin-backlog.test.ts @masonwyatt23
 /test/improve-bus-dead-letter-backlog.test.ts @masonwyatt23
 /test/improve-bus-hop-backlog.test.ts @masonwyatt23
 /test/improve-capacity-history-backlog.test.ts @masonwyatt23
@@ -633,6 +636,8 @@
 /test/improve-catalog-refresh-run-backlog.test.ts @masonwyatt23
 /test/improve-change-requests-backlog.test.ts @masonwyatt23
 /test/improve-ci-rerun-backlog.test.ts @masonwyatt23
+/test/improve-claim-bindings-backlog.test.ts @masonwyatt23
+/test/improve-claim-notice-state-backlog.test.ts @masonwyatt23
 /test/improve-claude-recovery-backlog.test.ts @masonwyatt23
 /test/improve-cli-boundary.test.ts @masonwyatt23
 /test/improve-comms-requests-backlog.test.ts @masonwyatt23
@@ -734,6 +739,7 @@
 /test/improve-northstar-backlog.test.ts @masonwyatt23
 /test/improve-observe-sync.test.ts @masonwyatt23
 /test/improve-observe.test.ts @masonwyatt23
+/test/improve-orchestration-backlog.test.ts @masonwyatt23
 /test/improve-order-notice-backlog.test.ts @masonwyatt23
 /test/improve-order-results-backlog.test.ts @masonwyatt23
 /test/improve-outcome-ledger-backlog.test.ts @masonwyatt23
@@ -752,6 +758,7 @@
 /test/improve-planner-pass-backlog.test.ts @masonwyatt23
 /test/improve-playbook-outcome-backlog.test.ts @masonwyatt23
 /test/improve-pool-detect-backlog.test.ts @masonwyatt23
+/test/improve-post-merge-watch-backlog.test.ts @masonwyatt23
 /test/improve-postmerge-backlog.test.ts @masonwyatt23
 /test/improve-postrun-backlog.test.ts @masonwyatt23
 /test/improve-pr-delta-backlog.test.ts @masonwyatt23
@@ -782,13 +789,16 @@
 /test/improve-repo-share-backlog.test.ts @masonwyatt23
 /test/improve-reset-release-backlog.test.ts @masonwyatt23
 /test/improve-resolution-witness-backlog.test.ts @masonwyatt23
+/test/improve-resource-live-backlog.test.ts @masonwyatt23
 /test/improve-restock-precheck-park-backlog.test.ts @masonwyatt23
 /test/improve-retro-sweep-backlog.test.ts @masonwyatt23
 /test/improve-revert-ledger.test.ts @masonwyatt23
 /test/improve-revert-scan.test.ts @masonwyatt23
 /test/improve-reverted.test.ts @masonwyatt23
 /test/improve-review-blocks-backlog.test.ts @masonwyatt23
+/test/improve-review-findings-backlog.test.ts @masonwyatt23
 /test/improve-reward-backlog.test.ts @masonwyatt23
+/test/improve-router-queue-backlog.test.ts @masonwyatt23
 /test/improve-router-weights-backlog.test.ts @masonwyatt23
 /test/improve-routine-backlog.test.ts @masonwyatt23
 /test/improve-runs-history-backlog.test.ts @masonwyatt23
@@ -1295,6 +1305,7 @@
 /test/merge-cockpit-owner-qualification-302s.test.ts @masonwyatt23
 /test/merge-cockpit-recovery-132.test.ts @masonwyatt23
 /test/merge-cockpit.test.ts @masonwyatt23
+/test/merge-count-q8.test.ts @masonwyatt23
 /test/merge-gate-latency.test.ts @masonwyatt23
 /test/merge-gates-310b.test.ts @masonwyatt23
 /test/merge-graph-original-246s.test.ts @masonwyatt23

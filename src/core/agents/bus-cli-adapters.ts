@@ -985,18 +985,20 @@ function commsDraftFrameLine(draft: CommsDraft): string {
  * drafted, to whom, over which transport, and what does it say" as
  * marked-untrusted data in a single block. Input is the `commsDrafts`
  * result itself: one row per draft on the shown page, then the honest
- * `matched=… shown=… truncated=…` summary tail the claims, dead-letter and
- * work-feed frames all carry. A read that cannot complete never reaches
- * this function — the command answers its own error — so the block never
- * invents a draft list. Same markers' discipline under its own COMMS
- * AGENT DRAFTS markers — a drafts block can never pass for a bus page, an
- * inbox, a thread or a feed — same 32 KiB clip bound with the cut stated;
- * identical for every CLI.
+ * `matched=… shown=… truncated=… skipped=…` summary tail the claims,
+ * dead-letter and work-feed frames all carry — `skipped` counts the
+ * damaged drafts.jsonl rows the tolerant fold could not use, so a partial
+ * page never passes as the complete store. A read that cannot complete
+ * never reaches this function — the command answers its own error — so
+ * the block never invents a draft list. Same markers' discipline under its
+ * own COMMS AGENT DRAFTS markers — a drafts block can never pass for a bus
+ * page, an inbox, a thread or a feed — same 32 KiB clip bound with the cut
+ * stated; identical for every CLI.
  */
 export function frameCommsDrafts(cli: BusCli, result: CommsDraftsResult): string {
   const lines = [
     ...result.drafts.map(commsDraftFrameLine),
-    `matched=${result.matched} shown=${result.drafts.length} truncated=${result.truncated}`,
+    `matched=${result.matched} shown=${result.drafts.length} truncated=${result.truncated} skipped=${result.skipped}`,
   ];
   return frameFormattedLines(cli, COMMS_DRAFTS_FRAME_BEGIN, COMMS_DRAFTS_FRAME_END, lines,
     omitted => `(${omitted} more draft lines not shown; read the drafts again)`);

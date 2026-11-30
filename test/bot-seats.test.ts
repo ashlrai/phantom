@@ -735,3 +735,36 @@ it('tolerates damaged handoff journal rows on the seat reads and refuses the pla
   expect(await runBotsCli(['handoffs', '--json'], emit, o.home)).toBe(1);
   expect(JSON.parse(out.pop()!).error).toBe('Seat handoff journal unreadable.');
 });
+it('refuses the apply on a damaged handoff notices file rather than drop or resend receipts', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#71', owner: 'helper', sourceId: 'notices-damage', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  const ownerNotice = vi.fn(async () => ({ status: 'accepted' }));
+  const busPost = vi.fn(async () => ({ status: 'posted' }));
+  const opts: SeatOptions = { ...o, readQuota: async () => exhausted, ownerNotice, busPost };
+  // The receipts map is the apply's notice-dedup evidence and only a plain
+  // object survives the saveReceipts round trip: `[]` would silently drop
+  // every string-keyed receipt on the next save and resend both notices,
+  // while `null`, primitives and malformed JSON threw raw errors mid-apply.
+  // Each damaged shape now refuses with the fixed phrase before anything
+  // persists, journals, releases or notifies — and leaves the file as found.
+  for (const bad of ['[]', 'null', '42', '"receipts"', '{not json']) {
+    await writeFile(join(o.root, 'handoff-notices.json'), bad, { mode: 0o600 });
+    await expect(applySeatHandoff('helper', opts)).rejects.toThrow('Seat handoff notices unreadable.');
+    const fleet = await applySeatHandoffs(opts);
+    expect(fleet.seats[0]).toMatchObject({ seatId: 'helper', outcome: 'failed', reason: 'Seat handoff notices unreadable.' });
+    expect(listCoordination(fleetRoot, now).claims.filter(c => c.live)).toHaveLength(1);
+    expect(await readdir(o.root)).not.toContain('handoffs.jsonl');
+    expect(await readFile(join(o.root, 'handoff-notices.json'), 'utf8')).toBe(bad);
+  }
+  expect(ownerNotice).not.toHaveBeenCalled();
+  expect(busPost).not.toHaveBeenCalled();
+  // A repaired receipts map lets the same apply run to completion.
+  await writeFile(join(o.root, 'handoff-notices.json'), '{}', { mode: 0o600 });
+  const applied = await applySeatHandoff('helper', opts);
+  expect(applied.handoffs).toHaveLength(1);
+  expect(applied.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
+  expect(ownerNotice).toHaveBeenCalledTimes(1);
+  expect(busPost).toHaveBeenCalledTimes(1);
+});

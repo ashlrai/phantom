@@ -13,18 +13,35 @@ const VALUE_FLAGS: Record<string, keyof FleetEdgesQueryInput> = {
   '--contains': 'contains',
 };
 
-export async function cmdFleetEdges(args: string[]): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+export interface FleetEdgesArgs {
+  json: boolean;
+  root?: string;
+  query: FleetEdgesQueryInput;
+}
+
+/**
+ * Parse `phm fleet edges`/`ashlr agents edges` argv into the shared query
+ * input both reads feed `parseFleetEdgesQuery` — the one flag table and the
+ * one value rule (`--flag=value` parses too, so a `--contains` needle that
+ * itself starts with `--` stays expressible; the bare `--flag value` form
+ * still refuses a value that looks like another flag) so the two CLIs can
+ * never disagree about what a flag accepts. `--json` takes no value and
+ * `--root` takes one absolute path; every other token must be a known
+ * value flag seen once. Any malformed argv — an unknown flag, a duplicate,
+ * a missing or empty value, a bad `--root` — answers null, the caller's
+ * usage error.
+ */
+export function parseFleetEdgesArgs(args: string[]): FleetEdgesArgs | null {
   let json = false, root: string | undefined;
   const query: FleetEdgesQueryInput = {};
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--json') { if (json) return 2; json = true; continue; }
+    if (arg === '--json') { if (json) return null; json = true; continue; }
     if (arg === '--root') {
-      if (root !== undefined) return 2;
+      if (root !== undefined) return null;
       const value = args[++i];
-      if (value === undefined || !isAbsolute(value) || value.includes('\u0000')) return 2;
+      if (value === undefined || !isAbsolute(value) || value.includes('\u0000')) return null;
       root = value;
       continue;
     }
@@ -34,16 +51,23 @@ export async function cmdFleetEdges(args: string[]): Promise<number> {
     const eq = arg.indexOf('=');
     const flag = eq === -1 ? arg : arg.slice(0, eq);
     const key = VALUE_FLAGS[flag];
-    if (key === undefined || seen.has(flag)) return 2;
+    if (key === undefined || seen.has(flag)) return null;
     seen.add(flag);
     const value = eq === -1 ? args[++i] : arg.slice(eq + 1);
-    if (value === undefined || value === '' || (eq === -1 && value.startsWith('--'))) return 2;
+    if (value === undefined || value === '' || (eq === -1 && value.startsWith('--'))) return null;
     query[key] = value;
   }
-  const parsed = parseFleetEdgesQuery(query);
-  if (!parsed.ok) return 2;
-  const result = readFleetEdges({ ...parsed.options, ...(root === undefined ? {} : { root }) });
-  console.log(json ? JSON.stringify(sanitizePublicJson(result))
+  return { json, ...(root === undefined ? {} : { root }), query };
+}
+
+export async function cmdFleetEdges(args: string[]): Promise<number> {
+  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  const parsed = parseFleetEdgesArgs(args);
+  if (parsed === null) return 2;
+  const query = parseFleetEdgesQuery(parsed.query);
+  if (!query.ok) return 2;
+  const result = readFleetEdges({ ...query.options, ...(parsed.root === undefined ? {} : { root: parsed.root }) });
+  console.log(parsed.json ? JSON.stringify(sanitizePublicJson(result))
     : result.edges === null ? 'Agent message links unknown.'
     : [...result.edges.map(edge => `${String(sanitizePublicJson(edge.from.address))} → ${String(sanitizePublicJson(edge.to.address))}: ${edge.messages}`),
       ...(result.edges.length === 0 ? ['No live agent messages.'] : []),

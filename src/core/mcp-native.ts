@@ -1388,7 +1388,10 @@ const TOOLS: NativeToolImpl[] = [
       'Counts stay null when the request store is unreadable — unknown stays ' +
       'unknown, never an invented zero. requestsWindowed is true when the store ' +
       'read covered only its newest tail, so the counts are a proven floor; it ' +
-      'is null when the store is unreadable. Secret-safe — the bot token and ' +
+      'is null when the store is unreadable. requestsSkipped counts damaged ' +
+      'request rows the store parse dropped (0 on a clean read, null when ' +
+      'unreadable), so a nonzero value also marks the counts a proven floor. ' +
+      'Secret-safe — the bot token and ' +
       'handle are NEVER included in the output. Read-only.',
     inputSchema: { type: 'object', properties: {} },
     safety: 'read',
@@ -1412,6 +1415,7 @@ const TOOLS: NativeToolImpl[] = [
           outstandingKind: queue.outstanding?.kind ?? null,
           outstandingType: queue.outstanding?.type ?? null,
           requestsWindowed: queue.status === 'unavailable' ? null : queue.windowed === true,
+          requestsSkipped: queue.status === 'unavailable' ? null : (queue.skipped ?? 0),
           ownerThread,
         };
       } catch {
@@ -1423,6 +1427,7 @@ const TOOLS: NativeToolImpl[] = [
           outstandingKind: null,
           outstandingType: null,
           requestsWindowed: null,
+          requestsSkipped: null,
           _unavailable: true,
         };
       }
@@ -1669,7 +1674,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_status',
-    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). Read-only. No send.',
+    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). skipped counts the damaged records each tolerant store dropped while reading (drafts, sendLog, runJournal; null when that store could not be read, so a partial store never passes as complete). Read-only. No send.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     safety: 'read',
     handler: async () => {
@@ -1680,7 +1685,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_drafts',
-    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; limit caps the page oldest-first while matched still reports the true filtered total. Read-only. Approval is not a send.',
+    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; limit caps the page oldest-first while matched still reports the true filtered total; skipped counts the damaged drafts.jsonl rows the read could not use, so matched and the page cover verified rows only. Read-only. Approval is not a send.',
     inputSchema: { type: 'object', properties: {
       status: { type: 'string', enum: ['pending', 'sent', 'all'] },
       transport: { type: 'string' },

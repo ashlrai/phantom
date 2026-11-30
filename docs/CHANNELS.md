@@ -282,7 +282,11 @@ closed wait, a bound owner makes any leftover record inert residue, a
 verified-absent state file is `missing` and a file that cannot be read or
 parsed `unavailable` — never an empty wait passed off as fact; deep links
 `phm owner pair status --json` and `phm owner pair imessage`, which checks
-a waiting pair first so re-running it after the YES finishes the binding),
+a waiting pair first so re-running it after the YES finishes the binding;
+the pairing commands read the same file through `readPairState`, which
+reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
+refuse rather than reset an unseen pending wait or auto-invite guard, and
+`pair status` answers `unknown`),
 MASON-INBOX.md entries still owed a channel ack — the `pending` rows of
 the same bounded read `phm fleet inbox-acks` serves (the 256 KiB inbox
 tail, the `queue/inbox-acks.jsonl` ledger and the MASON-OUTBOX/PLAN-LOG
@@ -323,9 +327,10 @@ handle, body or labels; a Comms draft — pending (already listed under
 pass's bookkeeping) — covers its `messageId`, so one pending reply stays
 one item. The schema keeps no timestamp, so `since`/`expiresAt` stay
 null; an unreadable or malformed inbox is `unavailable` — the pending set
-is unknown, never an empty inbox — and an unreadable drafts store
-degrades the read, coverage then unproven so every message lists rather
-than suppressing on a guess; deep links `phm comms-agent run` and
+is unknown, never an empty inbox — and an unreadable or partially readable
+drafts store (damaged rows skipped) degrades the read, coverage then
+unproven so every message lists rather than suppressing on a guess; deep
+links `phm comms-agent run` and
 `phm comms-agent drafts` — live bus envelopes whose body the claim
 contract accepts (`isClaimableWork`: a `kind:"work"` body or a protocol-v1
 transport `task` body) with no
@@ -503,9 +508,13 @@ admits it, a scrubbed body summary, `since` the store receipt time and
 `phm agentnet peers read` acts; an absent bindings file or bus store is
 `missing`, an unreadable bindings, ledger, journal or bus store
 `unavailable` — an unreadable journal leaves work.result mail unprovable, so
-the total is unknown rather than a ledger-only undercount — and a bounded
-scan that could not cover every retained receipt degrades the source,
-pending a stated floor, never a complete count passed off as fact) — plus
+the total is unknown rather than a ledger-only undercount — and the bus
+store is read through the same tolerant `scanBusInbox` snapshot every
+sibling bus view uses: a damaged retained row is skipped and counted,
+degrading the source so pending stays a stated floor over the admitted
+items found rather than failing the whole source `unavailable` the way the
+strict paged read did, while a damaged file header, unsafe path or invalid
+clock still reports `unavailable`) — plus
 open session-handoff checkpoints (the same
 `listSessionHandoffs` bounded journal scan `phm checkpoint handoff
 list`, `fleet_session_handoffs`, the bus-status probe and `work mine`'s
@@ -943,8 +952,9 @@ runs, healthy and unknown verdicts never list — a finished run is
 history its summary already announced, and an unproven verdict is
 unknown, never a fabricated incident; a history read that is not
 `available` — an unreadable or invalid-cursor store — is
-`unavailable` (pending null), a truncated scan `degraded` with the
-proven verdicts still listed as a floor; no item names a job and
+`unavailable` (pending null), a truncated scan or damaged retained
+rows the tolerant read skipped `degraded` with the proven verdicts
+still listed as a floor; no item names a job and
 none is Mason-blocking; deep links `phm fleet
 apps-recovery-check --invocation <id> --max-age-ms 1800000 --json`,
 `phm fleet apps-recovery-state --json`) — and each

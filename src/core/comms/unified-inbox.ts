@@ -111,9 +111,10 @@
  *               the transport plus the scrubbed subject only — never
  *               `from`, body or labels. An unreadable or malformed inbox
  *               reports 'unavailable' — the pending set is unknown,
- *               never an empty inbox; an unreadable drafts store degrades
- *               the read, coverage then unproven so every message lists
- *               rather than suppressing on a guess. Act:
+ *               never an empty inbox; an unreadable or partially readable
+ *               drafts store (damaged rows skipped) degrades the read,
+ *               coverage then unproven so every message lists rather than
+ *               suppressing on a guess. Act:
  *               `phm comms-agent run`, `phm comms-agent drafts`.
  *   bus         live envelopes whose body the claim contract accepts
  *               (`isClaimableWork`: a `kind:'work'` body, or a protocol-v1
@@ -921,8 +922,9 @@
  *               and an unproven verdict is unknown, never a fabricated
  *               incident. A history read that is not 'available' — an
  *               unreadable or invalid-cursor store — is 'unavailable'
- *               (pending null), a truncated scan 'degraded' with the
- *               proven verdicts still listed as a floor. No item names a
+ *               (pending null), a truncated scan or damaged retained rows
+ *               the tolerant read skipped 'degraded' with the proven
+ *               verdicts still listed as a floor. No item names a
  *               job and none is Mason-blocking. Act: `phm fleet
  *               apps-recovery-check --invocation <id> --max-age-ms
  *               1800000 --json`, `phm fleet apps-recovery-state --json`.
@@ -949,10 +951,10 @@ import { busBodyFallbackSummary, busBodyJobIds, busBodySummary, readAllWakes,
 import { coordinationRowBlocks, listCoordination } from '../agents/claim-store.js';
 import { readPendingProposals, readTeamApprovals, type ProposalApprovalItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
-import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type InboxRead } from '../comms-agent/store.js';
+import { commsRunsRoot, listDrafts as listCommsAgentDrafts, readInbox as readCommsAgentInbox, type CommsDraft, type CommsDraftsRead, type InboxRead } from '../comms-agent/store.js';
 import { compareRanked, needsYouPriorityHeuristic, type AttentionItem, type NeedsYouPriority, type RankedAttentionItem } from '../decide/needs-you.js';
 import { NEEDS_YOU_PRIORITIES } from '../decide/registry.js';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter, scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt, type BusInboxScan } from '../fleet/bus-inbox.js';
 import { createBusMailbox, type BusMailboxPendingMessage } from '../fleet/bus-mailbox.js';
 import { readBusBoardPending, type BusBoardPendingRead } from '../fleet/bus-board.js';
 import { busBoardDeliveryText } from '../fleet/bus-delivery.js';
@@ -1323,8 +1325,9 @@ export interface DispatchStuckSourceRead {
 /** The resolved apps-recovery read: `readAppsRecoveryInvocations`'s retained
  * apps-watch projection verbatim — `availability` 'unavailable' or
  * 'invalid-cursor' leaves the invocation set unknown ('unavailable',
- * pending null), 'available' with `truncated` a partial scan ('degraded',
- * the proven verdicts a floor), 'available' untruncated the full read. */
+ * pending null), 'available' with `truncated` or a nonzero `skipped`
+ * damaged-row count a partial scan ('degraded', the proven verdicts a
+ * floor), 'available' with neither the full read. */
 export type AppsRecoverySourceRead = ReturnType<typeof readAppsRecoveryInvocations>;
 
 /** The resolved shared-board read: `BusBoard.pendingAll`'s fleet-wide digest
@@ -1381,8 +1384,9 @@ export interface PeerInboxPending {
  * full admitted set, 'unavailable' any input the admission proofs cannot
  * read — an unreadable journal leaves work.result mail unprovable, so the
  * total is unknown rather than a ledger-only undercount. `truncated` marks
- * a bounded bus scan that could not cover every retained receipt: `messages`
- * is then a floor, never a complete list passed off as fact. */
+ * a bus scan that could not cover every retained receipt — the tolerated
+ * scan's skipped damaged rows leave the admitted set a floor, never a
+ * complete list passed off as fact. */
 export interface PeerInboxRead {
   state: 'missing' | 'available' | 'unavailable';
   messages: readonly PeerInboxPending[];
@@ -1404,7 +1408,7 @@ export interface UnifiedInboxOptions {
   readTeammateTasks?: (options: { runsDir?: string }) => TeammateTaskLedgerRead;
   listPendingDrafts?: typeof listDrafts;
   /** Comms-agent draft store seam; default reads `<runsDir>/comms-agent/drafts.jsonl`. */
-  listCommsDrafts?: (runsDir: string) => Promise<CommsDraft[]>;
+  listCommsDrafts?: (runsDir: string) => Promise<CommsDraftsRead>;
   /** Comms-agent inbox seam; default reads `<runsDir>/comms-agent/inbox.json`
    * through `readInbox` — the same document `phm comms-agent run` triages. */
   readCommsInbox?: (runsDir: string) => Promise<InboxRead>;
@@ -1910,7 +1914,7 @@ async function inboxAckItems(
 
 async function draftItems(
   list: typeof listDrafts,
-  listComms: (runsDir: string) => Promise<CommsDraft[]>,
+  listComms: (runsDir: string) => Promise<CommsDraftsRead>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   // An absent store reads as an empty list; only a read failure is 'unavailable'.
@@ -1929,7 +1933,12 @@ async function draftItems(
   const commsDir = runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   let commsDrafts: CommsDraft[] = [];
   let commsFailed = false;
-  try { commsDrafts = await listComms(commsDir); } catch { commsFailed = true; }
+  let commsSkipped = 0;
+  try {
+    const read = await listComms(commsDir);
+    commsDrafts = read.drafts;
+    commsSkipped = read.skipped;
+  } catch { commsFailed = true; }
   const items = [
     ...pendingCos.map((draft): Omit<UnifiedInboxItem, 'priority'> => ({
       id: `drafts:${draft.id}`,
@@ -1963,7 +1972,10 @@ async function draftItems(
         act: ['phm comms-agent drafts'],
       })),
   ];
-  const merged: UnifiedInboxSourceState = state === 'unavailable' ? 'unavailable' : commsFailed ? 'degraded' : 'healthy';
+  // A skipped damaged row degrades the read the same way a thrown one does:
+  // the pending set and the cos-mirror suppression both cover verified
+  // records only, so partial coverage never passes as complete.
+  const merged: UnifiedInboxSourceState = state === 'unavailable' ? 'unavailable' : (commsFailed || commsSkipped > 0) ? 'degraded' : 'healthy';
   return { report: { state: merged, pending: pendingCount(merged, items.length) }, items };
 }
 
@@ -1978,12 +1990,13 @@ async function draftItems(
  * timestamp and `from` is a handle, so `since`/`expiresAt` stay null and
  * items carry the transport plus the scrubbed subject only. An unreadable
  * or malformed inbox is 'unavailable' — the pending set is unknown, never
- * an empty inbox; an unreadable drafts store degrades the read, coverage
- * then unproven so every message lists rather than suppressing on a guess.
+ * an empty inbox; an unreadable or partially readable drafts store
+ * (damaged rows skipped) degrades the read, coverage then unproven so
+ * every message lists rather than suppressing on a guess.
  */
 async function commsMailItems(
   readInboxFn: (runsDir: string) => Promise<InboxRead>,
-  listComms: (runsDir: string) => Promise<CommsDraft[]>,
+  listComms: (runsDir: string) => Promise<CommsDraftsRead>,
   runsDir: string | undefined,
 ): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
   const runs = commsRunsRoot(runsDir);
@@ -1993,7 +2006,12 @@ async function commsMailItems(
   }
   let drafts: CommsDraft[] = [];
   let draftsFailed = false;
-  try { drafts = await listComms(runs); } catch { draftsFailed = true; }
+  let draftsSkipped = 0;
+  try {
+    const read = await listComms(runs);
+    drafts = read.drafts;
+    draftsSkipped = read.skipped;
+  } catch { draftsFailed = true; }
   const covered = new Set(drafts.map(draft => draft.messageId));
   const items = inbox.messages
     .filter(message => !covered.has(message.id))
@@ -2009,7 +2027,10 @@ async function commsMailItems(
       expiresAt: null,
       act: ['phm comms-agent run', 'phm comms-agent drafts'],
     }));
-  const state: UnifiedInboxSourceState = draftsFailed ? 'degraded' : 'healthy';
+  // A skipped damaged draft row degrades the read like a thrown one: the
+  // message-to-draft coverage map is built from verified records only, so
+  // partial coverage never suppresses or lists on a guess.
+  const state: UnifiedInboxSourceState = draftsFailed || draftsSkipped > 0 ? 'degraded' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
@@ -3199,8 +3220,10 @@ function peerInboxBindingsPath(override: string | undefined): string | undefined
  * `phm agentnet peers read` would return for this host's live-enrolled
  * callsigns. Same inputs, same proofs, same states: the bindings file's
  * live callsigns, the coordination ledger's admission rows and the dispatch
- * journal's published work.result receipts, paged through the same bounded
- * live-receipt scan. A `work.*`/`wake` body is admitted too but the bus and
+ * journal's published work.result receipts, scanned through the same
+ * tolerant `scanBusInbox` live-receipt read `probePeerInbox` and every
+ * sibling bus view share — a damaged retained row is skipped and counted
+ * rather than failing the whole read. A `work.*`/`wake` body is admitted too but the bus and
  * wakes sources already own those pending things, so the read returns every
  * admitted envelope and the item builder drops the covered kinds — one
  * pending thing one item. Never throws: any unreadable input reports
@@ -3240,9 +3263,19 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
     if (callsigns.size === 0) {
       return { state: enrolled === 'missing' ? 'missing' : 'available', messages: [], truncated: false };
     }
-    const store = inspectBusInbox({ root: busRoot, now });
-    if (store.source === 'missing') return { state: 'missing', messages: [], truncated: false };
-    if (store.source !== 'available') return unavailable;
+    // The tolerant whole-store scan every sibling bus view shares — the same
+    // `scanBusInbox` `probePeerInbox` counts with and `busItems` lists from:
+    // one damaged retained row is skipped and counted in `skipped` rather
+    // than failing the whole peer-inbox read the way the strict paged read —
+    // gated by `inspectBusInbox`, itself a strict load — did, so admitted
+    // mail that provably arrived still lists while `truncated` marks the
+    // result a floor. A damaged file header, unsafe path or invalid clock
+    // still answers unavailable. The frozen instant drives the scan's TTL
+    // liveness and the ledger window alike, so the read describes one
+    // snapshot.
+    const scan = scanBusInbox({ root: busRoot, now: () => nowMs });
+    if (scan.source === 'missing') return { state: 'missing', messages: [], truncated: false };
+    if (scan.source !== 'available') return unavailable;
     const ledgerFile = join(busRoot, 'agentnet', 'coordination.json');
     let ledgerRows: PeerInboxLedgerRow[] = [];
     if (existsSync(ledgerFile)) {
@@ -3270,38 +3303,26 @@ function readPeerInboxSource(options: { busRoot?: string; bindings?: string; now
         JSON.stringify(original.body) === JSON.stringify(peerInboxResultBody(receipt));
     };
     const admitted = new Map<string, PeerInboxPending>();
-    let after = 0, truncated = false;
-    const maxPages = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ);
-    for (let page = 0; page < maxPages; page++) {
-      const result = listBusInboxAfter(after, BUS_INBOX_MAX_READ,
-        { root: busRoot, now, includeOriginalEnvelope: true });
-      if (result.status !== 'ok') {
-        if (page === 0) return unavailable;
-        truncated = true; break;
-      }
-      for (const receipt of result.messages) {
-        const original = receipt.originalEnvelope;
-        if (original === undefined) continue;
-        const digest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
-        const ledgerMatches = (admittedRows.get(original.id) ?? [])
-          .filter(row => receipt.receivedAt === row.at && row.digest === digest);
-        const resultAdmitted = workResultAdmitted(original);
-        if (ledgerMatches.length === 0 && !resultAdmitted) continue;
-        const prior = admitted.get(original.id);
-        const admittedFor = new Set(prior?.admittedFor ?? []);
-        for (const row of ledgerMatches) admittedFor.add(row.target);
-        if (resultAdmitted) admittedFor.add(original.to);
-        admitted.set(original.id, {
-          id: original.id, from: original.from, to: original.to, priority: original.priority,
-          receivedAt: receipt.receivedAt, ttl: original.ttl, body: original.body,
-          admittedFor: [...admittedFor].sort(),
-        });
-      }
-      after = result.nextCursor;
-      if (result.messages.length < BUS_INBOX_MAX_READ) break;
-      if (page === maxPages - 1) truncated = true;
+    for (const row of scan.rows) {
+      const original = row.envelope;
+      const digest = createHash('sha256').update(JSON.stringify(original)).digest('hex');
+      const ledgerMatches = (admittedRows.get(original.id) ?? [])
+        .filter(ledgerRow => row.receivedAt === ledgerRow.at && ledgerRow.digest === digest);
+      const resultAdmitted = workResultAdmitted(original);
+      if (ledgerMatches.length === 0 && !resultAdmitted) continue;
+      const prior = admitted.get(original.id);
+      const admittedFor = new Set(prior?.admittedFor ?? []);
+      for (const ledgerRow of ledgerMatches) admittedFor.add(ledgerRow.target);
+      if (resultAdmitted) admittedFor.add(original.to);
+      admitted.set(original.id, {
+        id: original.id, from: original.from, to: original.to, priority: original.priority,
+        receivedAt: row.receivedAt, ttl: original.ttl, body: original.body,
+        admittedFor: [...admittedFor].sort(),
+      });
     }
-    return { state: 'available', messages: [...admitted.values()], truncated };
+    // Skipped damaged rows leave the admitted list a floor, the same report
+    // `probePeerInbox` gives its count — `peerInboxItems` degrades on it.
+    return { state: 'available', messages: [...admitted.values()], truncated: scan.skipped > 0 };
   } catch { return unavailable; }
 }
 
@@ -3846,18 +3867,21 @@ const PROPOSAL_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
  * `expireStaleRequests` applies, so a request about to age out ranks as the
  * deadline it really is. The store read covers only the newest
  * STORE_READ_BYTES tail: a `windowed` read leaves older records
- * unobserved, so the source reports 'degraded' — the items found are real
- * and list while `pending` stays the observed floor, never a complete
- * count passed off as fact (the same rule the proposals and slack sources
- * apply to truncated coverage). An unreadable store reports 'unavailable'; a
- * missing one 'missing' — never an empty queue passed off as fact.
+ * unobserved, and a read that skipped damaged rows leaves records
+ * unobserved inside the window, so the source reports 'degraded' — the
+ * items found are real and list while `pending` stays the observed floor,
+ * never a complete count passed off as fact (the same rule the proposals
+ * and slack sources apply to truncated coverage). An unreadable store
+ * reports 'unavailable'; a missing one 'missing' — never an empty queue
+ * passed off as fact.
  */
 function requestItems(read: typeof readCommsRequests, now: () => number, ttlOverride?: number): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   let result: CommsRequestsRead;
   try { result = read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   if (result.status === 'unavailable') return { report: { state: 'unavailable', pending: null }, items: [] };
   if (result.status === 'missing') return { report: { state: 'missing', pending: 0 }, items: [] };
-  const state: UnifiedInboxSourceState = result.windowed === true ? 'degraded' : 'healthy';
+  const state: UnifiedInboxSourceState =
+    result.windowed === true || (result.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
   // A malformed store row must never take the whole inbox down.
   const candidates = result.requests.filter(r =>
     r !== null && typeof r === 'object' &&
@@ -5158,10 +5182,11 @@ function appsRecoveryIncidentApps(row: AppsRecoverySourceRead['invocations'][num
  * `expiresAt` is null for live rows — an unhealthy or silent run waits for
  * repair, never a guessed deadline — or the announcement window's end for
  * a failed one. The verdict is computed with the same `maxAgeMs` the
- * check CLI and glance use; a truncated projection already answers
- * 'unknown' for every live row, so only proven verdicts list. The
- * invocation id is embedded in each act so one copy-paste probes exactly
- * this run. No item names a job and none is Mason-blocking.
+ * check CLI and glance use; a truncated projection or one whose scan
+ * skipped damaged retained rows already answers 'unknown' for every live
+ * row, so only proven verdicts list. The invocation id is embedded in
+ * each act so one copy-paste probes exactly this run. No item names a
+ * job and none is Mason-blocking.
  */
 function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecovery']>,
   options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
@@ -5171,7 +5196,7 @@ function appsRecoveryItems(read: NonNullable<UnifiedInboxOptions['readAppsRecove
   try { projection = read({ runsDir: dir, now: options.now }); }
   catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
   const state: UnifiedInboxSourceState = projection.availability !== 'available' ? 'unavailable'
-    : projection.truncated ? 'degraded' : 'healthy';
+    : projection.truncated || (projection.skipped ?? 0) > 0 ? 'degraded' : 'healthy';
   if (state === 'unavailable') return { report: { state, pending: null }, items: [] };
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
   for (const row of projection.invocations) {

@@ -38,11 +38,11 @@ export function describeHostLoad(load: HostLoad | null | undefined): string {
 
 // ── What is loading this host: `phm host load` and the Fleet host "Host" card ──────────────────────────────────
 
-export const HOST_LOAD_SCHEMA = 'host.load.v1';
-export const HOST_LOAD_PS_ARGS = ['-axo', 'pid,ppid,pcpu,rss,comm'];
+const HOST_LOAD_SCHEMA = 'host.load.v1';
+const HOST_LOAD_PS_ARGS = ['-axo', 'pid,ppid,pcpu,rss,comm'];
 /** Tree mode reads the whole command line, so a root can be matched by folder or pattern. */
-export const HOST_LOAD_TREE_PS_ARGS = ['-axo', 'pid,ppid,pcpu,rss,command'];
-export const HOST_LOAD_GROUPS = [
+const HOST_LOAD_TREE_PS_ARGS = ['-axo', 'pid,ppid,pcpu,rss,command'];
+const HOST_LOAD_GROUPS = [
   { id: 'fleet-workers', label: 'Fleet workers', words: 'fleet workers' },
   { id: 'local-models', label: 'Local models', words: 'local models' },
   { id: 'desktop-apps', label: 'Desktop apps', words: 'desktop apps' },
@@ -54,7 +54,7 @@ export type HostLoadGroupId = (typeof HOST_LOAD_GROUPS)[number]['id'];
 export interface HostLoadJobRoot { jobId: string; pid: number }
 /** One job (fleet-workers), app, model server or command inside a group. */
 export interface HostLoadItem { name: string; cpuPercent: number; rssMb: number; processes: number }
-export interface HostLoadGroup extends HostLoadItem {
+interface HostLoadGroup extends HostLoadItem {
   id: HostLoadGroupId;
   /** Share of load1 by CPU share, whole points; the groups sum to the rounded load1. Null when load1 is unknown. */
   loadPoints: number | null;
@@ -87,7 +87,7 @@ export interface HostLoadReport {
 export interface ProcessRow { pid: number; ppid: number; cpu: number; memoryKb: number; command: string }
 /** A root: a fleet job (by pid) or a named app, found by pid and/or a command pattern (a working folder or a word). */
 export interface TreeRootMatcher { name: string; fleet: boolean; pid?: number; command?: RegExp }
-export interface TreeRow {
+interface TreeRow {
   name: string; fleet: boolean; cpuPercent: number; memoryMb: number;
   processes: number;
   /** Processes in the tree other than the root process itself. */
@@ -103,7 +103,7 @@ export interface HostLoadTrees {
   fleetCpuPercent: number; totalCpuPercent: number;
   roots: TreeRow[];
 }
-export const UNATTRIBUTED = 'unattributed';
+const UNATTRIBUTED = 'unattributed';
 const NAMED_APPS = ['Codex', 'Claude', 'ChatGPT', 'Cursor', 'Grok', 'Chrome', 'Docker'];
 const WORK_WORDS = /\b(typecheck|tsgo|tsc|vitest|jest|eslint|lint|build|test|install)\b/i;
 /** Never the full command line: argv can hold secrets. Only the program name, plus a fixed work word ("npm (typecheck)") when one is present. */
@@ -117,7 +117,7 @@ const workWord = (command: string): string =>
   WORK_WORDS.exec(command)?.[1]?.toLowerCase() ?? plainName(baseName(command.trim().split(/\s+/)[0] ?? ''));
 
 /** The fleet's job roots plus the named desktop apps and local model servers, as matchers. */
-export function defaultTreeMatchers(jobRoots: readonly HostLoadJobRoot[] | null): TreeRootMatcher[] {
+function defaultTreeMatchers(jobRoots: readonly HostLoadJobRoot[] | null): TreeRootMatcher[] {
   return [
     ...(jobRoots ?? []).map(root => ({ name: `job ${root.jobId}`, fleet: true, pid: root.pid })),
     ...NAMED_APPS.map(app => ({ name: app, fleet: false, command: new RegExp(`/${app}\\.app/`, 'i') })),
@@ -332,7 +332,7 @@ export async function readHostLoadReport(deps: HostLoadDeps = {}, opts: { byTree
   return report;
 }
 
-export interface HostOrphanGroup { command: string; job: string | null; processes: number; cpuPercent: number; watchers: number | null }
+interface HostOrphanGroup { command: string; job: string | null; processes: number; cpuPercent: number; watchers: number | null }
 export interface HostOrphansReport {
   schema: 'host.orphans.v1'; state: 'known' | 'partial' | 'unknown';
   processes: number | null; cpuPercent: number | null; groups: HostOrphanGroup[];

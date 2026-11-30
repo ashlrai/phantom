@@ -369,19 +369,25 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   prompts quote only the measured merged/adverse counts and the
   deterministic/heuristic confidence split — never a durability rate the
   gh-less fold cannot support —
-  and the resident ci-rerun journal's recurring fail verdicts and failed
-  rerun calls, the probable-flake classifications whose reruns keep
-  concluding failure and the `gh run rerun --failed` calls that keep
-  erroring, journaled to `ci-reruns/journal.jsonl` under the Phantom state
+  and the resident ci-rerun journal's recurring fail verdicts, failed
+  rerun calls and fired reruns that expire without a verdict, the
+  probable-flake classifications whose reruns keep
+  concluding failure, the `gh run rerun --failed` calls that keep
+  erroring and the fired reruns that age past the 24-hour verdict
+  polling expiry without a verdict row ever landing, journaled to
+  `ci-reruns/journal.jsonl` under the Phantom state
   directory by the daemon's ci-rerun pass (otherwise only visible through
   `phm ci reruns` and `phm daemon status`'s last-pass status). A test
   becomes an item while its recorded fail verdicts reach the recurring
   bar across at least two distinct heads inside the journal's own
   7-day window — the probable-flake classification is not holding, so
-  the grouping or the test itself needs work — and a repository becomes
+  the grouping or the test itself needs work — a repository becomes
   an item while its failed rerun calls reach the recurring bar and
   outnumber the window's successful calls, the signature of a rerun loop
-  that cannot fire. Verdict rows without a recorded test id never emit,
+  that cannot fire, and a repository becomes an item while its
+  expired-unresolved fired reruns reach the recurring bar and outnumber
+  the same-age resolved calls, the signature of a verdict half of the
+  loop that has gone dark. Verdict rows without a recorded test id never emit,
   and a missing or unreadable journal emits nothing —
   and the lost-launch report's corroborated losses, the launches whose
   `<ID>.launch` first line records the launcher dying or whose launch
@@ -2227,7 +2233,30 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   kinds on the stream stay with their own feeds, a truncated tail is
   stated as a lower bound, and rows emit only for the fleet's own
   repository since the stream describes this install's planner
-  machinery. They
+  machinery —
+  and the leader orchestration cycle's assignment journal, the
+  `queue/specialists/orchestration.json` receipts `orchestrateFleet`
+  appends under the specialists directory (~/.ashlr-runs, or
+  <runsDir>/queue/specialists when ASHLR_RUNS_DIR redirects the CLI
+  while the CoS peer-plan path and MCP read always use the default)
+  for every advisory `phm fleet orchestrate --apply` assignment
+  (otherwise only visible through the apply report's ephemeral
+  unresolved list and the fleet-orchestration-read MCP tool). A
+  'reserved' receipt — persisted before sendPeerMessage so a crash
+  cannot duplicate a send, with no transition path out — becomes an
+  item at the first stuck send since each one pins its specialist
+  busy and forces attention verdicts forever; 'admitted' receipts
+  released only by a later observed finish become an item at three
+  receipts older than the module's own 168-hour outcome window; a
+  journal file that exists but fails the read or the writer's own
+  schema becomes an item since every apply run throws on it; and the
+  never-pruned receipt count becomes an item at 80% of the schema's
+  2000-receipt cap where every apply run throws
+  'Orchestration receipt capacity reached'. Receipts merge by key
+  across the writer resolutions, fields are scrubbed and capped, and
+  items emit only for the fleet's own repository since the journal
+  describes this install's coordination machinery and carries no
+  repo column. They
   launch only for the repository self-improvement is pointed at.
 - **Claims.** An item is claimed by its newest task. It becomes available
   again 3 days after that task ends `closed`, `failed` or `expired` —
@@ -2284,8 +2313,12 @@ There are two ways to launch backlog items:
   Scheduled launches need
   self-improvement switched on **and** the self-improvement gate open. So with
   the defaults Phantom starts at most 4 sessions a day on its own, and stops
-  when the estimate reaches the $40 reserve. The two jobs never overlap
-  themselves, and each distinct error is logged once.
+  when the estimate reaches the $40 reserve. A sibling hourly job scores
+  launched bets (`syncBetScoring`, the same cycle `phm bets score` runs): it
+  folds `metrics/bets.jsonl` first and only pays for the full loop collection
+  — `gh` reads, the installed-bundle probe, node and teammate sources — while
+  a bet is actually launched, so the common tick is one small file read. The
+  jobs never overlap themselves, and each distinct error is logged once.
 
 ---
 

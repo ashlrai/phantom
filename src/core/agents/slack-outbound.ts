@@ -91,6 +91,15 @@ export interface SlackOutboundRead {
   entries: SlackOutboundRow[];
   /** Valid stored rows omitted solely by the projection limit. */
   projectionOmitted?: boolean;
+  /**
+   * Damaged stored rows the bounded parse skipped and counted — lines that
+   * fail `JSON.parse`, yield a non-object or fail the row contract
+   * (`projectRow`). A verified count: 0 on a clean parse, absent on
+   * 'missing' and unreadable-'degraded' reads where no per-row count exists.
+   * Whenever it is nonzero `state` is already 'degraded' and `entries` is a
+   * proven floor over verified rows, never the whole journal.
+   */
+  skipped?: number;
 }
 
 export function slackOutboundJournalPath(runsDir?: string): string {
@@ -254,26 +263,32 @@ export function readSlackOutboundJournal(
 function parseJournal(text: string, limit: number): SlackOutboundRead {
   const entries: SlackOutboundRow[] = [];
   let projectionOmitted = false;
+  let skipped = 0;
   let degraded = text.length > 0 && !text.endsWith('\n');
   const lines = text.split('\n').filter((line) => line.length > 0);
   // Validate every bounded row even when the projection limit is reached.
+  // A damaged row is skipped and counted in `skipped` — the verified coverage
+  // every consumer reports alongside the degraded state, never a silent drop.
   for (let i = lines.length - 1; i >= 0; i--) {
     try {
       const parsed: unknown = JSON.parse(lines[i]!);
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
         degraded = true;
+        skipped += 1;
         continue;
       }
       const row = projectRow(parsed as Record<string, unknown>);
       if (row === null) {
         degraded = true;
+        skipped += 1;
         continue;
       }
       if (entries.length < limit) entries.push(row);
       else projectionOmitted = true;
     } catch {
       degraded = true;
+      skipped += 1;
     }
   }
-  return { state: degraded ? 'degraded' : 'ok', entries, projectionOmitted };
+  return { state: degraded ? 'degraded' : 'ok', entries, projectionOmitted, skipped };
 }

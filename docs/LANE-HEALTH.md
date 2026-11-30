@@ -121,14 +121,17 @@ memory and lane measurements as unknown, and withholds shed and keep advice.
 Swap is shown as context; it has no independent threshold in this plan. Active
 local lanes come before cloud lanes, ordered within each kind by 24-hour merged
 PRs divided by lane RAM (`lanes.<lane>.ram_gb`, total GiB). Missing measurements
-are `null`, and unmeasured lanes sort after measured lanes, with lane name as a
-deterministic tie-break. Idle lanes are kept open in the recommendation.
+are `null`, and unmeasured lanes sort after measured lanes. Remaining ties break
+on the larger measured running count — the busiest lane sheds first, the closest
+memory proxy the status snapshot carries — then lane name as the deterministic
+tie-break. Idle lanes are kept open in the recommendation.
 Unknown lane kinds and missing running counts are not selected for shedding.
 An active lane keeps its current admission setting when the same tick reports
 a hold, a zero configured target or a zero effective launch target. Its
 running workers remain visible while they drain.
 
 The current dispatcher does not publish lane RAM or consume this plan. Until
-those gaps are closed, the order within a kind may be unmeasured and this
-command neither changes admission nor proves a lane can admit work. Check memory
-again after any operator action.
+those gaps are closed, merge efficiency within a kind stays unmeasured —
+ordering falls back to the running count — and this command neither changes
+admission nor proves a lane can admit work. Check memory again after any
+operator action.

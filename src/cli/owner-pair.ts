@@ -24,6 +24,7 @@ const MESSAGES: Record<string, string> = {
   'send-failed': 'The pairing text did not send. Check that Messages is signed in, then run it again.',
   'messages-unreadable': 'Messages is not readable. Give your terminal Full Disk Access, then run it again.',
   'bad-handle': 'That handle has characters an iMessage address does not use. Use letters, digits and @ . _ + - only.',
+  'state-unavailable': 'The pairing state file could not be read; repair or remove ~/.ashlr/comms/owner-pair.json, then run it again.',
 };
 
 export async function cmdOwnerPair(args: string[], deps: OwnerPairCliDeps = {}): Promise<number> {
@@ -55,7 +56,8 @@ export async function cmdOwnerPair(args: string[], deps: OwnerPairCliDeps = {}):
     else if (tail.length !== 0) { error(OWNER_PAIR_USAGE); return 2; }
     const live = pairDeps();
     // A waiting pair is checked first, so running this again after replying YES finishes the pairing.
-    const pending = readPairState(configDir).pending;
+    const stateRead = readPairState(configDir);
+    const pending = stateRead.status === 'unavailable' ? undefined : stateRead.state.pending;
     const explicit = handle?.trim().toLowerCase();
     const matching = explicit !== undefined && pending && pending.expiresAt > (live.now ?? Date.now)()
       && pending.handles.some(h => h.toLowerCase() === explicit);
@@ -69,6 +71,10 @@ export async function cmdOwnerPair(args: string[], deps: OwnerPairCliDeps = {}):
       const checked = await checkOwnerPair(scoped);
       if (checked.status === 'unreadable') {
         emit({ status: 'messages-unreadable' }, MESSAGES['messages-unreadable']!);
+        return 1;
+      }
+      if (checked.status === 'state-unavailable') {
+        emit({ status: 'state-unavailable' }, MESSAGES['state-unavailable']!);
         return 1;
       }
       if (checked.status === 'bound') {

@@ -286,6 +286,52 @@ describe('fleet edges', () => {
     expect(await runAgentsCli(['edges', '--json'], line => out.push(line))).toBe(0);
     expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'fleet.edges.v1' });
   });
+  it('gives agents edges the same filter flags phm fleet edges takes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'agents-edges-'));
+    const now = Date.now();
+    const options = { root, now: () => now };
+    const post = (id: string, from: string, to: string) => appendBusInbox(
+      { id, from, to, priority: 'P2', ttl: 9_000_000, body: { text: 'private body' },
+        channel: 'bus', channel_ref: id, sender: { agent_id: from, vendor: 'openai', human: false, team: true }, external: false }, options);
+    const run = async (args: string[]) => {
+      const out: string[] = [], errs: string[] = [];
+      const code = await runAgentsCli(['edges', '--root', root, ...args, '--json'],
+        line => out.push(line), line => errs.push(line));
+      return { code, result: out[0] === undefined ? null : JSON.parse(out[0]) };
+    };
+    try {
+      expect(post('ab', 'a', 'b').status).toBe('posted');
+      expect(post('ba', 'b', 'a').status).toBe('posted');
+      expect(post('cd', 'c', 'd').status).toBe('posted');
+      const edge = (from: string, to: string) =>
+        ({ from: { address: from, provider: 'openai' }, to: { address: to, provider: null },
+          messages: 1, messagesLastHour: 1, lastAt: now });
+      // --from narrows to the named sender's links; the recipient's provider
+      // stays unknown — it never sent inside the filtered traffic.
+      const fromA = await run(['--from', 'a']);
+      expect(fromA.code).toBe(0);
+      expect(fromA.result.edges).toEqual([edge('a', 'b')]);
+      // --to/--with keep only the peer→to direction of the named exchange.
+      const exchange = await run(['--to', 'a', '--with', 'b']);
+      expect(exchange.code).toBe(0);
+      expect(exchange.result.edges).toEqual([edge('b', 'a')]);
+      // The slice flags narrow the receipt set before it aggregates.
+      const slice = await run(['--kind', 'ask', '--priority', 'P0']);
+      expect(slice.code).toBe(0);
+      expect(slice.result.edges).toEqual([]);
+      // --with without --to, an unknown flag and a duplicated flag are usage
+      // errors, never a widened or silently emptied read.
+      expect((await run(['--with', 'b'])).code).toBe(2);
+      expect((await run(['--bogus'])).code).toBe(2);
+      expect((await run(['--from', 'a', '--from', 'b'])).code).toBe(2);
+      // --root reads the named store like phm fleet edges --root; unfiltered
+      // still answers every retained link.
+      const all = await run([]);
+      expect(all.code).toBe(0);
+      expect(all.result.edges).toHaveLength(3);
+      expect(JSON.stringify(all.result)).not.toContain('private body');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it('projects live receipts, preserves unknown providers, and omits bodies', () => {
     const root = mkdtempSync(join(tmpdir(), 'fleet-edges-'));
     const options = { root, now: () => 1000 };

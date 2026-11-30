@@ -30,7 +30,7 @@ const REPORT_MAX_ITEMS = 12;
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const GH_PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*\/?$/i;
 
-export interface ReportLedgerRow {
+interface ReportLedgerRow {
   job: string;
   lane: string | null;
   url: string | null;
@@ -38,7 +38,7 @@ export interface ReportLedgerRow {
   ttmSeconds: number | null;
 }
 
-export interface ReportLedgerGrowth {
+interface ReportLedgerGrowth {
   windowHours: number;
   /** 'incomplete' when the retained ledger tail does not reach the window start. */
   ledger: 'available' | 'unavailable' | 'incomplete';
@@ -208,7 +208,7 @@ export async function readJobsTail(path: string, maxBytes = JOBS_TAIL_BYTES): Pr
   }
 }
 
-export interface BuildReportLedgerOptions {
+interface BuildReportLedgerOptions {
   runsDir: string;
   now?: Date;
   /** Test seam; defaults to readJobsTail(<runsDir>/metrics/jobs.jsonl). */

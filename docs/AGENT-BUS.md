@@ -37,8 +37,10 @@ total across every live retained receipt after `after`, the same count
 `phm comms bus read --matched`, `fleet_bus_inbox`'s `matched` and the
 addressed inbox reads report — counted by the shared
 `countBusPageMatches` page walk without touching the shown page or its
-resume cursor; it is `null` when the count cannot be proven, never an
-invented 0.  GET `/api/verse/agent-bus/status` returns
+resume cursor, plus `matchedSkipped` — the damaged-row coverage the
+count's own page walk proved, a separate scan from the shown page's so it
+can differ under churn; `matched` is `null` when the count cannot be
+proven, never an invented 0.  GET `/api/verse/agent-bus/status` returns
 `{ v: 1, source, retainedCount, retainedBytes, maxMessages, maxBytes,
 liveCount, expiredCount }`.  Read endpoints need a current read session and
 return 401 if absent or expired; `source` is `missing` when the store has
@@ -1482,7 +1484,13 @@ its `holds` cover every declared claim key — a `job-not-open` or
 included.
 `scope.source` is `missing`, `available` or
 `unavailable`; an unreadable table means holds are unknown, never a
-free set. `--frame <cli>` marks the echoed job ref's announcement-authored
+free set. Every outcome the feed read produced also carries `skipped` —
+the same verified damaged-row count the `work feed` summary prints, 0 on
+a clean or verified-missing store — so a claim decided on partial coverage
+(a skipped `work.status` could have moved the job out of the open set)
+says how complete its verdict was; a refused feed carries the count its
+scan proved, while an argument rejected before any read or a feed that
+could not be scanned at all carries none. `--frame <cli>` marks the echoed job ref's announcement-authored
 fields — title, newest status detail and declared dispatch scope/acceptance —
 as the same bounded untrusted block the message-level `work next --frame`
 produces for a claimed receipt: BEGIN/END UNTRUSTED AGENT BUS JOB CLAIM
@@ -1549,13 +1557,21 @@ key-level acquire calls made; `empty` reports the observed
 keyed jobs, held the ones whose declared keys are all provably or
 observably held — and every other status passes the feed or coordination
 store's own state through, so an unreadable feed or hold table never
-produces a guessed claim. `--wait-ms <1..300000>` turns the one-shot claim
+produces a guessed claim. Every outcome the candidate scan produced also
+carries `skipped` — required on `acquired`/`empty`, optional on the
+failure variant and present whenever a scan proved a count but absent
+when coverage is unknown — the tolerant scan's verified damaged-row
+count, so a picked "next" job or a proven dry well says how complete the
+candidate set was: a skipped `work.post` could have announced work the
+scan never saw. `--wait-ms <1..300000>` turns the one-shot claim
 into a bounded wait — the job-level counterpart of `fleet bus-wait-claim`'s
 poll loop and of `work next --wait-ms` on the envelope side: the whole
 `claim-next` scan repeats every interval until a job becomes claimable,
 the deadline answers `timeout`, and SIGINT/SIGTERM answer `cancelled`, so
 work announced mid-wait claims the moment it lands with every filter above
-applied to each poll; `empty` and `retryable` are the only outcomes that
+applied to each poll — the wait's own `timeout`/`cancelled` end states
+carry no work totals but do carry the last completed poll's `skipped`
+when a scan proved one; `empty` and `retryable` are the only outcomes that
 keep polling — `acquired`, `invalid`, `refused`, `unavailable` and `full`
 return on the spot, so an unreadable feed or hold table never becomes a
 guessed claim no matter how long the wait runs. `--frame <cli>` is the
@@ -2600,12 +2616,10 @@ home — `PHANTOM_FLEET_LEDGER_PATH` or
 `$ASHLR_HOME/fleet/coordination.jsonl` by default, or the probe's
 `coordination.path` override, never relocated by `root` because the
 consumers resolve the same locator) that `work mine`'s coordination
-section, `phm fleet coordination inbox|board|returns`, the unified inbox
-coordination source and the `fleet_coordination_*` MCP tools read through the same
-`readFleetCoordinationPending` pure replay — never the board read's
-reaping mutation path — so a corrupt, unsafe or otherwise unreadable
-ledger is named here instead of leaving status green while those reads
-report unavailable (`source` plus `messages`/`proposals`/`returns`
+section, `phm fleet coordination inbox|board|claims|returns`, the unified inbox
+coordination source and the `fleet_coordination_*` MCP tools read. The probe
+uses `readFleetCoordinationPending` for a read-only replay and reports a corrupt,
+unsafe or otherwise unreadable ledger (`source` plus `messages`/`proposals`/`returns`
 counts of the live pending surface — posted coordination mail, advisory
 assignment proposals and unpublished RESULT intents still inside their
 TTLs; 0 on a verified-missing ledger, null when unreadable, never agent
@@ -2708,11 +2722,16 @@ To move an agent onto the unified bus:
 4. Drain a `phm bus` mailbox with `phm bus inbox --to <label>` and
    `phm bus ack`, then send new traffic with `phm agents bus dm`. The inbox
    read takes the same filter grammar every other bus read shares —
-   `--from`/`--exclude-from` through the identity registry, `--priority`,
-   `--job`, `--channel`, `--since`/`--before`, `--contains`, `--in-reply-to`,
-   `--thread`, `--id`, `--body-kind` and `--result` — so a large leftover
-   mailbox filters to one job's, one sender's or one outcome's mail instead
-   of paging raw. `--result` keeps only `work.result` bodies reporting that
+   `--from`/`--exclude-from`/`--with` through the identity registry,
+   `--priority`, `--job`, `--channel`, `--since`/`--before`, `--contains`,
+   `--in-reply-to`, `--thread`, `--id`, `--body-kind` and `--result` — so a
+   large leftover mailbox filters to one job's, one sender's, one peer
+   exchange's or one outcome's mail instead of paging raw. `--with` keeps
+   only the peer→`--to` leg of the exchange the mailbox label and one peer
+   name — the same pairwise rule `fleet_bus_inbox`, `comms bus read` and
+   `fleet bus-follow --with` apply — so "our private pending thread with one
+   peer" is one filtered read while the reverse leg stays in the peer's own
+   mailbox. `--result` keeps only `work.result` bodies reporting that
    outcome, the same `WORK_RESULT_OUTCOMES` vocabulary and
    `busBodyResultOutcome` own-field match every other bus read's `--result`
    applies. `--matched` adds `matched`, the true pending total across the
@@ -3027,7 +3046,7 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
-`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1..1024>] [--frame <cli>]` is
+`phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
 id — never tokens) across every origin, narrowed by `--key` to those that
@@ -3054,7 +3073,14 @@ keep `started` null) is unknown and never matches, the same "unknown stays
 out" rule every other section's missing timestamp follows — or by `--origin`
 to one claim class (`resource` work leases, `message` message-id claims,
 `team` leases, `board` claims; queue path observations are never live and
-never list) — or by `--job` to the live claims that block one announced
+never list) — or by `--repo` to claims scoped to one `owner/name` repo,
+the same slug grammar and lowercase key `work feed --repo` applies,
+matched against each claim's own scope: a `repo:`, `path:` or `pr:`
+claim key naming it, or a `team` claim whose recorded `repo` target
+equals it case-insensitively, while `queue:` keys, `board:` claims and
+rows recording no repo name no provable repo and never match — "which
+claims cover repo X" is one filtered read of the claim table itself —
+or by `--job` to the live claims that block one announced
 feed job: the same `coordinationRowBlocks` overlap the feed's holds join
 and `--key` apply, decided over every claim key the job's `work.post`
 announcement declared, so "which claims hold job X's scope" is one read of
@@ -3095,9 +3121,10 @@ projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
 `listBusClaims` read with `key`, `owner`, `excludeOwner`, `contains`,
-`origin`, `since`, `before`, `job`, `jobs` and `limit` as its only
+`origin`, `repo`, `since`, `before`, `job`, `jobs` and `limit` as its only
 arguments — the same `parseClaimKey` grammar, printable-label owner bound,
-shared `--contains` bound, `COORDINATION_ORIGINS` class filter, feed
+shared `--contains` bound, `COORDINATION_ORIGINS` class filter, the
+`--repo` owner/name slug normalized through `busWorkFeedRepoKey`, feed
 `--job` printable-label grammar, shared
 `--since`/`--before` grammar resolved through `parseSince` onto the claim's
 recorded `started`, the job feed-scope filter and feed join
@@ -3225,7 +3252,16 @@ the stream holds its checkpoint behind the first such row — later matches
 still emit and a resume after recovery replays the held span
 at-least-once — instead of checkpointing past mail that might be ours;
 registry-free filters and `--exclude-from` drops still advance checkpoints
-exactly like before. `phm comms bus read|watch` resolves its `--to`,
+exactly like before. The stream pages through the tolerant
+`scanBusInboxPage` walk the raw page reads share: a damaged retained row
+is skipped and counted in the page's `skipped` rather than failing the
+stream, every checkpoint record — including the final one an expired
+stream emits — carries that verified count (0 on a clean or
+verified-absent store, absent only until a page first verifies it), and
+the result reports it as `skipped`, the same coverage `agents bus follow`
+keeps, so a watch parked on a partially damaged store never passes as
+complete coverage; a store the scan cannot read still fails the stream.
+`phm comms bus read|watch` resolves its `--to`,
 `--from` and `--exclude-from` address filters the same way, once per read:
 a filter naming any label of a registered identity matches every label of
 that identity, and an unresolvable label or an unreadable registry keeps
@@ -3365,7 +3401,9 @@ value into its filter identity the same way. `--matched` is not a
 filter: on `comms bus read` it adds `matched` — the true filtered total
 across every live retained receipt after the page's cursor, counted by
 the same `countBusPageMatches` walk `fleet_bus_inbox`'s `matched` and
-`GET /api/verse/agent-bus?matched=true` share — while `limit` still
+`GET /api/verse/agent-bus?matched=true` share — plus `matchedSkipped`,
+the damaged-row coverage the count's own page walk proved beside the
+page's `skipped`, while `limit` still
 counts scanned records and `nextCursor` still resumes the scan, so the
 count never changes what the page shows or where it resumes. `group
 read` takes the same flag through `countGroupMatches`, the count scoped
@@ -3518,6 +3556,11 @@ admitted/filtered pair `peers read`'s admitted/messages reports, so a filtered
 pass answers "N work.post admitted, M matched" and never looks like a dry page
 it is not: `admitted` 0 is a genuinely dry page, while `admitted` greater than
 `matched` means the filters (not the bus) held work back for a later pass. The
+result's `skipped` reports the same verified damaged-row coverage `peers read`,
+`fleet_bus_inbox` and `phm agents bus status`'s peer-inbox probe report — the
+tolerant scan's whole-store count, 0 on a clean scan — so a dispatch over a
+partially-readable store never passes its admitted/matched counts off as
+complete coverage it did not verify. The
 kind/peer-kind/thread/result dimensions a `work.post` never carries, `--frame`
 and `--reply-to`/`--thread` stay refused; a malformed filter refuses the whole
 call before any lock, journal or queue write.
@@ -3593,7 +3636,9 @@ does not prove completion — it is the announcing peer's own feed report, sent
 through `peers post` under the same owner rule as `updateWorkStatus`, and it
 carries no claim token or queue evidence. The read also takes the shared bus
 filter flags — `--from`/`--exclude-from`/`--to` on the envelope's own
-callsign/topic labels (never registry-resolved), `--since`/`--before` on the
+callsign/topic labels (never registry-resolved), `--with` (the peer half of
+the `--to`↔peer exchange: both legs of the two-label pair list, verbatim
+like every label here, and it requires `--to`), `--since`/`--before` on the
 receipt stamp, `--contains` on the scrubbed body summary, `--id`, `--kind`
 (the `busBodyKind` discriminator), `--peer-kind` (the inner kind of a
 `peer.message` body), `--thread` (a `peer.message` payload's `threadId` or a
@@ -3616,9 +3661,14 @@ every retained envelope the ledger rows or journal receipts prove this host's
 live-enrolled callsigns may read, minus the claimable-work, handoff and
 `work.post`/`work.status`/`work.claim`/`work.release`/`wake` bodies the `bus`
 and `wakes` sources already own (a published `work.result` reply stays — the
-feed reads it as job evidence, never a pending item) — each `peer-message`
-item naming the
-enrolled callsigns whose session admits it and deep-linking
+feed reads it as job evidence, never a pending item). The retained-store scan
+is the tolerant `scanBusInbox` every sibling bus view shares — the same read
+`peerInbox`'s count probe applies — so a damaged retained row is skipped and
+degrades the source to a stated floor rather than failing the whole read
+`unavailable` the way the strict paged read did, while a damaged file header,
+unsafe path or invalid clock still reports `unavailable`; each `peer-message`
+item names the
+enrolled callsigns whose session admits it and deep-links
 `phm agentnet peers read --id`; `phm agents bus status`'s `peerInbox` probe
 counts the same set without listing it.
 Comms-disabled or revoked peers receive no sends. Results stay on the local bus;
@@ -3761,7 +3811,11 @@ and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with
 the same parameters, each validated by the shared
 `parseFleetEdgesQuery` rules so the three reads can never disagree about what
-a filter keeps. Provider labels come from sender metadata observed on
+a filter keeps. `ashlr agents edges` is the agent-namespace alias of the same
+read: it takes the `phm fleet edges` flags verbatim — `--root <absolute>`
+included — through the same argv table and `parseFleetEdgesQuery` validation,
+so an agent filtering links by sender, room, slice or window never needs the
+fleet namespace to ask "who messages whom". Provider labels come from sender metadata observed on
 the filtered receipts — a provider proven only by traffic the filters exclude
 stays `null` (unknown), the same bound the window applies. A missing or conflicting provider is `null` (unknown). Labels
 are not authenticated identities. Broadcasts to `leaders`, human/external

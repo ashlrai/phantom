@@ -10,7 +10,8 @@
  * live `resource`/`message`/`team`/`board` leases the one coordination
  * store keeps, narrowed by the same `key` overlap preview, `owner`
  * identity-label match and `excludeOwner` sender-exclusion, `contains`
- * row-text search, `origin` class filter, `since`/`before` start-time
+ * row-text search, `origin` class filter, `repo` repo-scope filter,
+ * `since`/`before` start-time
  * window, `job` feed-job scope filter and `jobs` feed join the
  * CLI flags apply, with `source` keeping a missing table verified-empty
  * and an unreadable one `unavailable` — never an invented empty list.
@@ -35,13 +36,14 @@ import {
   type BusClaimsListOptions, type BusClaimsListResult,
 } from '../core/agents/bus-claims.js';
 import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 import { BUS_READ_CONTAINS_MAX } from '../core/agents/bus-unified.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'since', 'before', 'job', 'jobs', 'limit']);
+const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'limit']);
 
 /** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -57,6 +59,8 @@ export interface FleetBusClaimsArgs {
   contains?: string;
   /** Keep only live claims of this origin class — resource, message, team or board. */
   origin?: CoordinationOrigin;
+  /** Keep only live claims scoped to this repo — the lowercase `owner/name` key `claim list --repo` applies: a `repo:`/`path:`/`pr:` claim key naming it, or a team claim whose recorded repo target equals it case-insensitively; `queue:` keys, `board:` claims and rows recording no repo never match. */
+  repo?: string;
   /** Keep only live claims whose recorded `started` is at or after this cutoff — 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `claim list --since` takes; claims keeping no start stamp never match. */
   since?: number;
   /** Keep only live claims whose recorded `started` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `claim list --before` applies. */
@@ -76,7 +80,9 @@ export interface FleetBusClaimsArgs {
  * `claim list --key` enforce, `owner` and `excludeOwner` the claim
  * store's printable-label bound, `contains` the shared bus `--contains`
  * bound (non-empty, at most `BUS_READ_CONTAINS_MAX`), `origin` the
- * COORDINATION_ORIGINS enum, `job` the feed `--job` printable-label
+ * COORDINATION_ORIGINS enum, `repo` the same `owner/name` slug grammar
+ * `claim list --repo` and the work feed's `repo` filter share — normalized
+ * through `busWorkFeedRepoKey` — `job` the feed `--job` printable-label
  * grammar, `since`/`before` the shared bus time grammar
  * resolved through `parseSince` — `since` inclusive and `before` exclusive
  * on the claim's recorded `started`, one [since, before) window — `jobs` a
@@ -116,6 +122,13 @@ export function parseFleetBusClaimsArgs(args: Record<string, unknown>): FleetBus
   if (origin !== undefined) {
     if (typeof origin !== 'string' || !(COORDINATION_ORIGINS as readonly string[]).includes(origin)) return null;
     parsed.origin = origin as CoordinationOrigin;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    parsed.repo = normalized;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -161,7 +174,8 @@ export type FleetBusClaimsResult = FleetBusClaimsMeta & BusClaimsListResult;
 /**
  * One claims listing through the shared `listBusClaims` read — the
  * identical read `phm agents bus claim list` runs, so live-row filtering,
- * owner identity matching, origin classes, the `started` time window,
+ * owner identity matching, origin classes, the `repo` scope filter, the
+ * `started` time window,
  * the `job` feed-job scope filter, the `jobs` feed join and the
  * `missing`/`available`/`unavailable` source honesty can never diverge
  * between the CLI and this tool. Non-ok results pass through untouched:
@@ -182,6 +196,7 @@ export async function readFleetBusClaims(
     ...(args.excludeOwner === undefined ? {} : { excludeOwner: args.excludeOwner }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),
     ...(args.origin === undefined ? {} : { origin: args.origin }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.job === undefined ? {} : { job: args.job }),

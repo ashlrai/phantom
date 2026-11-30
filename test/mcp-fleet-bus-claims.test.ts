@@ -59,11 +59,13 @@ describe('fleet_bus_claims argument parsing', () => {
   it('maps every shared claim filter onto the list options', () => {
     expect(parseFleetBusClaimsArgs({
       key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
-      contains: 'phantom', origin: 'resource', since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
+      contains: 'phantom', origin: 'resource', repo: 'AshlrAI/Phantom',
+      since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       job: 'RQ-9', jobs: true, limit: 25,
     })).toEqual({
       key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
-      contains: 'phantom', origin: 'resource', since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
+      contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
+      since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       job: 'RQ-9', jobs: true, limit: 25,
     });
     expect(parseFleetBusClaimsArgs({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 }))
@@ -83,6 +85,8 @@ describe('fleet_bus_claims argument parsing', () => {
       { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { origin: 'bogus' }, { origin: 'RESOURCE' }, { origin: 1 }, { origin: null },
+      { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: ' has space ' },
+      { repo: 5 }, { repo: null },
       { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
@@ -114,13 +118,15 @@ describe('fleet_bus_claims reader', () => {
     };
     const result = await readFleetBusClaims(
       { key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
-        contains: 'phantom', origin: 'resource', since: 1_700_000_000_000, before: 1_900_000_000_000,
+        contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
+        since: 1_700_000_000_000, before: 1_900_000_000_000,
         job: 'RQ-9', jobs: true, limit: 10 },
       { list },
     );
     expect(seen).toEqual([{
       key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
-      contains: 'phantom', origin: 'resource', since: 1_700_000_000_000, before: 1_900_000_000_000,
+      contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
+      since: 1_700_000_000_000, before: 1_900_000_000_000,
       job: 'RQ-9', jobs: true, limit: 10,
     }]);
     expect(result).toMatchObject({
@@ -165,6 +171,7 @@ describe('fleet_bus_claims MCP tool', () => {
         excludeOwner: { type: 'string' },
         contains: { type: 'string' },
         origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
+        repo: { type: 'string' },
         since: { type: 'string' },
         before: { type: 'string' },
         job: { type: 'string' },
@@ -177,7 +184,7 @@ describe('fleet_bus_claims MCP tool', () => {
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
-    [{ key: 'bogus' }], [{ owner: 'has space' }], [{ origin: 'bogus' }],
+    [{ key: 'bogus' }], [{ owner: 'has space' }], [{ origin: 'bogus' }], [{ repo: 'not-a-repo' }], [{ repo: 5 }],
     [{ excludeOwner: 'has space' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ job: 'has space' }], [{ job: 5 }],
     [{ jobs: 'yes' }], [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 1025 }],
@@ -200,12 +207,14 @@ describe('fleet_bus_claims MCP tool', () => {
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busClaims });
     const { parsed } = await callClaims(client, {
       key: 'queue:RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other',
-      contains: 'phantom', origin: 'team', since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
+      contains: 'phantom', origin: 'team', repo: 'AshlrAI/Phantom',
+      since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
       job: 'RQ-9', jobs: true, limit: 7,
     });
     expect(busClaims).toHaveBeenCalledWith({
       key: 'queue:RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other',
-      contains: 'phantom', origin: 'team', since: 1_800_000_000_000,
+      contains: 'phantom', origin: 'team', repo: 'ashlrai/phantom',
+      since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), job: 'RQ-9', jobs: true, limit: 7,
     });
     expect(parsed).toEqual(payload);

@@ -47,7 +47,7 @@ it('stops automatic invitations after the first unanswered one, until a manual s
   s.at(PAIR_TTL_MS + MIN);
   expect(await pairTick(s.deps)).toMatchObject({ action: 'expired' });
   expect(s.send).toHaveBeenCalledTimes(1);
-  expect(readPairState(s.dir).autoUnanswered).toBe(1);
+  expect(readPairState(s.dir)).toMatchObject({ state: { autoUnanswered: 1 } });
 
   s.at(4 * PAIR_TTL_MS);
   expect(await pairTick(s.deps)).toEqual({ action: 'none', detail: 'too-soon' });
@@ -57,16 +57,16 @@ it('stops automatic invitations after the first unanswered one, until a manual s
   // Manual start sends once and resets the counter.
   expect((await startOwnerPair(s.deps, {})).status).toBe('pending');
   expect(s.send).toHaveBeenCalledTimes(2);
-  expect(readPairState(s.dir).autoUnanswered).toBe(0);
+  expect(readPairState(s.dir)).toMatchObject({ state: { autoUnanswered: 0 } });
 });
 
 it('loads a state file written before autoUnanswered existed as 0', () => {
   const s = setup();
   mkdirSync(join(s.dir, 'comms'), { recursive: true });
   writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), '{"pending":null,"lastStartAt":null,"autoOff":false}');
-  expect(readPairState(s.dir).autoUnanswered).toBe(0);
+  expect(readPairState(s.dir)).toMatchObject({ state: { autoUnanswered: 0 } });
   writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), '{"pending":null,"lastStartAt":null,"autoOff":false,"autoUnanswered":-1}');
-  expect(readPairState(s.dir).autoUnanswered).toBe(0);
+  expect(readPairState(s.dir)).toMatchObject({ state: { autoUnanswered: 0 } });
 });
 
 it('a YES binds and leaves the counter at 0', async () => {
@@ -74,10 +74,10 @@ it('a YES binds and leaves the counter at 0', async () => {
   await pairTick(s.deps);
   s.at(PAIR_TTL_MS + MIN);
   await pairTick(s.deps);
-  expect(readPairState(s.dir).autoUnanswered).toBe(1);
+  expect(readPairState(s.dir)).toMatchObject({ state: { autoUnanswered: 1 } });
   expect((await startOwnerPair(s.deps, {})).status).toBe('pending');
   s.at(PAIR_TTL_MS + 2 * MIN);
   s.reply('YES');
   expect(await pairTick(s.deps)).toMatchObject({ action: 'bound' });
-  expect(readPairState(s.dir).autoUnanswered).toBe(0);
+  expect(readPairState(s.dir)).toMatchObject({ state: { autoUnanswered: 0 } });
 });

@@ -53,6 +53,14 @@ export interface SlackRequestTraceRead extends SlackRequestTrace {
    * from them is unproven for the omitted tail. Present only when true.
    */
   journalProjectionOmitted?: boolean;
+  /**
+   * Damaged stored observations the bounded journal parse skipped and
+   * counted (`SlackJournalRead.skipped`): `rows`/`counts` then cover only
+   * verified rows — a verdict drawn from them is unproven for the dropped
+   * records. `sources.journal` is already 'degraded' whenever this is
+   * nonzero. Present only when at least one row was skipped.
+   */
+  journalSkipped?: number;
 }
 
 export interface SlackRequestTraceOptions {
@@ -148,5 +156,6 @@ export function readSlackRequestTrace(options: SlackRequestTraceOptions = {}): S
     ...trace,
     sources: { journal: journal.state, sends: sends.state },
     ...(journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...((journal.skipped ?? 0) > 0 ? { journalSkipped: journal.skipped } : {}),
   };
 }

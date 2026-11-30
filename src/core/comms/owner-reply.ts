@@ -46,8 +46,10 @@ export async function sendOwnerPlanReply(options: OwnerThreadOptions, input: { d
     if (input.dryRun) return result('dry-run', 'Would send to the paired owner on iMessage.', reply.text);
     const transport = options.transports?.imessage;
     if (!transport) return result('blocked', 'No iMessage transport is attached.');
-    if (killSwitchOn() || isPaused()) return result('blocked', 'Communications are held.');
     if (Object.keys(keys).length >= 10000) return result('blocked', 'Reply state is full.');
+    if (options.settings.owners.imessage !== owner || !options.settings.team.some(t => t.channel === 'imessage' && t.id === owner)) return result('blocked', 'no paired owner handle; run phm owner pair');
+    const currentGate = readOwnerLiveStatus(options.settings, { halted: options.halted === true || killSwitchOn(), paused: options.paused === true || isPaused() }).channels.find(c => c.channel === 'imessage')!;
+    if (currentGate.state !== 'on') return result('blocked', currentGate.reason);
     keys[reply.id] = 'pending'; writePrivateFileAtomic(file, JSON.stringify(keys));
     const sent = await transport.deliver({ idempotencyKey: reply.id, text: reply.text, ownerId: owner });
     if (sent.status === 'refused') { delete keys[reply.id]; writePrivateFileAtomic(file, JSON.stringify(keys)); return result('blocked', 'iMessage did not send; try again.'); }

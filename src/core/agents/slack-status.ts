@@ -59,6 +59,14 @@ export interface SlackBridgeStatus {
      * and partial verdicts, never the whole journal. Present only when true.
      */
     projectionOmitted?: boolean;
+    /**
+     * Damaged stored rows the bounded journal parse skipped and counted
+     * (`SlackJournalRead.skipped`) — a verified count, nonzero only on a
+     * 'degraded' read, where `ingested`/`ignored`, `lastAt` and every
+     * `replies` count cover verified rows only. Absent on clean, 'missing'
+     * and unreadable reads.
+     */
+    skipped?: number;
   };
   /**
    * Ingested requests bound by exact Leader reply key to a `sent` receipt. An
@@ -173,7 +181,7 @@ function slackIdentityCount(config: AgentNetworkConfig): number {
   return config.teamIdentities.filter((identity) => identity.channel === 'slack').length;
 }
 
-function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig['slack'], bridge: SlackBridgeConfig | undefined, slackIds: number, ingested: number, ignored: number, topReason: string | undefined, journalOmitted: boolean): string {
+function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig['slack'], bridge: SlackBridgeConfig | undefined, slackIds: number, ingested: number, ignored: number, topReason: string | undefined, journalIncomplete: boolean): string {
   if (state === 'missing') return 'create ~/.ashlr/agent-network.toml -- see docs/AGENT-NETWORK.md (Slack bridge)';
   if (state === 'invalid') return 'fix ~/.ashlr/agent-network.toml -- the file does not parse as TOML';
   if (slack === 'invalid') return 'fix the [slack] table -- strict parse fails closed; see docs/AGENT-NETWORK.md (Slack bridge)';
@@ -183,9 +191,10 @@ function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig[
   }
   if (bridge.map.length === 0) return 'add at least one [[slack.map]] { topic, channel } binding';
   if (slackIds === 0) return 'add [team] identities entries with channel = "slack" for the allowlisted members and agents';
-  // An omitted projection tail can hide older ingested rows, so "every
-  // observed event was ignored" is only claimed over a complete window.
-  if (ingested === 0 && ignored > 0 && !journalOmitted) {
+  // An omitted projection tail or a degraded parse (damaged rows skipped,
+  // torn tail) can hide ingested rows, so "every observed event was ignored"
+  // is only claimed over a complete verified window.
+  if (ingested === 0 && ignored > 0 && !journalIncomplete) {
     return `ready, but every observed event was ignored (top reason: ${topReason ?? 'unspecified'}); fix that before expecting replies`;
   }
   return 'mapping is ready; run phm channels slack probe --json for authenticated identity, then phm channels slack run --seconds 60 --json';
@@ -291,6 +300,7 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       ignoredReasons,
       ignoredReasonsOmitted: sortedReasons.length - ignoredReasons.length,
       ...(journal.projectionOmitted === true ? { projectionOmitted: true } : {}),
+      ...((journal.skipped ?? 0) > 0 ? { skipped: journal.skipped } : {}),
     },
     replies: {
       state: journal.state === 'degraded' || sends.state === 'degraded' ? 'degraded'
@@ -313,7 +323,8 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
     work: readSlackWorkStatus(options),
     ready,
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
-    next: nextStep(config.state, config.slack, bridge, slackIds, ingested, ignored, ignoredReasons[0]?.reason, journal.projectionOmitted === true),
+    next: nextStep(config.state, config.slack, bridge, slackIds, ingested, ignored, ignoredReasons[0]?.reason,
+      journal.state !== 'ok' || journal.projectionOmitted === true),
   };
 }
 

@@ -56,18 +56,18 @@
  *    can no longer parse ('other').
  *
  * Honesty rules, same as every other backlog source:
- *  - Read-only. The store is walked through inspectBusInbox and
- *    listBusInboxAfter's bounded live-receipt pages — the same reads
- *    probeDeadLetters and readBusDeadLetters run — with the clock
- *    frozen once per call; nothing is written and no network is
- *    touched. listBusInboxAfter already skips expired receipts, so
- *    every counted letter is one the operator surfaces would still
- *    list; letters past their TTL are gone evidence, not history.
- *  - Degraded reads yield no items. An unavailable store or a failed
- *    first page returns nothing — unknown stays unknown, never a
- *    guessed tally — while a walk that fails mid-scan folds the pages
- *    it proved and marks every count a lower bound, matching the
- *    sibling feeds' truncation rule.
+ *  - Read-only. The store is read through the tolerant scanBusInbox
+ *    live-receipt scan — the same read readBusDeadLetters and the
+ *    bus-status deadLetters probe run — with the clock frozen once per
+ *    call; nothing is written and no network is touched. scanBusInbox
+ *    already skips expired receipts, so every counted letter is one the
+ *    operator surfaces would still list; letters past their TTL are gone
+ *    evidence, not history.
+ *  - Degraded reads yield no items. An unavailable store returns
+ *    nothing — unknown stays unknown, never a guessed tally — while a
+ *    damaged retained row is skipped and counted in `skipped`, so
+ *    every emitted count stays a stated lower bound, matching the
+ *    sibling feeds' coverage rule.
  *  - Recurring means recorded across days. A cell emits only at
  *    BUS_DEAD_LETTER_MIN_LETTERS letters spanning
  *    BUS_DEAD_LETTER_MIN_DAYS distinct UTC days of receipt inside the
@@ -99,7 +99,7 @@ import { join } from 'node:path';
 import { busDeadLetterReason, busDeadLetterReport, BUS_DEAD_LETTER_ADDRESS, BUS_DEAD_LETTER_REASONS, type BusDeadLetterReason, type BusDeadLetterReport } from '../agents/bus-dead-letter.js';
 import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter } from '../fleet/bus-inbox.js';
+import { scanBusInbox } from '../fleet/bus-inbox.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { scrubSecrets } from '../util/scrub.js';
 
@@ -121,8 +121,6 @@ export const BUS_DEAD_LETTER_MIN_DAYS = 2;
 export const BUS_DEAD_LETTER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on receipt stamps, the sibling feeds' one-minute tolerance. */
 const BUS_DEAD_LETTER_FUTURE_SKEW_MS = 60_000;
-/** Bounded walk: enough pages to reach the store's own row cap, plus one for the short-page proof. */
-const BUS_DEAD_LETTER_MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Routing labels and ids are unbounded stored text; flatten, scrub and cap before display. */
@@ -285,7 +283,7 @@ const REASON_LABEL: Record<BusDeadLetterReason, string> = {
 };
 
 /** The evidence pointers every prompt shares; the store, the sink and the report surfaces are named so the session can reproduce the fold. */
-const EVIDENCE = 'The evidence is the bus inbox store — bus-inbox/messages.json under the fleet root (<ASLHR home>/fleet by default; src/core/fleet/bus-inbox.ts rootPath) — whose live `status` envelopes addressed to the reserved `bus.dead-letter` label are the transport dead-letter sink\'s records: createFileDeadLetterSink (src/core/fleet/bus-transport-file.ts) files one per message whose bounded retry budget ended without delivery, after `exhausted` (maxAttempts), `expired` (TTL) or `no-route` (no transport serves the role), each keeping the original routing metadata and attempt count under a seven-day TTL. `agents bus dead-letters` (readBusDeadLetters in src/core/agents/bus-dead-letters.ts), the `agents bus status` deadLetters probe, the unified comms inbox\'s `bus-dead-letter` items, `work mine`\'s deadLetters section, `phm comms bus read --to bus.dead-letter` and the fleet_bus_dead_letters MCP read all fold the same live letters; this feed walks the same bounded listBusInboxAfter live-receipt pages.';
+const EVIDENCE = 'The evidence is the bus inbox store — bus-inbox/messages.json under the fleet root (<ASLHR home>/fleet by default; src/core/fleet/bus-inbox.ts rootPath) — whose live `status` envelopes addressed to the reserved `bus.dead-letter` label are the transport dead-letter sink\'s records: createFileDeadLetterSink (src/core/fleet/bus-transport-file.ts) files one per message whose bounded retry budget ended without delivery, after `exhausted` (maxAttempts), `expired` (TTL) or `no-route` (no transport serves the role), each keeping the original routing metadata and attempt count under a seven-day TTL. `agents bus dead-letters` (readBusDeadLetters in src/core/agents/bus-dead-letters.ts), the `agents bus status` deadLetters probe, the unified comms inbox\'s `bus-dead-letter` items, `work mine`\'s deadLetters section, `phm comms bus read --to bus.dead-letter` and the fleet_bus_dead_letters MCP read all fold the same live letters; this feed reads the same tolerant scanBusInbox live-receipt scan every sibling bus view runs.';
 
 const NO_CHANGE = 'If the window has rolled forward (dead letters live only under their seven-day TTL, so an old burst ages out of the live store), the route or seat was fixed, retired or re-enrolled since, comms was disabled, paused or kill-switched during the window, the egress gate held outbound sends by design, or this checkout is not the fleet repository the bus describes — report no-change and name the evidence.';
 
@@ -303,19 +301,18 @@ function spanText(cell: LetterTally): string {
   return first === last ? ` Recorded ${first}.` : ` Recorded ${first} through ${last}.`;
 }
 
-function coverageNote(truncated: boolean, skipped: number): string {
-  const notes: string[] = [];
-  if (truncated) notes.push('the bounded walk stopped before the store\'s end, so every count is a lower bound');
-  if (skipped === 1) notes.push('1 page could not be read');
-  else if (skipped > 1) notes.push(`${skipped} pages could not be read`);
-  return notes.length === 0 ? '' : ` ${notes.join('; ')}.`;
+function coverageNote(skipped: number): string {
+  if (skipped === 0) return '';
+  return skipped === 1
+    ? ' 1 damaged bus record was skipped while reading the store, so every count may be a lower bound.'
+    : ` ${skipped} damaged bus records were skipped while reading the store, so every count may be a lower bound.`;
 }
 
 function reasonBreakdown(cell: LetterTally): string {
   return BUS_DEAD_LETTER_REASONS.map((kind) => `${REASON_LABEL[kind]} ${cell.reasons.get(kind) ?? 0}`).join(', ');
 }
 
-function addressPrompt(to: string, cell: LetterTally, truncated: boolean, skippedPages: number): string {
+function addressPrompt(to: string, cell: LetterTally, skipped: number): string {
   const label = fieldText(to);
   const senders = [...cell.senders.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const shownSenders = senders.slice(0, PROMPT_SENDERS_MAX).map(([from]) => fieldText(from));
@@ -328,7 +325,7 @@ function addressPrompt(to: string, cell: LetterTally, truncated: boolean, skippe
   return [
     `Phantom's agent bus dead-letter sink shows mail to '${label}' keeps failing delivery — recorded dead letters that provably never landed, the self-improvement work this backlog exists for.`,
     '',
-    `Inside the ${Math.round(BUS_DEAD_LETTER_WINDOW_MS / 86_400_000)}-day window the sink recorded ${cell.letters} dead letter(s) to this recipient across ${cell.days.size} distinct UTC day(s). Failure reasons: ${reasonBreakdown(cell)}.${cell.payloadDropped > 0 ? ` ${cell.payloadDropped} letter(s) kept only routing metadata — the original payload did not fit.` : ''}${spanText(cell)}${coverageNote(truncated, skippedPages)}`,
+    `Inside the ${Math.round(BUS_DEAD_LETTER_WINDOW_MS / 86_400_000)}-day window the sink recorded ${cell.letters} dead letter(s) to this recipient across ${cell.days.size} distinct UTC day(s). Failure reasons: ${reasonBreakdown(cell)}.${cell.payloadDropped > 0 ? ` ${cell.payloadDropped} letter(s) kept only routing metadata — the original payload did not fit.` : ''}${spanText(cell)}${coverageNote(skipped)}`,
     '',
     `Original senders recorded: ${senderText}.${kinds === '' ? '' : ` Original kinds: ${kinds}.`}${priorities === '' ? '' : ` Letter priorities: ${priorities}.`}`,
     '',
@@ -338,7 +335,7 @@ function addressPrompt(to: string, cell: LetterTally, truncated: boolean, skippe
   ].join('\n');
 }
 
-function reasonPrompt(kind: BusDeadLetterReason, cell: ReasonCell, truncated: boolean, skippedPages: number): string {
+function reasonPrompt(kind: BusDeadLetterReason, cell: ReasonCell, skipped: number): string {
   const label = REASON_LABEL[kind];
   const recipients = [...cell.recipients.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const shown = recipients.slice(0, PROMPT_RECIPIENTS_MAX).map(([to]) => `'${fieldText(to)}'`);
@@ -356,7 +353,7 @@ function reasonPrompt(kind: BusDeadLetterReason, cell: ReasonCell, truncated: bo
   return [
     `Phantom's agent bus dead-letter sink shows '${label}' delivery failures recurring across ${cell.spread} distinct recipient bucket(s) — a fleet-wide routing or transport pattern rather than one dead route, the self-improvement work this backlog exists for.`,
     '',
-    `Inside the ${Math.round(BUS_DEAD_LETTER_WINDOW_MS / 86_400_000)}-day window the sink recorded ${cell.letters} '${label}' dead letter(s) across ${cell.days.size} distinct UTC day(s), reaching ${cell.recipients.size} named recipient(s)${cell.unparsed > 0 ? ` plus ${cell.unparsed} unattributable` : ''}.${unattributed}${spanText(cell)}${coverageNote(truncated, skippedPages)}`,
+    `Inside the ${Math.round(BUS_DEAD_LETTER_WINDOW_MS / 86_400_000)}-day window the sink recorded ${cell.letters} '${label}' dead letter(s) across ${cell.days.size} distinct UTC day(s), reaching ${cell.recipients.size} named recipient(s)${cell.unparsed > 0 ? ` plus ${cell.unparsed} unattributable` : ''}.${unattributed}${spanText(cell)}${coverageNote(skipped)}`,
     '',
     `Recipients recorded: ${recipientText}.`,
     '',
@@ -368,24 +365,24 @@ function reasonPrompt(kind: BusDeadLetterReason, cell: ReasonCell, truncated: bo
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex').slice(0, 16);
 
-function addressItem(to: string, cell: LetterTally, repo: string, truncated: boolean, skippedPages: number): CloudBacklogItem {
+function addressItem(to: string, cell: LetterTally, repo: string, skipped: number): CloudBacklogItem {
   const label = fieldText(to);
   const display = label.length > 80 ? `${label.slice(0, 79)}…` : label;
   return {
     id: `busdl-addr-${sha(`busdl:addr:${to}`)}`,
     title: `Agent-bus mail to '${display}' keeps dead-lettering — ${cell.letters} letter(s) across ${cell.days.size} day(s)`.slice(0, MAX_TITLE_CHARS),
-    prompt: addressPrompt(to, cell, truncated, skippedPages),
+    prompt: addressPrompt(to, cell, skipped),
     area: 'agent-bus',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
   };
 }
 
-function reasonItem(kind: BusDeadLetterReason, cell: ReasonCell, repo: string, truncated: boolean, skippedPages: number): CloudBacklogItem {
+function reasonItem(kind: BusDeadLetterReason, cell: ReasonCell, repo: string, skipped: number): CloudBacklogItem {
   return {
     id: `busdl-reason-${kind}-${sha(`busdl:reason:${kind}`)}`,
     title: `Agent-bus '${REASON_LABEL[kind]}' dead letters recur across ${cell.spread} recipient bucket(s)`.slice(0, MAX_TITLE_CHARS),
-    prompt: reasonPrompt(kind, cell, truncated, skippedPages),
+    prompt: reasonPrompt(kind, cell, skipped),
     area: 'agent-bus',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
@@ -399,56 +396,41 @@ function fleetRepoName(repo: string): string {
 
 interface WalkResult {
   rows: DeadLetterRow[];
-  /** True when the bounded walk could not prove it reached the store's end. */
-  truncated: boolean;
-  /** Pages that failed after the first proven one — folded pages still count, marked as a gap. */
-  skippedPages: number;
+  /** Damaged retained rows the tolerant scan skipped and counted — coverage
+   * the fold never saw, so every emitted count stays a stated lower bound. */
+  skipped: number;
 }
 
 /**
- * Bounded live-receipt walk over the bus inbox, collecting only the
- * envelopes addressed to the dead-letter sink. Mirrors the paging
- * probeDeadLetters and readBusDeadLetters run: a failed first page
- * proves nothing (the caller gets no rows), a later failure folds what
- * was proven and marks the walk truncated.
+ * Live-receipt scan over the bus inbox, collecting only the envelopes
+ * addressed to the dead-letter sink. The same tolerant `scanBusInbox`
+ * readBusDeadLetters and the bus-status deadLetters probe run: a damaged
+ * retained row is skipped and counted in `skipped` instead of failing a
+ * whole page the way the strict paged read did, and an unreadable store
+ * proves nothing (the caller gets no rows).
  */
 function walkDeadLetters(root: string, nowMs: number): WalkResult | null {
+  const scan = scanBusInbox({ root, now: () => nowMs });
+  if (scan.source === 'unavailable') return null;
   const rows: DeadLetterRow[] = [];
-  let after = 0;
-  let truncated = false;
-  let skippedPages = 0;
-  const clock = () => nowMs;
-  for (let page = 0; page < BUS_DEAD_LETTER_MAX_PAGES; page++) {
-    const result = listBusInboxAfter(after, BUS_INBOX_MAX_READ, { root, now: clock });
-    if (result.status !== 'ok') {
-      if (page === 0) return null;
-      skippedPages += 1;
-      truncated = true;
-      break;
-    }
-    for (const receipt of result.messages) {
-      if (receipt.envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
-      const report = busDeadLetterReport(receipt.envelope.body);
-      rows.push({
-        cursor: receipt.cursor,
-        receivedAt: receipt.receivedAt,
-        priority: receipt.envelope.priority,
-        report,
-        reasonKind: busDeadLetterReason(report),
-      });
-    }
-    if (result.messages.length < BUS_INBOX_MAX_READ) return { rows, truncated, skippedPages };
-    if (result.nextCursor <= after) { truncated = true; break; }
-    after = result.nextCursor;
+  for (const receipt of scan.rows) {
+    if (receipt.envelope.to !== BUS_DEAD_LETTER_ADDRESS) continue;
+    const report = busDeadLetterReport(receipt.envelope.body);
+    rows.push({
+      cursor: receipt.cursor,
+      receivedAt: receipt.receivedAt,
+      priority: receipt.envelope.priority,
+      report,
+      reasonKind: busDeadLetterReason(report),
+    });
   }
-  return { rows, truncated: true, skippedPages };
+  return { rows, skipped: scan.skipped };
 }
 
 /**
  * Backlog items for the bus dead-letter sink's recurring per-recipient
- * and per-reason cells. Total: another repository, a degraded store, a
- * failed first page or any walk failure yields no items rather than
- * throwing into discovery.
+ * and per-reason cells. Total: another repository, a degraded store or
+ * any scan failure yields no items rather than throwing into discovery.
  */
 export async function busDeadLetterBacklogItems(opts: BusDeadLetterItemsOptions): Promise<CloudBacklogItem[]> {
   try {
@@ -457,8 +439,6 @@ export async function busDeadLetterBacklogItems(opts: BusDeadLetterItemsOptions)
     const nowMs = (opts.now ?? new Date()).getTime();
     if (!Number.isFinite(nowMs)) return [];
     const root = opts.root ?? join(ashlrHome(), 'fleet');
-    const store = inspectBusInbox({ root, now: () => nowMs });
-    if (store.source !== 'available') return [];
     const walk = walkDeadLetters(root, nowMs);
     if (walk === null) return [];
     const folded = foldBusDeadLetterCells(walk.rows, nowMs, opts.windowMs ?? BUS_DEAD_LETTER_WINDOW_MS);
@@ -468,13 +448,13 @@ export async function busDeadLetterBacklogItems(opts: BusDeadLetterItemsOptions)
     for (const [kind, cell] of folded.reasonCells) {
       candidates.push({
         letters: cell.letters, days: cell.days.size, key: `reason:${kind}`,
-        item: (target) => reasonItem(kind, cell, target, walk.truncated, walk.skippedPages),
+        item: (target) => reasonItem(kind, cell, target, walk.skipped),
       });
     }
     for (const [to, cell] of folded.addressCells) {
       candidates.push({
         letters: cell.letters, days: cell.days.size, key: `addr:${to}`,
-        item: (target) => addressItem(to, cell, target, walk.truncated, walk.skippedPages),
+        item: (target) => addressItem(to, cell, target, walk.skipped),
       });
     }
     candidates.sort((a, b) => b.letters - a.letters || b.days - a.days || a.key.localeCompare(b.key));

@@ -467,15 +467,19 @@ jobs:
     # diffs typecheck and run zero tests. Real-io, serial-cpu and dist-bound
     # suites stay on the master full schedule. Merge-group failures write an
     # attribution report and nothing else. Quick, clean-tree, secret-shape and
-    # Merge Gate keep their GATE-SPLIT roles.
+    # Merge Gate keep their GATE-SPLIT roles. A direct master push runs the
+    # same selection and unions the bounded fallback sample, so a red the PR
+    # gate would see is visible on that commit.
     name: Fast gate (typecheck + affected tests)
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
       # PR: base..head. merge_group: the whole batch, base_sha..head_sha.
-      ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      # Master push: the push range (before..sha). An all-zero before is unset.
+      ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+      ASHLR_CI_FAST_SCOPE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'master-union' || '' }}
     steps:
       # Keep blobs local for dependency-graph reads and full-tree expansion.
       - name: Checkout
@@ -495,7 +499,7 @@ jobs:
           persist-credentials: false
       - name: Fetch the candidate range
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: node .github/scripts/ci-fetch-range.mjs
@@ -2074,10 +2078,10 @@ jobs:
           // deliberately off Merge Gate needs; Auto-tag and the release gate
           // read it from the exact sha instead.
           // RQ-CI-FASTGATE-2: fast-gate (typecheck plus affected tests) is a
-          // hard requirement on pull_request and merge_group only. Master
-          // pushes and every other event skip it. It does not replace
-          // clean-tree, secret-shape or secret-scan.
-          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group';
+          // hard requirement on pull_request, merge_group, and a direct master
+          // push. Tag pushes, the schedule, and dispatch skip it. It does not
+          // replace clean-tree, secret-shape or secret-scan.
+          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush;
           const chosen = release ? ['release-build'] : fastGate ? ['clean-tree', 'fast-gate'] : fast ? ['clean-tree'] : selected;
           const advisory = fast && !release ? ['quick'] : [];
           const excluded = ['quick', 'clean-tree', 'fast-gate', ...lanes].filter((name) => !chosen.includes(name) && !advisory.includes(name));

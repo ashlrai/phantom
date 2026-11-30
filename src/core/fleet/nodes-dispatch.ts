@@ -16,13 +16,13 @@ import type { NodesPlan } from './nodes-plan.js';
 import { UNKNOWN } from './runtime-identity.js';
 
 type Unknown = typeof UNKNOWN;
-export const NODES_DISPATCH_SCHEMA = 'phantom.nodes-dispatch.v1';
-export const NODES_DISPATCH_OFF_FILE = join('queue', 'nodes-dispatch.off');
+const NODES_DISPATCH_SCHEMA = 'phantom.nodes-dispatch.v1';
+const NODES_DISPATCH_OFF_FILE = join('queue', 'nodes-dispatch.off');
 
 /** What the other computer says about itself for one lane. Each fact may be unknown. */
 export interface NodeProbe { reachable: boolean | Unknown; cliInstalled: boolean | Unknown; signedIn: boolean | Unknown }
-export interface NodeStartRequest { job: string; node: string; lane: string; branch: string }
-export interface NodeStartResult { started: boolean; why: string }
+interface NodeStartRequest { job: string; node: string; lane: string; branch: string }
+interface NodeStartResult { started: boolean; why: string }
 export interface NodeDispatchAdapter {
   /** Read only. Must not start anything, copy a login or change a setting. */
   probe(node: string, lane: string): Promise<NodeProbe>;

@@ -30,9 +30,9 @@ import { defaultTailnetPeersDeps, readTailnetPeers, type TailnetPeers, type Tail
 type Unknown = typeof UNKNOWN;
 /** `local`/`pool-witness` are the authority on this disk; `pool-mirror` is the primary's evidence copy;
  * `none` means no pool exists here; `elsewhere` means the list lives on another computer. */
-export type NodesRegistrySource = 'local' | 'pool-witness' | 'pool-mirror' | 'none' | 'elsewhere';
+type NodesRegistrySource = 'local' | 'pool-witness' | 'pool-mirror' | 'none' | 'elsewhere';
 /** This computer's node-pool enrollment details: the owner scope and SSH aliases a new computer joins through. */
-export interface NodesPoolJoin { owner: string; primary: string; backup: string }
+interface NodesPoolJoin { owner: string; primary: string; backup: string }
 export interface NodesRegistry {
   source: NodesRegistrySource;
   state: NodesState | null;
@@ -40,7 +40,7 @@ export interface NodesRegistry {
   /** Pool enrollment details when this computer belongs to a node pool; null for the standalone registry. */
   pool: NodesPoolJoin | null;
 }
-export type NodeStateCode = 'ready' | 'busy' | 'held' | 'offline' | 'not-running' | 'unknown';
+type NodeStateCode = 'ready' | 'busy' | 'held' | 'offline' | 'not-running' | 'unknown';
 
 export interface NodeRow {
   name: string;
@@ -356,7 +356,7 @@ export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
     && node.lanes.some(cap => names.some(name => capServesLane(cap, name))));
 }
 
-export interface NodePlacement {
+interface NodePlacement {
   lane: string;
   node: string | null;
   target: 'remote' | 'local' | 'none';

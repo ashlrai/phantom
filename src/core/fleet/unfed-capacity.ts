@@ -17,7 +17,7 @@ export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
 /** Same freshness rule as the spend projection: a dispatcher tick in the last two minutes. */
 const STATUS_FRESH_MS = 120_000;
 
-export interface UnfedResource {
+interface UnfedResource {
   lane: string;
   running: number;
   target: number;
@@ -61,7 +61,7 @@ export interface UnfedResource {
   feedable: number | null;
 }
 
-export interface UnfedHistoryLane {
+interface UnfedHistoryLane {
   lane: string;
   /** Dispatcher ticks in the window that left this lane unfed. */
   unfedTicks: number;
@@ -71,7 +71,7 @@ export interface UnfedHistoryLane {
   blocked: Record<string, number>;
 }
 
-export interface UnfedHistory {
+interface UnfedHistory {
   windowHours: number;
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
@@ -81,7 +81,7 @@ export interface UnfedHistory {
 }
 
 /** One hinted->chosen lane pair an override took, with its reason. */
-export interface UnfedOverrideLane {
+interface UnfedOverrideLane {
   /** Hinted lane, or null when the job carried an open (undeclared) hint. */
   from: string | null;
   /** Lane the market chose. */
@@ -93,7 +93,7 @@ export interface UnfedOverrideLane {
 }
 
 /** lane_override accounting over the window's route_decision rows. */
-export interface UnfedOverrides {
+interface UnfedOverrides {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** Distinct jobs with a route decision in the window. */
@@ -107,7 +107,7 @@ export interface UnfedOverrides {
 }
 
 /** One hinted->launched lane pair a claim override took, with its reason. */
-export interface UnfedClaimLane {
+interface UnfedClaimLane {
   /** Hinted lane, or null when the claim carried an open (undeclared) hint. */
   from: string | null;
   /** Lane the job actually launched on. */
@@ -119,7 +119,7 @@ export interface UnfedClaimLane {
 }
 
 /** lane_override accounting over the window's jobs.jsonl claim events. */
-export type UnfedClaims = {
+type UnfedClaims = {
   /** overridden count by lane_override reason. */
   byReason: Record<string, number>;
   /** overridden count by hinted->launched lane and reason, largest first. */
@@ -146,10 +146,10 @@ export type UnfedClaims = {
   }
 );
 
-export type FleetStopCode = 'admission_stopped' | 'global_admission';
+type FleetStopCode = 'admission_stopped' | 'global_admission';
 
 /** Outcome tallies for one group of decided jobs; every count is explicit ledger evidence. */
-export interface UnfedDecisionOutcomeTally {
+interface UnfedDecisionOutcomeTally {
   /** Distinct jobs whose latest in-window decision fell in this group. */
   decided: number;
   /** Decided jobs with a recorded terminal merge state in the retained jobs tail. */
@@ -170,7 +170,7 @@ export interface UnfedDecisionOutcomeTally {
  * outcome in the retained jobs.jsonl tail. `overrides` counts how often the
  * market left a hint; this answers whether those routed jobs merged.
  */
-export interface UnfedDecisionOutcomes {
+interface UnfedDecisionOutcomes {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** False when metrics/jobs.jsonl is absent or unreadable; every decided job then reads unresolved. */
@@ -196,7 +196,7 @@ export interface UnfedDecisionOutcomes {
 }
 
 /** One lane the market rejected for decided jobs, with its reason tally. */
-export interface UnfedRejectionLane {
+interface UnfedRejectionLane {
   lane: string;
   /** Distinct jobs whose latest in-window decision rejected this lane. */
   jobs: number;
@@ -212,7 +212,7 @@ export interface UnfedRejectionLane {
  * collapse `overrides` and `decisionOutcomes` use), so a job that waited
  * for hours is not re-counted every tick.
  */
-export interface UnfedRejections {
+interface UnfedRejections {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** Latest in-window route decisions collapsed per job (same set as overrides.decided). */
@@ -226,7 +226,7 @@ export interface UnfedRejections {
 }
 
 /** One hinted->target lane pair Leader re-hints took in the window, with its reason. */
-export interface UnfedRerouteLane {
+interface UnfedRerouteLane {
   /** Hint the row carried before the re-hint; null for open (undeclared) work. */
   from: string | null;
   /** Lane the Leader re-hinted the row toward. */
@@ -251,7 +251,7 @@ export interface UnfedRerouteLane {
  * happens once per move), so every valid row counts while `jobs` reports
  * the distinct jobs touched.
  */
-export interface UnfedReroutes {
+interface UnfedReroutes {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** Valid queue_reroute receipts in the window. */
@@ -276,7 +276,7 @@ export interface UnfedReroutes {
  * not be measured — an unmeasured gate keeps marks as evidence, the same
  * fail-closed read dispatchd applies to its own statvfs).
  */
-export type UnfedDiskGate = RunsDiskGate;
+type UnfedDiskGate = RunsDiskGate;
 
 export interface UnfedReport {
   schema: typeof FLEET_UNFED_SCHEMA;
@@ -1224,6 +1224,10 @@ const MAX_OVERRIDE_LANES = 16;
 const topCodes = (blocked: Record<string, number>): string =>
   Object.entries(blocked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([code, n]) => `${code} ${n}`).join(', ');
 
+function formatOutcomeTally(tally: UnfedDecisionOutcomeTally): string {
+  return `${tally.decided} decided, ${tally.merged} merged, ${tally.unmerged} unmerged, ${tally.unresolved} unresolved${tally.reverted ? `, ${tally.reverted} reverted` : ''}`;
+}
+
 /** Plain-text rendering; one line per resource, then the window summary. */
 export function renderUnfed(report: UnfedReport): string[] {
   const lines: string[] = [];
@@ -1386,7 +1390,13 @@ export function renderUnfed(report: UnfedReport): string[] {
         const reverted = groups.reduce((sum, [, t]) => sum + t.reverted, 0);
         lines.push(`Last ${h.windowHours}h: outcomes for ${total} decided job(s): ${merged} merged${reverted ? ` (${reverted} reverted)` : ''}, ${unmerged} unmerged, ${unresolved} unresolved${d.jobsTruncated ? ' (jobs tail only)' : ''}.`);
         for (const [label, t] of used) {
-          lines.push(`  ${label}: ${t.decided} decided, ${t.merged} merged, ${t.unmerged} unmerged, ${t.unresolved} unresolved${t.reverted ? `, ${t.reverted} reverted` : ''}`);
+          lines.push(`  ${label}: ${formatOutcomeTally(t)}`);
+        }
+        for (const workClass of [...MARKET_WORK_CLASSES, 'unclassified']) {
+          const tally = d.byClass[workClass];
+          if (tally && tally.decided > 0) {
+            lines.push(`  class ${workClass}: ${formatOutcomeTally(tally)}`);
+          }
         }
       }
     }

@@ -452,6 +452,40 @@ describe('pull session honesty', () => {
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 2 });
   });
+  it('names a stale heartbeat on an empty pull kept alive only by claim renewals', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      const session = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes()) as { session: number };
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const pulled = executeNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], nodes()) as
+        { claim: { token: number; leaderToken: number } };
+      const lease = ['--job', 'j1', '--node', 'box', '--session', String(session.session),
+        '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+      // Renew the claim every 25 s: the node session and claim (30 s TTLs)
+      // stay live, but heartbeatAt stays at the join — renewals are not
+      // beats — so past NODE_OFFLINE_MS the router offers the node nothing.
+      for (let i = 0; i < 13; i++) {
+        now += 25_000;
+        expect(executeNodeFleet('renew', lease, nodes())['expiresAt']).toEqual(expect.any(Number));
+      }
+      // ~325 s since the join heartbeat: session and claim live, heartbeat stale.
+      expect(store.state.nodes.find(n => n.nodeId === 'box')!.heartbeatAt).toBe(1_000_000);
+      const empty = executeNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], nodes());
+      expect(empty).toMatchObject({ pulled: false, nodeId: 'box', session: session.session, heartbeatStale: true });
+      expect(empty['heldClaims']).toEqual([{ jobId: 'j1', expiresAt: expect.any(Number) }]);
+      // Text mode names the stale heartbeat and the beat that restores routing
+      // instead of reading the held job's silence as work routed elsewhere.
+      await cmdNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], deps);
+      const text = lines.at(-1)!;
+      expect(text).toContain('heartbeat is stale');
+      expect(text).toContain(`phm node beat --node box --session ${session.session} --watch`);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('does not report a replaced session\'s claim as held by the new one', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
@@ -2169,6 +2203,20 @@ describe('fleet flag value validation', () => {
     const taskless = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file'], f);
     expect(taskless).toMatchObject({ code: 'bad-pack', exit: 2 });
     expect(taskless.fix).toContain('--task-part');
+    expect(taskless.fix).toContain('task-digest');
+    // The half-given pair is the first embedded-task dead end: --task-part
+    // alone or --task-sha256 alone must point at the same store-free
+    // `phm node task-digest` helper the malformed-digest refusal names, never
+    // the bare "Add --task-sha256 <value>" that leaves the digest's source to
+    // discover.
+    const noDigest = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--task-part', 'do the thing'], f);
+    expect(noDigest).toMatchObject({ code: 'missing-flag', exit: 2 });
+    expect(noDigest.message).toContain('--task-sha256');
+    expect(noDigest.fix).toContain('task-digest');
+    const noText = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--task-sha256', `sha256:${sha('do the thing')}`], f);
+    expect(noText).toMatchObject({ code: 'missing-flag', exit: 2 });
+    expect(noText.message).toContain('--task-part');
+    expect(noText.fix).toContain('task-digest');
     expect(executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--pack', 'shell-check'], f.a))
       .toEqual({ jobId: 'j2', enqueued: true });
     // The valid form still enqueues.

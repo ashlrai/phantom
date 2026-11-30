@@ -44,7 +44,7 @@ export type LaneVerdict = 'held_with_capacity' | 'reset_detected' | 'idle_with_w
 /** Same conservative freshness boundary as routing headroom: fifteen minutes. */
 export const LANE_TRUTH_MAX_AGE_MS = 15 * 60_000;
 /** One fixed clause per verdict, safe to put on the wire verbatim. */
-export const LANE_TRUTH_REASONS: Record<LaneVerdict, string> = {
+const LANE_TRUTH_REASONS: Record<LaneVerdict, string> = {
   held_with_capacity: 'held while its meter shows available capacity',
   reset_detected: 'the meter dropped or the reset moved later',
   idle_with_work: 'queued work is waiting while nothing is running',
@@ -66,7 +66,7 @@ const valid = (s: MeterSample): boolean =>
   s.usedPercent >= 0 && s.usedPercent <= 100 && !!s.window &&
   s.resetAt !== null && Date.parse(s.sampledAt) < Date.parse(s.resetAt);
 
-export interface LaneTruthRow {
+interface LaneTruthRow {
   lane: string;
   target: number | null;
   running: number | null;
@@ -128,13 +128,13 @@ export async function readLaneTruth(readers: LaneTruthReaders, now = Date.now())
   return { schema: 'fleet.lane-truth.v1', lanes: analyzeLaneTruth(lanes, meters, now).map(analysis => analysis.row) };
 }
 
-export interface LaneTruthMeterWire {
+interface LaneTruthMeterWire {
   provider: string;
   usedPercent: number | null;
   resetAt: string | null;
   sampledAt: string;
 }
-export interface LaneTruthWireLane extends LaneTruthRow {
+interface LaneTruthWireLane extends LaneTruthRow {
   meter: LaneTruthMeterWire | null;
   reason: string;
 }

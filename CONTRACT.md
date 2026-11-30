@@ -243,7 +243,14 @@ Exports:
   writes state. A `handoffs.jsonl` holding rows the tolerant parse skipped
   refuses both plans and both applies with 'Seat handoff journal unreadable.'
   — dedup and eligibility decide against the complete journal, so a partial
-  record never proves what is pending. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
+  record never proves what is pending. A `handoff-notices.json` that is not
+  the plain receipt object `saveReceipts` writes — malformed JSON or any
+  non-object shape — makes `applySeatHandoff` throw and `applySeatHandoffs`
+  report that seat `failed` with 'Seat handoff notices unreadable.' before
+  anything persists, journals, releases or notifies: notice dedup cannot be
+  proven from damaged evidence, and a non-object file would otherwise drop
+  string-keyed receipts on the next save or throw mid-apply. The dry-run
+  plans never read the receipts map. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
   `phantom-bot-handoff.v1` record per work/lease identity before releasing work,
   retries held releases on replay, declines node sessions and releases bus
   claims by source — `origin:'message'` claims first settle through the bus
@@ -1802,7 +1809,10 @@ proposal the filters drop stays pending on the bus. A malformed filter refuses t
 whole call before any lock, journal or queue write.
 Results contain status, dryRun, bounded results, `admitted` (the `work.post`
 proposals the scanned page carried before the read filters narrow them),
-`matched` (the `work.post` proposals the filters kept in that page), and a
+`matched` (the `work.post` proposals the filters kept in that page), `skipped`
+(the verified damaged-row count the tolerant bus scan proved — 0 on a clean
+scan, so a dispatch over a partially-readable store never reports its
+admitted/matched counts as complete coverage it did not verify), and a
 cursor on success.
 Only authenticated admission receipts qualify; labels and peer status messages
 cannot authorize claims or prove completion. `readPeerInbox` admits a
@@ -2662,7 +2672,8 @@ cohorts, observation coverage, unknowns, thresholds and exit codes.
 session-bound callsigns, team-only peer messages, Slack provisioning drafts,
 the approval-gated broker and bounded chief-of-staff delegation.
 `phm agentnet peers read` additionally accepts post-admission filters
-(`--from`, `--exclude-from`, `--to`, `--since`, `--before`, `--contains`,
+(`--from`, `--exclude-from`, `--to`, `--with`, `--since`, `--before`,
+`--contains`,
 `--id`, `--kind`, `--body-kind`, `--priority`, `--peer-kind`, `--thread`,
 `--job`, `--result`) owned by
 `agentnet/peer-inbox.ts`; they narrow the admitted page only and never affect
@@ -3654,12 +3665,12 @@ undefined for non-claim bodies so opaque mail still appends),
 `BusClaimJobRef` claim views share — id, announcer, status, title, newest
 detail and the `postId`/`statusId` receipt citations.
 `listBusClaims(BusClaimsListOptions)` (`root?`, `now?`, `key?`, `owner?`,
-`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `job?`, `jobs?`, `limit?`) is the
+`excludeOwner?`, `contains?`, `since?`, `before?`, `origin?`, `repo?`, `job?`, `jobs?`, `limit?`) is the
 read-side companion: it returns the live coordination claims as
 `CoordinationView` rows (fencing tokens never leave the store) with `source`
 of `missing` (verified empty), `available` or `unavailable` (holds unknown,
 not free), plus `asOf`. A malformed `key`, `owner`, `excludeOwner`,
-`contains`, `origin`, `job`, `since`, `before` or `limit` answers
+`contains`, `origin`, `repo`, `job`, `since`, `before` or `limit` answers
 `invalid`; a set
 `key` narrows the list through the same `coordinationRowBlocks` overlap rule
 an acquire applies, previewing the claims that would block it. A set `owner`
@@ -3685,7 +3696,13 @@ and never matches, the same "unknown stays out" rule every other section's
 missing timestamp follows. A set `origin` narrows to one claim class —
 `resource`, `message`, `team` or `board`, the `CoordinationOrigin` values
 `COORDINATION_ORIGINS` lists (queue path observations are never live and
-never list). With `jobs:true` each claim
+never list). A set `repo` narrows to claims scoped to one repo — an
+`owner/name` slug normalized through `busWorkFeedRepoKey`, the same
+lowercase key the work feed's `--repo` filter applies — matched against
+each claim's own scope: a `repo:`, `path:` or `pr:` claim key naming it,
+or a team claim whose recorded `repo` target equals it
+case-insensitively; `queue:` keys, `board:` keys and claims recording no
+repo name no provable repo and never match. With `jobs:true` each claim
 gains an optional
 `jobs` list of the announced work-feed jobs its keys block (`{id, owner,
 status, title, detail?, postId, statusId}` per job — `postId`/`statusId`
@@ -3748,7 +3765,14 @@ separately, so its `holds` cover every declared claim key, queue key
 included: a `job-not-open` or `undeclared-key` refusal already names who
 holds the job's scopes. Each hold is `{claimKey, owner, leaseUntil}`.
 `source` is `missing`, `available` or `unavailable`; an unavailable table
-means holds are unknown, never an empty free set. A feed that cannot be read refuses
+means holds are unknown, never an empty free set. Every outcome the feed
+read produced also carries `skipped` — the tolerant inbox scan's verified
+count of damaged retained rows dropped before projecting, 0 on a clean or
+verified-missing store — so a claim decided on partial coverage (a
+skipped `work.status` could have moved the job out of the open set) says
+how complete its verdict was; a refused feed carries the count its scan
+proved, while an argument rejected before any read or a feed that could
+not be scanned at all carries none. A feed that cannot be read refuses
 rather than claiming against a guessed job. `phm agents bus work claim --job <id> --lease-ms <ms> [--key]
 [--owner] [--id] [--frame <cli>]` prints it, exit 0 acquired, 2 invalid, 1 otherwise.
 `--frame` renders the echoed job ref — the announcement's title, newest
@@ -3775,6 +3799,13 @@ shape plus `attempted` (key-level acquire calls made); `empty` reports
 held the ones whose declared keys are all provably or observably held —
 while `invalid`/`refused`/`unavailable`/`retryable`/`full` stay honest
 failures and a feed that cannot be read never produces a guessed claim.
+Every outcome the candidate scan produced also carries `skipped` —
+required on `acquired`/`empty`, optional on the failure variant and
+present whenever a scan proved a count (ok or refused reads ran) but
+absent when coverage is unknown — the tolerant scan's verified
+damaged-row count, so a picked "next" job or a proven dry well says how
+complete the candidate set was: a skipped `work.post` could have
+announced work the scan never saw.
 `phm agents bus work claim-next [<agent>] --lease-ms <ms> [--owner]
 [--job] [--repo] [--provider] [--tier] [--announcer] [--exclude-announcer]
 [--channel] [--topic] [--with <peer>]
@@ -3809,10 +3840,13 @@ identically on every pass, `empty`/`retryable` keep polling until the
 deadline answers `timeout` or the caller's signal answers `cancelled`, and
 `acquired`/`invalid`/`refused`/`unavailable`/`full` return on the spot —
 an unreadable feed or hold table never becomes a guessed claim. Its
-`BusWorkJobNextWaitResult` is the `claimNextBusWorkJob` union plus bare
+`BusWorkJobNextWaitResult` is the `claimNextBusWorkJob` union plus
 `{status:'timeout'|'cancelled'}`: the last poll's `empty` totals describe
 a moment that has passed, so the wait reports its own end state rather
-than re-serving stale numbers.
+than re-serving stale numbers — `skipped` excepted, since the last
+completed poll's proven damaged-row count is still fact about the store
+when the wait ends and rides `timeout`/`cancelled` whenever a poll
+finished a scan that proved one (absent when no poll did).
 `phm agents bus claim message acquire|renew|release|complete --id <envelope-id>`
 is the same message-id claim journal `fleet bus-claim`/`comms bus claim` drive:
 `acquire` takes `--lease-ms` and `--owner` (default `PHM_AGENT_ID`), the other
@@ -3916,9 +3950,13 @@ leaseUntil, origin}` (`BusWorkMineJobHold`) projected from the feed's
 claims join, so the digest names who blocks each key and until when without
 a `claim list --jobs` read; it is `null` when hold coverage is `unknown`
 (the coordination table could not be read) and the shown lower bound under
-`truncated`, and it never carries fencing tokens or lease source ids. A
-non-ok feed collapses the section to
-its own status (`refused` keeps `reason`/`receipts` and the blamed `receipt`
+`truncated`, and it never carries fencing tokens or lease source ids. The
+section also carries the feed read's own `skipped` count — the damaged
+retained rows the tolerant scan skipped while projecting — on both the `ok`
+and `refused` variants, the same coverage qualifier every other pending
+section reports, so a partial feed never passes as a complete jobs view.
+A non-ok feed collapses the section to
+its own status (`refused` keeps `reason`/`receipts`/`skipped` and the blamed `receipt`
 when the projection named one). `announced` is the
 outbound side of the same feed read: every job whose `owner` label resolves
 to the agent under the jobs section's owner matcher that has not reached
@@ -3939,7 +3977,8 @@ unknown/truncated honesty;
 `busWorkMineAnnouncedAnnotation(job, held, coverage, holds?)` is the exported pure
 rule over the same coverage/`heldByJob`/`holdsByJob` index the jobs section uses. A job still
 open with claim keys appears in both `jobs` (the claimable view) and
-`announced` (the ownership view). A non-ok feed reports the section's own
+`announced` (the ownership view). The section carries the same feed `skipped`
+damaged-row count the jobs section reports, on `ok` and `refused` alike. A non-ok feed reports the section's own
 `refused`/`unavailable`/`retryable`/`invalid` state, never an empty list.
 `next` lists the
 claimable work envelopes addressed to the agent — every live receipt whose
@@ -5387,9 +5426,22 @@ rather than failing the whole page — `nextCursor` still lands on the
 limit-th live receipt's cursor or the store high-water mark, so a resume
 never replays or skips a valid receipt across the holes a damaged row
 leaves, and `skipped` stays absent when the store itself is unreadable.
-Writers, claim lookups, `bus-follow` checkpoints and transport polls stay
+The two bounded follow streams poll the same tolerant coverage:
+`followBusStream` (`fleet bus-follow`) pages through `scanBusInboxPage`
+and `followAgentBus` (`agents bus follow`) through `readAgentInbox`, and
+every checkpoint record and final result carries the page scan's
+verified `skipped` count — 0 on a clean or verified-absent store,
+absent only until an ok page first verifies the store — so a stream
+parked on a partially damaged store never passes as complete coverage.
+The `matched` totals those reads report come from the bounded count walks
+(`countBusPageMatches`, `countGroupMatches`, `countGroupExchangeMatches`),
+which keep the last page scan's store-wide `skipped` as their own
+`skipped` result field — surfaced beside `matched` as `matchedSkipped`,
+null when the count cannot prove coverage — so a filtered total never
+passes as complete coverage over damaged rows.
+Writers, claim lookups and transport polls stay
 on the strict read: a store they cannot verify is never rewritten,
-claimed against, followed or drained.
+claimed against or drained.
 Claim tokens and `work.result`
 queueId/receiptId never appear in a summary.
 `parseUnifiedInboxQuery` (`src/core/comms/unified-inbox-query.ts`) is the

@@ -24,7 +24,6 @@ deleting it, and keep its tests green either way.
 | `kept-landed.ts` | Read-only `fleet.kept-landed.v1` report: which kept worktrees already landed, with evidence (`post-image`, `patch-id`, `none`, `unknown`), change sizes and byte totals. |
 | `lane-route-eligibility.ts` | Pure: picks which queue lane may take the next job from a lane-targets snapshot and usage windows, with a plain reason for every lane it skipped. Never writes slots, changes a target or touches billing. |
 | `merge-bisect.ts` | Pure, probe-injected bisect planners for the merge pipeline: decides which revisions or subsets to probe; the caller runs the probes. |
-| `merge-plan-rework.ts` | Rework edges and superseded-PR proposals for the merge plan: reads `RQ-FIX-`, `RQ-RECUT-`, `RQ-REBASE-BATCH-` titles and body markers across open PRs, with bounded secret-scrubbed text. |
 | `process-vitals.ts` | Process-vitals IO seam: ps-based owner and process sampling behind an injectable interface (home, uid, clock, run, read, signal). |
 | `signed-queue-scope.ts` | Pure: derives the signed queue's repo scope (sorted, deduped `owner/name` entries for propose/merge-stage `ashlrai/*` repos from effective repo policy, the namespace the Mac worktree launcher maps). Its queuegen freshness consumer is not wired yet. |
 | `status-grade.ts` | Pure grader for the status-reply contract: a reply may say RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED only when structured evidence proves it; every grade carries an as-of timestamp and the evidence source. |

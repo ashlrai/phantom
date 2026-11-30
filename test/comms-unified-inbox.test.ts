@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -321,6 +321,28 @@ describe('readUnifiedInbox sources', () => {
     const degraded = await read({ listCommsDrafts: async () => { throw new Error('unreadable'); } });
     expect(degraded.sources['comms-mail']).toEqual({ state: 'degraded', pending: 1 });
     expect(degraded.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-9']);
+  });
+
+  it('degrades the drafts and comms-mail sources when the comms-agent draft store skipped damaged rows', async () => {
+    await writeCommsInbox(runsDir, [
+      { id: 'm-1', transport: 'email', from: 'person@example.com', subject: 'fake hello', body: 'fake body one' },
+      { id: 'm-2', transport: 'imessage', from: '+1555handle', subject: 'fake unclassed', body: 'fake body two' },
+    ]);
+    // One verified pending draft covering m-1 beside a torn row: both reads
+    // cover verified records only, so the skipped row degrades them rather
+    // than letting partial coverage pass as the complete store.
+    writeFileSync(join(runsDir, 'comms-agent', 'drafts.jsonl'), `${JSON.stringify({
+      id: 'c-1', status: 'pending', transport: 'email', recipient: 'person@example.com',
+      subject: 'Re: fake hello', body: 'fake reply', messageId: 'm-1',
+      createdAt: new Date(now - 60_000).toISOString(),
+    })}\n{ torn\n`, { mode: 0o600 });
+    const inbox = await read();
+    expect(inbox.sources.drafts).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.sources['comms-mail']).toEqual({ state: 'degraded', pending: 1 });
+    // The verified rows still list: the pending draft under drafts and the
+    // uncovered mail under comms-mail.
+    expect(inbox.items.filter(i => i.source === 'drafts').map(i => i.id)).toEqual(['drafts:c-1']);
+    expect(inbox.items.filter(i => i.source === 'comms-mail').map(i => i.id)).toEqual(['comms-mail:m-2']);
   });
 
   it('lists live unclaimed work envelopes and hides claimed, completed, expired and non-work records', async () => {
@@ -1794,6 +1816,17 @@ describe('readUnifiedInbox comms requests', () => {
     expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 0 });
   });
 
+  it('reports degraded when the store read skipped damaged rows — items found still list', async () => {
+    const inbox = await readReq(() => ({ status: 'available', requests: [req()], skipped: 2 }));
+    expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'requests').map(i => i.id)).toEqual(['requests:req-1']);
+  });
+
+  it('reports degraded with a zero floor when a skipped read found no live requests', async () => {
+    const inbox = await readReq(() => ({ status: 'available', requests: [], skipped: 1 }));
+    expect(inbox.sources.requests).toEqual({ state: 'degraded', pending: 0 });
+  });
+
   it('scrubs secret-shaped request text and never copies option labels', async () => {
     const r = req({ text: 'Approve key sk-abcdefghijklmnop\nnow', options: ['yes', 'no'] });
     const inbox = await readReq(() => available([r]));
@@ -2898,6 +2931,29 @@ describe('readUnifiedInbox peer inbox', () => {
     expect((await seam('unavailable')).sources['peer-inbox']).toEqual({ state: 'unavailable', pending: null });
     expect((await seam('available', true)).sources['peer-inbox']).toEqual({ state: 'degraded', pending: 0 });
     expect((await seam('available')).sources['peer-inbox']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('skips a damaged retained row and still lists admitted peer mail as a floor', async () => {
+    const bindings = writeBindings([binding(1, now + 60_000)]);
+    const admitted = postPeerMail(peerId(1), 'agent1');
+    writeLedger([ledgerRow(admitted.original.id, 'agent1', admitted.receivedAt, admitted.digest)]);
+    // One damaged retained row: the tolerant scan skips and counts it, so
+    // the admitted item still lists and the source degrades to a stated
+    // floor — never the whole peer-inbox read going unavailable the way the
+    // strict paged store read did.
+    const file = join(busRoot, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows.push({ cursor: snapshot.highWater + 1, receivedAt: now, envelope: {} });
+    snapshot.highWater += 1;
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    const inbox = await read({ agentnetBindings: bindings });
+    expect(inbox.sources['peer-inbox']).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'peer-inbox').map(i => i.id))
+      .toEqual([`peer-inbox:${admitted.original.id}`]);
+    // A damaged file header still fails the whole source — never an invented list.
+    writeFileSync(file, 'not json', { mode: 0o600 });
+    const corrupt = await read({ agentnetBindings: bindings });
+    expect(corrupt.sources['peer-inbox']).toEqual({ state: 'unavailable', pending: null });
   });
 
   it('filters by source, kind, job citation and contains like every other source', async () => {
@@ -6468,6 +6524,21 @@ describe('readUnifiedInbox apps recovery', () => {
       recoveryRow({ invocationId: INV_C, terminalOutcome: 'failed', latestTime: now - 10 * 60_000,
         retainedHealthy: null }),
     ], { truncated: true }));
+    expect(inbox.sources['apps-recovery']).toEqual({ state: 'degraded', pending: 1 });
+    const items = inbox.items.filter(i => i.source === 'apps-recovery');
+    expect(items.map(i => i.id)).toEqual([`apps-recovery:${INV_C}`]);
+    expect(items[0]!.kind).toBe('apps-recovery-failed');
+  });
+
+  it('marks damaged retained rows the tolerant scan skipped degraded and leaves live verdicts unproven', async () => {
+    const inbox = await readRecovery(recoveryRead([
+      // A live failing invocation would list as retrying on a clean scan;
+      // the skipped damaged rows could hide a newer event, so its verdict
+      // stays 'unknown' and it never lists — only the proven terminal one does.
+      recoveryRow(),
+      recoveryRow({ invocationId: INV_C, terminalOutcome: 'failed', latestTime: now - 10 * 60_000,
+        retainedHealthy: null }),
+    ], { skipped: 1 }));
     expect(inbox.sources['apps-recovery']).toEqual({ state: 'degraded', pending: 1 });
     const items = inbox.items.filter(i => i.source === 'apps-recovery');
     expect(items.map(i => i.id)).toEqual([`apps-recovery:${INV_C}`]);

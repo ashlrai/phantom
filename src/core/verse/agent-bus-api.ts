@@ -10,8 +10,9 @@
  * an unmatched page advances `nextCursor` without replay. `matched=true`
  * adds the true filtered total across every live retained receipt after
  * `after` — the same count the addressed bus reads report — leaving the
- * page and its resume cursor untouched, and reports `matched: null` when
- * the count cannot be proven.
+ * page and its resume cursor untouched, `matchedSkipped` carrying the
+ * damaged-row coverage the count's own walk proved, and reports
+ * `matched: null` when the count cannot be proven.
  * POST /api/verse/agent-bus appends exactly one BusEnvelope, with the normal
  * dispatch/token gate. GET /api/verse/agent-bus/status inspects retained capacity.
  * GET /api/verse/agent-bus/work-feed is the v2 work projection (`phm fleet
@@ -291,11 +292,15 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
         // `matched=true` adds the filtered total across the whole retained
         // store after `after` through the same page walk the CLI and MCP
         // reads run; the shown page and nextCursor stay the scan contract.
+        // `matchedSkipped` is the damaged-row coverage that count's own walk
+        // proved — a separate scan from the shown page's — null when the
+        // count cannot prove coverage, never an invented 0.
         const count = parsed.matched && result.status === 'ok'
           ? countBusPageMatches(parsed.after, parsed.filters, matchers, { list: deps.list })
           : undefined;
         sendJson(res, result.status === 'ok' ? 200 : result.status === 'invalid' ? 400 : 503,
-          { v: 1, ...result, ...(parsed.matched ? { matched: count?.status === 'ok' ? count.matched : null } : {}) });
+          { v: 1, ...result, ...(parsed.matched ? { matched: count?.status === 'ok' ? count.matched : null,
+            matchedSkipped: count?.status === 'ok' ? count.skipped ?? null : null } : {}) });
       } else {
         let raw: string;
         try { raw = await readBody(req); } catch { sendJson(res, 413, { error: 'Request body too large.' }); return true; }

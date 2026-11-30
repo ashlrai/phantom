@@ -625,9 +625,10 @@ attempt's terminal evidence leaves the latest decision unresolved until a
 merge or close is observed in that range. `byReason` recounts
 overridden jobs by override reason and `byClass` tallies outcomes per
 recorded `work_class` (`unclassified` when absent or outside the market's
-closed values). A missing jobs ledger leaves every decided job
-`unresolved` — unknown stays unknown — and `jobsTruncated` marks a
-tail-bound lower bound on outcomes.
+closed values). The text report prints those tallies after the route groups
+in market order (`bulk`, `standard`, `judgment`), followed by `unclassified`.
+A missing jobs ledger leaves every decided job `unresolved`, and
+`jobsTruncated` marks a tail-bound lower bound on outcomes.
 `marketTruncated` flags a read that omitted older work-market journal bytes.
 History, overrides, rejections and decision outcomes then cover only retained
 evidence and may be incomplete for the requested window. Text output flags
@@ -1479,8 +1480,9 @@ measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
 re-queued job's wait restarts at its re-arrival rather than its first-ever
-enqueue. It is `null` when there are no waiting jobs, the queue or metrics are
-unavailable, or any waiting job's arrival is unevidenced — including silent
+enqueue. The lane report replays dated queue events in timestamp order, using
+ledger order for equal timestamps. It is `null` when there are no waiting jobs,
+the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
 requeues (deferred launches, released batches) that leave no ledger row. The
 command reads up to 2 MiB at each end of the metrics ledger — the oldest
 events near the head and the newest at the tail — so a job whose arrival
@@ -1505,9 +1507,10 @@ Blocked jobs are the parked ones. Each lane has `blockedReasons`
 parked dependency jobs whose gates all show MERGED but were never unparked
 (capped at 50 per run). `totals` carries the same two fields across lanes. The
 top-level `sources` (`ready`, `running`, `ledger`: `healthy`, `missing` or
-`degraded`) and plain-words `notes` say which file made a count `null`, so an
-empty queue (zeros, no notes) is never confused with unavailable data
-(`null`, with a note).
+`degraded`) and `notes` describe each count’s evidence. Missing or unreadable
+`ready.tsv` leaves ready, parked and stale counts `null`; an observed empty
+file reports zeros. A readable queue with malformed rows reports observed
+counts with a note that they may be incomplete.
 
 ## Incident pipeline
 
@@ -1577,7 +1580,7 @@ tag in journal order for the dupcheck outcome.
 
 `phm ideas list` reads the same ledger as its `dupcheck-gate` signal: two or more skipped jobs that were launched later become a `dupcheck-gate:false-skips` idea, and jobs the gate let through (launch or warn) that still ended `already_done` become a `dupcheck-gate:missed-duplicates` idea once at least 3 did so and they are at least 10% of let-through decisions. A missing or unreadable ledger leaves the signal unknown.
 
-Run `phm queue autofill --lane <lane> [--min <n>]` to keep a lane from running dry. When the lane has fewer than `--min` ready jobs (default: its slot target) it drafts the gap in this order: open items from `phm ideas` (`source: "idea"`), then "Not built:" / "Gaps:" lines from the logs of jobs that ended empty in the last 72 hours (`"follow-up"`), then `phm bets propose` (`"bet"`). It skips anything already queued, running or shipped, and any job family that `phm jobs empty --by-family` marks `stop` for the lane. Every queued prompt starts with "Step 0: search master, deliver only the delta; end with no change if it already exists." and the ship-partial rule. It prints `{schema: "queue.autofill.v1", lane, running, target, queued, drafted: [{id, source, goal, prompt, ...}], skipped}`. A source that cannot be read adds nothing. It is a dry run; `--apply` adds each draft as a READY job through the normal queue add path. A full lane prints "Lane is full."; counts that cannot be read stay `null` and nothing is drafted.
+Run `phm queue autofill --lane <lane> [--min <n>]` to keep a lane from running dry. When the lane has fewer than `--min` ready jobs (default: its slot target) it drafts the gap in this order: open items from `phm ideas` (`source: "idea"`), then "Not built:" / "Gaps:" lines from the logs of jobs that ended empty in the last 72 hours (`"follow-up"`), then `phm bets propose` (`"bet"`). It skips anything already queued, running or shipped, and any job family that `phm jobs empty --by-family` marks `stop` for the lane. Every queued prompt starts with "Step 0: search master, deliver only the delta; end with no change if it already exists." and the ship-partial rule. It prints `{schema: "queue.autofill.v1", lane, running, target, queued, drafted: [{id, source, goal, prompt, ...}], skipped}`. A source that cannot be read adds nothing. It is a dry run; `--apply` adds each draft as a READY job through the normal queue add path. The `queued` count is the market-resolved READY rows routed to the lane — the same count the starved verdict reads — not the dispatcher's lane-column depth, which also counts rows whose requirements or router-queue envelope resolved to another lane. A full lane prints "Lane is full."; counts that cannot be read stay `null` and nothing is drafted.
 
 `phm fleet self-tick` runs the same fill for you: in its planner-tick step, every lane that `phm fleet pulse --alerts` reports as starved is filled with `--apply`, at most 4 bets per lane and 12 in all per rolling hour. Each run that did or refused something is one `AUTOFILL {...}` line in `queue/dispatch-events.log` with `{schema: "queue.autofill.event.v1", ts, lane, drafted, applied, skipped, reason}`; a lane at its cap is skipped with reason "hourly cap". `phm queue autofill --status [--json]` prints `{schema: "queue.autofill.status.v1", ts, off, cap, last_runs}`: the last runs and the bets left this hour (`off` is `null` when the live config cannot be read). Kill switch: `phm fleet config set autofill.off 1 --reason "<why>"` makes the tick skip with reason "autofill off"; `phm fleet config unset autofill.off --reason "<why>"` turns it back on. Bets are read from the checkout the timer runs in.
 
@@ -1588,15 +1591,36 @@ Restock also checks semantic goal overlap before admitting READY rows. Within th
 ### Suggest work for an idle lane
 
 Run `phm fleet supply --lane codex-personal --n 5 --json` from the Phantom
-checkout. It suggests READY lines from open TODO issues, unchecked root
-`ROADMAP.md` items and `// TODO(owner)` source comments. It reads
+checkout. It suggests READY lines from open TODO issues, issues carrying the
+project's community starter-queue labels (`good first issue`, `help wanted` —
+the maintainer-applied marks CONTRIBUTING.md names for new contributors),
+unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. The
+checkout-local sources resolve the `@ashlr/phantom` checkout containing the
+working directory — a subdirectory of the checkout works the same — and report
+`unknown` outside one, so a foreign repository's files are never emitted as
+`repo=phantom` work. It reads
 `queue/router-queue.md` under the resolved runs dir (`ASHLR_RUNS_DIR`, else
 `~/.ashlr-runs`) to skip matching title hashes; it does
-not add lines to the queue. The JSON reports the requested count, emitted
-lines, gap and each source's status. An unavailable source is `unknown`;
-if the queue is unavailable — missing, unreadable or over the 32 MiB read
-bound — no lines are emitted because deduplication cannot
-be verified. GitHub reads are public and may be unavailable or incomplete.
+not add lines to the queue — the text report names that same
+`queue/router-queue.md` path as the paste target and writes nothing.
+`--lane` takes a lane id — a leading letter, then letters, digits and
+hyphens. A digit-bearing name cannot ride the queue's `pool=` tag (restock
+reads it as letters and hyphens only, so `pool=lane2` would route as `lane`),
+so those lines carry the name as `preferred_lane=` with `pool=any`; every
+other name stays a `pool=` tag. The JSON
+reports the requested count, emitted lines, gap and each source's status. An
+unavailable source is `unknown` — though an absent root `ROADMAP.md` is not
+unavailable: it is a positive read of zero unchecked items (`ok`, count 0),
+the same missing-file split an absent `router-queue.md` gets below; if the
+queue file exists but cannot be read — unreadable or over the 32 MiB
+read bound — no lines are emitted because deduplication cannot
+be verified. An absent `router-queue.md` is an empty queue (nothing was ever
+proposed), so a first run still emits its candidates. The issue scan reads open issues through the public issue-search
+API — pull requests are excluded server-side, so the repo's open PRs cannot
+push real issues past the scan bound — and may be unavailable or incomplete.
+When the anonymous read fails — most often the shared per-IP search quota —
+the scan retries each page through `gh api` under the machine's own GitHub
+login, and reports `unknown` only when both transports fail.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 

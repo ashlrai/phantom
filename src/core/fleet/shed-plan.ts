@@ -53,7 +53,12 @@ export function planFleetShed(input: unknown, nowMs = Date.now()): ShedPlan {
     return { lane, kind, running, merged, ramGb, mergedPerGb: merged !== null && ramGb !== null ? merged / ramGb : null, recommendation: 'unknown' };
   });
   const priority = { local: 0, cloud: 1, unknown: 2 };
-  lanes.sort((a, b) => priority[a.kind] - priority[b.kind] || (a.mergedPerGb ?? Infinity) - (b.mergedPerGb ?? Infinity) || a.lane.localeCompare(b.lane));
+  // mergedPerGb stays primary where it is measured; while dispatchd publishes
+  // no per-lane RAM it is always null, so remaining ties order by the measured
+  // running count — the busiest lane sheds first, the closest memory proxy
+  // status.json carries — and lane name stays the deterministic tie-break.
+  lanes.sort((a, b) => priority[a.kind] - priority[b.kind] || (a.mergedPerGb ?? Infinity) - (b.mergedPerGb ?? Infinity)
+    || (b.running ?? -1) - (a.running ?? -1) || a.lane.localeCompare(b.lane));
   const candidate = pressure === 'high' ? lanes.find(lane => {
     const row = object(laneStatus[lane.lane]);
     return lane.kind !== 'unknown' && lane.running !== null && lane.running > 0
@@ -64,7 +69,7 @@ export function planFleetShed(input: unknown, nowMs = Date.now()): ShedPlan {
   }
   const gaps = ['This plan is advisory; the dispatcher does not apply it or guarantee admission.'];
   if (!fresh) gaps.push('Dispatcher status needs a readable last tick from the past 60 seconds.');
-  if (fresh && lanes.some(l => l.ramGb === null)) gaps.push('Per-lane RAM is missing; efficiency and ordering within a lane kind may be unknown.');
+  if (fresh && lanes.some(l => l.ramGb === null)) gaps.push('Per-lane RAM is missing; merged-per-GB efficiency is unknown and same-kind ordering falls back to the measured running count.');
   if (fresh && lanes.some(l => l.kind === 'unknown' || l.running === null || l.merged === null)) gaps.push('Some lane kind, running count or merge count is unknown.');
   const nextAction = candidate ? `Reduce ${candidate.lane} admission first, then check memory again.` : pressure === 'unknown' ? 'Check the memory reading before changing admission.' : pressure === 'high' ? 'Check running lanes and memory before changing admission.' : 'Keep admission unchanged and monitor memory.';
   return { schema: 'fleet.shed-plan.v1', readOnly: true, pressure, memFreePct, swapGb, lanes, nextAction, gaps };
