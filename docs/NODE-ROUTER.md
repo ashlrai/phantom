@@ -357,6 +357,14 @@ then one beat envelope per pass. On a pool-configured Mac it is refused with a
 usage error: a pool join releases its probe session on purpose and
 `phm node worker` holds the live sessions, so there is nothing for the watch
 to keep alive.
+on this machine unless the caller passed those flags explicitly. The interval
+defaults to 10 seconds and is capped at 25, inside the 30-second expiry window
+for both the node session and the leader lease. A heartbeat from the current
+leader renews its lease without changing the fencing token. Ctrl-C or
+SIGTERM stops the loop and prints a confirmation; a beat that exits non-zero —
+a lapsed session, a refused flag — stops it at once with that beat's error. The
+watch flags are consumed by the dispatcher and never reach the beat parser, so
+older stores and pool primaries see only the usual beat arguments.
 
 `phm node renew --watch [--every <seconds>]` is the claim-side counterpart: a
 pull's lease expires 30 seconds after the last renew, so a job that takes
