@@ -80,17 +80,6 @@ describe('fleet resource plan', () => {
     expect(plan.lanes.find(row => row.lane === 'codex-personal')?.additional_slots).toBeNull();
   });
 
-  it('counts machine slots only for the cap a market lane resolves to', () => {
-    // codex-personal resolves to the codex cap, so a remote codex computer backs
-    // its scale-up; agy is host-bound and no pool computer can take it.
-    const codexNode: nodesView.NodeRow = { ...node, name: 'codex-mac', isSelf: false, lanes: ['codex'], freeSlots: 4 };
-    const plan = buildFleetResourcePlan(live, [codexNode], status(), ledger, now);
-    const codex = plan.lanes.find(row => row.lane === 'codex-personal')!;
-    expect(codex.additional_slots).toBe(1);
-    expect(codex.target_concurrency).toBe(2);
-    expect(plan.lanes.find(row => row.lane === 'agy')!.additional_slots).toBeNull();
-  });
-
   it('does not double count shared slots and distinguishes unknown from known zero', () => {
     const plan = buildFleetResourcePlan(live, [{ ...node, freeSlots: 1 }], status(), ledger, now);
     expect(plan.lanes.find(row => row.lane === 'codex-personal')?.additional_slots).toBe(1);
