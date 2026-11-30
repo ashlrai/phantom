@@ -823,6 +823,23 @@ describe('local auth probe', () => {
 });
 
 describe('carried G02 plan behavior', () => {
+  it('previews the same shared slot reservations as status and pull', () => {
+      const f = fixture();
+      const worker = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'B' });
+      f.box.enqueue('second', { owner: 'A' });
+
+      const scoped = f.box.plan('A');
+      expect(scoped).toEqual(f.box.view(['A']).routes);
+      expect(scoped).toEqual([{ jobId: 'second', owner: 'A', nodeId: null,
+        fix: expect.stringContaining('no free job slots') }]);
+
+      const first = f.box.pull(worker)!;
+      expect(first.job.id).toBe('first');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+      expect(f.box.plan('A')).toEqual([{ jobId: 'second', owner: 'A', nodeId: 'shared' }]);
+      expect(f.box.pull(worker)?.job.id).toBe('second');
+    });
   it('names gh auth, not missing caps, when one node advertises them and another lacks them', () => {
       const f = fixture();
       // node-a advertises gh but its local gh login is missing; node-b lacks the
