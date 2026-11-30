@@ -122,8 +122,8 @@ lists the mail still awaiting triage â€” the depth `status` counts as `inbox` â€
 with each message's id, transport, sender, subject, the class a pass would
 file it under (`owner`, `person`, `bulk`, `bot` or `unknown`), labels and a
 scrubbed body excerpt, never the stored body. `--transport` narrows drafts
-and inbox, `--class` is inbox-only, and `--contains` and `--limit` narrow
-both reads. `pending` still reports the store's full depth. A filter flag
+and inbox to one channel, `--class` is inbox-only, and `--contains` and
+`--limit` narrow both reads. `pending` still reports the store's full depth. A filter flag
 on the wrong verb is a usage error. The read writes nothing: an absent
 inbox file is a verified-empty read and an unreadable or malformed one
 is an error, never an empty list.
