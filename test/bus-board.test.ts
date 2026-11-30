@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AshlrConfig } from '../src/core/types.js';
 import { clearBoardLease, listCoordination, upsertBoardLease } from '../src/core/agents/claim-store.js';
 import { cmdFleetBus } from '../src/cli/fleet-bus.js';
-import { BusBoard } from '../src/core/fleet/bus-board.js';
+import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { BusBoard, busBoardPendingSender, readBusBoardPending,
+  type BusBoardSenderFilter } from '../src/core/fleet/bus-board.js';
 import { SharedStore, type QueueClaimRef } from '../src/core/fleet/shared-store.js';
 
 let dir: string;
@@ -13,7 +15,7 @@ let boardRoot: string;
 let queueDir: string;
 let fleet: SharedStore;
 const cfg = { foundry: {} } as AshlrConfig;
-const disabledCfg = { foundry: { eventBus: false } } as AshlrConfig;
+const disabledCfg = { foundry: { eventBus: false } } as unknown as AshlrConfig;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'bus-board-'));
@@ -304,13 +306,35 @@ describe('bus board thread read filters', () => {
     expect(store.receipts('alice', first, { beforeMs: cutoff })).toHaveLength(1);
     expect(store.receipts('alice', first, { sinceMs: cutoff, beforeMs: cutoff })).toHaveLength(0);
 
-    // Title reads take --contains under the same normalized rule.
+    // --id keeps only rows keyed by the stored envelope id — the same exact
+    // retained-envelope match board pending --id applies: the delivery reads
+    // match delivery.id and receipts match deliveryId.
+    const [firstPost, secondPost] = store.readThread('bob', first);
+    expect(store.readThread('bob', first, false, { id: firstPost!.id }).map((row) => row.id))
+      .toEqual([firstPost!.id]);
+    expect(store.readThread('bob', first, false, { id: 'absent-envelope' })).toHaveLength(0);
+    expect(store.hops('bob', first, { id: secondPost!.id }).map((hop) => hop.envelopeId))
+      .toEqual([secondPost!.id]);
+    expect(store.receipts('alice', first, { id: firstPost!.id }).map((row) => row.deliveryId))
+      .toEqual([firstPost!.id]);
+    expect(store.receipts('alice', first, { id: secondPost!.id }).map((row) => row.deliveryId))
+      .toEqual([secondPost!.id]);
+    expect(store.receipts('alice', first, { id: 'absent-envelope' })).toHaveLength(0);
+
+    // Title reads take --contains under the same normalized rule, and --job
+    // keeps only threads carrying a task whose itemId cites it and tasks
+    // whose itemId equals it — the same citation board pending --job applies.
     expect(store.listThreads('bob').map((row) => row.id).sort()).toEqual([first, second].sort());
     expect(store.listThreads('bob', 'frobnicate').map((row) => row.id)).toEqual([first]);
     expect(store.listThreads('bob', '  ABSENT  ')).toHaveLength(0);
+    expect(store.listThreads('bob', undefined, 'item-frob').map((row) => row.id)).toEqual([first]);
+    expect(store.listThreads('bob', undefined, 'item-absent')).toHaveLength(0);
+    expect(store.listThreads('bob', 'watering', 'item-frob')).toHaveLength(0);
     expect(store.listTasks('alice', first).map((row) => row.itemId).sort()).toEqual(['item-frob', 'item-other']);
     expect(store.listTasks('alice', first, 'frobnicate').map((row) => row.itemId)).toEqual(['item-frob']);
     expect(store.listTasks('alice', first, 'absent')).toHaveLength(0);
+    expect(store.listTasks('alice', first, undefined, 'item-frob').map((row) => row.itemId)).toEqual(['item-frob']);
+    expect(store.listTasks('alice', first, undefined, 'item-absent')).toHaveLength(0);
   });
 });
 
@@ -552,6 +576,42 @@ describe('bus board pending digest', () => {
     // Omitting every filter is the unchanged single-peer digest.
     expect(store.pending('bob').deliveries.matched).toBe(2);
     expect(store.pending('bob').tasks.matched).toBe(2);
+  });
+
+  it('targets one retained envelope id under the shared --id rule', async () => {
+    const store = board();
+    const first = threadWith('alice', 'bob');
+    const second = store.createThread('carol', 'Other work').id;
+    store.joinThread('bob', second);
+    await store.post('alice', first, 'first note');
+    await store.post('carol', second, 'second note');
+    store.createTask('alice', first, 'job-1', 'Job one task');
+    const target = store.readThread('bob', first, true)[0]!.id;
+
+    // --id keeps only the delivery whose stored envelope id strictly equals
+    // it; the sibling delivery and every task drop out, matched counts the
+    // filtered set, and the rollup lists only the surviving delivery's
+    // thread. An id no pending delivery carries is a verified-empty read.
+    const byId = store.pending('bob', Date.now(), undefined, undefined, undefined, undefined, undefined, target);
+    expect(byId.deliveries.matched).toBe(1);
+    expect(byId.deliveries.items.map((row) => row.id)).toEqual([target]);
+    expect(byId.tasks.matched).toBe(0);
+    expect(byId.threads.map((row) => row.id)).toEqual([first]);
+    expect(byId.threads[0]!.pendingDeliveries).toBe(1);
+    expect(store.pending('bob', Date.now(), undefined, undefined, undefined, undefined, undefined, 'no-such-id')
+      .deliveries.matched).toBe(0);
+
+    // The fleet-wide form answers the same question across every member:
+    // bob's copy matches under --all while carol's sibling delivery id does
+    // not, and tasks still never match an envelope id.
+    const all = store.pendingAll(Date.now(), undefined, undefined, undefined, undefined, undefined, target);
+    expect(all.deliveries.matched).toBe(1);
+    expect(all.deliveries.items[0]!.id).toBe(target);
+    expect(all.tasks.matched).toBe(0);
+    expect(all.threads.map((row) => row.id)).toEqual([first]);
+    const carolCopy = store.readThread('carol', second, true)[0]!.id;
+    expect(store.pendingAll(Date.now(), undefined, undefined, undefined, undefined, undefined, carolCopy)
+      .deliveries.items[0]!.recipient).toBe('carol');
   });
 
   it('refuses while disabled and enforces the peer allowlist', () => {
@@ -829,6 +889,146 @@ describe('bus board pendingAll digest', () => {
     expect(inverted.threads).toEqual([]);
     expect(store.pendingAll(undefined, undefined, undefined, since, since).deliveries.matched).toBe(0);
   });
+
+  it('applies the sender slice to pending and pendingAll while tasks stay honest', async () => {
+    const store = board();
+    const threadId = threadWith('alice', 'bob', 'carol');
+    await store.post('alice', threadId, 'alice ping');
+    await store.post('bob', threadId, 'bob ping');
+    store.createTask('alice', threadId, 'item-sender', 'Sender task');
+
+    const slice = (from?: string, excludeFrom?: string): BusBoardSenderFilter => ({
+      ...(from === undefined ? {} : { from: (sender: string) => sender === from }),
+      ...(excludeFrom === undefined ? {} : { excludeFrom: (sender: string) => sender === excludeFrom }),
+    });
+
+    // `from` keeps only deliveries whose sender label the predicate
+    // accepts; tasks record no author and never match under it. Each post
+    // reached all three members, so alice's one post is three deliveries.
+    const fromAlice = store.pendingAll(undefined, undefined, undefined, undefined, undefined, slice('alice'));
+    expect(fromAlice.deliveries.matched).toBe(3);
+    expect(fromAlice.deliveries.items.every((row) => row.sender === 'alice')).toBe(true);
+    expect(fromAlice.tasks.matched).toBe(0);
+    expect(fromAlice.threads).toHaveLength(1);
+    expect(fromAlice.threads[0]).toMatchObject({ id: threadId, pendingDeliveries: 3 });
+    expect(fromAlice.threads[0]!.tasks).toEqual({ open: 0, held: 0, ambiguous: 0, unknown: 0 });
+
+    // `excludeFrom` drops the excluded sender's deliveries but the task
+    // stays listed — nothing proves a task came from the excluded sender.
+    const exclAlice = store.pendingAll(undefined, undefined, undefined, undefined, undefined, slice(undefined, 'alice'));
+    expect(exclAlice.deliveries.matched).toBe(3);
+    expect(exclAlice.deliveries.items.every((row) => row.sender === 'bob')).toBe(true);
+    expect(exclAlice.tasks.matched).toBe(1);
+    expect(exclAlice.threads[0]).toMatchObject({ id: threadId, pendingDeliveries: 3 });
+    expect(exclAlice.threads[0]!.tasks).toEqual({ open: 1, held: 0, ambiguous: 0, unknown: 0 });
+
+    // A sender both included and excluded matches nothing; under `from`
+    // the task cannot match either, so the rollup has nothing surviving.
+    const both = store.pendingAll(undefined, undefined, undefined, undefined, undefined, slice('alice', 'alice'));
+    expect(both.deliveries.matched).toBe(0);
+    expect(both.tasks.matched).toBe(0);
+    expect(both.threads).toEqual([]);
+
+    // The single-peer form takes the same trailing slice: bob's pending
+    // deliveries are alice's post and his own (the sender gets a delivery
+    // too), so from=alice keeps one while excludeFrom=alice keeps the
+    // other — and tasks never match under `from`.
+    const peerFrom = store.pending('bob', undefined, undefined, undefined, undefined, undefined, slice('alice'));
+    expect(peerFrom.deliveries.matched).toBe(1);
+    expect(peerFrom.deliveries.items[0]).toMatchObject({ sender: 'alice' });
+    expect(peerFrom.tasks.matched).toBe(0);
+    const peerExcl = store.pending('bob', undefined, undefined, undefined, undefined, undefined, slice(undefined, 'alice'));
+    expect(peerExcl.deliveries.matched).toBe(1);
+    expect(peerExcl.deliveries.items[0]).toMatchObject({ sender: 'bob' });
+    expect(peerExcl.tasks.matched).toBe(1);
+    expect(peerExcl.threads[0]).toMatchObject({ id: threadId });
+    const peerBoth = store.pending('bob', undefined, undefined, undefined, undefined, undefined, slice('alice', 'alice'));
+    expect(peerBoth.deliveries.matched).toBe(0);
+    expect(peerBoth.tasks.matched).toBe(0);
+    expect(peerBoth.threads).toEqual([]);
+    // An absent slice changes nothing — the unfiltered digest still lists all.
+    expect(store.pendingAll().deliveries.matched).toBe(6);
+    expect(store.pendingAll().tasks.matched).toBe(1);
+  });
+});
+
+describe('readBusBoardPending sender refs', () => {
+  it('resolves from/excludeFrom agent refs through the fleet-root registry', async () => {
+    // readBusBoardPending derives <dirname(busRoot)>/bus and
+    // <busRoot>/bus-queue; the identity registry lives under busRoot.
+    const fleetRoot = join(dir, 'fleet-root');
+    const store = new BusBoard({
+      root: join(dir, 'bus'), fleet: new SharedStore(join(fleetRoot, 'bus-queue'), 60_000), cfg,
+    });
+    for (const handle of ['nova', 'ghost']) {
+      expect(registerAgentIdentity({ handle }, { root: fleetRoot }).status).toBe('created');
+    }
+    const threadId = store.createThread('nova', 'Sender board').id;
+    store.joinThread('ghost', threadId);
+    store.joinThread('atlas', threadId);
+    await store.post('nova', threadId, 'nova ping');
+    await store.post('ghost', threadId, 'ghost ping');
+    store.createTask('nova', threadId, 'item-sender', 'Sender task');
+
+    const read = (options: Parameters<typeof readBusBoardPending>[0] = {}) =>
+      readBusBoardPending({ busRoot: fleetRoot, ...options });
+
+    const all = read();
+    expect(all.source).toBe('available');
+    if (all.source !== 'available') throw new Error('unreachable');
+    expect(all.pending.deliveries.matched).toBe(6);
+    expect(all.pending.tasks.matched).toBe(1);
+
+    // `agent:` refs and bare handles resolve to the same identity labels.
+    for (const ref of ['nova', 'agent:nova']) {
+      const filtered = read({ from: ref });
+      expect(filtered.source).toBe('available');
+      if (filtered.source !== 'available') throw new Error('unreachable');
+      expect(filtered.pending.deliveries.matched).toBe(3);
+      expect(filtered.pending.deliveries.items.every((row) => row.sender === 'nova')).toBe(true);
+      expect(filtered.pending.tasks.matched).toBe(0);
+    }
+
+    // excludeFrom drops the excluded identity's deliveries; the task
+    // stays — nothing proves a task came from the excluded sender.
+    const excluded = read({ excludeFrom: 'nova' });
+    expect(excluded.source).toBe('available');
+    if (excluded.source !== 'available') throw new Error('unreachable');
+    expect(excluded.pending.deliveries.matched).toBe(3);
+    expect(excluded.pending.deliveries.items.every((row) => row.sender === 'ghost')).toBe(true);
+    expect(excluded.pending.tasks.matched).toBe(1);
+
+    // An unresolvable ref keeps exact-label matching: no delivery sender
+    // is literally 'unregistered', and tasks still never match under from.
+    const literal = read({ from: 'unregistered' });
+    expect(literal.source).toBe('available');
+    if (literal.source !== 'available') throw new Error('unreachable');
+    expect(literal.pending.deliveries.matched).toBe(0);
+    expect(literal.pending.tasks.matched).toBe(0);
+    expect(literal.pending.threads).toEqual([]);
+    // excludeFrom on the same unresolvable ref excludes nothing.
+    const literalExcl = read({ excludeFrom: 'unregistered' });
+    expect(literalExcl.source).toBe('available');
+    if (literalExcl.source !== 'available') throw new Error('unreachable');
+    expect(literalExcl.pending.deliveries.matched).toBe(6);
+    expect(literalExcl.pending.tasks.matched).toBe(1);
+  });
+
+  it('busBoardPendingSender resolves refs against a supplied registry and stays undefined unfiltered', () => {
+    expect(busBoardPendingSender({})).toBeUndefined();
+    const fleetRoot = join(dir, 'fleet-refs');
+    expect(registerAgentIdentity({ handle: 'nova', aliases: ['nova-alias'] }, { root: fleetRoot }).status).toBe('created');
+    const registry = busBoardPendingSender({ from: 'nova' }, { root: fleetRoot });
+    expect(registry?.from?.('agent:nova')).toBe(true);
+    expect(registry?.from?.('nova-alias')).toBe(true);
+    expect(registry?.from?.('ghost')).toBe(false);
+    const exact = busBoardPendingSender({ from: 'unregistered' }, { root: fleetRoot });
+    expect(exact?.from?.('unregistered')).toBe(true);
+    expect(exact?.from?.('agent:unregistered')).toBe(false);
+    const both = busBoardPendingSender({ from: 'nova', excludeFrom: 'nova-alias' }, { root: fleetRoot });
+    expect(both?.from?.('nova')).toBe(true);
+    expect(both?.excludeFrom?.('nova')).toBe(true);
+  });
 });
 
 describe('phm bus CLI end-to-end', () => {
@@ -958,15 +1158,84 @@ describe('phm bus CLI end-to-end', () => {
     expect(allFloor).toBe(0);
     expect(JSON.parse(output.at(-1)!).result.deliveries.matched).toBe(0);
 
-    // --job and --all stay board pending's own flags, and a filter valid
-    // nowhere on the command — a time bound on a title-only list, a text
-    // needle on text-less receipts — is refused rather than silently dropped.
-    expect((await call(['thread', 'list', '--job', 'job-7'])).code).toBe(2);
+    // --job also narrows the title reads to rows citing the fleet item:
+    // thread list keeps only joined threads carrying such a task and task
+    // list only the tasks whose itemId equals it, composing with --contains.
+    const jobThreads = await call(['thread', 'list', '--job', 'job-7']);
+    expect(jobThreads.code).toBe(0);
+    expect(jobThreads.value.result.map((row: { id: string }) => row.id)).toEqual([thread]);
+    const jobTasks = await call(['task', 'list', thread, '--job', 'job-7']);
+    expect(jobTasks.code).toBe(0);
+    expect(jobTasks.value.result.map((row: { itemId: string }) => row.itemId)).toEqual(['job-7']);
+    expect((await call(['task', 'list', thread, '--job', 'job-absent'])).value.result).toHaveLength(0);
+    expect((await call(['task', 'list', thread, '--job', 'job-7', '--contains', 'absent'])).value.result).toHaveLength(0);
+
+    // --all stays board pending's own flag, --job stays off the delivery
+    // reads and receipts (they record no fleet item citation), and a filter
+    // valid nowhere on the command — a time bound on a title-only list, a
+    // text needle on text-less receipts — is refused rather than dropped.
     expect((await call(['thread', 'list', '--all'])).code).toBe(2);
+    expect((await call(['thread', 'read', thread, '--job', 'job-7'])).code).toBe(2);
+    expect((await call(['thread', 'receipts', thread, '--job', 'job-7'])).code).toBe(2);
     expect((await call(['task', 'list', thread, '--before', '1d'])).code).toBe(2);
     expect((await call(['thread', 'receipts', thread, '--contains', 'x'])).code).toBe(2);
     // --contains now reaches the title reads it always applied to.
     expect((await call(['task', 'list', thread, '--contains', 'absent-text'])).code).toBe(0);
+  });
+
+  it('targets one retained envelope id through board pending --id', async () => {
+    const thread = (await call(['thread', 'create', 'Board'])).value.result.id;
+    await call(['thread', 'join', thread], 'bob');
+    await call(['thread', 'post', thread, 'first note'], 'alice');
+    await call(['thread', 'post', thread, 'second note'], 'alice');
+    const other = (await call(['thread', 'create', 'Other work'])).value.result.id;
+    await call(['thread', 'join', other], 'bob');
+    await call(['thread', 'post', other, 'sibling note'], 'alice');
+    await call(['task', 'create', thread, 'job-1', 'Job task'], 'alice');
+    const target = (await call(['thread', 'read', thread], 'bob')).value.result[0].id;
+
+    // --id keeps only the unacknowledged delivery whose stored envelope id
+    // strictly equals it; the sibling delivery and every task drop out and
+    // the rollup lists only the surviving delivery's thread.
+    const byId = await call(['board', 'pending', '--id', target], 'bob');
+    expect(byId.code).toBe(0);
+    expect(byId.value.result.deliveries.matched).toBe(1);
+    expect(byId.value.result.deliveries.items.map((row: { id: string }) => row.id)).toEqual([target]);
+    expect(byId.value.result.tasks.matched).toBe(0);
+    expect(byId.value.result.threads.map((row: { id: string }) => row.id)).toEqual([thread]);
+
+    // An id no pending delivery carries is a verified-empty read, and the
+    // fleet-wide --all form answers the same question across every member.
+    expect((await call(['board', 'pending', '--id', 'no-such-id'], 'bob')).value.result.deliveries.matched).toBe(0);
+    output = [];
+    const all = await cmdFleetBus(['board', 'pending', '--all', '--id', target, '--json',
+      '--root', boardRoot, '--queue-root', queueDir], { loadConfig, out: (t) => output.push(t) });
+    expect(all).toBe(0);
+    const allResult = JSON.parse(output.at(-1)!).result;
+    expect(allResult.deliveries.matched).toBe(1);
+    expect(allResult.deliveries.items[0].id).toBe(target);
+    expect(allResult.tasks.matched).toBe(0);
+
+    // --id composes with the other filters and reaches the per-thread reads
+    // whose rows carry the same stored envelope id: thread read, pending and
+    // hops keep the matching delivery and receipts keeps the receipts naming
+    // it, while it stays a usage error on the title reads — thread and task
+    // ids are board identifiers, not retained envelope ids — and an
+    // ungrammatical id is refused at parse like every other flag value.
+    expect((await call(['board', 'pending', '--id', target, '--contains', 'absent'], 'bob')).value.result.deliveries.matched).toBe(0);
+    const byThreadId = await call(['thread', 'read', thread, '--id', target], 'bob');
+    expect(byThreadId.code).toBe(0);
+    expect(byThreadId.value.result.map((row: { id: string }) => row.id)).toEqual([target]);
+    expect((await call(['thread', 'pending', thread, '--id', target], 'bob')).value.result).toHaveLength(1);
+    expect((await call(['thread', 'hops', thread, '--id', target], 'bob')).value.result[0].envelopeId).toBe(target);
+    expect((await call(['thread', 'receipts', thread, '--id', target], 'alice')).value.result).toHaveLength(0);
+    await call(['thread', 'ack', thread, target], 'bob');
+    const acked = await call(['thread', 'receipts', thread, '--id', target], 'alice');
+    expect(acked.code).toBe(0);
+    expect(acked.value.result.map((row: { deliveryId: string }) => row.deliveryId)).toEqual([target]);
+    expect((await call(['task', 'list', thread, '--id', target], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'list', '--id', target], 'bob')).code).toBe(2);
+    expect((await call(['board', 'pending', '--id', 'has space'], 'bob')).code).toBe(2);
   });
 
   it('filters the thread reads through argv', async () => {
@@ -1013,6 +1282,84 @@ describe('phm bus CLI end-to-end', () => {
     expect((await call(['thread', 'read', thread, '--job', 'job-t1'])).code).toBe(2);
     expect((await call(['thread', 'join', thread, '--contains', 'x'])).code).toBe(2);
     expect((await call(['task', 'claim', 'task-x', '--since', '1d'])).code).toBe(2);
+  });
+
+  it('pages the board list and thread reads with matched and omitted', async () => {
+    const thread = (await call(['thread', 'create', 'Paged board'])).value.result.id;
+    await call(['thread', 'join', thread], 'bob');
+    await call(['thread', 'post', thread, 'task first'], 'alice');
+    await call(['thread', 'post', thread, 'task second'], 'alice');
+    await call(['thread', 'post', thread, 'task third'], 'alice');
+    await call(['task', 'create', thread, 'job-p1', 'Task one'], 'alice');
+    await call(['task', 'create', thread, 'job-p2', 'Task two'], 'alice');
+
+    // --limit keeps the first rows of the filtered order and reports the
+    // honest-truncation pair beside result; without it every row returns
+    // and no counts are invented.
+    const full = await call(['thread', 'read', thread], 'bob');
+    expect(full.value.result).toHaveLength(3);
+    expect(full.value).not.toHaveProperty('matched');
+    expect(full.value).not.toHaveProperty('omitted');
+
+    const page = await call(['thread', 'read', thread, '--limit', '2'], 'bob');
+    expect(page.code).toBe(0);
+    expect(page.value.result).toHaveLength(2);
+    expect(page.value.matched).toBe(3);
+    expect(page.value.omitted).toBe(1);
+
+    // The page composes with the read filters: matched counts what the
+    // filters kept before the slice, never the unfiltered total.
+    const filtered = await call(['thread', 'read', thread, '--contains', 'task', '--limit', '1'], 'bob');
+    expect(filtered.value.result).toHaveLength(1);
+    expect(filtered.value.matched).toBe(3);
+    expect(filtered.value.omitted).toBe(2);
+
+    const pending = await call(['thread', 'pending', thread, '--limit', '1'], 'bob');
+    expect(pending.value.result).toHaveLength(1);
+    expect(pending.value.matched).toBe(3);
+    expect(pending.value.omitted).toBe(2);
+    const hops = await call(['thread', 'hops', thread, '--limit', '2'], 'bob');
+    expect(hops.value.result).toHaveLength(2);
+    expect(hops.value.matched).toBe(3);
+    expect(hops.value.omitted).toBe(1);
+
+    // The title reads page the same way; receipts page once an ack lands.
+    const threads = await call(['thread', 'list', '--limit', '1'], 'bob');
+    expect(threads.value.result).toHaveLength(1);
+    expect(threads.value.matched).toBe(1);
+    expect(threads.value.omitted).toBe(0);
+    const tasks = await call(['task', 'list', thread, '--limit', '1'], 'bob');
+    expect(tasks.value.result).toHaveLength(1);
+    expect(tasks.value.matched).toBe(2);
+    expect(tasks.value.omitted).toBe(1);
+
+    const read = await call(['thread', 'read', thread], 'bob');
+    await call(['thread', 'ack', thread, read.value.result[0].id], 'bob');
+    const receipts = await call(['thread', 'receipts', thread, '--limit', '1'], 'alice');
+    expect(receipts.value.result).toHaveLength(1);
+    expect(receipts.value.matched).toBe(1);
+    expect(receipts.value.omitted).toBe(0);
+
+    // A page never hides the boundary: a limit at or above the matched
+    // total returns every row with omitted 0.
+    const whole = await call(['thread', 'read', thread, '--limit', '1000'], 'bob');
+    expect(whole.value.result).toHaveLength(3);
+    expect(whole.value.matched).toBe(3);
+    expect(whole.value.omitted).toBe(0);
+
+    // --limit stays a usage error off the reads — on the writes, on
+    // thread create/join/ack/post and on board pending's own capped digest —
+    // and a malformed or out-of-range value is refused like every flag.
+    expect((await call(['thread', 'create', 'x', '--limit', '1'])).code).toBe(2);
+    expect((await call(['thread', 'join', thread, '--limit', '1'], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'post', thread, 'body', '--limit', '1'], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'ack', thread, 'd1', '--limit', '1'], 'bob')).code).toBe(2);
+    expect((await call(['task', 'claim', 'task-x', '--limit', '1'], 'bob')).code).toBe(2);
+    expect((await call(['board', 'pending', '--limit', '1'], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'read', thread, '--limit', '0'], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'read', thread, '--limit', '1001'], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'read', thread, '--limit', 'abc'], 'bob')).code).toBe(2);
+    expect((await call(['thread', 'read', thread, '--limit', '-1'], 'bob')).code).toBe(2);
   });
 
   it('serves the fleet-wide board pending digest through --all', async () => {

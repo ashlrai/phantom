@@ -28,6 +28,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -40,8 +41,6 @@ import { pausedFamily, readLaunchFamilies } from './family-yield.js';
 
 export const DROP_JOB_LANES = ['claude', 'codex-personal', 'devin', 'codex-local'] as const;
 export const DROP_JOB_TIERS = ['frontier', 'work', 'mid', 'fast'] as const;
-export type DropJobLane = (typeof DROP_JOB_LANES)[number];
-export type DropJobTier = (typeof DROP_JOB_TIERS)[number];
 
 const LANES = new Set<string>(DROP_JOB_LANES);
 const TIERS = new Set<string>(DROP_JOB_TIERS);
@@ -53,7 +52,7 @@ export const DROP_JOB_FILE = /^RQ-PHX-([A-Z0-9]{3,40})\.md$/;
 export const DROP_JOB_FILE_PREFIX = 'RQ-PHX-';
 /** Whole file, header included — the ingest's hard ceiling. */
 export const DROP_JOB_MAX_FILE_BYTES = 8000;
-/** Above this many queued RQ-PHX prompts the writer sheds load (507). */
+/** At this many ready RQ-PHX rows, drop intake sheds load (507). */
 export const DROP_JOB_QUEUE_LIMIT = 40;
 const TITLE_CHARS = 120;
 /** Listing reads at most this much of a job file for its header and title. */
@@ -299,23 +298,22 @@ export async function dropJobExists(root: string, id: string): Promise<boolean> 
   return false;
 }
 
-/** RQ-PHX prompt files waiting in `queue/prompts` — the 507 backpressure signal. */
+/** Count lines starting with RQ-PHX- in `queue/ready.tsv`, as the ingest does. */
 export async function countQueuedDropJobPrompts(root: string): Promise<number> {
-  let dir: string;
   try {
-    dir = await realInside(root, 'queue', 'prompts');
+    const path = await realInside(root, 'queue', 'ready.tsv');
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error('ready.tsv is not a readable regular file');
+      const text = await handle.readFile('utf8');
+      return text.split(/\r\n?|\n/).filter((line) => line.startsWith(DROP_JOB_FILE_PREFIX)).length;
+    } finally {
+      await handle.close();
+    }
   } catch (e) {
     if (enoent(e)) return 0;
     throw e;
   }
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (e) {
-    if (enoent(e)) return 0;
-    throw e;
-  }
-  return entries.filter((entry) => entry.isFile() && DROP_JOB_FILE.test(entry.name)).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -346,7 +344,12 @@ export async function writeDropJob(
   // mkdir could not make an existing symlink safe: re-prove containment on the
   // now-materialized directory before publishing into it.
   const materialized = await realInside(root, 'leader', 'drop', 'claude');
-  const content = composeDropJobFile(input);
+  const { emptyWikiSlice, fleetBrainContext } = await import('../knowledge/wiki/brain-cloud.js');
+  const repo = input.repo ?? DROP_JOB_DEFAULT_REPO;
+  const ranked = await fleetBrainContext(repo, input.body).catch(emptyWikiSlice);
+  const enriched = { ...input, body: `${input.body}\n\n${ranked.text}` };
+  const slice = ranked.text && validateDropJob(enriched).ok ? ranked : emptyWikiSlice();
+  const content = composeDropJobFile(slice.text ? enriched : input);
   const temp = join(materialized, `.${name}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`);
   const handle = await open(temp, 'wx', 0o600);
   try {
@@ -365,7 +368,23 @@ export async function writeDropJob(
     await unlink(temp).catch(() => undefined);
   }
   const file = join(materialized, name);
-  return { file, bytes: Buffer.byteLength(content, 'utf8'), at: now().toISOString() };
+  const at = now().toISOString();
+  await recordWikiSlice(root, {
+    event: 'wiki_slice', job: DROP_JOB_FILE_PREFIX + input.id, repo, ts: at,
+    wikiSlice: { bytes: Buffer.byteLength(slice.text), nodeIds: slice.nodeIds, freshness: slice.freshness },
+  }).catch(() => undefined);
+  return { file, bytes: Buffer.byteLength(content, 'utf8'), at };
+}
+
+async function recordWikiSlice(root: string, row: object): Promise<void> {
+  await mkdir(await realInside(root, 'metrics'), { recursive: true, mode: 0o700 });
+  const metrics = await realInside(root, 'metrics', 'jobs.jsonl');
+  const handle = await open(metrics, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    if ((await handle.stat()).isFile()) await handle.appendFile(JSON.stringify(row) + '\n');
+  } finally {
+    await handle.close();
+  }
 }
 
 // ---------------------------------------------------------------------------

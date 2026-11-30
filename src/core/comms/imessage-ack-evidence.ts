@@ -19,11 +19,35 @@ export interface AckEvidence {
   deliveryProof: false;
   rowid?: number;
   match?: 'matched' | 'no-match' | 'unknown';
+  /**
+   * Valid ack rows the scanned tail held before the `limit` slice — the
+   * same honest-truncation count the fleet inbox-acks read's `matched`
+   * reports, so a capped page never passes a truncated slice off as the
+   * whole recent window. Null when the journal could not be read (unknown);
+   * a verified-absent journal is a real 0 — nothing recorded, nothing cut.
+   */
+  matched: number | null;
+  /** Tail rows beyond the shown `rows` page; null with `matched`. */
+  omitted: number | null;
+  /**
+   * The journal exceeded the 256 KiB tail window, so older records may sit
+   * unscanned above it — coverage is the recent window, never claimed
+   * complete, and the unseen count itself stays unknown rather than 0.
+   * False on a verified-absent or fully-read file; null when the source
+   * state is unknown.
+   */
+  tailTruncated: boolean | null;
 }
 
 /** Read at most 256 KiB, discarding a partial leading line and rejecting a torn final line. */
 export async function readImessageAckEvidence(limit: number, runsDir?: string, rowid?: number): Promise<AckEvidence> {
   const empty = (sourceState: SourceState): AckEvidence => ({ sourceState, rows: [], malformedRows: 0, deliveryProof: false,
+    // A verified-absent journal is a proven empty window — matched 0,
+    // nothing omitted, no tail to cut; an unreadable one leaves every
+    // count unknown rather than an invented 0.
+    matched: sourceState === 'missing' ? 0 : null,
+    omitted: sourceState === 'missing' ? 0 : null,
+    tailTruncated: sourceState === 'missing' ? false : null,
     ...(rowid === undefined ? {} : { rowid, match: sourceState === 'ok' ? 'no-match' : 'unknown' }) });
   let file;
   try {
@@ -68,7 +92,16 @@ export async function readImessageAckEvidence(limit: number, runsDir?: string, r
         }
       } catch { report.malformedRows++; }
     }
+    // Coverage mirrors the fleet inbox-acks read: `matched` counts every
+    // valid row the scanned window held (rowid filter applied) before the
+    // `limit` slice, `omitted` is what the slice hid, and `tailTruncated`
+    // marks a journal larger than the 256 KiB tail whose older records were
+    // never observed — unknown stays unknown, never an invented count.
+    const matched = report.rows.length;
+    report.matched = matched;
     report.rows = report.rows.slice(-limit);
+    report.omitted = matched - report.rows.length;
+    report.tailTruncated = start > 0;
     if (rowid !== undefined && report.rows.length) report.match = 'matched';
     return report;
   } catch { return empty('unreadable'); } finally { await file.close().catch(() => {}); }

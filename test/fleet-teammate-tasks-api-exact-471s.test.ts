@@ -42,7 +42,7 @@ it('selects an older persisted task before the cap and distinguishes absence and
     const selected = await call(`${path}?job=RQ-FAKE-0`);
     expect(selected.status).toBe(200);
     expect(selected.body.selection).toEqual({ jobId: 'RQ-FAKE-0' });
-    expect(selected.body.matched).toBe(true);
+    expect(selected.body.matched).toBe(1);
     expect(selected.body.rows).toHaveLength(1);
     expect(selected.body.rows[0]).toMatchObject({ jobId: 'RQ-FAKE-0', workState: 'REPORTED_DONE' });
     expect(selected.body.counts).toEqual({ queued: 0, sending: 0, pending: 0, replied: 1, expired: 0, cancelled: 0 });
@@ -51,7 +51,7 @@ it('selects an older persisted task before the cap and distinguishes absence and
       expect(JSON.stringify(selected.body)).not.toContain(secret);
     }
     const missing = await call(`${path}?job=RQ-FAKE-MISSING`);
-    expect(missing.body).toMatchObject({ selection: { jobId: 'RQ-FAKE-MISSING' }, matched: false, rows: [], truncated: false });
+    expect(missing.body).toMatchObject({ selection: { jobId: 'RQ-FAKE-MISSING' }, matched: 0, rows: [], truncated: false });
     expect(Object.values(missing.body.counts).every(value => value === 0)).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe(stored);
     writeFileSync(file, '{invalid');

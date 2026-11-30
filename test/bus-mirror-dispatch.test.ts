@@ -167,6 +167,52 @@ describe('fleet dispatch bus mirror', () => {
     expect(JSON.parse(readFileSync(cursorFile, 'utf8'))).toMatchObject({ at: events[1]!.at });
   });
 
+  it('re-reads at the widest limit when the feed reports omitted events, then reports remaining coverage', async () => {
+    const cursorFile = join(dir(), 'queue', 'bus-mirror.cursor');
+    const seen: number[] = [];
+    const narrow = [event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 narrow'),
+      event('2026-10-31 23:52:00', 'published', 'RQ-PHX-A1 narrow-two')];
+    const wide = [event('2026-10-31 23:50:00', 'inbox', 'RQ-PHX-A1 wide-one'),
+      event('2026-10-31 23:50:30', 'incident', 'RQ-PHX-A1 wide-two'),
+      ...narrow];
+    const read = async (opts: { limit: number }) => {
+      seen.push(opts.limit);
+      return opts.limit >= 500
+        ? { events: wide, eventsOmitted: 0, eventsWindowed: false }
+        : { events: narrow, eventsOmitted: 3, eventsWindowed: true };
+    };
+    const append = posted();
+    const result = await mirrorDispatchToBus({ read, append, inspect: () => okInspect, cursorFile });
+    // The limit-cut first page triggered exactly one wider read.
+    expect(seen).toEqual([50, 500]);
+    // The wide page's events all mirrored oldest-first; coverage reports the
+    // final page's verdicts, not the discarded narrow page's.
+    expect(result).toMatchObject({ scanned: 4, posted: 4, omitted: 0, windowed: false, reason: 'ok' });
+    expect(append.mock.calls.map((call) => (call[0] as BusEnvelope).body))
+      .toEqual(wide.map((e) => expect.objectContaining({ at: e.at, event: e.kind })));
+  });
+
+  it('keeps the widest page and reports still-hidden events and windowing', async () => {
+    const cursorFile = join(dir(), 'queue', 'bus-mirror.cursor');
+    const evs = [event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 x')];
+    const seen: number[] = [];
+    const read = async (opts: { limit: number }) => {
+      seen.push(opts.limit);
+      return { events: evs, eventsOmitted: 12, eventsWindowed: true };
+    };
+    // Already asking for the widest page there is no second read to try;
+    // the remaining gap is reported, never silently skipped.
+    const result = await mirrorDispatchToBus({ read, append: posted(), inspect: () => okInspect,
+      cursorFile, limit: 500 });
+    expect(seen).toEqual([500]);
+    expect(result).toMatchObject({ posted: 1, omitted: 12, windowed: true, reason: 'ok' });
+  });
+
+  it('reports null coverage for readers that do not report it', async () => {
+    const { run } = harness([event('2026-10-31 23:51:00', 'launch', 'RQ-PHX-A1 x')]);
+    expect(await run()).toMatchObject({ posted: 1, omitted: null, windowed: null, reason: 'ok' });
+  });
+
   it('never throws: read, inspect and append failures all land in reason', async () => {
     const cursorFile = join(dir(), 'queue', 'bus-mirror.cursor');
     expect(await mirrorDispatchToBus({

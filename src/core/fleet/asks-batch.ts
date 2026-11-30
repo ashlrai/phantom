@@ -71,7 +71,7 @@ export interface AskBatch {
   fleetHandled?: FleetHandled[];
 }
 
-export const SHORT_VALUE_MAX = 80;
+export { SHORT_VALUE_MAX } from './ask-display.js';
 const LIMIT_LINE: Record<HardLimit, string> = {
   secrets: 'The fleet gets the access it asked for.',
   money: 'The fleet may spend it.',
@@ -81,7 +81,7 @@ const LIMIT_LINE: Record<HardLimit, string> = {
 const norm = (text: string): string => text.trim().replace(/\s+/g, ' ').toLowerCase();
 const ms = (iso: string | null): number => { const n = iso === null ? NaN : Date.parse(iso); return Number.isFinite(n) ? n : Infinity; };
 
-export function choicesOf(ask: Pick<OpenAsk, 'kind' | 'choices'>): string[] {
+function choicesOf(ask: Pick<OpenAsk, 'kind' | 'choices'>): string[] {
   if (ask.kind === 'yes-no') return ['yes', 'no'];
   if (ask.kind === 'short-value') return [];
   return [...(ask.choices ?? [])];

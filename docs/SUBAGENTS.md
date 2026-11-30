@@ -56,4 +56,8 @@ held/running → completed/failed, with a bounded `run:`, `pr:`, `proposal:`,
 
 CLI exit codes: 0 success, 1 refused or result missing, 2 invalid usage.
 `--dry-run` and `--apply` together are invalid. `--help` exits 0 without I/O.
-See [the contract](../CONTRACT.md#cross-provider-subagents-subagentv1).
+
+Unsettled records (`planned`, `held`, `running`) also list fleet-wide in
+the unified comms inbox — `phm comms inbox --source subagents` — one warn
+item per record, since `list` needs a parent id and `result` one record id
+up front. See [the contract](../CONTRACT.md#cross-provider-subagents-subagentv1).

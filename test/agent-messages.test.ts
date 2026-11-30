@@ -26,7 +26,7 @@ const read = (root: string, query = {}, now = T0 + 60_000) => readAgentMessages(
 describe('phm messages projection', () => {
   it('reads an empty bus as missing with no messages', () => {
     const root = store();
-    expect(read(root)).toEqual({ schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, skipped: 0 });
+    expect(read(root)).toEqual({ schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 });
     expect(formatAgentMessagesText(read(root))).toBe('No agent messages.');
   });
 
@@ -50,7 +50,7 @@ describe('phm messages projection', () => {
     expect(result.messages[1]).toMatchObject({ pr: 'ashlrai/phantom#6670', job: null });
     expect(read(root, { agent: 'grok-3' }).messages.map(m => m.id)).toEqual(['m3', 'm2']);
     expect(read(root, { since: T0 + 1_500 }).messages.map(m => m.id)).toEqual(['m3']);
-    expect(read(root, { limit: 1 })).toMatchObject({ matched: 3, messages: [{ id: 'm3' }] });
+    expect(read(root, { limit: 1 })).toMatchObject({ matched: 3, omitted: 2, messages: [{ id: 'm3' }] });
     expect(formatAgentMessagesText(read(root))).toContain('handoff claude-1 (claude) → codex-local-2 (codex-local): handoff task RQ-CHAINA1: Take over the parser fix  [RQ-CHAINA1]');
   });
 
@@ -116,7 +116,7 @@ describe('phm messages projection', () => {
     const first = JSON.stringify(read(root)), second = JSON.stringify(read(root));
     expect(first).toBe(second);
     const parsed = JSON.parse(first) as { messages: Record<string, unknown>[] };
-    expect(Object.keys(parsed)).toEqual(['schema', 'source', 'messages', 'matched', 'skipped']);
+    expect(Object.keys(parsed)).toEqual(['schema', 'source', 'messages', 'matched', 'omitted', 'skipped']);
     expect(Object.keys(parsed.messages[0]!)).toEqual(['id', 'ts', 'priority', 'from', 'to', 'kind', 'summary', 'conversation', 'job', 'pr']);
     // Same timestamp: cursor order breaks the tie, newest cursor first.
     expect(parsed.messages.map(m => [m.id, m.kind])).toEqual([['k2', 'status'], ['k1', 'blocker']]);
@@ -506,6 +506,48 @@ describe('phm messages projection', () => {
     expect(parseAgentMessagesQuery({ channel: '-lead' }).ok).toBe(false);
   });
 
+  it('filters to one group-address topic — the component every room shares', () => {
+    const root = store();
+    // Room traffic under two topics, the same topic in another room, agent
+    // mail and labels that never parse as a well-formed group address.
+    post(root, T0, { id: 'tp1', from: 'agent:claude-1', to: 'group:eng:general',
+      body: { kind: 'note', text: 'deploy window this afternoon?' } });
+    post(root, T0 + 1_000, { id: 'tp2', from: 'agent:codex-2', to: 'group:eng:releases',
+      body: { kind: 'note', text: 'release notes drafted', replyTo: 'tp1' } });
+    post(root, T0 + 2_000, { id: 'tp3', from: 'agent:grok-3', to: 'group:ops:general',
+      body: { kind: 'note', text: 'same topic, other room' } });
+    post(root, T0 + 3_000, { id: 'tp4', from: 'agent:claude-1', to: 'agent:codex-2',
+      body: { kind: 'note', text: 'direct mail never carries a topic' } });
+    post(root, T0 + 4_000, { id: 'tp5', from: 'agent:claude-1', to: 'group:eng',
+      body: { kind: 'note', text: 'bare group label, no topic' } });
+    post(root, T0 + 5_000, { id: 'tp6', from: 'agent:claude-1', to: 'group:eng:general:extra',
+      body: { kind: 'note', text: 'deeper label never parses' } });
+    const topic = read(root, { topic: 'general' });
+    expect(topic.messages.map(m => m.id)).toEqual(['tp3', 'tp1']);
+    expect(topic.matched).toBe(2);
+    // --topic composes with --channel into one room AND one topic; an
+    // unmatched topic is an empty page, not an error, and matched counts
+    // only accepted rows.
+    expect(read(root, { channel: 'eng', topic: 'general' }).messages.map(m => m.id)).toEqual(['tp1']);
+    expect(read(root, { topic: 'general', kind: 'ask' }).messages.map(m => m.id)).toEqual(['tp1']);
+    expect(read(root, { topic: 'gone' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { topic: 'general', limit: 1 })).toMatchObject({ matched: 2, messages: [{ id: 'tp3' }] });
+    // The same read through the API query carries the filter untouched.
+    const parsed = parseAgentMessagesQuery({ topic: 'general', channel: 'eng' });
+    expect(parsed).toEqual({ ok: true, query: { topic: 'general', channel: 'eng' } });
+  });
+
+  it('parses --topic as the strict channel-name grammar and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ topic: 'general' })).toEqual({ ok: true, query: { topic: 'general' } });
+    expect(parseAgentMessagesQuery({ topic: 'team_2-x', kind: 'ask', limit: '5' })).toEqual({ ok: true, query: { topic: 'team_2-x', kind: 'ask', limit: 5 } });
+    expect(parseAgentMessagesQuery({ topic: 'General' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ topic: 'has space' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ topic: '' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ topic: 'x'.repeat(33) }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ topic: '-lead' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ topic: 'a:b' }).ok).toBe(false);
+  });
+
   it('filters to messages whose scrubbed summary carries the needle', () => {
     const root = store();
     post(root, T0, { id: 'c1', from: 'a', to: 'b', body: { kind: 'note', text: 'the parser fix is ready for review' } });
@@ -662,6 +704,66 @@ describe('phm messages projection', () => {
     expect(parseAgentMessagesQuery({ from: 'x'.repeat(129) }).ok).toBe(false);
   });
 
+  it('keeps only the mail addressed to one routing label, across every registered label of that identity', () => {
+    const root = store();
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['devin-cloud'] }, { root }).status).toBe('created');
+    // Mail addressed to atlas under three of its labels: agent: address,
+    // alias and bare handle — one identity, three raw `to` labels.
+    post(root, T0, { id: 't1', from: 'agent:claude-1', to: 'agent:atlas', body: { kind: 'note', text: 'agent address' } });
+    post(root, T0 + 1_000, { id: 't2', from: 'agent:claude-1', to: 'devin-cloud', body: { kind: 'note', text: 'alias label' } });
+    post(root, T0 + 2_000, { id: 't3', from: 'agent:grok-3', to: 'atlas', body: { kind: 'note', text: 'bare handle' } });
+    // Mail sent BY atlas is not addressed to it: the filter decides on the
+    // recipient only, the same addressed-to rule the flat bus reads apply.
+    post(root, T0 + 3_000, { id: 't4', from: 'agent:atlas', to: 'agent:claude-1', body: { kind: 'note', text: 'atlas sending stays out' } });
+    // A bare routing label that resolves to no identity matches literally —
+    // the work feed's default sink is exactly this kind of address.
+    post(root, T0 + 4_000, { id: 't5', from: 'agent:planner', to: 'leaders', body: { kind: 'note', text: 'leaders digest' } });
+    post(root, T0 + 5_000, { id: 't6', from: 'agent:claude-1', to: 'agent:grok-3', body: { kind: 'note', text: 'other recipient' } });
+    // A handle, an alias or an agent: address of the one identity keeps every
+    // label it is addressed under; every other recipient's rows stay out.
+    for (const ref of ['atlas', 'devin-cloud', 'agent:atlas']) {
+      expect(read(root, { to: ref }).messages.map(m => m.id)).toEqual(['t3', 't2', 't1']);
+    }
+    expect(read(root, { to: 'atlas' })).toMatchObject({ matched: 3 });
+    // --to decides on the recipient only: t4 is sent by atlas but addressed to
+    // claude-1, so to atlas keeps atlas's three inbound rows. agent claude-1
+    // narrows that to the two rows claude-1 sent atlas — under both the agent:
+    // address and the alias label.
+    expect(read(root, { agent: 'claude-1', to: 'atlas' }).messages.map(m => m.id)).toEqual(['t2', 't1']);
+    // An unregistered agent: ref keeps literal address matching: only t4's own
+    // agent:claude-1 label answers, never the identity-less name claude-1.
+    expect(read(root, { to: 'agent:claude-1' }).messages.map(m => m.id)).toEqual(['t4']);
+    // The literal non-identity label matches only its own address.
+    expect(read(root, { to: 'leaders' }).messages.map(m => m.id)).toEqual(['t5']);
+    // It composes with the other filters; matched counts only accepted rows
+    // and limit caps the page, not the count.
+    expect(read(root, { to: 'atlas', contains: 'alias label' })).toMatchObject({ matched: 1, messages: [{ id: 't2' }] });
+    expect(read(root, { to: 'atlas', from: 'grok-3' }).messages.map(m => m.id)).toEqual(['t3']);
+    expect(read(root, { to: 'atlas', limit: 1 })).toMatchObject({ matched: 3, messages: [{ id: 't3' }] });
+    // An unresolvable ref matches only its literal address — none here, so
+    // the page is empty, not an error.
+    expect(read(root, { to: 'nobody' })).toMatchObject({ matched: 0, messages: [] });
+    // A case-variant of a registered handle or alias resolves to no identity:
+    // it keeps only the literal address match — 'Atlas' and 'DEVIN-CLOUD'
+    // name no registered label, so both pages are empty.
+    expect(read(root, { to: 'Atlas' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { to: 'DEVIN-CLOUD' })).toMatchObject({ matched: 0, messages: [] });
+    // A damaged registry reads unavailable: the filter falls back to strict
+    // label matching — the literal address decides, never the identity's set.
+    writeFileSync(join(root, 'agent-identities', 'registry.json'), '{"broken"', { mode: 0o600 });
+    expect(read(root, { to: 'atlas' }).messages.map(m => m.id)).toEqual(['t3']);
+    expect(read(root, { to: 'agent:atlas' }).messages.map(m => m.id)).toEqual(['t1']);
+    expect(read(root, { to: 'devin-cloud' }).messages.map(m => m.id)).toEqual(['t2']);
+  });
+
+  it('parses --to as a printable routing label and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ to: 'atlas' })).toEqual({ ok: true, query: { to: 'atlas' } });
+    expect(parseAgentMessagesQuery({ to: 'leaders', kind: 'ask', limit: '5' })).toEqual({ ok: true, query: { kind: 'ask', to: 'leaders', limit: 5 } });
+    expect(parseAgentMessagesQuery({ to: 'has space' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ to: '' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ to: 'x'.repeat(129) }).ok).toBe(false);
+  });
+
   it('filters to envelopes citing one id through their own inReplyTo field', () => {
     const root = store();
     post(root, T0, { id: 'q1', from: 'a', to: 'b', body: { kind: 'note', text: 'can you review the parser?' } });
@@ -725,9 +827,103 @@ describe('phm messages projection', () => {
     expect(parseAgentMessagesQuery({ id: 'x'.repeat(129) }).ok).toBe(false);
   });
 
+  it('filters to bodies carrying that exact kind discriminator', () => {
+    const root = store();
+    post(root, T0, { id: 'n1', from: 'a', to: 'b', body: { kind: 'note', text: 'a note' } });
+    post(root, T0 + 1_000, { id: 'w1', from: 'a', to: 'b',
+      body: { kind: 'work.post', jobId: 'RQ-BK1', title: 'Fix the parser', repo: 'a/b',
+        provider: 'devin', claimKeys: ['repo:a/b'] } });
+    // The discriminator falls back through protocol.kind to type/schema the
+    // same way busBodyKind reads it — the match is the raw body's own field.
+    post(root, T0 + 2_000, { id: 'p1', from: 'a', to: 'b',
+      body: { protocol: { version: 1, kind: 'status' }, text: 'v1 wrapped' } });
+    post(root, T0 + 3_000, { id: 't1', from: 'a', to: 'b', body: { type: 'guardian-drain.v1', text: 'drain' } });
+    post(root, T0 + 4_000, { id: 's1', from: 'a', to: 'b', body: { schema: 'planner-cycle-result.v1', text: 'cycle' } });
+    // Case, padding, kindless bodies and non-string discriminators never match.
+    post(root, T0 + 5_000, { id: 'x1', from: 'a', to: 'b', body: { kind: 'Note', text: 'wrong case' } });
+    post(root, T0 + 6_000, { id: 'x2', from: 'a', to: 'b', body: { kind: ' note ', text: 'padded' } });
+    post(root, T0 + 7_000, { id: 'x3', from: 'a', to: 'b', body: { text: 'kindless reply', inReplyTo: 'n1' } });
+    post(root, T0 + 8_000, { id: 'x4', from: 'a', to: 'b', body: { kind: 42, text: 'numeric kind' } });
+    const hits = read(root, { bodyKind: 'work.post' });
+    expect(hits.messages.map(m => m.id)).toEqual(['w1']);
+    expect(hits.matched).toBe(1);
+    // Every discriminator source the shared read honors lists under its own
+    // value; an unrecognized printable value is an honest empty page.
+    expect(read(root, { bodyKind: 'note' }).messages.map(m => m.id)).toEqual(['n1']);
+    expect(read(root, { bodyKind: 'status' }).messages.map(m => m.id)).toEqual(['p1']);
+    expect(read(root, { bodyKind: 'guardian-drain.v1' }).messages.map(m => m.id)).toEqual(['t1']);
+    expect(read(root, { bodyKind: 'planner-cycle-result.v1' }).messages.map(m => m.id)).toEqual(['s1']);
+    expect(read(root, { bodyKind: 'never-seen' })).toMatchObject({ matched: 0, messages: [] });
+    // --body-kind composes with the other filters; matched counts only the
+    // rows every filter accepts and limit caps the page, not the count.
+    expect(read(root, { bodyKind: 'note', agent: 'a' }).messages.map(m => m.id)).toEqual(['n1']);
+    expect(read(root, { bodyKind: 'work.post', contains: 'missing' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { bodyKind: 'note', limit: 1 })).toMatchObject({ matched: 1, messages: [{ id: 'n1' }] });
+  });
+
+  it('parses --body-kind as a printable discriminator and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ bodyKind: 'work.post' })).toEqual({ ok: true, query: { bodyKind: 'work.post' } });
+    expect(parseAgentMessagesQuery({ bodyKind: 'wake', kind: 'reply', limit: '5' })).toEqual({ ok: true, query: { bodyKind: 'wake', kind: 'reply', limit: 5 } });
+    expect(parseAgentMessagesQuery({ bodyKind: 'has space' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ bodyKind: '' }).ok).toBe(false);
+    expect(parseAgentMessagesQuery({ bodyKind: 'x'.repeat(129) }).ok).toBe(false);
+  });
+
+  it('filters to the work.result receipts reporting that outcome', () => {
+    const root = store();
+    const result = (id: string, at: number, outcome: string, jobId = 'RQ-RES1') => post(root, at,
+      { id, from: 'agent:worker-1', to: 'agent:leader',
+        body: { kind: 'work.result', jobId, claimKey: `job:${jobId}`, queueId: 'peer-work-0123456789abcdef0123456789abcdef',
+          receiptId: 'pw-0123456789abcdef0123456789abcdef', outcome, reason: 'done' } });
+    result('r1', T0, 'failed');
+    result('r2', T0 + 1_000, 'complete');
+    // A job that failed then recovered keeps both receipts on the timeline:
+    // the feed's --result sees only the newest, this read sees every one.
+    result('r3', T0 + 2_000, 'failed', 'RQ-RES2');
+    result('r4', T0 + 3_000, 'admitted');
+    result('r5', T0 + 4_000, 'reserved');
+    // Every other outcome-shaped body stays out: a work.release reports its
+    // own released/completed vocabulary, a note's outcome field is not a
+    // result receipt, and a work.result with no provable outcome never
+    // matches — the match is the raw body's own kind-scoped field.
+    post(root, T0 + 5_000, { id: 'rel1', from: 'agent:worker-1', to: 'agent:leader',
+      body: { kind: 'work.release', claimKey: 'job:RQ-RES1', token: 'tok-1', outcome: 'released' } });
+    post(root, T0 + 6_000, { id: 'rel2', from: 'agent:worker-1', to: 'agent:leader',
+      body: { kind: 'work.release', claimKey: 'job:RQ-RES2', token: 'tok-2', outcome: 'completed' } });
+    post(root, T0 + 7_000, { id: 'n1', from: 'agent:worker-1', to: 'agent:leader',
+      body: { kind: 'note', text: 'failed again', outcome: 'failed' } });
+    post(root, T0 + 8_000, { id: 'r6', from: 'agent:worker-1', to: 'agent:leader',
+      body: { kind: 'work.result', jobId: 'RQ-RES3', claimKey: 'job:RQ-RES3',
+        queueId: 'peer-work-0123456789abcdef0123456789abcdef', receiptId: 'pw-0123456789abcdef0123456789abcdef' } });
+    post(root, T0 + 9_000, { id: 'r7', from: 'agent:worker-1', to: 'agent:leader',
+      body: { kind: 'work.result', jobId: 'RQ-RES4', claimKey: 'job:RQ-RES4',
+        queueId: 'peer-work-0123456789abcdef0123456789abcdef', receiptId: 'pw-0123456789abcdef0123456789abcdef', outcome: 'Failed' } });
+    const hits = read(root, { result: 'failed' });
+    expect(hits.messages.map(m => m.id)).toEqual(['r3', 'r1']);
+    expect(hits.matched).toBe(2);
+    expect(read(root, { result: 'complete' }).messages.map(m => m.id)).toEqual(['r2']);
+    expect(read(root, { result: 'admitted' }).messages.map(m => m.id)).toEqual(['r4']);
+    expect(read(root, { result: 'reserved' }).messages.map(m => m.id)).toEqual(['r5']);
+    // --result composes with the other filters; matched counts only the rows
+    // every filter accepts and limit caps the page, not the count.
+    expect(read(root, { result: 'failed', job: 'RQ-RES2' }).messages.map(m => m.id)).toEqual(['r3']);
+    expect(read(root, { result: 'failed', bodyKind: 'work.result', limit: 1 }))
+      .toMatchObject({ matched: 2, messages: [{ id: 'r3' }] });
+    expect(read(root, { result: 'failed', contains: 'missing' })).toMatchObject({ matched: 0, messages: [] });
+  });
+
+  it('parses --result against the work-result outcome enum and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ result: 'failed' })).toEqual({ ok: true, query: { result: 'failed' } });
+    expect(parseAgentMessagesQuery({ result: 'complete', kind: 'reply', limit: '5' }))
+      .toEqual({ ok: true, query: { result: 'complete', kind: 'reply', limit: 5 } });
+    for (const bad of ['released', 'completed', 'Failed', 'has space', '']) {
+      expect(parseAgentMessagesQuery({ result: bad }).ok).toBe(false);
+    }
+  });
+
   it('serves the same read at GET /api/verse/agent-bus/messages', async () => {
     const calls: unknown[] = [];
-    const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, skipped: 0 }; } });
+    const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 }; } });
     const ctx = { readSession: { expiresAt: Date.now() + 60_000 } } as never;
     const send = async (url: string) => {
       let status = 0, body = '';
@@ -735,12 +931,13 @@ describe('phm messages projection', () => {
       const handled = await api(ctx, { url, headers: {} } as never, res, url.split('?')[0]!, 'GET');
       return { handled, status: status || (res as { statusCode: number }).statusCode, body };
     };
-    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&limit=5');
+    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&limit=5');
     expect(ok.handled).toBe(true);
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.body)).toMatchObject({ schema: 'agent-messages.v1' });
-    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2' }]);
+    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed' }]);
     expect((await send('/api/verse/agent-bus/messages?limit=0')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?topic=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?kind=chatter')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?before=never')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?before=1h&before=2h')).status).toBe(400);
@@ -752,9 +949,44 @@ describe('phm messages projection', () => {
     expect((await send('/api/verse/agent-bus/messages?excludeFrom=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?inReplyTo=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?id=has%20space')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?bodyKind=has%20space')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?result=released')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?id=a&id=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?from=a&from=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?excludeFrom=a&excludeFrom=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?after=1')).status).toBe(400);
+  });
+});
+
+describe('phm messages --frame', () => {
+  it('prints the timeline as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const { cmdMessages } = await import('../src/cli/messages.js');
+    const root = store();
+    post(root, T0, { id: 'f1', from: 'agent:atlas', to: 'agent:nova', body: { kind: 'note', text: 'ship the parser fix' } });
+    const options = { root, now: () => T0 + 60_000 };
+    // --text prints the bare framed block; a bad cli is a usage error.
+    const text: string[] = [], errs: string[] = [];
+    expect(await cmdMessages(['--frame', 'claude', '--text'], t => text.push(t), t => errs.push(t), options)).toBe(0);
+    const block = text.join('\n');
+    expect(block).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).toContain('ship the parser fix');
+    expect(block).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).not.toContain('"schema"');
+    expect(await cmdMessages(['--frame', 'gemini'], () => {}, t => errs.push(t), options)).toBe(2);
+    expect(await cmdMessages(['--frame'], () => {}, t => errs.push(t), options)).toBe(2);
+    expect(await cmdMessages(['--frame', 'claude', '--frame', 'grok'], () => {}, t => errs.push(t), options)).toBe(2);
+    // Default JSON output carries the block as `framed` beside the projection.
+    const json: string[] = [];
+    expect(await cmdMessages(['--frame', 'codex'], t => json.push(t), () => {}, options)).toBe(0);
+    const parsed = JSON.parse(json.join('\n')) as { schema: string; framed: string };
+    expect(parsed.schema).toBe('agent-messages.v1');
+    expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(parsed.framed).toContain('ship the parser fix');
+    // A verified-missing store frames its own state line, never an invented page.
+    const missing = store();
+    const missingOut: string[] = [];
+    expect(await cmdMessages(['--frame', 'claude', '--text'], t => missingOut.push(t), () => {}, { root: missing, now: () => T0 + 60_000 })).toBe(0);
+    expect(missingOut.join('\n')).toContain('No agent messages.');
+    expect(missingOut.join('\n')).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
   });
 });

@@ -39,7 +39,7 @@ it.each(['missing', 'corrupt'] as const)('keeps a withdrawn task historical afte
   else writeFileSync(queuePath, '{FAKE_BROKEN_QUEUE');
 
   const degraded = await read();
-  expect(degraded).toMatchObject({ sourceState: 'ok', ledgerState: 'present', matched: true,
+  expect(degraded).toMatchObject({ sourceState: 'ok', ledgerState: 'present', matched: 1,
     queueState: loss === 'missing' ? 'ok' : 'unavailable' });
   expect(degraded.tasks).toHaveLength(1);
   expect(degraded.tasks![0]).toMatchObject({ jobId: input.jobId, state: 'cancelled',

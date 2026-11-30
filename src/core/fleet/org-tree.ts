@@ -3,8 +3,9 @@
  * jobs. `phm org` prints it and the Fleet map renders it; both read this file.
  * Pure. A fact no source reported is `null` (shown as "unknown"), never 0.
  */
-import type { FleetLaneState } from './fleet-types.js';
-import { ORG_LANES, type FleetOrgMap } from './org-map.js';
+import type { FleetLiveLaneState } from './fleet-types.js';
+import type { FleetReplicaSource } from './fleet-replica.js';
+import type { FleetOrgMap } from './org-map.js';
 import type { ProviderName } from './provider.js';
 import type { ResourceLedgerV1 } from './runs-resource-ledger.js';
 import type { FleetRunsDirState } from './runs-dir-state.js';
@@ -13,7 +14,7 @@ import type { LeaderSeatReport } from './leader-seat.js';
 import type { LaneHealth } from './lane-badge.js';
 
 /** A job or lane counts as live when something happened within this window. */
-export const ORG_LIVE_WINDOW_MS = 5 * 60_000;
+const ORG_LIVE_WINDOW_MS = 5 * 60_000;
 /** A planner is quiet after this long without a sign; the same 90 minutes `phm fleet brains` uses. */
 export const ORG_PLANNER_QUIET_MS = 90 * 60_000;
 type Health = 'healthy' | 'missing' | 'degraded' | 'unknown';
@@ -41,6 +42,8 @@ export interface OrgTreeJob {
 }
 export interface OrgTreeLane {
   lane: string; provider: ProviderName;
+  machine?: string;
+  source?: FleetReplicaSource;
   /** The model its jobs share, else the lane's newest launch; null when neither is known. */
   model: string | null;
   state: OrgState; doing: string; heldReason: string | null;
@@ -64,6 +67,7 @@ export interface OrgTreePlanner {
 }
 export interface FleetOrgTree {
   schema: 'fleet.org.v1';
+  source?: FleetReplicaSource;
   /** Bumped only when a field is removed or changes meaning; new fields do not bump it. */
   version: 1;
   leaderSeat?: LeaderSeatReport;
@@ -87,7 +91,7 @@ export interface OrgTreeInputs {
   /** Pool usage (`readResourceLedger`). */
   usage?: ResourceLedgerV1 | null;
   /** In-app engine lanes; used for a lane the dispatcher does not report. */
-  engineLanes?: readonly FleetLaneState[] | null;
+  engineLanes?: readonly FleetLiveLaneState[] | null;
   /** Each lane's newest launch (`getLaneModelSnapshot`). */
   models?: LaneModelSnapshot | null;
   /** Each lane's health verdict (`getFleetLaneSnapshot`); a lane with none reads `health: null`. */
@@ -166,7 +170,8 @@ export function fleetOrgTree(map: FleetOrgMap, inputs: OrgTreeInputs = {}): Flee
   const healths = new Map(inputs.laneHealth?.map(row => [row.lane, row.health ?? null]));
   const launches = new Map(inputs.models?.lanes.map(row => [row.lane, row.lastLaunch?.model ?? null]));
   const lanes = map.nodes.filter(node => node.kind === 'lane').map((node): OrgTreeLane => {
-    const row = laneCounts.get(node.label), pool = usageRows.get(node.label), engine = engines.get(node.label);
+    const lane = node.lane ?? node.label;
+    const row = laneCounts.get(lane), pool = usageRows.get(lane), engine = engines.get(lane);
     const jobs = map.nodes.filter(job => job.kind === 'job' && parent.get(job.id) === node.id).map((job): OrgTreeJob => {
       const startedAt = job.startedAt ?? null, event = lastEvent(job.jobId!);
       const last = event ? { at: event.at, kind: event.kind } : startedAt ? { at: startedAt, kind: 'started' } : null;
@@ -183,16 +188,14 @@ export function fleetOrgTree(map: FleetOrgMap, inputs: OrgTreeInputs = {}): Flee
     const state: OrgState = held ? 'held' : (running ?? 0) > 0 || live > 0 ? 'running' : running === 0 || (jobsKnown && !jobs.length) ? 'idle' : 'unknown';
     const models = [...new Set(jobs.map(job => job.model))];
     const target = row ? row.target : count(pool?.target) ?? count(engine?.slots);
-    return { lane: node.label, provider: node.provider,
-      model: (models.length === 1 ? models[0] : null) ?? launches.get(node.label) ?? null, state,
+    return { lane, provider: node.provider,
+      model: (models.length === 1 ? models[0] : null) ?? launches.get(lane) ?? null, state,
       doing: laneDoing(state, row?.heldReason ?? null, target, queued, running || live),
-      heldReason: row?.heldReason ?? null, running, target, queued, held, health: healths.get(node.label) ?? null,
+      heldReason: row?.heldReason ?? null, running, target, queued, held, health: healths.get(lane) ?? null,
       usage: { usedPct: count(pool?.usedPct), asOf: pool ? pool.observation?.asOf ?? usage?.asOf ?? null : null, resetAt: pool?.resetAt ?? null },
       jobs };
   });
-  const rank = (lane: string) => { const index = (ORG_LANES as readonly string[]).indexOf(lane); return index < 0 ? ORG_LANES.length : index; };
-  lanes.sort((a, b) => rank(a.lane) - rank(b.lane) || (a.lane < b.lane ? -1 : 1));
-
+  lanes.sort((a, b) => a.lane < b.lane ? -1 : a.lane > b.lane ? 1 : 0);
   const leader = map.nodes.find(node => node.kind === 'leader');
   const messages = map.sources.messages !== 'available' ? null : map.edges.filter(edge => edge.kind === 'message')
     .map(edge => ({ from: label.get(edge.from) ?? 'unknown', to: label.get(edge.to) ?? 'unknown', count: edge.count ?? null, ...(edge.lastAt ? { lastAt: edge.lastAt } : {}) }))
@@ -232,18 +235,21 @@ const shown = (value: number | null) => value === null ? 'unknown' : String(valu
 export function orgLaneCounts(lane: OrgTreeLane): string {
   return `${shown(lane.running)} running of ${shown(lane.target)}, ${shown(lane.queued)} queued${lane.held ? ', held' : ''}`;
 }
-export function orgLaneUsage(lane: OrgTreeLane, now: number): string {
+function orgLaneUsage(lane: OrgTreeLane, now: number): string {
   return lane.usage.usedPct === null ? 'usage unknown' : `usage ${Math.round(lane.usage.usedPct)}% (measured ${orgAgo(lane.usage.asOf, now)})`;
 }
 
 export function renderOrgTreeText(tree: FleetOrgTree, now = Date.now()): string {
   const { dispatcher } = tree.leader;
   const lines = [`${tree.leader.label}: ${tree.leader.state}. ${tree.leader.doing}. Dispatcher ${dispatcher.paused === null ? 'state unknown' : dispatcher.paused ? 'paused' : 'running'}, last tick ${orgAgo(dispatcher.lastTick, now)}.`];
+  if (tree.source) lines.push(`Source: ${tree.source.machine ?? 'unknown'} (${tree.source.via}), as of ${tree.source.asOf ?? 'unknown'}${tree.source.reason ? `; ${tree.source.reason}` : ''}.`);
   if (tree.planners) lines.push('  Planners:', ...tree.planners.map(row => `    ${row.label}: ${row.state}. ${row.doing}. Last sign ${orgAgo(row.lastActivityAt, now)}.`));
+  if (!tree.lanes.length) lines.push(tree.jobsKnown ? '  No lanes reported.' : '  No lanes reported; jobs unknown.');
   for (const lane of tree.lanes) {
     // A bare "Idle" would only repeat the state word.
-    const why = lane.state === 'held' || (lane.state === 'idle' && lane.doing !== 'Idle') ? `${lane.doing}. ` : '';
-    lines.push(`  ${lane.lane} (${lane.provider}, ${lane.model ?? 'model unknown'}): ${lane.state}. ${why}${orgLaneCounts(lane)}, ${orgLaneUsage(lane, now)}`);
+    const why = lane.source || lane.state === 'held' || (lane.state === 'idle' && lane.doing !== 'Idle') ? `${lane.doing}. ` : '';
+    const machine = lane.source && lane.machine ? ` @ ${lane.machine} (as of ${lane.source.asOf ?? 'unknown'})` : '';
+    lines.push(`  ${lane.lane}${machine} (${lane.provider}, ${lane.model ?? 'model unknown'}): ${lane.state}. ${why}${orgLaneCounts(lane)}, ${orgLaneUsage(lane, now)}`);
     if (!lane.jobs.length) lines.push(tree.jobsKnown ? '    idle' : '    jobs unknown');
     for (const job of lane.jobs) {
       const live = orgLive(job.lastActivityAt, now);
