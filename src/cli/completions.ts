@@ -165,7 +165,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   lanes: ['pool', 'held', 'yield', 'caps', 'pressure', 'fit', 'health', 'route', '--json', '--help'],
   worker: ['setup', 'status'],
   prs: ['triage'],
-  pr: ['resolve-conflicts', '--repo', '--pr', '--limit', '--root', '--out', '--allowlist', '--apply', '--json'],
+  pr: ['recut-check', 'resolve-conflicts', '--repo', '--pr', '--limit', '--root', '--out', '--allowlist', '--apply', '--json'],
   fleet: [
     'status', 'session', 'watch', 'events', 'lanes', 'lane-slots', 'direction', 'init', 'pause', 'resume', 'doctor',
     'automerge-canary', 'receipt', 'evidence', 'scorecard', 'oversight',
@@ -189,7 +189,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'mission', 'needs', 'needs-answer', 'needs-resolve', 'orchestrate', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
     'output-eval', 'outside-outcomes', 'owner-history', 'owner-pull', 'pace', 'peer-ledger', 'pool-reach', 'pools', 'profile', 'proof',
     'publication-evidence', 'pulse', 'queue-age', 'queue-counts', 'queue-latency', 'queue-parked', 'queue-repeats',
-    'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'red-merges', 'release-chain',
+    'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-chain',
     'republish', 'resources', 'restock', 'returns-check', 'review-pick', 'roster', 'router-weights',
     'runtime', 'runtime-identity', 'self-tick', 'slack-trace', 'starved', 'status-api',
     'stranded', 'stray-slots', 'stray-stop', 'stuck',
