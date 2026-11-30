@@ -360,7 +360,10 @@ fail JSON parsing or the observation contract — are skipped and counted in
 `journal.skipped`, a verified count absent on clean, missing and unreadable
 reads; a nonzero count means the read is `degraded` and every journal-derived
 count covers verified rows only, so the all-ignored `next` step is not
-claimed over it either. `map` prints the
+claimed over it either. The send-store reader reports `replies.sendsSkipped`
+when it skips damaged receipt rows. The trace calls this field `sendsSkipped`.
+Skipped rows leave reply coverage partial. Structural damage leaves the
+per-row count unknown and reports the store as degraded. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no

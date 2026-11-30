@@ -372,10 +372,11 @@ const readFleetPoolReach = (read: () => Promise<unknown> = async () => readPoolR
 /** Slack reply binding: the `replies` section of the offline bridge status plus its `at`. */
 async function readSlackRepliesEvidence() {
   const status = buildSlackBridgeStatus();
-  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample } = status.replies;
+  const { state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample, sendsSkipped } = status.replies;
   return { asOf: status.at, state, answered, unanswered, oldestUnansweredAt, uncertainSends, unverified, uncertainRequests, rejected, futureDated, unansweredSample, busFailed, busFailedSample,
     ...(status.journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
-    ...(status.journal.skipped !== undefined ? { journalSkipped: status.journal.skipped } : {}) };
+    ...(status.journal.skipped !== undefined ? { journalSkipped: status.journal.skipped } : {}),
+    ...(sendsSkipped !== undefined ? { sendsSkipped } : {}) };
 }
 
 /** Bounded Slack-replies read. A throw or timeout is reported as status
@@ -1296,7 +1297,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_slack_replies',
-      description: 'Read the Slack reply binding: which ingested Slack requests have a same-thread `sent` receipt (answered) and which do not (unanswered), with state, oldestUnansweredAt, uncertainSends, rejected, futureDated, a capped unansweredSample (channelId, threadTs, messageTs, at) and asOf, from the same replies section as the Slack bridge status. Lets an agent tell RECEIVED from answered. Evidence only; it grants no send, dispatch or merge authority, and an `attempted` send is never counted as an answer. The read is time-bounded: a throw or timeout returns { status: "unknown", reason } and never an invented answered or unanswered count. Takes no arguments: no caller root, path or cwd is accepted, and the tool never writes anything.',
+      description: 'Read the Slack reply binding: which ingested Slack requests have a same-thread `sent` receipt (answered) and which do not (unanswered), with state, oldestUnansweredAt, uncertainSends, rejected, futureDated, a capped unansweredSample (channelId, threadTs, messageTs, at), and asOf. When the send-store parser skips damaged rows, sendsSkipped reports their count and reply binding covers the verified receipts. This is the replies section of Slack bridge status. Lets an agent tell RECEIVED from answered. Evidence only; it grants no send, dispatch or merge authority, and an `attempted` send is never counted as an answer. The read is time-bounded: a throw or timeout returns { status: "unknown", reason } and never an invented answered or unanswered count. Takes no arguments: no caller root, path or cwd is accepted, and the tool never writes anything.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations,
     },

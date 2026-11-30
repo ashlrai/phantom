@@ -61,6 +61,8 @@ export interface SlackRequestTraceRead extends SlackRequestTrace {
    * nonzero. Present only when at least one row was skipped.
    */
   journalSkipped?: number;
+  /** Damaged send-store rows skipped during parsing. Reply binding covers the verified receipts. */
+  sendsSkipped?: number;
 }
 
 export interface SlackRequestTraceOptions {
@@ -158,5 +160,6 @@ export function readSlackRequestTrace(options: SlackRequestTraceOptions = {}): S
     sources: { journal: journal.state, sends: sends.state },
     ...(journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
     ...((journal.skipped ?? 0) > 0 ? { journalSkipped: journal.skipped } : {}),
+    ...(sends.skipped !== undefined ? { sendsSkipped: sends.skipped } : {}),
   };
 }

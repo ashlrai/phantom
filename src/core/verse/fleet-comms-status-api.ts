@@ -217,6 +217,7 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
       sample: { channelId: string; threadTs: string; at: string }[];
       journalProjectionOmitted?: true;
       journalSkipped?: number;
+      sendsSkipped?: number;
     } | null = null;
     let slackRepliesSource: 'healthy' | 'degraded' = 'healthy';
     try {
@@ -241,6 +242,7 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
           .map(row => ({ channelId: row.channelId, threadTs: row.threadTs, at: row.at })),
         ...(read.journalProjectionOmitted === true ? { journalProjectionOmitted: true as const } : {}),
         ...(read.journalSkipped !== undefined ? { journalSkipped: read.journalSkipped } : {}),
+        ...(r.sendsSkipped !== undefined ? { sendsSkipped: r.sendsSkipped } : {}),
       };
     } catch {
       slackRepliesSource = 'degraded';
