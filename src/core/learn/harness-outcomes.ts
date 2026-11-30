@@ -23,35 +23,73 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-/** Pure: journal rows (any order) → one row per harness version seen in the window. */
+/** Pure: journal rows (any order) → one row per harness version seen in the as-of window. */
 export function projectHarnessOutcomes(rows: readonly FleetJournalRecord[], now: Date = new Date()): HarnessOutcomesV1 {
-  const sinceMs = now.getTime() - HARNESS_OUTCOMES_WINDOW_DAYS * DAY_MS;
+  const nowMs = now.getTime();
+  const sinceMs = nowMs - HARNESS_OUTCOMES_WINDOW_DAYS * DAY_MS;
 
-  // Proposal → time of its merge; a later revert un-merges it.
-  const mergedAt = new Map<string, number>();
-  const landings = rows
-    .filter((r): r is Extract<FleetJournalRecord, { type: 'landing' }> => r.type === 'landing' && !!r.proposalId)
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  for (const l of landings) {
-    if (l.kind === 'merge') mergedAt.set(l.proposalId!, Date.parse(l.at));
-    else mergedAt.delete(l.proposalId!);
+  type DispatchRow = Extract<FleetJournalRecord, { type: 'dispatch' }>;
+  type DispatchEvent = { key: number; row: DispatchRow; at: number };
+  type JournalEvent =
+    | { type: 'dispatch'; at: number; order: number; dispatch: DispatchEvent }
+    | { type: 'landing'; at: number; order: number; row: Extract<FleetJournalRecord, { type: 'landing' }> };
+
+  const events: JournalEvent[] = [];
+  const dispatches = new Map<number, DispatchEvent>();
+  let nextDispatchKey = 0;
+  rows.forEach((row, order) => {
+    const at = Date.parse(row.at);
+    if (!Number.isFinite(at) || at > nowMs) return;
+    if (row.type === 'dispatch') {
+      if (!row.dispatched) return;
+      const dispatch = { key: nextDispatchKey++, row, at };
+      dispatches.set(dispatch.key, dispatch);
+      events.push({ type: 'dispatch', at, order, dispatch });
+    } else if (row.proposalId) {
+      events.push({ type: 'landing', at, order, row });
+    }
+  });
+  events.sort((a, b) => a.at - b.at || a.order - b.order);
+
+  // A merge is caused by the latest real dispatch before it. A revert clears
+  // that outcome; a redispatch does not inherit a merge that preceded it.
+  const latestDispatch = new Map<string, number>();
+  const credited = new Map<string, { dispatchKey: number; mergedAt: number }>();
+  for (const event of events) {
+    if (event.type === 'dispatch') {
+      if (event.dispatch.row.proposalId) latestDispatch.set(event.dispatch.row.proposalId, event.dispatch.key);
+      continue;
+    }
+    const proposalId = event.row.proposalId!;
+    if (event.row.kind === 'revert') {
+      credited.delete(proposalId);
+      continue;
+    }
+    const dispatchKey = latestDispatch.get(proposalId);
+    if (dispatchKey !== undefined) credited.set(proposalId, { dispatchKey, mergedAt: event.at });
   }
 
   const groups = new Map<string | null, { dispatches: number; merges: number; costs: number[]; mergeMs: number[] }>();
-  for (const row of rows) {
-    if (row.type !== 'dispatch' || !row.dispatched || row.harnessVersionId === undefined) continue;
-    const at = Date.parse(row.at);
-    if (!Number.isFinite(at) || at <= sinceMs) continue;
-    let g = groups.get(row.harnessVersionId);
-    if (!g) groups.set(row.harnessVersionId, (g = { dispatches: 0, merges: 0, costs: [], mergeMs: [] }));
+  const groupFor = (versionId: string | null) => {
+    let g = groups.get(versionId);
+    if (!g) groups.set(versionId, (g = { dispatches: 0, merges: 0, costs: [], mergeMs: [] }));
+    return g;
+  };
+  const inWindow = (dispatch: DispatchEvent) => dispatch.at > sinceMs && dispatch.row.harnessVersionId !== undefined;
+
+  for (const dispatch of dispatches.values()) {
+    if (!inWindow(dispatch)) continue;
+    const g = groupFor(dispatch.row.harnessVersionId!);
     g.dispatches += 1;
     // Zero spend means unmetered here, not free.
-    if (typeof row.spentUsd === 'number' && Number.isFinite(row.spentUsd) && row.spentUsd > 0) g.costs.push(row.spentUsd);
-    const merged = row.proposalId ? mergedAt.get(row.proposalId) : undefined;
-    if (merged !== undefined && Number.isFinite(merged)) {
-      g.merges += 1;
-      if (merged >= at) g.mergeMs.push(merged - at);
-    }
+    if (typeof dispatch.row.spentUsd === 'number' && Number.isFinite(dispatch.row.spentUsd) && dispatch.row.spentUsd > 0) g.costs.push(dispatch.row.spentUsd);
+  }
+  for (const credit of credited.values()) {
+    const dispatch = dispatches.get(credit.dispatchKey);
+    if (!dispatch || !inWindow(dispatch)) continue;
+    const g = groupFor(dispatch.row.harnessVersionId!);
+    g.merges += 1;
+    if (credit.mergedAt >= dispatch.at) g.mergeMs.push(credit.mergedAt - dispatch.at);
   }
 
   const out: HarnessOutcomeRowV1[] = [...groups].map(([versionId, g]) => ({

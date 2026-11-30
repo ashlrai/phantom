@@ -45,6 +45,36 @@ describe('projectHarnessOutcomes', () => {
     expect(projectHarnessOutcomes([], NOW).rows).toEqual([]);
   });
 
+  it('uses the as-of end of the report window', () => {
+    const out = projectHarnessOutcomes([
+      dispatch({ proposalId: 'future-merge', harnessVersionId: 'h-now', at: at(10) }),
+      landing('future-merge', -1),
+      dispatch({ proposalId: 'future-revert', harnessVersionId: 'h-now', at: at(10) }),
+      landing('future-revert', 9),
+      landing('future-revert', -1, 'revert'),
+      dispatch({ proposalId: 'future-dispatch', harnessVersionId: 'h-future', at: at(-1) }),
+      landing('future-dispatch', -0.5),
+    ], NOW);
+    expect(out.rows).toEqual([
+      { versionId: 'h-now', dispatches: 2, merges: 1, mergeRate: 1 / 2, medianCostUsd: null, medianWallMs: 3_600_000 },
+    ]);
+  });
+
+  it('credits a merge to the latest dispatch before it, not a later redispatch', () => {
+    const out = projectHarnessOutcomes([
+      dispatch({ proposalId: 'merged-before-redispatch', harnessVersionId: 'h-old', at: at(10) }),
+      landing('merged-before-redispatch', 9),
+      dispatch({ proposalId: 'merged-before-redispatch', harnessVersionId: 'h-new', at: at(8) }),
+      dispatch({ proposalId: 'merged-after-redispatch', harnessVersionId: 'h-old', at: at(10) }),
+      dispatch({ proposalId: 'merged-after-redispatch', harnessVersionId: 'h-new', at: at(8) }),
+      landing('merged-after-redispatch', 7),
+    ], NOW);
+    expect(out.rows).toEqual([
+      { versionId: 'h-old', dispatches: 2, merges: 1, mergeRate: 1 / 2, medianCostUsd: null, medianWallMs: 3_600_000 },
+      { versionId: 'h-new', dispatches: 2, merges: 1, mergeRate: 1 / 2, medianCostUsd: null, medianWallMs: 3_600_000 },
+    ]);
+  });
+
   it('reads through the journal reader and survives it failing', async () => {
     const seen: number[] = [];
     const ok = await readHarnessOutcomes(NOW, async (since) => { seen.push(since); return rows; });
