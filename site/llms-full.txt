@@ -29,6 +29,7 @@ Companions install separately; each has its own capabilities and authorization b
 
 Package: `@ashlr/phantom` v3.30.94.
 Package: `@ashlr/phantom` v3.30.62.
+Package: `@ashlr/phantom` v3.30.69.
 Node.js floor: 22.15.0 or newer.
 
 ## Install
