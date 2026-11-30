@@ -132,6 +132,23 @@ describe('readMacApps', () => {
     });
   });
 
+  it('reports the last-action feed coverage: an unreadable or damaged feed leaves lastAction unproven, never "none on record"', async () => {
+    const probe = fixtureProbe({ installed: ['Claude.app'], running: ['Claude.app'] });
+    const unavailable = await readMacApps({ probe, home: HOME, lastActions: () => ({ actions: new Map(), source: 'unavailable', skipped: 0 }) });
+    expect(unavailable.lastActions).toEqual({ source: 'unavailable', skipped: 0 });
+    expect(unavailable.apps.find(a => a.id === 'claude')!.lastAction).toBeNull();
+    expect(formatMacApps(unavailable)).toContain('last actions unproven: the apps feed is unreadable');
+    const damaged = await readMacApps({ probe, home: HOME, lastActions: () => ({ actions: new Map(), source: 'available', skipped: 2 }) });
+    expect(damaged.lastActions).toEqual({ source: 'available', skipped: 2 });
+    expect(formatMacApps(damaged)).toContain('last actions may be incomplete: 2 damaged feed rows skipped');
+    const healthy = await readMacApps({ probe, home: HOME, lastActions: () => ({ actions: new Map(), source: 'missing', skipped: 0 }) });
+    expect(healthy.lastActions).toEqual({ source: 'missing', skipped: 0 });
+    expect(formatMacApps(healthy)).not.toContain('last actions');
+    // The coverage survives the no-probe path too: the feed read is independent of the host probe.
+    const noProbe = await readMacApps({ probe: null, lastActions: () => ({ actions: new Map(), source: 'unavailable', skipped: 0 }) });
+    expect(noProbe.lastActions).toEqual({ source: 'unavailable', skipped: 0 });
+  });
+
   it('none installed: every row is a definite "not installed" with no action', async () => {
     const report = await readMacApps({ probe: fixtureProbe({ installed: [] }), home: HOME });
     expect(report.probe).toBe('ok');

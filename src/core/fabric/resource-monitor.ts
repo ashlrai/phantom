@@ -46,6 +46,7 @@ import { resolveEngineRegistry } from '../run/engine-registry.js';
 import { pinLoopbackHost, validateLocalBaseUrl } from '../run/local-inference.js';
 import { readClaudeUsage } from './claude-usage.js';
 import { fetchClaudeUsageApi } from './usage-api.js';
+import { positiveIntOrNull } from './production-velocity-pending.js';
 import {
   onClaudeRateLimitEventRecorded,
   readLatestClaudeRateLimitEvent,
@@ -121,8 +122,13 @@ let lastCodexHome: string | null = null;
 /** Never resolve an alias into the CMP account, or enumerate that account. */
 function personalCodexHome(raw: unknown = process.env.CODEX_HOME_ALT ?? path.join(os.homedir(), '.codex-2')): string | null {
   if (typeof raw !== 'string' || raw !== raw.trim() || raw.length > 4096 ||
-      !path.isAbsolute(raw) || /[\\\p{Cc}]/u.test(raw) ||
-      raw.split('/').some(part => part === '.codex' || part === '..' || part === '.')) return null;
+      !path.isAbsolute(raw) || /\p{Cc}/u.test(raw)) return null;
+  const windows = path.sep === '\\';
+  if (windows ? !/^[a-z]:[/\\]/i.test(raw) : raw.includes('\\')) return null;
+  const parts = windows ? raw.slice(3).split(/[/\\]/) : raw.split('/');
+  if (parts.some(part => part === '.' || part === '..' || (windows
+    ? part.toLowerCase() === '.codex' || /[:*?"<>|]|[ .]$|~\d/i.test(part)
+    : part === '.codex'))) return null;
   const home = path.resolve(raw);
   if (home === path.parse(home).root) return null;
   // Reject symlinks at every component, including a sessions alias. No realpath
@@ -972,8 +978,8 @@ function senseCodexState(): BackendResourceState {
     lastCodexHome = home;
     if (!home) return fallback();
     const usages = collectCodexSessionUsages({
-      env: { CODEX_HOME: home, CODEX_HOME_ALT: home }, homeDir: os.homedir(),
-    }).map(usage => ({ ...usage, accountId: 'codex-personal', slot: 'secondary' as const }));
+      env: { CODEX_HOME: process.env.CODEX_HOME, CODEX_HOME_ALT: home }, homeDir: os.homedir(),
+    });
     const report = buildCodexResourceReport(usages, [], nowMs).resources[0];
     const usage = usages[0];
     if (!report || !usage) return fallback();
@@ -1013,12 +1019,6 @@ function senseCodexState(): BackendResourceState {
   }
 }
 
-function positiveConcurrentCap(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.max(1, Math.floor(value))
-    : null;
-}
-
 function senseReactiveApiState(
   backend: EngineId,
   cfg: { costPerMTokenOut?: number; maxConcurrent?: number } | undefined,
@@ -1027,7 +1027,7 @@ function senseReactiveApiState(
   const now = new Date().toISOString();
   const backoff = backoffStore.get(backend);
   const costPerMTokenOut = cfg?.costPerMTokenOut ?? defaults.costPerMTokenOut;
-  const maxConcurrent = positiveConcurrentCap(cfg?.maxConcurrent);
+  const maxConcurrent = positiveIntOrNull(cfg?.maxConcurrent);
 
   if (backoff && backoff.until > Date.now()) {
     return {
@@ -1083,7 +1083,7 @@ function senseCredentialedApiState(backend: 'nim' | 'kimi', cfg: unknown, rcfg: 
     const { credentialName, credentialAvailable } = apiCredentialReadiness(backend, typedCfg);
 
     if (!credentialAvailable) {
-      const maxConcurrent = positiveConcurrentCap(resourceCfg?.maxConcurrent);
+      const maxConcurrent = positiveIntOrNull(resourceCfg?.maxConcurrent);
       return {
         backend,
         availability: 'unreachable',
@@ -1103,7 +1103,7 @@ function senseCredentialedApiState(backend: 'nim' | 'kimi', cfg: unknown, rcfg: 
     const override = overrideState(backend, rcfg.overrides?.[backend]);
     if (override) return override;
   } catch {
-    const maxConcurrent = positiveConcurrentCap(resourceCfg?.maxConcurrent);
+    const maxConcurrent = positiveIntOrNull(resourceCfg?.maxConcurrent);
     return {
       backend,
       availability: 'unreachable',

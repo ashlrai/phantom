@@ -6,10 +6,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import { clearTimeout, setTimeout } from 'node:timers';
+import { RESOLVER, updateGraph } from '../scripts/ci-dep-graph.mjs';
 import {
-  classifyPaths, plan, changedPaths, selectRelated, selectFallback, TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS,
+  classifyPaths, plan, changedPaths, selectRelated, selectFallback, selectSmoke, loadSmokeSet, masterUnion,
+  TIER1_TESTS, MAX_RELATED_TESTS, FALLBACK_SHARDS, SMOKE_SCHEMA,
 } from '../scripts/ci-fast-select.mjs';
-import { failedTestFiles, shardWorkers } from '../scripts/ci-fast-run.mjs';
+import { commandsFor, failedTestFiles, settleJobs, shardWorkers } from '../scripts/ci-fast-run.mjs';
 import { prNumber, related, attribute } from '../scripts/ci-fast-attribute.mjs';
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -30,6 +33,34 @@ function repo(t, files) {
   const commit = (message, map = {}) => { write(map); sh(dir, 'add', '-A'); sh(dir, 'commit', '-q', '-m', message); return sh(dir, 'rev-parse', 'HEAD'); };
   return { dir, commit, write };
 }
+
+function freshGraph(dir) {
+  const head = sh(dir, 'rev-parse', 'HEAD');
+  const listed = sh(dir, 'ls-files', '-z').split('\0').filter((file) => /^(?:src|test|scripts|desktop)\/.+\.[cm]?[jt]sx?$/.test(file));
+  const entries = listed.map((path) => ({
+    path,
+    hash: sh(dir, 'rev-parse', `HEAD:${path}`),
+    text: readFileSync(join(dir, path), 'utf8'),
+  }));
+  const { graph } = updateGraph(null, entries);
+  graph.commit = head;
+  graph.resolver = RESOLVER;
+  return graph;
+}
+
+function planned(dir, paths, graph = freshGraph(dir)) {
+  return plan({ cwd: dir, paths, graph, base: sh(dir, 'rev-parse', 'HEAD') });
+}
+
+const SMOKE_FILES = {
+  '.github/fast-gate-smoke.json': `${JSON.stringify({
+    schema: 'phantom-fast-gate-smoke.v1',
+    version: 1,
+    tests: ['test/authority-codeowners-310b.test.ts', 'test/authority-tier1-closure-310b.test.ts'],
+  })}\n`,
+  'test/authority-codeowners-310b.test.ts': 'export {};\n',
+  'test/authority-tier1-closure-310b.test.ts': 'export {};\n',
+};
 
 test('docs-only diffs still classify as docs but select the suites that read them', (t) => {
   assert.equal(classifyPaths(['docs/guide.md', 'README.md']).mode, 'docs');
@@ -99,11 +130,14 @@ test('related selection finds changed, name-matched and importing tests', (t) =>
     'test/unrelated.test.ts': "import 'node:fs';\n",
   });
   commit('seed');
-  const r = plan({ cwd: dir, paths: ['src/core/beta.ts', 'test/unrelated.test.ts'] });
+  const r = planned(dir, ['src/core/beta.ts', 'test/unrelated.test.ts']);
   assert.equal(r.mode, 'related');
   assert.deepEqual(r.tests, ['test/unrelated.test.ts', 'test/uses-beta.test.ts']);
-  const named = plan({ cwd: dir, paths: ['src/core/alpha.ts'] });
+  const named = planned(dir, ['src/core/alpha.ts']);
   assert.deepEqual(named.tests, ['test/alpha.test.ts']);
+  const missing = plan({ cwd: dir, paths: ['src/core/alpha.ts'] });
+  assert.equal(missing.mode, 'fallback');
+  assert.match(missing.reason, /dependency graph missing/);
 });
 
 test('dist-bound tests are deferred, not run without a build', (t) => {
@@ -113,7 +147,7 @@ test('dist-bound tests are deferred, not run without a build', (t) => {
     'test/gamma-dist.test.ts': "import './helpers/require-built-dist.js';\nimport '../src/core/gamma.js';\n",
   });
   commit('seed');
-  const r = plan({ cwd: dir, paths: ['src/core/gamma.ts'] });
+  const r = planned(dir, ['src/core/gamma.ts']);
   assert.deepEqual(r.tests, ['test/gamma.test.ts']);
   assert.deepEqual(r.deferred, ['test/gamma-dist.test.ts']);
   assert.ok(!selectFallback({ cwd: dir }).tests.includes('test/gamma-dist.test.ts'));
@@ -137,12 +171,22 @@ test('the native gateway declares its build requirement and stays in the full la
   assert.match(workflow, /run: npm run build[\s\S]*run: npm run test:ci -- \$\{\{ matrix\.test_args \}\}/);
 });
 
-test('a code change that maps to no test never skips: it falls back', (t) => {
-  const { dir, commit } = repo(t, { 'src/core/lonely.ts': 'export {};\n', 'test/one.test.ts': 'export {};\n' });
+test('a code change with no graph falls back, and a fresh graph with no importers runs the smoke set', (t) => {
+  const { dir, commit } = repo(t, {
+    'src/core/lonely.ts': 'export {};\n',
+    'test/one.test.ts': 'export {};\n',
+    ...SMOKE_FILES,
+  });
   commit('seed');
-  const r = plan({ cwd: dir, paths: ['src/core/lonely.ts'] });
-  assert.equal(r.mode, 'fallback');
-  assert.deepEqual(r.tests, ['test/one.test.ts']);
+  const missing = plan({ cwd: dir, paths: ['src/core/lonely.ts'] });
+  assert.equal(missing.mode, 'fallback');
+  assert.ok(missing.tests.includes('test/one.test.ts'));
+  for (const name of TIER1_TESTS) assert.ok(missing.tests.includes(name), `fallback keeps ${name}`);
+  const smoked = planned(dir, ['src/core/lonely.ts']);
+  assert.equal(smoked.mode, 'smoke');
+  assert.match(smoked.reason, /smoke v1/);
+  assert.deepEqual(smoked.tests, [...TIER1_TESTS]);
+  assert.ok(!smoked.tests.includes('test/one.test.ts'));
 });
 
 test('Tier-1 paths always add the named authority tests, even past the cap', (t) => {
@@ -151,7 +195,7 @@ test('Tier-1 paths always add the named authority tests, even past the cap', (t)
   for (let i = 0; i < MAX_RELATED_TESTS + 10; i += 1) files[`test/a-${String(i).padStart(3, '0')}.test.ts`] = "import '../src/core/authority/protected-paths.js';\n";
   const { dir, commit } = repo(t, files);
   commit('seed');
-  const r = plan({ cwd: dir, paths: ['src/core/authority/protected-paths.ts'] });
+  const r = planned(dir, ['src/core/authority/protected-paths.ts']);
   assert.equal(r.mode, 'related');
   for (const name of TIER1_TESTS) assert.ok(r.tests.includes(name), name);
   assert.equal(r.tests.length, MAX_RELATED_TESTS);
@@ -171,11 +215,11 @@ test('a diff touching a recorded Tier-1 closure member selects the closure invar
     'test/authority-tier1-closure-310b.test.ts': 'export {};\n',
   });
   commit('seed');
-  const member = plan({ cwd: dir, paths: ['src/core/fleet/lane-console.ts'] });
+  const member = planned(dir, ['src/core/fleet/lane-console.ts']);
   assert.ok(member.tests.includes('test/authority-tier1-closure-310b.test.ts'), 'closure member diff runs the invariant');
   const snap = plan({ cwd: dir, paths: [snapshot] });
   assert.ok(snap.tests.includes('test/authority-tier1-closure-310b.test.ts'), 'snapshot regen runs the invariant');
-  const other = plan({ cwd: dir, paths: ['src/core/fleet/unrelated.ts'] });
+  const other = planned(dir, ['src/core/fleet/unrelated.ts']);
   assert.ok(!other.tests.includes('test/authority-tier1-closure-310b.test.ts'), 'non-member diff does not');
   const newRoot = plan({ cwd: dir, paths: ['src/core/memory/brand-new.ts'] });
   assert.ok(newRoot.tests.includes('test/authority-tier1-closure-310b.test.ts'), 'a new root-eligible file runs the invariant');
@@ -193,6 +237,57 @@ test('workflow and script edits select their node and m30 tests', (t) => {
   assert.deepEqual(r.node, ['.github/tests/ci-x.test.mjs']);
 });
 
+test('scripts edits select every scripts/*.test.mjs node suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'scripts/nested/deep.test.mjs': 'export {};\n',
+    'scripts/notes.txt': 'notes\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // No stem convention ties a scripts suite to one script, so any scripts/
+  // change runs the whole set — the same rule verify-changed applies.
+  for (const path of ['scripts/foo.mjs', 'scripts/notes.txt', 'scripts/foo.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), ['scripts/foo.test.mjs', 'scripts/nested/deep.test.mjs'], path);
+  }
+  const outside = planned(dir, ['test/unrelated.test.ts']);
+  assert.deepEqual(outside.node, []);
+});
+
+test('script-tree and repo suite edits select every repo node:test suite', (t) => {
+  const { dir, commit } = repo(t, {
+    'scripts/foo.mjs': 'export {};\n',
+    'scripts/foo.test.mjs': 'export {};\n',
+    'tests/drain.test.mjs': 'export {};\n',
+    'test/retry.test.mjs': 'export {};\n',
+    'test/sweep.test.mjs': 'export {};\n',
+    'test/contracts/optin.test.mjs': 'export {};\n',
+    'contrib/mac/bridge.test.mjs': 'export {};\n',
+    '.github/scripts/gh-x.mjs': 'export {};\n',
+    '.github/tests/gh-x.test.mjs': 'export {};\n',
+    'test/unrelated.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  // scripts/**, tests/** and test/** .test.mjs suites guard the script trees
+  // but sit outside the .github stem mapping and vitest's test/** collection;
+  // test/contracts/ is the opt-in Secrets lane and contrib/mac is pinned
+  // host machinery — neither joins the set. A script-tree change or a suite
+  // file change runs all of them, the same rule verify-changed applies.
+  const repoSuites = ['scripts/foo.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs', 'tests/drain.test.mjs'];
+  for (const path of ['scripts/foo.mjs', 'tests/drain.test.mjs', 'test/retry.test.mjs', 'test/sweep.test.mjs']) {
+    const r = planned(dir, [path]);
+    assert.deepEqual([...r.node].sort(), repoSuites, path);
+  }
+  const gh = planned(dir, ['.github/scripts/gh-x.mjs']);
+  assert.deepEqual([...gh.node].sort(), [...repoSuites, '.github/tests/gh-x.test.mjs'].sort());
+  for (const path of ['test/contracts/optin.test.mjs', 'contrib/mac/bridge.test.mjs', 'test/unrelated.test.ts']) {
+    const r = planned(dir, [path]);
+    assert.ok(!r.node.some((p) => repoSuites.includes(p)), `${path} selects no repo suite`);
+  }
+});
+
 test('CLI registry edits select the anti-drift suite that reads the dispatch switch as text', (t) => {
   const { dir, commit } = repo(t, {
     'src/cli/index.ts': 'export {};\n',
@@ -201,12 +296,13 @@ test('CLI registry edits select the anti-drift suite that reads the dispatch swi
     'src/cli/outbox.ts': 'export const o = 1;\n',
     'test/cli-registry-drift.test.ts': 'export {};\n',
     'test/unrelated.test.ts': 'export {};\n',
+    ...SMOKE_FILES,
   });
   commit('seed');
   // index.ts has no import edge into the suite — it parses the switch as
   // text — so only the named rule can select it.
   for (const path of ['src/cli/index.ts', 'src/cli/completions.ts', 'src/cli/help.ts']) {
-    const r = plan({ cwd: dir, paths: [path] });
+    const r = planned(dir, [path]);
     assert.equal(r.mode, 'related');
     assert.ok(r.tests.includes('test/cli-registry-drift.test.ts'), `${path} selects the drift suite`);
   }
@@ -222,6 +318,28 @@ test('changedPaths uses the merge-base diff and rejects a mismatched checkout', 
   assert.deepEqual(changedPaths({ base, head, cwd: dir }), ['b.txt']);
   assert.throws(() => changedPaths({ base, head: base, cwd: dir }), /checkout does not match head/);
   assert.throws(() => changedPaths({ base: 'main', head, cwd: dir }), /exact commit SHAs/);
+});
+
+test('the first failing shard aborts the ones still running', async () => {
+  const aborted = [];
+  const runJob = (_command, args, signal) => new Promise((done) => {
+    if (args[0] === 'fail') {
+      setTimeout(() => done({ code: 1, log: 'fail' }), 15);
+      return;
+    }
+    const timer = setTimeout(() => done({ code: 0, log: 'done' }), 500);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      aborted.push(args[0]);
+      done({ code: 1, log: 'cancelled' });
+    });
+  });
+  const results = await settleJobs([
+    { command: 'node', args: ['fail'] },
+    { command: 'node', args: ['slow'] },
+  ], runJob);
+  assert.equal(results[0].code, 1);
+  assert.deepEqual(aborted, ['slow']);
 });
 
 test('fallback shards share the runner instead of each taking every CPU', () => {
@@ -324,4 +442,230 @@ test('merge group attribution maps a failing test to the PR whose commit touched
   assert.equal(prNumber('no number'), null);
   assert.equal(related('test/x.test.ts', "import '../src/core/y.js'", ['src/core/y.ts']), true);
   assert.equal(related('test/x.test.ts', "import '../src/core/y.js'", ['src/core/z.ts']), false);
+});
+
+test('a fresh graph follows transitive importers and keeps nearer tests under the cap', (t) => {
+  const { dir, commit } = repo(t, {
+    'src/core/leaf.ts': 'export const leaf = 1;\n',
+    'src/core/mid.ts': "import { leaf } from './leaf.js';\n",
+    'test/mid.test.ts': "import '../src/core/mid.js';\n",
+  });
+  commit('seed');
+  const reached = planned(dir, ['src/core/leaf.ts']);
+  assert.equal(reached.mode, 'related');
+  assert.deepEqual(reached.tests, ['test/mid.test.ts']);
+});
+
+test('near importers fill the cap before a transitive test', (t) => {
+  const files = {
+    'src/core/leaf.ts': 'export const leaf = 1;\n',
+    'src/core/mid.ts': "import { leaf } from './leaf.js';\n",
+    'test/mid.test.ts': "import '../src/core/mid.js';\n",
+  };
+  for (let i = 0; i < 30; i += 1) files[`test/leaf-${i}.test.ts`] = "import '../src/core/leaf.js';\n";
+  const { dir, commit } = repo(t, files);
+  commit('seed');
+  const capped = selectRelated({ cwd: dir, paths: ['src/core/leaf.ts'], graph: freshGraph(dir) });
+  assert.ok(capped.tests.includes('test/leaf-0.test.ts'));
+  assert.ok(!capped.tests.includes('test/mid.test.ts'));
+  assert.equal(capped.tests.length, MAX_RELATED_TESTS);
+  assert.ok(capped.capped > 0);
+});
+
+test('colocated and transitively reached web tests are selected for the web runner', (t) => {
+  const { dir, commit } = repo(t, {
+    'src/core/util.ts': 'export const u = 1;\n',
+    'src/web-ui/Widget.tsx': "import { u } from '../core/util.js';\nexport const Widget = u;\n",
+    'src/web-ui/Widget.test.tsx': "import { Widget } from './Widget.js';\n",
+    'src/web-ui/Plain.tsx': 'export const plain = 1;\n',
+    'src/web-ui/Plain.test.tsx': 'export {};\n',
+    'test/util.test.ts': "import '../src/core/util.js';\n",
+  });
+  commit('seed');
+  const reached = planned(dir, ['src/core/util.ts']);
+  assert.equal(reached.mode, 'related');
+  assert.deepEqual(reached.web, ['src/web-ui/Widget.test.tsx']);
+  assert.ok(reached.tests.includes('test/util.test.ts'));
+  const colocated = planned(dir, ['src/web-ui/Plain.tsx']);
+  assert.equal(colocated.mode, 'related');
+  assert.deepEqual(colocated.web, ['src/web-ui/Plain.test.tsx']);
+  const changed = plan({ cwd: dir, paths: ['src/web-ui/Widget.test.tsx'] });
+  assert.equal(changed.mode, 'related');
+  assert.deepEqual(changed.web, ['src/web-ui/Widget.test.tsx']);
+});
+
+test('desktop component tests select into the web runner like src/web-ui suites', (t) => {
+  const { dir, commit } = repo(t, {
+    'desktop/fleet-map/map.ts': 'export const map = 1;\n',
+    'desktop/fleet-map/map.test.ts': "import { map } from './map.js';\nimport { shared } from '../../src/core/shared.js';\nexport const seen = [map, shared];\n",
+    'src/core/shared.ts': 'export const shared = 1;\n',
+    'src/web-ui/uses-desktop.ts': "import { map } from '../../desktop/fleet-map/map.js';\nexport const uses = map;\n",
+  });
+  commit('seed');
+  // Without the graph, selection degrades to fallback but still pins the
+  // colocated suite for the web runner.
+  const colocated = plan({ cwd: dir, paths: ['desktop/fleet-map/map.ts'], graph: null });
+  assert.equal(colocated.mode, 'fallback');
+  assert.deepEqual(colocated.web, ['desktop/fleet-map/map.test.ts']);
+  // The import graph reaches the same suite, including through the
+  // src/core module the desktop test imports (the real suite reads
+  // src/core/graph/registry.js the same way).
+  const reached = planned(dir, ['desktop/fleet-map/map.ts']);
+  assert.equal(reached.mode, 'related');
+  assert.deepEqual(reached.web, ['desktop/fleet-map/map.test.ts']);
+  const viaCore = planned(dir, ['src/core/shared.ts']);
+  assert.equal(viaCore.mode, 'related');
+  assert.ok(viaCore.web.includes('desktop/fleet-map/map.test.ts'));
+});
+
+test('a v2 cache file without resolver 2 is rebuilt and then takes the narrow path', (t) => {
+  const { dir, commit } = repo(t, {
+    'src/core/beta.ts': 'export const b = 1;\n',
+    'test/beta.test.ts': "import '../src/core/beta.js';\n",
+  });
+  const head = commit('seed');
+  const published = freshGraph(dir);
+  delete published.resolver;
+  published.files['test/beta.test.ts'] = { ...published.files['test/beta.test.ts'], imports: [] };
+  const raw = plan({ cwd: dir, paths: ['src/core/beta.ts'], graph: published, base: head });
+  assert.equal(raw.mode, 'fallback');
+  assert.match(raw.reason, /unparsable/);
+  const out = join(dir, 'dep-graph.json');
+  writeFileSync(out, JSON.stringify(published));
+  const script = join(dirname(fileURLToPath(import.meta.url)), '../scripts/ci-dep-graph.mjs');
+  execFileSync(process.execPath, [script, 'update', '--out', out], { cwd: dir, encoding: 'utf8' });
+  const restored = JSON.parse(readFileSync(out, 'utf8'));
+  assert.equal(restored.schema, 'phantom-dep-graph.v1');
+  assert.equal(restored.commit, head);
+  assert.equal(restored.resolver, RESOLVER);
+  assert.deepEqual(restored.files['test/beta.test.ts'].imports, ['src/core/beta.ts']);
+  const selected = plan({ cwd: dir, paths: ['src/core/beta.ts'], graph: restored, base: head });
+  assert.equal(selected.mode, 'related');
+  assert.deepEqual(selected.tests, ['test/beta.test.ts']);
+});
+
+test('stale, unparsable, and dynamic graphs fall back toward the broader set', (t) => {
+  const { dir, commit } = repo(t, {
+    'src/core/beta.ts': 'export const b = 1;\n',
+    'src/core/dyn.ts': 'export const load = (name) => import(`./${name}.js`);\n',
+    'test/beta.test.ts': "import '../src/core/beta.js';\n",
+    'README.md': '# base\n',
+  });
+  const base = commit('base');
+  const graph = freshGraph(dir);
+  commit('docs', { 'README.md': '# next\n' });
+  const ancestor = plan({ cwd: dir, paths: ['src/core/beta.ts'], graph, base });
+  assert.equal(ancestor.mode, 'related');
+  assert.deepEqual(ancestor.tests, ['test/beta.test.ts']);
+  const stale = plan({ cwd: dir, paths: ['src/core/beta.ts'], graph: { ...graph, commit: 'b'.repeat(40) }, base });
+  assert.equal(stale.mode, 'fallback');
+  assert.match(stale.reason, /not an ancestor of the base/);
+  const shifted = freshGraph(dir);
+  shifted.files['src/core/beta.ts'] = { ...shifted.files['src/core/beta.ts'], hash: '0'.repeat(40) };
+  const mismatch = plan({ cwd: dir, paths: ['src/core/beta.ts'], graph: shifted, base });
+  assert.equal(mismatch.mode, 'fallback');
+  assert.match(mismatch.reason, /hash does not match HEAD/);
+  const broken = plan({ cwd: dir, paths: ['src/core/beta.ts'], graph: { schema: 'nope', files: {} }, base });
+  assert.equal(broken.mode, 'fallback');
+  assert.match(broken.reason, /unparsable/);
+  const dynamic = planned(dir, ['src/core/dyn.ts']);
+  assert.equal(dynamic.mode, 'fallback');
+  assert.match(dynamic.reason, /dynamic import in src\/core\/dyn.ts/);
+  assert.ok(dynamic.tests.includes('test/beta.test.ts'));
+});
+
+test('a smoke file cannot drop Tier-1 suites, and secret-shape paths still select them', (t) => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+  const checked = loadSmokeSet(root);
+  assert.equal(checked.ok, true);
+  assert.equal(checked.version, 1);
+  assert.equal(JSON.parse(readFileSync(join(root, '.github/fast-gate-smoke.json'), 'utf8')).schema, SMOKE_SCHEMA);
+  for (const name of TIER1_TESTS) assert.ok(checked.tests.includes(name), name);
+  for (const name of ['test/cli-reference-drift.test.ts', 'test/fleet-lane-console.test.ts']) {
+    assert.ok(!checked.tests.includes(name), name);
+  }
+  const selected = selectSmoke({ cwd: root });
+  for (const name of TIER1_TESTS) assert.ok(selected.tests.includes(name), name);
+  const { dir, commit } = repo(t, {
+    'src/core/lonely.ts': 'export {};\n',
+    'src/core/seen.ts': 'export const s = 1;\n',
+    'test/seen.test.ts': "import '../src/core/seen.js';\n",
+    'test/one.test.ts': 'export {};\n',
+    '.github/tests/secret-shape/scrub.pl': '1\n',
+    '.github/fast-gate-smoke.json': `${JSON.stringify({ schema: SMOKE_SCHEMA, version: 1, tests: ['test/one.test.ts'] })}\n`,
+    ...Object.fromEntries(TIER1_TESTS.map((name) => [name, 'export {};\n'])),
+  });
+  commit('seed');
+  const smoked = planned(dir, ['src/core/lonely.ts']);
+  assert.equal(smoked.mode, 'smoke');
+  for (const name of TIER1_TESTS) assert.ok(smoked.tests.includes(name), name);
+  assert.ok(smoked.tests.includes('test/one.test.ts'));
+  const mixed = planned(dir, ['src/core/seen.ts', 'src/core/lonely.ts']);
+  assert.equal(mixed.mode, 'related');
+  assert.ok(mixed.tests.includes('test/seen.test.ts'));
+  for (const name of TIER1_TESTS) assert.ok(mixed.tests.includes(name), name);
+  const shape = plan({ cwd: dir, paths: ['.github/tests/secret-shape/scrub.pl'] });
+  assert.equal(shape.mode, 'related');
+  for (const name of TIER1_TESTS) assert.ok(shape.tests.includes(name), `secret-shape keeps ${name}`);
+});
+
+test('web failures are named and web tests run under the web vitest config', () => {
+  assert.deepEqual(failedTestFiles(' FAIL  console src/web-ui/Widget.test.tsx > renders\n'), ['src/web-ui/Widget.test.tsx']);
+  const jobs = commandsFor({
+    mode: 'related',
+    tests: ['test/a.test.ts'],
+    web: ['src/web-ui/Widget.test.tsx'],
+    node: ['.github/tests/a.test.mjs'],
+    shards: [],
+  });
+  assert.deepEqual(jobs.map((job) => job.args), [
+    ['scripts/test-ci.mjs', '--bail=1', 'test/a.test.ts'],
+    ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx'],
+    ['--test', '.github/tests/a.test.mjs'],
+  ]);
+  const smoke = commandsFor({ mode: 'smoke', tests: [...TIER1_TESTS], web: [], node: [], shards: [] });
+  assert.deepEqual(smoke.map((job) => job.args), [['scripts/test-ci.mjs', '--bail=1', ...TIER1_TESTS]]);
+  const fallback = commandsFor({
+    mode: 'fallback',
+    tests: ['test/a.test.ts', 'test/b.test.ts'],
+    web: ['src/web-ui/Widget.test.tsx'],
+    node: [],
+    shards: [['test/a.test.ts'], [], ['test/b.test.ts']],
+  }, 4);
+  assert.deepEqual(fallback.map(({ args }) => args), [
+    ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=4', 'test/a.test.ts', 'test/b.test.ts'],
+    ['scripts/test-ci.mjs', '--bail=1', '--config', 'vitest.config.web.ts', 'src/web-ui/Widget.test.tsx'],
+  ]);
+});
+
+test('a master push unions the diff selection with the bounded fallback sample', (t) => {
+  const { dir, commit } = repo(t, {
+    'test/alpha.test.ts': 'export {};\n',
+    'test/beta.test.ts': 'export {};\n',
+  });
+  commit('seed');
+  const union = masterUnion({
+    mode: 'related',
+    reason: 'one file',
+    tests: ['test/alpha.test.ts'],
+    node: [],
+    web: ['src/web-ui/Widget.test.tsx'],
+  }, dir);
+  assert.equal(union.mode, 'fallback');
+  assert.ok(union.tests.includes('test/alpha.test.ts'));
+  assert.ok(union.tests.includes('test/beta.test.ts'));
+  assert.ok(union.shards.flat().includes('test/beta.test.ts'));
+  assert.deepEqual(union.web, ['src/web-ui/Widget.test.tsx']);
+});
+
+test('fallback does not oversubscribe a two-vCPU runner or drop any shard', () => {
+  const jobs = commandsFor({
+    mode: 'fallback', tests: ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    shards: [['test/a.test.ts'], ['test/b.test.ts'], ['test/c.test.ts']],
+    node: ['.github/tests/a.test.mjs'],
+  }, 2);
+  assert.deepEqual(jobs.map(({ args }) => args), [
+    ['scripts/test-ci.mjs', '--bail=1', '--maxWorkers=2', 'test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts'],
+    ['--test', '.github/tests/a.test.mjs'],
+  ]);
 });

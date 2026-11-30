@@ -159,32 +159,14 @@ export interface FleetInventoryFileV1 {
   holds?: unknown[];
 }
 
-/**
- * The seat rows the `phm seats` side accepts. Structurally satisfied by
- * `VerseSeat` (its `engine`, `accountId`, `label`, `health.state`,
- * `cliVersion`, `costBasis`, `models[0].id` project into refs; everything
- * else — `capacity`, `windows`, `lastKnownUsage`, launch data — is not a
- * ref and is never copied).
- */
-export interface FleetGraphSeatInput {
-  id?: unknown;
-  seat?: unknown;
-  engine?: unknown;
-  label?: unknown;
-  account?: unknown;
-  accountId?: unknown;
-  model?: unknown;
-  models?: unknown;
-  health?: unknown;
-  cliVersion?: unknown;
-  costBasis?: unknown;
-  [key: string]: unknown;
-}
-
 export interface FleetGraphSeedInput {
   /** Parsed fleet.json content — validated field by field; `undefined` = no readable inventory. */
   fleet?: unknown;
-  /** The phm seat inventory (VerseSeat[] or raw seat rows). */
+  /** The phm seat inventory (VerseSeat[] or raw seat rows). A VerseSeat's
+   * `engine`, `accountId`, `label`, `health.state`, `cliVersion`,
+   * `costBasis`, `models[0].id` project into refs; everything else —
+   * `capacity`, `windows`, `lastKnownUsage`, launch data — is not a ref and
+   * is never copied. */
   seats?: readonly unknown[];
   /** Provenance only — stamped on sources.fleetJson.path; never read. */
   fleetJsonPath?: string;

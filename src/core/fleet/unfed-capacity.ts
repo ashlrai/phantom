@@ -2,22 +2,22 @@
  * Per-resource utilization and unfed capacity for the shared work queue
  * (RQ-SHARED-QUEUE-1). A resource is unfed when it has free slots while
  * runnable rows wait under another lane's hint. Pure: text in, report out.
- * Counts and reason codes only; no job ids, task text or credentials.
+ * Counts, reason codes and bounded fleet-stop reason text only; no job ids,
+ * task text or credentials.
  */
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
-import { derivedRowCodes, marketContext, marketLaneView, parseReadyMarketRows, stoppedReadyHints, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
+import { diskGateReading, type RunsDiskGate } from './disk-gate.js';
+import { laneLaunchTarget, validDispatcherAdmissionDecision } from './lane-launch-target.js';
+import { parsePauseFile } from './pause-state.js';
+import { derivedRowCodes, marketContext, marketLaneView, marketBlockedCodes as codes, MARKET_REASON_CODE as CODE, MARKET_RECORDED_LANE as LANE, MAX_MARKET_CODES as MAX_CODES, unfedTickLanes, parseReadyMarketRows, stoppedReadyHints, type ReadyMarketRow, type UnfedMarketInputs } from './unfed-market.js';
 
 export const FLEET_UNFED_SCHEMA = 'fleet.unfed.v1';
 
-/** Reason codes are short lowercase identifiers written by the dispatcher. */
-const CODE = /^[a-z][a-z0-9_]{0,63}$/;
-const LANE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
-const MAX_CODES = 32;
 /** Same freshness rule as the spend projection: a dispatcher tick in the last two minutes. */
 const STATUS_FRESH_MS = 120_000;
 
-export interface UnfedResource {
+interface UnfedResource {
   lane: string;
   running: number;
   target: number;
@@ -27,15 +27,41 @@ export interface UnfedResource {
   /** Free slots: target minus running, never negative. */
   headroom: number;
   /** Ready rows whose lane hint names this resource. */
-  readyHinted: number;
+  readyHinted: number | null;
   /** Ready rows hinted elsewhere (or unhinted) while this resource had headroom. */
-  waitingElsewhere: number;
-  unfed: boolean;
+  waitingElsewhere: number | null;
+  unfed: boolean | null;
   /** Why those rows did not run here, by reason code. Empty when neither the dispatcher nor derivable market inputs say. */
   blocked: Record<string, number>;
+  /**
+   * Why this lane's own hinted ready rows did not run on it, by reason code —
+   * the same derived market verdict `blocked` carries for rows waiting
+   * elsewhere, evaluated over rows whose resolved hint names this lane. A
+   * hinted row the lane does not reject records `deferred_after_selection`
+   * (or `disk_guarded` while the disk gate's mark is live), and a fleet stop
+   * stamps its code for the lane's hinted rows exactly as `blocked` does for
+   * elsewhere rows. Null when the lane's unfed evaluation never ran — a
+   * published dispatcher verdict, a held/full/zero-target lane, missing
+   * ready.tsv, or market inputs that leave no lane view — so "not evaluated"
+   * never reads as "no hinted work was blocked".
+   */
+  hintedBlocked: Record<string, number> | null;
+  /**
+   * Waiting-elsewhere rows this lane does not reject — the
+   * `deferred_after_selection` blocked count: rows eligible on paper that
+   * still waited (deferral, batch limit, tick end, or a pre-choose gate the
+   * view cannot see). Rows the dispatcher's disk reuse-only gate deferred
+   * carry the observed `disk_guarded` code instead and never count here —
+   * but only while `diskGate.reuseOnly` holds; a mark on a recovered volume
+   * is stale and its row records ordinary market codes again.
+   * Null when per-row eligibility was never evaluated: `waitingElsewhere`
+   * is unknown, or the lane recorded no blocked codes at all, so "does not
+   * reject" cannot be told from "never checked".
+   */
+  feedable: number | null;
 }
 
-export interface UnfedHistoryLane {
+interface UnfedHistoryLane {
   lane: string;
   /** Dispatcher ticks in the window that left this lane unfed. */
   unfedTicks: number;
@@ -45,7 +71,7 @@ export interface UnfedHistoryLane {
   blocked: Record<string, number>;
 }
 
-export interface UnfedHistory {
+interface UnfedHistory {
   windowHours: number;
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
@@ -55,7 +81,7 @@ export interface UnfedHistory {
 }
 
 /** One hinted->chosen lane pair an override took, with its reason. */
-export interface UnfedOverrideLane {
+interface UnfedOverrideLane {
   /** Hinted lane, or null when the job carried an open (undeclared) hint. */
   from: string | null;
   /** Lane the market chose. */
@@ -67,7 +93,7 @@ export interface UnfedOverrideLane {
 }
 
 /** lane_override accounting over the window's route_decision rows. */
-export interface UnfedOverrides {
+interface UnfedOverrides {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** Distinct jobs with a route decision in the window. */
@@ -81,7 +107,7 @@ export interface UnfedOverrides {
 }
 
 /** One hinted->launched lane pair a claim override took, with its reason. */
-export interface UnfedClaimLane {
+interface UnfedClaimLane {
   /** Hinted lane, or null when the claim carried an open (undeclared) hint. */
   from: string | null;
   /** Lane the job actually launched on. */
@@ -93,25 +119,37 @@ export interface UnfedClaimLane {
 }
 
 /** lane_override accounting over the window's jobs.jsonl claim events. */
-export interface UnfedClaims {
-  /** False when metrics/jobs.jsonl is absent or unreadable. */
-  available: boolean;
-  /** True when the ledger exceeded the retained tail: counts are a lower bound. */
-  truncated: boolean;
-  /** Claim launches in the window (claim + batch_claim events). */
-  claimed: number;
-  /** Of those, launches that left their hinted lane (a lane_override was recorded). */
-  overridden: number;
+type UnfedClaims = {
   /** overridden count by lane_override reason. */
   byReason: Record<string, number>;
   /** overridden count by hinted->launched lane and reason, largest first. */
   lanes: UnfedClaimLane[];
-}
+} & (
+  | { available: false; truncated: false; claimed: null; overridden: null; unclaimedLaunches: null }
+  | {
+    available: true;
+    /** True when the ledger exceeded the retained tail: counts are a lower bound. */
+    truncated: boolean;
+    /** Job claim events in the window, including batch members. */
+    claimed: number;
+    /** Of those, launches that left their hinted lane (a lane_override was recorded). */
+    overridden: number;
+    /**
+     * `launch` receipts in the window no claim record could pair with —
+     * launches the ledger proves happened but whose hint/override detail was
+     * never journaled (a dispatcher predating claim journaling, or a launch
+     * outside the market's claim path). `claimed: 0` beside a positive
+     * count here means launch activity is real and override accounting is
+     * unknown — never that nothing launched.
+     */
+    unclaimedLaunches: number;
+  }
+);
 
-export type FleetStopCode = 'admission_stopped' | 'global_admission';
+type FleetStopCode = 'admission_stopped' | 'global_admission';
 
 /** Outcome tallies for one group of decided jobs; every count is explicit ledger evidence. */
-export interface UnfedDecisionOutcomeTally {
+interface UnfedDecisionOutcomeTally {
   /** Distinct jobs whose latest in-window decision fell in this group. */
   decided: number;
   /** Decided jobs with a recorded terminal merge state in the retained jobs tail. */
@@ -132,7 +170,7 @@ export interface UnfedDecisionOutcomeTally {
  * outcome in the retained jobs.jsonl tail. `overrides` counts how often the
  * market left a hint; this answers whether those routed jobs merged.
  */
-export interface UnfedDecisionOutcomes {
+interface UnfedDecisionOutcomes {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** False when metrics/jobs.jsonl is absent or unreadable; every decided job then reads unresolved. */
@@ -158,7 +196,7 @@ export interface UnfedDecisionOutcomes {
 }
 
 /** One lane the market rejected for decided jobs, with its reason tally. */
-export interface UnfedRejectionLane {
+interface UnfedRejectionLane {
   lane: string;
   /** Distinct jobs whose latest in-window decision rejected this lane. */
   jobs: number;
@@ -174,7 +212,7 @@ export interface UnfedRejectionLane {
  * collapse `overrides` and `decisionOutcomes` use), so a job that waited
  * for hours is not re-counted every tick.
  */
-export interface UnfedRejections {
+interface UnfedRejections {
   /** False when metrics/work-market.jsonl is absent or unreadable. */
   available: boolean;
   /** Latest in-window route decisions collapsed per job (same set as overrides.decided). */
@@ -187,9 +225,63 @@ export interface UnfedRejections {
   byReason: Record<string, number>;
 }
 
+/** One hinted->target lane pair Leader re-hints took in the window, with its reason. */
+interface UnfedRerouteLane {
+  /** Hint the row carried before the re-hint; null for open (undeclared) work. */
+  from: string | null;
+  /** Lane the Leader re-hinted the row toward. */
+  to: string;
+  /** Expiring-quota reason that drove the move (expiring_included_quota or expiring_reset_bank). */
+  reason: string;
+  /** queue_reroute receipts that took this route. */
+  receipts: number;
+  /** Distinct jobs among those receipts. */
+  jobs: number;
+}
+
+/**
+ * queue_reroute accounting over the window's work-market.jsonl rows: the
+ * Leader's own lane moves. routeExpiringCapacity re-hints READY rows toward
+ * under-target included lanes ahead of an expiring quota deadline and
+ * appends one receipt per moved row — an event the market's route_decision
+ * stream never records, so `overrides`, `claims` and `decisionOutcomes`
+ * cannot see it, and the rewritten hint then reads as an ordinary
+ * preferred_lane the market honored. Each receipt is one applied re-hint
+ * (a route_decision re-states every waiting job each tick; a re-hint
+ * happens once per move), so every valid row counts while `jobs` reports
+ * the distinct jobs touched.
+ */
+interface UnfedReroutes {
+  /** False when metrics/work-market.jsonl is absent or unreadable. */
+  available: boolean;
+  /** Valid queue_reroute receipts in the window. */
+  receipts: number;
+  /** Distinct jobs the receipts re-hinted. */
+  jobs: number;
+  /** Receipts by expiring-quota reason code. */
+  byReason: Record<string, number>;
+  /** Receipts by hinted->target lane and reason, largest first. */
+  lanes: UnfedRerouteLane[];
+}
+
+/**
+ * The runs-volume disk reading behind the `.diskguard` evidence — the
+ * shared `RunsDiskGate` shape (`src/core/fleet/disk-gate.ts`): dispatchd
+ * samples the volume once per process start and writes a job's
+ * `queue/run/<job>.diskguard` mark only while its reuse-only gate is
+ * active, but the mark persists after the volume recovers until the job
+ * launches, so a carried mark is live evidence only while the volume
+ * still reads below the reuse-only threshold (`reuseOnly` is that live
+ * verdict at read time; all three fields stay null when the volume could
+ * not be measured — an unmeasured gate keeps marks as evidence, the same
+ * fail-closed read dispatchd applies to its own statvfs).
+ */
+type UnfedDiskGate = RunsDiskGate;
+
 export interface UnfedReport {
   schema: typeof FLEET_UNFED_SCHEMA;
   readOnly: true;
+  resourcePlan?: { lane: string; running: number | null; target: number | null; unfedSlots: number | null }[] | null;
   /**
    * `dispatcher`: the tick's own verdict from status.json, with reason codes.
    * `derived`: computed here from lane counts and ready.tsv, because the
@@ -215,14 +307,22 @@ export interface UnfedReport {
    * The fleet-wide stop in effect this tick, in the dispatcher's own codes:
    * `admission_stopped` when the launch gate (pause, disk hard stop or a
    * tripped load gate) kept the market from running, `global_admission` when
-   * the per-tick launch budget or fleet-wide cap was spent. Read back from
-   * published blocked codes for a dispatcher report, or from status.json's
-   * own admission verdict for a derived one. Null when the market ran
-   * normally or no verdict exists.
+   * the per-tick launch budget or fleet-wide cap was spent. Read from
+   * status.json's own admission verdict, with published blocked codes as
+   * fallback evidence. Null when no stop is recorded.
    */
   fleetStop: FleetStopCode | null;
+  /**
+   * Why the recorded fleet stop fired, in the dispatcher's own words where
+   * it kept them: the PAUSE file's parsed reasons (the same parse
+   * pause-state.ts applies), the admission gate's reasons, the joined
+   * `admission.reason`, or the cap/launch-budget comparison — bounded plain
+   * text assembled only from status.json's own fields. Null when no stop
+   * was recorded or the stop kept no readable detail.
+   */
+  fleetStopWhy: string | null;
   /** Ready rows still waiting (market-evaluated rows; see invalidRows). */
-  waiting: number;
+  waiting: number | null;
   /**
    * Ready rows the work market cannot evaluate — a malformed job id, tier or
    * requirements spec, including a router-queue envelope that fails
@@ -232,11 +332,41 @@ export interface UnfedReport {
    * `_waiting` never parses requirements), so they can appear in `waiting`
    * while still being listed here.
    */
-  invalidRows: number;
+  invalidRows: number | null;
+  /**
+   * Market-evaluated waiting rows whose job id carries the dispatcher's
+   * `.diskguard` mark in queue/run — dispatchd's disk reuse-only gate
+   * deferred them before market selection and has not launched them since
+   * (the mark clears on launch). The count is the carried marks themselves:
+   * a mark is live deferral evidence only while `diskGate.reuseOnly` is not
+   * false — on a recovered volume the mark is a stale leftover that records
+   * ordinary market codes instead of `disk_guarded` and can count as
+   * `feedable`. Null when the queue/run listing or ready.tsv is unavailable.
+   */
+  diskGuardedRows: number | null;
+  /**
+   * The runs-volume disk reading behind the `.diskguard` evidence (see
+   * `UnfedDiskGate`): whether the volume still reads below dispatchd's
+   * reuse-only threshold, with the free space and threshold it was computed
+   * from. Null when the caller supplies no reading; an unmeasured reading
+   * keeps marks as evidence rather than guessing the gate state.
+   */
+  diskGate: UnfedDiskGate | null;
   unfedLanes: string[];
-  /** Slots that could be filled now: sum of min(headroom, waiting rows) over unfed lanes. */
-  unfedSlots: number;
+  /** Upper bound from lane headroom and waiting rows, capped by total waiting work. */
+  unfedSlots: number | null;
+  /** Unfed lanes with at least one waiting-elsewhere row they do not reject. */
+  feedableLanes: string[];
+  /**
+   * Upper bound on slots feedable work could fill: each unfed lane's smaller
+   * count of headroom and feedable rows, capped by total waiting work because
+   * lanes can see the same rows. Null when any lane's feedable count is
+   * unknown, or the waiting total cannot bound a positive estimate.
+   */
+  feedableSlots: number | null;
   resources: UnfedResource[];
+  /** Whether older work-market journal bytes were omitted from the window folds. */
+  marketTruncated: boolean;
   history: UnfedHistory;
   /** lane_override accounting over the same window's route_decision rows. */
   overrides: UnfedOverrides;
@@ -246,6 +376,8 @@ export interface UnfedReport {
   decisionOutcomes: UnfedDecisionOutcomes;
   /** Per-lane rejection accounting over the same window's route_decision rows. */
   rejections: UnfedRejections;
+  /** Leader re-hint accounting over the same window's queue_reroute rows. */
+  reroutes: UnfedReroutes;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -253,17 +385,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-
-/** Keep only well-formed reason codes with nonnegative counts. */
-function codes(value: unknown): Record<string, number> {
-  const out: Record<string, number> = {};
-  if (!isRecord(value)) return out;
-  for (const [code, n] of Object.entries(value)) {
-    if (Object.keys(out).length >= MAX_CODES) break;
-    if (CODE.test(code) && count(n) && n > 0) out[code] = n;
-  }
-  return out;
-}
 
 function utilization(running: number, target: number): number | null {
   return target > 0 ? Math.round(Math.min(1, running / target) * 1000) / 1000 : null;
@@ -275,14 +396,18 @@ function utilization(running: number, target: number): number | null {
  * (the requirements column — or the router-queue.md envelope for a spec-less
  * row — may override the lane column), matching the dispatcher's own unfed
  * accounting. Rows the market would reject (bad job id, tier or spec) are
- * counted in `invalid` and left out of waiting/byLane/rows, like the
- * dispatcher's `_waiting` set.
+ * counted in `invalid`. Each job contributes once, using its first valid row.
  */
 export function readyHints(readyTsv: string, routerQueue?: string | null):
   { waiting: number; byLane: Map<string, number>; rows: ReadyMarketRow[]; invalid: number } {
-  const { rows, invalid } = parseReadyMarketRows(readyTsv, routerQueue);
+  const { rows: parsed, invalid } = parseReadyMarketRows(readyTsv, routerQueue);
+  const jobs = new Set<string>();
+  const rows: ReadyMarketRow[] = [];
   const byLane = new Map<string, number>();
-  for (const row of rows) {
+  for (const row of parsed) {
+    if (jobs.has(row.id)) continue;
+    jobs.add(row.id);
+    rows.push(row);
     const lane = row.hint ?? '';
     byLane.set(lane, (byLane.get(lane) ?? 0) + 1);
   }
@@ -302,9 +427,11 @@ export function readyHints(readyTsv: string, routerQueue?: string | null):
 function fleetStopVerdict(data: Record<string, unknown>): FleetStopCode | null {
   if (data.paused) return 'admission_stopped';
   const admission = isRecord(data.admission) ? data.admission : null;
-  const gateReason = admission?.gate_reason;
+  if (admission === null || (admission.ts !== undefined && admission.ts !== data.last_tick)) return null;
+  const { admit, decision } = admission;
+  if (!validDispatcherAdmissionDecision(admit, decision)) return null;
+  const gateReason = admission.gate_reason;
   if (typeof gateReason === 'string' && gateReason.trim().length > 0) return 'admission_stopped';
-  if (admission === null) return null;
   const cap = count(admission.cap) ? admission.cap : null;
   const running = count(admission.running) ? admission.running : null;
   const launched = Array.isArray(data.launched_this_tick) ? data.launched_this_tick.length : null;
@@ -327,13 +454,89 @@ function publishedFleetStop(resources: readonly UnfedResource[]): FleetStopCode 
   return global ? 'global_admission' : null;
 }
 
+/** One line of dispatcher- or operator-authored reason text, bounded for the report. */
+function clipReason(value: string, max = 240): string {
+  const plain = Array.from(value, char => {
+    const code = char.codePointAt(0)!;
+    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029 ? ' ' : char;
+  }).join('').replace(/\s+/g, ' ').trim();
+  const points = Array.from(plain);
+  return points.length > max ? `${points.slice(0, max - 1).join('')}…` : plain;
+}
+
 /**
- * The current picture from queue/status.json and queue/ready.tsv ('' when absent).
+ * The recorded reason a tick's fleet stop fired, assembled only from
+ * status.json's own fields: the `paused` marker parsed exactly like the
+ * PAUSE file pause-state.ts reads, the same-tick admission block's
+ * `gate_reason`/`reason`, and — when the dispatcher kept no reason string —
+ * the cap and launch-budget comparisons fleetStopVerdict already reads.
+ * Null when the stop carried no readable detail; the caller keeps its
+ * generic wording rather than inventing a cause.
+ */
+function stopWhy(data: Record<string, unknown>): string | null {
+  const clauses: string[] = [];
+  const paused = data.paused;
+  if (typeof paused === 'string' && paused.trim().length > 0) {
+    const p = parsePauseFile(paused);
+    const since = p.since === null ? '' : `, since ${p.since}`;
+    clauses.push(p.reasons.length > 0
+      ? `pause file: ${clipReason(p.reasons.join('; '))}${since}`
+      : `pause file on${since}`);
+  } else if (paused === true) {
+    clauses.push('pause file on');
+  } else if (paused) {
+    clauses.push('pause recorded');
+  }
+  const admission = isRecord(data.admission) ? data.admission : null;
+  // The same tick guard fleetStopVerdict applies: a stale or foreign
+  // admission block is not this tick's stop evidence.
+  const tickAdmission = admission !== null &&
+    (admission.ts === undefined || admission.ts === data.last_tick) ? admission : null;
+  const gate = tickAdmission?.gate_reason;
+  if (typeof gate === 'string' && gate.trim().length > 0) {
+    clauses.push(`admission gate: ${clipReason(gate)}`);
+  }
+  const reason = tickAdmission?.reason;
+  if (clauses.length === 0 && typeof reason === 'string' && reason.trim().length > 0) {
+    clauses.push(clipReason(reason));
+  }
+  if (clauses.length === 0 && tickAdmission !== null) {
+    const launched = Array.isArray(data.launched_this_tick) ? data.launched_this_tick.length : null;
+    const claimLimit = count(tickAdmission.claim_limit) ? tickAdmission.claim_limit : null;
+    if (launched !== null && claimLimit !== null && launched >= claimLimit) {
+      clauses.push(`launch budget spent: ${launched} launches reached claim_limit ${claimLimit}`);
+    }
+    const cap = count(tickAdmission.cap) ? tickAdmission.cap : null;
+    const running = count(tickAdmission.running) ? tickAdmission.running : null;
+    if (cap !== null && running !== null && running >= cap) {
+      clauses.push(`fleet cap reached: running ${running} >= cap ${cap}`);
+    }
+  }
+  return clauses.length === 0 ? null : clipReason(clauses.join('; '), 400);
+}
+
+/**
+ * The current picture from queue/status.json and queue/ready.tsv (null when unavailable).
  * Throws when status.json has no usable lanes map. `market` carries the
  * dispatcher's own input files; when present and slots.json parses, a derived
  * report recomputes per-lane reason codes instead of leaving them unknown.
+ * `diskGuarded` is the set of job ids carrying the dispatcher's `.diskguard`
+ * mark (see `diskGuardedJobIds` in lane-starve.ts); when it is a set, derived
+ * blocked codes name the observed disk gate (`disk_guarded`) for those rows
+ * instead of the post-selection deferral they never reached, and the report
+ * totals them in `diskGuardedRows`. Pass `null`/omit when the queue/run
+ * listing is unavailable — the counts then stay null, never a guessed zero.
+ * `diskGate` is the runs-volume reading behind the marks (see `UnfedDiskGate`):
+ * a carried mark is live evidence only while `reuseOnly` is not false — the
+ * gate writes the mark when it defers a job but leaves it in place after the
+ * volume recovers until the job launches, so on a recovered volume the mark
+ * is a stale leftover that records ordinary market codes and can count as
+ * `feedable`. An unmeasured gate (`null`/`reuseOnly: null`) keeps marks as
+ * evidence, matching dispatchd's fail-closed disk read.
+ * Published `unfed_capacity` blocks stay the dispatcher's own verdict: the
+ * live mark set is not folded into them.
  */
-export function currentUnfed(statusJson: string, readyTsv: string, market?: UnfedMarketInputs): Omit<UnfedReport, 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections'> {
+export function currentUnfed(statusJson: string, readyTsv: string | null, market?: UnfedMarketInputs, diskGuarded?: ReadonlySet<string> | null, diskGate?: UnfedDiskGate | null): Omit<UnfedReport, 'marketTruncated' | 'history' | 'overrides' | 'claims' | 'decisionOutcomes' | 'rejections' | 'reroutes'> {
   const data: unknown = JSON.parse(statusJson);
   if (!isRecord(data) || !isRecord(data.lanes)) throw new Error('invalid status');
   const tickMs = typeof data.last_tick === 'string' ? Date.parse(data.last_tick) : NaN;
@@ -341,103 +544,176 @@ export function currentUnfed(statusJson: string, readyTsv: string, market?: Unfe
   const nowMs = market?.nowMs;
   const statusFresh = nowMs === undefined || !Number.isFinite(nowMs) ? null
     : data.schema === 'dispatchd.status.v1' && Number.isFinite(tickMs) && nowMs >= tickMs && nowMs - tickMs <= STATUS_FRESH_MS;
-  const published = isRecord(data.unfed_capacity) && isRecord(data.unfed_capacity.lanes) ? data.unfed_capacity : null;
+  const published = isRecord(data.unfed_capacity) ? data.unfed_capacity : null;
   const ctx = published === null ? marketContext(market) : null;
-  const stop = published === null ? fleetStopVerdict(data) : null;
+  const operatorHolds = ctx === null
+    ? new Set((market?.hold ?? '').split(/\s+/u).filter(Boolean)) : null;
+  const stop = fleetStopVerdict(data);
   // An admission-stopped tick never ran the market: the dispatcher's own
-  // _waiting then counts every JID+tier-valid row by its raw lane column.
-  const strict = readyHints(readyTsv, market?.routerQueue);
-  const hints = published === null && stop === 'admission_stopped'
+  // _waiting then uses the raw lane column from JID+tier-valid rows.
+  const strict = readyTsv === null ? null : readyHints(readyTsv, market?.routerQueue);
+  const hints = strict !== null && readyTsv !== null && published === null && stop === 'admission_stopped'
     ? { ...stoppedReadyHints(readyTsv), rows: strict.rows, invalid: strict.invalid }
     : strict;
   const publishedLanes = published && isRecord(published.lanes) ? published.lanes : {};
-  const waiting = published && count(published.waiting) ? published.waiting : hints.waiting;
+  // A `.diskguard` mark is live deferral evidence only while the runs volume
+  // still reads below dispatchd's reuse-only threshold: the gate writes the
+  // mark when it defers a job but leaves it in place after recovery until the
+  // job launches, so a mark on a recovered volume is a stale leftover, not a
+  // current block. An unmeasured gate keeps marks as evidence — the same
+  // fail-closed read dispatchd applies when its own statvfs fails.
+  const marksLive = diskGate?.reuseOnly !== false;
+  const waiting = published === null ? hints?.waiting ?? null
+    : count(published.waiting) ? published.waiting : null;
   const resources: UnfedResource[] = [];
   for (const [lane, value] of Object.entries(data.lanes)) {
     if (!LANE.test(lane) || !isRecord(value) || !count(value.running)) throw new Error('invalid lane');
-    // The effective target is what the lane may launch against after load shedding.
-    const target = count(value.effective_target) ? value.effective_target : value.target;
-    if (!count(target)) throw new Error('invalid lane');
-    const held = value.held === true;
+    if (!count(value.target)) throw new Error('invalid lane');
+    const tickTarget = laneLaunchTarget(value.target, count(value.effective_target) ? value.effective_target : null);
+    const slot = ctx?.slots[lane];
+    const configuredTarget = isRecord(slot) && count(slot.target) ? slot.target : null;
+    const hardCap = isRecord(slot) && count(slot.hard_cap) ? slot.hard_cap : null;
+    const target = laneLaunchTarget(laneLaunchTarget(tickTarget, configuredTarget), hardCap);
+    const statusHeld = value.held === true;
+    const view = ctx === null ? null : marketLaneView(lane, value.running, target, statusHeld, ctx,
+      typeof value.healthy === 'boolean' ? value.healthy : null);
+    const held = view?.held ?? (statusHeld || operatorHolds?.has(lane) === true);
     const headroom = Math.max(0, target - value.running);
-    const readyHinted = hints.byLane.get(lane) ?? 0;
+    const readyHinted = hints === null ? null : hints.byLane.get(lane) ?? 0;
     const entry = publishedLanes[lane];
-    let waitingElsewhere = 0;
+    const canBeUnfed = headroom > 0 && !held;
+    const consistentEntry = isRecord(entry) &&
+      (entry.running === undefined || entry.running === value.running) &&
+      (entry.target === undefined || entry.target === tickTarget) &&
+      (entry.headroom === undefined || entry.headroom === Math.max(0, tickTarget - value.running)) &&
+      (entry.held === undefined || entry.held === statusHeld);
+    // The live ready file may already differ from the dispatcher's tick.
+    let waitingElsewhere: number | null = canBeUnfed && waiting !== 0 ? null : 0;
     let blocked: Record<string, number> = {};
-    if (isRecord(entry) && count(entry.waiting_elsewhere)) {
+    let hintedBlocked: Record<string, number> | null = null;
+    if (consistentEntry && count(entry.waiting_elsewhere) &&
+        (waiting === null || entry.waiting_elsewhere <= waiting)) {
       waitingElsewhere = entry.waiting_elsewhere;
-      blocked = codes(entry.blocked);
-    } else if (!published) {
-      if (headroom > 0 && !held) {
-        waitingElsewhere = hints.waiting - readyHinted;
-        // A fleet stop outranks every per-lane code: the dispatcher never ran
-        // (or never launched past) the market, so eligibility was not the
-        // binding constraint for the rows still waiting.
-        if (stop !== null) {
-          if (waitingElsewhere > 0) blocked[stop] = waitingElsewhere;
-        } else if (ctx !== null) {
-          const view = marketLaneView(lane, value.running, target, held, ctx);
-          for (const row of hints.rows) {
-            if (row.hint === lane) continue;
-            for (const code of derivedRowCodes(row, lane, view)) blocked[code] = (blocked[code] ?? 0) + 1;
+      blocked = codes(entry.blocked, waitingElsewhere);
+    } else if (!published && hints !== null && readyHinted !== null && canBeUnfed) {
+      waitingElsewhere = hints.waiting - readyHinted;
+      // A fleet stop outranks every per-lane code: the dispatcher never ran
+      // (or never launched past) the market, so eligibility was not the
+      // binding constraint for the rows still waiting. The lane's own hinted
+      // rows carry the same stamp `blocked` gives elsewhere rows.
+      if (stop !== null) {
+        if (waitingElsewhere > 0) blocked[stop] = waitingElsewhere;
+        hintedBlocked = readyHinted > 0 ? { [stop]: readyHinted } : {};
+      } else if (view !== null) {
+        hintedBlocked = {};
+        for (const row of hints.rows) {
+          const rowCodes = derivedRowCodes(row, lane, view);
+          const guarded = marksLive && diskGuarded != null && diskGuarded.has(row.id);
+          // Rows hinting this lane answer "why did my hinted work not run
+          // here"; every other row keeps feeding `blocked`/`feedable`.
+          const map = row.hint === lane ? hintedBlocked : blocked;
+          for (const code of rowCodes) {
+            // A disk-guarded row the market would have passed did not wait on
+            // a post-selection gate — dispatchd's disk reuse-only mark
+            // deferred it before the market ran. Name the observed gate so
+            // feedable does not count a row that cannot launch.
+            const effective = guarded && code === 'deferred_after_selection' ? 'disk_guarded' : code;
+            map[effective] = (map[effective] ?? 0) + 1;
+          }
+          // The mark is observed evidence independent of the market replay:
+          // a guarded row this lane would reject anyway still records it.
+          if (guarded && !rowCodes.includes('deferred_after_selection')) {
+            map['disk_guarded'] = (map['disk_guarded'] ?? 0) + 1;
           }
         }
       }
     }
     resources.push({
       lane, running: value.running, target, held, utilization: utilization(value.running, target), headroom,
-      readyHinted, waitingElsewhere, unfed: headroom > 0 && !held && waitingElsewhere > 0, blocked,
+      readyHinted, waitingElsewhere, unfed: canBeUnfed && (waitingElsewhere === null ? null : waitingElsewhere > 0), blocked,
+      hintedBlocked,
+      // `deferred_after_selection` is the one blocked code that means "this
+      // lane did not reject the row" — every other code is a rejection. A
+      // lane with waiting rows elsewhere but no blocked codes at all never
+      // had per-row eligibility evaluated, so its feedable count stays
+      // unknown rather than reading as zero.
+      feedable: waitingElsewhere === null ? null
+        : waitingElsewhere === 0 ? 0
+        : Object.keys(blocked).length === 0 ? null
+        : blocked['deferred_after_selection'] ?? 0,
     });
   }
   resources.sort((a, b) => a.lane.localeCompare(b.lane));
-  const unfed = resources.filter(r => r.unfed);
+  const unfed = resources.filter(r => r.unfed === true);
+  const slotBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.waitingElsewhere ?? 0), 0);
+  const feedableBound = unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.feedable ?? 0), 0);
+  const fleetStop = stop ?? publishedFleetStop(resources);
   return {
     schema: FLEET_UNFED_SCHEMA,
     readOnly: true,
     source: published ? 'dispatcher' : 'derived',
-    derivedReasons: ctx !== null,
+    derivedReasons: ctx !== null && readyTsv !== null,
     statusAsOf,
     statusFresh,
-    fleetStop: stop ?? publishedFleetStop(resources),
+    fleetStop,
+    fleetStopWhy: fleetStop === null ? null : stopWhy(data),
     waiting,
-    invalidRows: strict.invalid,
+    invalidRows: strict?.invalid ?? null,
+    diskGuardedRows: diskGuarded == null || hints === null ? null
+      : hints.rows.reduce((n, row) => n + (diskGuarded.has(row.id) ? 1 : 0), 0),
+    diskGate: diskGate ?? null,
     unfedLanes: unfed.map(r => r.lane),
-    unfedSlots: unfed.reduce((sum, r) => sum + Math.min(r.headroom, r.waitingElsewhere), 0),
+    unfedSlots: resources.some(r => r.unfed === null) ? null
+      : waiting === null ? (slotBound === 0 ? 0 : null) : Math.min(waiting, slotBound),
+    feedableLanes: unfed.filter(r => (r.feedable ?? 0) > 0).map(r => r.lane),
+    feedableSlots: resources.some(r => r.feedable === null) ? null
+      : waiting === null ? (feedableBound === 0 ? 0 : null) : Math.min(waiting, feedableBound),
     resources,
   };
+}
+
+/** Exit status for the live verdict in a successfully read unfed report. */
+export function unfedExitCode(report: UnfedReport): 0 | 1 | 2 {
+  if (report.statusFresh !== true) return 2;
+  if (report.unfedLanes.length > 0) return 1;
+  return report.unfedSlots === null ? 2 : 0;
 }
 
 /**
  * Fold `unfed_capacity` rows from metrics/work-market.jsonl over a window.
  * Null text means the file was absent or unreadable. Malformed rows are skipped.
+ * The last usable snapshot for each dispatcher tick wins.
  */
 export function foldUnfedHistory(jsonl: string | null, nowMs: number, windowHours: number): UnfedHistory {
   const history: UnfedHistory = { windowHours, available: jsonl !== null, ticks: 0, lanes: [] };
   if (jsonl === null) return history;
-  const since = nowMs / 1000 - windowHours * 3600;
+  const until = nowMs / 1000;
+  const since = until - windowHours * 3600;
+  const ticks = new Map<number, ReturnType<typeof unfedTickLanes>>();
   const lanes = new Map<string, UnfedHistoryLane & { last: number }>();
   for (const line of jsonl.split('\n')) {
     // Cheap prefilter: the file is mostly route decisions.
     if (!line.includes('"unfed_capacity"')) continue;
     let row: unknown;
     try { row = JSON.parse(line); } catch { continue; }
-    if (!isRecord(row) || row.schema !== 'work-market.v1' || row.event !== 'unfed_capacity' || !isRecord(row.lanes)) continue;
+    if (!isRecord(row) || row.schema !== 'work-market.v1' || row.event !== 'unfed_capacity') continue;
     const ts = row.ts;
-    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < since || ts > nowMs / 1000 + 300) continue;
-    let any = false;
-    for (const [lane, value] of Object.entries(row.lanes)) {
-      if (!LANE.test(lane) || !isRecord(value) || value.unfed !== true || !count(value.headroom) || !count(value.waiting_elsewhere)) continue;
-      any = true;
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < since || ts > until) continue;
+    const snapshot = unfedTickLanes(row);
+    if (snapshot.length > 0) ticks.set(ts, snapshot);
+  }
+  history.ticks = ticks.size;
+  for (const [ts, snapshot] of ticks) {
+    for (const { lane, slots, blocked } of snapshot) {
       const entry = lanes.get(lane) ?? { lane, unfedTicks: 0, slotTicks: 0, lastUnfedAt: null, blocked: {}, last: 0 };
       entry.unfedTicks++;
-      entry.slotTicks += Math.min(value.headroom, value.waiting_elsewhere);
+      entry.slotTicks += slots;
       entry.last = Math.max(entry.last, ts);
-      for (const [code, n] of Object.entries(codes(value.blocked))) {
+      for (const [code, n] of Object.entries(blocked)) {
         if (code in entry.blocked || Object.keys(entry.blocked).length < MAX_CODES) entry.blocked[code] = (entry.blocked[code] ?? 0) + n;
       }
       lanes.set(lane, entry);
     }
-    if (any) history.ticks++;
   }
   history.lanes = [...lanes.values()]
     .map(({ last, ...entry }) => ({ ...entry, lastUnfedAt: new Date(last * 1000).toISOString() }))
@@ -456,6 +732,8 @@ interface LatestRouteDecision {
   preferred: string | null;
   /** Lane the market chose, or null when the decision routed nowhere. */
   chosen: string | null;
+  /** The fleet cap or per-tick launch limit overrode the market decision. */
+  globallyBlocked: boolean;
   /** Recorded work_class when it is one of the market's closed values. */
   workClass: string | null;
   /** Lanes the market rejected for this job, with their recorded reason codes. */
@@ -472,7 +750,7 @@ const laneField = (value: unknown): string | null =>
  * well-formed lane/code pairs survive — a malformed entry or code is
  * skipped, never guessed, matching the override and claim folds' strictness.
  */
-const rejectedLanes = (value: unknown): { lane: string; codes: string[] }[] => {
+const rejectedLanes = (value: unknown, chosen: string | null): { lane: string; codes: string[] }[] => {
   if (!Array.isArray(value)) return [];
   const out: { lane: string; codes: string[] }[] = [];
   const seenLanes = new Set<string>();
@@ -480,8 +758,7 @@ const rejectedLanes = (value: unknown): { lane: string; codes: string[] }[] => {
     if (out.length >= MAX_CODES || !isRecord(entry)) continue;
     const lane = laneField(entry['lane']);
     const rawCodes = entry['reason_codes'];
-    if (lane === null || seenLanes.has(lane) || !Array.isArray(rawCodes)) continue;
-    seenLanes.add(lane);
+    if (lane === null || lane === chosen || seenLanes.has(lane) || !Array.isArray(rawCodes)) continue;
     const seen = new Set<string>();
     const codes: string[] = [];
     for (const code of rawCodes) {
@@ -491,6 +768,8 @@ const rejectedLanes = (value: unknown): { lane: string; codes: string[] }[] => {
         codes.push(code);
       }
     }
+    if (codes.length === 0) continue;
+    seenLanes.add(lane);
     out.push({ lane, codes });
   }
   return out;
@@ -500,11 +779,14 @@ const rejectedLanes = (value: unknown): { lane: string; codes: string[] }[] => {
  * Collapse work-market.jsonl route_decision rows to each job's latest
  * in-window decision. The dispatcher re-decides every waiting job each tick,
  * so rows collapse before counting — a job that waited for hours counts once,
- * by where the market currently sends it. Rows outside the window, malformed
- * JSON, non-route_decision events and missing job/timestamps are skipped.
+ * by where the market currently sends it. For equal tick timestamps, the
+ * later valid append wins. Rows outside the window, malformed
+ * JSON, non-route_decision events and missing or malformed decision fields
+ * are skipped. An explicit null lane is valid evidence.
  */
 function latestRouteDecisions(jsonl: string, nowMs: number, windowHours: number): Map<string, LatestRouteDecision> {
-  const since = nowMs / 1000 - windowHours * 3600;
+  const until = nowMs / 1000;
+  const since = until - windowHours * 3600;
   const latest = new Map<string, LatestRouteDecision>();
   for (const line of jsonl.split('\n')) {
     // Cheap prefilter: route decisions are the bulk of the file.
@@ -513,18 +795,25 @@ function latestRouteDecisions(jsonl: string, nowMs: number, windowHours: number)
     try { row = JSON.parse(line); } catch { continue; }
     if (!isRecord(row) || row.schema !== 'work-market.v1' || row.event !== 'route_decision') continue;
     const ts = row.ts;
-    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < since || ts > nowMs / 1000 + 300) continue;
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < since || ts > until) continue;
     const job = row.job;
     if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
     const prev = latest.get(job);
-    if (prev !== undefined && prev.ts >= ts) continue;
+    if (prev !== undefined && prev.ts > ts) continue;
+    const preferred = laneField(row.preferred_lane);
+    const chosen = laneField(row.chosen_lane);
+    if (chosen === null && row.chosen_lane !== null) continue;
+    const globallyBlocked = chosen === null && Array.isArray(row.reason_codes)
+      && row.reason_codes.includes('global_admission');
+    // Requirements validation fails before the dispatcher can decode a lane hint.
+    const invalidRequirements = row.chosen_lane === null && row.preferred_lane === undefined
+      && Array.isArray(row.reason_codes) && row.reason_codes.includes('invalid_requirements');
+    if (preferred === null && row.preferred_lane !== null && !invalidRequirements) continue;
     let override: LatestRouteDecision['override'] = null;
-    if (isRecord(row.override)) {
-      const from = row.override.from, to = row.override.to, reason = row.override.reason;
-      if ((from === null || (typeof from === 'string' && LANE.test(from)))
-          && typeof to === 'string' && LANE.test(to)
-          && typeof reason === 'string' && CODE.test(reason)) {
-        override = { from: from as string | null, to, reason };
+    if (preferred !== null && chosen !== null && preferred !== chosen && isRecord(row.override)) {
+      const { from, to, reason } = row.override;
+      if (from === preferred && to === chosen && typeof reason === 'string' && CODE.test(reason)) {
+        override = { from: preferred, to: chosen, reason };
       }
     }
     const workClass = typeof row.work_class === 'string' && MARKET_WORK_CLASSES.has(row.work_class)
@@ -532,10 +821,11 @@ function latestRouteDecisions(jsonl: string, nowMs: number, windowHours: number)
     latest.set(job, {
       ts,
       override,
-      preferred: laneField(row.preferred_lane),
-      chosen: laneField(row.chosen_lane),
+      preferred,
+      chosen,
+      globallyBlocked,
       workClass,
-      rejected: rejectedLanes(row.rejected_lanes),
+      rejected: globallyBlocked ? [] : rejectedLanes(row.rejected_lanes, chosen),
     });
   }
   return latest;
@@ -577,43 +867,53 @@ export function foldMarketOverrides(jsonl: string | null, nowMs: number, windowH
  * lane_override accounting at launch time — the record the dispatcher writes
  * when a claim actually leaves its hinted lane. `overrides` counts market
  * decisions; this counts what launched, including `batch_session` moves a
- * combined session makes after each member's own decision. Claim events, not
- * distinct jobs: a re-launched attempt is another real launch. Timestamps are
- * the ledger's ISO strings (parseLedgerTs handles dispatchd's %z offset);
- * rows outside the window, malformed fields and non-claim events are skipped.
- * Null text means the file was absent or unreadable. Counts and lane/reason
- * codes only; no job ids, task text or credentials.
+ * combined session makes after each member's own decision. The synthetic
+ * RQ-BATCH-* session claim is excluded because members have their own events.
+ * A launch-dedupe reservation counts only after a matching launch receipt.
+ * A `batch_claim` naming an RQ-BATCH-* session is the same kind of
+ * reservation: dispatchd journals it before the route lock and spawn, so it
+ * counts only when that session's own `launch` receipt confirms the attempt;
+ * a `launch_terminal` receipt — or a release that journals no receipt at all,
+ * like a busy route lock — leaves the member uncounted, and the member's next
+ * claim (solo or under a new batch id) is what counts. Member rows keyed by
+ * job keep only the newest claim per session, so a re-batched attempt cannot
+ * double-count one launch. Each re-launched job attempt counts again.
+ * Timestamps are the ledger's ISO strings (parseLedgerTs handles dispatchd's
+ * %z offset); rows outside the window, malformed fields and non-claim events
+ * are skipped. A `launch` receipt no claim record can pair with still counts,
+ * as `unclaimedLaunches`: every dispatcher version writes `launch`, but only
+ * the dedupe protocol writes `claim`, so a ledger from an older pinned
+ * dispatcher shows real launch activity here while `claimed` stays zero —
+ * override accounting unknown, never "nothing launched". An RQ-BATCH-*
+ * `launch` receipt with no pending member claims stays excluded like the
+ * session claim itself. Null text means the file was absent or unreadable.
+ * Counts and lane/reason codes only; no job ids, task text or credentials.
  */
 export function foldClaimOverrides(
   jsonl: string | null, nowMs: number, windowHours: number, truncated = false,
 ): UnfedClaims {
+  if (jsonl === null) {
+    return { available: false, truncated: false, claimed: null, overridden: null, unclaimedLaunches: null, byReason: {}, lanes: [] };
+  }
   const tally: UnfedClaims = {
-    available: jsonl !== null, truncated: jsonl !== null && truncated,
-    claimed: 0, overridden: 0, byReason: {}, lanes: [],
+    available: true, truncated,
+    claimed: 0, overridden: 0, unclaimedLaunches: 0, byReason: {}, lanes: [],
   };
-  if (jsonl === null) return tally;
   const since = nowMs - windowHours * 3_600_000;
-  const until = nowMs + 300_000;
   const pairs = new Map<string, UnfedClaimLane>();
-  for (const line of jsonl.split('\n')) {
-    // Cheap prefilter: claim events are a minority of the ledger.
-    if (!line.includes('claim')) continue;
-    let row: unknown;
-    try { row = JSON.parse(line); } catch { continue; }
-    if (!isRecord(row) || (row.event !== 'claim' && row.event !== 'batch_claim')) continue;
-    const job = row.job;
-    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
-    const lane = row.lane;
-    if (typeof lane !== 'string' || !LANE.test(lane)) continue;
-    const at = parseLedgerTs(row.ts);
-    if (at === null || at < since || at > until) continue;
+  const reservations = new Map<string, { row: Record<string, unknown>; at: number }>();
+  // Member batch_claims waiting on their session's launch receipt, keyed by
+  // batch id then member job so a re-batched attempt supersedes the stale one.
+  const batchClaims = new Map<string, Map<string, { row: Record<string, unknown>; lane: string }>>();
+  const recordClaim = (claim: Record<string, unknown>, lane: string): void => {
     tally.claimed++;
-    const reason = row.lane_override;
-    if (typeof reason !== 'string' || !CODE.test(reason)) continue;
+    const reason = claim.lane_override;
+    if (typeof reason !== 'string' || !CODE.test(reason)) return;
     // lane_override is only meaningful with its recorded origin: absent or
     // malformed lane_hint means the pair cannot be named honestly.
-    const hint = row.lane_hint;
-    if (hint !== null && (typeof hint !== 'string' || !LANE.test(hint))) continue;
+    const hint = claim.lane_hint;
+    if (hint !== null && (typeof hint !== 'string' || !LANE.test(hint))) return;
+    if (hint === lane) return;
     tally.overridden++;
     if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
       tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
@@ -623,6 +923,63 @@ export function foldClaimOverrides(
     const entry = pairs.get(key) ?? { from, to: lane, reason, claims: 0 };
     entry.claims++;
     pairs.set(key, entry);
+  };
+  for (const line of jsonl.split('\n')) {
+    if (!line.includes('claim') && !line.includes('launch')) continue;
+    let row: unknown;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (!isRecord(row)) continue;
+    const { event } = row;
+    if (event !== 'claim' && event !== 'batch_claim' && event !== 'launch' && event !== 'launch_terminal') continue;
+    const job = row.job;
+    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
+    const batchJob = job.startsWith('RQ-BATCH-');
+    // A batch session's own rows stay excluded except its launch receipts,
+    // which settle the member batch_claims pending under the same id.
+    if (batchJob && event !== 'launch' && event !== 'launch_terminal') continue;
+    const at = parseLedgerTs(row.ts);
+    if (at === null || at > nowMs) continue;
+    if (batchJob) {
+      const members = batchClaims.get(job);
+      batchClaims.delete(job);
+      if (event === 'launch' && row.launched !== false && at >= since && members !== undefined) {
+        for (const member of members.values()) recordClaim(member.row, member.lane);
+      }
+      continue;
+    }
+    const pending = reservations.get(job);
+    const supersedes = pending === undefined || at >= pending.at;
+    if (supersedes) reservations.delete(job);
+    if (row.launched === false || event === 'launch_terminal') continue;
+    const lane = row.lane;
+    if (typeof lane !== 'string' || !LANE.test(lane)) continue;
+    if (event === 'claim' && row.launch_dedupe === true) {
+      if (supersedes) reservations.set(job, { row, at });
+      continue;
+    }
+    if (event === 'batch_claim') {
+      const batch = row.batch;
+      if (typeof batch === 'string' && batch.startsWith('RQ-BATCH-') && batch.length <= 200) {
+        // Same reservation rule as launch_dedupe: the claim is journaled
+        // before the route lock and spawn, so it counts only when the batch
+        // session's own launch receipt confirms the attempt. A batch_claim
+        // without a session id cannot be confirmed and counts as before.
+        const members = batchClaims.get(batch) ?? new Map<string, { row: Record<string, unknown>; lane: string }>();
+        members.set(job, { row, lane });
+        batchClaims.set(batch, members);
+        continue;
+      }
+    }
+    if (at < since || (event === 'launch' && !supersedes)) continue;
+    const claim = event === 'launch' ? pending?.row : row;
+    if (!claim || claim.lane !== lane) {
+      // Only a `launch` receipt reaches this branch — claim/batch_claim rows
+      // always pair with themselves — so it is launch activity the claim
+      // fold cannot attribute rather than a row to drop.
+      if (event === 'launch') tally.unclaimedLaunches++;
+      continue;
+    }
+    recordClaim(claim, lane);
   }
   tally.lanes = [...pairs.values()]
     .sort((a, b) => b.claims - a.claims || (a.from ?? '').localeCompare(b.from ?? '')
@@ -652,7 +1009,8 @@ const tallyOutcome = (
  * outcome correlation for market routing. Each waiting job counts once, by
  * its latest in-window decision (the same collapse foldMarketOverrides
  * uses), then joins the job id to the newest recorded outcome — merged,
- * closed-unmerged or unresolved — through the router outcome fold, so revert
+ * closed-unmerged or unresolved — dated from that decision through report
+ * time via the router outcome fold, so revert
  * evidence keeps the same sticky-true semantics as `phm router outcomes`.
  * Groups partition the decided jobs: `hinted` chose the declared preferred
  * lane, `overridden` recorded a well-formed lane_override, `open` chose a
@@ -687,9 +1045,16 @@ export function foldDecisionOutcomes(
     byClass: {},
   };
   if (marketJsonl === null) return report;
+  const decisions = latestRouteDecisions(marketJsonl, nowMs, windowHours);
   const outcomes = new Map<string, { merged: boolean | null; reverted: boolean | null }>();
-  if (jobsJsonl !== null) {
-    for (const outcome of foldRouterOutcomes(jobsJsonl).outcomes) {
+  if (jobsJsonl !== null && decisions.size > 0) {
+    for (const outcome of foldRouterOutcomes(jobsJsonl, {
+      verdictAsOfMs: nowMs,
+      verdictSinceMsFor: job => {
+        const decision = decisions.get(job);
+        return decision === undefined ? undefined : decision.ts * 1000;
+      },
+    }).outcomes) {
       outcomes.set(outcome.job_id, { merged: outcome.merged, reverted: outcome.reverted });
     }
   }
@@ -699,7 +1064,7 @@ export function foldDecisionOutcomes(
     const tally = report.byClass[key] ??= emptyOutcomeTally();
     tallyOutcome(tally, outcome);
   };
-  for (const [job, decision] of latestRouteDecisions(marketJsonl, nowMs, windowHours)) {
+  for (const [job, decision] of decisions) {
     report.decided++;
     const outcome = outcomes.get(job);
     const group = decision.chosen === null
@@ -730,7 +1095,8 @@ const MAX_REJECTION_LANES = 16;
  * recorded reason codes. `lanes` keeps the per-lane detail (a job counts
  * once under each lane that rejected it); `byReason` counts each job once
  * per reason across all its rejected lanes, so a job rejected by three
- * lanes for the same cause is one affected job, not three. Null text means
+ * lanes for the same cause is one affected job, not three. A fleet admission
+ * stop counts at job level because its lane ranking was provisional. Null text means
  * the journal was absent or unreadable; malformed rows and entries are
  * skipped. Counts and lane/reason codes only; no job ids, task text or
  * credentials.
@@ -746,7 +1112,7 @@ export function foldRouteRejections(
   for (const [, decision] of latestRouteDecisions(marketJsonl, nowMs, windowHours)) {
     report.decided++;
     if (decision.chosen === null) report.unrouted++;
-    const jobReasons = new Set<string>();
+    const jobReasons = new Set<string>(decision.globallyBlocked ? ['global_admission'] : []);
     for (const rej of decision.rejected) {
       const entry = perLane.get(rej.lane) ?? { jobs: 0, reasons: {} };
       entry.jobs++;
@@ -771,35 +1137,159 @@ export function foldRouteRejections(
   return report;
 }
 
+/** The fixed first reason code on every queue_reroute receipt (docs/QUEUE.md). */
+const REROUTE_MARKER = 'resource_plan_under_target';
+/** Expiring-quota reason codes the writer records begin with this prefix. */
+const REROUTE_EXPIRING_PREFIX = 'expiring_';
+
+/**
+ * Fold `queue_reroute` rows from metrics/work-market.jsonl over a window:
+ * the Leader's re-hints of READY rows toward under-target included lanes
+ * (resource-queue-route.ts), recorded outside the market's route_decision
+ * stream, so the overrides, claims and decision-outcome folds never see
+ * them — and the rewritten preferred_lane then reads as an ordinary hint
+ * the market honored. Each valid receipt counts once: unlike a
+ * route_decision it is not re-stated every tick, it is one applied lane
+ * move. Validation follows the writer's contract exactly — schema
+ * 'work-market.v1', event 'queue_reroute', an epoch-seconds `ts` inside
+ * the window, a bounded job id, `preferred_lane` present and null-or-lane
+ * (open-hint rows reroute too), a lane-id `target_lane`, a parseable
+ * `deadline_at`, non-negative integer `running`/`target` counts, and
+ * `reason_codes` carrying the writer's marker plus at least one
+ * 'expiring_*' code. Malformed rows are skipped, never guessed. Counts,
+ * lane and reason codes only; no job ids, task text or credentials. Null
+ * text means the file was absent or unreadable.
+ */
+export function foldReroutes(jsonl: string | null, nowMs: number, windowHours: number): UnfedReroutes {
+  const tally: UnfedReroutes = { available: jsonl !== null, receipts: 0, jobs: 0, byReason: {}, lanes: [] };
+  if (jsonl === null) return tally;
+  const until = nowMs / 1000;
+  const since = until - windowHours * 3600;
+  const jobs = new Set<string>();
+  const pairs = new Map<string, { from: string | null; to: string; reason: string; receipts: number; jobSet: Set<string> }>();
+  for (const line of jsonl.split('\n')) {
+    // Cheap prefilter: re-hints are rare next to route decisions.
+    if (!line.includes('"queue_reroute"')) continue;
+    let row: unknown;
+    try { row = JSON.parse(line); } catch { continue; }
+    if (!isRecord(row) || row.schema !== 'work-market.v1' || row.event !== 'queue_reroute') continue;
+    const ts = row.ts;
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < since || ts > until) continue;
+    const job = row.job;
+    if (typeof job !== 'string' || job.length === 0 || job.length > 200) continue;
+    if (!('preferred_lane' in row)) continue;
+    const preferred = row.preferred_lane;
+    const from = preferred === null ? null : laneField(preferred);
+    if (preferred !== null && from === null) continue;
+    const to = laneField(row.target_lane);
+    if (to === null) continue;
+    const deadline = row.deadline_at;
+    if (typeof deadline !== 'string' || deadline === '' || !Number.isFinite(Date.parse(deadline))) continue;
+    if (!count(row.running) || !count(row.target)) continue;
+    const rawCodes = row.reason_codes;
+    if (!Array.isArray(rawCodes)) continue;
+    let marker = false;
+    const expiring = new Set<string>();
+    for (const code of rawCodes.slice(0, MAX_CODES)) {
+      if (typeof code !== 'string' || !CODE.test(code)) continue;
+      if (code === REROUTE_MARKER) marker = true;
+      else if (code.startsWith(REROUTE_EXPIRING_PREFIX)) expiring.add(code);
+    }
+    if (!marker || expiring.size === 0) continue;
+    tally.receipts++;
+    jobs.add(job);
+    for (const reason of expiring) {
+      if (tally.byReason[reason] !== undefined || Object.keys(tally.byReason).length < MAX_CODES) {
+        tally.byReason[reason] = (tally.byReason[reason] ?? 0) + 1;
+      }
+      const key = `${from ?? ''}\t${to}\t${reason}`;
+      const entry = pairs.get(key) ?? { from, to, reason, receipts: 0, jobSet: new Set<string>() };
+      entry.receipts++;
+      entry.jobSet.add(job);
+      pairs.set(key, entry);
+    }
+  }
+  tally.jobs = jobs.size;
+  tally.lanes = [...pairs.values()]
+    .map(({ jobSet, ...entry }) => ({ ...entry, jobs: jobSet.size }))
+    .sort((a, b) => b.receipts - a.receipts || b.jobs - a.jobs
+      || (a.from ?? '').localeCompare(b.from ?? '')
+      || a.to.localeCompare(b.to) || a.reason.localeCompare(b.reason))
+    .slice(0, MAX_OVERRIDE_LANES);
+  return tally;
+}
+
 const MAX_OVERRIDE_LANES = 16;
 
 const topCodes = (blocked: Record<string, number>): string =>
   Object.entries(blocked).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([code, n]) => `${code} ${n}`).join(', ');
+
+function formatOutcomeTally(tally: UnfedDecisionOutcomeTally): string {
+  return `${tally.decided} decided, ${tally.merged} merged, ${tally.unmerged} unmerged, ${tally.unresolved} unresolved${tally.reverted ? `, ${tally.reverted} reverted` : ''}`;
+}
 
 /** Plain-text rendering; one line per resource, then the window summary. */
 export function renderUnfed(report: UnfedReport): string[] {
   const lines: string[] = [];
   for (const r of report.resources) {
     const use = r.utilization === null ? 'no target' : `${Math.round(r.utilization * 100)}%`;
-    const state = r.held ? '  HELD' : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}` : '';
-    lines.push(`${r.lane}  ${r.running}/${r.target} running (${use}), ${r.readyHinted} hinted here${state}`);
+    const state = r.held ? '  HELD'
+      : r.unfed === null ? `  UNFED?: ${r.headroom} free, elsewhere rows unknown`
+      : r.unfed ? `  UNFED: ${r.headroom} free, ${r.waitingElsewhere} rows waiting elsewhere${Object.keys(r.blocked).length ? ` (${topCodes(r.blocked)})` : ''}, ${r.feedable === null ? 'feedable unknown' : `${r.feedable} feedable`}` : '';
+    // hintedBlocked names why the lane's own hinted rows did not run on it —
+    // the same verdict `blocked` gives rows waiting elsewhere.
+    const hinted = r.hintedBlocked !== null && Object.keys(r.hintedBlocked).length > 0
+      ? ` (${topCodes(r.hintedBlocked)})` : '';
+    lines.push(`${r.lane}  ${r.running}/${r.target} running (${use}), ${r.readyHinted ?? 'unknown'} hinted here${hinted}${state}`);
+  }
+  for (const lane of report.resourcePlan ?? []) {
+    if (lane.target === null) continue;
+    lines.push(`plan ${lane.lane}: ${lane.running ?? 'unknown'}/${lane.target ?? 'unknown'} running, ${lane.unfedSlots ?? 'unknown'} unfilled plan slots with waiting work`);
   }
   if (report.resources.length === 0) lines.push('No lanes in queue/status.json.');
-  lines.push(report.unfedLanes.length === 0
-    ? `No unfed capacity: ${report.waiting} rows waiting.`
-    : `${report.unfedSlots} slot(s) could be filled now across ${report.unfedLanes.join(', ')}; ${report.waiting} rows waiting.`);
+  if (report.unfedSlots === null) {
+    lines.push(`Unfed capacity unknown: ${report.waiting ?? 'unknown'} rows waiting.`);
+  } else if (report.unfedLanes.length === 0) {
+    lines.push(`No unfed capacity: ${report.waiting ?? 'unknown'} rows waiting.`);
+  } else {
+    // feedableSlots qualifies the unfed bound: zero means every unfed lane
+    // rejects each row waiting elsewhere — unless a fleet stop, not lane
+    // eligibility, kept the rows from running, in which case the stop line
+    // below already says why nothing was feedable. Disk-guarded rows are
+    // named separately: they are held by dispatchd's disk gate, not by a
+    // lane's market verdict — but only while the volume still reads below
+    // the reuse-only threshold; stale marks record ordinary market codes.
+    const liveMarks = report.diskGate?.reuseOnly !== false &&
+      report.diskGuardedRows !== null && report.diskGuardedRows > 0;
+    let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
+    if (report.feedableSlots === 0 && report.fleetStop === null) {
+      unfedLine += liveMarks
+        ? ' Every row waiting elsewhere is lane-rejected or disk-guarded.'
+        : ' Unfed lanes reject every row waiting elsewhere.';
+    } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
+      unfedLine += ` Up to ${report.feedableSlots} feedable slot(s) across ${report.feedableLanes.join(', ')}.`;
+    }
+    lines.push(unfedLine);
+  }
+  if (report.diskGuardedRows !== null && report.diskGuardedRows > 0) {
+    const gate = report.diskGate;
+    lines.push(gate?.reuseOnly === false
+      ? `Disk guard: ${report.diskGuardedRows} waiting row(s) still carry queue/run/*.diskguard marks${diskGateReading(gate)}, but the runs volume is at/above the reuse-only threshold — the marks are stale leftovers, not a live block; each clears when its job launches.`
+      : `Disk guard: ${report.diskGuardedRows} waiting row(s) carry queue/run/*.diskguard — dispatchd's disk reuse-only gate deferred them before market selection; the mark clears when the job launches.`);
+  }
   if (report.statusFresh === false) {
     lines.push(report.statusAsOf === null
       ? 'Status snapshot age unknown: status.json has no readable last_tick; counts above are the last published state.'
       : `Status snapshot is stale: last dispatcher tick ${report.statusAsOf}; counts above are the last published state, not live.`);
   }
-  if (report.invalidRows > 0) {
+  if (report.invalidRows !== null && report.invalidRows > 0) {
     lines.push(`${report.invalidRows} ready row(s) fail work-market validation (job id, tier or requirements) and can never launch; fix or drop them.`);
   }
   if (report.fleetStop !== null) {
+    const why = report.fleetStopWhy;
     lines.push(report.fleetStop === 'admission_stopped'
-      ? 'Fleet admission stopped (pause, disk guard or load gate): the market was not evaluated this tick.'
-      : 'Fleet admission closed at the global cap or launch budget: rows evaluated after the limit record global_admission.');
+      ? `Fleet admission stopped${why === null ? ' (pause, disk guard or load gate)' : ` (${why})`}: the market was not evaluated this tick.`
+      : `Fleet admission closed${why === null ? ' at the global cap or launch budget' : ` (${why})`}: rows evaluated after the limit record global_admission.`);
   }
   if (report.source === 'derived') {
     lines.push(report.derivedReasons
@@ -809,6 +1299,9 @@ export function renderUnfed(report: UnfedReport): string[] {
         : 'Derived from lane counts and ready.tsv hints: this dispatcher does not publish reasons.');
   }
   const h = report.history;
+  if (report.marketTruncated) {
+    lines.push(`Last ${h.windowHours}h: work-market journal tail only. History, route decisions, re-hints, rejections and linked outcomes may be incomplete.`);
+  }
   if (!h.available) lines.push(`Last ${h.windowHours}h: no metrics/work-market.jsonl history.`);
   else if (h.lanes.length === 0) lines.push(`Last ${h.windowHours}h: no unfed ticks recorded.`);
   else {
@@ -830,10 +1323,21 @@ export function renderUnfed(report: UnfedReport): string[] {
       }
     }
   }
+  const rr = report.reroutes;
+  if (rr.available) {
+    if (rr.receipts === 0) lines.push(`Last ${h.windowHours}h: no queue re-hints recorded.`);
+    else {
+      lines.push(`Last ${h.windowHours}h: ${rr.receipts} queue re-hint(s) moved ${rr.jobs} job(s) toward expiring-quota lanes.`);
+      lines.push(`  re-hint reasons: ${topCodes(rr.byReason)}`);
+      for (const l of rr.lanes.slice(0, 3)) {
+        lines.push(`  ${l.from ?? 'open'} -> ${l.to} (${l.reason}): ${l.receipts} re-hint(s)`);
+      }
+    }
+  }
   const j = report.rejections;
   if (j.available && j.decided > 0) {
     const nowhere = j.unrouted > 0 ? `, ${j.unrouted} routed nowhere` : '';
-    if (j.lanes.length === 0) {
+    if (j.lanes.length === 0 && Object.keys(j.byReason).length === 0) {
       lines.push(`Last ${h.windowHours}h: no lane rejections recorded across ${j.decided} decided job(s)${nowhere}.`);
     } else {
       lines.push(`Last ${h.windowHours}h: lane rejections across ${j.decided} decided job(s)${nowhere}: ${topCodes(j.byReason)}`);
@@ -843,10 +1347,21 @@ export function renderUnfed(report: UnfedReport): string[] {
     }
   }
   const c = report.claims;
-  if (c.available) {
-    if (c.claimed === 0) lines.push(`Last ${h.windowHours}h: no claims recorded.`);
-    else {
-      lines.push(`Last ${h.windowHours}h: ${c.claimed} claim(s) launched, ${c.overridden} left their hinted lane${c.truncated ? ' (ledger tail only)' : ''}.`);
+  if (!c.available) {
+    lines.push(`Last ${h.windowHours}h: claim counts unknown — metrics/jobs.jsonl is missing or unreadable.`);
+  } else {
+    const tail = c.truncated ? ' (ledger tail only)' : '';
+    if (c.claimed === 0 && c.unclaimedLaunches === 0) {
+      lines.push(`Last ${h.windowHours}h: no claims recorded${tail}.`);
+    } else if (c.claimed === 0) {
+      // Launch receipts exist but no claim record covers them: launches are
+      // real, their hint/override detail was never journaled — unknown, not zero.
+      lines.push(`Last ${h.windowHours}h: ${c.unclaimedLaunches} launch(es) recorded without claim detail${tail}; whether they left their hinted lane is unknown.`);
+    } else {
+      lines.push(`Last ${h.windowHours}h: ${c.claimed} claim(s) launched, ${c.overridden} left their hinted lane${tail}.`);
+      if (c.unclaimedLaunches > 0) {
+        lines.push(`  ${c.unclaimedLaunches} further launch(es) carry no claim record${tail}; their lane overrides are unknown.`);
+      }
       if (c.overridden > 0) {
         lines.push(`  claim override reasons: ${topCodes(c.byReason)}`);
         for (const l of c.lanes.slice(0, 3)) {
@@ -875,7 +1390,13 @@ export function renderUnfed(report: UnfedReport): string[] {
         const reverted = groups.reduce((sum, [, t]) => sum + t.reverted, 0);
         lines.push(`Last ${h.windowHours}h: outcomes for ${total} decided job(s): ${merged} merged${reverted ? ` (${reverted} reverted)` : ''}, ${unmerged} unmerged, ${unresolved} unresolved${d.jobsTruncated ? ' (jobs tail only)' : ''}.`);
         for (const [label, t] of used) {
-          lines.push(`  ${label}: ${t.decided} decided, ${t.merged} merged, ${t.unmerged} unmerged, ${t.unresolved} unresolved${t.reverted ? `, ${t.reverted} reverted` : ''}`);
+          lines.push(`  ${label}: ${formatOutcomeTally(t)}`);
+        }
+        for (const workClass of [...MARKET_WORK_CLASSES, 'unclassified']) {
+          const tally = d.byClass[workClass];
+          if (tally && tally.decided > 0) {
+            lines.push(`  class ${workClass}: ${formatOutcomeTally(tally)}`);
+          }
         }
       }
     }

@@ -83,6 +83,10 @@ export async function cmdFleetSlackEvidence(args: string[], deps: Deps = {}): Pr
     } as typeof bundle;
   }
   console.log(JSON.stringify(bundle));
-  return (maxAgeSeconds === undefined || bundle.freshness?.verdict === 'fresh') && bundle.sources.journal === 'ok' && bundle.sources.sends === 'ok' && bundle.rows.length > 0 &&
+  // An omitted journal tail or skipped damaged rows leave requests unproven:
+  // the bundle's rows then cover only verified retained evidence, so it
+  // cannot certify exit 0.
+  return (maxAgeSeconds === undefined || bundle.freshness?.verdict === 'fresh') && bundle.sources.journal === 'ok' && bundle.sources.sends === 'ok' &&
+    bundle.journalProjectionOmitted !== true && (bundle.journalSkipped ?? 0) === 0 && bundle.rows.length > 0 &&
     bundle.rows.every((row) => row.outcome === 'answered' && row.ingress !== 'unknown') ? 0 : 1;
 }

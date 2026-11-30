@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdUsageResourceLive } from '../src/cli/usage-resource-live.js';
 import { loadSensorReport } from '../src/core/observe/read.js';
+import { readLaneAllowance } from '../src/core/usage/lane-allowance.js';
 import { observedRate, planBurnDown } from '../src/core/usage/resource-live/burn-down.js';
 import { ACTIVE_POLL_MS, IDLE_POLL_MS, nextPollState, nextWakeMs, pollDue, readingFingerprint } from '../src/core/usage/resource-live/cadence.js';
 import { ResourceLiveBusyError, readActiveLanes, runResourceLiveTick } from '../src/core/usage/resource-live/engine.js';
@@ -12,10 +13,10 @@ import { EMPTY_RESET_STATE, evaluateResetRule, renderResetDecision } from '../sr
 import {
   NEEDS_SIGNIN, type ResourceLiveObservation, type ResourceLiveSource, type ResourceLiveSources,
 } from '../src/core/usage/resource-live/source-types.js';
-import { defaultResourceLiveSources } from '../src/core/usage/resource-live/sources.js';
+import { antigravityAgentCheck, defaultResourceLiveSources } from '../src/core/usage/resource-live/sources.js';
 import { parseResourceLiveSidecar, resetDecisionDir, resourceLivePath } from '../src/core/usage/resource-live/store.js';
 import {
-  CODEX_CMP_EXPIRES_AT, RESOURCE_LIVE_ALLOWANCES, RESOURCE_LIVE_SCHEMA,
+  DEVIN_FLASH_EXPIRES_AT, RESOURCE_LIVE_ALLOWANCES, RESOURCE_LIVE_SCHEMA,
   type ResourceLiveId, type ResourceLiveReading, type ResourceLiveSidecar,
 } from '../src/core/usage/resource-live/types.js';
 import { presentUsageSensors } from '../src/core/usage/sensor-reading.js';
@@ -54,12 +55,143 @@ const fixed = (seen: Partial<ResourceLiveObservation> | null, tier: ResourceLive
   read: (nowMs) => seen === null ? null : { used: 40, limit: 100, unit: 'percent', reset_at: WEEKLY_RESET, source: 'test-source', observed_at: iso(nowMs), ...seen },
 });
 
+describe('personal Codex resets', () => {
+  it('uses the weekly budget reading and keeps the native five-hour window separate', async () => {
+    const runsDir = tmp();
+    mkdirSync(join(runsDir, 'queue'));
+    writeFileSync(join(runsDir, 'queue', 'budget-overrides.json'), JSON.stringify({
+      'codex-personal': { weekly_used_pct: 45, reset_at: WEEKLY_RESET, as_of: iso(NOW),
+        source: 'reader-1 codex app-server rateLimits', estimated: false },
+    }));
+    const readCodex = vi.fn(async () => ({ fetchedAt: iso(NOW), pctUsed: 91, resetAt: iso(NOW + HOUR),
+      windows: { '5h': { pctUsed: 91, resetAt: iso(NOW + HOUR) }, weekly: null } }));
+    const sources = defaultResourceLiveSources({ runsDir, operatorHome: '/Users/op', codexPersonalHome: '/pools/personal', readCodex });
+    await expect(sources['codex-personal'][0]!.read(NOW)).resolves.toBeNull();
+    await expect(sources['codex-personal'][1]!.read(NOW)).resolves.toMatchObject({ used: 45, reset_at: WEEKLY_RESET });
+    await expect(sources['codex-personal-5h'][0]!.read(NOW)).resolves.toMatchObject({ used: 91, reset_at: iso(NOW + HOUR) });
+    expect(readCodex).toHaveBeenCalledTimes(1);
+    await expect(sources['codex-personal'][1]!.read(NOW + HOUR)).resolves.toBeNull();
+  });
+
+  it('publishes the personal native bank once per poll and leaves newer or unreadable evidence intact', async () => {
+    const runsDir = tmp();
+    const path = join(runsDir, 'state', 'resource-evidence.json');
+    const grant = { count: 1, kind: 'full', expires_at: iso(NOW + HOUR), source: 'codex-app-server' } as const;
+    const readCodex = vi.fn(async () => ({ fetchedAt: iso(NOW), pctUsed: null, resetAt: null,
+      resetBank: [grant] as (typeof grant)[] | null }));
+    const sources = defaultResourceLiveSources({ runsDir, operatorHome: '/Users/op', codexPersonalHome: '/pools/personal', readCodex });
+    const poll = (now: number) => Promise.all([
+      sources['codex-personal'][0]!.read(now), sources['codex-personal-5h'][0]!.read(now),
+    ]);
+    await poll(NOW);
+    expect(readCodex).toHaveBeenCalledExactlyOnceWith('/pools/personal');
+    const observed = JSON.parse(readFileSync(path, 'utf8'));
+    expect(observed).toEqual({ schema: 'resource-evidence.v1', readings: {
+      'codex-personal-resets': { count: 1, observed_at: iso(NOW), grants: [grant] },
+      'codex-personal-reset-status': { observed_at: iso(NOW), unknown_reason: null },
+    } });
+    readCodex.mockResolvedValueOnce({ fetchedAt: iso(NOW + 1000), pctUsed: null, resetAt: null, resetBank: null });
+    await poll(NOW + 1000);
+    readCodex.mockResolvedValueOnce({ fetchedAt: iso(NOW - 1000), pctUsed: null, resetAt: null, resetBank: [] });
+    await poll(NOW + 2000);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(observed);
+  });
+
+  it('reports a fresh old-CLI diagnostic with an unknown count', async () => {
+    const runsDir = tmp();
+    const reason = 'codex-cli-too-old (<0.172.0)' as const;
+    const sources = defaultResourceLiveSources({ runsDir, operatorHome: '/Users/op', codexPersonalHome: '/pools/personal',
+      readCodex: async () => ({ fetchedAt: iso(NOW), pctUsed: null, resetAt: null, resetBank: null, resetBankUnknownReason: reason }) });
+    const { sidecar } = await runResourceLiveTick({ runsDir, sources: {
+      'codex-personal-5h': sources['codex-personal-5h'],
+    }, nowMs: NOW });
+    expect(sidecar.burn_down.banked_resets).toMatchObject({ count: null, grants: null, unknown_reason: reason });
+  });
+
+  it('proposes at most one expiring full reset for queued work before measured exhaustion', async () => {
+    const runsDir = tmp();
+    mkdirSync(join(runsDir, 'state'));
+    mkdirSync(join(runsDir, 'queue'));
+    const expires = iso(NOW + HOUR / 2), reset = iso(NOW + 3 * HOUR);
+    const grant = { count: 1, kind: 'full', expires_at: expires, source: 'chatgpt-settings-usage' };
+    const evidence = { schema: 'resource-evidence.v1', readings: {
+      'codex-personal-resets': { observed_at: iso(NOW), count: 2, grants: [grant, { ...grant, expires_at: iso(NOW + 7 * HOUR) }] },
+    } };
+    const evidencePath = join(runsDir, 'state', 'resource-evidence.json');
+    writeFileSync(evidencePath, JSON.stringify(evidence));
+    const status = (queued: number) => writeFileSync(join(runsDir, 'queue', 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: iso(NOW), lanes: { 'codex-personal': { queued } },
+    }));
+    const sourcesAt = (used: number) => sourcesOf({
+      'codex-personal-5h': [fixed({ used, reset_at: reset, source: 'codex-app-server-5h' })],
+      'codex-personal': [fixed({ used: 45, reset_at: WEEKLY_RESET, source: 'codex-budget-overrides-weekly' })],
+    });
+    await runResourceLiveTick({ runsDir, nowMs: NOW - HOUR, force: true, sources: sourcesAt(90) });
+    status(0);
+    const tick = () => runResourceLiveTick({ runsDir, nowMs: NOW, force: true, sources: sourcesAt(95) });
+    expect((await tick()).sidecar.burn_down.banked_resets).toMatchObject({ count: 2, proposal: null });
+    status(3);
+    const { sidecar } = await tick();
+    expect(sidecar.burn_down.banked_resets).toMatchObject({ count: 2, proposal: {
+      action: 'use-reset-now', requires_explicit_request: true, grant, window: '5h',
+      used_pct: 95, projected_exhaustion_at: iso(NOW + HOUR), queued_jobs: 3,
+    } });
+    expect(JSON.parse(readFileSync(evidencePath, 'utf8'))).toEqual(evidence);
+    expect((await runResourceLiveTick({ runsDir, nowMs: NOW + HOUR, sources: sourcesAt(96) })).sidecar.burn_down.banked_resets)
+      .toMatchObject({ count: null, proposal: null });
+  });
+});
+
 function sourcesOf(map: Partial<Record<ResourceLiveId, ResourceLiveSource[]>>): ResourceLiveSources {
   return Object.fromEntries(RESOURCE_LIVE_ALLOWANCES.map(row => [row.id, map[row.id] ?? []])) as unknown as ResourceLiveSources;
 }
 
 const stored = (runsDir: string): ResourceLiveSidecar => JSON.parse(readFileSync(resourceLivePath(runsDir), 'utf8')) as ResourceLiveSidecar;
 const byId = (sidecar: ResourceLiveSidecar, id: ResourceLiveId): ResourceLiveReading => sidecar.readings.find(row => row.id === id)!;
+
+it('registers, ranks, projects and removes user-defined resources without running their adapters', async () => {
+  const runsDir = tmp();
+  vi.stubEnv('ASHLR_HOME', runsDir);
+  const registry = join(runsDir, 'custom-resources.json');
+  const logo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jz1kAAAAASUVORK5CYII=';
+  const base = { id: 'shell-status', name: 'Studio agents', provider: 'Example AI', logo,
+    kind: 'subscription', source: 'cli-status', unit: 'points', limit: 50, window_hours: 5 };
+  const register = (resources: unknown[]) => writeFileSync(registry, JSON.stringify({ schema: 'custom-resources.v1', resources }));
+  register([base, { ...base, id: 'metered', kind: 'metered', source: 'official-endpoint' },
+    { ...base, id: 'local', kind: 'local', source: 'agent-check', logo: 'https://example.com/logo.png' }, { ...base, id: 'bad', command: 'not accepted' }]);
+  mkdirSync(join(runsDir, 'state'));
+  const evidence = (at: number, used: number) => writeFileSync(join(runsDir, 'state', 'resource-evidence.json'),
+    JSON.stringify({ schema: 'resource-evidence.v1', readings: {
+      'custom:shell-status': { source: 'cli-status', used, observed_at: iso(at), reset_at: iso(NOW + 5 * HOUR) },
+      'custom:metered': { source: 'official-endpoint', used: 3, observed_at: iso(at) },
+      'custom:local': { source: 'agent-check', used: 4, observed_at: iso(at + HOUR) },
+    } }));
+  const tick = (nowMs: number) => runResourceLiveTick({ runsDir, nowMs, sources: sourcesOf({}), force: true });
+  evidence(NOW, 8);
+  await tick(NOW);
+  evidence(NOW + HOUR, 10);
+  const result = await tick(NOW + HOUR);
+  expect(byId(result.sidecar, 'custom:shell-status')).toMatchObject({ remaining: 40, source: 'cli-status', verified: true });
+  expect(byId(result.sidecar, 'custom:local')).toMatchObject({ used: null, limit: null, verified: false });
+  expect(byId(result.sidecar, 'custom:metered')).toMatchObject({ used: 3, source: 'official-endpoint' });
+  expect(result.sidecar.readings.some(row => row.id === 'custom:bad')).toBe(false);
+  const plans = result.sidecar.burn_down.allowances;
+  expect(plans[0]).toMatchObject({ id: 'custom:shell-status', projected_unused: 32 });
+  expect(plans.find(row => row.id === 'custom:metered')?.action).toBe('hold');
+  const projected = await readLaneAllowance({ runsDir, nowMs: NOW + HOUR });
+  expect(projected.lanes.find(row => row.lane === 'custom:shell-status')).toMatchObject({
+    label: 'Studio agents', left: 40, freshness: 'live',
+    resource: { provider: 'Example AI', logo, burnPerHour: 2, projectedUnused: 32 },
+  });
+  expect(projected.lanes.find(row => row.lane === 'custom:local')?.resource).not.toHaveProperty('logo');
+  const stale = await tick(NOW + HOUR + 16 * 60_000);
+  expect(byId(stale.sidecar, 'custom:shell-status').used).toBeNull();
+  register([{ ...base, id: 'metered', kind: 'metered', source: 'official-endpoint', metered_opt_in: true }]);
+  evidence(NOW + HOUR, 10);
+  const changed = await tick(NOW + HOUR);
+  expect(changed.sidecar.burn_down.allowances.find(row => row.id === 'custom:metered')?.action).toBe('reserve');
+  expect(changed.sidecar.readings.some(row => row.id === 'custom:shell-status')).toBe(false);
+});
 
 describe('poll cadence', () => {
   it('derives confidence for new and legacy sidecars and keeps unverified confidence null', () => {
@@ -137,20 +269,20 @@ describe('burn-down plan', () => {
   it('spends free and expiring first, included next, metered credit after, reserve last', () => {
     const plan = planBurnDown([
       reading('grok'), reading('cursor'), reading('claude-api', { unit: 'usd', used: 10, limit: 50, remaining: 40 }),
-      reading('claude-weekly'), reading('codex-cmp'), reading('devin-flash'), reading('dot'),
+      reading('claude-weekly'), reading('devin-flash'), reading('dot'),
       reading('local', { used: null, limit: 3, unit: 'models', used_pct: null, remaining: null, reset_at: null }),
     ], {}, NOW);
-    expect(plan.lane_order).toEqual(['codex-local', 'codex-cmp', 'devin-flash', 'dot', 'claude', 'claude-api', 'grok', 'cursor']);
-    expect(plan.allowances.map(row => row.tier)).toEqual([0, 0, 0, 0, 1, 2, 3, 3]);
-    expect(plan.allowances.map(row => row.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(plan.lane_order).toEqual(['codex-local', 'devin-flash', 'dot', 'claude', 'claude-api', 'grok', 'cursor']);
+    expect(plan.allowances.map(row => row.tier)).toEqual([0, 0, 0, 1, 2, 3, 3]);
+    expect(plan.allowances.map(row => row.rank)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(plan.allowances.filter(row => row.tier === 3).every(row => row.action === 'reserve')).toBe(true);
   });
 
   it('uses the expiry as the deadline when it comes before the reset, and drops the priority once expired', () => {
-    const before = planBurnDown([reading('codex-cmp', { reset_at: '2026-12-05T00:00:00.000Z' })], {}, NOW).allowances[0]!;
-    expect(before).toMatchObject({ tier: 0, deadline_at: CODEX_CMP_EXPIRES_AT });
-    const after = Date.parse(CODEX_CMP_EXPIRES_AT) + HOUR;
-    const expired = planBurnDown([reading('codex-cmp', { reset_at: '2026-12-05T00:00:00.000Z', observed_at: iso(after), stale_after: iso(after + HOUR) })], {}, after).allowances[0]!;
+    const before = planBurnDown([reading('devin-flash', { reset_at: '2026-12-05T00:00:00.000Z' })], {}, NOW).allowances[0]!;
+    expect(before).toMatchObject({ tier: 0, deadline_at: DEVIN_FLASH_EXPIRES_AT });
+    const after = Date.parse(DEVIN_FLASH_EXPIRES_AT) + HOUR;
+    const expired = planBurnDown([reading('devin-flash', { reset_at: '2026-12-05T00:00:00.000Z', observed_at: iso(after), stale_after: iso(after + HOUR) })], {}, after).allowances[0]!;
     expect(expired).toMatchObject({ tier: 1, deadline_at: '2026-12-05T00:00:00.000Z' });
   });
 
@@ -493,13 +625,13 @@ describe('default sources', () => {
   });
 
   it('reads Codex only from an explicit pool home and never from ~/.codex', async () => {
-    const readCodex = vi.fn(async () => ({ pctUsed: 44, resetAt: WEEKLY_RESET, fetchedAt: iso(NOW) }));
-    const allowed = defaultResourceLiveSources({ runsDir: tmp(), operatorHome: '/Users/op', codexCmpHome: '/pools/cmp', readCodex });
-    expect(await allowed['codex-cmp'][0]!.read(NOW)).toMatchObject({ used: 44, source: 'codex-app-server' });
-    expect(await allowed['codex-personal'][0]!.read(NOW)).toBeNull();
+    const weekly = { pctUsed: 44, resetAt: WEEKLY_RESET };
+    const readCodex = vi.fn(async () => ({ ...weekly, fetchedAt: iso(NOW), windows: { weekly, '5h': null } }));
+    const allowed = defaultResourceLiveSources({ runsDir: tmp(), operatorHome: '/Users/op', codexPersonalHome: '/pools/personal', readCodex });
+    expect(await allowed['codex-personal'][0]!.read(NOW)).toMatchObject({ used: 44, source: 'codex-app-server-weekly' });
+    expect(allowed).not.toHaveProperty('codex-cmp');
     for (const home of ['/Users/op', '/Users/op/.codex', '/Users/op/.codex-2/x', 'relative']) {
-      const refused = defaultResourceLiveSources({ runsDir: tmp(), operatorHome: '/Users/op', codexCmpHome: home, codexPersonalHome: home, readCodex });
-      expect(await refused['codex-cmp'][0]!.read(NOW)).toBeNull();
+      const refused = defaultResourceLiveSources({ runsDir: tmp(), operatorHome: '/Users/op', codexPersonalHome: home, readCodex });
       expect(await refused['codex-personal'][0]!.read(NOW)).toBeNull();
     }
     expect(readCodex).toHaveBeenCalledTimes(1);
@@ -516,7 +648,36 @@ describe('default sources', () => {
     expect(await sources['glm-lite'][0]!.read(NOW)).toMatchObject({ used: 12, source: 'zai-lane-resources' });
     expect(sources['glm-lite'][0]!.tier).toBe('own-call');
     expect(await sources['claude-api'][0]!.read(NOW)).toMatchObject({ used: 20, limit: 50, unit: 'usd', source: 'claude-api-grant-store' });
-    expect(defaultResourceLiveSources({ runsDir })['claude-api']).toEqual([]);
+    expect(await defaultResourceLiveSources({ runsDir })['claude-api'][0]!.read(NOW)).toBeNull();
+  });
+
+  it('keeps separate, timestamped owner-pool observations and holds a credit past expiry', async () => {
+    const runsDir = tmp();
+    mkdirSync(join(runsDir, 'state'));
+    const pct = { used: 35, limit: 100, observed_at: iso(NOW), reset_at: iso(NOW + 5 * HOUR) };
+    const credit = { used: 40, limit: 200, observed_at: iso(NOW), reset_at: null, expires_at: iso(NOW + HOUR) };
+    writeFileSync(join(runsDir, 'state/resource-evidence.json'), JSON.stringify({ schema: 'resource-evidence.v1', readings: {
+      antigravity: { ...pct, window_start: iso(NOW) }, 'google-workspace': { ...pct, used: 70 }, 'openai-api': credit,
+      cursor: { ...pct, observed_at: iso(NOW - HOUR) }, 'grok-bot': { ...pct, observed_at: iso(NOW + HOUR) },
+    } }));
+    const fetchImpl = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/api/tags') ? { models: [{}] } : { data: [] })));
+    const defaults = defaultResourceLiveSources({ runsDir, fetchImpl: fetchImpl as typeof fetch });
+    const sources = sourcesOf({});
+    Object.assign(sources, { antigravity: [antigravityAgentCheck(runsDir)], 'google-workspace': defaults['google-workspace'],
+      'openai-api': defaults['openai-api'], cursor: defaults.cursor, 'grok-bot': defaults['grok-bot'],
+      'lm-studio': defaults['lm-studio'], ollama: defaults.ollama });
+    const { sidecar } = await runResourceLiveTick({ runsDir, sources, nowMs: NOW });
+    expect(byId(sidecar, 'antigravity')).toMatchObject({ lane: 'agy', used: 35, source_tier: 'operator-entry', window_start: iso(NOW) });
+    expect(byId(sidecar, 'google-workspace')).toMatchObject({ lane: null, used: 70 });
+    expect(byId(sidecar, 'openai-api')).toMatchObject({ remaining: 160, expires_at: credit.expires_at, reset_at: null });
+    expect(byId(sidecar, 'cursor')).toMatchObject({ used: null, verified: false });
+    expect(byId(sidecar, 'grok-bot')).toMatchObject({ used: null, verified: false });
+    expect(byId(sidecar, 'lm-studio')).toMatchObject({ used: null, limit: 0, unit: 'models' });
+    expect(byId(sidecar, 'ollama')).toMatchObject({ used: null, limit: 1, unit: 'models' });
+    expect(fetchImpl.mock.calls.map(([url]) => url).sort()).toEqual(['http://127.0.0.1:11434/api/tags', 'http://127.0.0.1:1234/v1/models']);
+    expect(sidecar.burn_down.allowances.slice(0, 2).map(r => r.id)).toEqual(['openai-api', 'antigravity']);
+    const expired = planBurnDown([byId(sidecar, 'openai-api')], {}, NOW + HOUR).allowances[0];
+    expect(expired).toMatchObject({ action: 'hold', remaining: null });
   });
 
   it('marks an operator-entered Grok reading as such and ignores a stale one', async () => {
@@ -546,7 +707,9 @@ describe('default sources', () => {
     expect(without.gemini).toEqual([]);
     expect(without['claude-weekly'].some(source => source.tier === 'visible-window')).toBe(false);
     expect(without['devin-flash'].map(source => source.tier)).toEqual(['official']);
-    for (const id of ['antigravity', 'dot', 'instinct', 'cursor'] as const) expect(without[id]).toEqual([]);
+    expect(without.antigravity.map(source => source.tier)).toEqual(['official']);
+    for (const id of ['dot', 'cursor'] as const) expect(without[id].map(source => source.tier)).toEqual(['operator-entry']);
+    expect(without.instinct).toEqual([]);
     const page = (text: string, url?: string) => ({ newPage: async () => ({ goto: async () => {}, url: () => url ?? 'https://claude.ai/settings/usage',
       visibleText: async () => text, close: async () => {} }), close: async () => {} });
     const withBrowser = defaultResourceLiveSources({ runsDir: tmp(), browser: page('Weekly limits\nResets in 3 days\n62% used\n') });

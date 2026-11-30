@@ -4,9 +4,10 @@ import { constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../util/scrub.js';
-import { fleetNotRunning, type LaunchRecord, type NotRunningRow } from './fleet-held.js';
+import { fleetNotRunning, launchVerdictLine, type LaunchRecord, type NotRunningRow } from './fleet-held.js';
 import { GLOBAL_SLOT_KEYS, LANE_ID_RE } from './runs-lane-targets.js';
 import { ledgerEventName, ledgerJobId, ledgerLane, ledgerPrUrl, ledgerStamp } from './empty-cause.js';
+import { dispatcherAdmissionHeadroom } from './lane-launch-target.js';
 
 export interface FleetRunsLane {
   seat?: { health: 'ok'|'degraded'|'down'|'unknown'; usedPct: number|null; resetAt: string|null; observedAt: string|null; passAt: string|null; passMs: number|null;
@@ -27,6 +28,8 @@ export interface FleetRunsDirState {
   v: 1; generatedAt: string; runsDirPresent: boolean; sourceState: Health;
   sources: Record<'status'|'claimed'|'events'|'metrics'|'claudeLane'|'switches'|'drop', Health>;
   lastTick: string|null; paused: boolean|null; memFreePct: number|null; diskFreeGb: number|null;
+  /** Shared admission headroom at lastTick, null when unpublished or unusable. */
+  admissionHeadroom?: number|null;
   lanes: FleetRunsLane[]; switches: string[]; claudeLane: string|null;
   publishesLastHour: FleetRunsPublish[]; events: FleetRunsEvent[]; claimed: FleetRunsClaim[];
   drop: { pending: Array<{ lane: string; file: string }>; done: number };
@@ -135,7 +138,7 @@ async function read(path: string, tail = false): Promise<{ text: string; clipped
 const missing = (e: unknown) => object(e).code === 'ENOENT';
 const LAUNCH_WINDOW_MS = 7 * 86_400_000;
 const LAUNCH_MAX = 500;
-/** First lines of the newest `<job>.launch` records from the last week. Unreadable records are skipped; never throws. */
+/** Verdict lines of the newest `<job>.launch` records from the last week. Unreadable records are skipped; never throws. */
 async function readLaunchRecords(root: string, now: number): Promise<LaunchRecord[]> {
   let names: string[];
   try { names = await readdir(root); } catch { return []; }
@@ -153,14 +156,14 @@ async function readLaunchRecords(root: string, now: number): Promise<LaunchRecor
   const records: LaunchRecord[] = [];
   for (const { job, ms } of found.sort((a, b) => b.ms - a.ms || a.job.localeCompare(b.job)).slice(0, LAUNCH_MAX)) {
     try {
-      const firstLine = clean((await read(join(root, `${job}.launch`))).text.split(/\r?\n/).find(line => line.trim()) ?? '', 300);
-      records.push({ job, firstLine, at: new Date(ms).toISOString(), published: published.has(job) });
+      const verdict = clean(launchVerdictLine((await read(join(root, `${job}.launch`))).text), 300);
+      records.push({ job, verdict, at: new Date(ms).toISOString(), published: published.has(job) });
     } catch { /* Skip one unreadable record; the rest still report. */ }
   }
   return records;
 }
 export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}): Promise<FleetRunsDirState> {
-  const root = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+  const root = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const now = (opts.now ?? Date.now)();
   const state: FleetRunsDirState = {
     v: 1, generatedAt: new Date(now).toISOString(), runsDirPresent: false, sourceState: 'missing',
@@ -184,6 +187,7 @@ export async function readFleetRunsDirState(opts: ReadFleetRunsDirOptions = {}):
       const paused = pauseState(s);
       if (!timestamp(s.last_tick) || paused === null || number(s.mem_free_pct) === null || Number(s.mem_free_pct) > 100 || !s.lanes || Array.isArray(s.lanes) || typeof s.lanes !== 'object') throw new Error('invalid status');
       state.lastTick = s.last_tick; state.paused = paused; state.memFreePct = number(s.mem_free_pct);
+      state.admissionHeadroom = dispatcherAdmissionHeadroom(s.admission, s.last_tick);
       const leader = object(s.leader);
       state.leader = { lane: typeof leader.lane === 'string' && validLane(leader.lane) ? leader.lane : null,
         model: typeof leader.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(leader.model) && scrubSecrets(leader.model) === leader.model ? leader.model : null,

@@ -1,14 +1,20 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools } from '../src/core/mcp-native.js';
-import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim } from '../src/core/agents/work-visibility.js';
-import { listCoordination } from '../src/core/agents/claim-store.js';
+import { acquireWorkClaim, BRIEF_MAX_BYTES, buildContextBrief, pullTouchesKey, releaseWorkClaim, worldBriefBottlenecks } from '../src/core/agents/work-visibility.js';
+import { acquireCoordination, listCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import { projectWorldModel } from '../src/core/world/project.js';
 import { writeWorldExport, worldExportPath } from '../src/core/world/export.js';
 import { presentUsageSensors } from '../src/core/usage/sensor-reading.js';
 import { cmdAgentContext, cmdWorkClaim } from '../src/cli/work-visibility.js';
+import { readWorldModel, type CachedWorld } from '../src/core/world/read.js';
+
+vi.mock('../src/core/world/read.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/world/read.js')>();
+  return { ...actual, readWorldModel: vi.fn() };
+});
 
 const NOW = Date.parse('2026-11-09T12:00:00.000Z');
 const roots: string[] = [];
@@ -75,6 +81,97 @@ describe('shared visibility', () => {
     expect(again.status).toBe('acquired');
   });
 
+  it('still conflicts when a pull repo case or file path dodges claim-key syntax', () => {
+    const deepFile = `src/${'deep/'.repeat(60)}leaf.ts`;
+    expect(deepFile.length).toBeGreaterThan(256);
+    const createdAt = new Date(NOW).toISOString();
+    const casePull = { repo: 'AshlrAI/Phantom', number: 7, state: 'open' as const, createdAt, files: ['src/cli/x.ts'] };
+    const deepPull = { repo: 'ashlrai/phantom', number: 8, state: 'open' as const, createdAt, files: [deepFile] };
+    const controlPull = { repo: 'ashlrai/phantom', number: 9, state: 'open' as const, createdAt, files: ['src/tab\tfile.ts'] };
+    // Repo names compare case-insensitively on claim keys; the pull export's
+    // own spelling must not slip past pr, repo or path scopes.
+    expect(pullTouchesKey(casePull, 'repo:ashlrai/phantom')).toBe(true);
+    expect(pullTouchesKey(casePull, 'pr:ashlrai/phantom#7')).toBe(true);
+    expect(pullTouchesKey(casePull, 'path:ashlrai/phantom:src/**')).toBe(true);
+    // A file path is a concrete subject: over-256-char paths and control
+    // bytes are legal in git trees even though no claim key can spell them.
+    expect(pullTouchesKey(deepPull, 'path:ashlrai/phantom:**')).toBe(true);
+    expect(pullTouchesKey(controlPull, 'path:ashlrai/phantom:src/**')).toBe(true);
+    expect(pullTouchesKey(deepPull, 'path:ashlrai/phantom:other/**')).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-pull-'));
+    roots.push(root);
+    const blocked = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:**', lane: 'claude', pulls: [deepPull], root, now: NOW,
+    });
+    expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 8, repo: 'ashlrai/phantom' } });
+  });
+
+  it('matches an open pull through the same canonical path form claim-vs-claim overlap uses', () => {
+    const createdAt = new Date(NOW).toISOString();
+    const pull = { repo: 'ashlrai/phantom', number: 21, state: 'open' as const, createdAt, files: ['src/core/agents/x.ts'] };
+    // `./`, `//` and `.` segments name the same files on disk; parseClaimKey
+    // accepts them and claimKeysOverlap canonicalizes both sides, so the
+    // open-pull match must canonicalize the claim glob the same way or it
+    // misses a conflict the claim table would catch.
+    for (const glob of ['./src/**', 'src//core/**', 'src/./core/**']) {
+      const key = `path:ashlrai/phantom:${glob}`;
+      expect(pullTouchesKey(pull, key)).toBe(true);
+    }
+    expect(pullTouchesKey(pull, 'path:ashlrai/phantom:./other/**')).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-canon-'));
+    roots.push(root);
+    const blocked = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:./src/**', lane: 'claude', pulls: [pull], root, now: NOW,
+    });
+    expect(blocked).toMatchObject({ status: 'conflict', reason: 'open-pr', holder: { pr: 21, repo: 'ashlrai/phantom' } });
+  });
+
+  it('reports the stored holder scope on a conflict the claim-key pre-check cannot see', () => {
+    const root = mkdtempSync(join(tmpdir(), 'work-claim-holder-'));
+    roots.push(root);
+    // A team lease overlaps path claims through claimsOverlap/teamHitsKey —
+    // rules claimKeysOverlap cannot evaluate on a `team:` key, so the
+    // acquireWorkClaim pre-check misses it and acquireCoordination reports
+    // the conflict. The holder must describe that stored lease, never the
+    // requester's own repo/branch/pr input.
+    const target = { repo: 'ashlrai/phantom', branch: 'team/br', path: 'src' };
+    const leased = acquireCoordination({
+      root, origin: 'team', key: teamClaimKey(target), owner: 'claude',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-src-1',
+      teamTarget: target, now: NOW, started: new Date(NOW).toISOString(),
+    });
+    expect(leased.status).toBe('acquired');
+    const conflict = acquireWorkClaim({
+      workKey: 'path:ashlrai/phantom:src/**', lane: 'codex',
+      repo: 'other/repo', branch: 'feat/other', pr: 99, root, now: NOW,
+    });
+    expect(conflict.status).toBe('conflict');
+    expect(conflict).toMatchObject({
+      status: 'conflict', reason: 'live-claim',
+      holder: {
+        claimId: 'team-src-1', lane: 'claude', key: 'team:ashlrai/phantom:team/br:src',
+        repo: 'ashlrai/phantom', branch: 'team/br', pr: null,
+        started: new Date(NOW).toISOString(),
+      },
+    });
+    // A release conflict resolves the same stored row: devin holds a
+    // resource lease codex cannot release, and the holder reports devin's
+    // recorded scope rather than the caller's.
+    const held = acquireWorkClaim({
+      workKey: 'queue:shared-job', lane: 'devin', repo: 'ashlrai/phantom', branch: 'feat/rel', root, now: NOW,
+    });
+    expect(held.status).toBe('acquired');
+    const release = releaseWorkClaim({ workKey: 'queue:shared-job', lane: 'codex', reason: 'abandon', root, now: NOW });
+    expect(release.status).toBe('conflict');
+    expect(release).toMatchObject({
+      status: 'conflict',
+      holder: {
+        claimId: 'work:devin:queue:shared-job', lane: 'devin', key: 'queue:shared-job',
+        repo: 'ashlrai/phantom', branch: 'feat/rel', started: new Date(NOW).toISOString(),
+      },
+    });
+  });
+
   it('exports the world snapshot and live claims without tokens', () => {
     const root = mkdtempSync(join(tmpdir(), 'world-export-'));
     roots.push(root);
@@ -108,5 +205,38 @@ describe('shared visibility', () => {
     expect(mcp.isError).toBeUndefined();
     expect(JSON.parse(mcp.content[0]!.text).status).toBe('released');
     expect(mcp.content[0]!.text).not.toContain('token');
+  });
+
+  it('projects the observe bottlenecks into the brief on the CLI and the MCP tool alike', async () => {
+    // A full observe row: the brief keeps only id, metric and value.
+    const row = { id: 'ci-minutes', metric: 'ci_minutes', value: 90, unit: 'minutes', owner: 'eng-ops', before: 120, after: 90, verifiedAt: new Date(NOW).toISOString() };
+    const expected = [{ id: 'ci-minutes', metric: 'ci_minutes', value: 90 }];
+    expect(worldBriefBottlenecks({ views: { observe: { bottlenecks: { top: [row] } } } })).toEqual(expected);
+    // A plain WorldModel and an empty observe top both stay empty — never an invented count.
+    expect(worldBriefBottlenecks(world())).toEqual([]);
+    expect(worldBriefBottlenecks({ views: { observe: { bottlenecks: { top: [] } } } })).toEqual([]);
+
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try {
+      expect(await cmdAgentContext(['--for-agent', 'claude', '--json'], {
+        readWorld: async () => ({ ...world(), views: { observe: { bottlenecks: { top: [row] } } } }),
+        claims: () => [],
+      })).toBe(0);
+    } finally { console.log = log; }
+    const cliBrief = JSON.parse(lines[0]!) as { bottlenecks: unknown[] };
+    expect(cliBrief.bottlenecks).toEqual(expected);
+
+    // The MCP brief reads the same world model — it must carry the same rows,
+    // not the empty list it reported before the shared projection existed.
+    vi.mocked(readWorldModel).mockResolvedValue({
+      ...world(), views: { observe: { bottlenecks: { state: 'live', reason: null, source: 'eng-ops', top: [row] } } },
+    } as unknown as CachedWorld);
+    const mcp = await callNativeTool('phm_context_brief', { lane: 'claude' });
+    expect(mcp.isError).toBeUndefined();
+    const mcpBrief = JSON.parse(mcp.content[0]!.text) as { bottlenecks: unknown[]; bytes: number };
+    expect(mcpBrief.bottlenecks).toEqual(expected);
+    expect(mcpBrief.bytes).toBeLessThanOrEqual(BRIEF_MAX_BYTES);
   });
 });
