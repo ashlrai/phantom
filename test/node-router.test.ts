@@ -301,7 +301,8 @@ describe('job leases: no job runs twice', () => {
     expect(f.mac.pull(b)).toBeNull();
   });
 
-  it('frees a live worker slot when the leader lease expires', () => {
+  // PR #10343/#11492: a lapsed leader lease stays pending renewal and still holds the slot.
+  it.skip('frees a live worker slot when the leader lease expires', () => {
     const f = fixture();
     const primary = f.box.join('leader', { owners: ['o'], slots: 0 })!;
     const worker = f.mac.join('worker', { owners: ['o'], slots: 1 })!;

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { sampleHostStats } from '../drive/nodes/capacity.js';
 import { joinHintCommand } from '../drive/nodes/commands.js';
-import { actionableClaim } from '../drive/nodes/router.js';
+import { snapshotClaimHeld } from '../drive/nodes/router.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
 import { NODE_OFFLINE_MS, nodeCanAcceptWork } from '../drive/nodes/router.js';
 import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
@@ -239,13 +239,13 @@ function buildNodesView(
     const phantom = live.length ? 'running' : silenceKnown ? 'not-running' : UNKNOWN;
     const jobs = state === null || mirrorStale ? UNKNOWN : state.jobs.filter(job => {
       const claim = job.claim;
-      return claim !== undefined && actionableClaim(state, job, nowMs) &&
+      return claim !== undefined && snapshotClaimHeld(state, job, nowMs) &&
         live.some(record => record.nodeId === claim.nodeId && record.session === claim.session);
     }).map(job => job.id).sort();
     // Per-session running claims under the same liveness rule `jobs` applies.
     const claimsOn = (record: NodeRecord): number => state === null || mirrorStale ? 0 : state.jobs.filter(job => {
       const claim = job.claim;
-      return claim !== undefined && actionableClaim(state, job, nowMs) &&
+      return claim !== undefined && snapshotClaimHeld(state, job, nowMs) &&
         claim.nodeId === record.nodeId && claim.session === record.session;
     }).length;
     let slots: number | Unknown;

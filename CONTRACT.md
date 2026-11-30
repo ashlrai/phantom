@@ -30,7 +30,8 @@ unexpired and its leader token is still the recorded epoch. A lapsed lease
 whose recorded session still lives is pending renewal and still occupies the
 slot; a new leader token frees it. Normal pulls retry a running job after its
 claim lease expires. Fleet compute and node views count claims with
-`actionableClaim`.
+`snapshotClaimHeld`: a visible live leader fences a different epoch, and a
+snapshot that cannot show that leader still counts a live worker claim.
 
 ## Fleet lane ledger
 

@@ -57,6 +57,23 @@ export function actionableClaim(state: NodesState, job: QueueJobV1, now: number)
     state.nodes.some(n => n.expiresAt > now && n.nodeId === claim.nodeId && n.session === claim.session);
 }
 
+/** Whether a fleet snapshot should show this claim as held. When the snapshot
+ * includes the leader's live session, the claim counts only for that epoch
+ * (the same token rule as `actionableClaim`, including a lapsed lease whose
+ * session still lives). A snapshot with no leader, or whose leader session is
+ * absent, cannot prove a new epoch, so a live worker claim still counts. */
+export function snapshotClaimHeld(state: NodesState, job: QueueJobV1, now: number): boolean {
+  const claim = job.claim;
+  if (job.state !== 'running' || claim === undefined || claim.expiresAt <= now) return false;
+  const workerLive = state.nodes.some(n => n.expiresAt > now && n.nodeId === claim.nodeId && n.session === claim.session);
+  if (!workerLive) return false;
+  const leader = state.leader;
+  if (leader === null) return true;
+  const leaderLive = state.nodes.some(n => n.expiresAt > now && n.nodeId === leader.nodeId && n.session === leader.session);
+  if (!leaderLive) return true;
+  return leader.token === claim.leaderToken;
+}
+
 function activeClaims(state: NodesState, node: NodeRecord, now: number): number {
   return state.jobs.filter(j => {
     const claim = j.claim;

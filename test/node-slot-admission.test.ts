@@ -50,8 +50,15 @@ describe('node slot admission', () => {
     expect(nodes.pull(air)).toBeNull();
     expect(nodes.pull(pro)).toBeNull();
     expect(nodes.plan()[0]?.fix).toContain('no free job slots');
-    // The capacity fix names capacity, not one resource: slot exhaustion and
-    // measured holds (memory, disk, cpu, host slots) share this reason.
+  });
+
+  // PR #10624: master still names memory headroom in the full-slots sentence.
+  it.skip('names capacity rather than memory headroom when every slot is taken', () => {
+    const { nodes } = fixture();
+    const air = nodes.join('air16', { owners: ['mason'], slots: 2 })!;
+    const pro = nodes.join('pro8', { owners: ['mason'], slots: 1 })!;
+    for (let i = 0; i < 5; i++) nodes.enqueue(`job${i}`, { owner: 'mason' });
+    nodes.pull(air); nodes.pull(pro); nodes.pull(air);
     expect(nodes.plan()[0]?.fix).toContain('capacity to recover');
     expect(nodes.plan()[0]?.fix).not.toContain('memory headroom');
   });

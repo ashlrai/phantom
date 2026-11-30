@@ -4,7 +4,7 @@ import { readLaunchVitals, type LaunchVitals } from './launch-vitals.js';
 import { hostname, homedir } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
-import { actionableClaim } from '../drive/nodes/router.js';
+import { snapshotClaimHeld } from '../drive/nodes/router.js';
 import { parseState } from '../drive/nodes/state.js';
 import { isHostStats, type HostStats } from '../drive/nodes/state.js';
 import { nodeRamSlots, sampleHostStats } from '../drive/nodes/capacity.js';
@@ -70,7 +70,7 @@ export async function readFleetCompute(options: {
         versions.set(n.nodeId, state.observedAt);
         const age = now - n.heartbeatAt;
         const claims = state.jobs.filter(j => j.claim?.nodeId === n.nodeId &&
-          j.claim.session === n.session && actionableClaim(state, j, now));
+          j.claim.session === n.session && snapshotClaimHeld(state, j, now));
         if (claims.length > 512) truncated = true;
         nodes.set(n.nodeId, { id: clean(n.nodeId), local: false, owners: (n.owners ?? []).map(clean),
           heartbeatAt: n.heartbeatAt || null, state: age < 0 || !n.heartbeatAt ? 'unknown' : n.expiresAt <= now || age >= 300_000 ? 'offline' : age > 90_000 ? 'stale' : 'ready',

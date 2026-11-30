@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { parseState, type NodeAuth } from '../drive/nodes/state.js';
-import { actionableClaim, liveLeader, NODE_OFFLINE_MS } from '../drive/nodes/router.js';
+import { liveLeader, NODE_OFFLINE_MS, snapshotClaimHeld } from '../drive/nodes/router.js';
 import type { NodeProfile } from '../drive/nodes/profiles.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 
@@ -98,7 +98,7 @@ export function buildNodesSnapshot(deps: { dir?: string; nowMs?: number; profile
     const status = age === null || n.heartbeatAt > now ? 'unknown' : n.expiresAt <= now || age >= NODE_DOWN_MS ? 'down' : age > NODE_STALE_MS ? 'stale' : 'ready';
     const role = n.nodeId === leaderId ? 'leader' : n.nodeId === state.pool?.backup || n.nodeId === lease?.nodeId ? 'standby' : 'worker';
     const liveJobs = state.jobs.filter(j => j.claim?.nodeId === n.nodeId &&
-      j.claim.session === n.session && actionableClaim(state, j, now)).map(j => j.id).sort();
+      j.claim.session === n.session && snapshotClaimHeld(state, j, now)).map(j => j.id).sort();
     const profile = profiles.find(p => p.id === n.nodeId);
     const offline = !!profile && (status === 'down' || status === 'unknown');
     return { id: n.nodeId, role, owners: [...(n.owners ?? [])].sort(), caps: [...(n.caps ?? [])].sort(), status: offline ? 'offline' : status, heartbeatAt: n.heartbeatAt ? new Date(n.heartbeatAt).toISOString() : null, heartbeatAgeMs: age, liveJobs, ghAuth: n.auth ?? 'unknown', leader: n.nodeId === leaderId, source: 'registry', ...(profile ? { profile: profileView(profile) } : {}) };
