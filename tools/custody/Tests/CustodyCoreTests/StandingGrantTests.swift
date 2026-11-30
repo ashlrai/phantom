@@ -119,6 +119,37 @@ final class StandingGrantTests: XCTestCase {
                   path: "rollout.stages[1].criteria.bonus")
   }
 
+  // MARK: signed lifetime policy
+
+  func testSignedLifetimePolicyExtendsTheCeilingOnlyToTheHardMaximum() throws {
+    func policy(_ days: Int64, v: Int64 = 1) -> JSONValue {
+      .object([JSONMember(key: "v", value: .integer(v)), JSONMember(key: "maxDays", value: .integer(days))])
+    }
+    let plus180d = JSONValue.string("2027-03-23T12:00:00.000Z")
+    // Without the signed policy the default 30-day ceiling is unchanged.
+    XCTAssertNil(try StandingGrantValidator.validate(fx.payload, context: fixtureContext).lifetimePolicyMaxDays)
+    assertRefused(fx.payload.replacing([.key("expiresAt")], with: plus180d), path: "expiresAt")
+    // With it, the grant lasts exactly as long as was signed, and both prompts say so.
+    let extended = fx.payload.replacing([.key("expiresAt")], with: plus180d).replacing([.key("lifetimePolicy")], with: policy(180))
+    let grant = try StandingGrantValidator.validate(extended, context: fixtureContext)
+    XCTAssertEqual(grant.lifetimePolicyMaxDays, 180)
+    XCTAssertTrue(grant.canonical.contains("\"lifetimePolicy\":{\"maxDays\":180,\"v\":1}"))
+    let prompt = GrantPromptRenderer.render(grant)
+    XCTAssertTrue(prompt.reason.contains("for 180 days"))
+    XCTAssertTrue(prompt.reason.contains("EXTENDED LIFETIME: signed for up to 180 days"))
+    XCTAssertTrue(prompt.fullScope.contains("lifetime    EXTENDED: signed policy v1, at most 180 days"))
+    // The policy is a ceiling for THIS grant: a lifetime past it is refused, not clamped.
+    assertRefused(extended.replacing([.key("lifetimePolicy")], with: policy(179)), path: "expiresAt")
+    assertRefused(extended.replacing([.key("expiresAt")], with: .string("2027-03-23T12:00:00.001Z")), path: "expiresAt")
+    // Hard maximum, version and shape: 181 days, 30 days (the default needs no policy), v2, extra keys.
+    for bad in [181, 30, 0, 9_007_199_254_740_991] as [Int64] {
+      assertRefused(extended.replacing([.key("lifetimePolicy")], with: policy(bad)), path: "lifetimePolicy.maxDays")
+    }
+    assertRefused(extended.replacing([.key("lifetimePolicy")], with: policy(180, v: 2)), path: "lifetimePolicy.v")
+    assertRefused(extended.replacing([.key("lifetimePolicy")], with: .string("indefinite")), path: "lifetimePolicy")
+    assertRefused(extended.replacing([.key("lifetimePolicy"), .key("indefinite")], with: .bool(true)), path: "lifetimePolicy.indefinite")
+  }
+
   // MARK: refused — ceilings
 
   func testRefusesValuesAboveTheCompiledCeilings() {

@@ -335,7 +335,7 @@ function usePaletteCommands({ read, status, budgetMode, actions, chip, onSwitch,
       openGrant(
         're-approve',
         state === 'active'
-          ? `${chip.detail} Re-approving signs a fresh 30 days and continues the rollout from its current stage.`
+          ? `${chip.detail} Re-approving signs a fresh period (30 days unless you signed a longer lifetime) and continues the rollout from its current stage.`
           : chip.detail,
       );
     },

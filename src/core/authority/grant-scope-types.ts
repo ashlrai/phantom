@@ -28,7 +28,7 @@ export interface GrantScopeEdit {
   seatPolicies?: Record<string, GrantSeatPolicyEdit>;
   /** Integer USD/day for metered APIs, 0..STANDING_GRANT_CEILINGS.maxMeteredUsdPerDay. */
   meteredUsdPerDay?: number;
-  /** 1..30. */
+  /** 1..`GrantDraftEditable.maxDays`; above 30 signs an extended `lifetimePolicy`. */
   days?: number;
   conductorGoals?: boolean;
   /** Explicit reviewed volume choice adds the signed operator policy marker. */
@@ -51,6 +51,7 @@ export interface GrantDraftEditable {
   leaderClasses: string[];
   /** Additive capability; older servers cannot edit starting-stage permissions. */
   startingStageLeaderClasses?: { stageId: string; classes: LeaderGrantClass[] };
+  /** 30, or up to 180 when the installed custody helper signs extended lifetimes. */
   maxDays: number;
   /** New servers support explicitly replacing signed volume limits. */
   volumeLimits?: boolean;
@@ -62,7 +63,7 @@ export interface GrantDraftEditable {
 export type GrantDiffDirection = 'wider' | 'narrower' | 'changed';
 
 export interface GrantDiffLine {
-  field: 'repos' | 'repo-stage' | 'engines' | 'leader' | 'stage-leader' | 'spend-mode' | 'metered' | 'expiry' | 'conductor' | 'ladder' | 'merge-caps' | 'stage-volume' | 'volume-policy' | 'merge-frequency' | 'seat-enabled' | 'seat-roles' | 'seat-reserve' | 'seat-session';
+  field: 'repos' | 'repo-stage' | 'engines' | 'leader' | 'stage-leader' | 'spend-mode' | 'metered' | 'expiry' | 'lifetime-policy' | 'conductor' | 'ladder' | 'merge-caps' | 'stage-volume' | 'volume-policy' | 'merge-frequency' | 'seat-enabled' | 'seat-roles' | 'seat-reserve' | 'seat-session';
   label: string;
   before: string;
   after: string;

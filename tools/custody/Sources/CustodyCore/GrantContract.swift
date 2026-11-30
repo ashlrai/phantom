@@ -16,6 +16,7 @@ public enum GrantContract {
 
   // --- STANDING_GRANT_CEILINGS -------------------------------------------
   public static let maxTtlMs: Int64 = 2_592_000_000
+  public static let maxSignedTtlMs: Int64 = 15_552_000_000
   public static let maxRisk = "medium"
   public static let maxFiles: Int64 = 9_007_199_254_740_991
   public static let maxLines: Int64 = 9_007_199_254_740_991
@@ -51,7 +52,8 @@ public enum GrantContract {
 
   // --- STANDING_GRANT_KEYS (exact key set per object level) ---------------
   public static let keysEnvelope = ["payload", "signature"]
-  public static let keysGrant = ["v", "grantId", "grantSeq", "keyId", "issuedAt", "expiresAt", "hostBinding", "authoritySurfaceDigest", "repos", "merge", "spend", "engines", "leader", "conductorGoals", "rollout", "websitePublication"]
+  public static let keysGrant = ["v", "grantId", "grantSeq", "keyId", "issuedAt", "expiresAt", "hostBinding", "authoritySurfaceDigest", "repos", "merge", "spend", "engines", "leader", "conductorGoals", "rollout", "websitePublication", "lifetimePolicy"]
+  public static let keysLifetimePolicy = ["v", "maxDays"]
   public static let keysWebsitePublication = ["profile", "profileDigest", "mode"]
   public static let keysRepo = ["nameWithOwner", "stage", "enforcement", "maxRisk", "maxMergesPerDay"]
   public static let keysMerge = ["maxFiles", "maxLines", "selfRepo", "volumePolicy"]
@@ -63,7 +65,7 @@ public enum GrantContract {
   public static let keysStageRepo = ["nameWithOwner", "stage"]
   public static let keysCriteria = ["minMerges", "minPostMergeGreenPct", "maxRevertRatePct", "minHours", "maxSandboxViolations", "reserveBreaches"]
   // STANDING_GRANT_OPTIONAL_KEYS
-  public static let optionalKeysGrant = ["websitePublication"]
+  public static let optionalKeysGrant = ["websitePublication", "lifetimePolicy"]
   public static let optionalKeysMerge = ["volumePolicy"]
   public static let optionalKeysSeat = ["maxSessionWindowPercent"]
 

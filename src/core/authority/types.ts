@@ -226,6 +226,18 @@ export interface StandingWebsitePublication {
   mode: 'automatic';
 }
 
+/**
+ * Signed extended-lifetime policy, version 1. Absent, a grant is held to the
+ * default `STANDING_GRANT_CEILINGS.maxTtlMs` (30 days) and keeps the exact
+ * canonical bytes it always had. Present, the owner signed a longer ceiling
+ * for THIS grant: `maxDays` in 31..`maxSignedTtlMs` days, never past it.
+ */
+export interface StandingGrantLifetimePolicy {
+  v: 1;
+  /** Whole days this grant may last; expiresAt − issuedAt may not exceed it. */
+  maxDays: number;
+}
+
 export interface StandingGrantV1 {
   v: 1;
   /** 32 lowercase hex. */
@@ -235,7 +247,7 @@ export interface StandingGrantV1 {
   /** Must name a compiled trust root (authority/trust-roots.ts); never a file or env value. */
   keyId: string;
   issuedAt: string;
-  /** ≤ issuedAt + 30 days. */
+  /** ≤ issuedAt + 30 days, or + `lifetimePolicy.maxDays` when that is signed. */
   expiresAt: string;
   /** sha256 hex of this Mac's IOPlatformUUID (uppercase, as `ioreg` prints it) — the grant is useless elsewhere. */
   hostBinding: string;
@@ -250,6 +262,7 @@ export interface StandingGrantV1 {
   conductorGoals: boolean;
   rollout: StandingGrantRollout;
   websitePublication?: StandingWebsitePublication;
+  lifetimePolicy?: StandingGrantLifetimePolicy;
 }
 
 /** What ashlr-custody `sign-grant` returns and what is stored on disk (grants are signed public data, not secrets). */
@@ -276,7 +289,10 @@ export const STANDING_GRANT_SIGNING_DOMAIN = 'ashlr:standing-grant:v1\0';
  * end are parser limits (blast radius for a malformed payload), not policy.
  */
 export const STANDING_GRANT_CEILINGS = Object.freeze({
+  /** Default lifetime ceiling: every grant without a signed `lifetimePolicy`. */
   maxTtlMs: 30 * 24 * 60 * 60 * 1000,
+  /** Hard maximum a signed `lifetimePolicy` may name. No grant outlives it; there is no indefinite grant. */
+  maxSignedTtlMs: 180 * 24 * 60 * 60 * 1000,
   maxRisk: 'medium',
   /** Transport-safe integer bounds, not product throughput policies. */
   maxFiles: Number.MAX_SAFE_INTEGER,
@@ -355,7 +371,9 @@ export const STANDING_GRANT_KEYS = Object.freeze({
     conductorGoals: true,
     rollout: true,
     websitePublication: true,
+    lifetimePolicy: true,
   }),
+  lifetimePolicy: keyList<StandingGrantLifetimePolicy>({ v: true, maxDays: true }),
   websitePublication: keyList<StandingWebsitePublication>({ profile: true, profileDigest: true, mode: true }),
   repo: keyList<StandingGrantRepo>({
     nameWithOwner: true,
@@ -398,7 +416,7 @@ export const STANDING_GRANT_KEYS = Object.freeze({
 
 /** The only optional keys in a signed grant. */
 export const STANDING_GRANT_OPTIONAL_KEYS = Object.freeze({
-  grant: Object.freeze(['websitePublication'] as const),
+  grant: Object.freeze(['websitePublication', 'lifetimePolicy'] as const),
   merge: Object.freeze(['volumePolicy'] as const),
   seat: Object.freeze(['maxSessionWindowPercent'] as const),
 });
@@ -593,6 +611,10 @@ export interface LedgerPayloads {
     stageIds: string[];
     /** sha256 hex of the canonical signed envelope. */
     envelopeDigest: string;
+    /** The lifetime the owner signed, in ms (expiresAt − issuedAt). Rows before grant lifetimes were configurable lack both fields. */
+    lifetimeMs?: number;
+    /** The signed `lifetimePolicy.maxDays`; null = the default 30-day ceiling applied. */
+    lifetimePolicyMaxDays?: number | null;
   };
   'grant:rejected': { grantId: string | null; code: string; reason: string };
   'grant:paused': { grantId: string; code: GrantPauseCode; reason: string };

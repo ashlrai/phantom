@@ -24,6 +24,7 @@ import {
   custodyHelperInstallProblem,
   custodyInit,
   custodyPublicKey,
+  custodyMaxGrantDays,
   custodySignsDevin,
   custodyStatus,
   githubToken,
@@ -136,6 +137,25 @@ describe('custodyStatus — a probe that never throws', () => {
     const old = await custodyStatus();
     expect(old).toMatchObject({ installed: true, keyInitialized: true, grantEngines: null });
     expect(custodySignsDevin(old)).toBe(false);
+  });
+
+  it('offers a lifetime above 30 days only when the helper reports it, never above the 180-day hard maximum', async () => {
+    const base = { v: 1, version: '1.3.0', secureEnclave: true, keyInitialized: true, keyId: 'se-p256-0123456789abcdef', githubApp: true, claudeToken: true };
+    install(() => ok({ ...base, maxGrantDays: 180 }));
+    const fresh = await custodyStatus();
+    expect(fresh.maxGrantDays).toBe(180);
+    expect(custodyMaxGrantDays(fresh)).toBe(180);
+    expect(custodyMaxGrantDays({ maxGrantDays: 90 })).toBe(90);
+    // Not reported, malformed, below the default or absurd: never more than is safe.
+    for (const maxGrantDays of [undefined, null, 29, 0, -5, 90.5, NaN, '180' as unknown as number]) expect(custodyMaxGrantDays({ maxGrantDays }), String(maxGrantDays)).toBe(30);
+    for (const maxGrantDays of [181, 3650, Number.MAX_SAFE_INTEGER, Infinity]) expect(custodyMaxGrantDays({ maxGrantDays }), String(maxGrantDays)).toBeLessThanOrEqual(180);
+    expect(custodyMaxGrantDays(null)).toBe(30);
+  });
+
+  it('an older helper without maxGrantDays, or a malformed one, signs at most 30 days', async () => {
+    const base = { v: 1, version: '1.2.0', secureEnclave: true, keyInitialized: true, keyId: 'se-p256-0123456789abcdef', githubApp: true, claudeToken: true };
+    install(() => ok(base));
+    expect(custodyMaxGrantDays(await custodyStatus())).toBe(30);
   });
 
   it('3.15: a malformed grantEngines reads as not reported (never as support)', async () => {

@@ -50,7 +50,7 @@ import { sanitizePublicJson } from '../util/public-json.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ownerDisplayName } from '../owner-display.js';
 import { clearStop, revokeStandingAndDrain, stopAutonomyAndDrain } from '../authority/clamp.js';
-import { custodyStatus, signGrant, type CustodyStatus } from '../authority/custody-client.js';
+import { custodyMaxGrantDays, custodyStatus, signGrant, type CustodyStatus } from '../authority/custody-client.js';
 import { grantHasEliteDirect } from '../authority/elite-models.js';
 import {
   displaySurfaceTarget,
@@ -80,7 +80,6 @@ import { killSwitchPath, readEnrollmentRegistry } from '../sandbox/policy.js';
 import {
   AUTONOMY_SWITCHES,
   LEDGER_EVENT_KINDS,
-  STANDING_GRANT_CEILINGS,
   VERSE_AUTHORITY_PATH,
   VERSE_AUTHORITY_SETUP_PATH,
   type AuthoritySetupReportV1,
@@ -358,7 +357,7 @@ export function authorityNeedsYouItems(
         kind: 'grant',
         severity: 'warn',
         title: `Standing grant expires in ${hours} h — renew`,
-        detail: 'One Touch ID renews it for another 30 days, continuing the current rollout stage.',
+        detail: 'One Touch ID renews it for the lifetime you signed (30 days unless you chose longer), continuing the current rollout stage.',
         since: new Date(Date.parse(grant.expiresAt) - EXPIRY_WARNING_MS).toISOString(),
         expiresAt: grant.expiresAt,
         subject: { ...EMPTY_SUBJECT },
@@ -711,6 +710,8 @@ export async function buildStandingGrantDraft(
     githubGet?: GithubGet;
     devin?: () => Promise<DevinDraftChoice>;
     scope?: GrantScopeEdit;
+    /** The helper's reported lifetime limit (tests inject); a helper that reports none signs at most 30 days. */
+    custody?: () => Promise<Pick<CustodyStatus, 'maxGrantDays'>>;
     /**
      * 3.15 elite self-land: true drafts the one `elite-direct` rung; false
      * (or absent) drafts the default ladder for a new grant and keeps the
@@ -786,8 +787,13 @@ export async function buildStandingGrantDraft(
     engines: editableEngines(payload),
     leaderClasses: ['A', 'B'],
     startingStageLeaderClasses: { stageId: payload.rollout.stages[0]!.id, classes: ['A', 'B'] as LeaderGrantClass[] },
-    maxDays: Math.floor(STANDING_GRANT_CEILINGS.maxTtlMs / 86_400_000),
+    // Offer only what the installed helper signs: an older helper refuses a
+    // `lifetimePolicy` outright, so a longer draft would be unsignable.
+    maxDays: custodyMaxGrantDays(await (opts.custody ?? custodyStatus)().catch(() => null)),
   };
+  if (opts.scope?.days !== undefined && opts.scope.days > editable.maxDays) {
+    throw new AuthorityDraftError('scope-invalid', `The installed custody helper signs grants of at most ${editable.maxDays} days. Reinstall it with \`sudo scripts/install-custody.sh\` to sign a longer one.`, 400);
+  }
   if (opts.scope && Object.keys(opts.scope).length > 0) {
     const edited = applyGrantScopeEdit(payload, opts.scope);
     if (!edited.ok) throw new AuthorityDraftError('scope-invalid', edited.reason, 400);

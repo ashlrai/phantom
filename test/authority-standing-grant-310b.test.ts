@@ -84,6 +84,34 @@ describe('verifyStandingGrant — every rejection the spec lists', () => {
     expect(rejectCode(signGrant(exactly30))).toBe('ok');
   });
 
+  it('a signed lifetimePolicy extends the ceiling for that grant only, up to the 180-day hard maximum', () => {
+    const issued = Date.parse(grant().issuedAt);
+    const lasting = (days: number, extraMs = 0): string => new Date(issued + days * DAY + extraMs).toISOString();
+    const extended = grant({ expiresAt: lasting(180), lifetimePolicy: { v: 1, maxDays: 180 } });
+    const verdict = verifyStandingGrant(signGrant(extended), ctx(), [TEST_ROOT]);
+    expect(verdict.ok && verdict.grant.lifetimePolicy).toEqual({ v: 1, maxDays: 180 });
+    // Expiry still binds at the signed instant, and the default ceiling is untouched without the policy.
+    expect(rejectCode(signGrant(extended), ctx({ nowMs: Date.parse(extended.expiresAt) }))).toBe('expired');
+    expect(rejectCode(signGrant(grant({ expiresAt: lasting(31) })))).toBe('schema');
+    expect(canonicalJson(grant())).not.toContain('lifetimePolicy');
+    // Past its own policy, or past the hard maximum: refused, never clamped.
+    expect(parseStandingGrantPayload({ ...extended, expiresAt: lasting(180, 1) })).toEqual({ ok: false, reason: "this grant's signed lifetime policy allows at most 180 days" });
+    expect(rejectCode(signGrant(grant({ expiresAt: lasting(91), lifetimePolicy: { v: 1, maxDays: 90 } })))).toBe('schema');
+    for (const maxDays of [181, 365, 30, 0, -1, 90.5, Number.MAX_SAFE_INTEGER, Infinity, '180', null]) {
+      expect(parseStandingGrantPayload({ ...extended, lifetimePolicy: { v: 1, maxDays } }), String(maxDays)).toMatchObject({ ok: false });
+    }
+    for (const lifetimePolicy of [{ v: 2, maxDays: 180 }, { maxDays: 180 }, { v: 1 }, { v: 1, maxDays: 180, indefinite: true }, 'indefinite', null, [180]]) {
+      expect(parseStandingGrantPayload({ ...extended, lifetimePolicy }), JSON.stringify(lifetimePolicy)).toMatchObject({ ok: false });
+    }
+    // The policy is inside the signed bytes: adding or raising it after signing breaks the signature.
+    const signed30 = signGrant(grant());
+    expect(rejectCode({ ...signed30, payload: { ...signed30.payload, expiresAt: lasting(180), lifetimePolicy: { v: 1, maxDays: 180 } } })).toBe('bad-signature');
+    const signed90 = signGrant(grant({ expiresAt: lasting(90), lifetimePolicy: { v: 1, maxDays: 90 } }));
+    expect(rejectCode({ ...signed90, payload: { ...signed90.payload, expiresAt: lasting(180), lifetimePolicy: { v: 1, maxDays: 180 } } })).toBe('bad-signature');
+    expect(describeGrantScope(extended).filter((line) => line.startsWith('Lifetime: extended, signed for up to 180 days'))).toHaveLength(1);
+    expect(describeGrantScope(grant()).some((line) => line.startsWith('Lifetime:'))).toBe(false);
+  });
+
   it('rejects an expired grant and one issued in the future', () => {
     const g = grant();
     expect(rejectCode(signGrant(g), ctx({ nowMs: Date.parse(g.expiresAt) }))).toBe('expired');
@@ -288,6 +316,18 @@ describe('drafts', () => {
     expect(spend.seats['codex-personal']).toMatchObject({ enabled: true, reserveFloorPercent: 0, maxSessionWindowPercent: 100 });
     expect(spend.seats[LOCAL_SEAT_WILDCARD]).toMatchObject({ reserveFloorPercent: 0 });
     expect(spend.seats['local:qwen3']).toBeUndefined();
+  });
+
+  it('a re-approval keeps the lifetime that was signed: 30 days by default, the signed policy when there is one', () => {
+    const current = buildDefaultGrantPayload(draftInput);
+    const again = { ...draftInput, nowMs: NOW + DAY, grantId: 'e'.repeat(32), grantSeq: 8 };
+    const plain = buildReapprovalGrantPayload(current, 0, again);
+    expect(Date.parse(plain.expiresAt) - Date.parse(plain.issuedAt)).toBe(30 * DAY);
+    expect(plain).not.toHaveProperty('lifetimePolicy');
+    const long = { ...current, expiresAt: new Date(Date.parse(current.issuedAt) + 120 * DAY).toISOString(), lifetimePolicy: { v: 1 as const, maxDays: 180 } };
+    const renewed = buildReapprovalGrantPayload(long, 0, again);
+    expect(Date.parse(renewed.expiresAt) - Date.parse(renewed.issuedAt)).toBe(120 * DAY);
+    expect(renewed.lifetimePolicy).toEqual({ v: 1, maxDays: 180 });
   });
 
   it('a re-approval continues at the current rung, with fresh ids, dates and bindings', () => {

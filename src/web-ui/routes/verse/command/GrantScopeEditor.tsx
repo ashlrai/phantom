@@ -265,7 +265,7 @@ export function GrantScopeEditor({ draft, busy, onPreview, onReset, edited, onAc
           <input id={ids.metered} type="number" min={0} step={1} inputMode="numeric" value={metered} onChange={(e) => setMetered(e.target.value)} />
         </label>
         <label className={styles.scopeField} htmlFor={ids.days}>
-          <span>Valid for (days, at most {base.maxDays})</span>
+          <span>Valid for (days, at most {base.maxDays}{base.maxDays > 30 ? '; above 30 signs an extended lifetime' : ''})</span>
           <input id={ids.days} type="number" min={1} max={base.maxDays} step={1} inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} />
         </label>
       </fieldset>

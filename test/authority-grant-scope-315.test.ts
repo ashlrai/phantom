@@ -17,7 +17,10 @@ describe('parseGrantScopeEdit', () => {
     expect(parseGrantScopeEdit({ repos: ['a/b', 'a/b'], days: 7, maxMode: 'reserve' })).toEqual({ ok: true, edit: { repos: ['a/b'], days: 7, maxMode: 'reserve' } });
     expect(parseGrantScopeEdit({ nope: 1 })).toMatchObject({ ok: false, reason: 'unknown scope key: nope' });
     expect(parseGrantScopeEdit({ leaderClasses: ['C'] })).toMatchObject({ ok: false });
-    expect(parseGrantScopeEdit({ days: 31 })).toMatchObject({ ok: false });
+    // Above 30 is an explicit signed extended lifetime; the hard maximum is 180.
+    expect(parseGrantScopeEdit({ days: 31 })).toEqual({ ok: true, edit: { days: 31 } });
+    expect(parseGrantScopeEdit({ days: 180 })).toEqual({ ok: true, edit: { days: 180 } });
+    for (const days of [181, 0, 90.5, '90', Infinity]) expect(parseGrantScopeEdit({ days }), String(days)).toMatchObject({ ok: false });
     expect(parseGrantScopeEdit({ meteredUsdPerDay: 1.5 })).toMatchObject({ ok: false });
     expect(parseGrantScopeEdit({ conductorGoals: 'yes' })).toMatchObject({ ok: false });
     expect(parseGrantScopeEdit([])).toMatchObject({ ok: false });
@@ -154,6 +157,37 @@ describe('explicit starting-stage Leader permissions', () => {
     expect(computeEffectivePolicy({ ...input, switch: 'propose' }).leader.classes).toEqual([]);
     expect(describeGrantScope(base)).toContain('Leader at starting stage shadow: advisory only');
     expect(describeGrantScope(result.payload)).toContain('Leader at starting stage shadow: A+B');
+  });
+});
+
+describe('explicit signed lifetime choice', () => {
+  const lifetimeDays = (g: { issuedAt: string; expiresAt: string }): number => (Date.parse(g.expiresAt) - Date.parse(g.issuedAt)) / 86_400_000;
+
+  it('adds the lifetime policy only above 30 days, names exactly the chosen days, and reports it as wider', () => {
+    const g = makeGrant();
+    const short = applyGrantScopeEdit(g, { days: 30 });
+    expect(short.ok && short.payload).not.toHaveProperty('lifetimePolicy');
+    const long = applyGrantScopeEdit(g, { days: 180 });
+    if (!long.ok) throw new Error(long.reason);
+    expect(long.payload.lifetimePolicy).toEqual({ v: 1, maxDays: 180 });
+    expect(lifetimeDays(long.payload)).toBe(180);
+    expect(canonicalJson({ ...long.payload, expiresAt: g.expiresAt, lifetimePolicy: undefined })).toBe(canonicalJson(g));
+    expect(applyGrantScopeEdit(g, { days: 181 })).toMatchObject({ ok: false });
+    expect(grantScopeDiff(g, long.payload).find((line) => line.field === 'lifetime-policy')).toMatchObject({ before: '30 days', after: '180 days (signed)', direction: 'wider' });
+    expect(grantScopeDiff(null, long.payload).find((line) => line.field === 'lifetime-policy')).toMatchObject({ direction: 'wider' });
+    expect(grantScopeDiff(null, g).some((line) => line.field === 'lifetime-policy')).toBe(false);
+  });
+
+  it('keeps a signed policy on unrelated edits and removes it when 30 days or fewer are chosen', () => {
+    const long = applyGrantScopeEdit(makeGrant(), { days: 90 });
+    if (!long.ok) throw new Error(long.reason);
+    const kept = applyGrantScopeEdit(long.payload, { maxMode: 'reserve' });
+    expect(kept.ok && kept.payload.lifetimePolicy).toEqual({ v: 1, maxDays: 90 });
+    const back = applyGrantScopeEdit(long.payload, { days: 14 });
+    if (!back.ok) throw new Error(back.reason);
+    expect(back.payload).not.toHaveProperty('lifetimePolicy');
+    expect(lifetimeDays(back.payload)).toBe(14);
+    expect(grantScopeDiff(long.payload, back.payload).find((line) => line.field === 'lifetime-policy')).toMatchObject({ before: '90 days', after: '30 days (default)', direction: 'narrower' });
   });
 });
 

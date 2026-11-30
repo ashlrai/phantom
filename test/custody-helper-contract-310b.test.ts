@@ -73,6 +73,7 @@ describe('GrantContract.swift mirrors authority/types.ts', () => {
     expect(swiftInt('legacyMaxLines')).toBe(STANDING_GRANT_DEFAULT_VOLUME_LIMITS.maxLines);
     expect(swiftInt('legacyMaxMergesPerRepoPerDay')).toBe(STANDING_GRANT_DEFAULT_VOLUME_LIMITS.maxMergesPerRepoPerDay);
     expect(swiftInt('maxTtlMs')).toBe(c.maxTtlMs);
+    expect(swiftInt('maxSignedTtlMs')).toBe(c.maxSignedTtlMs);
     expect(swiftString('maxRisk')).toBe(c.maxRisk);
     expect(swiftInt('maxFiles')).toBe(c.maxFiles);
     expect(swiftInt('maxLines')).toBe(c.maxLines);
@@ -110,7 +111,7 @@ describe('GrantContract.swift mirrors authority/types.ts', () => {
   it('exact key sets per object level', () => {
     const k = STANDING_GRANT_KEYS;
     const pairs: [string, readonly string[]][] = [
-      ['keysWebsitePublication', k.websitePublication], ['optionalKeysGrant', STANDING_GRANT_OPTIONAL_KEYS.grant],
+      ['keysWebsitePublication', k.websitePublication], ['keysLifetimePolicy', k.lifetimePolicy], ['optionalKeysGrant', STANDING_GRANT_OPTIONAL_KEYS.grant],
       ['keysEnvelope', k.envelope], ['keysGrant', k.grant], ['keysRepo', k.repo], ['keysMerge', k.merge],
       ['keysSpend', k.spend], ['keysSeat', k.seat], ['keysLeader', k.leader], ['keysRollout', k.rollout],
       ['keysStage', k.stage], ['keysStageRepo', k.stageRepo], ['keysCriteria', k.criteria],

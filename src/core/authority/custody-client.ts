@@ -39,6 +39,7 @@ import { scrubPrivateText } from '../util/scrub.js';
 import { GRANT_ENGINES, type GrantEngine } from '../fleet/fleet-types.js';
 import { canonicalJson } from './canonical-json.js';
 import {
+  STANDING_GRANT_CEILINGS,
   STANDING_GRANT_PATTERNS,
   STANDING_GRANT_SIGNING_DOMAIN,
   type SignedStandingGrantV1,
@@ -76,6 +77,12 @@ export interface CustodyStatus {
    * fleet lanes and refuse `devin`). Optional so older fakes stay valid.
    */
   grantEngines?: readonly GrantEngine[] | null;
+  /**
+   * The longest grant, in days, this helper reports it signs; null when it
+   * does not say (helpers before extended lifetimes sign at most 30 days and
+   * refuse a `lifetimePolicy`). Optional so older fakes stay valid.
+   */
+  maxGrantDays?: number | null;
   checkedAt: string;
   /** Specific sentences for whatever is missing. */
   reasons: string[];
@@ -347,6 +354,20 @@ export function custodySignsDevin(status: Pick<CustodyStatus, 'grantEngines'> | 
   return Array.isArray(status?.grantEngines) && status!.grantEngines!.includes('devin');
 }
 
+const DAY_MS = 86_400_000;
+
+/**
+ * The longest lifetime, in days, a draft may ask this helper to sign: what the
+ * helper itself reported, never above the compiled hard maximum, and the
+ * 30-day default when it reports nothing or anything malformed.
+ */
+export function custodyMaxGrantDays(status: Pick<CustodyStatus, 'maxGrantDays'> | null | undefined): number {
+  const fallback = STANDING_GRANT_CEILINGS.maxTtlMs / DAY_MS;
+  const reported = status?.maxGrantDays;
+  if (typeof reported !== 'number' || !Number.isSafeInteger(reported) || reported < fallback) return fallback;
+  return Math.min(reported, STANDING_GRANT_CEILINGS.maxSignedTtlMs / DAY_MS);
+}
+
 // ---------------------------------------------------------------------------
 // Public key helpers (shared with the Swift helper's KeyMaterial)
 // ---------------------------------------------------------------------------
@@ -422,7 +443,7 @@ export async function custodyStatus(): Promise<CustodyStatus> {
     const out = await runHelper(['status'], TIMEOUT_MS.quick);
     // `grantEngines` is optional: helpers since 1.1.0 report it (3.15), older
     // ones do not — both must keep working (the reinstall is Mason's to do).
-    exactKeys(out, ['v', 'version', 'secureEnclave', 'keyInitialized', 'keyId', 'githubApp', 'claudeToken'], 'status', ['grantEngines']);
+    exactKeys(out, ['v', 'version', 'secureEnclave', 'keyInitialized', 'keyId', 'githubApp', 'claudeToken'], 'status', ['grantEngines', 'maxGrantDays']);
     const version = typeof out['version'] === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(out['version']) ? out['version'] : null;
     const flag = (key: string): boolean | null => (typeof out[key] === 'boolean' ? (out[key] as boolean) : null);
     const keyId = typeof out['keyId'] === 'string' && STANDING_GRANT_PATTERNS.keyId.test(out['keyId']) ? out['keyId'] : null;
@@ -436,7 +457,8 @@ export async function custodyStatus(): Promise<CustodyStatus> {
     const claudeToken = flag('claudeToken');
     if (claudeToken === false) reasons.push('No Claude token stored — run `claude setup-token`, then `ashlr-custody store-claude-token`.');
     const grantEngines = reportedGrantEngines(out['grantEngines']);
-    value = { installed: true, version, keyInitialized, keyId, githubApp, claudeToken, grantEngines, checkedAt, reasons };
+    const maxGrantDays = Number.isSafeInteger(out['maxGrantDays']) ? (out['maxGrantDays'] as number) : null;
+    value = { installed: true, version, keyInitialized, keyId, githubApp, claudeToken, grantEngines, maxGrantDays, checkedAt, reasons };
   } catch (error) {
     const custody = error instanceof CustodyError ? error : new CustodyError('helper-failed', 'ashlr-custody status failed');
     const installed = custody.code === 'not-installed' || custody.code === 'not-root-owned' ? false : true;
@@ -448,6 +470,7 @@ export async function custodyStatus(): Promise<CustodyStatus> {
       githubApp: null,
       claudeToken: null,
       grantEngines: null,
+      maxGrantDays: null,
       checkedAt,
       reasons: [custody.message],
     };

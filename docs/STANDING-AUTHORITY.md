@@ -1,7 +1,8 @@
 # Standing authority (3.10)
 
 One Touch ID signs a **standing grant**: what the fleet may do, on which repos,
-with which engines and how much of your usage, for up to 30 days — including a
+with which engines and how much of your usage, for up to 30 days (or a longer
+lifetime you sign explicitly, at most 180 days) — including a
 signed **rollout ladder** the daemon climbs by itself as evidence accrues and
 drops back down on a breach. Lowering authority (Stop, switch down, revoke) is
 instant and needs nothing. Raising it past what you signed needs a new grant.
@@ -33,7 +34,8 @@ custody, Stop and Revoke, setup, and the **residual risks**, see
    every value is at or under the compiled ceilings — refused, never clamped.
 3. The key id is a compiled root and the ES256 signature (IEEE-P1363 r‖s)
    verifies over `ashlr:standing-grant:v1\0` ‖ canonical JSON.
-4. Issued no more than 5 minutes in the future; not expired; at most 30 days.
+4. Issued no more than 5 minutes in the future; not expired; at most 30 days,
+   or at most the days named by the grant's own signed `lifetimePolicy`.
 5. Not revoked, and `grantSeq` is at least every floor: revocations, every
    grant accepted before it (putting an older grant back is refused), and the
    floor carried over by a ledger recovery.
@@ -52,7 +54,7 @@ If confinement fails, nothing ticks.
 
 | Limit | Value |
 |---|---|
-| Lifetime | 30 days |
+| Lifetime | 30 days by default; up to 180 with a signed `lifetimePolicy` |
 | Risk | medium at most (`high` is never mergeable) |
 | Legacy/default size | 10 files / 300 lines |
 | Local-authored work | low risk; legacy/default volume 4 files / 150 lines |
@@ -122,8 +124,21 @@ produces) through 2c; codex from phase 3. Budget: balanced, no metered spend;
 Claude keeps 40% of its weekly window for you and is left alone while its
 5-hour window is above 70%; Grok 0% reserve; local unlimited.
 
+**Extended lifetime.** A grant lasts at most 30 days unless its signed payload
+carries `lifetimePolicy: { v: 1, maxDays }` with `maxDays` from 31 to 180. The
+grant sheet's "Valid for" field adds it when you choose more than 30 days and
+removes it when you choose 30 or fewer; the Touch ID prompt says `EXTENDED
+LIFETIME`, the diff marks it as wider, and the `grant:accepted` ledger row
+records `lifetimeMs` and `lifetimePolicyMaxDays`. 180 days is compiled into
+both the verifier and the custody helper; there is no indefinite grant. The
+field offers more than 30 days only when the installed helper reports
+`maxGrantDays` (helper 1.3.0; reinstall with `sudo scripts/install-custody.sh`).
+A longer lifetime changes nothing else: Stop, revoke, the host binding and the
+authority-code pause all still apply, and the Fleet view warns 72 hours before
+expiry.
+
 **Re-approval continues the ladder.** After a deploy that changed authority
-code, an expiry, or for the next 30 days, `ashlr authority re-approve` (or
+code, an expiry, or for the next period (30 days, or the lifetime you signed), `ashlr authority re-approve` (or
 the Command bar) drafts the existing scope with fresh dates and bindings, and its
 ladder starts at the stage you had reached — so a deploy never restarts the
 ramp from shadow. The starting stage is inside what you sign.

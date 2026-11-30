@@ -52,6 +52,7 @@ public enum GrantPromptRenderer {
       var parts: [String] = []
       if let website = g.websitePublication { parts.append("Automatic publication of Phantom website / phm.dev. Profile \(website.profile), digest \(website.profileDigest.prefix(12)).") }
       parts.append("approve Phantom standing grant #\(g.grantSeq) for \(days) days, until \(until).")
+      if let maxDays = g.lifetimePolicyMaxDays { parts.append("EXTENDED LIFETIME: signed for up to \(maxDays) days, above the 30-day default.") }
       parts.append("\(g.repos.count) repos, \(merging) may merge: \(repos).")
       parts.append("Rollout: \(ladder).")
       parts.append("Caps: \(volume(g.maxFiles)) files / \(volume(g.maxLines)) lines; ashlr-hub \(g.selfRepo).")
@@ -77,6 +78,7 @@ public enum GrantPromptRenderer {
     lines.append("Phantom standing grant — review before Touch ID")
     lines.append("  grant       \(g.grantId)  #\(g.grantSeq)  key \(g.keyId)")
     lines.append("  valid       \(g.issuedAt) → \(g.expiresAt)  (\(days) days)")
+    if let maxDays = g.lifetimePolicyMaxDays { lines.append("  lifetime    EXTENDED: signed policy v1, at most \(maxDays) days (default 30)") }
     lines.append("  digest      \(g.digestHex)")
     lines.append("  host        \(g.hostBinding)")
     lines.append("  surface     \(g.authoritySurfaceDigest)")

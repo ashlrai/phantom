@@ -88,6 +88,8 @@ public struct ValidatedGrant: Equatable, Sendable {
   public let leaderClasses: [String]
   public let vetoMinutes: Int64
   public let websitePublication: GrantWebsitePublication?
+  /// The signed `lifetimePolicy.maxDays`; nil = the default 30-day ceiling applied.
+  public let lifetimePolicyMaxDays: Int64?
   public let conductorGoals: Bool
   public let stages: [GrantStage]
   /// canonicalizeDaemonActivationValue(payload).
@@ -142,7 +144,21 @@ public enum StandingGrantValidator {
     if ttlMs <= 0 {
       throw GrantRefusal(path: "expiresAt", reason: "must be after issuedAt")
     }
-    if ttlMs > Double(GrantContract.maxTtlMs) {
+    // The ceiling is the grant's own signed policy when it carries one (31 days
+    // up to the compiled hard maximum), else the 30-day default. Refused, never
+    // clamped: the prompt shows exactly what is signed.
+    let dayMs: Int64 = 86_400_000
+    var lifetimePolicyMaxDays: Int64? = nil
+    if let policyValue = top["lifetimePolicy"] {
+      let policy = try exactObject(policyValue, path: "lifetimePolicy", keys: GrantContract.keysLifetimePolicy, optional: [])
+      _ = try integer(policy["v"], path: "lifetimePolicy.v", range: 1...1)
+      let maxDays = try integer(policy["maxDays"], path: "lifetimePolicy.maxDays",
+                                range: (GrantContract.maxTtlMs / dayMs + 1)...(GrantContract.maxSignedTtlMs / dayMs))
+      if ttlMs > Double(maxDays * dayMs) {
+        throw GrantRefusal(path: "expiresAt", reason: "this grant's signed lifetime policy allows at most \(maxDays) days")
+      }
+      lifetimePolicyMaxDays = maxDays
+    } else if ttlMs > Double(GrantContract.maxTtlMs) {
       throw GrantRefusal(path: "expiresAt", reason: "a grant lasts at most 30 days")
     }
     if issuedAtDate.timeIntervalSince(context.now) > context.maxClockSkew {
@@ -319,7 +335,7 @@ public enum StandingGrantValidator {
       issuedAtDate: issuedAtDate, expiresAtDate: expiresAtDate, hostBinding: hostBinding,
       authoritySurfaceDigest: surface, repos: repos, maxFiles: maxFiles, maxLines: maxLines, selfRepo: selfRepo, volumePolicy: volumePolicy,
       maxMode: maxMode, meteredUsdPerDay: metered, seats: seats, engines: engines, leaderClasses: leaderClasses,
-      vetoMinutes: vetoMinutes, websitePublication: websitePublication, conductorGoals: conductorGoals, stages: stages, canonical: canonical, digestHex: digest
+      vetoMinutes: vetoMinutes, websitePublication: websitePublication, lifetimePolicyMaxDays: lifetimePolicyMaxDays, conductorGoals: conductorGoals, stages: stages, canonical: canonical, digestHex: digest
     )
   }
 

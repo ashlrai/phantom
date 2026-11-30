@@ -20,7 +20,9 @@
  *   - leader classes: a subset of A, B; an explicit stage-ID-bound choice
  *     may replace the first rung's classes within that global ceiling;
  *   - spend: mode and metered dollars inside the ceilings;
- *   - days: 1..30;
+ *   - days: 1..30, or up to the compiled hard maximum (180) — a choice above
+ *     30 adds the signed `lifetimePolicy` marker naming exactly that many
+ *     days, and a choice of 30 or fewer removes it;
  *   - volume: positive safe-integer size and nonnegative per-repo daily limits,
  *     with MAX_SAFE_INTEGER explicitly representing No volume cap.
  * Repos/engines are narrowed on every rung; explicit volume edits are reviewed
@@ -44,6 +46,7 @@ export const GRANT_SCOPE_EDIT_KEYS: readonly (keyof GrantScopeEdit)[] = Object.f
 
 const LEADER_CLASSES: readonly LeaderGrantClass[] = ['A', 'B'];
 const DAY_MS = 86_400_000;
+const DEFAULT_MAX_DAYS = STANDING_GRANT_CEILINGS.maxTtlMs / DAY_MS;
 
 export type GrantScopeEditResult = { ok: true; payload: StandingGrantV1 } | { ok: false; reason: string };
 
@@ -111,7 +114,7 @@ export function parseGrantScopeEdit(value: unknown): { ok: true; edit: GrantScop
   }
   if (raw['days'] !== undefined) {
     const n = raw['days'];
-    const maxDays = Math.floor(STANDING_GRANT_CEILINGS.maxTtlMs / DAY_MS);
+    const maxDays = Math.floor(STANDING_GRANT_CEILINGS.maxSignedTtlMs / DAY_MS);
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > maxDays) return { ok: false, reason: `days must be a whole number from 1 to ${maxDays}` };
     edit.days = n;
   }
@@ -294,7 +297,12 @@ export function applyGrantScopeEdit(draft: StandingGrantV1, requestedEdit: Grant
   if (edit.days !== undefined) {
     const issued = Date.parse(next.issuedAt);
     if (!Number.isFinite(issued)) return { ok: false, reason: 'the draft has no issue time' };
-    next.expiresAt = new Date(issued + Math.min(edit.days * DAY_MS, STANDING_GRANT_CEILINGS.maxTtlMs)).toISOString();
+    next.expiresAt = new Date(issued + edit.days * DAY_MS).toISOString();
+    // Only an explicit choice above the default opts in to the signed policy;
+    // anything else keeps the marker absent (the legacy canonical bytes). The
+    // strict parser below refuses whatever exceeds the hard maximum.
+    if (edit.days * DAY_MS > STANDING_GRANT_CEILINGS.maxTtlMs) next.lifetimePolicy = { v: 1, maxDays: edit.days };
+    else delete next.lifetimePolicy;
   }
 
   const volumeChoice = edit.maxFiles !== undefined || edit.maxLines !== undefined || edit.repoMaxMergesPerDay !== undefined;
@@ -378,6 +386,7 @@ export function grantScopeDiff(current: StandingGrantV1 | null, next: StandingGr
     out.push({ field: 'merge-caps', label: 'Merge volume', before: 'no grant', after: `${volumeLimitLabel(next.merge.maxFiles)} files / ${volumeLimitLabel(next.merge.maxLines)} lines`, direction: 'wider' });
     out.push({ field: 'volume-policy', label: 'Local volume limits', before: 'no grant', after: next.merge.volumePolicy === 'operator-signed' ? 'Use signed repo/size limits for all models and enforcement modes' : 'Legacy 4 files / 150 lines; local enforcement 4 merges/day', direction: 'wider' });
     out.push({ field: 'expiry', label: 'Valid for', before: 'no grant', after: `${days(next)} days`, direction: 'changed' });
+    if (next.lifetimePolicy) out.push({ field: 'lifetime-policy', label: 'Lifetime ceiling', before: 'no grant', after: `${next.lifetimePolicy.maxDays} days (signed, above the default ${DEFAULT_MAX_DAYS})`, direction: 'wider' });
     return out;
   }
   const repos = setDiff(current.repos.map((r) => r.nameWithOwner), next.repos.map((r) => r.nameWithOwner));
@@ -430,6 +439,11 @@ export function grantScopeDiff(current: StandingGrantV1 | null, next: StandingGr
   const afterLadder = next.rollout.stages.map((s) => s.id);
   if (beforeLadder.join('>') !== afterLadder.join('>')) {
     out.push({ field: 'ladder', label: 'Ladder', before: beforeLadder.join(' → '), after: afterLadder.join(' → '), direction: 'changed' });
+  }
+  const ceilingBefore = current.lifetimePolicy?.maxDays ?? DEFAULT_MAX_DAYS;
+  const ceilingAfter = next.lifetimePolicy?.maxDays ?? DEFAULT_MAX_DAYS;
+  if (ceilingBefore !== ceilingAfter) {
+    out.push({ field: 'lifetime-policy', label: 'Lifetime ceiling', before: `${ceilingBefore} days`, after: `${ceilingAfter} days${next.lifetimePolicy ? ' (signed)' : ' (default)'}`, direction: ceilingAfter > ceilingBefore ? 'wider' : 'narrower' });
   }
   if (current.expiresAt !== next.expiresAt) {
     out.push({ field: 'expiry', label: 'Expires', before: current.expiresAt.slice(0, 10), after: `${next.expiresAt.slice(0, 10)} (${days(next)} days)`, direction: 'changed' });

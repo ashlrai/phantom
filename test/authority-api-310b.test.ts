@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   host: 'a'.repeat(64),
   signMode: 'sign' as 'sign' | 'swap' | 'cancel',
   signCalls: 0,
+  /** What the fake custody helper reports it signs; null = an older helper (30 days). */
+  maxGrantDays: null as number | null,
 }));
 
 vi.mock('../src/core/authority/trust-roots.js', () => ({
@@ -52,6 +54,7 @@ vi.mock('../src/core/authority/custody-client.js', async (importOriginal) => {
       keyId: helpers.TEST_KEY_ID,
       githubApp: false,
       claudeToken: null,
+      maxGrantDays: state.maxGrantDays,
       checkedAt: new Date().toISOString(),
       reasons: [],
     }),
@@ -115,6 +118,7 @@ beforeEach(() => {
   state.host = 'a'.repeat(64);
   state.signMode = 'sign';
   state.signCalls = 0;
+  state.maxGrantDays = null;
   ctx = { cfg: {} as AshlrConfig, token: TOKEN, allowDispatch: true };
   resetLedgerCachesForTest();
   invalidateStandingPolicyCache();
@@ -338,6 +342,50 @@ describe('actions', () => {
     const again = await call('POST', '/api/verse/authority/draft', { kind: 'reapprove', scope: { leaderClasses: ['A', 'B'] } });
     expect(again?.status).toBe(200);
     expect((again!.body['diff'] as { label: string; direction: string }[]).find((line) => line.label === 'Leader classes')).toMatchObject({ direction: 'wider' });
+  });
+
+  it('extended lifetime: offered only when the helper signs it, signed as a policy, recorded in the ledger, kept on re-approval', async () => {
+    state.roots.push(TEST_ROOT);
+    const DAY = 86_400_000;
+    const lifetime = (g: StandingGrantV1): number => Date.parse(g.expiresAt) - Date.parse(g.issuedAt);
+    // An older helper would refuse the policy, so the server never drafts it.
+    const refused = await call('POST', '/api/verse/authority/draft', { kind: 'new', scope: { days: 90 } });
+    expect(refused?.status).toBe(400);
+    expect(refused?.body).toMatchObject({ code: 'scope-invalid' });
+    expect(refused!.body['error']).toMatch(/at most 30 days/);
+
+    state.maxGrantDays = 180;
+    expect((await call('GET', '/api/verse/authority/draft'))!.body['editable']).toMatchObject({ maxDays: 180 });
+    expect((await call('POST', '/api/verse/authority/draft', { kind: 'new', scope: { days: 181 } }))?.status).toBe(400);
+    const plain = (await call('GET', '/api/verse/authority/draft'))!.body['payload'] as StandingGrantV1;
+    expect(lifetime(plain)).toBe(30 * DAY);
+    expect(plain).not.toHaveProperty('lifetimePolicy');
+
+    const edited = await call('POST', '/api/verse/authority/draft', { kind: 'new', scope: { days: 180 } });
+    expect(edited?.status).toBe(200);
+    const payload = edited!.body['payload'] as StandingGrantV1;
+    expect(payload.lifetimePolicy).toEqual({ v: 1, maxDays: 180 });
+    expect(lifetime(payload)).toBe(180 * DAY);
+    expect((edited!.body['summary'] as string[]).some((line) => line.startsWith('Lifetime: extended, signed for up to 180 days'))).toBe(true);
+    expect((edited!.body['diff'] as { field: string; direction: string }[]).find((line) => line.field === 'lifetime-policy')).toMatchObject({ direction: 'wider' });
+    expect((await call('POST', '/api/verse/authority', { action: 'grant', draftDigest: edited!.body['digest'] }))?.status).toBe(200);
+
+    const acceptedRows = async (): Promise<{ data: Record<string, unknown> }[]> =>
+      (await call('GET', '/api/verse/authority/ledger?kind=grant:accepted&limit=5'))!.body['entries'] as { data: Record<string, unknown> }[];
+    const accepted = (await acceptedRows()).find((row) => row.data['grantId'] === payload.grantId)!;
+    expect(accepted.data).toMatchObject({ grantId: payload.grantId, expiresAt: payload.expiresAt, lifetimeMs: 180 * DAY, lifetimePolicyMaxDays: 180 });
+
+    // A plain re-approval continues the signed lifetime; choosing 30 days or fewer drops the policy (narrower).
+    const again = (await call('GET', '/api/verse/authority/draft?kind=reapprove'))!.body['payload'] as StandingGrantV1;
+    expect(again.lifetimePolicy).toEqual({ v: 1, maxDays: 180 });
+    expect(lifetime(again)).toBe(180 * DAY);
+    const shorter = await call('POST', '/api/verse/authority/draft', { kind: 'reapprove', scope: { days: 30 } });
+    expect(shorter!.body['payload']).not.toHaveProperty('lifetimePolicy');
+    expect((shorter!.body['diff'] as { field: string; direction: string }[]).find((line) => line.field === 'lifetime-policy')).toMatchObject({ direction: 'narrower' });
+    expect((await call('POST', '/api/verse/authority', { action: 're-approve', draftDigest: shorter!.body['digest'] }))?.status).toBe(200);
+    const shorterId = (shorter!.body['payload'] as StandingGrantV1).grantId;
+    const renewed = (await acceptedRows()).find((row) => row.data['grantId'] === shorterId)!;
+    expect(renewed.data).toMatchObject({ lifetimeMs: 30 * DAY, lifetimePolicyMaxDays: null });
   });
 
   it('requires an explicit fresh starting-stage choice and signs that exact reapproval digest', async () => {

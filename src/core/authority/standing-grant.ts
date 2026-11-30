@@ -10,7 +10,8 @@
  *     so what the helper shows in the Touch ID prompt is exactly what runs);
  *   - verifies it (`verifyStandingGrant`, PURE): ES256 over
  *     STANDING_GRANT_SIGNING_DOMAIN ‖ canonicalJson(payload) against a
- *     COMPILED trust root, ≤ 30-day lifetime, host binding, authority-surface
+ *     COMPILED trust root, ≤ 30-day lifetime (or the grant's own signed
+ *     `lifetimePolicy`, at most 180 days), host binding, authority-surface
  *     digest, grantSeq ≥ minGrantSeq, not revoked;
  *   - drafts the grant the server asks Mason to sign (the addendum's default
  *     rollout ladder, or a re-approval that continues the current ladder);
@@ -66,6 +67,7 @@ import {
   type RolloutStage,
   type SeatRole,
   type SignedStandingGrantV1,
+  type StandingGrantLifetimePolicy,
   type StandingGrantRepo,
   type StandingGrantSeat,
   type StandingGrantTrustRoot,
@@ -84,6 +86,8 @@ const SELF_REPO_MODES = ['propose-only', 'merge-non-authority'] as const;
 const REPO_STAGES: readonly RepoStage[] = ['propose', 'merge'];
 const ENFORCEMENTS: readonly RepoEnforcement[] = ['server', 'local'];
 const MERGE_RISKS: readonly MergeRisk[] = ['low', 'medium'];
+
+const DAY_MS = 86_400_000;
 
 class GrantSchemaError extends Error {}
 
@@ -257,7 +261,23 @@ function parsePayload(value: unknown): StandingGrantV1 {
   const expiresAt = isoInstant(grant['expiresAt'], 'expiresAt');
   const lifetime = Date.parse(expiresAt) - Date.parse(issuedAt);
   if (lifetime <= 0) fail('expiresAt must be after issuedAt');
-  if (lifetime > STANDING_GRANT_CEILINGS.maxTtlMs) fail('a standing grant may last at most 30 days');
+  // The lifetime ceiling is the grant's own SIGNED policy when it carries one
+  // (31 days up to the compiled hard maximum), else the 30-day default. A
+  // policy can only be put there by the owner's signature, and it is refused,
+  // never clamped, when it names more than the hard maximum.
+  let lifetimePolicy: StandingGrantLifetimePolicy | undefined;
+  if (Object.prototype.hasOwnProperty.call(grant, 'lifetimePolicy')) {
+    const policy = record(grant['lifetimePolicy'], 'lifetimePolicy');
+    exactKeys(policy, STANDING_GRANT_KEYS.lifetimePolicy, [], 'lifetimePolicy');
+    if (policy['v'] !== 1) fail('lifetimePolicy.v must be 1');
+    lifetimePolicy = {
+      v: 1,
+      maxDays: intIn(policy['maxDays'], STANDING_GRANT_CEILINGS.maxTtlMs / DAY_MS + 1, STANDING_GRANT_CEILINGS.maxSignedTtlMs / DAY_MS, 'lifetimePolicy.maxDays'),
+    };
+    if (lifetime > lifetimePolicy.maxDays * DAY_MS) fail(`this grant's signed lifetime policy allows at most ${lifetimePolicy.maxDays} days`);
+  } else if (lifetime > STANDING_GRANT_CEILINGS.maxTtlMs) {
+    fail('a standing grant may last at most 30 days');
+  }
 
   if (!Array.isArray(grant['repos']) || grant['repos'].length < 1 || grant['repos'].length > STANDING_GRANT_CEILINGS.maxRepos) {
     fail(`repos must list 1–${STANDING_GRANT_CEILINGS.maxRepos} repos`);
@@ -341,6 +361,7 @@ function parsePayload(value: unknown): StandingGrantV1 {
     conductorGoals: grant['conductorGoals'],
     rollout: { stages, autoAdvance: true },
     ...(websitePublication ? { websitePublication } : {}),
+    ...(lifetimePolicy ? { lifetimePolicy } : {}),
   };
 }
 
@@ -853,7 +874,9 @@ export function buildDefaultGrantPayload(input: GrantDraftInput): StandingGrantV
 
 /**
  * PURE: the grant that continues `current` after a pause, an expiry or a new
- * 30-day period. Same scope (except a `server` repo GitHub cannot protect,
+ * period: 30 days, or the lifetime `current` signed when it carries a
+ * `lifetimePolicy` (the policy is scope, so it continues like the rest and
+ * the Touch ID sheet shows it again). Same scope (except a `server` repo GitHub cannot protect,
  * which becomes `local` — see `serverEnforcement`), fresh ids / dates /
  * bindings, and its ladder STARTS at the stage `current` had reached — a deploy does not restart the
  * ramp from shadow. The start rung is inside the signed payload (the first
@@ -891,6 +914,9 @@ export function buildReapprovalGrantPayload(
 ): StandingGrantV1 {
   const from = Math.max(0, Math.min(currentStageIndex, current.rollout.stages.length - 1));
   const ceiling = STANDING_GRANT_CEILINGS.localEnforcement;
+  const lifetimeMs = current.lifetimePolicy
+    ? Math.min(Date.parse(current.expiresAt) - Date.parse(current.issuedAt), current.lifetimePolicy.maxDays * DAY_MS)
+    : configuredGrantLifetimeMs();
   const repos = current.repos.map((repo) => {
     const state = input.serverEnforcement?.get(repo.nameWithOwner.toLowerCase());
     if (repo.enforcement !== 'server' || !reapprovalDowngrades(state === undefined ? null : { state })) return structuredClone(repo);
@@ -908,7 +934,7 @@ export function buildReapprovalGrantPayload(
     grantSeq: input.grantSeq,
     keyId: input.keyId,
     issuedAt: new Date(input.nowMs).toISOString(),
-    expiresAt: new Date(input.nowMs + configuredGrantLifetimeMs()).toISOString(),
+    expiresAt: new Date(input.nowMs + lifetimeMs).toISOString(),
     hostBinding: input.hostBinding,
     authoritySurfaceDigest: input.authoritySurfaceDigest,
     rollout: { stages: structuredClone(current.rollout.stages.slice(from)), autoAdvance: true },
@@ -951,6 +977,7 @@ export function describeGrantScope(grant: StandingGrantV1, owner = 'the owner'):
     `Leader at starting stage ${grant.rollout.stages[0]!.id}: ${grant.rollout.stages[0]!.leaderClasses.length ? grant.rollout.stages[0]!.leaderClasses.join('+') : 'advisory only'}`,
     `Volume policy: ${grant.merge.volumePolicy === 'operator-signed' ? 'operator-signed limits apply to all producer models and enforcement modes; risk and verification remain binding' : 'legacy local 4 files / 150 lines and local-enforcement 4 merges/day remain'}`,
     ...(grantHasEliteDirect(grant) ? [ELITE_DIRECT_ONE_LINE] : []),
+    ...(grant.lifetimePolicy ? [`Lifetime: extended, signed for up to ${grant.lifetimePolicy.maxDays} days (default ${STANDING_GRANT_CEILINGS.maxTtlMs / DAY_MS}); Stop, Revoke and an authority-code change still end or pause it at once`] : []),
   ];
   for (const repo of grant.repos) {
     lines.push(`  ${repo.nameWithOwner}: up to ${repo.stage}, ${repo.maxRisk} risk, ${volumeLimitLabel(repo.maxMergesPerDay)}/day, ${repo.enforcement} enforcement`);
@@ -1108,6 +1135,8 @@ export function installStandingGrant(envelope: unknown, opts: InstallGrantOption
         authoritySurfaceDigest: grant.authoritySurfaceDigest,
         stageIds: grant.rollout.stages.map((stage) => stage.id),
         envelopeDigest: verdict.envelopeDigest,
+        lifetimeMs: Date.parse(grant.expiresAt) - Date.parse(grant.issuedAt),
+        lifetimePolicyMaxDays: grant.lifetimePolicy?.maxDays ?? null,
       },
     });
     // Keep the previous grant for the record, then install the new one.

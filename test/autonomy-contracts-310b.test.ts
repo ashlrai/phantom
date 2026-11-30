@@ -128,8 +128,9 @@ describe('standing grant — shared verifier / custody-helper contract', () => {
     expect(sorted(Object.keys(legacy))).toEqual(sorted(STANDING_GRANT_KEYS.grant.filter(
       key => !(STANDING_GRANT_OPTIONAL_KEYS.grant as readonly string[]).includes(key),
     )));
-    const grant: StandingGrantV1 = { ...legacy, websitePublication: { profile: 'phantom-public-web', profileDigest: 'c'.repeat(64), mode: 'automatic' } };
+    const grant: StandingGrantV1 = { ...legacy, websitePublication: { profile: 'phantom-public-web', profileDigest: 'c'.repeat(64), mode: 'automatic' }, lifetimePolicy: { v: 1, maxDays: 180 } };
     expect(sorted(Object.keys(grant))).toEqual(sorted(STANDING_GRANT_KEYS.grant));
+    expect(sorted(Object.keys(grant.lifetimePolicy!))).toEqual(sorted(STANDING_GRANT_KEYS.lifetimePolicy));
     expect(sorted(Object.keys(grant.websitePublication!))).toEqual(sorted(STANDING_GRANT_KEYS.websitePublication));
     for (const repo of grant.repos) expect(sorted(Object.keys(repo))).toEqual(sorted(STANDING_GRANT_KEYS.repo));
     expect(sorted(Object.keys(grant.merge))).toEqual(sorted(STANDING_GRANT_KEYS.merge.filter((key) => !(STANDING_GRANT_OPTIONAL_KEYS.merge as readonly string[]).includes(key))));
@@ -193,6 +194,10 @@ describe('standing grant — shared verifier / custody-helper contract', () => {
     expect(LEDGER_HASH_DOMAIN).toBe('ashlr:authority-ledger:v1\0');
     expect(LEDGER_GENESIS_PREV_HASH).toMatch(/^0{64}$/);
     expect(STANDING_GRANT_CEILINGS.maxTtlMs).toBe(30 * 24 * 60 * 60 * 1000);
+    // The hard maximum a signed lifetimePolicy may name; there is no indefinite grant.
+    expect(STANDING_GRANT_CEILINGS.maxSignedTtlMs).toBe(180 * 24 * 60 * 60 * 1000);
+    expect(STANDING_GRANT_OPTIONAL_KEYS.grant).toEqual(['websitePublication', 'lifetimePolicy']);
+    expect(STANDING_GRANT_KEYS.lifetimePolicy).toEqual(['v', 'maxDays']);
     expect(STANDING_GRANT_CEILINGS.maxRisk).toBe('medium');
     expect([STANDING_GRANT_CEILINGS.maxFiles, STANDING_GRANT_CEILINGS.maxLines]).toEqual([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]);
     expect(STANDING_GRANT_CEILINGS.maxMergesPerRepoPerDay).toBe(Number.MAX_SAFE_INTEGER);

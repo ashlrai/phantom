@@ -69,7 +69,8 @@ public struct CustodyFailure: Error, Equatable, CustomStringConvertible {
 
 public enum CustodyCLI {
   // 1.2.0: operator-only existing-item Keychain ACL reauthorization.
-  public static let version = "1.2.0"
+  // 1.3.0: signs a grant's own `lifetimePolicy` (up to 180 days); status reports `maxGrantDays`.
+  public static let version = "1.3.0"
 
   public static let usageText = """
   usage: ashlr-custody <command>

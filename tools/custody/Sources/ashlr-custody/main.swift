@@ -73,6 +73,9 @@ enum Runner {
       // 3.15: which grant engines this build signs — the TS side drafts
       // `devin` only when it is listed here (older helpers omit the key).
       line.strings("grantEngines", GrantContract.fleetEngines)
+      // The longest grant this build signs, in days — the TS side offers a
+      // lifetime above 30 days only when it is reported here.
+      line.integer("maxGrantDays", GrantContract.maxSignedTtlMs / 86_400_000)
       IO.out(line.text)
 
     case let .initKey(rotate):
