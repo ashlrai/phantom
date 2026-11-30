@@ -816,6 +816,9 @@ phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
+`node` defaults to this host's sanitized hostname — the same id a bare
+`phm node join` assigns and the beat sample's `hostId` carries, so a route plan
+names the node the registry knows; pass `--node <id>` to name another.
 A harness session is the vendor CLI plus every child it spawns (MCP servers,
 tool runners), measured with `ps`, or with `pgrep` where `ps` is denied —
 `footprint` per process on macOS (`pgrep+footprint`), `/proc/<pid>/status`

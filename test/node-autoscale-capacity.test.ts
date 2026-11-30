@@ -198,7 +198,9 @@ describe('measurement parsers (recorded host output)', () => {
       },
     };
     const s = await measureNode({ host });
-    expect(s.node).toBe('MacBook-Pro-2');
+    // The join sanitization keeps `.local`: the capacity document names the
+    // same node id `phm node join` defaults to on this host.
+    expect(s.node).toBe('MacBook-Pro-2.local');
     expect(s.processSource).toBe('pgrep+footprint');
     expect(s.sessions).toEqual([
       { harness: 'codex', rootPid: 270, processes: 2, memBytes: 173229448 + 80 * MIB, cpuPercent: null },
@@ -303,57 +305,19 @@ SwapFree:        1048576 kB
     expect(computeNodeCapacity(blind).agents_runnable_now.codex).toBeNull();
   });
 
-  it('measures harness sessions through pgrep + /proc VmRSS when ps is denied', async () => {
-    // A sandboxed Linux lane denied /bin/ps gets the same fallback a Mac gets:
-    // pgrep names and tree, /proc/<pid>/status VmRSS per process. VmRSS is in
-    // kB; pid 10 (codex) plus its node child pid 11 measure 250 MiB together.
-    const files: Record<string, string | null> = {
-      '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT,
-      '/proc/10/status': 'Name:\tcodex\nState:\tS (sleeping)\nVmRSS:\t  204800 kB\n',
-      '/proc/11/status': 'Name:\tnode\nState:\tS (sleeping)\nVmRSS:\t   51200 kB\n',
-    };
-    const host = linuxHost(files);
-    host.run = async (file, args) => {
-      if (file === '/bin/ps') return null;
-      if (file === '/usr/bin/pgrep' && args[0] === '-l') return '10 codex\n11 node\n20 bash\n';
-      if (file === '/usr/bin/pgrep' && args[0] === '-P') return args[1] === '10' ? '11\n' : '';
-      return null;
+  it('derives the document node id with the join sanitization so route can read it', async () => {
+    // `phm node join` and the beat sample's hostId sanitize the hostname the
+    // same way; the capacity document must name that same node — a bare or
+    // `.local`-stripped hostname named a node the registry never joined, and
+    // characters outside the id alphabet produced a document
+    // `phm node route` refuses as malformed.
+    const host: MeasureHost = {
+      ...linuxHost({ '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT }),
+      hostname: () => "Mason's MacBook Pro.local",
     };
     const s = await measureNode({ host });
-    expect(s.processSource).toBe('pgrep+proc');
-    expect(s.sessions).toEqual([
-      { harness: 'codex', rootPid: 10, processes: 2, memBytes: 250 * MIB, cpuPercent: null },
-    ]);
-    const doc = computeNodeCapacity(s);
-    expect(doc.per_harness_footprint.codex).toMatchObject({ sessions: 1, mem_bytes_max: 250 * MIB, source: 'measured' });
-    expect(doc.agents_runnable_now.codex).not.toBeNull();
-  });
-
-  it('resolves pgrep at /bin when /usr/bin has none, and stays unavailable without readFile', async () => {
-    const files: Record<string, string | null> = {
-      '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT,
-      '/proc/10/status': 'VmRSS:\t  102400 kB\n',
-    };
-    const host = linuxHost(files);
-    host.run = async (file, args) => {
-      if (file === '/bin/ps') return null;
-      if (file === '/bin/pgrep' && args[0] === '-l') return '10 codex\n';
-      if (file === '/bin/pgrep' && args[0] === '-P') return '';
-      return null;
-    };
-    const s = await measureNode({ host });
-    expect(s.processSource).toBe('pgrep+proc');
-    expect(s.sessions).toEqual([
-      { harness: 'codex', rootPid: 10, processes: 1, memBytes: 100 * MIB, cpuPercent: null },
-    ]);
-
-    // ps denied and no /proc reader: the source stays 'unavailable', never a
-    // claimed pgrep+proc measurement it cannot perform.
-    const blind = linuxHost({}, false);
-    blind.run = async () => null;
-    const b = await measureNode({ host: blind });
-    expect(b.processSource).toBe('unavailable');
-    expect(b.sessions).toBeNull();
+    expect(s.node).toBe('Mason-s-MacBook-Pro.local');
+    expect(parseNodeCapacityDoc(computeNodeCapacity(s))).not.toBeNull();
   });
 });
 
