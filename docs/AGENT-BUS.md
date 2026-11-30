@@ -3811,7 +3811,11 @@ and registry roots staying server-owned — and `GET
 /api/verse/agent-bus/edges` serves it over HTTP (read session required) with
 the same parameters, each validated by the shared
 `parseFleetEdgesQuery` rules so the three reads can never disagree about what
-a filter keeps. Provider labels come from sender metadata observed on
+a filter keeps. `ashlr agents edges` is the agent-namespace alias of the same
+read: it takes the `phm fleet edges` flags verbatim — `--root <absolute>`
+included — through the same argv table and `parseFleetEdgesQuery` validation,
+so an agent filtering links by sender, room, slice or window never needs the
+fleet namespace to ask "who messages whom". Provider labels come from sender metadata observed on
 the filtered receipts — a provider proven only by traffic the filters exclude
 stays `null` (unknown), the same bound the window applies. A missing or conflicting provider is `null` (unknown). Labels
 are not authenticated identities. Broadcasts to `leaders`, human/external
