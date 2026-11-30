@@ -100,10 +100,24 @@ function alreadyRecorded(lines: readonly LedgerLine[], line: Pick<LedgerLine, 'f
   return null;
 }
 
-/** Return a skipped ledger line carrying the prior outcome when this action was already recorded. */
-export function skipIfRecorded(lines: readonly LedgerLine[], line: LedgerLine): LedgerLine | null {
+/**
+ * Return a skipped ledger line carrying the prior outcome when this action was already recorded.
+ * With `retry`, a record older than `afterMs` no longer counts, so a repeatable nudge (a launchd
+ * kickstart, a workflow dispatch) is re-issued while the target is still stuck instead of being
+ * suppressed forever by its own first success.
+ */
+export function skipIfRecorded(
+  lines: readonly LedgerLine[],
+  line: LedgerLine,
+  retry?: { nowMs: number; afterMs: number },
+): LedgerLine | null {
   const prior = alreadyRecorded(lines, line);
-  return prior ? ledgerLine(line.ts, line.fixer, line.target, line.action, line.before, prior.after, 'skipped') : null;
+  if (!prior) return null;
+  if (retry) {
+    const at = Date.parse(prior.ts);
+    if (Number.isFinite(at) && retry.nowMs - at >= retry.afterMs) return null;
+  }
+  return ledgerLine(line.ts, line.fixer, line.target, line.action, line.before, prior.after, 'skipped');
 }
 
 export function appendLedger(host: AutofixHost, line: LedgerLine): void {

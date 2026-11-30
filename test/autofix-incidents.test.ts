@@ -138,6 +138,34 @@ describe('incident tick', () => {
     expect(host.calls.filter((argv) => argv[1] === 'kickstart')).toHaveLength(1);
   });
 
+  it('re-kicks a draft that is still empty after a full stuck window, but not before', async () => {
+    const host = createMemoryHost();
+    const dir = incidentDir(host.runsDir());
+    host.dirs.set(dir, ['INCIDENT-a_phantom_v3.30.80.md']);
+    const snapshot = emptySnapshot();
+    snapshot.releases = [draft('v3.30.80')];
+    snapshot.attestShas = [SHA];
+    snapshot.autorunLog = `note ${SHA}\naudit absent; will look again`;
+    await runAutofix({ host, snapshot, dryRun: false });
+    const kicks = (h: typeof host) => h.calls.filter((argv) => argv[1] === 'kickstart').length;
+    const audits = (h: typeof host) => h.calls.filter((argv) => argv[0] === 'gh' && argv[1] === 'workflow').length;
+    expect([kicks(host), audits(host)]).toEqual([1, 1]);
+
+    const later = (minutes: number) => {
+      const next = createMemoryHost({ now: new Date(Date.parse('2026-11-16T18:00:00.000Z') + minutes * 60_000) });
+      for (const [path, text] of host.files) next.files.set(path, text);
+      for (const [path, names] of host.dirs) next.dirs.set(path, names);
+      return next;
+    };
+    const early = later(29);
+    await runAutofix({ host: early, snapshot, dryRun: false });
+    expect([kicks(early), audits(early)]).toEqual([0, 0]);
+
+    const due = later(31);
+    await runAutofix({ host: due, snapshot, dryRun: false });
+    expect([kicks(due), audits(due)]).toEqual([1, 1]);
+  });
+
   it('treats a lane target of 0 as intentionally off', async () => {
     const host = createMemoryHost();
     const dir = incidentDir(host.runsDir());

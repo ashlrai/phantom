@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { ledgerLine, scrubText, skipIfRecorded } from './guard.js';
 import type { FixContext } from './launchd.js';
 import {
-  AUDIT_REPO, AUDIT_WORKFLOW, LANE_RE, LOAD_PER_CPU, NICE_BATCH, NICE_NORMAL, PINNED_NAMES, RELEASE_LABEL, SHA_RE,
+  AUDIT_REPO, AUDIT_WORKFLOW, DEFAULT_STUCK_MIN, LANE_RE, LOAD_PER_CPU, NICE_BATCH, NICE_NORMAL, PINNED_NAMES, RELEASE_LABEL, SHA_RE,
   type LaneLease, type LaneView, type LedgerLine, type PinnedFile, type Proc, type ReleaseDraft,
 } from './types.js';
 
@@ -104,11 +104,13 @@ export function fixReleaseStuckDraft(release: ReleaseDraft, log: string, ctx: Fi
   const target = `${release.tag}#${release.id}`;
   const before = { id: release.id, tag: release.tag, sha: release.sha, assetCount: release.assetCount };
   const kick = `gui/${ctx.host.uid()}/${RELEASE_LABEL}`;
+  // A draft still empty a full stuck window after the last nudge was not helped by it: nudge again.
+  const retry = { nowMs: ctx.host.now().getTime(), afterMs: DEFAULT_STUCK_MIN * 60_000 };
   const kickLine = ledgerLine(ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { kicked: kick }, ctx.dryRun ? 'dry-run' : 'applied');
   const lines: LedgerLine[] = [];
   if (ctx.dryRun) lines.push(kickLine);
   else {
-    const skipped = skipIfRecorded(ctx.ledger, kickLine);
+    const skipped = skipIfRecorded(ctx.ledger, kickLine, retry);
     if (skipped) lines.push(skipped);
     else {
       const result = ctx.host.exec(['launchctl', 'kickstart', kick]);
@@ -126,7 +128,7 @@ export function fixReleaseStuckDraft(release: ReleaseDraft, log: string, ctx: Fi
     lines.push(auditLine);
     return lines;
   }
-  const auditSkipped = skipIfRecorded(ctx.ledger, auditLine);
+  const auditSkipped = skipIfRecorded(ctx.ledger, auditLine, retry);
   if (auditSkipped) {
     lines.push(auditSkipped);
     return lines;
