@@ -169,7 +169,12 @@ frontier: fable, opus, sonnet). `phm pools` and `GET /api/app/pools` list the ca
 `detectModelCap(text)` returns model-specific cap evidence and a valid reset time when present; plan-wide
 limits do not create a model mark. The router accepts `RoutingContext.cappedModels`: a capped Fable
 is excluded from Claude candidates, and the quality frontier route uses Opus with the reason
-"Fable skipped: observed model cap". `phm pools --text` shows the model cap timestamp and the independent
+"Fable skipped: observed model cap". The fleet dispatch path reads the same ledger directly:
+`modelForSelectedEngine` (src/core/run/router.ts) steps a resolved Claude default to the next
+lighter uncapped family (opus → sonnet → haiku — never upgrading spend, never into Fable),
+excludes every capped-family catalog id from learned candidates, and keeps an explicit
+`foundry.models` pin ahead of observed caps; the reason names the skipped families.
+`phm pools --text` shows the model cap timestamp and the independent
 plan percentage, leaving an unmeasured plan reading unknown.
 Not wired yet: the dispatcher calling `recordCapFromLog` and `recordModelSuccess` at finish and passing
 active model names to the router at launch (the dispatcher lives outside this repo), and a lane-wide hold
