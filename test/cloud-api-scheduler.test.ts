@@ -31,13 +31,42 @@ const outcomes = vi.hoisted(() => ({
   syncCloudBacklogOutcomes: vi.fn(() => ({ intact: true, reasons: [] as string[], registered: 0, appended: 0 })),
 }));
 vi.mock('../src/core/improve/backlog-sync.js', () => ({ syncCloudBacklogOutcomes: outcomes.syncCloudBacklogOutcomes }));
+const observations = vi.hoisted(() => ({
+  syncCloudOutcomeObservations: vi.fn(() => ({
+    intact: true, reasons: [] as string[], proposals: 0, matched: 0, appended: 0, merged: 0, reverted: 0, revertLedger: 'missing' as const,
+  })),
+}));
+vi.mock('../src/core/improve/observe-sync.js', () => ({ syncCloudOutcomeObservations: observations.syncCloudOutcomeObservations }));
+const measurements = vi.hoisted(() => ({
+  syncImproveMeasurements: vi.fn(async () => ({
+    intact: true, reasons: [] as string[], measured: 0, appended: 0, looked: 0,
+    skipped: { noCheckout: 0, closed: 0, current: 0, failed: 0 },
+  })),
+}));
+vi.mock('../src/core/improve/measure-sync.js', () => ({ syncImproveMeasurements: measurements.syncImproveMeasurements }));
+const betScoring = vi.hoisted(() => ({
+  syncBetScoring: vi.fn(async () => ({
+    intact: true, bets: 0, launched: 0, ignored: 0, decisions: 0, appended: 0, kept: 0, killed: 0, hold: 0,
+    reason: 'no-launched-bets' as const,
+  })),
+}));
+vi.mock('../src/core/metrics/bets-score-sync.js', () => ({ syncBetScoring: betScoring.syncBetScoring }));
+const outsideOutcomes = vi.hoisted(() => ({
+  syncOutsidePrOutcomes: vi.fn(async () => ({
+    state: 'missing' as const, journalPath: '/x', sourceState: 'missing' as const,
+    appended: 0, scanAppended: false, seen: 0, truncated: false,
+  })),
+}));
+vi.mock('../src/core/fleet/outside-outcome-sync.js', () => ({ syncOutsidePrOutcomes: outsideOutcomes.syncOutsidePrOutcomes }));
 const stop = vi.hoisted(() => ({ kill: false, paused: false }));
 vi.mock('../src/core/sandbox/policy.js', () => ({ killSwitchOn: () => stop.kill }));
 vi.mock('../src/core/comms/pause.js', () => ({ isPaused: () => stop.paused }));
 
 const {
+  CLOUD_BETS_EVERY_MS,
   CLOUD_IMPROVE_EVERY_MS,
   CLOUD_IMPROVE_FIRST_DELAY_MS,
+  CLOUD_MEASURE_EVERY_MS,
   CLOUD_REFRESH_EVERY_MS,
   cloudSchedulerRefusal,
   cloudSchedulerRunning,
@@ -56,6 +85,13 @@ beforeEach(() => {
   core.runSelfImprove.mockReset();
   outcomes.syncCloudBacklogOutcomes.mockReset();
   outcomes.syncCloudBacklogOutcomes.mockReturnValue({ intact: true, reasons: [], registered: 0, appended: 0 });
+  observations.syncCloudOutcomeObservations.mockReset();
+  observations.syncCloudOutcomeObservations.mockReturnValue({
+    intact: true, reasons: [], proposals: 0, matched: 0, appended: 0, merged: 0, reverted: 0, revertLedger: 'missing',
+  });
+  measurements.syncImproveMeasurements.mockClear();
+  betScoring.syncBetScoring.mockClear();
+  outsideOutcomes.syncOutsidePrOutcomes.mockClear();
   vi.useFakeTimers();
 });
 
@@ -127,8 +163,48 @@ describe('cadence', () => {
     await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
     expect(discover.autoDiscover).toHaveBeenCalledTimes(1);
     expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    expect(measurements.syncImproveMeasurements).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(CLOUD_REFRESH_EVERY_MS);
     expect(core.refreshCloudTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it('measures registered proposals on its own hourly job', async () => {
+    const measure = vi.fn(async () => ({ measured: 1 }));
+    startCloudScheduler({}, { refresh: async () => undefined, improve: async () => undefined, measure, log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(measure).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(CLOUD_MEASURE_EVERY_MS);
+    expect(measure).toHaveBeenCalledTimes(2);
+  });
+
+  it('Stop holds the measurement job before any ledger read, like the launch', async () => {
+    Object.assign(stop, { kill: true, paused: false });
+    startCloudScheduler({}, { refresh: async () => undefined, improve: async () => undefined, log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(measurements.syncImproveMeasurements).not.toHaveBeenCalled();
+    Object.assign(stop, { kill: false, paused: false });
+  });
+
+  it('scores launched bets on its own hourly job', async () => {
+    const bets = vi.fn(async () => ({ appended: 0 }));
+    startCloudScheduler({}, { refresh: async () => undefined, improve: async () => undefined, measure: async () => undefined, bets, log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(bets).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(CLOUD_BETS_EVERY_MS);
+    expect(bets).toHaveBeenCalledTimes(2);
+  });
+
+  it('the default bets job runs the scoring sync and Stop holds it', async () => {
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(betScoring.syncBetScoring).toHaveBeenCalledTimes(1);
+    stopCloudScheduler();
+    betScoring.syncBetScoring.mockClear();
+    Object.assign(stop, { kill: true, paused: false });
+    startCloudScheduler({}, { log: () => undefined });
+    await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
+    expect(betScoring.syncBetScoring).not.toHaveBeenCalled();
+    Object.assign(stop, { kill: false, paused: false });
   });
 
   it('syncs backlog PRs into the outcome ledger before the launch pick', async () => {
@@ -138,8 +214,16 @@ describe('cadence', () => {
     startCloudScheduler({}, { log });
     await vi.advanceTimersByTimeAsync(CLOUD_IMPROVE_FIRST_DELAY_MS);
     expect(outcomes.syncCloudBacklogOutcomes).toHaveBeenCalledTimes(1);
+    expect(observations.syncCloudOutcomeObservations).toHaveBeenCalledTimes(1);
     expect(core.runSelfImprove).toHaveBeenCalledWith({ count: 1, auto: true });
+    // The outside-PR outcome journal runs before discovery so this same
+    // tick's autoDiscover folds fresh revert evidence into the backlog.
+    expect(outsideOutcomes.syncOutsidePrOutcomes).toHaveBeenCalledTimes(1);
+    expect(outsideOutcomes.syncOutsidePrOutcomes.mock.invocationCallOrder[0])
+      .toBeLessThan(discover.autoDiscover.mock.invocationCallOrder[0]);
     expect(outcomes.syncCloudBacklogOutcomes.mock.invocationCallOrder[0])
+      .toBeLessThan(core.runSelfImprove.mock.invocationCallOrder[0]);
+    expect(observations.syncCloudOutcomeObservations.mock.invocationCallOrder[0])
       .toBeLessThan(core.runSelfImprove.mock.invocationCallOrder[0]);
     expect(log).toHaveBeenCalledWith('cloud improve: registered 2 backlog PR(s) into the outcome ledger');
   });

@@ -105,7 +105,11 @@ is `fleet-<kind>-<16 hex of sha256(at + text)>`, so a re-scan of the same rows
 dedupes in the store; a `{at, key}` cursor file skips them earlier. Mirroring
 is bounded and headroom-aware: it stops when the store approaches its caps so
 room remains for agents and Mason, and a failed run leaves the cursor for the
-next pass to retry.
+next pass to retry. The feed reports its own coverage (`eventsOmitted`,
+`eventsWindowed`): a limit-cut first page triggers one re-read at the widest
+limit before the pass commits, and a page still reporting omitted events — or
+a file whose read window cut older rows no page size recovers — is carried on
+the run result and the bus status `mirror` state rather than skipped silently.
 
 ## Minimal use
 

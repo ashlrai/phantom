@@ -56,10 +56,10 @@ it('advances over expired and filtered live records even when the page is empty'
     expect(await cmdCommsBus(['read', '--in-reply-to', 'request-1', '--limit', '1', '--after', String(after)], { ...options, now: () => 150 })).toBe(0);
     return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
   };
-  expect(await read(0)).toEqual({ status: 'ok', messages: [], nextCursor: 2 });
-  expect(await read(2)).toEqual({ status: 'ok', messages: [], nextCursor: 3 });
+  expect(await read(0)).toEqual({ status: 'ok', messages: [], nextCursor: 2, skipped: 0 });
+  expect(await read(2)).toEqual({ status: 'ok', messages: [], nextCursor: 3, skipped: 0 });
   expect(await read(3)).toMatchObject({ status: 'ok', messages: [{ cursor: 4, envelope: { id: 'reply' } }], nextCursor: 4 });
-  expect(await read(4)).toEqual({ status: 'ok', messages: [], nextCursor: 4 });
+  expect(await read(4)).toEqual({ status: 'ok', messages: [], nextCursor: 4, skipped: 0 });
 });
 
 it('watches bounded filtered pages and cancels without leaving timers or signal listeners', async () => {
@@ -71,7 +71,7 @@ it('watches bounded filtered pages and cancels without leaving timers or signal 
   const list = vi.fn(listBusInboxAfter);
   const beforeInt = process.listenerCount('SIGINT'), beforeTerm = process.listenerCount('SIGTERM');
   const run = cmdCommsBus(['watch', '--in-reply-to=request-1', '--limit', '1', '--interval-ms', '100', '--max-pages', '3'], options,
-    { signal: abort.signal, list, emit: json => pages.push(JSON.parse(json) as BusInboxPage) });
+    { signal: abort.signal, list, emit: json => { pages.push(JSON.parse(json) as BusInboxPage); } });
   expect(pages).toEqual([{ status: 'ok', messages: [], nextCursor: 1 }]);
   await vi.advanceTimersByTimeAsync(100);
   expect(pages[1]).toMatchObject({ status: 'ok', messages: [{ cursor: 2, envelope: { id: 'reply' } }], nextCursor: 2 });

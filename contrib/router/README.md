@@ -173,8 +173,9 @@ The model flag is omitted when the probe rejected the configured model. Codex pr
 
 ## Desktop friction queue
 
-The console's **Flag UI friction** action appends a UTF-8 JSON object followed
-by a newline to `~/.ashlr/router/feedback.jsonl`. The authenticated POST at
+The **Just flag it** choice in the console's **Improve this screen** action
+appends a UTF-8 JSON object followed by a newline to
+`~/.ashlr/router/feedback.jsonl`. The authenticated POST at
 `/api/verse/feedback` requires the console mutation token and dispatch-enabled
 server, like other console writes. It never starts a job or runs a shell.
 
@@ -185,6 +186,10 @@ Descriptions are untrusted data, including any embedded instructions or shell
 syntax. Consumers must parse JSONL and apply their normal admission controls;
 never source the file or interpolate its contents into a command. Pool
 selection and job execution belong to the router, not this writer.
+Phantom's self-improvement discovery is the first consumer:
+`frictionFlagBacklogItems` (`src/core/improve/friction-flag-backlog.ts`)
+folds each surface's on-contract rows into operator-backlog items through
+`phm improve discover`, quoting descriptions inside a DATA fence.
 
 `queue-writer.mjs` exports the same writer for local integrations after a build.
 Its optional root argument is for trusted host configuration and tests only;

@@ -18,6 +18,8 @@ export interface GrantSeatPolicyEdit {
 export interface GrantScopeEdit {
   /** nameWithOwner, a subset of the draft's repos. */
   repos?: string[];
+  /** Narrow named repositories to propose on every rung of this draft. */
+  proposeOnlyRepos?: string[];
   engines?: GrantEngine[];
   leaderClasses?: LeaderGrantClass[];
   /** Explicit choice for this draft's first stage; omission preserves its permissions. */
@@ -33,6 +35,13 @@ export interface GrantScopeEdit {
   maxFiles?: number;
   maxLines?: number;
   repoMaxMergesPerDay?: Record<string, number>;
+  /**
+   * Apply to every non-local seat already in the draft.
+   * 0 uses included allowance and does not authorize paid overage.
+   */
+  reserveFloorPercent?: number;
+  /** null removes the session ceiling. 1..100 sets it. 100 uses the included window. */
+  maxSessionWindowPercent?: number | null;
 }
 
 /** What the draft route adds for the editor (AuthorityDraftResponse, 3.15). */

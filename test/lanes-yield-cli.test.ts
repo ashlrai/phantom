@@ -35,6 +35,19 @@ describe('phm lanes yield', () => {
     expect(report.rows.find((r: { size: string }) => r.size === 'md')).toMatchObject({ lane: 'claude', launches: 10, merged: 7, yield: 0.7, emptyRate: 0.3, weight: 1.4 });
   });
 
+  it('reads the jobs ledger under ASHLR_RUNS_DIR, not only the home runs dir', async () => {
+    const runs = await mkdtemp(join(tmpdir(), 'lanes-yield-runs-'));
+    dirs.push(runs);
+    await mkdir(join(runs, 'metrics'), { recursive: true });
+    await writeFile(join(runs, 'metrics', 'jobs.jsonl'), ledger);
+    await home(null);
+    vi.stubEnv('ASHLR_RUNS_DIR', runs);
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    expect(await cmdLanes(['yield', '--json'])).toBe(0);
+    const report = JSON.parse(out.mock.calls.at(-1)![0]);
+    expect(report.rows.find((r: { size: string }) => r.size === 'md')).toMatchObject({ lane: 'claude', launches: 10, yield: 0.7 });
+  });
+
   it('says plainly when yield is unknown, and rejects bad flags', async () => {
     await home(null);
     const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);

@@ -16,6 +16,9 @@ export interface QueueJobV1 {
   /** Secret NAMES the executor resolves from its own local custody, never values. */
   secrets?: string[];
   claim?: JobClaim;
+  /** Witness-clock enqueue time. Absent on jobs written before the field
+   * existed — their age stays unknown, never reported as zero. */
+  enqueuedAt?: number;
   /** Node sessions that released this job unrun (it cannot execute it). A session never re-pulls or
    * re-claims it; a rejoined node has a new session and tries again. Bounded to the newest 16. */
   declined?: number[];

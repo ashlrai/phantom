@@ -323,7 +323,7 @@ describe('parseVerseMcpSpec', () => {
   });
 
   it('rejects control characters in a command', () => {
-    expect(parseVerseMcpSpec({ name: 'x', command: '/bin/x --evil' }).ok).toBe(false);
+    expect(parseVerseMcpSpec({ name: 'x', command: '/bin/x\x00--evil' }).ok).toBe(false);
     expect(parseVerseMcpSpec({ name: 'x', command: '/bin/x\nrm -rf /' }).ok).toBe(false);
   });
 

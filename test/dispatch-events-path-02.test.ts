@@ -16,12 +16,13 @@ import {
   type RunsHistoryApiDeps,
 } from '../src/core/verse/runs-history-api.js';
 import { dispatchEventsCandidates } from '../src/core/fleet/dispatch-events-path.js';
-import { readDispatchEventsLog } from '../src/cli/fleet-lane-streaks.js';
+import { cmdFleetLaneStreaks, readDispatchEventsLog } from '../src/cli/fleet-lane-streaks.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 const ctx = { token: 'fixture-token', allowDispatch: false } as VerseApiContext;
 const savedHome = process.env.HOME!;
 let home = '';
+const extraDirs: string[] = [];
 
 /** `YYYY-MM-DD HH:MM:SS` five minutes ago in the log's wall-clock convention. */
 const stamp = () => new Date(Date.now() - 5 * 60_000).toISOString().slice(0, 19).replace('T', ' ');
@@ -33,9 +34,24 @@ async function relocate(): Promise<string> {
   return join(home, '.ashlr-runs');
 }
 
+/** A second runs dir outside HOME for ASHLR_RUNS_DIR fixtures; cleaned in afterEach. */
+async function envRunsDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'runs-env-'));
+  extraDirs.push(dir);
+  return dir;
+}
+
+async function writeEventsLog(runsDir: string, lane: string): Promise<void> {
+  await mkdir(join(runsDir, 'queue'), { recursive: true });
+  await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), log(lane));
+}
+
 afterEach(async () => {
   process.env.HOME = savedHome;
+  vi.unstubAllEnvs();
   if (home) await rm(home, { recursive: true, force: true });
+  home = '';
+  await Promise.all(extraDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
 });
 
 describe('dispatchEventsCandidates', () => {
@@ -116,5 +132,60 @@ describe('lane-streaks route with real files', () => {
     await mkdir(join(runsDir, 'queue'), { recursive: true });
     await writeFile(join(runsDir, 'queue', 'dispatch-events.log'), log('queue-fx-lane'));
     expect(await readDispatchEventsLog(runsDir)).toContain('queue-fx-lane');
+  });
+});
+
+describe('dispatch-events.log runs-dir resolution', () => {
+  it('the default reader honors an absolute ASHLR_RUNS_DIR over the home runs dir', async () => {
+    const homeRuns = await relocate();
+    await writeEventsLog(homeRuns, 'home-fx-lane');
+    const envRuns = await envRunsDir();
+    await writeEventsLog(envRuns, 'env-fx-lane');
+    vi.stubEnv('ASHLR_RUNS_DIR', envRuns);
+    expect(await readDispatchEventsLog()).toContain('env-fx-lane');
+    expect(await readDispatchEventsLog()).not.toContain('home-fx-lane');
+  });
+
+  it('a relative ASHLR_RUNS_DIR is not honored; the home runs dir applies', async () => {
+    const runsDir = await relocate();
+    await writeEventsLog(runsDir, 'home-fx-lane');
+    vi.stubEnv('ASHLR_RUNS_DIR', 'relative/runs');
+    expect(await readDispatchEventsLog()).toContain('home-fx-lane');
+  });
+
+  it('fleet lane-streaks reads ASHLR_RUNS_DIR when no reader is injected', async () => {
+    await relocate();
+    const envRuns = await envRunsDir();
+    await writeEventsLog(envRuns, 'env-fx-lane');
+    vi.stubEnv('ASHLR_RUNS_DIR', envRuns);
+    const lines: string[] = [];
+    const code = await cmdFleetLaneStreaks(['--json'], { now: () => Date.now(), out: line => lines.push(line) });
+    expect(code).toBe(0);
+    const report = JSON.parse(lines[0]!) as { source: string; lanes: { lane: string }[] };
+    expect(report.source).toBe('ok');
+    expect(report.lanes.map(l => l.lane)).toContain('env-fx-lane');
+  });
+
+  it('the lane-streaks route honors deps.runsDir like the other file-backed endpoints', async () => {
+    await relocate();
+    const runsDir = await envRunsDir();
+    await writeEventsLog(runsDir, 'dep-fx-lane');
+    const req = new PassThrough() as IncomingMessage & PassThrough;
+    Object.assign(req, { method: 'GET', url: `${PATH}?minutes=60`, headers: {} });
+    req.end();
+    let payload = '';
+    const res = {
+      writeHead() { return this; },
+      end(chunk?: string) { payload = chunk ?? ''; return this; },
+    } as unknown as ServerResponse;
+    const handled = await createRunsHistoryApi({
+      sample: vi.fn(async () => true),
+      readHistory: vi.fn(async () => { throw new Error('unused'); }),
+      runsDir,
+    })(ctx, req, res, PATH, 'GET');
+    expect(handled).toBe(true);
+    const report = JSON.parse(payload) as { source: string; lanes: { lane: string }[] };
+    expect(report.source).toBe('ok');
+    expect(report.lanes.map(l => l.lane)).toContain('dep-fx-lane');
   });
 });

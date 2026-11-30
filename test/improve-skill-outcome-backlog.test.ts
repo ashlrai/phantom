@@ -33,6 +33,7 @@ const realFeed = (await vi.importActual<typeof import('../src/core/improve/skill
 const feedMock = vi.mocked(skillOutcomeBacklogItems);
 
 const REPO = 'ashlrai/phantom';
+const CONTENT_HASH = 'a'.repeat(64);
 
 function card(overrides: Partial<SkillCard> = {}): SkillCard {
   return {
@@ -44,6 +45,7 @@ function card(overrides: Partial<SkillCard> = {}): SkillCard {
     summary: 'Run the focused contract before broader verification.',
     status: 'verified',
     source: 'verified-proposal',
+    contentHash: CONTENT_HASH,
     ...overrides,
   };
 }
@@ -73,6 +75,7 @@ function outcomeRow(
   return {
     skillId,
     skillRevision,
+    skillContentHash: CONTENT_HASH,
     selections,
     outcomes: { merged: selections },
     realized,
@@ -186,6 +189,62 @@ describe('skillOutcomeBacklogItems', () => {
     })).toEqual([]);
   });
 
+  it('requires the outcome digest to match the current revision across the corpus', async () => {
+    const matching = card();
+    const different = card({ contentHash: 'b'.repeat(64), ts: '2026-07-09T12:00:00.000Z' });
+    const sibling = card({ skillId: 'skill.sibling' });
+    const observed = outcomeRow(matching.skillId, 1, recurring);
+    const siblingOutcome = outcomeRow(sibling.skillId, 1, recurring);
+
+    for (const [cards, row] of [
+      [[different], observed],
+      [[matching, different], observed],
+      [[different, matching], observed],
+      [[matching], { ...observed, skillContentHash: undefined }],
+      [[card({ contentHash: undefined })], observed],
+    ] as const) {
+      const items = await skillOutcomeBacklogItems({
+        repo: REPO,
+        outcomes: summary([row, siblingOutcome]),
+        corpus: corpus([...cards, sibling]),
+      });
+      expect(items).toHaveLength(1);
+      expect(items[0]?.prompt).toContain(sibling.skillId);
+    }
+
+    const items = await skillOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: summary([{ ...observed, skillRevision: 2 }]),
+      corpus: corpus([{ ...matching, revision: 2 }, different]),
+    });
+    expect(items).toHaveLength(1);
+  });
+
+  it('withholds briefs for conflicting statuses on the latest revision regardless of row order', async () => {
+    const older = card({ status: 'revoked' });
+    const later = card({ ts: '2026-07-11T12:00:00.000Z' });
+    const sibling = card({ skillId: 'skill.sibling' });
+    const outcomes = summary([
+      outcomeRow(later.skillId, 1, recurring),
+      outcomeRow(sibling.skillId, 1, recurring),
+    ]);
+
+    for (const cards of [[older, later], [later, older]]) {
+      const items = await skillOutcomeBacklogItems({ repo: REPO, outcomes, corpus: corpus([...cards, sibling]) });
+      expect(items).toHaveLength(1);
+      expect(items[0]?.prompt).toContain(sibling.skillId);
+    }
+
+    const next = card({ revision: 2 });
+    const items = await skillOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: summary([outcomeRow(next.skillId, 2, recurring)]),
+      corpus: corpus([older, next, later, next]),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.title).toContain('rev 2');
+  });
+
   it('gates on the fleet repository and orders by recorded adverse evidence', async () => {
     const outcomes = summary([
       outcomeRow('skill.b', 1, { regressed: 3 }, 4),
@@ -198,7 +257,10 @@ describe('skillOutcomeBacklogItems', () => {
       card({ skillId: 'skill.c', name: 'Skill C' }),
     ];
     expect(await skillOutcomeBacklogItems({ repo: 'ashlrai/other-repo', outcomes, corpus: corpus(cards) })).toEqual([]);
+    expect(await skillOutcomeBacklogItems({ repo: 'another-owner/phantom', outcomes, corpus: corpus(cards) })).toEqual([]);
     const items = await skillOutcomeBacklogItems({ repo: REPO, outcomes, corpus: corpus(cards) });
+    const mixedCase = await skillOutcomeBacklogItems({ repo: ' AshlrAI/Phantom ', outcomes, corpus: corpus(cards) });
+    expect(mixedCase.map((item) => item.id)).toEqual(items.map((item) => item.id));
     // skill.c: 5 adverse, skill.b: 3, skill.a: 3 (tally tie → selections desc: a 9 > b 4).
     expect(items.map((item) => item.title)).toEqual([
       expect.stringContaining('Skill C'),

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cmdFleetThreadRun } from '../src/cli/fleet-thread-run.js';
 import { CONTEXT_END, CONTEXT_START } from '../src/core/fleet/context-worker-run.js';
 import { THREAD_SECTION_END, THREAD_SECTION_START } from '../src/core/fleet/thread-worker-run.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, type scanBusInbox, type BusInboxOptions } from '../src/core/fleet/bus-inbox.js';
 
 let root: string, snapshot: string, prompt: string, tmp: string, busRoot: string, out: string, err: string;
 const input = () => ({ node: { jobId: 'CURRENT', upstreamJobIds: ['UPSTREAM'] },
@@ -24,8 +24,9 @@ const run = (a = args(), bus: BusInboxOptions = {}, io: Parameters<typeof cmdFle
   cmdFleetThreadRun(a, bus, { stdout: sink(s => { out += s; }), stderr: sink(s => { err += s; }), ...io });
 const marker = () => join(root, 'spawned.marker');
 const spawnMarker = () => ['-e', `require("fs").writeFileSync(${JSON.stringify(marker())},"x")`];
-const noSpawn = async (a = args(spawnMarker()), io?: Parameters<typeof cmdFleetThreadRun>[2]) => {
-  const code = await run(a, {}, io);
+const noSpawn = async (a = args(spawnMarker()), io?: Parameters<typeof cmdFleetThreadRun>[2],
+  bus: BusInboxOptions = {}) => {
+  const code = await run(a, bus, io);
   expect(existsSync(marker())).toBe(false);
   return code;
 };
@@ -115,22 +116,19 @@ it('refuses a byte budget too small for framing before spawn', async () => {
   expect(err).not.toContain('fake');
 }, 30000);
 
-it.each(['missing', 'unreadable', 'failed', 'incomplete'])('refuses a %s thread read before spawn', async kind => {
+it.each(['missing', 'unreadable', 'failed', 'clock'])('refuses a %s thread read before spawn', async kind => {
   if (kind !== 'missing') post('root', { text: 'fake body' });
   if (kind === 'unreadable') {
     await writeFile(join(busRoot, 'bus-inbox', 'messages.json'), 'not json', { mode: 0o600 });
   }
-  const list: typeof listBusInboxAfter | undefined = kind === 'failed'
-    ? () => ({ status: 'unavailable' })
-    : kind === 'incomplete'
-      // A full first page forces a second page, which then fails: incomplete read.
-      ? (after => after === 0
-        ? { status: 'ok', nextCursor: 100, messages: Array.from({ length: 100 }, (_, i) => ({
-            cursor: i + 1, receivedAt: 0, envelope: envelope(i === 0 ? 'root' : `f${i}`) as BusInboxReceipt['envelope'],
-          })) }
-        : { status: 'unavailable' })
-      : undefined;
-  expect(await noSpawn(args(spawnMarker()), { list })).toBe(1);
+  const scan: typeof scanBusInbox | undefined = kind === 'failed'
+    ? () => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null })
+    : undefined;
+  // The atomic scan has no mid-walk page to fail on; an invalid clock at the
+  // completion recheck is the remaining incomplete-read verdict — the same
+  // refuse-before-spawn answer the old second-page failure produced.
+  const bus: BusInboxOptions = kind === 'clock' ? { now: () => NaN } : {};
+  expect(await noSpawn(args(spawnMarker()), { scan }, bus)).toBe(1);
   expect(err).not.toContain('fake body');
 }, 30000);
 
@@ -161,11 +159,11 @@ it.each([
     'unknown-flag': [...full, '--bogus', '1', '--', 'x'],
   };
   post('root', { text: 'fake' });
-  const list = vi.fn();
+  const scan = vi.fn();
   const code = await cmdFleetThreadRun(a[kind]!, {}, {
-    stderr: sink(s => { err += s; }), list: list as unknown as typeof listBusInboxAfter,
+    stderr: sink(s => { err += s; }), scan: scan as unknown as typeof scanBusInbox,
   });
   expect(code).toBe(2);
-  expect(list).not.toHaveBeenCalled();
+  expect(scan).not.toHaveBeenCalled();
   expect(existsSync(marker())).toBe(false);
 }, 30000);
