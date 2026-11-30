@@ -14,8 +14,26 @@ export interface NotRunningRow {
   /** One plain sentence, or "unknown" when the reason is not recognized. */
   unblock: string;
 }
-/** One `<job>.launch` file: its first line, its modified time and whether `<job>.publish` exists. */
-export interface LaunchRecord { job: string; firstLine: string; at: string; lane?: string | null; published?: boolean }
+/**
+ * The line of a `<job>.launch` record that carries its outcome. The launcher
+ * prints informational lines first — lock-dir `rmdir:` warnings, branch-reuse
+ * notes, per-member bundle lines — and writes the verdict last: `launched ...`
+ * on success, or `HELD:`/`PAUSED:`/`REFUSED:`/`SKIPPED:` (or the dying stderr
+ * line) when a launch is refused. A `launched` line anywhere wins; otherwise
+ * the last non-empty line is the record's verdict.
+ */
+export function launchVerdictLine(text: string): string {
+  let verdict = '';
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (/^launched\b/.test(trimmed)) return trimmed;
+    verdict = trimmed;
+  }
+  return verdict;
+}
+/** One `<job>.launch` file: its verdict line, its modified time and whether `<job>.publish` exists. */
+export interface LaunchRecord { job: string; verdict: string; at: string; lane?: string | null; published?: boolean }
 export interface NotRunningLane { lane: string; running: number; target: number; queued: number; held: boolean; heldReason?: string | null;
   /** The controller's load-shed ceiling; absent keeps the configured target as the launch target. */
   effectiveTarget?: number | null }
@@ -86,7 +104,7 @@ export function fleetNotRunning(input: NotRunningInput): NotRunningRow[] {
   const rows: NotRunningRow[] = [], recorded = new Map<string, LaunchRecord>();
   for (const record of input.launches) {
     recorded.set(record.job, record);
-    const at = time(record.at), line = record.firstLine.trim(), facts = jobs.get(record.job);
+    const at = time(record.at), line = record.verdict.trim(), facts = jobs.get(record.job);
     if (!line || !Number.isFinite(at)) continue; // An empty record is a launch still starting.
     if (!/^launched\b/.test(line)) {
       const unblock = unblockFor(line, record.lane ?? facts?.lane ?? null);

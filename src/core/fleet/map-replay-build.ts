@@ -58,6 +58,10 @@ export function buildMapReplay({ entries, bus, usage = null, ledgerFrom = -Infin
   if (entries === null) gaps.push('Jobs unknown: the jobs ledger could not be read, so launches, PRs and merges are not shown.');
   if (!busKnown) gaps.push('Messages unknown: the agent bus could not be read.');
   else if (busFrom > since) gaps.push(`Messages before ${new Date(busFrom).toISOString().slice(0, 16).replace('T', ' ')} UTC are unknown: the bus keeps only its newest ${BUS_INBOX_MAX_MESSAGES}.`);
+  // A damaged retained row is skipped by the tolerant scan, never fatal — but
+  // its message lines are absent from every frame, so the count is named the
+  // way `map edges`, `map messages` and `bus recent` name it.
+  if (bus.skipped > 0) gaps.push(`Some message lines may be missing: ${bus.skipped} damaged bus record${bus.skipped === 1 ? ' was' : 's were'} skipped while reading the agent bus.`);
 
   if (entries !== null && ledgerFrom > since - MAP_REPLAY_LOOKBACK_HOURS * 3_600_000) gaps.push(`Jobs before ${new Date(ledgerFrom).toISOString().slice(0, 16).replace('T', ' ')} UTC are unknown: only the newest part of the jobs ledger was read.`);
   const readings = (usage ?? []).map(row => ({ pool: row.pool, at: Date.parse(row.observed_at), pct: row.used_pct })).filter(row => Number.isFinite(row.at)).sort((a, b) => a.at - b.at);
@@ -96,7 +100,8 @@ export function buildMapReplay({ entries, bus, usage = null, ledgerFrom = -Infin
     });
   }
   return { schema: MAP_REPLAY_SCHEMA, version: 1, generatedAt: new Date(now).toISOString(), since: new Date(since).toISOString(), until: new Date(now).toISOString(),
-    stepSeconds: stepMs / 1000, sources: { jobs: entries === null ? 'unknown' : 'available', messages: bus.source, pools: poolNames.length ? 'available' : 'unknown' }, frames, gaps };
+    stepSeconds: stepMs / 1000, sources: { jobs: entries === null ? 'unknown' : 'available', messages: bus.source, pools: poolNames.length ? 'available' : 'unknown' }, frames, gaps,
+    skipped: bus.skipped };
 }
 
 /** The last `maxBytes` of the jobs ledger, from a whole line. `truncated` says the start was cut off. */

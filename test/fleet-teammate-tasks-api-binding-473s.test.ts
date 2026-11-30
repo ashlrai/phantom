@@ -76,11 +76,11 @@ it('projects persisted queue binding evidence through the GET handler', async ()
 it('keeps exact selection and sibling isolation', async () => {
   const bound = await call(createFleetTeammateTasksApi(), '?job=FAKE-473-BOUND');
   expect(bound.body.rows.map((r: Row) => [r.jobId, r.workState])).toEqual([['FAKE-473-BOUND', 'ASSIGNED']]);
-  expect(bound.body).toMatchObject({ selection: { jobId: 'FAKE-473-BOUND' }, matched: true });
+  expect(bound.body).toMatchObject({ selection: { jobId: 'FAKE-473-BOUND' }, matched: 1 });
   const conflict = await call(createFleetTeammateTasksApi(), '?job=FAKE-473-CONFLICT');
   expect(conflict.body.rows.map((r: Row) => [r.jobId, r.queueBinding])).toEqual([['FAKE-473-CONFLICT', 'conflicting']]);
   const none = await call(createFleetTeammateTasksApi(), '?job=FAKE-473');
-  expect(none.body).toMatchObject({ matched: false, rows: [] });
+  expect(none.body).toMatchObject({ matched: 0, rows: [] });
 });
 
 it('reports unavailable binding for every row, never dropping tasks, when the queue is unreadable', async () => {

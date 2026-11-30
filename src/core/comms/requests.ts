@@ -102,7 +102,7 @@ function readStore(): { text: string; truncated: boolean } | null {
   }
 }
 
-function parseRequests(raw: string, truncated: boolean): CommsRequest[] {
+function parseRequests(raw: string, truncated: boolean): { requests: CommsRequest[]; skipped: number } {
   let text = raw;
   if (truncated) {
     // The first retained line is torn mid-record — drop it. Live records
@@ -112,23 +112,34 @@ function parseRequests(raw: string, truncated: boolean): CommsRequest[] {
     text = firstBreak < 0 ? '' : text.slice(firstBreak + 1);
   }
   const results: CommsRequest[] = [];
+  let skipped = 0;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) continue;
     try {
-      results.push(JSON.parse(t) as CommsRequest);
+      const row: unknown = JSON.parse(t);
+      // A record is a JSON object. A scalar/null/array line parses but is
+      // not a request — admitting it would crash the .status/.type reads
+      // every consumer makes, so it counts as a damaged row like a line
+      // that fails to parse at all.
+      if (row !== null && typeof row === 'object' && !Array.isArray(row)) {
+        results.push(row as CommsRequest);
+      } else {
+        skipped += 1;
+      }
     } catch {
       // skip malformed lines
+      skipped += 1;
     }
   }
-  return results;
+  return { requests: results, skipped };
 }
 
 function loadAll(): CommsRequest[] {
   try {
     const read = readStore();
     if (read === null) return [];
-    return parseRequests(read.text, read.truncated);
+    return parseRequests(read.text, read.truncated).requests;
   } catch {
     return [];
   }
@@ -140,6 +151,19 @@ export type CommsRequestsRead = {
    * could not be read — never an empty list passed off as fact. */
   status: 'missing' | 'available' | 'unavailable';
   requests: CommsRequest[];
+  /** `true` when the bounded tail read left older records unobserved — the
+   * file held more than STORE_READ_BYTES, so `requests` and every count a
+   * consumer derives cover only the newest window, never the whole store.
+   * Absent means the returned requests are the store's complete contents at
+   * read time (the same `windowed` flag `readInboxEntries` reports). */
+  windowed?: true;
+  /** Damaged retained rows the parse skipped and counted — lines that fail
+   * `JSON.parse` or yield a non-object (a scalar/null/array is not a
+   * request record). Present only when at least one row was skipped, so a
+   * consumer can tell a clean read from one that dropped records; the
+   * returned `requests` are then a proven floor, never the whole store.
+   * Absent on 'missing'/'unavailable' reads and on a fully-clean parse. */
+  skipped?: number;
 };
 
 /**
@@ -156,7 +180,13 @@ export function readCommsRequests(): CommsRequestsRead {
     }
     const read = readStore();
     if (read === null) return { status: 'unavailable', requests: [] };
-    return { status: 'available', requests: parseRequests(read.text, read.truncated) };
+    const parsed = parseRequests(read.text, read.truncated);
+    return {
+      status: 'available',
+      requests: parsed.requests,
+      ...(read.truncated ? { windowed: true as const } : {}),
+      ...(parsed.skipped > 0 ? { skipped: parsed.skipped } : {}),
+    };
   } catch {
     return { status: 'unavailable', requests: [] };
   }
@@ -274,13 +304,11 @@ export function resolveRequest(id: string, answerIndex: number, answerText?: str
   }
 }
 
-/**
- * Return the one currently-outstanding request (status='sent', type question
- * or approval). There should be at most one at any time; returns the most
- * recently sent if somehow multiple exist.
- */
-export function outstanding(): CommsRequest | undefined {
-  const sent = loadAll().filter(
+/** The outstanding pick every surface shares: the one currently-outstanding
+ * request (status='sent', type question or approval). There should be at most
+ * one at any time; the most recently sent wins if somehow multiple exist. */
+function pickOutstanding(requests: CommsRequest[]): CommsRequest | undefined {
+  const sent = requests.filter(
     (r) => r.status === 'sent' && (r.type === 'question' || r.type === 'approval'),
   );
   if (sent.length === 0) return undefined;
@@ -288,6 +316,67 @@ export function outstanding(): CommsRequest | undefined {
   return sent.sort((a, b) =>
     (b.sentAt ?? b.createdAt) > (a.sentAt ?? a.createdAt) ? 1 : -1,
   )[0];
+}
+
+/**
+ * Return the one currently-outstanding request (status='sent', type question
+ * or approval). There should be at most one at any time; returns the most
+ * recently sent if somehow multiple exist.
+ */
+export function outstanding(): CommsRequest | undefined {
+  return pickOutstanding(loadAll());
+}
+
+export interface CommsQueueRead {
+  /** The same store state `readCommsRequests` reports: 'unavailable' means the
+   * store exists but could not be read, so every count below is null —
+   * unknown stays unknown, never a fabricated zero; 'missing' is a
+   * verified-absent store, an honest empty. */
+  status: CommsRequestsRead['status'];
+  /** Requests in 'pending' status; null when the store is unreadable. */
+  pending: number | null;
+  /** Requests in 'sent' status; null when the store is unreadable. */
+  sent: number | null;
+  /** The outstanding question/approval under `outstanding()`'s rule; null
+   * when none is outstanding or the store is unreadable — read `status` to
+   * tell an honest empty from unknown. */
+  outstanding: CommsRequest | null;
+  /** `true` when the bounded tail read left older records unobserved — the
+   * pending/sent counts then cover only the newest window, a proven floor
+   * rather than the whole queue. Absent on a complete read and on
+   * 'unavailable', where the window itself is unknown. */
+  windowed?: true;
+  /** Damaged retained rows the store parse skipped and counted — present
+   * only when at least one was dropped, so the pending/sent counts are then
+   * a proven floor rather than the whole queue. Same passthrough
+   * `readCommsRequests` reports; absent on a clean parse and on
+   * 'unavailable'. */
+  skipped?: number;
+}
+
+/**
+ * The queue counts status surfaces report — `phm comms status`, the
+ * `ashlr_comms` MCP tool, the Telegram status line and the visibility
+ * snapshot's escalation count — derived from the honest `readCommsRequests`
+ * read so an unreadable store reports unknown instead of the fabricated
+ * zeros `listRequests`' silent degradation produces. Send-path callers keep
+ * `listRequests`/`outstanding`, where an unreadable store must fail closed,
+ * not fail loud. Never throws.
+ */
+export function readCommsQueue(): CommsQueueRead {
+  const read = readCommsRequests();
+  if (read.status === 'unavailable') {
+    return { status: 'unavailable', pending: null, sent: null, outstanding: null };
+  }
+  const requests = read.requests;
+  return {
+    status: read.status,
+    pending: requests.filter((r) => r.status === 'pending').length,
+    sent: requests.filter((r) => r.status === 'sent').length,
+    outstanding: pickOutstanding(requests) ?? null,
+    ...(read.windowed === true ? { windowed: true as const } : {}),
+    ...(read.skipped !== undefined ? { skipped: read.skipped } : {}),
+  };
 }
 
 /** Default lifetime of a comms request before it is expired (hours). */

@@ -174,7 +174,9 @@ describe('board-notify across a KILL halt', { timeout: 60_000 }, () => {
     expect(verified).toMatchObject({ code: 0, result: { outcome: 'posted' } });
     const stateBeforeSecondHalt = tree(dir);
     const busBeforeSecondHalt = tree(root);
-    expect(Object.keys(stateBeforeSecondHalt)).toEqual(['sent.jsonl', 'snapshot.json']);
+    // attempts.jsonl joined the state dir with the outcome journal: the
+    // transport-down pass above recorded its failed send there.
+    expect(Object.keys(stateBeforeSecondHalt)).toEqual(['attempts.jsonl', 'sent.jsonl', 'snapshot.json']);
 
     pass = await run({ killed: true });
     expect(pass.report).toMatchObject({ status: 'halted', planned: 1 });

@@ -781,7 +781,7 @@ export async function runStandingMergePass(input: {
   // note says why instead of leaving the stall silent.
   try {
     const publisher = ctx.deps.ensureCapacityPublisher(input.cfg);
-    if (publisher && (publisher.state === 'lease-held-elsewhere' || publisher.state === 'sample-timeout' || publisher.state === 'failed')) {
+    if (publisher && (publisher.state === 'unconfigured' || publisher.state === 'lease-held-elsewhere' || publisher.state === 'sample-timeout' || publisher.state === 'failed')) {
       note(ctx, `seat headroom is cold: ${publisher.reason}`);
     }
   } catch {
@@ -1106,7 +1106,7 @@ async function evaluateProposal(proposal: Proposal, ctx: PassContext): Promise<v
     const testsImporting = selfRepo && scope.ok
       ? tier1TestImports(scratch, mirrorBase, scope.touchedPaths, diff)
       : new Set<string>();
-    const g1 = evaluateG1({ paths: scope.ok ? scope.touchedPaths : null, selfRepo, testsImportingTier1: testsImporting });
+    const g1 = evaluateG1({ paths: scope.ok ? scope.touchedPaths : null, selfRepo, testsImportingTier1: testsImporting, repo });
     if (!recordGate(ctx, state, 'G1', g1, null)) {
       persist(ctx, state);
       return;

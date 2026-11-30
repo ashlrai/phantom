@@ -5,8 +5,38 @@ Run `phm ci baseline --json` to inspect open PRs in ashlrai/phantom. Use
 read-only: it does not rerun jobs, change tests, merge PRs, or update branches.
 
 The version 1 JSON report contains failure groups, per-PR freshness, master
-evidence, unknown reasons, and proposed update-branch commands. Latest workflow
-runs are checked against the current head and full checkout SHA in job logs.
+evidence, unknown reasons, and proposed update-branch commands.
+
+An additive `repairShadow` object is a deterministic advisory sample for offline
+repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
+covers two exact generated-doc assertions on Phantom. It needs verified master
+failure and at least two unaffected PRs on distinct exact heads per assertion.
+It groups overlapping PRs once and returns at most eight example heads, without
+logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
+command to run a model.
+
+Latest workflow runs are checked against the current head and full checkout SHA in job logs.
+Master evidence queries GitHub Actions by both branch and current commit SHA,
+so a newer run on another branch at the same commit cannot replace a master run.
+Runs of workflows that automate releases and operations rather than check the
+ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
+`full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
+`publish-canonical-npm` and `preflight-fixer`, matched by workflow file
+basename) are not master check evidence. The release-automation set lands
+on nearly every tip through push, schedule and workflow_run triggers,
+checks out unpinned refs that can never satisfy the head-proof rule, and
+prints no failure shape the parsers recognize — a red run there is
+release-pipeline evidence carried by its own ledgers, not a
+`shared-baseline` group. `preflight-fixer` is excluded for a different
+reason: it checks out `ref: master`, which resolves at step time and can
+land on a different commit than the run's head, so its checkout can never
+prove the analyzed head — counted as evidence its runs (four crons a day
+plus every auto-tag dispatch) could only mark masterKnown false, never
+group. Leaving them in would mark every open PR unknown on every tip and
+leave probable-flake and update-branch readiness unreachable. The exclusion is deliberately narrow: a workflow that can
+print a recognized failure on a provable checkout — or one the list has
+never seen — still counts, so an unrecognized automation workflow fails
+toward unknown, never toward clean.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`
@@ -15,10 +45,27 @@ or, for gate jobs that never run the binding script (secret-shape, quick,
 clean-tree, authority-drift, fast-gate, secret-scan and the whole
 dependency-audit job), recording `actions/checkout` steps whose resolved
 `with: ref:` input is the analyzed head in every checkout group of the log.
-The bound revision or checkout ref must equal the analyzed head exactly; an
+Every Git SHA echo and source-binding receipt in the same job log must
+identify the analyzed head, even when both forms of proof appear together.
+A later conflicting receipt invalidates earlier matching proof. For jobs
+using checkout ref echoes as proof, the ref must equal the analyzed head exactly. An
 unpinned checkout (which falls back to the event's merge commit on pull
 requests), a non-SHA ref or a second checkout of anything else leaves the
-job unverifiable. Jobs that never check out the workspace (aggregators such
+job unverifiable -- with one exception: on `push`, `schedule` and
+`workflow_dispatch` runs GITHUB_SHA is the run's head SHA by definition,
+so a checkout step whose `with:` block carries no `ref:` key at all
+resolves to the analyzed head and verifies without an echo. That is the
+checkout form the scheduled ops workflows (companion-smoke,
+install-smoke, perf-budget, unrelated-pr-recover, release-flow-metrics,
+custody) use; on `pull_request`/`pull_request_target` the fallback is the
+event merge commit or base ref, on `workflow_run` the triggering run's
+context, and on a missing or unrecognized event nothing is provable, so
+those keep requiring an explicit `ref:` echo or binding receipt. A `ref:`
+key of any value still counts as pinned -- `ref: master` resolves at step
+time and can land on a different commit than head_sha, so it never
+verifies. A log with a checkout step and no valid head proof keeps
+freshness unknown even when it contains no recognizable failure or test pass.
+Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
 only when they carry no parseable failure or per-test pass output. The
 default reporter's green-module pass lines are expected from checkout jobs
@@ -31,11 +78,22 @@ even when its log is absent or empty: the run cannot prove the ref's
 checks, so the PR reads `unknown` rather than `fresh` — freshness reason
 `incomplete-check`, distinct from `unreadable-log-or-unverified-checkout` —
 and master's known state drops while the run's verified job logs still
-feed failure parsing. `skipped` and `neutral` conclusions are
-deliberate non-verdicts, not incomplete checks. A completed run that
-instantiated no jobs at all reads the same way when its own conclusion is
-not `success`/`neutral`/`skipped` — the jobless `startup_failure` case has
-no job list to mark incomplete, so the run's conclusion carries it.
+feed failure parsing. If an incomplete job's log is unavailable, the
+analyzer retains verified sibling logs. These same conclusions on the
+workflow run itself mark it incomplete even when every listed job reached
+a verdict. Verified master failures still contribute evidence. Master jobs
+that conclude `success` can supply pass evidence and are excluded from
+failure parsing because their logs can include failed attempts before the
+final pass. A missing log for a job that reached a verdict still makes the
+run's logs unusable. `skipped` and `neutral` conclusions are
+deliberate non-verdicts. A workflow whose conclusion is `failure` is also
+incomplete when it lists no failed job, including when it lists no jobs
+at all. A passing job in such a workflow cannot supply master pass
+evidence for a flake rerun.
+A head-verified master job that concludes `failure` without a recognized
+failure also makes master evidence incomplete. Recognized failures from
+sibling jobs still count. Passing siblings cannot establish that a failed
+PR test is a probable flake or that a branch update is ready.
 Vitest FAIL lines -- including named-project labels such as `|unit|` or `|console|` --
 identify tests under `test/` and `src/web-ui/`; AssertionError summaries are scrubbed
 and capped at 2,000 characters per failure, with at most 100 failures per log.
@@ -56,7 +114,7 @@ chain, so the group keys on the identity the evidence itself printed.
 Because it names a real test, the usual dependency closure and pass
 evidence apply: a green master module resolves a one-off flake on an
 unaffected singleton to `probable-flake`/`rerun-failed`, while a flake
-repeated across unaffected PRs -- or printed by master itself -- groups
+repeated across distinct unaffected PR heads -- or printed by master itself -- groups
 `shared-baseline` for a stabilization fix. Verdicts naming paths outside
 the suite roots, missing case names and near-miss wording stay unparsed,
 so an unrecognized lane failure still reads unknown rather than guessed.
@@ -475,6 +533,31 @@ vitest harness ambient set, so a PR touching any of them is
 `pr-caused` and the rest classify `shared-baseline`, `pr-caused` or
 `unknown` -- never `probable-flake`.
 
+The install-smoke jobs' "Install this commit" and "Install the
+published release" steps run `node
+.github/scripts/ci-install-smoke.mjs <verb>` on the linux lane whenever
+a pull request or merge group trips the `xplat_install` path filter (and
+on the daily schedule and dispatch). The script funnels every refusal --
+an npm pack/install exit, a missing packed tarball or `phm` shim, a
+version mismatch, a bad published-release checksum or download -- through
+one `console.error` line plus the runner's step-failure marker, so the
+analyzer tracks the same `##[group]Run` step boundaries and attributes
+the marker when every script line is the same install-smoke invocation.
+The two verbs are different gates with different closed input lists:
+`commit` builds, packs and installs this checkout, so `package.json`
+(version, files, bin), `package-lock.json`, the packed `bin/ashlr` shim
+and `.github/workflows/ci.yml` count as inputs and group under
+`.github/scripts/ci-install-smoke.mjs > (install-smoke-commit)`;
+`release` fetches and installs the published npm artifact, which no diff
+can change, so only the script and the workflow step count and failures
+group under `> (install-smoke-release)`. Build diagnostics the step's own
+`npm run build`/`npm pack` prints still belong to the typecheck and
+build-step parsers. Mixed bash, `uses:` actions, other scripts,
+ambiguous multi-command steps and cancelled steps stay unattributed, and
+like the other non-test identities these groups can never resolve
+through a vitest pass line: `shared-baseline`, `pr-caused` or `unknown`
+-- never `probable-flake`.
+
 The test runners' own watchdog verdicts get the same treatment.
 `scripts/test-ci.mjs` wraps every `npm run test:ci` invocation -- the
 fast-gate affected-test shards (through `ci-fast-run.mjs`), the quick
@@ -511,10 +594,80 @@ job-memory, lifecycle (`started`/`exited`), aggregate
 unparsed: `exited` lines fire on ordinary test failures and on the
 stop-others SIGTERM cascade, so they can never be runner identities.
 
-Two unaffected fresh PRs sharing a test produce `queue-master-fix` and a ready
-brief. Test/import changes produce `pr-caused`; a singleton unaffected failure
-with an explicit test pass on master's current run produces
-`rerun-failed`. Other evidence stays `unknown`. Relative imports are followed
+The scheduled companion smoke gets the same treatment.
+`.github/workflows/companion-smoke.yml` builds the ref and runs
+`node scripts/companion-workflow-smoke.mjs --published`, which prints
+one `<mark> <check-id>: <detail>` row per companion seam -- `ok  `,
+`warn`, `FAIL` or `skip` -- and closes with the tally `N pass, N
+warn, N fail, N skip`; only FAIL rows fail the step. Rows group under
+`scripts/companion-workflow-smoke.mjs > (companion-smoke)
+<check-id>` -- the check id is the unit a master fix restores -- and
+count only inside a log carrying the smoke's own tally whose fail
+count equals the FAIL rows, so a truncated or interleaved log stays
+unparsed. The dependency set is a closed input list (the script and
+the workflow step that invokes it): the checks exercise published
+companions plus the ref's built `dist/` graph, which has no enumerable
+closure. Like the other non-test identities these groups can never
+resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
+`unknown` -- never `probable-flake`.
+
+The custody workflow's verify job gets the same step attribution.
+`.github/workflows/custody.yml` runs three single-command gates on
+macos-15 -- `swift test --package-path tools/custody`, `swift build -c
+release --package-path tools/custody` and `bash -n
+scripts/install-custody.sh` -- and each prints only its own tool's
+diagnostics (swiftc `error:` lines, `** BUILD FAILED **`/`** TEST
+FAILED **`, bash `line N: syntax error`) plus the runner's step-failure
+marker, so a broken custody helper on master used to mark the whole tip
+unknown. The analyzer attributes the marker when every script line in
+the `##[group]Run` block is the same custody command; mixed steps,
+other swift invocations, `uses:` actions, cancelled and passing steps
+stay unattributed. Failures group per step kind under
+`tools/custody/Package.swift > (custody-test)` and `> (custody-build)`
+-- the package's Sources/Tests graph is Swift with no import closure
+the analyzer can walk, so each group's closed inputs are the workflow
+step definition and the package manifest -- and under
+`scripts/install-custody.sh > (custody-installer)` for the installer
+syntax check, whose inputs are the workflow and the script itself.
+Because the workflow triggers on master pushes to the custody paths, a
+weekly cron and dispatch -- never `pull_request` -- these groups are
+always master-observed shared-baseline evidence that queues a master
+fix, and like the other non-test identities they can never resolve
+through a vitest pass line.
+
+The weekly release-flow-metrics workflow joins the ci.yml helper gates
+through the same `##[group]Run` step tracking.
+`.github/workflows/release-flow-metrics.yml` runs on the Monday cron
+and dispatch on master tips (never `pull_request`); its "Record the
+window" step is a single `node
+.github/scripts/ci-release-metrics.mjs --write
+.github/metrics/release-flow.json` invocation whose assert and `gh api`
+failures print only the script's `error.message` line plus the runner's
+step-failure marker -- no vitest FAIL, TAP `not ok`, typecheck or
+report shape names it, and the workflow is not excluded from master
+evidence, so a broken metrics pass used to mark `masterKnown` false and
+leave every open PR freshness-unknown until the next weekly run.
+Whitelisting `ci-release-metrics.mjs` as `(release-metrics)` lets the
+helper-gate parser attribute the marker: the "Test metrics math"
+companion step's TAP failures stay TAP-owned under the test file,
+`uses:` steps (checkout, setup-node, upload-artifact), mixed commands,
+cancelled and passing steps stay unattributed, and a bare
+`Process completed with exit code` marker with no script output still
+groups under the script. The group's dependency set is the workflow
+step definition plus the script's import closure (the repository
+binding helper it calls); because the workflow never runs on
+`pull_request` heads these are always master-observed shared-baseline
+groups that queue a master fix, and like the other non-test identities
+they can never resolve through a vitest pass line.
+
+Two unaffected fresh PRs at distinct head commits sharing a failure produce
+`queue-master-fix` and a ready brief. PRs at the same commit remain visible in
+the group but contribute only one head toward that threshold. Test/import
+changes produce `pr-caused`. A singleton unaffected failure with an explicit
+test pass on master's current run produces
+`rerun-failed`. A green Vitest module summary with skipped or todo cases
+proves the suite loaded but leaves individual case outcomes unknown without
+an explicit pass line for the case. Relative imports are followed
 transitively from master (100-file cap) with bundler resolution: `.js`/`.jsx`
 specifiers map to `.ts`/`.tsx` sources, extensionless specifiers try file then
 directory `index`, `?raw`/`?url`/`?inline` queries and non-code files (`.css`,
@@ -525,7 +678,10 @@ file whose literal `include` globs cover the suite (a config with none governs
 every suite), that config's import closure, its `setupFiles`/`globalSetup`
 entries and their closures, the nearest `tsconfig.json`/`jsconfig.json`
 walking up from the test file, and the dependency manifests (which also cover
-suites running without bare imports). An unreadable governing config, an
+suites running without bare imports). A changed root Vitest config absent
+from master has unknown collection scope. Any failure without another
+observed dependency change stays unattributed for that PR, withholding its
+evidence from flake reruns and shared-baseline corroboration. An unreadable governing config, an
 unresolvable or globbed setup entry, or a failed harness probe yields
 `unknown`, never independence. A candidate that 404s tries the next
 resolution; any other fetch failure, unresolvable spec, alias, or computed
@@ -535,8 +691,24 @@ test, while the default reporter's green-module line (`✓ file (N tests)`)
 resolves any failure identity in that file because every test the module
 contains passed on that run. Other pass output does not establish a test
 pass. The scan caps open PRs, runs, and jobs
-at 100 each and reports unknown rather than drawing conclusions from truncated
-run/job listings. Master reproduction remains an explicit step in the fix brief.
+at 100 each. A run or job listing supplies evidence only when its item count
+matches `total_count` and each item has a distinct, valid ID. Incomplete or
+capped listings leave that evidence unknown. Master reproduction remains an
+explicit step in the fix brief.
+
+Groups also come from master evidence alone. The observation groups
+above require an open PR to reproduce a failure, but master runs at
+the tip also carry scheduled and master-push workflows that never run
+on PR heads -- the companion smoke, custody, the daily perf-budget
+drift run, the weekly release-flow-metrics record -- plus suite breaks
+no open PR happens to hit. Each parsed master failure no open PR
+reproduced still emits a group: empty
+`prs`/`runs`/`unaffectedPrs`, `shared-baseline`, `queue-master-fix`,
+`master: 'fail'`, and a brief naming the master-run provenance. A test
+id an open PR did observe keeps its observation group -- the richer
+evidence wins -- and each id emits once. These groups queue a master
+fix through the same `--queue` path but never produce update-branch
+plans (no unaffected PRs) or rerun proposals (no PR runs).
 
 `phm ci baseline --queue --json` appends only master-fix briefs to
 `~/.ashlr-runs/queue/router-queue.md`, at tier `work`, deduplicated by queue
@@ -574,13 +746,21 @@ unknown KILL state blocks queueing. These gates do not apply to flake reruns.
 
 The append-only `ci-reruns/journal.jsonl` under ASHLR_HOME (default `~/.ashlr`)
 records an attempt durably before calling GitHub, then records its outcome.
-Attempt rows carry the failing test id (bounded to 400 characters), so the same
-test flaking on unrelated commits is visible over time. A test that was
-rerun-attempted on at least three distinct heads within the last seven days is
+Attempt rows carry eligible failing test IDs that fit within 400 characters
+and survive secret scrubbing unchanged. IDs that would need truncation or
+redaction are omitted from recurrence evidence, and their presence on a run
+withholds per-test attribution of its workflow verdict.
+When multiple probable flakes share a workflow run, one attempt counts
+toward each test's recurrence and consumes one slot in the hourly cap. A test that was
+rerun-attempted on at least three distinct full commit SHAs within the last seven days is
 a recurring flake: maintenance appends one `RQ-CIFLAKE-*`
 stabilization brief (tier `work`) per (repository, test) to the router queue,
-capped at ten new rows per run, under the same standing-authority and KILL
-gates as shared-baseline fixes. Deduplication is generation-aware like the
+capped at ten new rows per repository per maintenance pass, under the same
+standing-authority and KILL gates as shared-baseline fixes. Recurrence counts
+40-character hexadecimal head SHAs case-insensitively and ignores attempt
+and verdict rows with missing, abbreviated, or malformed heads. Suppressed
+candidates do not consume the cap, so later eligible flakes can enter the
+queue on subsequent passes. Deduplication is generation-aware like the
 master fixes: an open row suppresses queueing, dropped or retired rows stay
 suppressed, and a flake that keeps recurring after earlier stabilization
 generations reached DONE re-queues as the next `RQ-CIFLAKE-*-G<n>` id (at
@@ -588,12 +768,39 @@ most three attempts per test) — a fix that did not hold becomes fresh work
 instead of a permanently deduplicated row. The window keeps the signal honest — a fixed
 flake stops producing attempts and ages out instead of being re-queued on stale
 evidence, and journal rows written before the test field existed never count.
-The repository, head SHA and run ID prevent repeated attempts even after a
-crash or failed call; a new head is eligible. Reads tolerate malformed rows and
+Both stabilization and `phm improve discover` use a seven-day recurrence
+window that ends at the evaluation time. Future-dated rows contribute only
+once their recorded time falls inside that window.
+The repository and workflow run ID prevent repeated dispatches even after a
+crash, a failed call, or a change in the reported head SHA. A new workflow
+run remains eligible. When the baseline report assigns multiple heads to one
+run, maintenance records a status error and skips dispatch for that run.
+Reads tolerate malformed rows and
 are bounded to the last 4 MiB, so deduplication, counts and recurrence cover
-that retained read window. `phm ci reruns --json` shows the latest 100 entries,
+that retained read window. The reader discards a row cut off at the start
+of the window and retains a complete row starting exactly at that boundary.
+Rerun identity compares repository names
+case-insensitively, so a configuration casing change preserves duplicate
+protection, pending verdicts and the polling cursor. Raw journal entries
+retain their recorded spelling. Recurring-flake groups combine attempt and
+verdict evidence across repository casing changes, and stabilization job IDs
+use the lowercase repository name. Test IDs retain their case.
+`phm ci reruns --json` shows the latest 100 entries,
 counts in that window, the last-hour attempt count, the recurring flakes and
-the rerun verdicts.
+the rerun verdicts. Reports and the hourly cap count rows through the
+evaluation time, inclusive. Future-dated receipts still prevent duplicate
+reruns and duplicate verdict writes.
+Attempt totals, the hourly cap, and flake recurrence use the earliest
+observed attempt receipt for each repository and run ID within
+the retained journal. Ties use journal order. Replays leave the original
+attempt time in effect, and recent entries still show each observed receipt.
+If visible attempt receipts disagree on the head SHA or the set of triggering tests, the
+attempt still consumes its hourly slot but supplies no per-test attempt
+evidence to stabilization or discovery. Test order and duplicate test IDs
+within a receipt do not affect the comparison.
+Successful and failed call totals count one result per repository and run ID.
+When visible receipts disagree on the head SHA or whether the call succeeded,
+the result is unknown and excluded from both call totals and verdict polling. Recent entries retain the conflicting receipts.
 
 ## Rerun verdicts
 
@@ -601,24 +808,72 @@ An `ok` journal row only proves the `gh run rerun` call succeeded, not that the
 flake passed. On each maintenance pass, after queueing work, the loop resolves
 pending reruns by reading `repos/<repo>/actions/runs/<runId>`: a completed run
 with conclusion `success` journals a `pass` verdict, `failure` or `timed_out`
-a `fail`, and any other completed conclusion (cancelled, skipped, neutral,
-startup failure, stale) an `inconclusive` one. A run still in progress, a read
-whose `updated_at` predates the rerun call, or a head SHA mismatch stays
-pending for a later pass. Attempts younger than five minutes are not checked
-yet so a stale pre-rerun read cannot be mistaken for the new attempt's result;
+a `fail`, and any other reported conclusion (cancelled, skipped, neutral,
+startup failure, stale) an `inconclusive` one. Verdicts require a matching run
+ID and head SHA, a nonempty conclusion, and a `run_attempt` of at least two.
+The recorded `run_started_at` must be no earlier than one minute before the
+successful rerun call was journaled, and `updated_at` must fall between
+that start and the time Phantom observes the API response, inclusive.
+This keeps an updated workflow record for an older attempt from
+supplying a verdict. In-progress runs and incomplete, mismatched or stale
+reads stay pending for a later pass. Attempts younger than five minutes are
+given time to settle before polling;
 unresolved attempts older than 24 hours stop being polled. Each pass performs
 at most eight verdict reads per repository inside the same five-minute
-deadline, and transient read failures leave the rerun pending rather than
-recording a guess.
+deadline. Each repository resumes after its last checked rerun, wrapping
+to the oldest eligible rerun when it reaches the end. The polling position
+persists across restarts, so transient read failures leave reruns pending
+for retry while later reruns still get checked.
+For each repository and run ID, polling and the pending count
+use the earliest visible successful-call receipt in the retained journal
+for runs with a consistent call result. A recorded verdict reserves that run ID
+against a second verdict, including when its head differs from the call receipt.
+Later receipts cannot reset the settle or expiry clock. When these receipts
+disagree on the triggering test, the workflow verdict still counts in the
+overall tally and its per-test attribution is withheld.
+When recording a verdict, a visible attempt must identify the same head SHA
+and single test as the successful call to retain per-test attribution. Multiple tests,
+conflicting attempt receipts, and mismatched test IDs yield a workflow-only
+verdict. A successful call can still supply attribution when its attempt
+receipt is absent from the retained journal.
 
 `phm ci reruns --json` reports `verdicts` tallies over the retained journal
 window: `pass`/`fail`/`inconclusive` counts, `pending` fired reruns still
 awaiting an outcome inside 24 hours, and `resolutionRate` (pass over
-pass+fail, null when nothing has resolved). Recurring-flake entries carry the
-same per-test verdict tallies and the `RQ-CIFLAKE-*` brief names them, so a
-test whose reruns keep failing reads differently from one that passes on
-rerun. A `fail` verdict is evidence the classification may be wrong, not proof;
-rerun firing rules are unchanged.
+pass+fail, null when nothing has resolved). Each repository and workflow run
+ID contributes at most one verdict, using the earliest observed timestamp.
+Disagreement on the head SHA or verdict withholds that run from the tallies.
+Disagreement on the triggering test withholds only its per-test attribution.
+The recent entries still show the raw receipts. Recurring-flake entries and
+`RQ-CIFLAKE-*` briefs tally verdicts only when the retained journal has an
+attempt for the same repository, head SHA and run ID within the recurrence
+window, at or before the verdict time. The attempt must consistently name
+the same single test as the verdict. The loop records a test on a verdict when the baseline report
+identifies a single triggering test and records no other failures for that
+workflow run. Other recorded failures include groups ineligible for a rerun,
+such as PR-caused failures. A `fail` verdict is evidence the classification may be wrong, not proof;
+rerun firing rules are unchanged. In recurring-failure briefs from
+`phm improve discover`, a shared attempt counts once for each recorded
+triggering test. The shared workflow verdict does not count toward any
+test's recurring-failure threshold. Discovery requires the same matching
+single-test attempt as stabilization, including its repository, head SHA,
+workflow run ID and time ordering. A verdict whose attempt is missing,
+expired or disputed remains eligible for the workflow-level tally.
+Discovery counts per-test attempts and verdicts only for full 40-character
+hexadecimal head SHAs. Case variants count as one distinct head.
+Discovery counts one attempt per repository and workflow run ID,
+and at most one verdict per repository and workflow run ID. The earliest
+observed receipt sets each attempt or verdict's time in the recurrence
+window, so a replay cannot bring expired evidence back into the window.
+If an attempt carries both `test` and `tests`, both must identify the same
+single test. A malformed test array or disagreement between fields withholds
+per-test evidence while the receipt still counts as a workflow attempt.
+If observed verdict receipts for a run disagree on its head, test
+attribution, or verdict, that run provides no per-test verdict evidence.
+For recurring call failures, discovery counts one call result per
+repository and workflow run ID. The earliest observed receipt sets its time in
+the recurrence window. Discovery uses the same conflict rules as the CLI
+call totals.
 `ci-reruns/status.json` contains the last
 maintenance time, per-repository counts (including `recurringFlakes` detected,
 `flakeFixesQueued` appended, `verdictsPending` and `verdictsResolved`), errors

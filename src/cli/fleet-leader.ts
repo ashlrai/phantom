@@ -15,7 +15,10 @@ export interface FleetLeaderOptions { readEvents?: Reader; readOutput?: Reader; 
 
 /** The age and streak describe only the retained window, not earlier history. */
 export async function readFleetLeader(options: FleetLeaderOptions = {}): Promise<FleetLeaderReport> {
-  const base = join(homedir(), '.ashlr-runs');
+  // Same runs-root resolution fleet leader-health applies to the same
+  // dispatch-events.log and leader/opus-run-*.out files: the documented
+  // ASHLR_RUNS_DIR override, else ~/.ashlr-runs.
+  const base = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const text = await (options.readEvents ?? (path => readFile(path, 'utf8')))(join(base, 'queue', 'dispatch-events.log'));
   const lines = text.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();

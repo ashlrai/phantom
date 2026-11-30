@@ -1,12 +1,15 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cmdFleetTaskCheck, taskBatch, taskCheck } from '../src/cli/fleet-task-check.js';
+import { cmdFleetTaskCheck, readTaskCheckJobs, taskBatch, taskCheck } from '../src/cli/fleet-task-check.js';
 
 const now = Date.parse('2026-11-02T12:00:00Z');
 const hoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
 const row = (job: string, event: string, h = 1, extra = {}) => JSON.stringify({ job, event, ts: hoursAgo(h), ...extra });
 const reader = (lines: string[]) => async () => lines.join('\n');
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('taskBatch', () => {
   it('removes only the trailing number', () => {
@@ -79,5 +82,25 @@ describe('cmdFleetTaskCheck', () => {
     }
     expect(err).toHaveBeenCalled();
     expect(await cmdFleetTaskCheck(['--help'])).toBe(0);
+  });
+});
+
+describe('readTaskCheckJobs', () => {
+  it('reads metrics/jobs.jsonl under ASHLR_RUNS_DIR, the override every fleet reader honors', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'task-check-runs-'));
+    try {
+      mkdirSync(join(root, 'metrics'), { recursive: true });
+      writeFileSync(join(root, 'metrics', 'jobs.jsonl'), '{"job":"RQ-X-FILL01","event":"launch","ts":"2026-11-02T11:00:00Z"}\n');
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      expect(await readTaskCheckJobs()).toContain('RQ-X-FILL01');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports unknown when the resolved runs dir has no ledger', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'task-check-runs-'));
+    try {
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      expect(await readTaskCheckJobs()).toBeNull();
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

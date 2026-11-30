@@ -1,6 +1,18 @@
 /**
  * Durable local bus, shared with `phm comms bus`:
- * GET /api/verse/agent-bus[?after=0&limit=50] reads a cursor page (limit 1..100).
+ * GET /api/verse/agent-bus[?after=0&limit=50&matched=true&to=…&from=…&excludeFrom=…&with=…&id=…&inReplyTo=…&priority=P1&kind=task&topic=eng.*&thread=t-1&job=RQ-1&channel=eng&groupTopic=general&bodyKind=work.post&result=complete&since=15m&before=2h&contains=text]
+ * reads a cursor page (limit 1..100) narrowed by the shared bus page filter
+ * set — the same predicates `phm comms bus read|watch`, `fleet bus-follow`
+ * and the fleet MCP `fleet_bus_inbox` apply, resolved through
+ * `parseBusPageQuery`/`filterBusInboxPage`/`busPageAddressMatchers` so an
+ * HTTP read, a CLI read and an MCP read can never disagree about what a
+ * filter keeps; the limit still counts scanned records before filtering, so
+ * an unmatched page advances `nextCursor` without replay. `matched=true`
+ * adds the true filtered total across every live retained receipt after
+ * `after` — the same count the addressed bus reads report — leaving the
+ * page and its resume cursor untouched, `matchedSkipped` carrying the
+ * damaged-row coverage the count's own walk proved, and reports
+ * `matched: null` when the count cannot be proven.
  * POST /api/verse/agent-bus appends exactly one BusEnvelope, with the normal
  * dispatch/token gate. GET /api/verse/agent-bus/status inspects retained capacity.
  * GET /api/verse/agent-bus/work-feed is the v2 work projection (`phm fleet
@@ -14,7 +26,7 @@
  * claims join); `limit` pages the filtered view through the shared
  * `sliceBusWorkFeedView` (1..200, reporting `matched`/`omitted`), and any other
  * parameter or value is a 400.
- * GET /api/verse/agent-bus/messages[?since=15m&before=2h&agent=claude&with=leader&kind=ask&priority=P0&job=RQ-1&thread=t-1&channel=eng&contains=parser&from=claude&excludeFrom=grok&inReplyTo=m-1&id=m-2&limit=50] is the same
+ * GET /api/verse/agent-bus/messages[?since=15m&before=2h&agent=claude&with=leader&kind=ask&priority=P0&job=RQ-1&thread=t-1&channel=eng&contains=parser&from=claude&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&limit=50] is the same
  * read as `phm messages` (agent-messages.ts): newest first, scrubbed summaries.
  * `before` keeps only messages received strictly before its cutoff on the same
  * grammar `since` takes — the exclusive upper bound composing with `since`
@@ -29,7 +41,31 @@
  * `inReplyTo` field — the same own-property exact match the raw bus reads
  * apply; `id` keeps only the envelope whose own wire id is strictly equal
  * to the value — the same exact-envelope match those raw reads' `id`
- * filter applies.
+ * filter applies; `bodyKind` keeps only bodies whose own kind
+ * discriminator strictly equals the value — the same `busBodyKind`
+ * own-field exact match the raw bus reads' body-kind filter applies;
+ * `result` keeps only `work.result` bodies whose own `outcome` strictly
+ * equals one `WORK_RESULT_OUTCOMES` code — the same outcome vocabulary the
+ * work feed's `--result` filter validates.
+ * GET /api/verse/agent-bus/edges[?windowMinutes=60&from=claude&to=devin&with=peer&excludeFrom=bot&channel=eng&topic=deploy&since=2h&priority=P1&kind=handoff&job=RQ-1&thread=t-1&bodyKind=note&result=complete&contains=deploy]
+ * is the same `fleet.edges.v1` link projection `phm fleet edges` and the
+ * `fleet_agent_edges` MCP tool serve: `windowMinutes` keeps only links whose
+ * receipts fall inside the trailing 1..1440-minute window, `from`/`to` keep
+ * only links the named agent's identity sent or was addressed to under the
+ * shared identity-label rule, `with` narrows `to` to the peer→`to` direction
+ * of the named exchange (the same pairwise rule `fleet bus-follow --with`
+ * applies, requiring `to`), `excludeFrom` drops the named sender identity's
+ * links under the same label rule inverted, `channel`/`topic` keep only
+ * links whose receipts are addressed to `group:<channel>:*` or parse to
+ * that topic component, and `since`/`before`/`priority`/`kind`/`job`/
+ * `thread`/`bodyKind`/`result`/`contains` apply the shared row-slice
+ * vocabulary every other bus read enforces before its projection — the
+ * `[since, before)` receipt-time window, one P0–P3 band, one classified
+ * message kind, one job citation, one v2 thread label, one body-kind
+ * discriminator, one work-result outcome and one summary needle —
+ * every value validated by the shared `parseFleetEdgesQuery`
+ * rules, so an HTTP read, a CLI read and an MCP read can never disagree
+ * about what a filter keeps; any other parameter or malformed value is a 400.
  * GETs require a current read session. Responses wrap store outcomes with v: 1;
  * missing storage reads as an empty page, while status reports source: missing.
  * Unavailable storage returns 503. Expired rows advance nextCursor but are omitted.
@@ -44,9 +80,10 @@
  * Passing the mutation gate is the verified-Mason check here, exactly as for asks.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { readFleetEdges } from '../fleet/fleet-edges.js';
+import { FLEET_EDGES_QUERY_PARAMS, parseFleetEdgesQuery, readFleetEdges, type FleetEdgesQueryInput } from '../fleet/fleet-edges.js';
 import { parseBusEnvelope } from '../fleet/bus-envelope.js';
-import { appendBusInbox, BUS_INBOX_MAX_READ, inspectBusInbox, listBusInboxAfter } from '../fleet/bus-inbox.js';
+import { appendBusInbox, inspectBusInbox, listBusInboxAfter, scanBusInboxPage } from '../fleet/bus-inbox.js';
+import { busPageAddressMatchers, BUS_PAGE_QUERY_PARAMS, countBusPageMatches, filterBusInboxPage, parseBusPageQuery, type BusPageQueryInput } from '../fleet/bus-page-filters.js';
 import { projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../agents/bus-work-feed-read.js';
 import { parseBusWorkFeedQuery, type BusWorkFeedQueryInput } from '../agents/bus-work-feed-query.js';
 import { parseAgentMessagesQuery, readAgentMessages } from '../fleet/agent-messages.js';
@@ -70,7 +107,7 @@ const WORK_FEED = `${PATH}/work-feed`;
 /** The query keys the work-feed read accepts — the `claims` hold join, the
  * filter set `parseBusWorkFeedQuery` validates into `projectBusWorkFeedView`,
  * and the `limit` page bound `sliceBusWorkFeedView` applies after it. */
-const WORK_FEED_PARAMS = ['claims', 'status', 'job', 'repo', 'provider', 'tier', 'to', 'owner', 'since', 'before', 'contains', 'channel', 'open', 'claimable', 'limit'] as const;
+const WORK_FEED_PARAMS = ['claims', 'status', 'job', 'repo', 'provider', 'tier', 'to', 'with', 'owner', 'excludeOwner', 'since', 'before', 'contains', 'channel', 'topic', 'result', 'id', 'open', 'claimable', 'limit'] as const;
 const NEEDS_MASON_RESOLVE = `${NEEDS_MASON}/resolve`;
 const ASKS = `${NEEDS_MASON}/asks`;
 const ASKS_ANSWER = `${ASKS}/answer`;
@@ -84,6 +121,7 @@ export interface AgentBusApiDeps {
   inspect?: typeof inspectBusInbox;
   messages?: typeof readAgentMessages;
   workFeed?: typeof readBusWorkFeed;
+  edges?: typeof readFleetEdges;
   mirrorToInbox?: typeof mirrorLeaderPostToInbox;
   startMirror?: () => void;
   needsMason?: {
@@ -138,15 +176,23 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
     let params: URLSearchParams;
     try { params = new URL(req.url ?? path, 'http://localhost').searchParams; }
     catch { sendJson(res, 400, { error: 'Invalid query.' }); return true; }
-    const allowed = method === 'GET' && path === PATH ? ['after', 'limit']
-      : method === 'GET' && path === MESSAGES ? ['since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread', 'channel', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'limit']
-      : method === 'GET' && path === WORK_FEED ? [...WORK_FEED_PARAMS] : [];
+    const allowed = method === 'GET' && path === PATH ? [...BUS_PAGE_QUERY_PARAMS]
+      : method === 'GET' && path === MESSAGES ? ['since', 'before', 'agent', 'with', 'kind', 'priority', 'job', 'thread', 'channel', 'topic', 'contains', 'from', 'excludeFrom', 'inReplyTo', 'id', 'bodyKind', 'to', 'result', 'limit']
+      : method === 'GET' && path === WORK_FEED ? [...WORK_FEED_PARAMS]
+      : method === 'GET' && path === `${PATH}/edges` ? [...FLEET_EDGES_QUERY_PARAMS] : [];
     if ([...params.keys()].some(key => !allowed.includes(key) || params.getAll(key).length !== 1)) {
       sendJson(res, 400, { error: 'Invalid query.' }); return true;
     }
     try {
       if (path === `${PATH}/edges`) {
-        const result = readFleetEdges();
+        const query: FleetEdgesQueryInput = {};
+        for (const key of FLEET_EDGES_QUERY_PARAMS) {
+          const value = params.get(key);
+          if (value !== null) query[key] = value;
+        }
+        const parsed = parseFleetEdgesQuery(query);
+        if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
+        const result = (deps.edges ?? readFleetEdges)(parsed.options);
         sendJson(res, result.source === 'unavailable' ? 503 : 200, result);
       } else if (path === WORK_FEED) {
         const query: BusWorkFeedQueryInput = {};
@@ -166,11 +212,14 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
           agent: params.get('agent') ?? undefined, with: params.get('with') ?? undefined,
           kind: params.get('kind') ?? undefined, priority: params.get('priority') ?? undefined,
           job: params.get('job') ?? undefined, thread: params.get('thread') ?? undefined,
-          channel: params.get('channel') ?? undefined,
+          channel: params.get('channel') ?? undefined, topic: params.get('topic') ?? undefined,
           contains: params.get('contains') ?? undefined, from: params.get('from') ?? undefined,
           excludeFrom: params.get('excludeFrom') ?? undefined,
           inReplyTo: params.get('inReplyTo') ?? undefined,
           id: params.get('id') ?? undefined,
+          bodyKind: params.get('bodyKind') ?? undefined,
+          to: params.get('to') ?? undefined,
+          result: params.get('result') ?? undefined,
           limit: params.get('limit') ?? undefined });
         if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
         const result = (deps.messages ?? readAgentMessages)(parsed.query);
@@ -228,13 +277,30 @@ export function createAgentBusApi(deps: AgentBusApiDeps = {}): ApiModule {
         sendJson(res, result.source === 'unavailable' ? 503 : 200,
           { v: 1, ...result, mirror: getBusMirrorState() });
       } else if (method === 'GET') {
-        const after = params.get('after') ?? '0', limit = params.get('limit') ?? '50';
-        if (![after, limit].every(value => /^(0|[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(Number(value))) ||
-          Number(limit) < 1 || Number(limit) > BUS_INBOX_MAX_READ) {
-          sendJson(res, 400, { error: 'Invalid cursor or limit.' }); return true;
+        const query: BusPageQueryInput = {};
+        for (const key of BUS_PAGE_QUERY_PARAMS) {
+          const value = params.get(key);
+          if (value !== null) query[key] = value;
         }
-        const result = (deps.list ?? listBusInboxAfter)(Number(after), Number(limit));
-        sendJson(res, result.status === 'ok' ? 200 : result.status === 'invalid' ? 400 : 503, { v: 1, ...result });
+        const parsed = parseBusPageQuery(query);
+        if (!parsed.ok) { sendJson(res, 400, { error: parsed.error }); return true; }
+        const page = (deps.list ?? scanBusInboxPage)(parsed.after, parsed.limit);
+        const matchers = busPageAddressMatchers(parsed.refs);
+        const result = page.status === 'ok'
+          ? filterBusInboxPage(page, parsed.filters, matchers)
+          : page;
+        // `matched=true` adds the filtered total across the whole retained
+        // store after `after` through the same page walk the CLI and MCP
+        // reads run; the shown page and nextCursor stay the scan contract.
+        // `matchedSkipped` is the damaged-row coverage that count's own walk
+        // proved — a separate scan from the shown page's — null when the
+        // count cannot prove coverage, never an invented 0.
+        const count = parsed.matched && result.status === 'ok'
+          ? countBusPageMatches(parsed.after, parsed.filters, matchers, { list: deps.list })
+          : undefined;
+        sendJson(res, result.status === 'ok' ? 200 : result.status === 'invalid' ? 400 : 503,
+          { v: 1, ...result, ...(parsed.matched ? { matched: count?.status === 'ok' ? count.matched : null,
+            matchedSkipped: count?.status === 'ok' ? count.skipped ?? null : null } : {}) });
       } else {
         let raw: string;
         try { raw = await readBody(req); } catch { sendJson(res, 413, { error: 'Request body too large.' }); return true; }

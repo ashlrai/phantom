@@ -181,12 +181,29 @@ function globLanguagesIntersect(a: string, b: string): boolean {
   return false;
 }
 
+/**
+ * Canonical repo-relative path form for claim-scope comparison: leading
+ * `./`/`/` runs and trailing `/` stripped, `.` segments and empty segments
+ * (`//`) dropped — `a/./b`, `a//b` and `a/b` name the same files on disk.
+ * `..` segments stay verbatim so callers' own guards still see them, and
+ * wildcard segments are untouched: the form only merges distinctions a
+ * filesystem resolves anyway, so overlap checks built on it can err toward
+ * a conflict, never toward a miss.
+ */
+export function canonClaimPath(path: string): string {
+  return path.replace(/^\.?\/+/, '').replace(/\/+$/, '')
+    .split('/').filter(segment => segment !== '' && segment !== '.').join('/');
+}
+
 function pathGlobsOverlap(a: string, b: string): boolean {
-  if (a === b) return true;
+  // `.`/empty segments canonicalize away before the language comparison —
+  // two claim globs differing only by them cover identical file scopes.
+  const ca = canonClaimPath(a), cb = canonClaimPath(b);
+  if (ca === cb) return true;
   // A wildcard-free side is one concrete subject: a single globMatches decides.
-  if (!/[*?]/.test(a)) return globMatches(b, a);
-  if (!/[*?]/.test(b)) return globMatches(a, b);
-  return globLanguagesIntersect(a, b);
+  if (!/[*?]/.test(ca)) return globMatches(cb, ca);
+  if (!/[*?]/.test(cb)) return globMatches(ca, cb);
+  return globLanguagesIntersect(ca, cb);
 }
 
 /** Pure overlap rule. A repo claim overlaps any path claim in that repo; other kinds never cross. */
@@ -276,15 +293,16 @@ export const workPostBodySchema = z.object({
   repo: repoSlugSchema, claimKeys: z.array(claimKeySchema).max(16),
   dispatch: workDispatchSchema.optional(),
 }).strict();
+/** The outcome codes a `work.result` body reports — reported evidence a
+ * worker/peer posted, never a feed job status. */
+export const WORK_RESULT_OUTCOMES = ['reserved', 'admitted', 'complete', 'failed'] as const;
 export const workResultBodySchema = z.object({
   kind: z.literal('work.result'), jobId, claimKey: claimKeySchema,
   queueId: z.string().regex(/^peer-work-[a-f0-9]{32}$/),
   receiptId: z.string().regex(/^pw-[a-f0-9]{32}$/),
-  outcome: z.enum(['reserved', 'admitted', 'complete', 'failed']),
+  outcome: z.enum(WORK_RESULT_OUTCOMES),
   reason: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional(),
 }).strict();
-/** The outcome codes a `work.result` body reports — reported evidence a
- * worker/peer posted, never a feed job status. */
 export type WorkResultOutcome = z.infer<typeof workResultBodySchema>['outcome'];
 export const workClaimBodySchema = z.discriminatedUnion('op', [
   z.object({ kind: z.literal('work.claim'), op: z.literal('acquire'), jobId: jobId.optional(),
@@ -321,6 +339,55 @@ export function busBodyThread(body: unknown): string | null {
   if (record['kind'] !== 'note' && record['kind'] !== 'context') return null;
   const thread = record['thread'];
   return typeof thread === 'string' && thread.length > 0 ? thread : null;
+}
+
+/**
+ * The kind discriminator a retained body carries — the same discriminator
+ * `busBodySummary` switches on, read verbatim and unvalidated: the v2 `kind`
+ * field (`note`, `context`, `work.post`, `work.claim`, `work.status`,
+ * `work.result`, `work.release`, `wake`), a `worker-handoff` assignment or a
+ * notice kind that shares the store; failing that, the `protocol.kind` a
+ * bus-transport v1 envelope wraps, then the `type`/`schema` discriminator the
+ * kindless notices key on. A body carrying none of those fields returns null
+ * and never matches a body-kind filter. The match is exact and
+ * case-sensitive like every other own-field bus filter — an unrecognized but
+ * printable value is an honest empty match, never an error and never a
+ * widened one.
+ */
+export function busBodyKind(body: unknown): string | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  const field = (key: string): string | null => {
+    const value = record[key];
+    return typeof value === 'string' && value.trim() ? value : null;
+  };
+  const kind = field('kind');
+  if (kind !== null) return kind;
+  const proto = record['protocol'];
+  if (proto !== null && typeof proto === 'object' && !Array.isArray(proto)) {
+    const pk = (proto as Record<string, unknown>)['kind'];
+    if (typeof pk === 'string' && pk.trim()) return pk;
+  }
+  return field('type') ?? field('schema');
+}
+
+/**
+ * The outcome a `work.result` body reports — read verbatim and unvalidated
+ * like `busBodyThread`/`busBodyKind`: the body's own `outcome` field when its
+ * own `kind` is `work.result`, null for every other body kind and shape.
+ * Scoping to the v2 `kind` field keeps a `work.release` body's own
+ * `released`/`completed` outcome — a different vocabulary — and every
+ * kindless notice out of a result-outcome match, so "which retained result
+ * receipts report `failed`" is one exact-field read, never a substring or
+ * a cross-kind conflation. A `work.result` body whose `outcome` is absent
+ * or not a string reports null: no provable outcome, never a match.
+ */
+export function busBodyResultOutcome(body: unknown): string | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record['kind'] !== 'work.result') return null;
+  const outcome = record['outcome'];
+  return typeof outcome === 'string' && outcome.length > 0 ? outcome : null;
 }
 
 // ─── Work feed ──────────────────────────────────────────────────────

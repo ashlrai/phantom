@@ -10,8 +10,6 @@ import type { EmptyJobsReader } from './empty-jobs.js';
 export const EMPTY_FAMILIES_SCHEMA = 'jobs.empty.by-family.v1';
 export const EMPTY_FAMILY_ACTIONS = ['stop', 'recut', 'reroute', 'keep'] as const;
 export type EmptyFamilyAction = typeof EMPTY_FAMILY_ACTIONS[number];
-/** Lane problems (sign-in, missing tool) come first: they fail whatever the family asks for. */
-export type EmptyFamilyReason = 'pool_cap' | 'auth_failed' | 'no_gh' | 'tool_missing' | string;
 
 export interface EmptyFamilyRow {
   family: string; lane: string; launches: number; empty: number; empty_rate: number;
@@ -67,8 +65,6 @@ export function decideEmptyFamily(row: ActionInput): { action: EmptyFamilyAction
   if (runs >= STOP_MIN_LAUNCHES && row.workEmpties / runs >= STOP_RATE) return { action: 'stop', why: `${share}${note}` };
   return row.workEmpties / runs >= RECUT_RATE ? { action: 'recut', why: `${share} Recut the goals.${note}` } : { action: 'keep', why: `${share} Healthy.${note}` };
 }
-
-export const emptyFamilyAction = (row: ActionInput): EmptyFamilyAction => decideEmptyFamily(row).action;
 
 const rank: Record<EmptyFamilyAction, number> = { stop: 0, reroute: 1, recut: 2, keep: 3 };
 

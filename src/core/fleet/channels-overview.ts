@@ -19,8 +19,9 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
-import { loadConfigReadOnly } from '../config.js';
+import { loadConfigReadOnlyStrict } from '../config.js';
 import { readEmailDropConfig } from '../comms/email-drop-config.js';
+import { imessageAllowlist } from '../integrations/imessage.js';
 import { buildSlackBridgeStatus } from '../agents/slack-status.js';
 import { redactEmails, redactHomePaths } from '../util/scrub.js';
 import { createRemoteDeviceStore } from '../web/remote-device-store.js';
@@ -43,6 +44,7 @@ import {
 import { buildChannelsStatus, channelKindForSource, emailPairedCount, type ChannelsStatus } from './channels.js';
 import { readInboxEntries } from './mason-inbox.js';
 import { maskHandle } from './teammate-status.js';
+import { readLatestDeliveredAt } from '../leader/delivery-receipts.js';
 
 export * from './channels-schema.js';
 
@@ -59,8 +61,22 @@ export interface ChannelFacts {
   health: ChannelHealthReport | null;
   /** Slack/iMessage inbound and reply times (ISO); 'unknown' when the receipt store was unreadable. */
   relay: Record<ChannelName, { inbound: Unknowable<string[]>; replies: Unknowable<string[]> }>;
+  /**
+   * Newest confirmed owner-thread delivery per channel (ISO `at`), folded
+   * from `<runsDir>/leader/delivery-receipts.jsonl` — the per-channel
+   * delivery receipts `phm comms thread` joins. A channel absent here has
+   * no proven outbound on that journal; mobile, page and cli have no
+   * owner-channel receipts at all. Never a fabricated time.
+   */
+  outboundAt?: Partial<Record<ReceiverChannel, string>>;
   verified: { email: Unknowable<number>; mobile: Unknowable<number>; slack: Unknowable<number>; imessage: Unknowable<number> };
   emailConfig: 'ok' | 'missing' | 'invalid';
+  /**
+   * True when ~/.ashlr/config.json exists but could not be read. Facts derived
+   * from it (Telegram's setup state, the iMessage sender allowlist) then report
+   * 'unknown' — the config's contents are unprovable, never a guessed default.
+   */
+  configUnreadable?: boolean;
   /** Raw addresses; the builder masks every one. */
   addresses: Partial<Record<ReceiverChannel, string[]>>;
 }
@@ -86,6 +102,35 @@ function newest(times: Unknowable<string[]>): Unknowable<string | null> {
   let best = Number.NEGATIVE_INFINITY;
   for (const t of times) { const ms = Date.parse(t); if (Number.isFinite(ms) && ms > best) best = ms; }
   return Number.isFinite(best) ? new Date(best).toISOString() : null;
+}
+
+/**
+ * ISO `at` of the newest proven owner-thread delivery on a channel,
+ * normalized; null when the facts carry none or an unparseable value —
+ * the receipt journal proves a send landed, nothing more.
+ */
+function provenOutboundAt(facts: ChannelFacts, channel: ReceiverChannel): string | null {
+  const raw = facts.outboundAt?.[channel];
+  if (typeof raw !== 'string') return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+/**
+ * The channel's last outbound across every receipt source: the dedicated
+ * reply store's verdict ('unknown' | ISO | null) overlaid with the
+ * owner-thread delivery receipts, which record sends the dedicated store
+ * cannot see — a different transport path, a missing store, or iMessage's
+ * last-send record that only remembers the newest attempt. A proven
+ * receipt fills an unknown or empty verdict and wins only when it is
+ * newer; it never overturns a newer dedicated-store time, and an
+ * unverifiable channel stays 'unknown', never a guessed time.
+ */
+function lastOutboundAcross(facts: ChannelFacts, channel: ReceiverChannel, dedicated: Unknowable<string | null>): Unknowable<string | null> {
+  const receipt = provenOutboundAt(facts, channel);
+  if (dedicated === 'unknown') return receipt ?? 'unknown';
+  if (dedicated === null) return receipt;
+  return receipt !== null && Date.parse(receipt) > Date.parse(dedicated) ? receipt : dedicated;
 }
 
 function within24h(times: Unknowable<string[]>, nowMs: number, parse: (t: string) => number = Date.parse): Unknowable<number> {
@@ -149,7 +194,7 @@ function relayRow(channel: ChannelName, facts: ChannelFacts, nowMs: number): Cha
   return {
     channel, label: LABELS[channel], state, reason: plain(reason),
     lastInboundAt: newest(relay.inbound),
-    lastOutboundAt: newest(relay.replies),
+    lastOutboundAt: lastOutboundAcross(facts, channel, newest(relay.replies)),
     messages24h: within24h(relay.inbound, nowMs),
     verifiedSenders: facts.verified[channel],
     address: maskAddress(facts.addresses[channel]),
@@ -186,8 +231,17 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
     }
     let state: ChannelOverviewState;
     let reason: string | null = null;
+    let nextStep: string | null = null;
     if (row.ready) state = 'connected';
+    else if (channel === 'telegram' && facts.configUnreadable === true) {
+      // Telegram's configured/ready flags come from the main config; unreadable
+      // means we cannot prove it is unset — report unknown, not "not set up".
+      state = 'unknown';
+      reason = 'the main config could not be read';
+      nextStep = 'fix ~/.ashlr/config.json — it is unreadable or not valid JSON';
+    }
     else if (channel === 'email' && facts.emailConfig === 'invalid') { state = 'failing'; reason = 'email-drop config is invalid'; }
+    else if (channel === 'email' && row.paused === true) { state = 'failing'; reason = 'email-drop polling is paused (enabled:false)'; }
     else if (row.configured) { state = 'failing'; reason = row.credential === 'missing' ? `${LABELS[channel]} credential is missing` : `${LABELS[channel]} is not ready`; }
     else state = 'not-set-up';
 
@@ -202,12 +256,14 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       lastInboundAt: row.lastSeenAt === 'unknown' ? 'unknown'
         : row.lastSeenAt === null ? null
           : Number.isFinite(lastSeenMs) ? new Date(lastSeenMs).toISOString() : 'unknown',
-      // No per-channel delivery receipt exists for these yet: honest unknown.
-      lastOutboundAt: 'unknown',
+      // Desktop, Telegram and Email have no dedicated reply store, but the
+      // owner-thread delivery journal proves their outbound sends; mobile,
+      // page and cli have no owner-channel receipts, so they stay unknown.
+      lastOutboundAt: provenOutboundAt(facts, channel) ?? 'unknown',
       messages24h: facts.inbox === null ? 'unknown' : within24h(inboxBy.get(channel) ?? [], nowMs, parseInboxAt),
       verifiedSenders,
       address: maskAddress(facts.addresses[channel]),
-      next: state === 'connected' ? null : plain(row.next ?? null),
+      next: state === 'connected' ? null : plain(nextStep ?? row.next ?? null),
     });
   }
 
@@ -250,7 +306,14 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
     const homeDir = opts.homeDir ?? homedir();
     const runsDir = opts.runsDir ?? join(homeDir, '.ashlr-runs');
     let cfg: AshlrConfig;
-    try { cfg = opts.cfg ?? loadConfigReadOnly(); } catch { cfg = {} as AshlrConfig; }
+    let configUnreadable = false;
+    if (opts.cfg !== undefined) {
+      cfg = opts.cfg;
+    } else {
+      // Strict: an existing-but-broken config must not silently read as
+      // "nothing configured" — config-derived facts report unknown instead.
+      try { cfg = loadConfigReadOnlyStrict(); } catch { cfg = {} as AshlrConfig; configUnreadable = true; }
+    }
 
     const inboxRead = await readInboxEntries({ runsDir, limit: Number.MAX_SAFE_INTEGER });
     const status = await buildChannelsStatus({ cfg, homeDir, runsDir, ...(opts.env ? { env: opts.env } : {}), now: () => now, inbox: inboxRead });
@@ -277,7 +340,7 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
           inboundEvidence: async () => {
             try {
               const ev = await inboundEvidence();
-              mark.inbound = ev.store === 'ok' ? ev.rows.map((r) => r.at) : ev.store === 'missing' ? [] : 'unknown';
+              mark.inbound = ev.store === 'ok' ? ev.rows.map((r) => r.at) : 'unknown';
               return ev;
             } catch (e) { mark.inbound = 'unknown'; throw e; }
           },
@@ -304,13 +367,15 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
       inbox: inboxRead.sourceState === 'degraded' ? null : inboxRead.entries.map((e) => ({ at: e.at, source: e.source })),
       health,
       relay,
+      outboundAt: readLatestDeliveredAt(runsDir),
       verified: {
         email: await settle(() => emailPairedCount(runsDir)),
         mobile: await settle(opts.mobileDevices ?? (() => createRemoteDeviceStore().list().filter((d) => d.revokedAt === null).length)),
         slack: slackStatus === 'unknown' ? 'unknown' : slackStatus.teamIdentities.slack,
-        imessage: imessageHandle ? 1 : 0,
+        imessage: configUnreadable ? 'unknown' : imessageAllowlist(cfg).length,
       },
       emailConfig: emailDrop.state,
+      configUnreadable,
       addresses: {
         ...(telegramChat ? { telegram: [telegramChat] } : {}),
         ...(emailDrop.config?.from.length ? { email: emailDrop.config.from } : {}),

@@ -69,7 +69,7 @@ export interface PublisherCollector {
 }
 
 export interface DaemonCapacityPublisherDeps {
-  refreshResourceLive?(cfg: AshlrConfig): Promise<void>;
+  refreshResourceLive?(cfg: AshlrConfig): Promise<number | void>;
   nowMs(): number;
   sleep(ms: number): Promise<void>;
   readSnapshot(): CapacitySnapshot | null;
@@ -98,6 +98,8 @@ export type PublisherState =
   | 'fresh'
   | 'published'
   | 'published-shared'
+  /** This node has no account configuration at all — a first-run state, not a lease conflict. */
+  | 'unconfigured'
   | 'lease-held-elsewhere'
   | 'sample-timeout'
   | 'failed';
@@ -119,14 +121,16 @@ export interface DaemonCapacityPublisher {
 }
 
 function ageMs(iso: string, nowMs: number): number {
-  const at = Date.parse(iso);
-  return Number.isFinite(at) ? nowMs - at : Number.POSITIVE_INFINITY;
+  const age = nowMs - Date.parse(iso);
+  return Number.isFinite(age) && age >= 0 ? age : Number.POSITIVE_INFINITY;
 }
 
 export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapacityPublisherDeps): DaemonCapacityPublisher {
   let status: PublisherStatus = { state: 'idle', reason: 'the daemon has not checked the capacity snapshot yet', lastPublishedAt: null };
   let inFlight: Promise<PublisherStatus> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let resourceLiveTimer: ReturnType<typeof setTimeout> | null = null;
+  let resourceLiveInFlight: Promise<void> | null = null;
   let stopped = false;
   let historyError: string | null = null;
   let retryAt = 0;
@@ -176,7 +180,6 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
   }
 
   async function runCycle(): Promise<PublisherStatus> {
-    const now = deps.nowMs();
     let snapshot: CapacitySnapshot | null = null;
     try {
       snapshot = deps.readSnapshot();
@@ -184,7 +187,7 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
       snapshot = null;
     }
     if (snapshot) {
-      const age = ageMs(snapshot.publishedAt, now);
+      const age = ageMs(snapshot.publishedAt, deps.nowMs());
       const ours = status.lastPublishedAt !== null && snapshot.publishedAt === status.lastPublishedAt;
       if (!ours && age <= FOREIGN_FRESH_MS) {
         recordHistory(snapshot);
@@ -201,6 +204,12 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
     }
     try {
       const collectorStatus = collector.status();
+      // An unconfigured node is a first-run state, not a lease conflict: name
+      // it so `phm capacity publish` never tells a new contributor another
+      // process holds a lease that does not exist.
+      if (collectorStatus.mode === 'unconfigured') {
+        return set('unconfigured', 'local accounts are unconfigured; configure this node’s accounts root and CLI sign-in, then retry phm capacity publish');
+      }
       if (collectorStatus.mode !== 'owned') {
         // Without the lease this process is not the NATIVE writer, and it never
         // samples. But reaching here already means no other publisher kept the
@@ -229,9 +238,7 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
         }
         return set(
           'lease-held-elsewhere',
-          collectorStatus.mode === 'unconfigured'
-            ? 'local accounts are unconfigured; configure this node’s accounts root and CLI sign-in, then retry phm capacity publish'
-            : 'the native account-metadata lease is unavailable; close the other local account collector or start its publisher, then retry phm capacity publish',
+          'the native account-metadata lease is unavailable; close the other local account collector or start its publisher, then retry phm capacity publish',
         );
       }
       if (!(await waitForFirstSample(collector))) {
@@ -263,6 +270,34 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
     }
   }
 
+  function scheduleResourceLive(nextAt?: number | void): void {
+    if (resourceLiveTimer) clearTimeout(resourceLiveTimer);
+    resourceLiveTimer = null;
+    if (stopped || !timer || typeof nextAt !== 'number' || !Number.isFinite(nextAt)) return;
+    resourceLiveTimer = setTimeout(() => { void refreshResourceLive(); }, Math.max(1000, nextAt - deps.nowMs()));
+    resourceLiveTimer.unref?.();
+  }
+
+  function refreshResourceLive(): Promise<void> {
+    if (resourceLiveInFlight) return resourceLiveInFlight;
+    const refresh = deps.refreshResourceLive;
+    if (stopped || !refresh) return Promise.resolve();
+    resourceLiveInFlight = Promise.resolve()
+      .then(() => refresh(cfg))
+      .then(nextAt => {
+        resourceLiveFailed = false;
+        scheduleResourceLive(nextAt);
+      }, error => {
+        if (!(error instanceof ResourceLiveBusyError) && !resourceLiveFailed) {
+          resourceLiveFailed = true;
+          try { deps.log('daemon resource usage refresh failed; existing readings retain their original expiration'); } catch { /* never throws */ }
+        }
+        scheduleResourceLive(deps.nowMs() + CHECK_EVERY_MS);
+      })
+      .finally(() => { resourceLiveInFlight = null; });
+    return resourceLiveInFlight;
+  }
+
   function cycle(): Promise<PublisherStatus> {
     if (inFlight) return inFlight;
     if (stopped || deps.nowMs() < retryAt) return Promise.resolve(status);
@@ -270,18 +305,10 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
     inFlight = runCycle()
       .catch(() => set('failed', 'the capacity publisher failed; check local account configuration and retry phm capacity publish'))
       .then(async (result) => {
-        if (!stopped && deps.refreshResourceLive) {
-          try { await deps.refreshResourceLive(cfg); resourceLiveFailed = false; }
-          catch (error) {
-            if (!(error instanceof ResourceLiveBusyError) && !resourceLiveFailed) {
-              resourceLiveFailed = true;
-              try { deps.log('daemon resource usage refresh failed; existing readings retain their original expiration'); } catch { /* never throws */ }
-            }
-          }
-        }
+        await refreshResourceLive();
         // Status readers may request another cycle immediately after failure.
         // Keep unavailable leases and failed probes idle between timer checks.
-        retryAt = ['failed', 'sample-timeout', 'lease-held-elsewhere'].includes(result.state)
+        retryAt = ['failed', 'sample-timeout', 'unconfigured', 'lease-held-elsewhere'].includes(result.state)
           ? deps.nowMs() + CHECK_EVERY_MS
           : 0;
         // Log transitions only (a steady dormant/fresh state is not news).
@@ -307,6 +334,7 @@ export function createDaemonCapacityPublisher(cfg: AshlrConfig, deps: DaemonCapa
       stopped = true;
       if (timer) clearInterval(timer);
       timer = null;
+      scheduleResourceLive();
     },
   };
 }
@@ -326,7 +354,13 @@ export function defaultDaemonCapacityPublisherDeps(): DaemonCapacityPublisherDep
         import('../usage/resource-live/config.js'), import('../usage/resource-live/feed.js'),
       ]);
       const runsDir = defaultResourceLiveRunsDir();
-      await runResourceLiveTick({ runsDir, sources: defaultResourceLiveSources({ runsDir, ...liveSourceOptions(cfg) }), deadlineMs: 20_000 });
+      const { sidecar } = await runResourceLiveTick({ runsDir,
+        sources: defaultResourceLiveSources({ runsDir, ...liveSourceOptions(cfg) }), deadlineMs: 20_000 });
+      const poll = sidecar.poll.antigravity;
+      const context = sidecar.readings.find(row => row.id === 'antigravity')?.execution_context;
+      if (poll && (context === 'gui-resident' || (context === undefined && poll.reset_checks?.length))) {
+        return Date.parse(poll.next_poll_at);
+      }
     },
     nowMs: () => Date.now(),
     sleep: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),

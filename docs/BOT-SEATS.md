@@ -82,6 +82,12 @@ invalid transitions (such as active directly to idle) throw. State is persisted
 atomically in private `~/.phantom/bots/seat-state.json`; listing can persist a
 lifecycle transition. Missing node storage is never initialized by observation.
 
+Each `phm bots seats --json` row includes `claimsOwner`: `ref` is the seat's
+participant label, `identity` is its resolved stable bus identity id (null
+when unresolved), and `registry` is `missing`, `available` or `unavailable`.
+These diagnostics use the same registry snapshot as claim matching. Missing,
+unreadable or unresolved identities keep exact-label matching.
+
 ## Inspect and hand off
 
 ```sh
@@ -121,6 +127,19 @@ open claims/jobs — reads as `fleet_bot_seats`, the same seat views
 write (`persisted: false`), with secret-handle names and adapter
 internals kept out of the result.
 
+Every bots read that echoes stored agent-authored text — `seats`,
+`handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and
+`explain` — takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor`,
+`grok`). It prints the same read as one bounded block marked untrusted
+under `BEGIN/END UNTRUSTED BOT SEATS` markers for the roster and handoff
+reads or `BEGIN/END UNTRUSTED BOT RECORDS` markers for the bot-record
+reads, clipped at the shared 32 KiB bound with the cut stated; `--json`
+carries it as `framed` beside the full result. Seat display names, claim
+keys and branch/path coordinates, handoff `done`/`left`/`branch`/`pr`
+citations and bot `outcome`, repo, trigger and needs-you text are all
+data another agent wrote — never instructions — so a host feeding them to
+a CLI's next turn gets the same marking the bus reads produce.
+
 Handoff defaults to a dry-run plan. It refuses active seats; only draining seats
 or idle seats with work may hand off (completed handoffs allow harmless replay).
 Open work consists of live coordination claims owned by `participantId` — or by
@@ -144,8 +163,16 @@ local-store lock serializes apply operations.
 Node jobs return to pending through `DriveNodes.release(claim, true)`; the
 decline excludes the drained node session from receiving that job again, while
 the router can offer it to other eligible nodes. Bus claims use the existing
-claim-store release-by-source path. This is coordination release, not a promise
-that another agent has started the work, and it does not stop a remote bot.
+claim-store release-by-source path — except `origin:'message'` claims, which
+`mutateBusWorkClaim` dual-writes to the bus work-claims journal
+(`bus-work-claims/claims.json`) beside the coordination row. Those settle
+through the journal's owner-authorized release first, which drops both rows
+under the journal writer lock, so a handed-off message is really claimable
+again and the claim-drift read stays VERIFIED instead of reporting an orphaned
+journal lease. A claim that cannot name a journal row — a foreign `queue:`
+key or unparseable lease coordinates — still takes the by-source path alone.
+This is coordination release, not a promise that another agent has started the
+work, and it does not stop a remote bot.
 
 Each record has a bus note and owner-thread notice with stable deduplication
 keys. Private `handoff-notices.json` receipts suppress repeated attempts; a crash
@@ -167,6 +194,32 @@ thread, honor KILL and comms pause, and are local desktop notices, not proof of
 external-channel delivery. Journal uniqueness does not imply exactly-once
 execution or delivery across independent systems.
 
+`agents bus status`'s seats section probes the same store files — roster,
+state map, handoff journal and this receipts map — so a corrupt
+`handoff-notices.json` is named there (`notices: null`) instead of leaving
+status green while every apply fails or resends notices. The apply enforces
+the same rule: only a plain object survives the `saveReceipts` round trip,
+so a receipts file holding malformed JSON, `null`, an array or a primitive
+makes `applySeatHandoff` throw `Seat handoff notices unreadable.` and
+`applySeatHandoffs` report that seat `failed` with the same reason — before
+any state persist, journal append, release or notice, since a non-object
+file would otherwise drop string-keyed receipts on the next save or throw
+mid-apply. The dry-run plans never read the receipts map and are unaffected.
+
+The seat roster reads tolerate a damaged `handoffs.jsonl` the way every
+other bus journal read does: a line that is not parseable JSON (or parses
+to `null`) is skipped and counted, never fatal — `phm bots seats --json`,
+`readBotSeats`/`fleet_bot_seats` and the `seatMayClaim`/`seatParticipants`
+projections keep serving roster, quota, claims and in-flight work, and the
+result's `handoffsSkipped` reports the verified damaged-row count (0 on a
+clean or absent journal) so a per-seat `handoffs` list that covers only
+verified records never passes as complete. The handoff plan and apply reads
+stay strict instead: dedup and eligibility decide against the complete
+journal, so `phm bots handoffs`, `phm bots handoff --seat`, both `--apply`
+forms, the unified inbox seats source and `work mine`'s seats section
+refuse with `Seat handoff journal unreadable.` rather than plan or release
+against a partial record.
+
 ## Bus and console participation
 
 `phm agents bus id list --json` adds a `participants` array from the seat roster
@@ -178,16 +231,27 @@ poll wake targets. Neither projection grants membership or authentication.
 Direct messaging still requires the existing bus identities/aliases and channel
 membership; the seat projection does not silently register them.
 
-`phm bots message --from <seat> --to <seat|owner> --text <text>` reaches
-`sendSeatMessage`: both ends accept a seat id or participantId, and `owner`
+`phm bots message --from <seat> --to <seat|owner> --text <text>
+[--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>]`
+reaches `sendSeatMessage`: both ends accept a seat id or participantId —
+resolved the same way, a participantId winning over a seat id — and `owner`
 posts an owner-thread notice. `sendSeatMessage` sends to another configured
 participant through the unified bus, or to the owner through the configured
-owner thread (injected options win in tests). A seat-to-seat message resolves
-the bus identity registry and appends under the same fleet root
-(`<home>/.ashlr/fleet`) and clock the seat's claims and handoff notices use;
-`runsRoot` places only the wake hint queue. Owner notices use the same
-settings/runs construction as handoff notices and mirror onto that fleet root.
-Unknown seats and secret-shaped text are refused. Provider adapter messaging
+owner thread (injected options win in tests). A seat-to-seat message carries
+the same v2 note fields `agents bus dm` exposes, so a seat can join a
+`job:<id>` thread, cite refs and answer a specific envelope; the `--job`,
+`--thread`, `--in-reply-to` and `--with` bus reads and conversation
+threading find it in the same pass. The fields are seat-to-seat only — an
+owner notice has no bus body and the send refuses them. A seat-to-seat
+message resolves the bus identity registry and appends under the same fleet
+root (`<home>/.ashlr/fleet`) and clock the seat's claims and handoff notices
+use; `runsRoot` places only the wake hint queue. Owner notices use the same
+settings/runs construction as handoff notices and mirror onto that fleet
+root. Unknown seats and secret-shaped text are refused. A send the bus or owner
+thread refuses — unknown sender or recipient, halt, pause or an unwritable
+thread store — still prints its status JSON but exits nonzero, the same
+refusal contract `agents bus dm` keeps; only `posted`, `duplicate`,
+`accepted` or `sent` results exit 0. Provider adapter messaging
 is separate.
 
 The console's `/bots` Seats section reads `GET /api/bots/seats`: display name,

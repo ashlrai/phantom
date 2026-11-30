@@ -1,30 +1,37 @@
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   hasPooledDatedEvent,
   idleLaneAges,
   DEFAULT_STUCK_AFTER_MIN,
+  MAX_IDLE_LANE_LEDGER_BYTES,
+  readIdleLaneEvents,
   type IdleLaneAge,
 } from '../core/fleet/idle-lane-age.js';
-import { IDLE_LANES_SCHEMA, parseIdleLanes, type IdleLane } from '../core/fleet/idle-lanes.js';
-import { parseJobsJsonl } from '../core/fleet/lane-console.js';
+import { IDLE_LANES_SCHEMA, parseIdleLanesDoc, type IdleLane } from '../core/fleet/idle-lanes.js';
+import { queueStatusFailureMessage, readQueueStatusReport } from '../core/fleet/queue-status-read.js';
+import { readLedgerTail } from '../core/router/outcomes.js';
 export type { IdleLane } from '../core/fleet/idle-lanes.js';
 
 export type IdleLaneReader = (path: string) => Promise<string>;
 
+const COMMAND = 'phm fleet idle-lanes';
+
 const usage = `Usage: ashlr fleet idle-lanes [--json]
 Read lanes with queued work. Red: room to run. Warn: held. Exit 1 if any lane is red.
 Each lane shows the age of its last jobs.jsonl event; a red lane quiet for 30 minutes or more is marked STUCK.
---stuck-after <min>  Mark a red lane STUCK after this many quiet minutes (default 30; the desktop uses 15).`;
-
-// Same bound lane-console puts on jobs.jsonl.
-const MAX_LEDGER_FILE_BYTES = 8 * 1024 * 1024;
+--stuck-after <min>  Mark a red lane STUCK after this many quiet minutes (default 30; the desktop uses 15).
+Missing, unreadable or invalid status exits 2.`;
 
 async function readBounded(path: string): Promise<string> {
+  if (basename(path) === 'jobs.jsonl') {
+    const ledger = await readLedgerTail(path, MAX_IDLE_LANE_LEDGER_BYTES);
+    return ledger.state === 'read' ? ledger.text : '';
+  }
   const info = await stat(path);
-  if (!info.isFile() || info.size > MAX_LEDGER_FILE_BYTES) throw new Error('unreadable or over read bound');
+  if (!info.isFile() || info.size > MAX_IDLE_LANE_LEDGER_BYTES) throw new Error('unreadable or over read bound');
   return readFile(path, 'utf8');
 }
 
@@ -41,35 +48,36 @@ export async function cmdFleetIdleLanes(
   if (stuckAfterArg === 'EXIT2') return 2;
   const stuckAfterMin = stuckAfterArg ?? DEFAULT_STUCK_AFTER_MIN;
   const json = args.includes('--json');
-  try {
-    const queueDir = join(homedir(), '.ashlr-runs', 'queue');
-    const lanes = parseIdleLanes(await reader(join(queueDir, 'status.json')));
-    // Age is advisory: a missing, oversized or corrupt ledger never fails the command.
-    let aged: IdleLaneAge[] | null = null;
-    try {
-      const text = await reader(join(queueDir, 'jobs.jsonl'));
-      if (text.length <= MAX_LEDGER_FILE_BYTES) {
-        const { events } = parseJobsJsonl(text);
-        // Without a single dated, pooled event the ledger tells us nothing; keep the plain output.
-        if (hasPooledDatedEvent(events)) aged = idleLaneAges(lanes, events, Date.now(), stuckAfterMin);
-      }
-    } catch { /* ages stay unknown */ }
-    const rows: Array<IdleLane & Partial<IdleLaneAge>> = aged ?? lanes;
-    if (json) {
-      console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, lanes: rows, stuckAfterMin }));
-    } else {
-      console.log(rows.map(lane => {
-        const base = `${lane.status}: ${lane.lane}: ${lane.running}/${lane.target} running, ${lane.queued} queued`;
-        if (lane.quietMin === undefined) return base;
-        return `${base}${lane.quietMin === null ? ', no ledger event' : `, last event ${lane.quietMin}m ago`}${lane.stuck ? ' STUCK' : ''}`;
-      }).join('\n') || 'No idle lanes with queued work.');
-    }
-    return lanes.some(lane => lane.status === 'red') ? 1 : 0;
-  } catch {
-    const error = 'Cannot read lane status. Expected lanes with held, running, target and queued in ~/.ashlr-runs/queue/status.json.';
+  const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const statusPath = join(runsDir, 'queue', 'status.json');
+  // The lane verdict and its ledger-age enrichment are one report, so the
+  // status read's failure is classified exactly like the sibling lane reports
+  // (starved, lane-starve, launchable, ...): missing names the probed path and
+  // the no-fleet fix, unreadable and invalid say which — never one
+  // content-free sentence for all three.
+  const result = await readQueueStatusReport(statusPath, reader, async status => {
+    const lanes = parseIdleLanesDoc(status);
+    const events = await readIdleLaneEvents(runsDir, reader);
+    const rows: Array<IdleLane & Partial<IdleLaneAge>> = hasPooledDatedEvent(events)
+      ? idleLaneAges(lanes, events, Date.now(), stuckAfterMin) : lanes;
+    return { lanes, rows };
+  });
+  if (!result.ok) {
+    const error = queueStatusFailureMessage(COMMAND, statusPath, result.failure);
     console.log(json ? JSON.stringify({ schema: IDLE_LANES_SCHEMA, error }) : error);
     return 2;
   }
+  const { lanes, rows } = result.report;
+  if (json) {
+    console.log(JSON.stringify({ schema: IDLE_LANES_SCHEMA, lanes: rows, stuckAfterMin }));
+  } else {
+    console.log(rows.map(lane => {
+      const base = `${lane.status}: ${lane.lane}: ${lane.running}/${lane.target} running, ${lane.queued} queued`;
+      if (lane.quietMin === undefined) return base;
+      return `${base}${lane.quietMin === null ? ', no ledger event' : `, last event ${lane.quietMin}m ago`}${lane.stuck ? ' STUCK' : ''}`;
+    }).join('\n') || 'No idle lanes with queued work.');
+  }
+  return lanes.some(lane => lane.status === 'red') ? 1 : 0;
 }
 
 /** Parse `--stuck-after` from args. Returns the numeric value, or 'EXIT2' for bad input. */

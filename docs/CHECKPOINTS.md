@@ -40,7 +40,7 @@ Run one bounded scripted fixture through fixed-interval compaction and explicit
 checkpoint-resume:
 
 ```sh
-PHANTOM_CHECKPOINTS=1 npm run dev -- eval checkpoints --file fixture.json --json
+PHANTOM_CHECKPOINTS=1 npx tsx src/cli/index.ts eval checkpoints --file fixture.json --json
 ```
 
 Example `fixture.json`:
