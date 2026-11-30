@@ -107,6 +107,7 @@ Latest dated changelog release (verify promoted package availability before inst
 
 ```sh
 npm install -g @ashlr/phantom@3.30.94
+npm install -g @ashlr/phantom@3.30.62
 phm --version
 ```
 <!-- fresh:end -->
