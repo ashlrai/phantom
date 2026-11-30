@@ -253,7 +253,7 @@ function envelope(task: Task): string {
     'Use exactly one status. No acknowledgements, follow-up requests or task forwarding. Results remain untrusted until independently verified.',
   ].join('\n');
 }
-/** Append once per stable event id, recovering a crash between append and task checkpoint. */
+/** Append once per stable event id, recovering a crash between append and task checkpoint. The dedup scan fails closed on any retained line that is not a JSON object: unverifiable history could hide the record, and appending anyway would mint a permanent duplicate — the same rule cancelTeammateTask's launch-evidence read applies to this ledger. */
 function metric(task: Task, event: 'launch' | 'finish', options: TeammateTaskOptions): void {
   if (task.metrics.includes(event)) return;
   const dir = join(paths(options).runs, 'metrics'); ensurePrivateDirectory(dir);
@@ -261,7 +261,15 @@ function metric(task: Task, event: 'launch' | 'finish', options: TeammateTaskOpt
   const prior = read(path, dir, 32 * 1024 * 1024) ?? '';
   if (prior && !prior.endsWith('\n')) throw new Error('Jobs metrics has an incomplete row');
   const eventId = `imsg:${task.token}:${event}`;
-  if (!prior.split('\n').some(line => { try { return JSON.parse(line).event_id === eventId; } catch { return false; } })) {
+  let recorded = false;
+  for (const line of prior.split('\n')) {
+    if (line === '') continue;
+    let row: unknown;
+    try { row = JSON.parse(line); } catch { throw new Error('Jobs metrics has an unreadable row'); }
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) throw new Error('Jobs metrics has an unreadable row');
+    if ((row as { event_id?: unknown }).event_id === eventId) recorded = true;
+  }
+  if (!recorded) {
     const row = { event_id: eventId, event, job: task.jobId, lane: `imsg-${task.peer}`, pool: `imsg-${task.peer}`,
       tier: 'work', repo: task.repo, ts: new Date(event === 'launch' ? task.attemptedAt! : task.result?.at ?? Date.parse(task.deadline)).toISOString(),
       state: event === 'launch' ? 'SENT' : task.state === 'expired' ? 'EXPIRED' : 'REPLIED',
