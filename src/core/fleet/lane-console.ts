@@ -756,9 +756,10 @@ function budgetCredit(view: PoolBudgetView): FleetLaneCreditView {
 }
 
 function usageCredit(row: UsageJournalRow, nowMs: number): FleetLaneCreditView {
-  const fresh = row.pctUsed !== null && (row.resetAt === null || Date.parse(row.resetAt) > nowMs) && readingIsFresh({
+  const windowActive = row.resetAt === null || Date.parse(row.resetAt) > nowMs;
+  const fresh = windowActive && row.pctUsed !== null && readingIsFresh({
     observedAt: row.observedAt, staleAfter: row.staleAfter, nowMs,
-  }) && (row.resetAt === null || nowMs < Date.parse(row.resetAt));
+  });
   return {
     state: fresh ? 'observed' : 'unknown',
     label: fresh ? `${100 - row.pctUsed!}% window` : 'unknown',
@@ -766,8 +767,8 @@ function usageCredit(row: UsageJournalRow, nowMs: number): FleetLaneCreditView {
     remainingCredits: null,
     creditsUnit: null,
     resetAt: row.resetAt,
-    burnPerHour: row.burnPerHour,
-    projectedExhaustionAt: row.projectedExhaustionAt,
+    burnPerHour: windowActive ? row.burnPerHour : null,
+    projectedExhaustionAt: windowActive ? row.projectedExhaustionAt : null,
     observedAt: row.observedAt,
     source: fresh ? 'usage-journal' : null,
   };
