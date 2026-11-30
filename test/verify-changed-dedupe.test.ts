@@ -30,6 +30,12 @@ beforeAll(() => {
   for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs']) {
     writeFileSync(join(root, 'scripts', name), '');
   }
+  // verify-changed.mjs imports the lane membership sets from test/config/;
+  // a real checkout has them, so the fixture carries the same two files.
+  mkdirSync(join(root, 'test/config'), { recursive: true });
+  for (const name of ['realio-lane-membership.mjs', 'serial-cpu-lane-membership.mjs']) {
+    writeFileSync(join(root, 'test/config', name), readFileSync(resolve('test/config', name)));
+  }
   // Byproducts of a verify run stay out of the tree hash, like real ignored artifacts.
   writeFileSync(join(root, '.gitignore'), '.ashlr-gate/\nnode_modules/\nobserved.txt\nshared/\nmarkers/\n');
   writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion":3}');

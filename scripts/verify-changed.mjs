@@ -8,6 +8,8 @@ import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
+import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
+import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 
 /**
  * Paths whose change can move the authority drift snapshots: src/ (Tier-1 roots and closure),
@@ -226,6 +228,24 @@ const REALIO_LANE_INPUTS = new Set([
 ]);
 
 /**
+ * The vitest `unit` project's own include minus its lane exclusions: a
+ * changed `.test.ts` file under `test/` at any depth that is neither a
+ * real-I/O nor a serial-CPU member is a fast, hermetic suite
+ * verify-changed can run itself through the same `scripts/test-ci.mjs`
+ * wrapper the global invariant suites use — giving a local test verdict
+ * instead of only a typecheck, which vitest's transpile-only load never
+ * provides. The real-I/O and serial-CPU lanes stay Merge-Gate-only:
+ * their suites do real git/npm/fs/subprocess work whose wall-clock cost
+ * and flake profile belong to the sharded hosted gate, not a
+ * single-worktree local run. `.test.tsx`/`.test.mts`/`.test.cts` files
+ * sit outside the unit project's include and never match.
+ */
+const UNIT_TEST_FILE = /^test\/.*\.test\.ts$/;
+const NON_UNIT_TEST_FILES = new Set([...REAL_IO_TEST_FILES, ...SERIAL_CPU_TEST_FILES]);
+/** Changed unit suites run per invocation; beyond the cap Merge Gate's related-test selection covers the rest. */
+const MAX_CHANGED_UNIT_TESTS = 25;
+
+/**
  * scripts/check-verse-sync-io.mjs scans every *-api.ts under
  * src/core/verse/ plus its own regexes and allow rules, so only a route
  * file or the checker itself can move its verdict.
@@ -391,6 +411,16 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     // to check and stay out.
     testTypecheckFiles: changed.filter((path) =>
       existing.has(path) && path.startsWith('test/') && TS_FAMILY_FILE.test(path)),
+    // The vitest `unit` lane's own changed suites — `.test.ts` files
+    // under `test/` minus the real-I/O and serial-CPU members — are the
+    // only changed test files verify-changed can execute itself: they
+    // are fast, hermetic and deterministic, so a local verdict is cheap.
+    // Every other suite stays with the lanes that own it (real-I/O and
+    // serial-CPU with Merge Gate's sharded gate; `.test.tsx`/`.test.mts`
+    // outside the unit include; `test/contracts/` `.test.mjs` with the
+    // node:test contract lane). Deletions carry no file to run.
+    changedUnitTestFiles: changed.filter((path) =>
+      existing.has(path) && UNIT_TEST_FILE.test(path) && !NON_UNIT_TEST_FILES.has(path)),
     // examples/ (minus the self-toolchained universe-site subtree) and
     // benchmarks/ are the remaining authored TypeScript no check
     // type-checked: ESLint lints changed files but cannot type-check,
@@ -1060,6 +1090,19 @@ export function docsCheckPreflight(root, exists = existsSync) {
     return { ok: true };
   }
   return { ok: false, reason: 'node_modules/marked/package.json is absent; run npm ci to restore it' };
+}
+
+/**
+ * Preflight check that the hermetic vitest runner's binary is installed —
+ * the same `node_modules/vitest/vitest.mjs` scripts/test-ci.mjs spawns.
+ * An incomplete install must skip the changed-unit-test run, never fail
+ * it: the typecheck and lint steps already report the same missing tree.
+ */
+export function vitestPreflight(root, exists = existsSync) {
+  if (exists(resolve(root, 'node_modules/vitest/vitest.mjs'))) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'node_modules/vitest/vitest.mjs is absent; run npm ci to restore it' };
 }
 
 /** Probe for a working python3; the fleet's dispatcher and bridge tooling are Python. */
@@ -4227,6 +4270,23 @@ async function main() {
     console.log('PASS repo node tests skipped: no script-tree or repo suite change');
   } else if (!run('repo node tests', '--test', repoNodeTests, 600)) {
     console.error('A repo *.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
+  }
+  if (selection.changedUnitTestFiles.length === 0) {
+    console.log('PASS changed unit tests skipped: no changed vitest unit-lane suite');
+  } else {
+    const vitest = vitestPreflight(root);
+    if (!vitest.ok) {
+      console.log(`SKIP changed unit tests: ${vitest.reason}; Merge Gate runs them on CI`);
+    } else {
+      const unitFiles = selection.changedUnitTestFiles;
+      const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
+      if (unitFiles.length > runFiles.length) {
+        console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
+      }
+      if (!run('changed unit tests', 'scripts/test-ci.mjs', runFiles, 600)) {
+        console.error('A changed vitest unit-lane suite failed — the same hermetic runner Merge Gate uses for the related-test step.');
+      }
+    }
   }
   const preflight = eslintPreflight(root);
   if (!preflight.ok) {

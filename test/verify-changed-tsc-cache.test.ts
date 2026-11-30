@@ -26,6 +26,12 @@ beforeAll(() => {
   for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'sync-candidate-version.mjs']) {
     writeFileSync(join(root, 'scripts', name), '');
   }
+  // verify-changed.mjs imports the lane membership sets from test/config/;
+  // a real checkout has them, so the fixture carries the same two files.
+  mkdirSync(join(root, 'test/config'), { recursive: true });
+  for (const name of ['realio-lane-membership.mjs', 'serial-cpu-lane-membership.mjs']) {
+    writeFileSync(join(root, 'test/config', name), readFileSync(resolve('test/config', name)));
+  }
   writeFileSync(join(root, '.gitignore'), '.ashlr-gate/\nnode_modules/\nshared/\n');
   writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion":3}');
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { tsBuildInfoFile: '.ashlr-gate/verify/backend.tsbuildinfo' } }));
