@@ -116,7 +116,9 @@ function bounded(value: unknown, max: number): value is string {
 
 export interface ParsedInbox {
   messages: InboxMessage[];
-  /** Original rows, including fields triage does not use. */
+  /** Original rows, including fields triage does not use; `id` carries the
+   * same canonical trimmed form `messages` reports, so a stored row and its
+   * message can never disagree about identity. */
   rows: Record<string, unknown>[];
 }
 
@@ -142,7 +144,7 @@ export function parseInboxDocument(value: unknown): ParsedInbox | null {
       body: row.body,
       ...(labels ? { labels } : {}),
     });
-    rows.push({ ...row });
+    rows.push({ ...row, id: row.id.trim() });
   }
   return { messages, rows };
 }
