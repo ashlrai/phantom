@@ -67,21 +67,21 @@ phm desktop install --rollback --apply              # explicitly switch back
 Flags may appear in any order. `--require-app` and `--to` require `--upgrade`;
 rollback accepts only optional `--apply`. Inspection downloads and verifies
 signed app and CLI artifacts into the private staging directory but changes no
-installation and never stops the resident. Equal versions report `current`;
-older candidates are refused. Apply requires Stop/drain and normal Quit of
-Phantom, verifies and smoke-tests the new CLI, then uses resident stop before an
-atomic managed-pointer switch. It keeps the previous release and records a
-private rollback journal. Rollback requires that journal's current release still
-matches the managed pointer; a successful rollback swaps the journal entries.
-Neither operation writes to `/Applications`, builds, signs or edits shell setup.
+installation and never stops the resident. Apply requires Stop/drain and the
+app to be closed. It verifies and smoke-tests the CLI, stops the resident, then
+updates the signed app and managed CLI together when an app is installed. If the
+CLI already matches the signed release but the app is older, apply repairs only
+the app. A failed transaction restores the prior pair when it can prove recovery
+is safe; otherwise it preserves the recovery evidence and keeps Stop engaged.
+The CLI-only rollback command requires a matching journal and holds if a native
+app is installed. Neither operation builds, signs or edits shell setup.
 
 The JSON `app.state` is `current` for the manifest's signed inventory,
 `update-available` for a different verified signed inventory (`native-signed-update`),
 `needs-owner` for an unverified identity (`app-identity-unverified`, including an
 ad-hoc signature), `absent` when no app is found, or `unknown` when not inspected.
-An owner must reinstall the signed Phantom.app for `needs-owner`; by default
-this does not block the CLI switch. `--require-app` holds on `needs-owner` or
-`absent` instead of silently treating an unverified app as updated.
+Upgrade holds on `needs-owner` rather than leaving an installed app behind.
+`--require-app` also holds on `absent`, even if the CLI version is current.
 
 Resident restart and any Touch ID grant stay with the owner. The plan includes
 `phm authority grant (Touch ID)` if the authority surface changed, before
@@ -89,7 +89,7 @@ Resident restart and any Touch ID grant stay with the owner. The plan includes
 labels, not automatically executed commands: use `phm authority grant` for the
 Touch ID ceremony and `phm authority resident start` only after owner confirmation.
 Upgrade uses resident stop with no confirmation and never grants or starts
-authority. A successful CLI switch does not claim native-app update or restart.
+authority. Updating or relaunching the app does not resume the fleet.
 
 Common `reason` codes (and `stop.reason` for drain state):
 
@@ -104,7 +104,8 @@ Common `reason` codes (and `stop.reason` for drain state):
 | `artifact-mismatch` | Downloaded size, digest or signature failed verification. |
 | `app-artifact` | Signed app verification, inventory or paired release record failed. |
 | `launcher-identity` | Candidate launcher differs from the running package's canonical launcher. |
-| `app-needs-owner` | `--require-app` found an absent or unverified app; install the signed app. |
+| `app-needs-owner` | An installed app was not verified, or `--require-app` found no app; install the signed app. |
+| `paired-rollback-required` | An installed app prevents CLI-only rollback; preserve the paired recovery evidence. |
 | `stop-required` / `drain-required` | Engage Stop, drain work and close Phantom normally before applying. |
 | `smoke-failed` | Previous/candidate CLI version smoke failed; no pointer switch accepted. |
 | `resident-stop-failed` | Resident stop failed; current pointer was not switched. |
@@ -154,7 +155,7 @@ For routine drift detection, `node scripts/sync-candidate-version.mjs --check`
 uses the root package version as the expected value; writing still requires an
 explicit version.
 
-This source tree targets version 3.30.72; check canonical release availability and exact matching assets before installation.
+This source tree targets version 3.30.104; check canonical release availability and exact matching assets before installation.
 
 Canonical releases use `ashlrai/phantom` and `@ashlr/phantom`.
 Its fixed discovery endpoint is
@@ -227,18 +228,34 @@ checks passing. The 3.25.2 release fixes those predicates; see the
 The paired release manifest binds one macOS arm64 app archive to its original qualified npm archive. An existing 3.25.1 app has an inert updater and requires a qualified manual installation of 3.25.3 before it can use this flow. The compatibility bridge reads the closed legacy and canonical Phantom profiles; it does not rename the repository or package itself. Feed publication alone does not enable automatic updates or approve changed authority.
 
 In the updated desktop, the top bar shows native update status. Expand it to
-turn **Automatic updates** on or off, see verified download progress, or refresh
-status. Preparing a download is separate from installing it. Installation requires
-local work to be idle, the fleet stopped, and a normal **Quit**. Closing a window
-only hides the app and does not install an update. Unknown activity holds the
-update; the updater never stops work or clears Stop on your behalf.
+see the details. Agents and operators can read the same last observation with
+`phm desktop update status --json` or the read-only `fleet_desktop_update_status`
+MCP tool. Older apps that do not publish this observation report it as
+unavailable; the read does not start an update. A staged update waiting for
+Stop or idle work is rechecked every 30 seconds.
 
-Automatic installation requires a current, active grant with the same authority
-surface. Changed authority, missing or expired grants hold installation for the
-existing manual approval workflow. Settings and accounts stay in their existing
-locations. Installation does not restart the resident fleet. On the next launch,
-Phantom independently checks installed app and CLI bytes before reporting an
-update as installed; a saved success receipt alone is insufficient.
+For a managed install, run `~/.local/bin/phm authority resident start` from
+the managed CLI. That command still requires authority admission and owner
+confirmation. It registers the verified managed release rather than an
+alternate CLI. `phm authority resident status --json` reports registration
+drift and observed Homebrew global copies without modifying them.
+
+The update panel can turn **Automatic updates** on or off, see verified download progress, or refresh
+status. Before attempting handoff, the updater asks the managed CLI to download
+and verify the signed CLI archive and check the staged app. After Stop is
+engaged and local work is idle, the updater verifies the handoff and quits and
+relaunches Phantom without an owner click. Unknown activity holds the update
+with a fixed reason code in Settings; the updater never clears Stop.
+
+While the update details are open, Settings refreshes the public release and
+feed observation every 15 seconds. A feed-ready observation is not installation
+admission; the native updater still verifies the signed release and artifacts.
+
+Installation does not require a standing grant or Touch ID and does not restart
+the resident fleet. Changed authority still requires grant re-approval before
+resuming the fleet. Settings and accounts stay in their existing locations.
+On the next launch Phantom checks installed app and CLI bytes before reporting
+success; a saved receipt alone is insufficient.
 
 The desktop bridge exposes only `updates.getState()` and `updates.refresh()`
 (status observation), plus the boolean `automaticUpdates` preference. Native
@@ -946,13 +963,16 @@ asks you to paste them:
    The script (`shell_contract.rs`) runs before any page script and sets
    `window.__ASHLR_TOKENS__ = Object.freeze({ readToken, token })`, guarded by
    `window.location.origin === "http://127.0.0.1:7777"`. Values are JSON-encoded
-   into a config object, never interpolated. `SessionGate` reads the global to
-   establish the read session; the mutation dialog uses `token`.
+   into a config object, never interpolated. The console gets the current
+   pair from the `desktop_session_tokens` IPC command before exchanging the
+   read token for its cookie and keeping the mutation token in memory.
+   It uses the same command after a reload, on a 401, and when the sidecar
+   announces a restart. The injected snapshot is a fallback for older hosts.
 4. Fallbacks: if the bundled CLI exits before printing the record (no `verse`
    command yet) the app retries once with
    `ashlr serve --port 7777 --allow-dispatch --json`. If the server is listening
-   but never printed a record, the window opens token-less and the SessionGate
-   prompts as usual. If nothing is listening at all, the launch window shows the
+   but never printed a record, the window shows a reconnect action instead of
+   asking for a token. If nothing is listening at all, the launch window shows the
    timeout state rather than a spinner.
 
 ---
@@ -960,8 +980,9 @@ asks you to paste them:
 ## Security posture
 
 - The Verse window only ever loads `http://127.0.0.1:7777` — no remote origins.
-- Tokens reach the page only through the origin-gated initialization script
-  above; they are never logged, persisted, or emitted as events.
+- Tokens reach only the trusted loopback origin; the session IPC is also
+  restricted to the main and Owner Assist windows. They are never logged,
+  persisted, or emitted as events.
 - CSP restricts `default-src`, `connect-src`, `script-src`, `style-src`,
   `img-src`, and `font-src` to `self` and `http://127.0.0.1:7777`.
 - `shell.open` is not granted to any page. The one Rust-side use is the
@@ -1050,7 +1071,7 @@ node desktop/scripts/prepare-sidecar.mjs    # → desktop/src-tauri/binaries/ash
 npm --prefix desktop run build
 ```
 
-The native app icon is generated from the tracked Phantom ghost SVG on the existing rounded-square canvas. The five bundle icon outputs are generated locally, not checked in; the monochrome `tray.png` remains a separate tracked template icon. See [icon generation and provenance](src-tauri/icons/PLACEHOLDER.md). This artwork change preserves the stable `ai.ashlr.desktop` bundle identifier and signing identity.
+The native app icon is generated from the official Phantom workbench P. The release workflow regenerates the bundle icons, and the monochrome `tray.png` is a separately generated template of the same mark. See [icon generation and provenance](src-tauri/icons/PLACEHOLDER.md). The stable `ai.ashlr.desktop` bundle identifier and signing identity are unchanged.
 
 Timing on this Mac: about 6 minutes cold (the release profile is `lto = true`,
 `codegen-units = 1`, `panic = "abort"`), about 90 seconds when only the bundling
@@ -1459,9 +1480,10 @@ Run `npm run icons` from `desktop/`.
 Tauri's build script requires the sidecar to be staged even for a type-check.
 Run `node desktop/scripts/prepare-sidecar.mjs` from the repo root.
 
-**Window opens on the SessionGate asking for a token**
+**Window asks to reconnect to the local server**
 The sidecar did not print its startup record, or you adopted a server this app
-did not start. The fallback order is `ashlr verse` → `ashlr serve --allow-dispatch`.
+did not start. Stop a separately started server and reopen Phantom to let it
+issue a new session. The fallback order is `ashlr verse` → `ashlr serve --allow-dispatch`.
 
 **Copy/paste does nothing in the composer**
 That was the symptom of a missing Edit menu. If it recurs, the menu bar failed

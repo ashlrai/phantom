@@ -33,7 +33,8 @@ export interface DotEvidencePacket {
   };
   tailnet: Unavailable | { self: string; peers: { name: string; os: string; online: boolean | 'unknown'; ageSeconds: number | 'unknown' }[] };
   claims: Unavailable | { claims: { id: string; repo: string; task: string; agent: string; expiresAt: string; state: WorkItemState }[] };
-  slack: Unavailable | { counts: SlackRequestTraceRead['counts']; sources: SlackRequestTraceRead['sources'] };
+  slack: Unavailable | { counts: SlackRequestTraceRead['counts']; sources: SlackRequestTraceRead['sources'];
+    journalProjectionOmitted?: true };
   bridge: { owner: string; transport: DotEvidenceDeps['transport'] };
   missing: string[];
 }
@@ -82,7 +83,8 @@ export function buildDotEvidencePacket(deps: DotEvidenceDeps): DotEvidencePacket
   const slack = guard('slack-trace-unreadable', () => {
     const s = deps.readSlack();
     if (s.sources.journal === 'degraded' || s.sources.sends === 'degraded') return null;
-    return { counts: s.counts, sources: s.sources };
+    return { counts: s.counts, sources: s.sources,
+      ...(s.journalProjectionOmitted === true ? { journalProjectionOmitted: true as const } : {}) };
   });
 
   let owner = 'unknown';

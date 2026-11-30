@@ -14,7 +14,7 @@ async function request(api: ReturnType<typeof createFleetRunsApi>, url: string, 
   const req = Readable.from(method === 'POST' ? [JSON.stringify(body)] : []) as unknown as IncomingMessage;
   req.url = url; req.method = method; req.headers = { 'content-type': 'application/json', 'x-ashlr-token': 'test-token' };
   let status = 0; let wire: unknown;
-  const res = { headersSent: false, writeHead(code: number) { status = code; this.headersSent = true; },
+  const res = { headersSent: false, writeHead(this: { headersSent: boolean }, code: number) { status = code; this.headersSent = true; },
     end(text: string) { wire = JSON.parse(text); } } as unknown as ServerResponse;
   const ctx = { token: 'test-token', allowDispatch } as VerseApiContext;
   const handled = await api(ctx, req, res, url.split('?')[0]!, method);
@@ -83,6 +83,18 @@ describe('inbox read query and projection', () => {
     ] }, { limit: 50, source: null, contains: 'ONE' });
     expect(result?.entries.map(item => item.text)).toEqual(['one']);
   });
+  it('passes the reader tail claim through and reports coverage only when the page hides rows', () => {
+    const windowed = projectInboxRead({ ...raw, tailTruncated: true }, { limit: 2, source: null });
+    expect(windowed).toMatchObject({ tailTruncated: true, matched: 3, omitted: 1 });
+    // matched counts the filter-passing window, not the raw row count: the
+    // desktop entry still counts here because no source filter was applied.
+    const filtered = projectInboxRead({ ...raw, tailTruncated: true }, { limit: 1, source: 'telegram' });
+    expect(filtered).toMatchObject({ tailTruncated: true, matched: 2, omitted: 1 });
+    const whole = projectInboxRead(raw, query);
+    expect(whole?.matched).toBeUndefined();
+    expect(whole?.omitted).toBeUndefined();
+    expect(whole?.tailTruncated).toBeUndefined();
+  });
   it('scrubs secrets, rejects paths in all fields and invalid reader envelopes', () => {
     const result = projectInboxRead({ sourceState: 'missing', entries: [
       { ...entry('ok'), text: 'Bearer abcdefghijklmnopqrstuvwxyz0123456789' },
@@ -103,7 +115,7 @@ describe('fleet inbox read route', () => {
     expect(await request(api, INBOX)).toMatchObject({ handled: true, status: 200, wire: { limit: 50, source: null, entries: [entry('old', 'telegram'), entry('middle', 'desktop'), entry('new')] } });
     expect((await request(api, INBOX + '?limit=2')).wire).toMatchObject({ entries: [entry('middle', 'desktop'), entry('new')] });
     expect((await request(api, INBOX + '?source=Telegram')).wire).toMatchObject({ entries: [entry('old', 'telegram'), entry('new')] });
-    expect(readInbox.mock.calls.map(args => args[0])).toEqual([200, 200, 200]);
+    expect(readInbox.mock.calls.map(args => args[0])).toEqual([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]);
   });
   it('reads with the shared filters composed into one window', async () => {
     const timed = (at: string, source: string, priority: string | null, text: string) => ({ at, source, priority, text });
@@ -118,7 +130,7 @@ describe('fleet inbox read route', () => {
     const search = '?source=mobile&priority=P0&contains=match&after=2026-10-31T04:12:00Z&before=2026-10-31T04:17:00Z&limit=5';
     expect(await request(api, INBOX + search)).toMatchObject({ handled: true, status: 200, wire: { entries: [
       { at: '2026-10-31 00:13', text: 'first match' }, { at: '2026-10-31 00:14', text: 'second match' }] } });
-    expect(readInbox).toHaveBeenCalledWith(200);
+    expect(readInbox).toHaveBeenCalledWith(Number.MAX_SAFE_INTEGER);
   });
   it.each(['limit=0', 'limit=201', 'limit=abc', 'source=a%2Fb', 'priority=P9', 'after=soon', 'before=2026-10-31T04:12:00Z&after=2026-10-31T04:17:00Z', 'contains=%20'])('rejects %s before reading', async search => {
     const readInbox = vi.fn(async () => raw);

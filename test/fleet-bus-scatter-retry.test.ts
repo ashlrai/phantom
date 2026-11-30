@@ -14,7 +14,7 @@ const envelope = (id: string, to = `agent-${id}`): BusEnvelope =>
   ({ id, from: 'planner', to, priority: 'P2', ttl: 60000, body: { text: `work-${id}` } });
 const replyFor = (request: BusEnvelope, id = `reply-${request.id}`): BusEnvelope =>
   ({ id, from: request.to, to: request.from, priority: 'P2', ttl: 60000, body: { inReplyTo: request.id, note: 'done' } });
-const reportRow = (env: BusEnvelope, outcome: string, result: unknown = null): Record<string, unknown> =>
+const reportRow = (env: BusEnvelope, outcome = 'timeout', result: unknown = null): Record<string, unknown> =>
   ({ id: env.id, from: env.from, to: env.to, priority: env.priority, ttl: env.ttl, outcome, result });
 const postedResult = (env: BusEnvelope, cursor: number): Record<string, unknown> =>
   ({ schema: 'fleet.bus-request.v1', correlation: 'untrusted-routing-only',
@@ -38,7 +38,7 @@ function setup(requests: BusEnvelope[] = [a, b]) {
   const run = async (args: string[] = [], deps: Parameters<typeof cmdFleetBusScatterRetry>[2] = {}) => {
     const code = await cmdFleetBusScatterRetry(['--file', file, '--report', reportPath, '--json', ...args],
       options, { ...deps, output });
-    return { code, report: JSON.parse(String(output.mock.lastCall![0])) as Record<string, never> };
+    return { code, report: JSON.parse(String(output.mock.lastCall![0])) as Record<string, any> };
   };
   const inbox = join(options.root, 'bus-inbox');
   const rows = (): BusInboxReceipt[] => (existsSync(join(inbox, 'messages.json'))
@@ -138,6 +138,30 @@ it('rejects bad flags and unreadable inputs before any work', async () => {
   }
 });
 
+it('frames the replies this run collects and refuses bad cli names', async () => {
+  const h = setup();
+  const postA = appendBusInbox(a, h.options), postB = appendBusInbox(b, h.options);
+  if (postA.status !== 'posted' || postB.status !== 'posted') throw new Error('seed posts failed');
+  h.writeReport(reportDoc([
+    reportRow(a, 'timeout', postedResult(a, postA.cursor)),
+    reportRow(b, 'timeout', postedResult(b, postB.cursor)),
+  ]));
+  // The reply lands after the first run gave up; the retry's repost dedupes
+  // and its wait picks the retained reply up, exactly like the test above.
+  expect(appendBusInbox(replyFor(b), h.options).status).toBe('posted');
+  const { code, report } = await h.run(['--apply', '--timeout-ms', '4000', '--frame', 'claude']);
+  expect(code).toBe(1);
+  expect(report.requests.map((row: { id: string; outcome: string }) => [row.id, row.outcome]))
+    .toEqual([['req-a', 'timeout'], ['req-b', 'replied']]);
+  expect(report.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+  expect(report.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+  expect(report.framed).toContain('id=reply-req-b');
+  expect(report.framed).not.toContain('id=reply-req-a');
+  // A cli name outside the session set is invalid input before any work.
+  expect(await cmdFleetBusScatterRetry(['--file', h.file, '--report', h.reportPath, '--frame', 'not-a-cli'],
+    h.options, { output: h.output })).toBe(2);
+});
+
 it('previews the retry selection without posting anything', async () => {
   const h = setup();
   h.writeReport(await scatterBusRequests([a, b], 2000, 2, h.options));
@@ -182,7 +206,7 @@ it('caps the shared wait at the receipt-bound remaining life', async () => {
   const code = await cmdFleetBusScatterRetry(
     ['--file', h.file, '--report', h.reportPath, '--apply', '--timeout-ms', '60000', '--json'],
     { root: h.options.root, now: () => receivedAt + 2000 }, { append, output: h.output });
-  const report = JSON.parse(String(h.output.mock.lastCall![0])) as Record<string, never>;
+  const report = JSON.parse(String(h.output.mock.lastCall![0])) as Record<string, any>;
   expect(code).toBe(1);
   expect(report.retained).toEqual(['req-a']);
   expect(report.retried).toEqual(['req-b']);

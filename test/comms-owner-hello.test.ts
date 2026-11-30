@@ -48,11 +48,11 @@ describe('sendOwnerHello', () => {
     const first = await sendOwnerHello(options);
     expect(first.status).toBe('sent');
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ channel: 'telegram', text: 'Leader is live here, reply to talk to me.', ownerId: 'telegram:owner-test-1', idempotencyKey: 'hello-telegram-v1:telegram' });
+    expect(sent[0]).toMatchObject({ channel: 'telegram', text: 'Leader is live here, reply to talk to me.', ownerId: 'telegram:owner-test-1', idempotencyKey: expect.stringMatching(/^hello-telegram-v2-[a-f0-9]{40}:telegram$/) });
     expect(OWNER_HELLO_TEXT).toBe(sent[0]!.text);
     const thread = readOwnerThread(options);
     expect(thread.messages).toHaveLength(1);
-    expect(thread.messages[0]).toMatchObject({ direction: 'outbound', senderId: 'leader', channel: 'telegram', fanout: ['telegram'], idempotencyKey: 'hello-telegram-v1' });
+    expect(thread.messages[0]).toMatchObject({ direction: 'outbound', senderId: 'leader', channel: 'telegram', fanout: ['telegram'], idempotencyKey: expect.stringMatching(/^hello-telegram-v2-[a-f0-9]{40}$/) });
     expect(thread.messages[0]!.replyTo).toBeUndefined();
 
     const second = await sendOwnerHello(options);
@@ -110,7 +110,7 @@ describe('sendOwnerHello', () => {
     await sendOwnerHello(options);
     const page = listBusInboxAfter(0, 50, { root: options.busRoot, now: options.now });
     if (page.status !== 'ok') throw new Error('bus unavailable');
-    const mirrored = page.messages.filter(post => post.envelope.id === 'ot-hello-imessage-v1');
+    const mirrored = page.messages.filter(post => post.envelope.id.startsWith('ot-hello-imessage-v2-'));
     expect(mirrored).toHaveLength(1);
     expect(JSON.stringify(mirrored[0])).not.toContain('Leader is live');
     expect(mirrored[0]!.envelope.body).toMatchObject({ redacted: true });

@@ -38,7 +38,7 @@ it('compares equivalent zoned instants strictly before intersecting source and l
     heading('2026-10-31 00:16', 'MOBILE', 'second matching'),
     heading('2026-10-31 00:16', 'mobile', 'last matching'),
   ].join(''));
-  const expected = { code: 0, body: { sourceState: 'healthy', omittedUndated: 0, entries: [
+  const expected = { code: 0, body: { sourceState: 'healthy', omittedUndated: 0, matched: 3, omitted: 1, entries: [
     { at: '2026-10-31 00:16', source: 'MOBILE', priority: 'P1', text: 'second matching' },
     { at: '2026-10-31 00:16', source: 'mobile', priority: 'P1', text: 'last matching' },
   ] } };

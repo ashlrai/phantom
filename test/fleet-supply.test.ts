@@ -80,7 +80,27 @@ describe('cmdFleetSupply', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetSupply(['--help'])).toBe(0);
     expect(log.mock.calls[0]![0]).toContain('Usage: ashlr fleet supply');
-    for (const bad of [['--bogus'], ['--json', '--json'], ['x']]) expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
+    // Both modes are named: the batch report and the --lane/--n work mode.
+    expect(log.mock.calls[0]![0]).toContain('--lane <lane> --n <N>');
+    expect(await cmdFleetSupply(['--bogus'], reader([]), now)).toBe(2);
+    expect(err.mock.calls.at(-1)![0]).toContain('--lane <lane> --n <N>');
+    for (const bad of [['--json', '--json'], ['x']]) expect(await cmdFleetSupply(bad, reader([]), now)).toBe(2);
     expect(err).toHaveBeenCalled();
+  });
+
+  it('routes --flag=value spellings to the work mode', async () => {
+    // Each of these fails the work parser's own validation before any source
+    // read, so reaching the work usage — never the batch usage — proves the
+    // '=' forms delegated exactly like the space forms do.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const args of [
+      ['--lane=codex-personal', '--n=0'],
+      ['--lane=codex-personal', '--n='],
+      ['--n=5'],
+      ['--lane', 'codex-personal', '--n=abc'],
+    ]) {
+      expect(await cmdFleetSupply(args, reader([]), now)).toBe(2);
+    }
+    for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply --lane <lane>');
   });
 });

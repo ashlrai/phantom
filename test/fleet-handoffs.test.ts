@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listHandoffFiles } from '../src/core/fleet/handoff-files.js';
+import { listHandoffFiles, readHandoffFiles } from '../src/core/fleet/handoff-files.js';
 import { createFleetHandoffsApi, VERSE_FLEET_HANDOFFS_PATH as PATH } from '../src/core/verse/fleet-handoffs-api.js';
 import type { ApiModule } from '../src/core/verse/api-modules.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
@@ -23,7 +23,7 @@ async function tmp(): Promise<string> {
 
 async function call(api: ApiModule, method = 'GET', url = PATH, allowDispatch = true) {
   let status = 404, text = '';
-  const req = Object.assign(new PassThrough(), { url, method }) as IncomingMessage;
+  const req = Object.assign(new PassThrough(), { url, method }) as unknown as IncomingMessage;
   const res = { writeHead(code: number) { status = code; return this; }, end(body: string) { text = body; } } as unknown as ServerResponse;
   const handled = await api({ cfg: {}, allowDispatch } as VerseApiContext, req, res, url, method);
   return { handled, status, text, body: text ? JSON.parse(text) : null };
@@ -83,6 +83,13 @@ describe('listHandoffFiles', () => {
     expect(rows.map(row => row.name)).not.toContain('f004.md');
     expect(rows[0].name).toBe('f204.md');
     expect(rows[199].name).toBe('f005.md');
+    // The cap is reported, never silent: matched counts every eligible file
+    // before the slice and omitted is exactly what the page does not return.
+    const read = await readHandoffFiles(root);
+    expect(read.state).toBe('complete');
+    expect(read.matched).toBe(205);
+    expect(read.omitted).toBe(5);
+    expect(read.handoffs).toHaveLength(200);
   });
 
   it('scrubs a secret-shaped string from the preview', async () => {
@@ -111,6 +118,7 @@ describe('GET /api/verse/fleet/handoffs', () => {
     expect(r.body.v).toBe(1);
     expect(r.body.observedAt).toBe(NOW.toISOString());
     expect(r.body.state).toBeUndefined();
+    expect(r.body.coverage).toEqual({ matched: 1, omitted: 0 });
     expect(r.body.handoffs).toHaveLength(1);
     expect(r.body.handoffs[0]).toMatchObject({ folder: 'inbox', name: 'hello.md', size: 'a handoff note'.length, preview: 'a handoff note' });
     expect(Number.isNaN(Date.parse(r.body.handoffs[0].modifiedAt))).toBe(false);
@@ -120,15 +128,36 @@ describe('GET /api/verse/fleet/handoffs', () => {
   it('reports a missing handoff directory as state absent, not zero handoffs', async () => {
     const r = await call(createFleetHandoffsApi({ runsDir: await tmp(), now: () => NOW }));
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ v: 1, observedAt: NOW.toISOString(), handoffs: [], state: 'absent' });
+    // Absent is a verified-empty read: matched 0 is a fact, not an unknown.
+    expect(r.body).toEqual({ v: 1, observedAt: NOW.toISOString(), handoffs: [], state: 'absent',
+      coverage: { matched: 0, omitted: 0 } });
   });
 
-  it('reports a failed read as unavailable with an empty list', async () => {
+  it('reports a failed read as unavailable with an empty list and unknown coverage', async () => {
     const root = await tmp();
     await mkdir(join(root, 'handoff'));
     const r = await call(createFleetHandoffsApi({ runsDir: root, now: () => NOW, list: async () => { throw new Error('EIO /secret/path'); } }));
-    expect(r.body).toEqual({ v: 1, observedAt: NOW.toISOString(), handoffs: [], state: 'unavailable' });
+    expect(r.body).toEqual({ v: 1, observedAt: NOW.toISOString(), handoffs: [], state: 'unavailable',
+      coverage: { matched: null, omitted: null } });
     expect(r.text).not.toContain('/secret/path');
+  });
+
+  it('reports the per-folder cap as coverage on a complete read', async () => {
+    const root = await tmp();
+    const inbox = join(root, 'handoff', 'inbox');
+    await mkdir(inbox, { recursive: true });
+    const base = new Date('2026-11-01T00:00:00.000Z');
+    for (let i = 0; i < 205; i += 1) {
+      const name = join(inbox, `f${String(i).padStart(3, '0')}.md`);
+      await writeFile(name, `file ${i}`);
+      const at = new Date(base.getTime() + i * 1000);
+      await utimes(name, at, at);
+    }
+    const r = await call(createFleetHandoffsApi({ runsDir: root, now: () => NOW }));
+    expect(r.status).toBe(200);
+    expect(r.body.state).toBeUndefined();
+    expect(r.body.handoffs).toHaveLength(200);
+    expect(r.body.coverage).toEqual({ matched: 205, omitted: 5 });
   });
 
   it('404s without dispatch', async () => {

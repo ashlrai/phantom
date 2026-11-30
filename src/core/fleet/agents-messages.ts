@@ -5,7 +5,8 @@
  * `phm messages` uses (agent-messages.ts: scrubbed one-line summaries, capped at
  * 160 characters), filtered by the map's agent-to-agent rule (fleet-edges.ts)
  * and by the same filter vocabulary `phm messages` parses — kind, priority,
- * job, thread, channel, contains, from/exclude-from, in-reply-to, id, agent/with —
+ * job, thread, channel, topic, contains, from/exclude-from, in-reply-to, id,
+ * body-kind, to, agent/with —
  * with each sender and recipient resolved to the node id `phm map` draws
  * (map-edges.ts: `leader`, `lane:<name>`, `job:<id>`). An agent the map does not
  * draw reads "unknown"; its routing label stays in `fromName` / `toName`.
@@ -59,6 +60,8 @@ export interface AgentsMessages {
   pairs: AgentsMessagePair[] | null;
   /** Messages the filters kept before `limit`; null when unknown. */
   matched: number | null;
+  /** Matched messages beyond the shown page (`matched` minus `messages.length`); null when `matched` is null. */
+  omitted: number | null;
   skipped: number;
 }
 
@@ -66,8 +69,9 @@ export interface AgentsMessages {
 export interface AgentsMessagesFlags {
   since?: string; before?: string; limit?: string;
   agent?: string; with?: string; kind?: string; priority?: string; job?: string;
-  thread?: string; channel?: string; contains?: string;
-  from?: string; excludeFrom?: string; inReplyTo?: string; id?: string;
+  thread?: string; channel?: string; topic?: string; contains?: string;
+  from?: string; excludeFrom?: string; inReplyTo?: string; id?: string; bodyKind?: string; to?: string;
+  result?: string;
 }
 /** Pure: the matched agent messages in, map-node rows and per-pair weights out. Same rows and clock, same JSON. */
 export function buildAgentsMessages(scan: { source: AgentsMessages['source']; matched: readonly AgentMessage[]; skipped?: number },
@@ -75,7 +79,7 @@ export function buildAgentsMessages(scan: { source: AgentsMessages['source']; ma
   const head = { schema: 'agents.messages.v1' as const, version: 1 as const, generatedAt: new Date(now).toISOString(),
     since: new Date(query.since).toISOString(), source: scan.source };
   const skipped = scan.skipped ?? 0;
-  if (scan.source === 'unavailable') return { ...head, messages: null, pairs: null, matched: null, skipped };
+  if (scan.source === 'unavailable') return { ...head, messages: null, pairs: null, matched: null, omitted: null, skipped };
   const node = (name: string, lane: string | null) => mapEdgeAgent({ name, lane }).node ?? UNKNOWN_NODE;
   const all: AgentsMessage[] = scan.matched.map(m => ({
     at: m.ts, from: node(m.from.name, m.from.lane), to: node(m.to.name, m.to.lane), kind: m.kind, summary: m.summary,
@@ -90,7 +94,8 @@ export function buildAgentsMessages(scan: { source: AgentsMessages['source']; ma
     if (pair.recent.length < AGENTS_MESSAGES_RECENT) pair.recent.push({ at: m.at, kind: m.kind, summary: m.summary });
     pairs.set(key, pair);
   }
-  return { ...head, messages: all.slice(0, query.limit ?? AGENTS_MESSAGES_DEFAULT_LIMIT), pairs: [...pairs.values()], matched: all.length, skipped };
+  const shown = all.slice(0, query.limit ?? AGENTS_MESSAGES_DEFAULT_LIMIT);
+  return { ...head, messages: shown, pairs: [...pairs.values()], matched: all.length, omitted: all.length - shown.length, skipped };
 }
 
 /**
@@ -110,8 +115,9 @@ export function parseAgentsMessagesQuery(input: AgentsMessagesFlags, now: number
   }
   const shared = parseAgentMessagesQuery({
     agent: input.agent, with: input.with, kind: input.kind, priority: input.priority, job: input.job,
-    thread: input.thread, channel: input.channel, contains: input.contains,
-    from: input.from, excludeFrom: input.excludeFrom, inReplyTo: input.inReplyTo, id: input.id, limit: input.limit,
+    thread: input.thread, channel: input.channel, topic: input.topic, contains: input.contains,
+    from: input.from, excludeFrom: input.excludeFrom, inReplyTo: input.inReplyTo, id: input.id,
+    bodyKind: input.bodyKind, to: input.to, result: input.result, limit: input.limit,
   }, now);
   if (!shared.ok) return shared;
   return { ok: true, query: { ...shared.query, since, before, limit: shared.query.limit ?? AGENTS_MESSAGES_DEFAULT_LIMIT } };
