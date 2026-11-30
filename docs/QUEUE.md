@@ -724,9 +724,13 @@ tick's configured target, its effective launch target when valid, and any
 valid lower target in the current `queue/slots.json`. A target increase takes
 effect only after the dispatcher reports it.
 Both the planning read of eligible READY rows and the locked re-hint pass
-require an admitting dispatcher snapshot. If the embedded admission record
-includes `ts`, it must match the snapshot's `last_tick`. On a mismatch the
-advisory plan falls back to dispatcher queue counts and the Leader leaves the
+require an admitting dispatcher snapshot: the embedded admission record's
+`admit`/`decision` pair must be consistent, and only an explicit admit —
+`admit: true` or `decision: "admit"` — unlocks the read. If the record
+includes `ts`, it must match the snapshot's `last_tick`. On a mismatch, a
+contradictory verdict or a missing admit verdict the advisory plan supplies
+no queue-demand evidence — `queued_jobs` stays unknown rather than trusting
+dispatcher counts that can include parked work — and the Leader leaves the
 ready file untouched. Older snapshots may omit `admission.ts`.
 The Leader only edits the existing `queue/ready.tsv` under the dispatcher
 and ready-file locks; it leaves held, parked, retired, exclusive and legacy
