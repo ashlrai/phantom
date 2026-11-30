@@ -588,11 +588,13 @@ describe('phm comms-agent', () => {
     expect(await cmdCommsAgent(['status', '--dir', runsDir, '--json'])).toBe(0);
     const snapshot = JSON.parse(status.lines.at(-1) ?? '{}') as {
       drafts: number | null;
-      skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null };
+      ownerNotices: number | null;
+      skipped: { drafts: number | null; sendLog: number | null; runJournal: number | null; ownerNotices: number | null };
     };
     status.restore();
     expect(snapshot.drafts).toBe(1);
-    expect(snapshot.skipped).toEqual({ drafts: 1, sendLog: 0, runJournal: 0 });
+    expect(snapshot.ownerNotices).toBe(0);
+    expect(snapshot.skipped).toEqual({ drafts: 1, sendLog: 0, runJournal: 0, ownerNotices: 0 });
 
     // The drafts read and its --frame tail carry the same verified count.
     const page = capture();
