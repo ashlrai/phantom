@@ -96,6 +96,14 @@ A proposal earns credit only from a metric it declares up front:
   under the same standing confinement, a phase re-measured only when its
   commit moved or it still scores unknown past a 24-hour retry window.
   Promotion stays manual: the pass records evidence, never gate decisions.
+* The built-in cloud improvement backlog
+  (`src/core/cloud/improvement-backlog.ts`) is the first in-repo source of
+  declared metrics: `server-slot-plurals` measures `slot-plural-literals`
+  through `scripts/metric-slot-plural-count.mjs`, a dependency-free node
+  runner that prints the `{"metric","value"}` contract as its last line.
+  A built-in item earns outcome credit only by declaring `metric` the same
+  way; its runner path must exist at both the merge base and the head, so a
+  metric script introduced by the same PR cannot measure its own base.
 * `phm improve outcomes` lists outcomes and compares proposers. Proposals
   chosen by the deterministic rules are the baseline; each exact engine/model
   pair is a fixed-model group. A rate or comparison needs at least three
