@@ -746,11 +746,14 @@ If the Markdown file is absent, the parser uses the lane column. If the file
 exists but cannot be read within the 32 MiB bound, tier depth is unknown.
 
 The Leader board estimates the number of conflicting PRs from rebase job IDs
-in `ready.tsv`. It includes parked rebase jobs, expands batches into their
-member PRs, and counts each PR once across job IDs. Queuegen's `-retry<N>`
-rebase retries resolve to their base job's PRs — a retry is the same
-conflict, not a new one. References in titles, prompts, and requirements do
-not contribute to the estimate.
+in `ready.tsv`. It includes ready, waiting, blocked, held and parked rebase
+jobs, and rows from exports without a status. It excludes in-flight and
+historical rows (`RUNNING`, `DONE`, `FINISHED`, `LANDED`, `MERGED`, `FAILED`,
+`CANCELLED`, `SPLIT-PARENT`, and the same words under `status=` or `state=`).
+It expands batches into their member PRs, and counts each PR once across job
+IDs. Queuegen's `-retry<N>` rebase retries resolve to their base job's PRs —
+a retry is the same conflict, not a new one. References in titles, prompts,
+and requirements do not contribute to the estimate.
 
 The board groups reported tiers by the [router tier vocabulary](#tier-values)
 after trimming whitespace and folding case, and also keeps the legacy `low`
