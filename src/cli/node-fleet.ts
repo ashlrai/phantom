@@ -246,6 +246,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       'The session expires 30 seconds after the last beat. Keep it live:',
       `  ${String(out['next'])}`,
       'This registry is local to this machine — the node sees only jobs enqueued on this computer; other machines cannot see it. A shared queue needs the SSH pool (docs/NODES.md; join commands: docs/AGENT-NETWORK.md).',
+      // The standalone join just proved this machine can hold a session; the
+      // guided exercise that follows — verify, enqueue, plan and pull a job on
+      // this computer — lives in add-a-computer.md, the doc this output's
+      // expiry and boundary lines were written from. Every other guide this
+      // reply cites (NODES.md, AGENT-NETWORK.md) is named inline; the
+      // first-run walkthrough is the one a new contributor needs and was the
+      // only one never pointed at from the CLI.
+      'Guided first-run walkthrough — verify, enqueue, plan and pull a job on this computer: docs/add-a-computer.md.',
     ];
     // A malformed local-lanes.json is a diagnostic, not a join failure: the
     // node joined without its lane caps, and the reply names the broken file.
