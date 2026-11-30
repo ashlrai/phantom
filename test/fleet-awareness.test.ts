@@ -359,6 +359,21 @@ test('a legacy completion without a claim-time host does not bias pool placement
   expect(f.plan()[0]?.nodeId).toBe('a-worker');
 });
 
+test('an idle pool sibling can pull while a worker on the same host holds a claim', () => {
+  const f = fixture();
+  const busy = f.add('worker-a', { hostId: 'mac', slots: 2 });
+  const idle = f.add('worker-b', { hostId: 'mac', slots: 2 });
+  const pull = (worker: typeof busy) => f.run('pull', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  f.enqueue('first');
+  expect(pull(busy)).toMatchObject({ pulled: true, job: { id: 'first' } });
+  f.enqueue('second');
+  expect(f.plan()[0]).toMatchObject({ jobId: 'second', nodeId: idle.nodeId });
+  expect(pull(idle)).toMatchObject({ pulled: true, job: { id: 'second' } });
+  f.enqueue('third');
+  expect(pull(busy).pulled).toBe(false);
+  expect(pull(idle).pulled).toBe(false);
+});
+
 test('a producer withdrawal is a fence, not latency evidence; accepted completions still count', () => {
   const f = fixture();
   const worker = f.add('worker', { hostId: 'mac', slots: 4 });
