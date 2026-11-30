@@ -2872,7 +2872,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     // The workflow can stop before starting other jobs. Its conclusion
     // still applies when every listed job reached a verdict. A failed
     // workflow without a failed job has an unexplained failure.
-    let incomplete = data.jobs.some(job => INCOMPLETE_CONCLUSIONS.has(job.conclusion)) ||
+    const incomplete = data.jobs.some(job => INCOMPLETE_CONCLUSIONS.has(job.conclusion)) ||
       (run.conclusion !== undefined && INCOMPLETE_CONCLUSIONS.has(run.conclusion)) ||
       (run.conclusion === 'failure' && !data.jobs.some(job => job.conclusion === 'failure'));
     const result: { conclusion: string; text: string }[] = [];
