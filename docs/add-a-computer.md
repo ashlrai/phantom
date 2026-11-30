@@ -93,7 +93,8 @@ against the caps a node advertises, so name the agent CLIs this computer can
 run — `codex`, `claude`, `aider`, `gemini`, `copilot`, `goose`, `droid` and the
 other measured harnesses — and a job that requires one routes here.
 `phm node capacity` measures this machine per harness and reports how many
-agent sessions each can start right now (unmeasured stays unknown).
+agent sessions each can start right now (unmeasured stays unknown); the
+document names this computer by the same sanitized hostname the join used.
 Either way, advertise only
 what this computer
 can actually do: jobs select nodes that advertise all their required

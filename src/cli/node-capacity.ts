@@ -13,7 +13,9 @@ export const NODE_CAPACITY_USAGE = `Usage: phm node capacity [--node <id>] [--ou
        phm node route --capacity <file> [--capacity <file>...] --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <provider[,provider]>] [--json]
 
 capacity measures this node (CPU, memory, swap, swap growth, per-harness session footprint)
-and prints agents runnable now per harness. --out writes the document atomically (mode 0600);
+and prints agents runnable now per harness. The document's node defaults to this
+computer's sanitized hostname — the same id a bare join advertises; --node
+overrides it. --out writes the document atomically (mode 0600);
 the previous document (default: --out) supplies swap growth and learned footprints.
 route scores (node, provider, model) per job from capacity documents, a cost/latency file
 and lane outcomes, and reports the fleet-wide runnable sessions per harness
@@ -23,6 +25,9 @@ and lane outcomes, and reports the fleet-wide runnable sessions per harness
 Both are local and read-only apart from --out: no network, no launches.`;
 
 const MAX_INPUT = 1024 * 1024;
+/** The node id shape a capacity document accepts — the same pattern
+ * parseNodeCapacityDoc and the --node flag already enforce. */
+const NODE_DOC_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,199}$/;
 
 function flagValues(args: string[], name: string): string[] {
   const out: string[] = [];
@@ -137,22 +142,29 @@ export function nodeCapacityText(doc: NodeCapacityDoc): string {
   ].join('\n');
 }
 
-export async function cmdNodeCapacity(args: string[]): Promise<number> {
+export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof measureNode } = {}): Promise<number> {
   const json = args.includes('--json');
   const problem = validate(args, ['--node', '--out', '--previous'], ['--json']);
   if (problem) return fail(json, 'capacity', `${problem}\n${NODE_CAPACITY_USAGE}`);
   const node = flagValues(args, '--node')[0];
-  if (node !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,199}$/.test(node)) return fail(json, 'capacity', 'invalid --node id');
+  if (node !== undefined && !NODE_DOC_ID.test(node)) return fail(json, 'capacity', 'invalid --node id');
   const out = flagValues(args, '--out')[0];
   const previousPath = flagValues(args, '--previous')[0] ?? out;
   let previous: NodeCapacityDoc | null = null;
   if (previousPath) previous = parseNodeCapacityDoc(await readJsonFile(previousPath).catch(() => null));
   let doc: NodeCapacityDoc;
   try {
-    const snapshot = await measureNode(node ? { node } : {});
+    const snapshot = await (deps.measure ?? measureNode)(node ? { node } : {});
     doc = computeNodeCapacity(snapshot, previous);
   } catch (error) {
     return fail(json, 'capacity', error instanceof Error ? error.message : 'capacity measurement failed', 1, 'error');
+  }
+  // A hostname that cannot form a node id (leading non-alphanumeric, empty)
+  // still yields a snapshot; refuse the way join does rather than writing or
+  // printing a document `phm node route` would reject as malformed. --node was
+  // held to this same id shape above, so only the hostname default reaches here.
+  if (!NODE_DOC_ID.test(doc.node)) {
+    return fail(json, 'capacity', 'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.');
   }
   if (out) {
     try { await writeCapacityDoc(out, doc); } catch { return fail(json, 'capacity', `could not write ${out}; check the directory exists and is writable`, 1, 'error'); }

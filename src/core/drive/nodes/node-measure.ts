@@ -72,7 +72,8 @@ export interface MeasureOptions {
   host?: MeasureHost;
   /** Node id written to the document; defaults to this host's sanitized
    * hostname — the same id `phm node join` assigns and the beat sample's
-   * hostId carries, so a capacity document names the node the registry knows. */
+   * hostId carries, `.local` suffix included, so a capacity document names
+   * the node the registry knows. */
   node?: string;
   /** CPU utilisation window. */
   cpuWindowMs?: number;

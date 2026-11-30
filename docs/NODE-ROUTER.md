@@ -819,8 +819,11 @@ phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
 `node` defaults to this host's sanitized hostname — the same id a bare
-`phm node join` assigns and the beat sample's `hostId` carries, so a route plan
-names the node the registry knows; pass `--node <id>` to name another.
+`phm node join` or pool join assigns and the beat sample's `hostId` carries,
+`.local` suffix included, so a route plan names the node the registry knows;
+pass `--node <id>` to name another. A hostname that cannot form a node id is
+refused with the `--node` fix rather than writing a document the router would
+reject.
 `--out` writes that bare document; `--json` prints it inside the standard
 command envelope (`schemaVersion` and `command` ahead of the document's own
 fields), so stdout saved to a file still parses as a capacity document —

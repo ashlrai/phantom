@@ -199,7 +199,7 @@ describe('measurement parsers (recorded host output)', () => {
     };
     const s = await measureNode({ host });
     // The join sanitization keeps `.local`: the capacity document names the
-    // same node id `phm node join` defaults to on this host.
+    // same node id `phm node join` and a pool join default to on this host.
     expect(s.node).toBe('MacBook-Pro-2.local');
     expect(s.processSource).toBe('pgrep+footprint');
     expect(s.sessions).toEqual([
@@ -243,6 +243,21 @@ describe('measurement parsers (recorded host output)', () => {
     const doc = computeNodeCapacity(s);
     expect(doc.per_harness_footprint.claude).toBeUndefined();
     expect(doc.agents_runnable_now.claude).toBeNull();
+  });
+
+  it('folds a spaced hostname into a valid node id instead of emitting one the router rejects', async () => {
+    // 'My MacBook Pro' used to reach the document verbatim — spaces are not in
+    // the node-id alphabet, so `phm node route` refused the file as malformed.
+    // The shared hostname fold makes it 'My-MacBook-Pro', matching join.
+    const host: MeasureHost = {
+      platform: 'linux', now: () => T0, hostname: () => 'My MacBook Pro.local', loadavg: () => [0, 0, 0],
+      totalmem: () => 16 * GIB, freemem: () => 8 * GIB, sleep: async () => {},
+      run: async () => null,
+      cpus: () => Array.from({ length: 8 }, () => ({ model: '', speed: 0, times: { user: 0, nice: 0, sys: 0, irq: 0, idle: 0 } })),
+    };
+    const s = await measureNode({ host });
+    expect(s.node).toBe('My-MacBook-Pro.local');
+    expect(parseNodeCapacityDoc(computeNodeCapacity(s))).not.toBeNull();
   });
 });
 
@@ -632,6 +647,28 @@ describe('phm node capacity / route CLI', () => {
     expect(parseNodeCapacityDoc(JSON.parse(readFileSync(join(dir, 'node-capacity.json'), 'utf8')))).toEqual(doc);
     mkdirSync(join(dir, 'taken'));
     await expect(writeCapacityDoc(join(dir, 'taken'), doc)).rejects.toThrow(/not a regular file/);
+  });
+
+  it('refuses a hostname that cannot form a node id, naming --node like join', async () => {
+    const { mkdtempSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeCapacity } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-refuse-'));
+    const out = join(dir, 'cap.json');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // '_hidden' survives the hostname fold but fails the document's leading
+      // alphanumeric rule — the same cause a bare join refuses by name.
+      const code = await cmdNodeCapacity(['--out', out, '--json'], { measure: async () => snap({ node: '_hidden' }) });
+      expect(code).toBe(2);
+    } finally { console.log = log; }
+    expect(JSON.parse(lines.at(-1)!).error.message).toContain('hostname cannot form a node id');
+    // The refusal lands before --out is written: no malformed document exists
+    // for `phm node route` to reject later.
+    expect(existsSync(out)).toBe(false);
   });
 
   it('routes from files and reports JSON', async () => {
