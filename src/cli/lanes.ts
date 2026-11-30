@@ -117,7 +117,7 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
   if (args[0] === 'held') {
     const flags = args.slice(1);
     if (flags.some(x => x !== '--json') || flags.length > 1) { console.error(USAGE); return 2; }
-    const report = computeLanesHeld(await readDispatchEventsLog().catch(() => null), Date.now());
+    const report = computeLanesHeld(await readDispatchEventsLog(runsDir).catch(() => null), Date.now());
     if (flags.length) console.log(JSON.stringify(sanitizePublicJson(report)));
     else for (const line of lanesHeldLines(report)) console.log(line);
     return 0;
