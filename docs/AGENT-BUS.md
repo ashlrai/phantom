@@ -975,7 +975,7 @@ terminal `outcome`, the safe `cursor` resume point and a 200-record bound
 reported as `limit`, so an MCP-connected agent waits for mail without a
 poll loop or a stdio stream.
 `phm agents bus wakes [<agent>] [--all] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>]
-[--from <agent>] [--exclude-from <agent>] [--with <agent>] [--priority P0..P3]
+[--from <agent>] [--exclude-from <agent>] [--to <ref>] [--with <agent>] [--priority P0..P3]
 [--channel <name>] [--topic <topic>] [--contains <text>] [--thread <t>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>]
 [--result <reserved|admitted|complete|failed>]` lists wake
 hints for the agent — addressed under any spelling that resolves to its
@@ -1023,7 +1023,16 @@ answers `invalid`. Under `--all` the fleet read names no addressee, so
 the agent side of the pair can never be proven and every hint fails
 the match: an honest empty page (`matched: 0`), never a widened one —
 the same rule `agents conversations --with` without `--agent` reports.
-`--channel` keeps only hints addressed to
+`--to` keeps only hints whose own `to`
+recipient label the ref resolves to — a handle, `agent:<handle>`, stable
+id, alias or bare label matching every registered spelling of one
+identity through the same `agentRefAddressMatcher` rule `--from` and
+`--exclude-from` apply, with an unresolvable ref keeping exact-label
+matching — so the fleet read narrows to one addressee without a
+per-identity pass: `wakes --all --to leaders` answers "which hints are
+pending for leaders" and `--to group:<room>:<topic>` isolates the hints
+addressed to one room topic, while on a per-agent read it narrows the
+already addressee-scoped page to the matching address form. `--channel` keeps only hints addressed to
 `group:<name>:*` of one channel — the same room prefix `inbox --channel`,
 `channel read` and `phm messages --channel` match, grammar-validated by
 the shared channel-name rule — decided on the hint's own `to` label, so
