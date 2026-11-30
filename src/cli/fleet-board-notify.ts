@@ -250,6 +250,7 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     // Sender text is untrusted; keep the structured reason single-line and bounded to 512 characters.
     ...(r.reason !== undefined ? { reason: scrubSecrets(r.reason).replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 512) } : {}),
     ...(r.status === 'unavailable' ? { receiptRecorded: false } : {}),
+    ...(r.receipt === undefined ? {} : { receipt: scrubSecrets(r.receipt) }),
     ...(evidence.get(r.notice) ?? { evidence: 'none', transport: 'none' }) }));
   const count = (e: NoticeDelivery['evidence']): number => deliveries.filter(d => (d.status === 'sent' || d.status === 'duplicate') && d.evidence === e).length;
   const queued = count('slack-bus-note-enqueued');
