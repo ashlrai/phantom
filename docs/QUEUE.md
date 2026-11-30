@@ -1476,8 +1476,11 @@ Add `--json` for `{ v, failed, groups: [{ error, count, samples, jobs }] }`, or
 
 Run `phm fleet queue-counts --json` for ready, parked and running counts and
 the oldest wait per lane. The fleet-wide `totals.ready` includes lane-open
-jobs. Per-lane ready counts include only jobs with a lane hint. Each job is
-counted once using its first valid READY row. `oldestWaitSeconds` covers ready and parked jobs and
+(open-hint) READY jobs from the shared work market. Those jobs can go to any
+eligible lane and have no per-lane count. Each job counts once, and its first
+valid READY row determines whether it also counts toward a lane. Per-lane
+ready counts include only jobs with a lane hint. `oldestWaitSeconds` covers
+ready and parked jobs and
 measures each job's current queue dwell in `~/.ashlr-runs/metrics/jobs.jsonl`:
 `enqueue`/`queued` rows, `launch_failed` retries and retried `task_outcome`
 rows are arrivals, while `claim`, `batch_claim` and `launch` end a dwell, so a
@@ -1490,12 +1493,7 @@ command reads up to 2 MiB at each end of the metrics ledger — the oldest
 events near the head and the newest at the tail — so a job whose arrival
 event falls between the windows counts as missing evidence, never as a
 shorter wait. Without `--json`, the same command prints a plain-language
-report. Use `--root /path` to inspect a different runs directory. The fleet-wide
-ready total includes lane-neutral jobs. Per-lane ready counts include only jobs
-with a lane hint.
-
-`totals.ready` includes open-hint READY jobs from the shared work market.
-Those jobs can go to any eligible lane and have no per-lane count.
+report. Use `--root /path` to inspect a different runs directory.
 
 Trailing-hour merge counts use a readable, timezone-qualified `mergedAt` on
 merge ledger rows when available. Older rows and rows with an unreadable

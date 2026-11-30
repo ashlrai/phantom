@@ -80,7 +80,7 @@ it('includes lane-neutral work in the fleet ready total without assigning it a l
 });
 
 it('includes unique lane-open jobs in the ready total', async () => {
-  const open = 'RQ-OPEN\texample/phantom\t\twork\tFixture';
+  const open = 'RQ-OPEN\tphantom\t\twork\tFixture';
   await writeFile(join(queueDir, 'ready.tsv'), open + '\n');
   const openOnly = await getLaneQueueCounts({ runsDir: root, now });
   expect(openOnly.totals.ready).toBe(1);
@@ -92,6 +92,18 @@ it('includes unique lane-open jobs in the ready total', async () => {
   const mixed = await getLaneQueueCounts({ runsDir: root, now });
   expect(mixed.totals.ready).toBe(2);
   expect(mixed.lanes).toMatchObject([{ lane: 'devin', ready: 1 }]);
+});
+
+it('includes lane-open READY jobs in the fleet total without assigning them to a lane', async () => {
+  const open = (id: string) => `${id}\tphantom\t\twork\tprompts/work.md`;
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    open('RQ-OPEN'), open('RQ-OPEN'), row('READY', 'RQ-OPEN', 'codex'),
+    row('READY', 'RQ-HINTED', 'devin'), open('RQ-HINTED'),
+  ].join('\n'));
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.sources.ready).toBe('healthy');
+  expect(report.totals.ready).toBe(2);
+  expect(report.lanes.map(({ lane, ready }) => ({ lane, ready }))).toEqual([{ lane: 'devin', ready: 1 }]);
 });
 
 it('ignores merge events with missing or invalid timestamps', async () => {
