@@ -36,20 +36,6 @@ export interface LaneAutoEvidence {
 
 const providerOf = { codex: 'openai', 'claude-cli': 'anthropic', 'grok-cli': 'xai', local: null, 'devin-cli': 'devin' } as const;
 
-function bestMeasuredScores(
-  candidates: LaneAutoScore[],
-  metric: (candidate: LaneAutoScore) => number | null,
-  better: (left: number, right: number) => number,
-): LaneAutoScore[] {
-  let best: number | null = null;
-  for (const candidate of candidates) {
-    const value = metric(candidate);
-    if (value === null) return candidates;
-    if (best === null || better(value, best) > 0) best = value;
-  }
-  return candidates.filter(candidate => metric(candidate) === best);
-}
-
 export function laneAutoBillingAllows(seat: SeatCapacity, nowMs: number): boolean {
   if (seat.onDemandEnabled === true) return false;
   if (seat.engine === 'local') return seat.free && (seat.costBasis === undefined || seat.costBasis === 'free');
@@ -109,12 +95,16 @@ export function chooseLaneAuto(
   }), evidence.docs);
   const blocked = new Set(docs.models.filter(row => row.verdict === 'deprecated' || row.verdict === 'retired').map(row => row.id));
   receipt.candidates = eligible.filter(id => !blocked.has(id)).sort().map(score);
-  const ranked = receipt.candidates.filter(row => row.samples >= LANE_AUTO_MIN_SAMPLES);
-  const heldLeaders = bestMeasuredScores(ranked, row => row.heldMergeRate, (left, right) => left - right);
-  const ciLeaders = bestMeasuredScores(heldLeaders, row => row.firstPassCiRate, (left, right) => left - right);
-  const tied = bestMeasuredScores(ciLeaders, row => row.usdPerHeldMerge, (left, right) => right - left);
-  tied.sort((left, right) => Number(right.model === prior) - Number(left.model === prior)
-    || left.model.localeCompare(right.model));
+  const ranked = receipt.candidates.filter(row => row.samples >= LANE_AUTO_MIN_SAMPLES && row.heldMergeRate !== null);
+  const bestHeldRate = Math.max(...ranked.map(row => row.heldMergeRate!));
+  let tied = ranked.filter(row => row.heldMergeRate === bestHeldRate);
+  if (tied.every(row => row.firstPassCiRate !== null)) {
+    const bestCiRate = Math.max(...tied.map(row => row.firstPassCiRate!));
+    tied = tied.filter(row => row.firstPassCiRate === bestCiRate);
+  }
+  const knownCost = tied.every(row => row.usdPerHeldMerge !== null);
+  tied.sort((left, right) => (knownCost ? left.usdPerHeldMerge! - right.usdPerHeldMerge! : 0)
+    || Number(right.model === prior) - Number(left.model === prior) || left.model.localeCompare(right.model));
   const picked = tied[0]?.model ?? (receipt.candidates.some(row => row.model === prior) ? prior : null);
   return { ...receipt, model: picked, reason: ranked.length ? 'scored' : picked ? 'threshold-fallback' : 'held' };
 }
