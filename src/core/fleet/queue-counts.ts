@@ -57,8 +57,9 @@ const MEMBER_RETRY_OUTCOMES = new Set(['failed', 'deferred', 'unreported']);
 /**
  * Per-lane ready / parked / running counts plus actual merges in the trailing
  * hour. Composes the existing readers so every count keeps their rules:
- * ready rows without a lane hint count only in the fleet total, rows without a usable
- * timestamp never count as merges, and duplicate merge events fold by PR, then job. Read-only.
+ * lane-open work contributes to fleet-wide ready depth, rows without a usable
+ * timestamp never count as merges, and duplicate merge events fold by PR,
+ * then job. Read-only.
  */
 export async function getLaneQueueCounts(
   opts: { runsDir: string; now?: () => Date; ledgerBytes?: number },
