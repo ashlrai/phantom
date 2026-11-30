@@ -251,7 +251,12 @@ Exports:
   writes state. A `handoffs.jsonl` holding rows the tolerant parse skipped
   refuses both plans and both applies with 'Seat handoff journal unreadable.'
   — dedup and eligibility decide against the complete journal, so a partial
-  record never proves what is pending. A `handoff-notices.json` that is not
+  record never proves what is pending. `seat-state.json` keeps the same
+  probe/read agreement `inspectSeatStore` reports: text that fails to parse
+  or parses to `null` refuses every seat read and both plans and applies
+  with 'Invalid seat state.', while any other non-object JSON reads as the
+  empty state map the probe counts as zero states.
+  A `handoff-notices.json` that is not
   the plain receipt object `saveReceipts` writes — malformed JSON or any
   non-object shape — makes `applySeatHandoff` throw and `applySeatHandoffs`
   report that seat `failed` with 'Seat handoff notices unreadable.' before

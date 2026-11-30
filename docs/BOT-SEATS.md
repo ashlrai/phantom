@@ -222,6 +222,16 @@ forms, the unified inbox seats source and `work mine`'s seats section
 refuse with `Seat handoff journal unreadable.` rather than plan or release
 against a partial record.
 
+`seat-state.json` keeps the same probe/read agreement the receipts map does:
+`inspectSeatStore` counts the file unavailable when it cannot be read or
+parses to `null`, and every seat read — `phm bots seats`,
+`readBotSeats`/`fleet_bot_seats`, `seatMayClaim`, `seatParticipants`, the
+handoff plans and applies — refuses with `Invalid seat state.` instead of
+dereferencing the value or surfacing a raw parse error. Any other non-map
+JSON (`[]`, a number, a string, `true`) is the empty state map the probe
+counts as zero states: every seat reads its default and a later persist
+writes a real object back.
+
 ## Bus and console participation
 
 `phm agents bus id list --json` adds a `participants` array from the seat roster

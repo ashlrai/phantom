@@ -812,3 +812,37 @@ it('refuses the apply on a damaged handoff notices file rather than drop or rese
   expect(ownerNotice).toHaveBeenCalledTimes(1);
   expect(busPost).toHaveBeenCalledTimes(1);
 });
+it('refuses an unusable seat-state file with the same verdict the store probe reports', async () => {
+  const o = await fixture();
+  const opts: SeatOptions = { ...o, readQuota: async () => measured };
+  // `null` parses as JSON but is no state map — the probe counts the file
+  // unavailable and every seat read now refuses with the fixed phrase
+  // instead of dereferencing null or leaking a raw SyntaxError.
+  for (const bad of ['null', '{not json']) {
+    await writeFile(join(o.root, 'seat-state.json'), bad, { mode: 0o600 });
+    await expect(listSeats(opts)).rejects.toThrow('Invalid seat state.');
+    await expect(readBotSeats(opts)).rejects.toThrow('Invalid seat state.');
+    await expect(seatMayClaim('helper', opts)).rejects.toThrow('Invalid seat state.');
+    await expect(seatParticipants(o)).rejects.toThrow('Invalid seat state.');
+    await expect(planSeatHandoffs(opts)).rejects.toThrow('Invalid seat state.');
+    await expect(planSeatHandoff('helper', opts)).rejects.toThrow('Invalid seat state.');
+    await expect(applySeatHandoffs(opts)).rejects.toThrow('Invalid seat state.');
+    await expect(applySeatHandoff('helper', opts)).rejects.toThrow('Invalid seat state.');
+    expect(await readFile(join(o.root, 'seat-state.json'), 'utf8')).toBe(bad);
+  }
+  // Any other non-map JSON is the empty state map the probe counts as zero
+  // states: every seat reads its default and persist writes a real object.
+  for (const empty of ['[]', '42', '"states"', 'true']) {
+    await writeFile(join(o.root, 'seat-state.json'), empty, { mode: 0o600 });
+    const view = await listSeats(opts);
+    expect(view.seats[0]).toMatchObject({ id: 'helper', state: 'active', acceptsNewWork: true });
+    expect((await planSeatHandoffs(opts)).seats[0]).toMatchObject({ seatId: 'helper', state: 'active', eligible: false });
+    expect(await readFile(join(o.root, 'seat-state.json'), 'utf8')).toBe(empty);
+  }
+  // A real map still round-trips: the draining seat keeps its state while
+  // it still holds work (draining with nothing left projects idle instead).
+  acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#72', owner: 'helper', sourceId: 'state-roundtrip', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  const draining = await listSeats({ ...o, readQuota: async () => exhausted });
+  expect(draining.seats[0]).toMatchObject({ state: 'draining', acceptsNewWork: false });
+});

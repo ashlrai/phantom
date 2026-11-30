@@ -10,6 +10,7 @@ import { busWorkMineAnnouncedAnnotation, busWorkMineJobAnnotation, formatBusWork
   type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
 import { busWorkMineSeatsFromPlan, readBusWorkMineSeats, readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
+import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import type { BusWorkFeedHold, BusWorkFeedJob } from '../src/core/agents/bus-work-feed-read.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
@@ -6210,12 +6211,17 @@ describe('seats section', () => {
     writeSeatStore(home, [seatRecord('helper', 'atlas', 'n1')], { helper: draining(options.clock.now) });
     claim(options, 'repo:a/b', 'atlas', 'test:atlas-1', options.clock.now);
 
+    // Held seat work is a claim the release fence still honors, so the job
+    // goes through DriveNodes: a bare 'running' row with no live leader
+    // lease, node session and claim token no longer counts.
     const nodes = emptyState();
-    nodes.jobs.push({ id: 'J-1', state: 'running',
-      claim: { nodeId: 'n1', session: 1, jobId: 'J-1', token: 5, leaderToken: 2,
-        expiresAt: options.clock.now + 60_000 } });
-    const seats: SeatOptions = { ...seatOptions(options, home),
-      nodesStore: { transaction: fn => fn(nodes) } };
+    const nodesStore: NodesStore = { transaction: fn => fn(nodes) };
+    const drive = new DriveNodes(nodesStore, { now: () => options.clock.now });
+    const worker = drive.join('n1')!;
+    const leader = drive.heartbeat(worker)!.leader!;
+    drive.enqueue('J-1');
+    drive.claim(leader, worker, 'J-1');
+    const seats: SeatOptions = { ...seatOptions(options, home), nodesStore };
 
     const unfiltered = await readBusWorkMineSeats('atlas', { ...options, seats });
     expect(unfiltered).toMatchObject({ status: 'ok', matched: 1 });

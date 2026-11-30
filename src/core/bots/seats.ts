@@ -212,8 +212,26 @@ function seatHandoffJournal(text: string | null): { history: SeatHandoff[]; skip
   }
   return { history, skipped };
 }
+/** seat-state.json's one parse rule, shared by every seat read through
+ * `snapshot`: the file must be a JSON object map of seat id to SeatState —
+ * the same verdict `inspectSeatStore` reports, where `null` and
+ * unparseable text count the file unavailable while any other non-map
+ * JSON reads as the empty map it counts as zero states. `null` used to
+ * reach `states[seat.id]` as a null dereference and unparseable text a raw
+ * SyntaxError; both now throw the fixed phrase, and a non-object JSON
+ * value reads as `{}` so the map `persist` writes back is always a real
+ * object. Per-seat value shape stays exactly as tolerant as the probe's
+ * key count — a garbage entry is a seat with no usable state, never a
+ * widened one. */
+function seatStateMap(text: string | null): Record<string, SeatState> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text ?? '{}'); }
+  catch { throw new Error('Invalid seat state.'); }
+  if (parsed === null) throw new Error('Invalid seat state.');
+  return (typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, SeatState>;
+}
 async function snapshot(o: SeatOptions) {
-  const states = JSON.parse(await read(o, 'seat-state.json') ?? '{}') as Record<string, SeatState>;
+  const states = seatStateMap(await read(o, 'seat-state.json'));
   const journal = seatHandoffJournal(await read(o, 'handoffs.jsonl'));
   const now = new Date((o.now ?? Date.now)()).toISOString();
   const owners = claimOwnerResolver(o);
