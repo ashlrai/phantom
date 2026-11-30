@@ -253,9 +253,10 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authSt
  * owner scope are never routed, so a legacy job cannot leak across scopes.
  * An owner filter limits the returned assignments after every owner has
  * competed for shared slots and host capacity in queue order, matching pull.
+ * A standalone queue tallies claims without building the pool host view.
  */
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
-  const capacity = nodeCapacityView(state, now);
+  const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
   const measuredLatency = capacity.map(h => h.latency.medianMs).filter((n): n is number => n !== null && n > 0);
   const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
