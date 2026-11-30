@@ -65,6 +65,18 @@ describe('node contributor plan', () => {
     expect(plan).not.toHaveProperty('ready');
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it('frames the future steps once: no step restates the section phrase', async () => {
+    const { log } = capture();
+    expect(await cmdNode(['contributor'])).toBe(0);
+    const output = log.mock.calls.map(([line]) => line).join('\n');
+    // planText prints a "When the broker ships:" header over the steps; a step
+    // that opens with the same phrase prints it twice in a row.
+    expect(output.match(/When the broker ships/g)).toHaveLength(1);
+    for (const step of contributorPlan().steps) {
+      expect(step.startsWith('When the broker ships')).toBe(false);
+    }
+  });
 });
 
 describe('node contributor verbs while the broker is absent', () => {
