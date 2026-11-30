@@ -59,10 +59,10 @@ function task(itemId: string, state: CloudTaskV1['state'], endedAgoMs = 0, creat
 const item = (id: string, patch: Partial<CloudBacklogItem> = {}): CloudBacklogItem =>
   ({ id, title: `Item ${id}`, prompt: `Do ${id}.`, area: 'tests', priority: 2, ...patch });
 
-// Built-in order by priority: the first priority-1 item leads.
+// Built-in order by priority then declaration order; a one-item backlog has no SECOND.
 const builtinOrdered = [...BUILTIN_IMPROVEMENT_BACKLOG].map((it, i) => ({ it, i })).sort((a, b) => a.it.priority - b.it.priority || a.i - b.i).map(({ it }) => it);
 const FIRST = builtinOrdered[0]!.id;
-const SECOND = builtinOrdered[1]!.id;
+const SECOND = builtinOrdered[1]?.id ?? null;
 
 describe('view', () => {
   it('lists built-in items by priority then built-in order, all unclaimed, with nextUp', () => {
@@ -79,7 +79,7 @@ describe('claims', () => {
     const view = readCloudBacklog([t], NOW);
     expect(view.items.find((i) => i.id === FIRST)).toMatchObject({ claimedBy: t.id, lastState: 'running' });
     expect(view.nextUp).toBe(SECOND);
-    expect(nextBacklogItem([t], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    expect(nextBacklogItem([t], 'ashlrai/ashlr-hub', NOW)?.id ?? null).toBe(SECOND);
   });
 
   it('a merged item is done for good', () => {
@@ -89,7 +89,7 @@ describe('claims', () => {
 
   it.each(['closed', 'failed', 'expired'] as const)('a %s item comes back after 3 days, not before', (state) => {
     const recent = task(FIRST, state, CLOUD_BACKLOG_RETRY_MS - 60_000);
-    expect(nextBacklogItem([recent], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    expect(nextBacklogItem([recent], 'ashlrai/ashlr-hub', NOW)?.id ?? null).toBe(SECOND);
     const old = task(FIRST, state, CLOUD_BACKLOG_RETRY_MS);
     expect(nextBacklogItem([old], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
     expect(readCloudBacklog([old], NOW).items.find((i) => i.id === FIRST)).toMatchObject({ claimedBy: null, lastState: state });
@@ -98,7 +98,7 @@ describe('claims', () => {
   it('a closed item whose session reported no-change stays retired', () => {
     const t = { ...task(FIRST, 'closed', 30 * DAY), report: { status: 'no-change' as const, summary: 'Already fixed on master.', testsRun: [], risks: [] } };
     expect(readCloudBacklog([t], NOW).items.find((i) => i.id === FIRST)).toMatchObject({ claimedBy: t.id, lastState: 'closed' });
-    expect(nextBacklogItem([t], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    expect(nextBacklogItem([t], 'ashlrai/ashlr-hub', NOW)?.id ?? null).toBe(SECOND);
   });
 
   it('the NEWEST task decides', () => {
@@ -106,7 +106,7 @@ describe('claims', () => {
     const newerFailed = task(FIRST, 'failed', 5 * DAY, 6 * DAY);
     expect(nextBacklogItem([oldMerged, newerFailed], 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
     const newerRunning = task(FIRST, 'running', 0, 1000);
-    expect(nextBacklogItem([newerFailed, newerRunning], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    expect(nextBacklogItem([newerFailed, newerRunning], 'ashlrai/ashlr-hub', NOW)?.id ?? null).toBe(SECOND);
   });
 
   it('a second consecutive unmerged ending doubles the wait; the streak orders by creation, not end time', () => {
@@ -114,7 +114,7 @@ describe('claims', () => {
     // 3-day first-ending window but inside the doubled 6-day second one.
     const older = task(FIRST, 'failed', 10 * DAY, 11 * DAY);
     const newer = task(FIRST, 'closed', 4 * DAY, 5 * DAY);
-    expect(nextBacklogItem([older, newer], 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    expect(nextBacklogItem([older, newer], 'ashlrai/ashlr-hub', NOW)?.id ?? null).toBe(SECOND);
     // Same pair with the newest ending 7 days ago clears the 6-day window.
     const olderLate = task(FIRST, 'failed', 20 * DAY, 21 * DAY);
     const newerLate = task(FIRST, 'closed', 7 * DAY, 8 * DAY);
@@ -139,7 +139,7 @@ describe('claims', () => {
     // Five consecutive unmerged endings: the uncapped doubling asks 48 days,
     // the cap holds the wait at 30 — so 26 days is still claimed.
     const claimed = [...tail, task(FIRST, 'closed', 26 * DAY, 27 * DAY)];
-    expect(nextBacklogItem(claimed, 'ashlrai/ashlr-hub', NOW)?.id).toBe(SECOND);
+    expect(nextBacklogItem(claimed, 'ashlrai/ashlr-hub', NOW)?.id ?? null).toBe(SECOND);
     // 31 days clears the cap — and would still sit inside an uncapped 48-day wait.
     const released = [...tail, task(FIRST, 'closed', 31 * DAY, 32 * DAY)];
     expect(nextBacklogItem(released, 'ashlrai/ashlr-hub', NOW)?.id).toBe(FIRST);
