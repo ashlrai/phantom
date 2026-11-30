@@ -47,6 +47,8 @@ const MAX_BOARD_BYTES = 256 * 1024;
 /** Rolling conflict observations kept on the board (a few hours of ticks). */
 const MAX_HISTORY = 96;
 const MAX_NEEDS_ITEMS = 10;
+/** Legacy depth bucket the ready-queue reader still counts. Not a router-queue writer tier. */
+const LEGACY_DEPTH_TIERS = new Set(['low']);
 /** RQ-REBASE-<REPO>-<pr number>-<head sha7> from queuegen (queuegen.rebaseId). */
 const REBASE_JOB_RE = /^RQ-REBASE-(?!BATCH-)([A-Z0-9][A-Z0-9-]*)-(\d{1,7})-(?:[0-9a-f]{7,40}|u[0-9a-f]{6})$/i;
 /** Batch members share a repo and end with a six-character hash. */
@@ -133,7 +135,7 @@ export function queueDepthByTier(rows: readonly { status: string; tier?: string 
   for (const row of rows) {
     if (row.status !== 'READY') continue;
     const raw = (row.tier ?? '').trim().toLowerCase();
-    const tier = isQueueTier(raw) ? raw : 'unknown';
+    const tier = isQueueTier(raw) || LEGACY_DEPTH_TIERS.has(raw) ? raw : 'unknown';
     byTier[tier] = (byTier[tier] ?? 0) + 1;
   }
   return byTier;
