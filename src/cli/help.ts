@@ -356,6 +356,12 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: 'schemaVersion 1; dryRun=true, executable=false, registry.status=stub, steps',
   },
   {
+    usage: 'phm node contributor [join|status|leave] [--json]',
+    description: 'Planned open contributor fleet: the enrollment plan (broker not deployed), plus join/status/leave answers that stay truthful until the public broker ships. join exits 1 (cannot enroll), status and leave report enrolled:false/left:false. Exit 0 plan or reads, 1 join, 2 bad usage.',
+    safety: 'read',
+    jsonShape: '{schemaVersion:1, command:"contributor", dryRun:true, executable:false, broker.status:"not-deployed", tiers, verbs, today, steps} | verb answers {verb, registered|enrolled|left:false, broker:"not-deployed"}',
+  },
+  {
     usage: 'phm node join|beat|enqueue|plan|pull|renew|complete|release|withdraw|result|list|status|leave [flags] [--json]',
     description: 'Node router lease lifecycle: nodes advertise caps and live usage, jobs carry an owner scope and a fenced lease so no job runs twice. A node only sees and pulls jobs of its own owner scopes; withdraw pulls a pending job back to its owner, release hands a pulled job back, result reads one job\'s outcome and leave ends a session. Auth stays local to each node. Exit 0 ok, 1 lease/session lost or store unavailable, 2 bad usage; errors include a Fix.',
     safety: 'append',
@@ -1568,6 +1574,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'node pool|watch|worker|run-once|rpc|light [--json]', desc: 'Multi-Mac pool over explicit team SSH aliases: enroll this Mac, hold live sessions, the reviewed runner stdin endpoints, and the bounded muse slice.', topic: 'safety' },
   { cmd: 'node bootstrap --dry-run [--json]', desc: 'Plan a persistent Linux node; registry integration is a stub, no provisioning.', topic: 'safety' },
   { cmd: 'node replica sync [--leader <alias>] [--json] | node replica status [--json]', desc: 'Refresh the read-only fleet snapshot over authenticated SSH or report its source and freshness. Does not import authority or change node admission.', topic: 'safety' },
+  { cmd: 'node contributor [join|status|leave] [--json]', desc: 'Planned public compute enrollment: prints the broker plan (not deployed) and today\'s real contribution paths; join exits 1 until the broker ships.', topic: 'safety' },
   { cmd: 'sandbox list',                 desc: 'List active git-worktree sandboxes (M21 safety foundation).', topic: 'safety' },
   { cmd: 'sandbox diff <id>',            desc: 'Show diff of a sandbox vs its base HEAD.', topic: 'safety' },
   { cmd: 'sandbox cleanup <id>',         desc: 'Remove a sandbox worktree and scratch branch.', topic: 'safety' },
