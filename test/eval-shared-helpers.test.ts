@@ -154,8 +154,6 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
     expect(() => assertValidEvalLanes([{ lane: 'local', model: 'm1', runner }, { lane: 'local', model: 'm1', runner }])).toThrow(/invalid or duplicate/);
   });
 
-});
-
   it('runPassKEval distinguishes malformed diffs from empty diffs', async () => {
     const ds = parsePassKDataset(JSON.stringify({
       v: 1, kind: 'task', id: 't1', problemStatement: 'fix', goldTestCommand: 'node t.cjs',
@@ -168,6 +166,8 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
     expect(report.lanes[0]!.tasks[0]!.trialsDetail[0]!.error).toBe('no patch produced');
     expect(report.lanes[1]!.tasks[0]!.trialsDetail[0]!.error).toBe('patch application failed');
   });
+});
+
 describe('src/cli/eval-cli-helpers', () => {
   it('detects help flags and parses strict single-occurrence flags safely', () => {
     expect(isEvalHelpArgs(['--help'])).toBe(true);
