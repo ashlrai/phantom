@@ -2917,7 +2917,9 @@ describe('CI baseline evidence', () => {
       'desktop/src-tauri/src/lib.rs > (rust-test)',
       'desktop/src-tauri/src/lib.rs > (rustfmt)',
     ]);
-    expect(failures[0]?.excerpt).toContain('error[E0308]: mismatched types').toContain('--> src/lib.rs:10:5').toContain('expected `i32`, found `&str`');
+    expect(failures[0]?.excerpt).toContain('error[E0308]: mismatched types');
+    expect(failures[0]?.excerpt).toContain('--> src/lib.rs:10:5');
+    expect(failures[0]?.excerpt).toContain('expected `i32`, found `&str`');
     expect(failures[1]?.excerpt).toContain('error[E0432]: unresolved import');
     expect(failures[2]?.excerpt).toContain("thread 'main' panicked at build.rs:10:5:");
     expect(failures[3]?.excerpt).toContain("thread 'tests::broken' panicked at src/lib.rs:42:9:");
