@@ -599,6 +599,29 @@ describe('CI baseline evidence', () => {
     expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
     expect(calls.some(c => (c[1] ?? '').includes('/runs/60/'))).toBe(false);
   });
+  it('excludes the dispatch-only finalize-github-release workflow from master evidence', async () => {
+    // finalize-github-release gates both jobs on refs/heads/master and
+    // pins ref: github.sha, so a dispatch on the current tip lands in the
+    // head_sha+branch=master query with a provable checkout — but its
+    // verify/finalize steps print release-finalization evidence (the
+    // release-train KILL stop, npm admission, signed draft assets, the
+    // protected PATCH) no parser owns, so counted as evidence a failed
+    // dispatch could only mark masterKnown false, never group.
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 70, workflow_id: 99, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/finalize-github-release.yml', event: 'workflow_dispatch' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    expect(calls.some(c => (c[1] ?? '').includes('/runs/70/'))).toBe(false);
+  });
   it('does not infer independence with unresolved imports', async () => {
     const report = await analyzeCiBaseline('owner/repo', github({ imports: "import helper from '#helper';" }).gh);
     expect(report.groups[0]?.classification).toBe('unknown');

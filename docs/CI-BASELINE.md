@@ -21,22 +21,32 @@ so a newer run on another branch at the same commit cannot replace a master run.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
-`publish-canonical-npm` and `preflight-fixer`, matched by workflow file
-basename) are not master check evidence. The release-automation set lands
-on nearly every tip through push, schedule and workflow_run triggers,
-checks out unpinned refs that can never satisfy the head-proof rule, and
-prints no failure shape the parsers recognize — a red run there is
-release-pipeline evidence carried by its own ledgers, not a
-`shared-baseline` group. `preflight-fixer` is excluded for a different
-reason: it checks out `ref: master`, which resolves at step time and can
-land on a different commit than the run's head, so its checkout can never
-prove the analyzed head — counted as evidence its runs (four crons a day
-plus every auto-tag dispatch) could only mark masterKnown false, never
-group. Leaving them in would mark every open PR unknown on every tip and
-leave probable-flake and update-branch readiness unreachable. The exclusion is deliberately narrow: a workflow that can
-print a recognized failure on a provable checkout — or one the list has
-never seen — still counts, so an unrecognized automation workflow fails
-toward unknown, never toward clean.
+`publish-canonical-npm`, `preflight-fixer` and `finalize-github-release`,
+matched by workflow file basename) are not master check evidence. The
+release-automation set lands on nearly every tip through push, schedule and
+workflow_run triggers, checks out unpinned refs that can never satisfy the
+head-proof rule, and prints no failure shape the parsers recognize — a red
+run there is release-pipeline evidence carried by its own ledgers, not a
+`shared-baseline` group. `publish-canonical-npm` and `attest-ci-build` pin
+`ref: github.sha`, but their verdict is the pipeline's (admission,
+attestation), not a check of the ref's code. `preflight-fixer` is excluded
+for a different reason: it checks out `ref: master`, which resolves at step
+time and can land on a different commit than the run's head, so its
+checkout can never prove the analyzed head — counted as evidence its runs
+(four crons a day plus every auto-tag dispatch) could only mark
+masterKnown false, never group. `finalize-github-release` is the
+dispatch-only member: both jobs gate on `refs/heads/master`, so its runs
+reach the head-SHA-plus-branch query only when someone dispatches it on the
+current tip, but its steps print release-finalization evidence no parser
+owns — the release-train KILL stop, the pinned npm-cli integrity check,
+canonical-npm admission resolution, signed draft-asset provenance and the
+protected PATCH — so a failed dispatch could only mark masterKnown false,
+never group. Leaving them in would mark every open PR unknown on every tip
+and leave probable-flake and update-branch readiness unreachable. The
+exclusion is deliberately narrow: a workflow that can print a recognized
+failure on a provable checkout — or one the list has never seen — still
+counts, so an unrecognized automation workflow fails toward unknown, never
+toward clean.
 A job proves its checkout one of three ways: echoing `git log -1
 --format=%H` followed by the head SHA; printing the `Bound candidate <sha>
 to event tree|merge ...` receipt `.github/scripts/ci-source-binding.mjs`

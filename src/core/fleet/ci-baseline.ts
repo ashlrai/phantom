@@ -24,25 +24,30 @@ const INCOMPLETE_CONCLUSIONS = new Set(['cancelled', 'timed_out', 'action_requir
 
 // Master-tip workflow runs that automate releases and operations rather than
 // check the ref's code. They trigger on master pushes, schedules, dispatches
-// and workflow_run completions, so one lands on nearly every tip. Left in
-// the evidence set each one either returns null from logs() and marks
-// masterKnown false, or parses a failure shape that is not a check of the
-// ref's code -- so probable-flake and update-branch readiness stay
+// and workflow_run completions, so one lands on nearly every tip — or, for
+// the dispatch-only members, whenever a release step runs against the current
+// tip. Left in the evidence set each one either returns null from logs() and
+// marks masterKnown false, or parses a failure shape that is not a check of
+// the ref's code -- so probable-flake and update-branch readiness stay
 // unreachable on every tip, and a red run here is release- or
 // operations-pipeline evidence (its own ledgers and backlogs carry it),
-// never a `shared-baseline` group. Only basenames of workflows whose
-// checkout can never prove the analyzed head belong here: the
-// release-automation set checks out unpinned refs (a release branch, a
-// sparse script dir) and runs no suite, typecheck, lint or gate step the
-// failure parsers recognize at all, while preflight-fixer's `ref: master`
-// checkout resolves at step time and is unverifiable by construction --
-// its (preflight) parser stays for a future proof-carrying revision, but
-// counted as evidence today its runs (four crons a day plus every
-// auto-tag dispatch) could only mark masterKnown false, never group. A
-// workflow that can print a vitest/TAP/tsc/eslint/docs/build/audit/gate
-// failure on a provable checkout — or one the list has never seen —
-// still counts, so an unrecognized automation workflow fails toward
-// unknown, the safe direction.
+// never a `shared-baseline` group. The release-automation set checks out
+// unpinned refs (a release branch, a sparse script dir), pins github.sha
+// for a pipeline verdict rather than a code check, or resolves `ref: master`
+// at step time (preflight-fixer — unverifiable by construction; its
+// (preflight) parser stays for a future proof-carrying revision), and none
+// runs a suite, typecheck, lint or gate step the failure parsers recognize.
+// finalize-github-release is the dispatch-only member: both jobs gate on
+// refs/heads/master, so its runs reach the head_sha+branch=master query only
+// when someone dispatches it on the current tip, but its steps print
+// release-finalization evidence no parser owns — the release-train KILL
+// stop, the pinned npm-cli integrity check, canonical-npm admission
+// resolution, signed draft-asset provenance and the protected PATCH — so a
+// failed dispatch could only mark masterKnown false, never group, exactly
+// like the schedule/dispatch members already listed. A workflow that can
+// print a vitest/TAP/tsc/eslint/docs/build/audit/gate failure on a provable
+// checkout — or one the list has never seen — still counts, so an
+// unrecognized automation workflow fails toward unknown, the safe direction.
 const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'release-please.yml',
   'release-prep.yml',
@@ -53,6 +58,7 @@ const NON_CHECK_MASTER_WORKFLOWS = new Set([
   'attest-ci-build.yml',
   'publish-canonical-npm.yml',
   'preflight-fixer.yml',
+  'finalize-github-release.yml',
 ]);
 const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
 
