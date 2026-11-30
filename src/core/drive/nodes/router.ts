@@ -32,19 +32,27 @@ export function liveNodes(state: NodesState, now: number): NodeRecord[] {
 }
 
 /** True while a running job's claim can still be acted on: the claim is
- * unexpired and an unexpired node record carries the same id and session.
- * A lapsed claim is re-routable, and a claim fenced by a rejoin or departure
- * frees the node's capacity at once even though the job stays fenced until
- * the claim expires. */
+ * unexpired, an unexpired node record carries the same id and session, and
+ * the claim's leader epoch is still the authority. A lapsed leader lease
+ * whose recorded session still lives is pending renewal, not a fence. A
+ * lapsed claim is re-routable, and a claim fenced by a rejoin, departure,
+ * or a new leader epoch frees the node's capacity at once even though the
+ * job stays fenced until the claim expires. */
 export function actionableClaim(state: NodesState, job: QueueJobV1, now: number): boolean {
   const claim = job.claim;
+  const leader = state.leader;
   return job.state === 'running' && claim !== undefined && claim.expiresAt > now &&
+    leader !== null && leader.token === claim.leaderToken &&
+    state.nodes.some(n => n.expiresAt > now && n.nodeId === leader.nodeId && n.session === leader.session) &&
     state.nodes.some(n => n.expiresAt > now && n.nodeId === claim.nodeId && n.session === claim.session);
 }
 
 function activeClaims(state: NodesState, node: NodeRecord, now: number): number {
-  return state.jobs.filter(j => j.state === 'running' && j.claim && j.claim.expiresAt > now &&
-    j.claim.nodeId === node.nodeId && j.claim.session === node.session).length;
+  return state.jobs.filter(j => {
+    const claim = j.claim;
+    return claim !== undefined && claim.nodeId === node.nodeId && claim.session === node.session &&
+      actionableClaim(state, j, now);
+  }).length;
 }
 
 /** Capability fences every assignment path honors: a session that released the

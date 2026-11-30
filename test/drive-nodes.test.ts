@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DriveNodes, type NodeProfile, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { executeNodeFleet } from '../src/core/drive/nodes/commands.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
+import { nodeCapacityView } from '../src/core/drive/nodes/router.js';
 import { versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
 import { cmdNodeFleet, type NodeFleetDeps } from '../src/cli/node-fleet.js';
 
@@ -360,6 +361,69 @@ describe('drive node leases', () => {
     expect(second.jobId).toBe('job2');
     expect(f.a.renewClaim(first)).toBeNull();
     expect(f.a.snapshot().jobs.find(j => j.id === 'job1')!.state).toBe('running');
+  });
+
+  it.each(['pull', 'claim'] as const)('frees worker and host slots after a new leader epoch for %s', method => {
+    const f = fixture();
+    f.store.state.pool = { primary: 'primary', backup: 'backup', active: 'primary', epoch: 1, heartbeatAt: 1_000 };
+    const worker = f.a.join('worker', { owners: ['o'] })!;
+    f.a.heartbeat(f.alice);
+    f.a.heartbeat(worker, { capacity: { hostId: 'mac', ramBytes: 8 * 1024 ** 3,
+      slots: 1, held: null, sampledAtMs: 1_000 } });
+    f.a.enqueue('first', { owner: 'o' });
+    f.a.enqueue('next', { owner: 'o' });
+    const first = f.a.pull(worker)!.claim;
+
+    expect(nodeCapacityView(f.store.state, 1_019)).toContainEqual(expect.objectContaining({
+      hostId: 'mac', running: 1, freeSlots: 0,
+    }));
+    expect(f.a.jobOutcome('first', 'o')).toMatchObject({ state: 'running', claimedBy: 'worker' });
+    expect(f.a.plan('o')[0]).toMatchObject({ jobId: 'next', nodeId: null });
+
+    // Past the leader TTL, inside the claim TTL: pending renewal still holds the slot.
+    f.advance(20);
+    expect(f.a.jobOutcome('first', 'o')).toMatchObject({ state: 'running', claimedBy: 'worker' });
+    expect(f.a.renewClaim(first)).not.toBeNull();
+    const leader = f.b.heartbeat(f.bob)!.leader!;
+    expect(f.a.renewClaim(first)).toBeNull();
+    expect(f.a.complete(first, 'stale')).toBe(false);
+    expect(nodeCapacityView(f.store.state, f.store.state.observedAt)).toContainEqual(expect.objectContaining({
+      hostId: 'mac', running: 0, freeSlots: 1,
+    }));
+    expect(f.a.plan('o')).toEqual([{ jobId: 'next', owner: 'o', nodeId: 'worker' }]);
+    const next = method === 'pull' ? f.a.pull(worker)?.claim : f.a.claim(leader, worker, 'next');
+    expect(next).toMatchObject({ jobId: 'next', leaderToken: leader.token });
+  });
+
+  it.each(['pull', 'claim'] as const)('%s reuses capacity fenced by a leader change', method => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.heartbeat(worker, { capacity: {
+      hostId: 'worker-host', ramBytes: 1_000_000, slots: 1, held: null, sampledAtMs: 1_000,
+    } });
+    f.a.enqueue('job1', { owner: 'o' });
+    f.a.enqueue('job2', { owner: 'o' });
+    const first = f.a.pull(worker)!.claim;
+    const host = () => nodeCapacityView(f.store.state, 1_000)
+      .find(h => h.hostId === 'worker-host');
+    expect(first.leaderToken).toBe(leader.token);
+    expect(host()).toMatchObject({ running: 1, freeSlots: 0 });
+    expect(f.a.plan('o')).toMatchObject([{ jobId: 'job2', nodeId: null }]);
+
+    f.advance(20);
+    const next = f.b.heartbeat(f.bob)!.leader!;
+    expect(next.token).toBeGreaterThan(leader.token);
+    const after = () => nodeCapacityView(f.store.state, 1_020).find(h => h.hostId === 'worker-host');
+    expect(after()).toMatchObject({ running: 0, freeSlots: 1 });
+    expect(f.a.plan('o')).toEqual([{ jobId: 'job2', owner: 'o', nodeId: 'worker' }]);
+    const second = method === 'pull' ? f.a.pull(worker)?.claim : f.a.claim(next, worker, 'job2');
+    expect(second).toMatchObject({ jobId: 'job2', leaderToken: next.token });
+    expect(nodeCapacityView(f.store.state, 1_020).find(h => h.hostId === 'worker-host'))
+      .toMatchObject({ running: 1, freeSlots: 0 });
+    expect(f.a.renewClaim(first)).toBeNull();
+    expect(f.a.complete(first, 'stale')).toBe(false);
+    expect(f.a.complete(second!, 'finished')).toBe(true);
   });
 
   it('pull plans past a claim fenced by a rejoined session', () => {
