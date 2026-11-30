@@ -46,6 +46,22 @@ function hasFlag(args: string[], name: string): boolean {
   return args.some(a => a === name || a.startsWith(`${name}=`));
 }
 
+/** `--capacity`/`--host-stats` with an empty value — the `$(phm node measure)`
+ * paste on a held machine — pin no sample. Drop them before the pass measures
+ * so the empty flag neither suppresses the fresh sample nor reaches the beat
+ * parser beside the injected one (a duplicate-flag refusal). `--slots` is
+ * untouched: an empty value there is malformed and must still be refused. */
+function dropEmptySampleFlags(args: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '--capacity=' || a === '--host-stats=') continue;
+    if ((a === '--capacity' || a === '--host-stats') && args[i + 1] === '') { i++; continue; }
+    out.push(a);
+  }
+  return out;
+}
+
 /** The fresh machine samples one beat reports, as [flag, value] pairs, each only
  * when the caller did not supply that flag (`has`). Capacity and host stats are
  * measured on this machine — never invented, never read off another node — so a
@@ -81,8 +97,9 @@ export function beatMeasurementFlags(has: (name: string) => boolean, deps: NodeB
 
 /** One beat's arguments: the caller's flags plus the fresh samples above. */
 function beatArgs(base: string[], deps: NodeBeatWatchDeps): string[] {
-  const args = [...base];
-  for (const [name, value] of beatMeasurementFlags(flag => hasFlag(base, flag), deps)) args.push(name, value);
+  const kept = dropEmptySampleFlags(base);
+  const args = [...kept];
+  for (const [name, value] of beatMeasurementFlags(flag => hasFlag(kept, flag), deps)) args.push(name, value);
   return args;
 }
 
