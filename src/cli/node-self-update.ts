@@ -34,10 +34,13 @@ async function standaloneDrive(): Promise<DriveNodes> {
  *  first-run hint status/list/join print — so a node that just joined under
  *  `acme` is not told a bare "Add --owner <scope>" it must go look up. One
  *  known scope gets the runnable command; several list the choices; an empty
- *  store names the join that creates the first. */
+ *  store names the join that creates the first. This fix only runs on the
+ *  standalone path (a configured pool returns before it), so the join hint
+ *  names the keep-alive `--watch` join — a bare join's session dies 30 s
+ *  after its last beat. */
 function selfUpdateOwnerFix(scopes: string[] | null): string {
   if (scopes === null) return 'Add --owner <scope>, or configure a node pool first. Run: phm node self-update --help';
-  if (scopes.length === 0) return 'No owner scope exists in this store yet — join this computer first: phm node join --owner <scope>. Run: phm node self-update --help';
+  if (scopes.length === 0) return 'No owner scope exists in this store yet — join this computer first: phm node join --owner <scope> --watch. Run: phm node self-update --help';
   if (scopes.length === 1) return `Run: phm node self-update --owner ${scopes[0]}`;
   return `Add --owner <scope>; this store knows: ${scopes.join(', ')}. Run: phm node self-update --help`;
 }

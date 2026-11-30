@@ -342,14 +342,16 @@ function knownNodeIds(nodes: DriveNodes): string[] | null {
 /** A missing --node on the session verbs (beat, pull, leave, renew, complete,
  * release) is the first-run dead end missingOwnerFix covers for --owner: a
  * store that never held a node has no id to pass, so the fix names the join
- * that prints one; a store that knows node ids names them, the same "this
- * store knows" hint the scoped verbs print. undefined when the store cannot
- * be read, leaving the bare flag error. */
+ * that prints one — the keep-alive `--watch` join, since this fix only runs
+ * on the standalone path (the pool endpoint never wires it) and a bare join's
+ * session dies 30 s after its last beat; a store that knows node ids names
+ * them, the same "this store knows" hint the scoped verbs print. undefined
+ * when the store cannot be read, leaving the bare flag error. */
 function missingNodeFix(nodes: DriveNodes): string | undefined {
   const ids = knownNodeIds(nodes);
   if (ids === null) return undefined;
   if (ids.length === 0) {
-    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope>. Run: phm node --help';
+    return 'No node has joined this store yet — join this computer first: phm node join --owner <scope> --watch. Run: phm node --help';
   }
   return `Add --node <id>; this store knows nodes: ${ids.join(', ')}. Run: phm node --help`;
 }

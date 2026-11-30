@@ -191,7 +191,9 @@ describe('phm node self-update', () => {
     });
     it('names the join that creates the first scope on an empty store', async () => {
       const { out } = await runMissing(['--json'], []);
-      expect(JSON.parse(out).error.fix).toContain('phm node join --owner <scope>');
+      // The standalone keep-alive is `join --watch`: a bare join's session
+      // dies 30 s after its last beat, so the first-run hint names it.
+      expect(JSON.parse(out).error.fix).toContain('phm node join --owner <scope> --watch');
     });
     it('keeps the generic fix when the store cannot be read', async () => {
       const { out } = await runMissing(['--json'], null);
