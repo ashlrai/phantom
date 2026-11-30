@@ -20,7 +20,8 @@ const line = (minute: number, body: Record<string, unknown>): BusInboxReceipt =>
 } as BusInboxReceipt);
 const pair = (minute: number, action: string, app: string, outcome: string, detail: string) => [
   line(minute, { phase: 'start', action, app }), line(minute, { phase: 'result', action, app, outcome, detail })];
-const scan = (rows: BusInboxReceipt[], source: BusInboxScan['source'] = 'available'): BusInboxScan => ({ source, rows, skipped: 0 });
+const scan = (rows: BusInboxReceipt[], source: BusInboxScan['source'] = 'available'): BusInboxScan =>
+  ({ source, rows, skipped: 0, highWater: rows.reduce((max, row) => Math.max(max, row.cursor), 0) });
 
 const feed = () => scan([
   ...pair(1, 'open', 'Cursor', 'done', 'asked macOS to open Cursor.'),

@@ -52,8 +52,8 @@ const request = (id: string): BusEnvelope => ({
 const postRequest = (id: string) => {
   expect(appendBusInbox(request(id), { root, now: () => now }).status).toBe('posted');
 };
-const receiptOf = (id: string): BusInboxReceipt => {
-  const page = listBusInboxAfter(0, 100, { root, now: () => now });
+const receiptOf = (id: string, asOf = now): BusInboxReceipt => {
+  const page = listBusInboxAfter(0, 100, { root, now: () => asOf });
   if (page.status !== 'ok') throw new Error('bus inbox unavailable');
   const row = page.messages.find(m => m.envelope.id === id);
   if (!row) throw new Error(`receipt missing: ${id}`);
@@ -160,9 +160,8 @@ describe('work-result claim attribution', { timeout: 60_000 }, () => {
     expect(readFileSync(inboxFile(), 'utf8')).toBe(inboxBeforeBlocked);
     expect(claimView()).toEqual(claims);
 
-    // The verified return supersedes blocked on the board while the blocked
-    // reply stays retained as evidence; owner/claimReceipt still bind to the
-    // same claim coordinates.
+    // The verified return supersedes blocked on the board. The blocked reply
+    // remains in the inbox, and the owner and claim still bind to the same receipt.
     now += 30_000;
     const verified = await workResult(ID, REPLY_VERIFIED, ['--artifact', ARTIFACT]);
     expect(verified.code).toBe(0);
@@ -183,9 +182,8 @@ describe('work-result claim attribution', { timeout: 60_000 }, () => {
     expect(verifiedEvidence.verified).toMatchObject({
       artifact: ARTIFACT, source: `bus-reply:${REPLY_VERIFIED}`,
     });
-    expect(verifiedEvidence.blocker).toMatchObject({
-      dependency: DEP, source: `bus-reply:${REPLY_BLOCKED}`,
-    });
+    expect(verifiedEvidence.blocker).toBeUndefined();
+    expect(receiptOf(REPLY_BLOCKED, blockedReply.receivedAt)).toEqual(blockedReply);
 
     // The same dedupe guarantee on the verified result id: byte-identical
     // claims and inbox stores, unchanged owner/lease/completion view.

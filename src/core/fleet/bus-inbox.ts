@@ -10,9 +10,17 @@ import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local
 import { validateBusEnvelope, type BusEnvelope } from './bus-envelope.js';
 
 export const BUS_INBOX_MAX_BYTES = 1024 * 1024;
-export const BUS_INBOX_MAX_MESSAGES = 1024;
+// Structural upper bound for consumers that page the byte-bounded store. Every
+// validated receipt has at least these fields and at least one byte per token.
+const MIN_RECEIPT_BYTES = Buffer.byteLength(JSON.stringify({ cursor: 1, receivedAt: 0,
+  envelope: { id: 'a', from: 'a', to: 'a', priority: 'P0', ttl: 1, body: null } }));
+export const BUS_INBOX_MAX_MESSAGES = Math.floor(BUS_INBOX_MAX_BYTES / MIN_RECEIPT_BYTES);
+// Ordinary traffic leaves space for urgent replies; this is a share of the
+// existing on-disk safety ceiling, not a second count limit. Live rows are
+// never evicted, and existing stores above this threshold remain readable.
+const ORDINARY_CAPACITY_SHARE = 0.9;
 export const BUS_INBOX_MAX_READ = 100;
-export interface BusInboxOptions { root?: string; now?: () => number }
+export interface BusInboxOptions { root?: string; now?: () => number; reservedHeadroom?: boolean }
 export interface BusInboxReadOptions extends BusInboxOptions { includeOriginalEnvelope?: boolean }
 export interface BusInboxReceipt {
   cursor: number;
@@ -31,7 +39,7 @@ export interface BusInboxInspection {
 }
 type Failure = { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 export type BusInboxPost = Failure | { status: 'posted' | 'duplicate'; id: string; cursor: number };
-export type BusInboxPage = Failure | { status: 'ok'; messages: BusInboxReceipt[]; nextCursor: number };
+export type BusInboxPage = Failure | { status: 'ok'; messages: BusInboxReceipt[]; nextCursor: number; skipped?: number };
 function rootPath(options: BusInboxOptions): string { return options.root ?? join(ashlrHome(), 'fleet'); }
 function privatePath(path: string, kind: 'file' | 'directory', anchorPath: string): void {
   const stat = lstatSync(path);
@@ -132,18 +140,27 @@ function keep(checks: (() => BusInboxReceipt)[], tolerant: boolean): { kept: Bus
   return { kept, skipped: checks.length - kept.length };
 }
 
-export interface BusInboxScan { source: 'missing' | 'available' | 'unavailable'; rows: BusInboxReceipt[]; skipped: number }
+export interface BusInboxScan {
+  source: 'missing' | 'available' | 'unavailable';
+  rows: BusInboxReceipt[];
+  skipped: number;
+  /** Greatest cursor ever assigned — the store's own page bound, so a scan
+   * consumer can validate a resume cursor against the same ceiling
+   * `listBusInboxAfter` enforces even after pruning leaves cursors sparse.
+   * 0 on a verified-missing store, null when the store could not be read. */
+  highWater: number | null;
+}
 /** Read-only scan of every retained live receipt for views such as `phm messages`.
  * A malformed row is skipped and counted, never fatal; a damaged file header,
  * unsafe path or invalid clock still reads as unavailable. TTL is not rewritten. */
 export function scanBusInbox(options: BusInboxOptions = {}): BusInboxScan {
   try {
     const now = (options.now ?? Date.now)();
-    if (!Number.isSafeInteger(now) || now < 0) return { source: 'unavailable', rows: [], skipped: 0 };
+    if (!Number.isSafeInteger(now) || now < 0) return { source: 'unavailable', rows: [], skipped: 0, highWater: null };
     const snapshot = loadSnapshot(rootPath(options), true);
     const rows = snapshot.rows.filter(row => Math.max(0, now - row.receivedAt) < row.envelope.ttl);
-    return { source: snapshot.source, rows, skipped: snapshot.skipped };
-  } catch { return { source: 'unavailable', rows: [], skipped: 0 }; }
+    return { source: snapshot.source, rows, skipped: snapshot.skipped, highWater: snapshot.highWater };
+  } catch { return { source: 'unavailable', rows: [], skipped: 0, highWater: null }; }
 }
 
 /** Observe retained capacity without creating or changing the store. Counts are
@@ -182,7 +199,12 @@ export function appendBusInbox(input: unknown, options: BusInboxOptions = {}): B
     if (!options.root) { ensurePrivateDirectory(ashlrHome()); privatePath(ashlrHome(), 'directory', ashlrHome()); }
     ensurePrivateDirectory(root); privatePath(root, 'directory', root);
     ensurePrivateDirectory(directory); privatePath(directory, 'directory', root);
-    const acquired = acquireLocalStoreLockWithOutcome(join(directory, 'writer.lock'), 0, { anchorPath: root, exactPrivateStorage: true });
+    const lockPath = join(directory, 'writer.lock');
+    const lockOptions = { anchorPath: root, exactPrivateStorage: true };
+    let acquired = acquireLocalStoreLockWithOutcome(lockPath, 0, lockOptions);
+    if (acquired.state === 'unavailable' && missing(lockPath)) {
+      acquired = acquireLocalStoreLockWithOutcome(lockPath, 0, lockOptions);
+    }
     if (acquired.state !== 'acquired') return { status: acquired.state === 'contended' ? 'retryable' : 'unavailable' };
     try {
       const snapshot = loadSnapshot(root);
@@ -196,14 +218,15 @@ export function appendBusInbox(input: unknown, options: BusInboxOptions = {}): B
       if (!Number.isSafeInteger(cursor)) return { status: 'full' };
       rows.push({ cursor, receivedAt, envelope: checked.value });
       const json = JSON.stringify({ version: BUS_INBOX_SNAPSHOT_VERSION, highWater: cursor, rows });
-      if (rows.length > BUS_INBOX_MAX_MESSAGES || Buffer.byteLength(json) > BUS_INBOX_MAX_BYTES) return { status: 'full' };
+      const capacity = options.reservedHeadroom ? BUS_INBOX_MAX_BYTES : Math.floor(BUS_INBOX_MAX_BYTES * ORDINARY_CAPACITY_SHARE);
+      if (Buffer.byteLength(json) > capacity) return { status: 'full' };
       writePrivateFileAtomically(join(directory, '.pending'), join(directory, 'messages.json'), json, { anchorPath: root, label: 'Bus inbox' });
       return { status: 'posted', id: checked.value.id, cursor };
     } finally { releaseLocalStoreLock(acquired.lock); }
   } catch { return { status: 'unavailable' }; }
 }
 /** nextCursor advances over expired records, including an entirely expired page.
- * Scan is capped at 1 MiB / 1024 retained records; output at 100 envelopes.
+ * Scan is capped at 1 MiB / BUS_INBOX_MAX_MESSAGES retained records; output at 100 envelopes.
  * TTL is measured from the original receipt using the supplied clock.
  * Both times are nonnegative safe integers, so their nonnegative difference is
  * safe; avoid adding TTL to receivedAt, which could exceed MAX_SAFE_INTEGER.
@@ -234,4 +257,62 @@ export function listBusInboxAfter(after = 0, limit = 50, options: BusInboxReadOp
     if (messages.length < limit) nextCursor = Math.max(nextCursor, snapshot.highWater);
     return { status: 'ok', messages, nextCursor };
   } catch (error) { return { status: error instanceof BusInboxChurnError ? 'retryable' : 'unavailable' }; }
+}
+
+/**
+ * The tolerant sibling of {@link listBusInboxAfter} for read-only page views:
+ * the same cursor page, TTL rewrite and `nextCursor` resume contract over the
+ * retained store, except a damaged row is skipped and counted in `skipped`
+ * instead of failing the whole page the way the strict read does. `skipped`
+ * is the whole store's damaged-row count the scan proved — 0 on a clean scan —
+ * and stays absent when the store itself is unreadable, so a page never
+ * reports coverage it did not verify. Because `nextCursor` still lands on the
+ * limit-th live receipt's cursor or the store high-water mark, a resume never
+ * replays or skips a valid receipt across the holes a damaged row leaves.
+ * Writers, claim lookups and transport polls stay on the strict read: a store
+ * they cannot verify is never rewritten, claimed against or drained.
+ */
+export function scanBusInboxPage(after = 0, limit = 50, options: BusInboxReadOptions = {}): BusInboxPage {
+  if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > BUS_INBOX_MAX_READ) return { status: 'invalid' };
+  try {
+    const now = (options.now ?? Date.now)();
+    if (!Number.isSafeInteger(now) || now < 0) return { status: 'invalid' };
+    const scan = scanBusInbox({ root: options.root, now: () => now });
+    if (scan.source === 'unavailable') return { status: 'unavailable' };
+    const highWater = scan.highWater ?? 0;
+    if (after > highWater) return { status: 'invalid' };
+    const messages: BusInboxReceipt[] = [];
+    let nextCursor = after;
+    for (const row of scan.rows) {
+      if (row.cursor <= after) continue;
+      nextCursor = row.cursor;
+      const elapsed = Math.max(0, now - row.receivedAt);
+      const receipt: BusInboxReceipt = { cursor: row.cursor, receivedAt: row.receivedAt,
+        envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } };
+      if (options.includeOriginalEnvelope) receipt.originalEnvelope = row.envelope;
+      messages.push(receipt);
+      if (messages.length === limit) break;
+    }
+    // Same end-of-history settle as the strict read: a pruned or expired tail
+    // lands the resume cursor on the high-water mark, never on a dead cursor.
+    if (messages.length < limit) nextCursor = Math.max(nextCursor, highWater);
+    return { status: 'ok', messages, nextCursor, skipped: scan.skipped };
+  } catch { return { status: 'unavailable' }; }
+}
+
+/**
+ * One strict snapshot read locating a single retained receipt by envelope id —
+ * the claim path's lookup: it reaches work anywhere in the store in a single
+ * pass, where a bounded `listBusInboxAfter` walk stopped short of the newest
+ * retained rows on a busy bus. The returned receipt carries its stored wire
+ * TTL unrewritten (elapsed is the caller's concern, exactly as `scanBusInbox`
+ * leaves TTL alone) and includes expired retained rows — the claim lifecycle
+ * needs the receipt's original coordinates even after its TTL lapsed. A
+ * missing store or absent id answers undefined; a damaged row or unreadable
+ * snapshot throws, and concurrent-append churn throws BusInboxChurnError —
+ * the same fail-closed contract the strict page reads apply, so a claim
+ * never proceeds on a store it could not verify.
+ */
+export function findBusInboxReceipt(id: string, options: { root?: string } = {}): BusInboxReceipt | undefined {
+  return loadSnapshot(rootPath(options)).rows.find(row => row.envelope.id === id);
 }

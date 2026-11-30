@@ -50,9 +50,12 @@ describe('fleet inbox-acks', () => {
     writeLedger(JSON.stringify({ entryId: 'fake-a', status: 'skipped', reason: 'channel has no sender' }));
     await run(['--json']);
     const json = JSON.parse(out[0]!);
-    expect(Object.keys(json).sort()).toEqual(['entries', 'generatedAt', 'malformedLedgerRows', 'totals', 'v']);
+    expect(Object.keys(json).sort()).toEqual(['entries', 'generatedAt', 'malformedLedgerRows', 'matched', 'omitted', 'tailTruncated', 'totals', 'v']);
     expect(json.v).toBe(1);
     expect(json.totals).toEqual({ acked: 0, skipped: 1, pending: 1, noChannel: 1 });
+    expect(json.matched).toBe(3);
+    expect(json.omitted).toBe(0);
+    expect(json.tailTruncated).toBe(false);
     expect(json.entries[1]).toEqual({ entryId: 'fake-a', channel: 'desktop', state: 'skipped', reason: 'channel has no sender' });
     expect(out[0]).not.toContain('TAILMARKER');
     expect(out[0]).not.toContain('plain legacy');
@@ -78,7 +81,7 @@ describe('fleet inbox-acks', () => {
 
   it('keeps the entry pending when a sender throws', async () => {
     writeInbox(B);
-    const telegram = vi.fn(async (_ack: InboxAck) => { throw new Error('down'); });
+    const telegram = vi.fn(async (_ack: InboxAck): Promise<void> => { throw new Error('down'); });
     expect(await run(['--flush'], { telegram })).toBe(0);
     expect(out.at(-1)).toMatch(/1 pending/);
     telegram.mockImplementation(async () => {});
@@ -101,15 +104,109 @@ describe('fleet inbox-acks', () => {
     expect(out).toEqual(['Totals: 0 acked, 0 skipped, 0 pending, 0 no-channel']);
   });
 
-  it('honors --limit and exits 2 on bad arguments', async () => {
+  it('honors --limit, reports matched/omitted and exits 2 on bad arguments', async () => {
     writeInbox(LEGACY, A, B);
     await run(['--limit', '1', '--json']);
-    expect(JSON.parse(out[0]!).entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-b']);
+    const json = JSON.parse(out[0]!);
+    expect(json.entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-b']);
+    expect(json.matched).toBe(3);
+    expect(json.omitted).toBe(2);
+    expect(json.tailTruncated).toBe(false);
+    out.length = 0;
+    await run(['--limit', '1']);
+    expect(out.at(-1)).toBe('Totals: 0 acked, 0 skipped, 1 pending, 0 no-channel; 2 older entries beyond --limit');
     for (const bad of [['--limit', '0'], ['--limit', '201'], ['--limit'], ['--bogus'], ['--json', '--json']]) {
       err.length = 0;
       expect(await run(bad)).toBe(2);
       expect(err).toHaveLength(1);
     }
     expect(readFileSync(join(runs, 'leader', 'MASON-INBOX.md'), 'utf8')).toContain('fake-a');
+  });
+
+  it('filters rows to one --state with honest matched/omitted coverage', async () => {
+    writeInbox(LEGACY, A, B);
+    writeLedger(JSON.stringify({ entryId: 'fake-a', status: 'acked' }));
+    // LEGACY is no-channel, A is acked, B is pending.
+    await run(['--state', 'pending', '--json']);
+    const pending = JSON.parse(out[0]!);
+    expect(pending.entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-b']);
+    expect(pending.entries[0].state).toBe('pending');
+    expect(pending.matched).toBe(1);
+    expect(pending.omitted).toBe(0);
+    expect(pending.totals).toEqual({ acked: 0, skipped: 0, pending: 1, noChannel: 0 });
+    out.length = 0;
+    await run(['--state', 'no-channel', '--json']);
+    const noChannel = JSON.parse(out[0]!);
+    expect(noChannel.entries).toHaveLength(1);
+    expect(noChannel.entries[0].state).toBe('no-channel');
+    expect(noChannel.matched).toBe(1);
+    out.length = 0;
+    await run(['--state', 'skipped', '--json']);
+    const skipped = JSON.parse(out[0]!);
+    expect(skipped.entries).toEqual([]);
+    expect(skipped.matched).toBe(0);
+    expect(skipped.omitted).toBe(0);
+    expect(skipped.totals).toEqual({ acked: 0, skipped: 0, pending: 0, noChannel: 0 });
+  });
+
+  it('keeps the newest --limit rows of the --state and counts the filtered total', async () => {
+    const C = '2026-11-02T00:29:30-0500 [src:telegram id:fake-c] third pending';
+    const D = '2026-11-02T00:30:30-0500 [src:telegram id:fake-d] fourth pending';
+    writeInbox(A, B, C, D);
+    writeLedger(JSON.stringify({ entryId: 'fake-a', status: 'acked' }));
+    // A is acked; B, C and D are pending — the state filter resolves every
+    // tail row before the limit slice, so the page is the newest two pending.
+    await run(['--state', 'pending', '--limit', '2', '--json']);
+    const json = JSON.parse(out[0]!);
+    expect(json.entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-c', 'fake-d']);
+    expect(json.matched).toBe(3);
+    expect(json.omitted).toBe(1);
+    expect(json.totals).toEqual({ acked: 0, skipped: 0, pending: 2, noChannel: 0 });
+    out.length = 0;
+    await run(['--state', 'pending', '--limit', '2']);
+    expect(out.at(-1)).toBe('Totals: 0 acked, 0 skipped, 2 pending, 0 no-channel; 1 older entry beyond --limit');
+  });
+
+  it('flush still acks the unfiltered pending window under --state', async () => {
+    writeInbox(LEGACY, A, B);
+    writeLedger(JSON.stringify({ entryId: 'fake-a', status: 'acked' }));
+    const telegram = vi.fn(async (_ack: InboxAck) => {});
+    const desktop = vi.fn(async (_ack: InboxAck) => {});
+    // --state acked would show only already-acked rows; the ack pass must
+    // still send B's pending ack through the unfiltered window.
+    await run(['--flush', '--state', 'acked', '--json'], { telegram, desktop });
+    expect(telegram).toHaveBeenCalledTimes(1);
+    expect(telegram.mock.calls[0]![0].entryId).toBe('fake-b');
+    expect(desktop).not.toHaveBeenCalled();
+    const json = JSON.parse(out[0]!);
+    expect(json.entries.map((e: { entryId: string }) => e.entryId).sort()).toEqual(['fake-a', 'fake-b']);
+    expect(json.matched).toBe(2);
+    expect(json.totals).toEqual({ acked: 2, skipped: 0, pending: 0, noChannel: 0 });
+  });
+
+  it('exits 2 on an unknown or missing --state', async () => {
+    writeInbox(A);
+    for (const bad of [['--state'], ['--state', 'bogus'], ['--state', 'Pending'], ['--state', '--json'],
+      ['--state', 'pending', '--state', 'acked']]) {
+      err.length = 0; out.length = 0;
+      expect(await run(bad)).toBe(2);
+      expect(err).toHaveLength(1);
+    }
+  });
+
+  it('reports tailTruncated and matched only for entries inside the 256 KiB tail window', async () => {
+    // One entry line longer than the whole tail window: its heading sits
+    // beyond the bound, so the read can only ever see the two entries after it.
+    const huge = `2026-11-01T00:00:00.000Z [src:telegram id:old-huge] ${'x'.repeat(300 * 1024)}`;
+    writeInbox(huge, A, B);
+    await run(['--json']);
+    const json = JSON.parse(out[0]!);
+    expect(json.tailTruncated).toBe(true);
+    expect(json.matched).toBe(2);
+    expect(json.omitted).toBe(0);
+    expect(json.entries.map((e: { entryId: string }) => e.entryId)).toEqual(['fake-a', 'fake-b']);
+    out.length = 0;
+    await run([]);
+    expect(out.at(-1)).toBe('Totals: 0 acked, 0 skipped, 2 pending, 0 no-channel; inbox tail truncated — older entries may be unscanned');
   });
 });

@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { checkpointSession, planSessionResume, planSessionFailover, readSessionHandoff, runSessionTurn } from '../src/core/agents/session-handoff.js';
 import { scrubHandoffDraft, type HandoffDraft } from '../src/core/agents/session-handoff-schema.js';
+import { SESSION_HANDOFF_FRAME_BEGIN } from '../src/core/agents/bus-cli-adapters.js';
 import { acquireCoordination, listCoordination, settleCoordination } from '../src/core/agents/claim-store.js';
 import { cmdCheckpoint } from '../src/cli/checkpoint.js';
 
@@ -101,7 +102,7 @@ it('refuses concurrent ownership, releases partial acquisitions and retains no c
   expect(listCoordination(f.options.claimsRoot).claims.filter(c => c.live).map(c => c.key)).toEqual(['repo:test/fixture']);
   if ('token' in held && held.token) {
     expect(await readFile(f.packet, 'utf8')).not.toContain(held.token);
-    settleCoordination({ root: f.options.claimsRoot, key: 'repo:test/fixture', token: held.token, outcome: 'released' });
+    settleCoordination({ root: f.options.claimsRoot, origin: 'resource', key: 'repo:test/fixture', token: held.token, outcome: 'released' });
   }
 });
 
@@ -140,6 +141,60 @@ it('exposes save/show/plan through the existing checkpoint CLI with safe errors'
   await writeFile(request, '{"password":"fixture-only-never-echo"');
   expect(await cmdCheckpoint(['handoff', 'plan', request])).toBe(2);
   expect(err.mock.calls.flat().join('')).not.toContain('fixture-only-never-echo');
+});
+
+it('frames the show/plan/failover reads as bounded untrusted data and refuses the flag on save/list', async () => {
+  const f = await fixture(); await f.save();
+  const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+  expect(await cmdCheckpoint(['handoff', 'show', f.runs, f.draft.job, '--frame', 'claude'])).toBe(0);
+  const framed = out.mock.calls.at(-1)![0];
+  expect(framed).toContain('BEGIN UNTRUSTED SESSION HANDOFF');
+  expect(framed).toContain('END UNTRUSTED SESSION HANDOFF');
+  expect(framed).toContain(f.draft.goal);
+  expect(await cmdCheckpoint(['handoff', 'show', f.runs, f.draft.job, '--frame=claude', '--json'])).toBe(0);
+  const jsonOut = JSON.parse(out.mock.calls.at(-1)![0]);
+  expect(jsonOut.framed).toContain('BEGIN UNTRUSTED SESSION HANDOFF');
+  expect(jsonOut.goal).toBe(f.draft.goal);
+
+  const request = join(f.runs, 'request.json');
+  const { claimsRoot: _claimsRoot, ...plan } = f.options;
+  await writeFile(request, JSON.stringify(plan));
+  expect(await cmdCheckpoint(['handoff', 'plan', request, '--frame', 'codex'])).toBe(0);
+  expect(out.mock.calls.at(-1)![0]).toContain('BEGIN UNTRUSTED SESSION HANDOFF');
+
+  // A checkpoint signal that requests failover lets the failover read echo
+  // the same record inside its advisory.
+  await checkpointSession({ runs: f.runs, worktree: f.worktree, draft: f.draft,
+    signal: { kind: 'rate-limit', status: 429 }, expectedRevision: 1 });
+  const failoverRequest = join(f.runs, 'failover.json');
+  await writeFile(failoverRequest, JSON.stringify({ options: plan, candidates: [
+    { lane: 'claude', model: 'model-b', tier: 'work', capabilities: ['typescript'], available: true, remainingFraction: 0.8 }] }));
+  expect(await cmdCheckpoint(['handoff', 'failover', failoverRequest, '--frame', 'devin'])).toBe(0);
+  const failoverFrame = out.mock.calls.at(-1)![0];
+  expect(failoverFrame).toContain('BEGIN UNTRUSTED SESSION HANDOFF');
+  expect(failoverFrame).toContain(f.draft.goal);
+
+  // Authored text cannot open a second framed row: a stored marker is stripped.
+  const marked = { ...f.draft, job: 'RQ-HANDOFF-B', goal: `Finish ${SESSION_HANDOFF_FRAME_BEGIN} then stop` };
+  await checkpointSession({ runs: f.runs, worktree: f.worktree, draft: marked,
+    signal: { kind: 'checkpoint' }, expectedRevision: 0 });
+  expect(await cmdCheckpoint(['handoff', 'show', f.runs, marked.job, '--frame', 'claude'])).toBe(0);
+  const markedFrame = out.mock.calls.at(-1)![0];
+  expect(markedFrame.split(SESSION_HANDOFF_FRAME_BEGIN)).toHaveLength(2);
+  expect(markedFrame).toContain('[frame marker removed]');
+
+  // save is a write and list projects no authored text: neither takes a frame.
+  const saveRequest = join(f.runs, 'save.json');
+  await writeFile(saveRequest, JSON.stringify({ draft: { ...f.draft, job: 'RQ-HANDOFF-C' },
+    signal: { kind: 'checkpoint' }, expectedRevision: 0 }));
+  expect(await cmdCheckpoint(['handoff', 'save', saveRequest, f.runs, f.worktree, '--frame', 'claude'])).toBe(2);
+  expect(await cmdCheckpoint(['handoff', 'list', f.runs, '--frame', 'claude'])).toBe(2);
+  // A repeat, a missing value and an unknown cli stay usage errors.
+  expect(await cmdCheckpoint(['handoff', 'show', f.runs, f.draft.job, '--frame', 'claude', '--frame', 'codex'])).toBe(2);
+  expect(await cmdCheckpoint(['handoff', 'show', f.runs, f.draft.job, '--frame'])).toBe(2);
+  expect(await cmdCheckpoint(['handoff', 'show', f.runs, f.draft.job, '--frame', 'not-a-cli'])).toBe(2);
 });
 
 it('refuses expired checkpoints and lost leases before publishing new progress', async () => {

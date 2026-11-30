@@ -912,10 +912,25 @@ export async function buildStatusText(nowMs: number = Date.now(), timeZone?: str
     lines.push(autonomyLine());
   } catch { /* skip */ }
   try {
-    const { listRequests, outstanding } = await import('./requests.js');
-    const out = outstanding();
-    const pending = listRequests({ status: 'pending' }).length;
-    lines.push(`Queue: ${pending} pending${out ? `, awaiting your answer: "${clip(out.text, 80)}"` : ''}`);
+    const { readCommsQueue } = await import('./requests.js');
+    const queue = readCommsQueue();
+    // An unreadable request store reports the queue as unreadable, never a
+    // fabricated zero count — unknown stays unknown.
+    if (queue.status === 'unavailable') {
+      lines.push('Queue: unreadable (request store could not be read)');
+    } else {
+      const awaiting = queue.outstanding ? `, awaiting your answer: "${clip(queue.outstanding.text, 80)}"` : '';
+      // A windowed store read covers only the newest tail, and a read that
+      // skipped damaged rows drops records inside the window — either way
+      // the count is a proven floor, never the whole queue passed off as
+      // complete.
+      const coverage = [
+        queue.windowed === true ? 'newest store tail only' : null,
+        (queue.skipped ?? 0) > 0 ? `${queue.skipped} damaged row${queue.skipped === 1 ? '' : 's'} skipped` : null,
+      ].filter((part): part is string => part !== null).join('; ');
+      const suffix = coverage === '' ? '' : ` (${coverage})`;
+      lines.push(`Queue: ${queue.pending} pending${awaiting}${suffix}`);
+    }
   } catch { /* skip */ }
   try {
     const { buildLeaderState } = await import('../vision/leader.js');

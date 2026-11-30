@@ -1,7 +1,7 @@
 /** Flat observations over existing v2 context bodies. Routing metadata is not authority. */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { appendBusInbox, listBusInboxAfter, BUS_INBOX_MAX_MESSAGES, type BusInboxOptions } from '../fleet/bus-inbox.js';
+import { appendBusInbox, scanBusInbox, type BusInboxOptions } from '../fleet/bus-inbox.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentAddress, agentHandleSchema, readAgentRegistry, registerAgentIdentity, resolveAgent } from './bus-identity.js';
 import { contextBodySchema, providerSchema } from './bus-v2-schema.js';
@@ -33,32 +33,32 @@ export function readAgentMesh(options: BusInboxOptions = {}) {
       displayName: identity.displayName, provider: runtime?.provider ?? null, lane: runtime?.cli ?? 'unknown',
       lastSeen: runtime?.lastSeenAt ?? null, currentTask: null, status: 'unknown', source: 'registry', observedAt: null }];
   }));
-  let cursor = 0;
-  for (let scanned = 0; scanned < BUS_INBOX_MAX_MESSAGES; scanned += 100) {
-    const page = listBusInboxAfter(cursor, 100, fixed);
-    if (page.status !== 'ok') return { status: page.status, agents: [] as MeshAgent[] };
-    for (const receipt of page.messages) {
-      if (receipt.envelope.to !== 'fleet.mesh') continue;
-      const body = contextBodySchema.safeParse(receipt.envelope.body);
-      if (!body.success || body.data.thread !== 'fleet.mesh') continue;
-      let decoded: unknown;
-      try { decoded = JSON.parse(body.data.text); } catch { continue; }
-      const parsed = observationSchema.safeParse(decoded);
-      if (!parsed.success) continue;
-      const { expiresAt, ...row } = parsed.data, identity = resolveAgent(registry.registry, row.agent);
-      if (!identity || receipt.envelope.from !== agentAddress(identity.handle)) continue;
-      const fresh = receipt.receivedAt <= now && now - receipt.receivedAt < MESH_FRESH_MS;
-      const expired = expiresAt !== null && expiresAt <= now;
-      agents.set(identity.handle, { ...row, agent: identity.handle, address: agentAddress(identity.handle),
-        displayName: scrubSecrets(row.displayName), lane: scrubSecrets(row.lane),
-        currentTask: fresh && !expired && row.currentTask ? scrubSecrets(row.currentTask) : null,
-        lastSeen: row.lastSeen !== null && row.lastSeen <= now ? row.lastSeen : null,
-        status: !fresh ? 'unknown' : expired ? 'offline' : row.status, observedAt: receipt.receivedAt });
-    }
-    if (page.messages.length < 100 || page.nextCursor <= cursor) break;
-    cursor = page.nextCursor;
+  // The tolerant scan every sibling bus read applies: a damaged retained row
+  // is skipped and counted in `skipped` rather than failing the whole mesh,
+  // while a damaged file header, unsafe path or invalid clock still answers
+  // `unavailable`. `skipped` is a verified count — the scan either read the
+  // store or reported it unreadable, never a guessed zero.
+  const scan = scanBusInbox(fixed);
+  if (scan.source === 'unavailable') return { status: 'unavailable' as const, agents: [] as MeshAgent[] };
+  for (const receipt of scan.rows) {
+    if (receipt.envelope.to !== 'fleet.mesh') continue;
+    const body = contextBodySchema.safeParse(receipt.envelope.body);
+    if (!body.success || body.data.thread !== 'fleet.mesh') continue;
+    let decoded: unknown;
+    try { decoded = JSON.parse(body.data.text); } catch { continue; }
+    const parsed = observationSchema.safeParse(decoded);
+    if (!parsed.success) continue;
+    const { expiresAt, ...row } = parsed.data, identity = resolveAgent(registry.registry, row.agent);
+    if (!identity || receipt.envelope.from !== agentAddress(identity.handle)) continue;
+    const fresh = receipt.receivedAt <= now && now - receipt.receivedAt < MESH_FRESH_MS;
+    const expired = expiresAt !== null && expiresAt <= now;
+    agents.set(identity.handle, { ...row, agent: identity.handle, address: agentAddress(identity.handle),
+      displayName: scrubSecrets(row.displayName), lane: scrubSecrets(row.lane),
+      currentTask: fresh && !expired && row.currentTask ? scrubSecrets(row.currentTask) : null,
+      lastSeen: row.lastSeen !== null && row.lastSeen <= now ? row.lastSeen : null,
+      status: !fresh ? 'unknown' : expired ? 'offline' : row.status, observedAt: receipt.receivedAt });
   }
-  return { schema: 'agent-mesh.v1' as const, status: 'ok' as const, asOf: now,
+  return { schema: 'agent-mesh.v1' as const, status: 'ok' as const, asOf: now, skipped: scan.skipped,
     agents: [...agents.values()].sort((a, b) => a.agent.localeCompare(b.agent)) };
 }
 
