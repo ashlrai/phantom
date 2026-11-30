@@ -173,8 +173,51 @@ describe('CI baseline evidence', () => {
     const pass = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true }).gh);
     expect(pass.groups[0]?.action).toBe('rerun-failed');
     expect(pass.groups[0]?.runs).toEqual([{ pr: 1, head, runId: 2 }]);
+    // A failed master job that reports the same test corroborates the
+    // singleton: one unaffected head plus that failed job is shared-baseline.
     const fail = await analyzeCiBaseline('owner/repo', github({ count: 1 }).gh);
-    expect(fail.groups[0]?.action).toBe('unknown');
+    expect(fail.groups[0]).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1] });
+  });
+  it('corroborates an unaffected singleton with a failed job on current master', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({
+      count: 1, runConclusion: 'failure', masterRunConclusion: 'timed_out',
+    }).gh);
+    expect(report.master.known).toBe(false);
+    expect(report.groups[0]).toMatchObject({
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1],
+    });
+    expect(report.updates).toMatchObject([{ pr: 1, ready: false }]);
+  });
+  it.each(['success', 'timed_out'])('does not corroborate a singleton from matching output in a %s master job', async conclusion => {
+    const report = await analyzeCiBaseline('owner/repo', github({
+      count: 1, masterJobConclusion: conclusion,
+    }).gh);
+    // A successful job's failure-shaped text is not a standing failure (the
+    // final verdict wins). A timed-out job keeps the failure but is not a
+    // failed verdict, so it does not corroborate the singleton either.
+    const master = conclusion === 'success' ? 'unknown' : 'fail';
+    expect(report.groups[0]).toMatchObject({
+      classification: 'unknown', action: 'unknown', master, unaffectedPrs: [1],
+    });
+    expect(report.updates).toEqual([]);
+  });
+  it('does not corroborate a PR that touched the failing test even when master failed', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ count: 1, touched: 'test/example.test.ts' }).gh);
+    expect(report.groups[0]).toMatchObject({ classification: 'pr-caused', master: 'fail', unaffectedPrs: [] });
+    expect(report.updates).toEqual([]);
+  });
+  it('uses a verified master retry-flake verdict to corroborate one unaffected PR', async () => {
+    const report = await analyzeCiBaseline('owner/repo', github({ flaky: true, count: 1 }).gh);
+    expect(report.groups[0]).toMatchObject({
+      classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', unaffectedPrs: [1],
+    });
+    expect(report.updates[0]).toMatchObject({ pr: 1, ready: false });
+    const touched = await analyzeCiBaseline('owner/repo', github({ flaky: true, count: 1, touched: 'test/example.test.ts' }).gh);
+    expect(touched.groups[0]).toMatchObject({ classification: 'pr-caused', unaffectedPrs: [] });
+    expect(touched.updates).toEqual([]);
+    const neutral = await analyzeCiBaseline('owner/repo', github({ flaky: true, count: 1, masterJobConclusion: 'neutral' }).gh);
+    expect(neutral.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    expect(neutral.updates).toEqual([]);
   });
   it('uses the final master job verdict when its log includes a failed attempt', async () => {
     const { gh } = github({ count: 1, pass: true });
@@ -377,6 +420,20 @@ describe('CI baseline evidence', () => {
     expect(report.master.known).toBe(false);
     expect(report.groups[0]).toMatchObject({ classification: 'shared-baseline', master: 'fail' });
   });
+  it.each([
+    ['missing checkout proof', ''],
+    ['mismatched checkout SHA', `/usr/bin/git log -1 --format=%H\n${head}\n`],
+    ['mismatched binding receipt', `Bound candidate ${head} to event tree ${merged}\n`],
+  ])('isolates %s on an incomplete master job', async (_reason, prefix) => {
+    for (const conclusion of ['cancelled', 'failure']) {
+      const { gh } = github({ count: 1, extraMasterJob: conclusion });
+      const report = await analyzeCiBaseline('owner/repo', args => args[1]?.endsWith('/jobs/30/logs')
+        ? Promise.resolve({ ok: true, stdout: prefix + fixture('suite-shared'), stderr: '' })
+        : gh(args));
+      expect(report.master.known, conclusion).toBe(false);
+      expect(report.groups, conclusion).toMatchObject([{ master: conclusion === 'cancelled' ? 'fail' : 'unknown' }]);
+    }
+  });
   it('reports incomplete PR checks even when their logs are unavailable', async () => {
     const { gh } = github({ extraPrJob: 'cancelled' });
     const report = await analyzeCiBaseline('owner/repo', async args => {
@@ -478,6 +535,91 @@ describe('CI baseline evidence', () => {
       const poisoned = await analyzeCiBaseline('owner/repo', github({ gate: true, gateEvidence }).gh);
       expect(poisoned.groups).toEqual([]);
       expect(poisoned.freshness.every(p => p.state === 'unknown')).toBe(true);
+    }
+  });
+  it('withholds PR freshness when only the checkout-free Merge Gate failed', async () => {
+    const { gh } = github({ count: 1, pass: true, gate: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const result = await gh(args);
+      if (!args[1]?.includes('/runs/2/jobs?')) return result;
+      const page = JSON.parse(result.stdout) as { jobs: { name?: string; conclusion: string }[] };
+      for (const job of page.jobs) {
+        job.conclusion = job.name === 'Merge Gate' ? 'failure' : 'success';
+      }
+      return { ...result, stdout: JSON.stringify(page) };
+    });
+    expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'incomplete-check' }]);
+    expect(report.groups).toEqual([]);
+  });
+  it('withholds master pass evidence when another failed job stopped before checkout', async () => {
+    const { gh } = github({ count: 1, pass: true, extraMasterJob: 'failure' });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      if (args[1]?.endsWith('/jobs/30/logs')) {
+        return { ok: true, stdout: '##[error]Runner setup failed\n', stderr: '' };
+      }
+      return gh(args);
+    });
+    expect(report.master.known).toBe(false);
+    expect(report.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown', master: 'unknown' });
+  });
+  it('drops inert merge-checkout aggregator logs like checkout-free gates', async () => {
+    const merge = 'e'.repeat(40);
+    const mergeLog = (body: string) => [
+      '##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      'with:',
+      '  fetch-depth: 1',
+      '  persist-credentials: false',
+      '##[endgroup]',
+      '##[group]Fetching the repository',
+      `[command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +${merge}:refs/remotes/pull/7/merge`,
+      '[command]/usr/bin/git checkout --progress --force refs/remotes/pull/7/merge',
+      `HEAD is now at ${merge} Merge ${head} into ${master}`,
+      '[command]/usr/bin/git log -1 --format=%H',
+      merge,
+      '##[group]Run node .github/scripts/ci-os-gate.mjs',
+      'node .github/scripts/ci-os-gate.mjs',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      body,
+      '',
+    ].join('\n');
+    for (const body of [
+      'OS gate passed: fast-gate=success, install-smoke-linux=skipped',
+      'fast-gate concluded failure\n##[error]Process completed with exit code 1.',
+    ]) {
+      const { gh } = github({ count: 1, extraPrJob: 'failure' });
+      const report = await analyzeCiBaseline('owner/repo', async args =>
+        args[1]?.endsWith('/jobs/40/logs')
+          ? { ok: true, stdout: mergeLog(body), stderr: '' }
+          : gh(args));
+      expect(report.freshness).toMatchObject([{ state: 'fresh' }]);
+      expect(report.groups.length).toBeGreaterThan(0);
+    }
+  });
+  it('keeps merge-checkout logs with consumable or non-merge evidence unknown', async () => {
+    const merge = 'e'.repeat(40);
+    const mergePrefix = [
+      '##[group]Fetching the repository',
+      '[command]/usr/bin/git checkout --progress --force refs/remotes/pull/7/merge',
+      '[command]/usr/bin/git log -1 --format=%H',
+      merge,
+      '',
+    ].join('\n');
+    for (const body of [
+      `${mergePrefix}FAIL  |unit| test/example.test.ts > owner status > reports delivery`,
+      `${mergePrefix}✓ |unit| test/example.test.ts > owner status > reports delivery 5ms`,
+      `/usr/bin/git log -1 --format=%H\n${merged}\nnothing else`,
+      `${mergePrefix}Bound candidate ${merged} to event tree ${master}`,
+    ]) {
+      const { gh } = github({ count: 1, extraPrJob: 'failure' });
+      const report = await analyzeCiBaseline('owner/repo', async args =>
+        args[1]?.endsWith('/jobs/40/logs')
+          ? { ok: true, stdout: body, stderr: '' }
+          : gh(args));
+      expect(report.freshness).toMatchObject([{ state: 'unknown', reason: 'unreadable-log-or-unverified-checkout' }]);
+      // The unverified PR log contributes no PR evidence. Master-observed
+      // failures from the verified master job still group on their own.
+      expect(report.groups.every(g => g.prs.length === 0)).toBe(true);
     }
   });
   it('accepts the source-binding receipt as checkout proof', async () => {
@@ -1661,6 +1803,61 @@ describe('CI baseline evidence', () => {
     const singleton = await analyzeCiBaseline('owner/repo', github({ fastSelect: true, count: 1, pass: true, contents }).gh);
     expect(singleton.groups[0]).toMatchObject({ classification: 'unknown', action: 'unknown' });
   });
+  it('groups OS-sensitive ci.yml helper failures and leaves the aggregate gate out', () => {
+    const step = (script: string, output: string[]) => [
+      `##[group]Run node .github/scripts/${script}`,
+      `node .github/scripts/${script}`,
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      ...output,
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(step('ci-os-paths.mjs', ['merge base unavailable']), 'owner/repo').map(f => f.testId))
+      .toEqual(['.github/scripts/ci-os-paths.mjs > (os-paths)']);
+    expect(parseBaselineFailures(step('ci-os-typecheck.mjs', ['Error: spawnSync tsc ENOENT']), 'owner/repo').map(f => f.testId))
+      .toEqual(['.github/scripts/ci-os-typecheck.mjs > (os-typecheck)']);
+    expect(parseBaselineFailures(step('ci-os-gate.mjs', ['fast-gate concluded failure']), 'owner/repo')).toEqual([]);
+    const typed = parseBaselineFailures(step('ci-os-typecheck.mjs', [
+      'src/core/example.ts(12,5): error TS2322: Type \'string\' is not assignable to type \'number\'.',
+    ]), 'owner/repo');
+    expect(typed.map(f => f.testId)).toEqual(['src/core/example.ts > (typecheck)']);
+  });
+  it('attributes OS gate failures to the workflow, script and import inputs', async () => {
+    const contents = {
+      '.github/scripts/ci-os-paths.mjs': "import { appendFileSync } from 'node:fs';\nimport { fileURLToPath } from 'node:url';\nimport { changedPaths } from './ci-changed-paths.mjs';",
+      '.github/scripts/ci-changed-paths.mjs': "import { execFileSync } from 'node:child_process';",
+      '.github/scripts/ci-os-typecheck.mjs': "import { spawnSync } from 'node:child_process';\nimport { fileURLToPath } from 'node:url';",
+    };
+    const step = (script: string, output: string[]) => [
+      `##[group]Run node .github/scripts/${script}`,
+      `node .github/scripts/${script}`,
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+      ...output,
+      '##[error]Process completed with exit code 1.',
+      '',
+    ].join('\n');
+    const tail = step('ci-os-paths.mjs', ['merge base unavailable']) + step('ci-os-typecheck.mjs', ['Error: spawnSync tsc ENOENT']);
+    const analyze = async (opts: Parameters<typeof github>[0] = {}) => {
+      const { gh } = github({ contents, ...opts });
+      return analyzeCiBaseline('owner/repo', async args => {
+        const result = await gh(args);
+        return /\/jobs\/(10|20|30|120|140)\/logs$/.test(args[1] ?? '')
+          ? { ...result, stdout: `${result.stdout}\n${tail}` }
+          : result;
+      });
+    };
+    const report = await analyze();
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const byId = new Map(report.groups.map(g => [g.testId, g]));
+    for (const id of ['.github/scripts/ci-os-paths.mjs > (os-paths)', '.github/scripts/ci-os-typecheck.mjs > (os-typecheck)']) {
+      expect(byId.get(id), id).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+    }
+    const caused = await analyze({ touched: '.github/scripts/ci-changed-paths.mjs' });
+    const causedById = new Map(caused.groups.map(g => [g.testId, g.action]));
+    expect(causedById.get('.github/scripts/ci-os-paths.mjs > (os-paths)')).toBe('pr-caused');
+    expect(causedById.get('.github/scripts/ci-os-typecheck.mjs > (os-typecheck)')).toBe('queue-master-fix');
+  });
   it('attributes npm ci install failures to the dependency manifests', () => {
     // A broken manifest/lockfile on master fails every PR's "Install
     // dependencies" step before any test runs; npm's own error block is
@@ -2837,6 +3034,96 @@ describe('CI baseline evidence', () => {
     expect(failures.every(f => f.excerpt.length <= 2000)).toBe(true);
     const secret = 'ghp_' + 'a'.repeat(36);
     expect(parseBaselineFailures(fixture('shared') + `AssertionError: ${secret}`)[0]?.excerpt).not.toContain(secret);
+  });
+  it.each([false, true])('withholds a named master pass after a same-file suite-load failure (file summary: %s)', async filePass => {
+    for (const count of [1, 2]) {
+      const { gh } = github({ count, pass: true, filePass, extraMasterJob: 'failure' });
+      const analyze = (file: string) => analyzeCiBaseline('owner/repo', async args => {
+        if (args[1]?.endsWith('/jobs/30/logs')) {
+          const stdout = `/usr/bin/git log -1 --format=%H\n${master}\n${fixture('suite-shared').replaceAll('test/example.test.ts', file)}`;
+          return { ok: true, stdout, stderr: '' };
+        }
+        return gh(args);
+      });
+      const conflicted = await analyze('test/example.test.ts');
+      expect(conflicted.master.known).toBe(true);
+      const named = conflicted.groups.find(g => g.testId === 'test/example.test.ts > owner status > reports delivery');
+      expect(named).toMatchObject({
+        classification: count === 1 ? 'unknown' : 'shared-baseline',
+        action: count === 1 ? 'unknown' : 'queue-master-fix',
+        master: 'unknown',
+      });
+      expect(conflicted.updates.filter(update => update.testId === named?.testId).map(update => update.ready)).toEqual(count === 1 ? [] : [false, false]);
+      const unrelated = await analyze('test/other.test.ts');
+      const other = unrelated.groups.find(g => g.testId === 'test/example.test.ts > owner status > reports delivery');
+      expect(other).toMatchObject({ master: 'pass' });
+    }
+  });
+  it.each([
+    ['test/example.test.ts', 'unknown', 'unknown'],
+    ['test/other.test.ts', 'pass', 'rerun-failed'],
+  ])('checks module pass evidence against a master case failure in %s', async (failedFile, masterVerdict, action) => {
+    const { gh } = github({ count: 1, pass: true, filePass: true, extraMasterJob: 'failure' });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const result = await gh(args);
+      return args[1]?.endsWith('/jobs/30/logs')
+        ? { ...result, stdout: `/usr/bin/git log -1 --format=%H\n${master}\n${fixture('flaky-shared').replace('test/example.test.ts', failedFile)}` }
+        : result;
+    });
+    expect(report.master.known).toBe(true);
+    const named = report.groups.find(g => g.testId === 'test/example.test.ts > owner status > reports delivery');
+    expect(named).toMatchObject({ master: masterVerdict, action });
+  });
+  it.each(['tsconfig.json', 'jsconfig.json'])('attributes a newly added suite-local %s to the PR', async config => {
+    const contents = {
+      'src/web-ui/design/tokens.test.tsx': "import { it } from 'vitest';",
+      'tsconfig.json': '{}',
+    };
+    const baseline = { web: true, contents, pass: true, count: 1 };
+    const created = await analyzeCiBaseline('owner/repo', github({
+      ...baseline, touched: `src/web-ui/design/${config}`,
+    }).gh);
+    expect(created.groups[0]?.action).toBe('pr-caused');
+    const unrelated = await analyzeCiBaseline('owner/repo', github({
+      ...baseline, touched: `src/web-ui/other/${config}`,
+    }).gh);
+    expect(unrelated.groups[0]?.action).toBe('rerun-failed');
+  });
+  it('reads every page of a capped master runs list', async () => {
+    const { gh } = github({ count: 1, pass: true });
+    let pages = 0;
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
+      pages += 1;
+      const pad = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({
+        id: from + i, workflow_id: 1, status: 'completed', head_sha: master,
+        path: '.github/workflows/ci.yml',
+      }));
+      const workflow_runs = pages === 1
+        ? [{ id: 1, workflow_id: 1, status: 'completed', head_sha: master, path: '.github/workflows/ci.yml' }, ...pad(2, 99)]
+        : pad(101, 50);
+      return { ok: true, stdout: JSON.stringify({ total_count: 150, workflow_runs }), stderr: '' };
+    });
+    expect(pages).toBe(2);
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh']);
+  });
+  it('marks the master runs list unknown past the page cap', async () => {
+    const { gh } = github({ count: 1, pass: true });
+    let pages = 0;
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
+      pages += 1;
+      const workflow_runs = Array.from({ length: 100 }, (_, i) => ({
+        id: pages * 1000 + i, workflow_id: 1, status: 'completed', head_sha: master,
+        path: '.github/workflows/ci.yml',
+      }));
+      return { ok: true, stdout: JSON.stringify({ total_count: 501, workflow_runs }), stderr: '' };
+    });
+    expect(pages).toBe(5);
+    expect(report.master).toEqual({ head: master, known: false });
   });
   it('queues only master-fix briefs at work tier, deduplicated', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ci-baseline-')); dirs.push(dir);

@@ -63,7 +63,17 @@ context, and on a missing or unrecognized event nothing is provable, so
 those keep requiring an explicit `ref:` echo or binding receipt. A `ref:`
 key of any value still counts as pinned -- `ref: master` resolves at step
 time and can land on a different commit than head_sha, so it never
-verifies. A log with a checkout step and no valid head proof keeps
+verifies. One further exception: a `git log -1` receipt naming a different
+SHA is excused when the same log shows the checkout resolved to the event
+merge ref (`refs/remotes/pull/<n>/merge` or the merge queue's
+`gh-readonly-queue` branch) -- actions/checkout's pull_request default.
+ci.yml's OS aggregate gates are the only always-on jobs that take that
+default; they run `ci-os-gate.mjs`, a pure needs-context reducer that
+never reads the workspace, so their merge-tree logs drop from evidence
+like the checkout-free aggregators, whether they passed or report a
+derivative need failure. A binding receipt, a git-log echo of any other
+ref, or consumable output (a recognizable failure or per-test pass) in a
+merge-tree log keeps the run unknown. A log with a checkout step and no valid head proof keeps
 freshness unknown even when it contains no recognizable failure or test pass.
 Jobs that never check out the workspace (aggregators such
 as Merge Gate) cannot emit any proof; their logs are dropped from evidence
@@ -502,8 +512,15 @@ marker to the step's script when every script line is a `node --test`
 invocation or one whitelisted gate script, all gate lines naming the
 same file: `ci-fetch-range`, `ci-source-binding`, `ci-site-lane`,
 `ci-mac-rotation`, `ci-dep-graph`, `ci-fast-select`, `ci-fast-inputs`,
-`ci-green-reuse` and `ci-mcp-selection` group under
-`.github/scripts/<script> > (<gate>)`. Mixed bash, `uses:` actions,
+`ci-green-reuse`, `ci-mcp-selection`, `ci-os-paths` and
+`ci-os-typecheck` group under
+`.github/scripts/<script> > (<gate>)`. `ci-os-gate` is not listed: it only
+runs in the OS aggregate gate jobs, whose pull_request logs drop as
+merge-tree aggregators and whose verified failures always derive from a
+`needs` result the upstream job's own log already reports. A `tsc`
+diagnostic inside a gate step's output suppresses the gate group the same
+way a vitest `FAIL` or TAP `not ok` does, because the per-file
+`(typecheck)` groups own it. Mixed bash, `uses:` actions,
 non-whitelisted scripts and ambiguous multi-script steps stay
 unattributed, and a `not ok` or vitest `FAIL` line in the step's own
 output means the companion test runner owns the failure -- the gate
@@ -665,9 +682,17 @@ Two unaffected fresh PRs at distinct head commits sharing a failure produce
 the group but contribute only one head toward that threshold. Test/import
 changes produce `pr-caused`. A singleton unaffected failure with an explicit
 test pass on master's current run produces
-`rerun-failed`. A green Vitest module summary with skipped or todo cases
+`rerun-failed`. The same singleton is `shared-baseline` when a master job
+whose conclusion is `failure` reports that test, including a qualification
+retry-flake verdict from that failed job. Matching text in a successful,
+timed-out, or neutral master job does not corroborate it. A suite-load
+failure on master blocks a named pass for every identity in that file, and
+a named case failure blocks the green-module summary from proving the
+other cases in the file. A green Vitest module summary with skipped or todo cases
 proves the suite loaded but leaves individual case outcomes unknown without
-an explicit pass line for the case. Relative imports are followed
+an explicit pass line for the case. A PR that adds a nearer `tsconfig.json`
+or `jsconfig.json` along a suite's ancestor chain is `pr-caused` for that
+suite even when master has no file at that path. Relative imports are followed
 transitively from master (100-file cap) with bundler resolution: `.js`/`.jsx`
 specifiers map to `.ts`/`.tsx` sources, extensionless specifiers try file then
 directory `index`, `?raw`/`?url`/`?inline` queries and non-code files (`.css`,
@@ -690,11 +715,12 @@ verbose per-test line (`✓ file > suite > test`) resolves only the named
 test, while the default reporter's green-module line (`✓ file (N tests)`)
 resolves any failure identity in that file because every test the module
 contains passed on that run. Other pass output does not establish a test
-pass. The scan caps open PRs, runs, and jobs
-at 100 each. A run or job listing supplies evidence only when its item count
-matches `total_count` and each item has a distinct, valid ID. Incomplete or
-capped listings leave that evidence unknown. Master reproduction remains an
-explicit step in the fix brief.
+pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
+listings up to 500 runs (five 100-run pages), since scheduled ops runs can
+put hundreds on one quiet tip. A run or job listing supplies evidence only
+when its item count matches `total_count` and each item has a distinct,
+valid ID. Incomplete or capped listings leave that evidence unknown.
+Master reproduction remains an explicit step in the fix brief.
 
 Groups also come from master evidence alone. The observation groups
 above require an open PR to reproduce a failure, but master runs at
