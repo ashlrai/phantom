@@ -192,7 +192,9 @@ The skill-outcome report anchors its ledger read and trajectory join to one
 report time, so time spent reading the ledger cannot shift either boundary.
 The trajectory timeline, join diagnostics and outcome tallies use only
 post-merge receipts whose observation timestamps fall within the reporting
-window, including its start and report time.
+window, including its start and report time. A skill-use receipt contributes
+to coverage and outcome tallies only once its event time is at or before the
+snapshot, and a selection time after that snapshot is ignored.
 Per-skill rows count distinct trajectories per skill revision with sparse
 outcome tallies — for example how many selections ended `merged`, `rejected`
 or `failed`, and how many merged selections were later `reverted` or

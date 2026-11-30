@@ -1880,6 +1880,99 @@ describe('Trajectory records', () => {
     expect(summary.skillObservation).not.toHaveProperty('conflicting');
   });
 
+  it('counts skill-use receipts toward the publication gate only once their timestamp arrives', () => {
+    const futureMs = TEST_NOW_MS + 1;
+    const ids = ['a', 'b', 'c'];
+    const readDeps = deps({
+      readDispatchProductionEvents: () => ids.map((id) => dispatch({
+        itemId: `item-${id}`, runId: `run-${id}`, trajectoryId: `traj-${id}`, proposalId: `prop-${id}`,
+      })),
+      listOutcomeRecords: () => ids.map((id) => outcomeRecord({
+        proposal: {
+          ...outcomeRecord().proposal,
+          id: `prop-${id}`, workItemId: `item-${id}`, runId: `run-${id}`, trajectoryId: `traj-${id}`,
+        },
+      })),
+      readAgentActions: () => [],
+      readSkillUseEvents: () => ids.map((id) => skillUse({
+        eventId: `skill-use:${id}`, runId: `run-${id}`, trajectoryId: `traj-${id}`, proposalId: `prop-${id}`,
+        ts: id === 'c' ? new Date(futureMs).toISOString() : TS1,
+      })),
+    });
+    const before = listTrajectoryRecords({ windowHours: 48, deps: readDeps });
+    expect(before.find((record) => record.runId === 'run-c')?.coverage.skillUse).toBe(false);
+    expect(summarizeTrajectoryLearning(before, 48).skillOutcomes).toBeUndefined();
+
+    vi.mocked(Date.now).mockReturnValue(futureMs);
+    const atReceipt = listTrajectoryRecords({ windowHours: 48, deps: readDeps });
+    expect(summarizeTrajectoryLearning(atReceipt, 48).skillOutcomes?.selections).toBe(3);
+  });
+
+  it('withholds skill outcomes until a future selection time is inside the snapshot', () => {
+    const options = {
+      windowHours: 24,
+      deps: deps({
+        readDispatchProductionEvents: () => [
+          dispatch({ ts: TS1, proposalId: undefined, runId: 'run-a', trajectoryId: 'traj-a' }),
+          dispatch({ ts: TS2, proposalId: undefined, runId: 'run-b', trajectoryId: 'traj-b' }),
+          dispatch({ ts: TS3, proposalId: undefined, runId: 'run-c', trajectoryId: 'traj-c' }),
+        ],
+        listOutcomeRecords: () => [],
+        readAgentActions: () => [],
+        readSkillUseEvents: () => [
+          skillUse({ eventId: 'skill-use:a', proposalId: undefined, runId: 'run-a', trajectoryId: 'traj-a' }),
+          skillUse({ eventId: 'skill-use:b', proposalId: undefined, runId: 'run-b', trajectoryId: 'traj-b' }),
+          skillUse({
+            eventId: 'skill-use:c-future-selection',
+            ts: TS3,
+            selectedAt: new Date(TEST_NOW_MS + 60_000).toISOString(),
+            proposalId: undefined,
+            runId: 'run-c',
+            trajectoryId: 'traj-c',
+          }),
+        ],
+      }),
+    };
+    const before = summarizeTrajectoryLearning(listTrajectoryRecords(options), 24);
+    expect(before.skillObservation.sampleState).toBe('insufficient-sample');
+    expect(before.skillOutcomes).toBeUndefined();
+
+    vi.mocked(Date.now).mockReturnValue(TEST_NOW_MS + 60_000);
+    const atBoundary = summarizeTrajectoryLearning(listTrajectoryRecords(options), 24);
+    expect(atBoundary.skillObservation.sampleState).toBe('observed');
+    expect(atBoundary.skillObservation.observedTrajectoryCoverage.count).toBe(3);
+  });
+
+  it('ignores a post-merge observation dated after the snapshot', () => {
+    const future = {
+      schemaVersion: 1 as const,
+      eventId: 'f'.repeat(64),
+      observedAt: new Date(TEST_NOW_MS + 1).toISOString(),
+      authority: 'observation-only' as const,
+      outcome: 'reverted' as const,
+      basis: 'revert-label' as const,
+      confidence: 'deterministic' as const,
+      repo: REPO,
+      proposalId: 'prop-1',
+      runId: 'run-1',
+      trajectoryId: 'traj-1',
+      workItemId: 'item-1',
+      mergeCommit: 'a'.repeat(40),
+      observedHead: 'b'.repeat(40),
+      baselineHead: 'c'.repeat(40),
+      labelBasis: 'post-merge-regression' as const,
+      attestation: 'd'.repeat(64),
+    };
+    const [record] = listTrajectoryRecords({
+      windowHours: 1000,
+      deps: deps({
+        listOutcomeRecords: () => [outcomeRecord({ postMergeObservations: [future] })],
+      }),
+    });
+    expect(record?.timeline.some((event) => event.kind === 'post-merge')).toBe(false);
+    expect(record?.realizedOutcome).toBeUndefined();
+  });
+
   it('quarantines skill rows whose resolved aliases disagree', () => {
     const records = listTrajectoryRecords({
       windowHours: 1000,
