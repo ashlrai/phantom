@@ -321,6 +321,15 @@ Ctrl-C stops it cleanly and the claim then expires on its own, after which the
 job can be pulled again. Without `--watch`, a manual holder renews by hand
 before the lease lapses.
 
+The renew watch keeps the claim, this node's session and the leader lease
+alive, but it is not a heartbeat: about five minutes after the last
+`phm node beat` the router stops offering the node new jobs even though its
+session and claim stay live — an empty `pull` then reports `heartbeatStale`
+and names the beat that restores it. A node that should keep taking work
+runs `phm node beat --watch` alongside `renew --watch` (or `join --watch`,
+which already beats); the renew watch alone is for working one claim at a
+time.
+
 ## When something is refused
 
 Every error ends with a fix. A job with no taker is shown by `phm node plan`

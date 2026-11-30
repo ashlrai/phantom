@@ -452,6 +452,40 @@ describe('pull session honesty', () => {
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 2 });
   });
+  it('names a stale heartbeat on an empty pull kept alive only by claim renewals', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      const session = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes()) as { session: number };
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const pulled = executeNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], nodes()) as
+        { claim: { token: number; leaderToken: number } };
+      const lease = ['--job', 'j1', '--node', 'box', '--session', String(session.session),
+        '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+      // Renew the claim every 25 s: the node session and claim (30 s TTLs)
+      // stay live, but heartbeatAt stays at the join — renewals are not
+      // beats — so past NODE_OFFLINE_MS the router offers the node nothing.
+      for (let i = 0; i < 13; i++) {
+        now += 25_000;
+        expect(executeNodeFleet('renew', lease, nodes())['expiresAt']).toEqual(expect.any(Number));
+      }
+      // ~325 s since the join heartbeat: session and claim live, heartbeat stale.
+      expect(store.state.nodes.find(n => n.nodeId === 'box')!.heartbeatAt).toBe(1_000_000);
+      const empty = executeNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], nodes());
+      expect(empty).toMatchObject({ pulled: false, nodeId: 'box', session: session.session, heartbeatStale: true });
+      expect(empty['heldClaims']).toEqual([{ jobId: 'j1', expiresAt: expect.any(Number) }]);
+      // Text mode names the stale heartbeat and the beat that restores routing
+      // instead of reading the held job's silence as work routed elsewhere.
+      await cmdNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], deps);
+      const text = lines.at(-1)!;
+      expect(text).toContain('heartbeat is stale');
+      expect(text).toContain(`phm node beat --node box --session ${session.session} --watch`);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('does not report a replaced session\'s claim as held by the new one', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
