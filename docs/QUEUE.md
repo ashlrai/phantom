@@ -400,6 +400,13 @@ The fleet truth `queued` count and the repos manager's per-repo `queueDepth`
 follow it too, so repeated READY rows cannot inflate either.
 The planner uses those counts for its supply floor, so repeated READY rows
 cannot inflate the backlog. Parked rows are counted separately.
+
+The Leader board orders conflict history by observation time and excludes
+future samples. It keeps the last valid stored count at each instant, with a
+fresh queue read replacing any count recorded at the same instant. The delta
+compares the latest two distinct observations, and the trend compares the
+oldest and newest retained observations. Both stay unknown until the current
+count and an earlier observation are available.
 Planner autorun measures lane headroom against the configured target capped
 by the dispatcher snapshot's `effective_target` when present. A readable
 queue below the critical supply floor can still trigger a pass with zero
