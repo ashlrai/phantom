@@ -640,6 +640,95 @@ describe('phm node capacity / route CLI', () => {
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
   });
 
+  it('attributes route input-file failures to the flag that named them', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-readerr-'));
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const doc = computeNodeCapacity(snap({ measuredAtMs: Date.now() }));
+    const cap = file('cap.json', doc);
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // A missing input names its flag and the path as typed — a relative
+      // spelling must stay relative, never the resolved absolute path a raw
+      // ENOENT would print.
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', 'missing-costs.json', '--jobs', jobs, '--json'])).toBe(2);
+      let err = JSON.parse(lines.at(-1)!).error;
+      expect(err.code).toBe('usage');
+      expect(err.message).toContain('--costs');
+      expect(err.message).toContain('missing-costs.json');
+      expect(err.message).not.toContain(dir);
+      expect(err.message).not.toContain('ENOENT');
+      // Malformed JSON names the flag and file, and never echoes a slice of
+      // the file's contents the way a raw SyntaxError message can (V8 embeds
+      // ~10 chars around the failure position).
+      const bad = join(dir, 'bad-jobs.json');
+      writeFileSync(bad, 'LEAKED_CONTENT');
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', bad, '--json'])).toBe(2);
+      err = JSON.parse(lines.at(-1)!).error;
+      expect(err.message).toContain('--jobs');
+      expect(err.message).toContain('bad-jobs.json');
+      expect(err.message).toContain('not valid JSON');
+      expect(err.message).not.toContain('LEAKED');
+    } finally { console.log = log; }
+  });
+
+  it('refuses non-finite or mistyped numbers in --costs and --jobs', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeRoute } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-route-finite-'));
+    const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    const raw = (name: string, text: string) => { writeFileSync(join(dir, name), text); return join(dir, name); };
+    const doc = computeNodeCapacity(snap({ measuredAtMs: Date.now() }));
+    const cap = file('cap.json', doc);
+    const costs = file('costs.json', [{ provider: 'grok', model: 'grok-5', harness: 'grok', tokensPerJob: 1e6, minutesPerJob: 20 }]);
+    const jobs = file('jobs.json', [{ id: 'j1' }]);
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // tokenWeight is part of the documented job shape; a mistyped value used
+      // to fall back to the 0.5 default, and 1e999 parses to Infinity which the
+      // planner's finite() check dropped just the same — planning at a weight
+      // the operator never chose. Every non-number now fails the shape check.
+      for (const weight of ['high', {}, [], true, null]) {
+        const bad = file('jobs.json', [{ id: 'j1', tokenWeight: weight }]);
+        lines.length = 0;
+        expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', bad, '--json'])).toBe(2);
+        expect(JSON.parse(lines[0]!).error.message).toContain('tokenWeight');
+      }
+      const infinite = raw('jobs-inf.json', '[{"id":"j1","tokenWeight":1e999}]');
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', infinite, '--json'])).toBe(2);
+      expect(JSON.parse(lines[0]!).error.message).toContain('tokenWeight');
+      // The same hole existed in --costs: an overflowing literal parses to
+      // Infinity, passed typeof 'number', and the planner then dropped the row
+      // as unusable, reporting no-costs without naming the malformed input.
+      const badCosts = raw('costs-inf.json', '[{"provider":"grok","model":"grok-5","harness":"grok","tokensPerJob":1e999,"minutesPerJob":20}]');
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', badCosts, '--jobs', jobs, '--json'])).toBe(2);
+      expect(JSON.parse(lines[0]!).error.message).toContain('tokensPerJob');
+      // Finite numbers still route; an out-of-range weight keeps the planner's
+      // documented clamp rather than becoming a usage error.
+      const weighted = file('jobs-weighted.json', [{ id: 'j1', tokenWeight: 0.25 }]);
+      const clamped = file('jobs-clamped.json', [{ id: 'j1', tokenWeight: 5 }]);
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', weighted, '--json'])).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).plan[0]).toMatchObject({ jobId: 'j1', nodeId: 'mbp' });
+      lines.length = 0;
+      expect(await cmdNodeRoute(['--capacity', cap, '--costs', costs, '--jobs', clamped, '--json'])).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).plan[0]).toMatchObject({ jobId: 'j1', nodeId: 'mbp' });
+    } finally { console.log = log; }
+  });
+
   it('trims --exhausted items and refuses a real provider beside an empty entry', async () => {
     const { mkdtempSync, writeFileSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
