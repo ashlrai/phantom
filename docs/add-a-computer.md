@@ -50,15 +50,14 @@ the way a pool worker does (exit codes only; no credential is read or sent),
 then advertises those lanes plus any local-model caps. The join reply names
 the detected set under `autoCaps` in `--json` and in a plain-words line in
 text mode; a probe that finds no sign-ins reports `autoCaps: []` and says so,
-since the node then advertises no sign-in lanes. A sign-in lane that is
+since the node then advertises no sign-in lanes. A provider CLI that is
 installed but not signed in never reaches `autoCaps`, so the reply names it
 under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
 check refuses, `unknown` when the check could not complete) and in a
 plain-words line with the lane's login command — the most common
-first-run gap is a CLI installed but never logged in. `gh` is named there
-too when its login check reports no login (`gh auth login` is the fix);
-its `unknown` verdict stays unreported because it cannot tell an absent
-`gh` from a failed check. Sign in to a provider CLI
+first-run gap is a CLI installed but never logged in. `gh` is not a
+provider lane, so it never appears under `providerSignIn`: its skipped
+verdict is named separately under `ghSignIn` below. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
 yourself — an explicit list replaces the sign-in detection
 (local-model and version caps still merge in), and a `--caps` that names no
