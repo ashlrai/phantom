@@ -127,7 +127,7 @@ function publicBody(p: Proposal, publicRepositories: ReadonlySet<string>): strin
 export type Exec = (cmd: string, args: string[], cwd: string) => string;
 const realExec: Exec = (cmd, args, cwd) => {
   const run = () => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return cmd === 'git' ? observeGitSync('improve', args, run) : run();
+  return cmd === 'git' ? observeGitSync('improve', args, run, cwd) : run();
 };
 
 /** Drafts only. This loop has no standing-policy/protected-merge admission. */

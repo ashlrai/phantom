@@ -45,16 +45,16 @@ function boundaryEvent(row: Record<string, unknown>): string | undefined {
 
 const gitOperations = ['index.lock', 'worktree_add', 'worktree_remove', 'fetch', 'push'] as const;
 type GitOperation = typeof gitOperations[number];
-type Observation = { machine: string; lane: string; operation: GitOperation; start: number; end: number;
+type Observation = { machine: string; lane: string; repo: string | null; operation: GitOperation; start: number; end: number;
   elapsed: number | null; failed: number | null; retries: number | null };
 
 function gitObservation(row: Record<string, unknown>): Observation | null {
   const operation = gitOperations.find(op => op === row.operation);
-  const { machine, lane, elapsed_ms, failed, retries } = row;
+  const { machine, lane, elapsed_ms, failed, retries, repo } = row;
   if (!operation || typeof machine !== 'string' || !machine || typeof lane !== 'string' || !lane) return null;
   const elapsed = typeof elapsed_ms === 'number' && Number.isSafeInteger(elapsed_ms) && elapsed_ms >= 0 ? elapsed_ms : null;
   const end = ledgerEventTs(row, null) ?? NaN;
-  return { machine, lane, operation, start: elapsed === null ? NaN : end - elapsed, end, elapsed,
+  return { machine, lane, repo: typeof repo === 'string' && repo ? repo : null, operation, start: elapsed === null ? NaN : end - elapsed, end, elapsed,
     failed: typeof failed === 'boolean' ? Number(failed) : null,
     retries: typeof retries === 'number' && Number.isSafeInteger(retries) && retries >= 0 ? retries : null };
 }
@@ -66,6 +66,51 @@ function p90(samples: number[]) {
 function sum(samples: (number | null)[]) {
   const known = samples.filter(n => n !== null);
   return { samples: known.length || null, total: known.length ? known.reduce((a, b) => a + b, 0) : null };
+}
+
+/** A fetch at or above this many milliseconds counts as slow. */
+export const SLOW_FETCH_MS = 5000;
+
+/**
+ * Per-repository fetch and index.lock diagnostics. Rows with no `repo` fold
+ * into one `repo: null` entry; unknown timings stay null, never zero. An
+ * index.lock failure is concurrent when, on the same machine and repository,
+ * another lane's timed operation spans its timestamp or another lane failed
+ * at the very same instant.
+ */
+function summarizeRepositories(rows: Observation[]) {
+  const groups = new Map<string, Observation[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.machine, row.repo]);
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const byRepo = new Map<string | null, { fetch: number[]; fetches: number; failures: number; concurrent: number }>();
+  for (const group of groups.values()) {
+    const entry = byRepo.get(group[0]!.repo) ?? { fetch: [], fetches: 0, failures: 0, concurrent: 0 };
+    for (const row of group) {
+      if (row.operation === 'fetch') {
+        entry.fetches++;
+        if (row.elapsed !== null) entry.fetch.push(row.elapsed);
+      }
+      if (row.operation !== 'index.lock' || row.failed !== 1) continue;
+      entry.failures++;
+      if (group.some(other => other !== row && other.lane !== row.lane && Number.isFinite(row.end) && (
+        (Number.isFinite(other.start) && other.start <= row.end && row.end <= other.end)
+        || (other.operation === 'index.lock' && other.failed === 1 && other.end === row.end)))) entry.concurrent++;
+    }
+    byRepo.set(group[0]!.repo, entry);
+  }
+  return [...byRepo].sort(([a], [b]) => (a ?? '\uffff').localeCompare(b ?? '\uffff')).map(([repo, e]) => ({
+    repo,
+    fetches: e.fetches,
+    timed_fetches: e.fetch.length || null,
+    slow_fetches: e.fetch.length ? e.fetch.filter(ms => ms >= SLOW_FETCH_MS).length : null,
+    fetch_total_ms: e.fetch.length ? e.fetch.reduce((a, b) => a + b, 0) : null,
+    fetch_p90_ms: p90([...e.fetch]),
+    fetch_max_ms: e.fetch.length ? Math.max(...e.fetch) : null,
+    index_lock_failures: e.failures,
+    concurrent_index_lock_failures: e.failures ? e.concurrent : null,
+  }));
 }
 
 function summarizeGit(rows: Observation[]) {
@@ -225,6 +270,7 @@ export function jobLatency(text: string | null, phases: readonly (readonly [stri
     ...(phases === jobPhases ? { git_contention: { checkout_p90_ms: p90(checkout), checkout_measured_jobs: checkout.length || null,
       recovery_measured_jobs: recoveries.samples,
       manual_recoveries_per_100_observed_jobs: recoveries.total === null ? null : 100 * recoveries.total / recoverySamples.length,
+      slow_fetch_ms: SLOW_FETCH_MS, repositories: git.length ? summarizeRepositories(git) : null,
       machines: git.length ? summarizeGit(git) : null } } : {}),
     top_wastes: results.filter(r => r.total_seconds !== null).sort((a, b) => b.total_seconds! - a.total_seconds!) };
 }
