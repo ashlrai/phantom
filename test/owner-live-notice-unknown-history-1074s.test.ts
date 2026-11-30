@@ -12,7 +12,7 @@ function fixture() {
   const runsDir = mkdtempSync(join(tmpdir(), 'notice-unknown-'));
   roots.push(runsDir);
   const calls: string[] = [];
-  const transport = (channel: string) => ({ async pull() { return []; }, async deliver() { calls.push(channel); return { status: 'refused' as const }; } });
+  const transport = (channel: string) => ({ async pull() { return []; }, async deliver() { calls.push(channel); return { status: 'refused' as const, reason: 'refused' }; } });
   const options: OwnerThreadOptions = {
     runsDir, busRoot: join(runsDir, 'bus'), halted: false, paused: false,
     settings: { owners: { desktop: 'fake-desktop', slack: 'fake-slack' }, secretHandles: { slack: 'phm_SLACK_BOT_TOKEN' }, imessageBridge: 'off', confirmed: true, team: [{ channel: 'bus', id: 'fake-desktop' }, { channel: 'slack', id: 'fake-slack' }] },
@@ -57,6 +57,9 @@ it('ignores desktop-only outbound history for a first remote notice', async () =
   const thread = readOwnerThread(options);
   const inboundMessage = thread.messages[0];
   const desktop = { ...inboundMessage, id: 'desktop-out', direction: 'outbound' as const, channel: 'desktop' as const, fanout: ['desktop' as const] };
-  const status = [{ id: 'slack' as const, enabled: true }] as Parameters<typeof planOwnerLiveNotices>[1];
+  const status: Parameters<typeof planOwnerLiveNotices>[1] = [{
+    id: 'slack', configured: true, enabled: true, halted: false,
+    secretHandle: 'phm_SLACK_BOT_TOKEN', reason: 'Owner identity and secret handle are configured.', nextStep: null,
+  }];
   expect(planOwnerLiveNotices([inboundMessage, desktop], status)).toHaveLength(1);
 });

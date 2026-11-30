@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdCommsOwner } from '../src/cli/comms-owner-thread.js';
 import type { OwnerChannelTransport, OwnerDelivery, OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
-import { OWNER_HELLO_TEXT, readOwnerThread, sendOwnerHello, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
+import { sendOwnerLiveNotices } from '../src/core/comms/owner-live-notice.js';
+import { OWNER_HELLO_TEXT, acceptOwnerInbound, readOwnerThread, sendOwnerHello, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
+import { readLatestDeliveredAt } from '../src/core/leader/delivery-receipts.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 
 const roots: string[] = [];
@@ -103,6 +105,26 @@ describe('sendOwnerHello', () => {
     options.transports.telegram = transport('telegram');
     await sendOwnerHello(options);
     expect(sent.map(row => row.channel)).toEqual(['imessage', 'telegram']);
+  });
+
+  it('journals a delivered receipt the thread read, channel status and live-notice planner all see', async () => {
+    const { options, sent } = fixture({}, {
+      mailbox: { async accept() { return { status: 'accepted' as const, requestId: 'fake-request' }; } },
+    });
+    expect((await acceptOwnerInbound({ channel: 'telegram', senderId: 'telegram:owner-test-1', text: 'hi', idempotencyKey: 'inbound-0001', at: Date.now() }, options)).status).toBe('accepted');
+    const result = await sendOwnerHello(options);
+    expect(result.status).toBe('sent');
+    const thread = readOwnerThread(options);
+    const hello = thread.messages.find(row => row.direction === 'outbound' && row.channel === 'telegram')!;
+    expect(thread.receipts[hello.id]?.telegram?.state).toBe('delivered');
+    expect(readLatestDeliveredAt(options.runsDir).telegram).toBeTruthy();
+
+    sent.length = 0;
+    const report = await sendOwnerLiveNotices(options, { apply: true });
+    expect(report.planned).toEqual([]);
+    expect(report.sent).toEqual([]);
+    expect(report.skipped.find(row => row.channel === 'telegram')?.reason).toBe('already-replied');
+    expect(sent).toEqual([]);
   });
 
   it('mirrors imessage to the bus without text', async () => {

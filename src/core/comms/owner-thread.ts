@@ -595,6 +595,10 @@ export async function sendOwnerHello(options: OwnerThreadOptions): Promise<Owner
           at: new Date(clock(options)).toISOString(), text: OWNER_HELLO_TEXT, fanout: [channel],
         });
         mirror(options, state, stored);
+        // A proven hello send is delivery evidence like a reply's fanout:
+        // journal the receipt so thread reads, channel status and the
+        // live-notice planner see 'delivered', never a phantom 'unknown'.
+        recordDelivery(options.runsDir, stored.id, channel, 'delivered');
         deliveries.push({ channel, status: result.status, reason: 'Delivered to the owner.' });
       }
       // Disabled channels are skipped, not failures. Only a refusal makes the run partial.

@@ -150,9 +150,10 @@ describe('owner-live notice planning', () => {
     expect(planOwnerLiveNotices([...thread, phantom], adapters(options))).toEqual([
       { channel: 'imessage', replyTo: 'fake-imsg-inbound1', idempotencyKey: 'leader-live-imessage' },
     ]);
-    const delivered: OwnerThreadMessage = { ...phantom, fanout: ['imessage'] };
-    expect(planOwnerLiveNotices([...thread, delivered], adapters(options))).toHaveLength(1);
-    expect(planOwnerLiveNotices([...thread, delivered], adapters(options), { [delivered.id]: { imessage: { state: 'delivered' } } })).toEqual([]);
+    const claimed: OwnerThreadMessage = { ...phantom, fanout: ['imessage'] };
+    // A fanout claim with no receipt is unknown history — withheld, not planned.
+    expect(planOwnerLiveNotices([...thread, claimed], adapters(options))).toEqual([]);
+    expect(planOwnerLiveNotices([...thread, claimed], adapters(options), { [claimed.id]: { imessage: { state: 'delivered' } } })).toEqual([]);
   });
 
   it('plans nothing on a channel whose adapter is disabled', async () => {

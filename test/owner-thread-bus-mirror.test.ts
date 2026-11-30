@@ -88,16 +88,16 @@ describe('owner thread bus mirror', () => {
     expect((await sendOwnerHello(options)).status).toBe('sent');
     expect((await sendOwnerHello(options)).status).toBe('duplicate');
     expect(delivers.filter(call => call.includes('hello-'))).toEqual([
-      'telegram:hello-telegram-v1:telegram',
-      'email:hello-email-v1:email',
-      'imessage:hello-imessage-v1:imessage',
-      'slack:hello-slack-v1:slack',
+      expect.stringMatching(/^telegram:hello-telegram-v2-[a-f0-9]{40}:telegram$/),
+      expect.stringMatching(/^email:hello-email-v2-[a-f0-9]{40}:email$/),
+      expect.stringMatching(/^imessage:hello-imessage-v2-[a-f0-9]{40}:imessage$/),
+      expect.stringMatching(/^slack:hello-slack-v2-[a-f0-9]{40}:slack$/),
     ]);
     options.busRoot = goodBus;
     await sendOwnerHello(options);
     const ids = busIds(goodBus, now);
     for (const channel of ['telegram', 'email', 'imessage', 'slack']) {
-      expect(ids).toContain(`ot-hello-${channel}-v1`);
+      expect(ids).toContainEqual(expect.stringMatching(new RegExp(`^ot-hello-${channel}-v2-[a-f0-9]{40}$`)));
     }
     expect(readOwnerCommsStatus(options).pendingMirrors).toBe(0);
   });

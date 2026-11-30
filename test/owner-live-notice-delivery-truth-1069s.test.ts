@@ -20,7 +20,7 @@ function fixture() {
   const calls: string[] = [];
   const transport = (channel: string): OwnerChannelTransport => ({
     async pull() { return []; },
-    async deliver() { calls.push(channel); return { status: 'refused' }; },
+    async deliver() { calls.push(channel); return { status: 'refused', reason: 'refused' }; },
   });
   const options: OwnerThreadOptions = {
     runsDir, busRoot: join(runsDir, 'bus'), settings, halted: false, paused: false,
@@ -49,7 +49,7 @@ it.each(['delivered', 'missing', 'failed', 'other-channel'] as const)(
       const applied = await sendOwnerLiveNotices(options, { apply: true });
       expect(applied.sent).toEqual([]);
       expect(calls).toEqual([]);
-    } else {
+    } else if (evidence === 'failed') {
       expect(dry.planned).toEqual(['slack']);
       expect(dry.skipped.some(row => row.channel === 'slack')).toBe(false);
       const applied = await sendOwnerLiveNotices(options, { apply: true });
@@ -58,6 +58,15 @@ it.each(['delivered', 'missing', 'failed', 'other-channel'] as const)(
       expect(applied.failed).toMatchObject([{ channel: 'slack', reason: 'refused' }]);
       expect(applied.skipped.some(row => row.channel === 'slack')).toBe(false);
       expect(calls).toContain('slack');
+    } else {
+      // 'missing' and 'other-channel' leave the channel's history unknown:
+      // the notice is withheld rather than planned on unproven delivery.
+      expect(dry.planned).toEqual([]);
+      expect(dry.skipped.find(row => row.channel === 'slack')).toMatchObject({ reason: 'unavailable', detail: expect.stringContaining('unknown') });
+      const applied = await sendOwnerLiveNotices(options, { apply: true });
+      expect(applied.planned).toEqual([]);
+      expect(applied.sent).toEqual([]);
+      expect(calls).toEqual([]);
     }
   },
 );
