@@ -114,7 +114,7 @@ function planText(lane: LaunchLane): string {
   return `${used}, ${left}`;
 }
 
-/** Pure: one start per launch row, one merge per PR (earliest time), each tied to its job's lane. */
+/** Pure: one start per real launch row, one merge per PR (earliest time), each tied to its job's lane. */
 function events(ledger: string, now: number, lookbackHours: number) {
   const { rows } = ledgerRows(ledger, now, lookbackHours, true);
   const laneOf = new Map<string, string>();
@@ -122,6 +122,8 @@ function events(ledger: string, now: number, lookbackHours: number) {
   const starts: { job: string; at: number; lane: string | null }[] = [];
   const merges = new Map<string, { job: string; at: number; lane: string | null }>();
   for (const { row, id, at } of rows) {
+    // A receipt marked launched:false records a declined attempt: never a start, a lane or a merge.
+    if (row.launched === false) continue;
     const event = [row.event, row.type, row.kind].find((v): v is string => typeof v === 'string') ?? (row.source === 'metrics-outcomes-reconciler' ? 'outcome' : null);
     const lane = label(row.lane) ?? label(row.pool) ?? label(row.arm);
     // The launch row decides a job's lane; other rows only fill a gap.
