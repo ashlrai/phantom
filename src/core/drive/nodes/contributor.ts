@@ -83,7 +83,7 @@ export function contributorPlan(): ContributorPlan {
         does: 'Multi-Mac compute pool for enrolled team machines over trusted SSH aliases; not open enrollment.' },
     ],
     steps: [
-      'When the broker ships: verify the published, version-pinned package and coordinator.',
+      'Verify the published, version-pinned package and coordinator.',
       'Enroll a node key into a public-only scope: phm node contributor join --json.',
       'Choose local compute or an allowed provider with a hard local budget; sign in locally and never share auth.',
       'Run one signed smoke fixture, then check liveness and the fleet.contribution.v1 verification receipt.',

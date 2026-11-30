@@ -3,7 +3,7 @@
  * caps merged into the node join advertisement, and the router only sending
  * omlx-work jobs to nodes whose measured pick reaches that tier.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,7 @@ import type { spawnSync } from 'node:child_process';
 import { DriveNodes } from '../src/core/drive/nodes/index.js';
 import { emptyState, parseState, type NodesState, type NodesStore } from '../src/core/drive/nodes/state.js';
 import {
-  initLocalLaneConfig, localLaneConfigPath, localLanePlan, probeLocalModelCaps, readLocalLaneConfig,
+  initLocalLaneConfig, localLaneConfigPath, localLaneInitHint, localLanePlan, probeLocalModelCaps, readLocalLaneConfig,
   type LocalLaneProbeDeps,
 } from '../src/core/drive/nodes/local-model-caps.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
@@ -282,6 +282,63 @@ describe('standalone join advertises the planned local lane caps', () => {
     r = await joinOnce('n-clean-throw', deps({ headroom: () => { throw new Error('sysctl unavailable'); } }), 'build');
     expect(r.out['localLanes']).toBeUndefined();
     expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
+  });
+});
+
+describe('localLaneInitHint names --init only when the file is absent', () => {
+  it('absent local-lanes.json gets the --init pointer; every other held case keeps the hand-edit reason', () => {
+    // Absent: --init writes the starter file outright, so the held line names it.
+    const absent = localLanePlan(deps({ configPath: join(dir, 'absent', 'local-lanes.json') }));
+    expect(absent.config).toBeNull();
+    expect(absent.configError).toBeNull();
+    expect(absent.plan.backoff).toBe('disabled');
+    expect(localLaneInitHint(absent)).toContain('phm node lanes --init');
+    // Present but disabled: --init reports exists and never flips the choice,
+    // so the reason's write-the-file instruction stays the only fix.
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const disabled = localLanePlan(deps());
+    expect(disabled.config).toEqual({ enabled: false });
+    expect(disabled.plan.backoff).toBe('disabled');
+    expect(localLaneInitHint(disabled)).toBe('');
+    // Malformed: --init refuses to overwrite a file the user may be mid-edit on.
+    writeFileSync(configPath, 'not json');
+    const invalid = localLanePlan(deps());
+    expect(invalid.config).toBeNull();
+    expect(invalid.configError).not.toBeNull();
+    expect(invalid.plan.backoff).toBe('disabled');
+    expect(localLaneInitHint(invalid)).toBe('');
+    // Enabled and unheld: nothing to fix, no hint.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const live = localLanePlan(deps({ headroom: headroom() }));
+    expect(live.plan.backoff).toBeNull();
+    expect(localLaneInitHint(live)).toBe('');
+  });
+
+  it('cmdNode lanes text appends the --init pointer exactly when --init could fix the hold', async () => {
+    const prior = process.env['ASHLR_HOME'];
+    process.env['ASHLR_HOME'] = join(dir, 'empty-home');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    const capsLine = () => lines.filter(l => l.startsWith('caps:')).at(-1)!;
+    try {
+      expect(await cmdNode(['lanes'])).toBe(0);
+      expect(capsLine()).toContain('held:');
+      // Absent config on a platform oMLX can run on → 'disabled' → --init writes
+      // the starter file, so the held line names it. Off macOS the platform
+      // backoff wins instead and --init could not help, so no pointer.
+      expect(capsLine().includes('phm node lanes --init')).toBe(process.platform === 'darwin');
+      // A present-but-disabled file keeps the hand-edit reason with no --init
+      // on every platform (--init reports exists and never flips the choice).
+      mkdirSync(join(dir, 'empty-home'), { recursive: true });
+      writeFileSync(join(dir, 'empty-home', 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: false }));
+      lines.length = 0;
+      expect(await cmdNode(['lanes'])).toBe(0);
+      expect(capsLine()).toContain('held:');
+      expect(capsLine()).not.toContain('--init');
+    } finally {
+      vi.restoreAllMocks();
+      if (prior === undefined) delete process.env['ASHLR_HOME']; else process.env['ASHLR_HOME'] = prior;
+    }
   });
 });
 
