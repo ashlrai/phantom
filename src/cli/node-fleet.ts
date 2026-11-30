@@ -601,13 +601,21 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         ? `${expiry} The claim lapses 30 seconds after the last renew — add --watch to the renew command below to keep it (and this session) alive while the job runs. Pass the token to every effect.`
         : `${expiry} Renew before expiry; pass the token to every effect.`,
     ];
+    const packName = job?.pack;
     if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
     // A job with neither embedded task text nor a pack carries no work at
     // all: the bare enqueue is the documented connectivity ping, so the pull
     // says so instead of leaving a first-time node hunting for instructions
     // that were never sent. Completing it with any result text is the whole
     // exercise — the lease loop is what is being proven.
-    else if (job?.pack === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
+    else if (packName === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
+    // The third shape: a named pack with no embedded task. Only codex-file
+    // jobs carry task text — enqueue refuses the pair split either way — so
+    // this job's work is defined by the pack's runner contract, which lives
+    // outside the job record. Name that instead of leaving a first-time node
+    // hunting for instructions that were never sent; the release hint below
+    // already carries the way out.
+    else lines.push('', `This job names pack ${packName} and carries no task text — only codex-file jobs embed instructions, so this pack's work is defined by the runner contract outside the job record. If this node cannot run pack ${packName}, release it below.`);
     // The third lifecycle verb matters as much as renew/complete here: a manual
     // runner that cannot do the job (missing secret, wrong pack, out of its
     // depth) must hand the claim back at once instead of stranding it until the
