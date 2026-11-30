@@ -19,6 +19,8 @@ runs on two nodes.
   belongs to (`--owner acme`) and only ever sees, routes or pulls jobs of those
   owners. Another owner's jobs, packs, secret names and nodes never appear in
   its output. A job without an owner is never routed.
+  `phm node plan --owner <scope>` accounts for earlier assignments competing
+  for shared slots, just as `pull` does, and displays only routes for that scope.
 - **Leases and fencing.** Pulling a job takes a lease (30 seconds by default)
   and a fencing token that only ever increases. Renew before it expires. If a
   node stalls, the lease lapses and another node can pull the job with a higher
@@ -158,7 +160,10 @@ enqueue's connectivity ping: the pull says there is no work to run, and
 completing it with any result text is the whole exercise.
 
 `phm node plan` prints one `job -> node` line per routable job, or `nobody`
-with the fix when no live node can take it. An empty route set is not the
+with the fix when no live node can take it. With `--owner`, the preview shows
+only that owner's routes. It accounts for earlier queued jobs from every
+owner when allocating shared slots, just like `pull` and `status`.
+An empty route set is not the
 same as an empty queue, so the text answer reads the scope once more: with no
 jobs queued it names the `phm node enqueue` command — and names the owner
 scopes the store does know first when the requested `--owner` is not one of
