@@ -4,6 +4,9 @@ import { slackTraceRowsToWorkItems, type SlackTraceClaim } from '../core/comms/s
 import { classifyWorkItem } from '../core/comms/work-item-state.js';
 import { claimNoticeDir, claimNoticePaths, readClaimThreadBindings, readClaimThreadBindingsState } from '../core/fleet/claim-notice-send.js';
 import { readFleetBoard } from '../core/fleet/coordination.js';
+import { scrubSecrets } from '../core/util/scrub.js';
+
+const safeDisplay = (value: string): string => scrubSecrets(value).replace(/[\r\n\p{Cc}\p{Zl}\p{Zp}]/gu, ' ');
 
 const sameMessageTs = (a: unknown, b: unknown): boolean => {
   if (!isSlackTs(a) || !isSlackTs(b)) return false;
@@ -149,7 +152,7 @@ export async function cmdFleetSlackTrace(
     else if (row.outcome === 'bus-failed') counts.busFailed++;
     else counts.unanswered++;
   }
-  let outRows: Array<(typeof rows)[number] & { state?: string; stateAsOf?: string; stateMissing?: string[] }> = rows;
+  let outRows: Array<(typeof rows)[number] & { state?: string; stateAsOf?: string; stateMissing?: string[]; stateOwner?: string; stateSource?: string }> = rows;
   let claimSources: ClaimHealth | undefined;
   if (workState) {
     let claims: readonly SlackTraceClaim[] = [];
@@ -166,8 +169,11 @@ export async function cmdFleetSlackTrace(
     const unavailable = Object.entries(claimSources).filter(([, state]) => state !== 'ok').map(([source]) => `ownership source unavailable: ${source}`);
     const items = slackTraceRowsToWorkItems(rows, claims);
     outRows = rows.map((row, i) => {
-      const c = classifyWorkItem(items[i]!, collected.asOf);
-      return { ...row, state: c.state, stateAsOf: c.asOf, stateMissing: [...c.missing, ...unavailable] };
+      const item = items[i]!;
+      const c = classifyWorkItem(item, collected.asOf);
+      return { ...row, state: c.state, stateAsOf: c.asOf, stateMissing: [...c.missing, ...unavailable],
+        ...(c.state === 'ASSIGNED' && item.owner ? { stateOwner: safeDisplay(item.owner) } : {}),
+        stateSource: safeDisplay(c.source) };
     });
   }
   const trace = { ...collected, rows: outRows, counts, scope, collectionScope, ...(claimSources ? { claimSources } : {}) };
@@ -189,7 +195,7 @@ export async function cmdFleetSlackTrace(
     for (const row of trace.rows) {
       console.log(`${row.at} ${row.channelId} thread=${row.threadTs} msg=${row.messageTs} ingress=${row.ingress} -> ` +
         `${row.outcome.toUpperCase()}${row.evidence === 'unverified' ? ' (reply identity unverified)' : ''}${row.replyTs !== undefined ? ` reply=${row.replyTs}` : ''}` +
-        `${row.state !== undefined ? ` state=${row.state} missing=${row.stateMissing?.length ? row.stateMissing.join(',') : 'none'}` : ''}`);
+        `${row.state !== undefined ? ` state=${row.state} owner=${row.stateOwner ?? 'unknown'} source=${row.stateSource} missing=${row.stateMissing?.length ? row.stateMissing.join(',') : 'none'}` : ''}`);
     }
   }
   const clean = trace.sources.journal === 'ok' && trace.sources.sends === 'ok' && trace.journalProjectionOmitted !== true &&
