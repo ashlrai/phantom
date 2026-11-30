@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { validateBusEnvelope, type BusJsonValue } from './bus-envelope.js';
-import { listBusInboxAfter, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
+import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt } from './bus-inbox.js';
 import { readBusThread, type BusThreadResult } from './bus-thread-context.js';
 import { runContextWorker, type ContextWorkerIO } from './context-worker-run.js';
 
@@ -42,7 +42,9 @@ function renderEntry(row: BusInboxReceipt): string {
 
 /**
  * Serialize a read thread into one bounded section: a citation header naming
- * the requested root and the scanned-through cursor, then complete JSONL
+ * the requested root, the scanned-through cursor and the damaged-row skip
+ * count the store scan reported (absent when coverage is unproven), then
+ * complete JSONL
  * entries in cursor order. The UTF-8 budget covers the ENTIRE returned string
  * including the BEGIN/END framing. Only whole entries are dropped; whenever
  * any are, a final {"omitted":N} marker must still fit — entries are retracted
@@ -54,7 +56,8 @@ export function buildBusThreadSection(thread: BusThreadResult, byteBudget: numbe
     return null;
   }
   const header = JSON.stringify({ thread: clean(thread.requestedId),
-    scannedThrough: thread.scannedThrough, messages: thread.messages.length }) + '\n';
+    scannedThrough: thread.scannedThrough, messages: thread.messages.length,
+    ...(thread.skipped === undefined ? {} : { skipped: thread.skipped }) }) + '\n';
   let used = bytes(THREAD_SECTION_START) + bytes(header) + bytes(THREAD_SECTION_END);
   if (used > byteBudget) return null;
   const entries: string[] = [];
@@ -101,15 +104,15 @@ export interface ThreadWorkerRunOptions {
 }
 
 export interface ThreadWorkerRunDependencies {
-  /** Injectable inbox reader; defaults to the durable local bus inbox. */
-  list?: typeof listBusInboxAfter;
+  /** Injectable inbox scanner; defaults to the durable local bus inbox. */
+  scan?: typeof scanBusInbox;
 }
 
 /**
  * Run an explicitly chosen worker with a complete retained bus conversation
  * appended to the caller's prompt as cited, bounded, untrusted data. The
  * thread is read through readBusThread and refused unless the root exists and
- * the paged read completed without a source failure. The scrubbed section is
+ * the store scan completed without a source failure. The scrubbed section is
  * written with the caller's prompt to a private temporary file, then the
  * existing context runner performs the spawn. Explicit argv is the action
  * boundary: message bodies never select, alter, or become the command, and
@@ -149,7 +152,7 @@ export async function runThreadWorker(
     diagnostic('invalid or unavailable prompt input');
     return 2;
   }
-  const thread = readBusThread(opts.id, bus, deps.list);
+  const thread = readBusThread(opts.id, bus, deps.scan);
   if (!thread.rootFound || !thread.complete || thread.sourceFailure !== null) {
     diagnostic('thread unavailable');
     return 1;

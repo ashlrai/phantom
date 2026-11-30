@@ -5,6 +5,7 @@
  * leader's own MASON-OUTBOX.md answers, so an answer sits under the words it
  * answered. Pure; the tests feed the shapes.
  */
+import { isPairingInviteEcho } from './pairing-echo.js';
 import { isFlagOnlyText, isStatusAskText } from './thread-noise-model.js';
 import { classifyOutboxText, type OutboxKind } from '../../../../core/fleet/outbox-kind.js';
 import type { FleetRunsV1 } from '../../../../core/verse/fleet-runs-types.js';
@@ -64,6 +65,7 @@ export function mergeThread(thread: readonly ThreadPostShape[], inbox: FleetRuns
   inbox.forEach((entry, index) => {
     if (isFlagOnlyText(entry.text)) { hiddenNoise++; return; }
     if (relayed.has(entry.text.trim())) return;
+    if (isPairingInviteEcho(entry.text, entry.source)) return;
     push({ at: inboxMs(entry.at, nowMs), who: 'mason', source: entry.source, text: entry.text, id: `inbox-${index}`, quiet: isStatusAskText(entry.text) ? 'status-ask' : undefined, ack: entry.source === 'system' ? null : ackFor(index) });
   });
   // The leader's file answers read like its posts: same clock parsing, and on

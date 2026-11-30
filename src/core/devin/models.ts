@@ -48,14 +48,15 @@ import { dirname, join } from 'node:path';
 import type { AshlrConfig } from '../types.js';
 import { probeDevinCli } from './cli-probe.js';
 import { devinHome } from './store.js';
+import { isDevinRecord } from './types.js';
 
 /** The seat's (and fleet's) default when config names none: SWE-2, free on every Devin plan that lists it. */
 export const DEVIN_DEFAULT_MODEL = 'swe-2-high';
 /** Refresh the listing in the background once it is older than this. */
 export const DEVIN_MODELS_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 /** After a failed listing, wait this long before trying again. */
-export const DEVIN_MODELS_RETRY_MS = 10 * 60 * 1000;
-export const DEVIN_MODELS_CACHE_FILE = 'models-cache.json';
+const DEVIN_MODELS_RETRY_MS = 10 * 60 * 1000;
+const DEVIN_MODELS_CACHE_FILE = 'models-cache.json';
 const LIST_TIMEOUT_MS = 30_000;
 const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const MAX_ROWS = 4_000;
@@ -73,6 +74,8 @@ export interface DevinModelPricing {
 }
 
 export interface DevinModel {
+  /** A fallback-only candidate not confirmed by the native model listing. */
+  unverified?: true;
   /** The family's slug, e.g. `swe-2`. */
   family: string;
   /** The family's display name, e.g. "SWE-2". */
@@ -231,7 +234,18 @@ export function fallbackDevinModelCatalog(): DevinModelCatalog {
     pricing: { free: true, inPerM: null, outPerM: null, cachedPerM: null }, isNew: false, isBeta: false, aliases: ['swe'],
   });
   const models = [variant('swe-2-high', 'SWE-2 High'), variant('swe-2-medium', 'SWE-2 Medium'), variant('swe-2-max', 'SWE-2 Max')];
-  return { source: 'fallback', fetchedAt: null, declaredFamilyCount: null, families: [{ id: 'swe-2', label: 'SWE-2', aliases: ['swe'], models }] };
+  const unverified: DevinModel[] = [
+    ['swe-2-1', 'SWE-2.1'],
+    ['swe-2-1-lightning', 'SWE-2.1 Lightning'],
+  ].map(([id, label]) => ({
+    ...variant(id!, label!), family: 'swe-2-1', familyLabel: 'SWE-2.1',
+    aliases: [], pricing: { free: false, inPerM: null, outPerM: null, cachedPerM: null },
+    unverified: true,
+  }));
+  return { source: 'fallback', fetchedAt: null, declaredFamilyCount: null, families: [
+    { id: 'swe-2', label: 'SWE-2', aliases: ['swe'], models },
+    { id: 'swe-2-1', label: 'SWE-2.1', aliases: [], models: unverified },
+  ] };
 }
 
 // ---------------------------------------------------------------------------
@@ -256,16 +270,16 @@ export function resolveDevinModel(idOrAlias: string | null | undefined, catalog:
   if (!wanted || wanted.length > 120) return null;
   const cat = catalog ?? current ?? fallbackDevinModelCatalog();
   for (const family of cat.families) {
-    const exact = family.models.find((m) => m.id.toLowerCase() === wanted);
+    const exact = family.models.find((m) => !m.unverified && m.id.toLowerCase() === wanted);
     if (exact) return exact;
   }
   const family = cat.families.find((f) => f.id === wanted)
     ?? cat.families.find((f) => f.aliases.includes(wanted));
-  return family?.models[0] ?? null;
+  return family?.models.find(model => !model.unverified) ?? null;
 }
 
 /** `devin.defaultModel` from config, else SWE-2 High. Just the configured string — resolve it against a catalog. */
-export function devinDefaultModelOf(section: AshlrConfig['devin'] | undefined): string {
+function devinDefaultModelOf(section: AshlrConfig['devin'] | undefined): string {
   const configured = section?.defaultModel;
   return typeof configured === 'string' && DEVIN_MODEL_ID_RE.test(configured.trim()) ? configured.trim() : DEVIN_DEFAULT_MODEL;
 }
@@ -278,7 +292,7 @@ export function devinDefaultModelId(section: AshlrConfig['devin'] | undefined, c
   const cat = catalog ?? current ?? fallbackDevinModelCatalog();
   return resolveDevinModel(devinDefaultModelOf(section), cat)?.id
     ?? resolveDevinModel(DEVIN_DEFAULT_MODEL, cat)?.id
-    ?? devinCatalogModels(cat)[0]?.id
+    ?? devinCatalogModels(cat).find(model => !model.unverified)?.id
     ?? DEVIN_DEFAULT_MODEL;
 }
 
@@ -303,9 +317,10 @@ export function devinContextNote(model: Pick<DevinModel, 'contextTokens'>): stri
   return `${Math.round(n / 1_000)}K ctx`;
 }
 
-/** A family is free when every model in it is. */
-export function devinFamilyIsFree(family: DevinModelFamily): boolean {
-  return family.models.length > 0 && family.models.every((m) => m.pricing.free);
+/** A family is free when every verified model in it is; unverified rows are guesses, not catalog evidence. */
+function devinFamilyIsFree(family: DevinModelFamily): boolean {
+  const verified = family.models.filter((m) => !m.unverified);
+  return verified.length > 0 && verified.every((m) => m.pricing.free);
 }
 
 /** What the Resources card says about the catalog. Pure. */
@@ -321,11 +336,12 @@ export interface DevinModelsSummary {
 export function summarizeDevinModels(catalog: DevinModelCatalog, section: AshlrConfig['devin'] | undefined): DevinModelsSummary {
   const defaultId = devinDefaultModelId(section, catalog);
   const model = resolveDevinModel(defaultId, catalog);
+  const observed = catalog.families.filter((f) => f.models.some((m) => !m.unverified));
   return {
     source: catalog.source,
     fetchedAt: catalog.fetchedAt,
-    freeFamilies: catalog.families.filter(devinFamilyIsFree).map((f) => f.label),
-    paidFamilyCount: catalog.families.filter((f) => !devinFamilyIsFree(f)).length,
+    freeFamilies: observed.filter(devinFamilyIsFree).map((f) => f.label),
+    paidFamilyCount: observed.filter((f) => !devinFamilyIsFree(f)).length,
     defaultModel: {
       id: defaultId,
       label: model?.label ?? defaultId,
@@ -362,7 +378,7 @@ let diskRead: Promise<void> | null = null;
 let refreshing: Promise<DevinModelCatalog | null> | null = null;
 let lastFailureAt: number | null = null;
 
-export function devinModelsCachePath(): string {
+function devinModelsCachePath(): string {
   return join(devinHome(), DEVIN_MODELS_CACHE_FILE);
 }
 
@@ -391,8 +407,8 @@ async function readDiskCache(path: string): Promise<DevinModelCatalog | null> {
     const raw = await readFile(path, 'utf8');
     if (raw.length > MAX_LIST_BYTES * 2) return null;
     const value = JSON.parse(raw) as unknown;
-    if (value === null || typeof value !== 'object') return null;
-    const { v, fetchedAt, text } = value as Record<string, unknown>;
+    if (!isDevinRecord(value)) return null;
+    const { v, fetchedAt, text } = value;
     if (v !== 1 || typeof fetchedAt !== 'string' || !Number.isFinite(Date.parse(fetchedAt)) || typeof text !== 'string') return null;
     return catalogFrom(text, 'cache', new Date(Date.parse(fetchedAt)).toISOString());
   } catch {

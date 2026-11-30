@@ -12,6 +12,7 @@
  */
 
 import { credentialSpawnSync as spawnSync, credentialExecFile as execFile } from './secrets.js';
+import { asIntegrationRecord as objectRecord } from './dep-parser.js';
 import { backlogScanContext } from '../portfolio/scan-snapshot.js';
 import { createHash } from 'node:crypto';
 import type { GithubStatus, ProtectedPrObservedBypass, ProtectedRemoteRepositoryExpectation } from '../types.js';
@@ -415,17 +416,17 @@ function runGh(cwd: string, args: string[]): string | null {
 /**
  * Parse a JSON string safely. Returns null on any parse error.
  */
-export async function runGhAsync(cwd: string, args: string[], signal?: AbortSignal): Promise<string | null> {
+export async function runGhAsync(cwd: string, args: string[], signal?: AbortSignal, timeoutMs: number = TIMEOUT_MS): Promise<string | null> {
   const context = backlogScanContext.getStore();
   signal ??= context?.signal;
   if (signal?.aborted) return null;
-  const key = JSON.stringify([cwd, args]);
+  const key = JSON.stringify([cwd, args, timeoutMs]);
   const cached = context?.snapshot?.remote.get(key);
   if (cached) return cached;
   const pending = new Promise<string | null>((resolve) => {
     try {
       execFile(GH_BIN, args, {
-        cwd, timeout: TIMEOUT_MS, encoding: 'utf8', signal,
+        cwd, timeout: timeoutMs, encoding: 'utf8', signal,
         env: { ...process.env, GH_HOST: 'github.com', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
       }, (error, stdout) => resolve(error || typeof stdout !== 'string' ? null : stdout.trim()));
     } catch { resolve(null); }
@@ -516,9 +517,7 @@ function parseCiStatus(raw: string | null): GithubStatus['ci'] {
  */
 export async function githubCiStatusAsync(cwd: string, signal?: AbortSignal): Promise<Pick<GithubStatus, 'isRepo' | 'repo' | 'ci'>> {
   try {
-    const parsed = safeJson(await runGhAsync(cwd, ['repo', 'view', '--json', 'nameWithOwner'], signal));
-    const repo = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)['nameWithOwner'] : null;
+    const repo = objectRecord(safeJson(await runGhAsync(cwd, ['repo', 'view', '--json', 'nameWithOwner'], signal)))?.['nameWithOwner'] ?? null;
     if (typeof repo !== 'string' || !repo) return { isRepo: false, repo: null, ci: 'none' };
     return { isRepo: true, repo, ci: parseCiStatus(await runGhAsync(cwd, ['run', 'list', '--limit', '5', '--json', 'status,conclusion'], signal)) };
   } catch { return { isRepo: false, repo: null, ci: 'none' }; }
@@ -537,15 +536,8 @@ export function githubStatus(cwd: string): GithubStatus {
   const repoRaw = runGh(cwd, ['repo', 'view', '--json', 'nameWithOwner']);
   if (!repoRaw) return NOT_A_REPO;
 
-  const repoParsed = safeJson(repoRaw);
-  if (
-    repoParsed === null ||
-    typeof repoParsed !== 'object' ||
-    Array.isArray(repoParsed)
-  ) {
-    return NOT_A_REPO;
-  }
-  const repoObj = repoParsed as Record<string, unknown>;
+  const repoObj = objectRecord(safeJson(repoRaw));
+  if (!repoObj) return NOT_A_REPO;
   const repoSlug =
     typeof repoObj['nameWithOwner'] === 'string'
       ? repoObj['nameWithOwner']
@@ -1124,12 +1116,6 @@ function readExactBranchAuthority(
   ]);
   return result.kind === 'ok'
     ? parseExactBranchAuthority(safeJson(result.stdout), branch)
-    : null;
-}
-
-function objectRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
     : null;
 }
 

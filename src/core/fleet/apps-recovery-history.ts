@@ -1,5 +1,12 @@
-/** Read-only projection of retained apps-watch bus events. */
-import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, listBusInboxAfter } from './bus-inbox.js';
+/** Read-only projection of retained apps-watch bus events. The page walk is
+ * the tolerant `scanBusInboxPage` read every bus view shares: a damaged
+ * retained row is skipped and counted in `skipped` — the verified whole-store
+ * count the scan proved — instead of failing the whole read the way the
+ * strict `listBusInboxAfter` page does. `skipped` stays absent when the store
+ * itself cannot be read (the page reports 'unavailable'/'invalid-cursor'
+ * then), so a partial history never passes as complete coverage it did not
+ * verify; 0 on a clean scan. */
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInboxPage } from './bus-inbox.js';
 import { FLEET_APPS } from './app-await.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -61,10 +68,14 @@ function project(body: unknown): Record<string, unknown> | undefined {
 
 export function readAppsRecoveryHistory(root: string, after: number, limit: number, invocationId?: string) {
   const events: Record<string, unknown>[] = [];
-  let cursor = after, scanned = 0;
+  let cursor = after, scanned = 0, skipped: number | undefined;
   while (scanned < BUS_INBOX_MAX_MESSAGES) {
-    const page = listBusInboxAfter(cursor, Math.min(BUS_INBOX_MAX_READ, BUS_INBOX_MAX_MESSAGES - scanned), { root });
+    const page = scanBusInboxPage(cursor, Math.min(BUS_INBOX_MAX_READ, BUS_INBOX_MAX_MESSAGES - scanned), { root });
     if (page.status !== 'ok') return { v: 1 as const, availability: page.status === 'invalid' ? 'invalid-cursor' : 'unavailable', events: [], nextCursor: after, hasMore: false };
+    // The scan's skipped count is the whole store's verified damaged-row
+    // total — constant across this walk's pages — so the last page's value
+    // is the coverage every returned page reports, never a per-page sum.
+    skipped = page.skipped;
     for (const row of page.messages) {
       scanned++;
       cursor = row.cursor;
@@ -73,12 +84,12 @@ export function readAppsRecoveryHistory(root: string, after: number, limit: numb
         (invocationId !== undefined && (typeof body.invocationId !== 'string' || body.invocationId.toLowerCase() !== invocationId.toLowerCase()))) continue;
       const data = project(body);
       if (data) events.push({ cursor: row.cursor, receivedAt: row.receivedAt, invocationId: body.invocationId, ...data });
-      if (events.length === limit) return { v: 1 as const, availability: 'available', events, nextCursor: cursor, hasMore: true };
+      if (events.length === limit) return { v: 1 as const, availability: 'available', events, nextCursor: cursor, hasMore: true, ...(skipped === undefined ? {} : { skipped }) };
     }
     const previous = cursor;
     cursor = page.nextCursor;
     if (page.messages.length < Math.min(BUS_INBOX_MAX_READ, BUS_INBOX_MAX_MESSAGES - (scanned - page.messages.length)) || cursor === previous && !page.messages.length)
-      return { v: 1 as const, availability: 'available', events, nextCursor: cursor, hasMore: false };
+      return { v: 1 as const, availability: 'available', events, nextCursor: cursor, hasMore: false, ...(skipped === undefined ? {} : { skipped }) };
   }
-  return { v: 1 as const, availability: 'available', events, nextCursor: cursor, hasMore: true };
+  return { v: 1 as const, availability: 'available', events, nextCursor: cursor, hasMore: true, ...(skipped === undefined ? {} : { skipped }) };
 }

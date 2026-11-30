@@ -62,6 +62,19 @@ describe('held lanes', () => {
     expect((await snapshot()).lanes.find(l => l.lane === 'grok')!.held).toBeUndefined();
   });
 
+  it('reads the verdict line behind launch-file preamble', async () => {
+    // launch.sh prints lock-dir warnings, branch notes and bundle lines before the outcome.
+    await launch('g1', 'rmdir: /runs/.lock-g1: No such file or directory\nBUNDLE_PREPARED g1\nHELD: usage reading is stale\n', 50);
+    await launch('g2', 'REUSE_BRANCH codex-bridge/g2 has unpublished commits; continuing it\nlaunched claude-code\n', 5);
+    await launch('d1', 'MEMBER_DEFERRED d1 (no worktree)\nHELD: launches paused (security)\n', 10);
+    const snap = await snapshot();
+    expect(snap.lanes.find(l => l.lane === 'grok')!.held).toBeUndefined();
+    const devin = snap.lanes.find(l => l.lane === 'devin')!.held!;
+    expect(devin.launches_held_1h).toBe(1);
+    expect(devin.reason).toBe('launches paused (security)');
+    expect(devin.next_step).toBe('Resume launches for this lane');
+  });
+
   it('posts one Leader notice per lane per day', async () => {
     await launch('g1', 'HELD: ultra reading older than 8h\n', 50);
     await launch('g2', 'HELD: ultra reading older than 8h\n', 30);
@@ -108,7 +121,7 @@ describe('held lanes', () => {
     const snap = await snapshot();
     expect(snap.lanes.find(l => l.lane === 'devin')?.held).toBeUndefined();
     const lanes = new Map(snap.lanes.flatMap(l => l.held ? [[l.lane, l.held] as const] : []));
-    const deps = { stateDir: join(runs, 'leader'), post: vi.fn(() => { throw new Error('offline'); }) };
+    const deps = { stateDir: join(runs, 'leader'), post: vi.fn((): void => { throw new Error('offline'); }) };
     expect(await postHeldNotices(lanes, deps, NOW)).toEqual([]);
     deps.post.mockImplementation(() => {});
     expect(await postHeldNotices(lanes, deps, NOW)).toHaveLength(1);

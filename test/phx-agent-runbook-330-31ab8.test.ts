@@ -59,7 +59,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
     // epoch-ms receivedAt and the validated envelope with remaining TTL.
     expect(await cmdCommsBus(['read', '--after', '0'], { root, now: () => 1_500 })).toBe(0);
     expect(lastJson(log)).toEqual({
-      status: 'ok', nextCursor: 1,
+      status: 'ok', nextCursor: 1, skipped: 0,
       messages: [{ cursor: 1, receivedAt: 1_000, envelope: { ...envelope, ttl: 299_500 } }],
     });
 
@@ -69,7 +69,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
 
     // Resuming from nextCursor yields an empty page that keeps the cursor.
     expect(await cmdCommsBus(['read', '--after', '1'], { root, now: () => 2_000 })).toBe(0);
-    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
   });
 
   it('treats a repost as a duplicate receipt, conflicting IDs as conflict, and filters as non-mutating', async () => {
@@ -89,7 +89,7 @@ describe('agent-first-run-330 documented local bus exchange', () => {
 
     // A non-matching routing-label filter returns no rows but still advances the cursor.
     expect(await cmdCommsBus(['read', '--after', '0', '--to', 'fake-other'], { root, now: () => 2_000 })).toBe(0);
-    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1 });
+    expect(lastJson(log)).toEqual({ status: 'ok', messages: [], nextCursor: 1, skipped: 0 });
 
     // A cursor beyond the retained end is invalid (exit 2), not silently reset.
     expect(await cmdCommsBus(['read', '--after', '2'], { root, now: () => 2_000 })).toBe(2);
@@ -100,24 +100,24 @@ describe('agent-first-run-330 documented local bus exchange', () => {
     const root = store();
     const directory = join(root, 'bus-inbox');
     mkdirSync(directory, { mode: 0o700 });
-    const rows = Array.from({ length: BUS_INBOX_MAX_MESSAGES }, (_, i) => ({
+    const rows = Array.from({ length: 1024 }, (_, i) => ({
       cursor: i + 1, receivedAt: 0,
       envelope: { id: `fake-${i}`, from: 'fake-agent', to: 'fake-coordinator', priority: 'P3', ttl: 1, body: null },
     }));
     writeFileSync(join(directory, 'messages.json'), JSON.stringify(rows), { mode: 0o600 });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    // retainedCount reaching maxMessages is the documented full-store signal.
+    // The inspection distinguishes retained and expired receipts.
     expect(await cmdCommsBus(['status'], { root, now: () => 1 })).toBe(0);
     expect(lastJson(log)).toMatchObject({
-      source: 'available', retainedCount: BUS_INBOX_MAX_MESSAGES,
-      maxMessages: BUS_INBOX_MAX_MESSAGES, liveCount: 0, expiredCount: BUS_INBOX_MAX_MESSAGES,
+      source: 'available', retainedCount: 1024,
+      maxMessages: BUS_INBOX_MAX_MESSAGES, liveCount: 0, expiredCount: 1024,
     });
 
     // Live records are never evicted; expired ones are reclaimed by the next
     // post, which accepts again and keeps advancing the cursor.
     const file = writeEnvelope(root, 'fake-extra.json', { ...envelope, id: 'fake-extra' });
     expect(await cmdCommsBus(['post', '--file', file], { root, now: () => 1 })).toBe(0);
-    expect(lastJson(log)).toEqual({ status: 'posted', id: 'fake-extra', cursor: BUS_INBOX_MAX_MESSAGES + 1 });
+    expect(lastJson(log)).toEqual({ status: 'posted', id: 'fake-extra', cursor: 1024 + 1 });
   });
 });

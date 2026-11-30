@@ -25,6 +25,7 @@ import {
   type InboxKind, type InboxMessage, type InboxPage,
 } from '../core/agents/bus-unified.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
+import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { BUS_INBOX_MAX_READ } from '../core/fleet/bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -33,29 +34,33 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 export const FLEET_AGENT_INBOX_LIMIT_MAX = BUS_INBOX_MAX_READ;
 export const FLEET_AGENT_INBOX_LIMIT_DEFAULT = 50;
 
-/** The printable-label rule `agent`, `thread`, `from`, `excludeFrom`, `job`, `inReplyTo` and `id` share. */
+/** The printable-label rule `agent`, `thread`, `from`, `excludeFrom`, `job`, `inReplyTo`, `id` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const INBOX_KEYS = new Set([
   'agent', 'after', 'limit', 'matched',
-  'thread', 'from', 'excludeFrom', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'contains', 'inReplyTo', 'id',
+  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
 ]);
-const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'job', 'inReplyTo', 'id'] as const;
+const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
 /** The `readAgentInbox` page fields the MCP arguments fill — `after`, `limit` and `matched` ride beside them. */
 export interface FleetAgentInboxFilters {
   thread?: string;
   from?: string;
   excludeFrom?: string;
+  with?: string;
   priority?: BusPriority;
   kind?: InboxKind;
   job?: string;
   since?: number;
   before?: number;
   channel?: string;
+  topic?: string;
   contains?: string;
   inReplyTo?: string;
   id?: string;
+  bodyKind?: string;
+  result?: WorkResultOutcome;
 }
 
 export interface FleetAgentInboxArgs {
@@ -77,7 +82,8 @@ export interface FleetAgentInboxArgs {
  * key takes the same value rules `phm agents bus inbox` flags and the other
  * bus reads share: printable routing labels (`id` the exact-envelope match),
  * the P0–P3 priority enum, the
- * four delivery kinds, the channel-name schema, the shared `since` grammar
+ * four delivery kinds, the channel-name schema `channel` and `topic`
+ * share, the shared `since` grammar
  * and the bounded `contains` needle normalized by `busReadContains`. Unknown
  * keys, wrong types, caller roots and malformed values are all refused
  * before the store is touched.
@@ -110,10 +116,20 @@ export function parseFleetAgentInboxArgs(args: Record<string, unknown>): FleetAg
     if (typeof kind !== 'string' || !(INBOX_KINDS as readonly string[]).includes(kind)) return null;
     filters.kind = kind as InboxKind;
   }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    filters.result = result as WorkResultOutcome;
+  }
   const channel = args.channel;
   if (channel !== undefined) {
     if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
     filters.channel = channel;
+  }
+  const topic = args.topic;
+  if (topic !== undefined) {
+    if (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) return null;
+    filters.topic = topic;
   }
   const since = args.since;
   if (since !== undefined) {
@@ -152,6 +168,11 @@ export interface FleetAgentInboxResult {
   messages?: InboxMessage[];
   nextCursor?: number;
   matched?: number;
+  /** The matched rows beyond the shown page — present only alongside `matched`. */
+  omitted?: number;
+  /** Damaged retained rows the tolerant scan skipped while reading — the
+   * same coverage qualifier the core page carries. */
+  skipped?: number;
 }
 
 /**
@@ -185,6 +206,7 @@ export async function readFleetAgentInbox(
   return {
     ...base, agent: page.agent, status: 'ok' as const,
     messages: page.messages, nextCursor: busPageResumeCursor(page),
-    ...(page.matched === undefined ? {} : { matched: page.matched }),
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
   };
 }

@@ -39,6 +39,24 @@ describe('coordinationRowBlocks', () => {
     expect(coordinationRowBlocks(team, 'path:fake/repo:src2/**')).toBe(false);
   });
 
+  it('does not let a bus path glob claim the team subtree above it', () => {
+    // The bus side of teamHitsKey is an exact glob, not a prefix claim:
+    // path:fake/repo:src/core covers only 'src/core' itself, so a team lease
+    // on the deeper 'src/core/agents' subtree is disjoint — the same pair of
+    // bus claims (src/core vs src/core/agents/x) never conflicts either.
+    const team = row({ origin: 'team', key: 'team:fake/repo::src/core/agents', repo: 'fake/repo', path: 'src/core/agents' });
+    expect(coordinationRowBlocks(team, 'path:fake/repo:src/core')).toBe(false);
+    expect(coordinationRowBlocks(team, 'path:fake/repo:src/core/agents')).toBe(true);
+    expect(coordinationRowBlocks(team, 'path:fake/repo:src/core/agents/x.ts')).toBe(true);
+    expect(coordinationRowBlocks(team, 'path:fake/repo:src/core/agents/**')).toBe(true);
+    // The reverse depth still overlaps: the bus literal lands inside the
+    // team's covered subtree.
+    const shallow = row({ origin: 'team', key: 'team:fake/repo::src/core', repo: 'fake/repo', path: 'src/core' });
+    expect(coordinationRowBlocks(shallow, 'path:fake/repo:src/core/agents/x.ts')).toBe(true);
+    expect(coordinationRowBlocks(shallow, 'path:fake/repo:src/core')).toBe(true);
+    expect(coordinationRowBlocks(shallow, 'path:fake/repo:src/core2/x.ts')).toBe(false);
+  });
+
   it('keeps prefix coverage when a team path holds glob wildcard characters', () => {
     // `*`/`?` are legal filename characters, but the team claim is still a
     // prefix claim: a bus glob matching the bare path or anything beneath it
@@ -70,6 +88,35 @@ describe('coordinationRowBlocks', () => {
     const brace = row({ origin: 'team', key: 'team:fake/repo::src/{gen}', repo: 'fake/repo', path: 'src/{gen}' });
     expect(coordinationRowBlocks(brace, 'path:fake/repo:src/{gen}/out.ts')).toBe(true);
     expect(coordinationRowBlocks(brace, 'path:fake/repo:src/other/**')).toBe(false);
+  });
+
+  it('treats a team path canonicalizing to the repo root as repo-wide', () => {
+    // claimsOverlap's `pa === ''` rule scopes '.', '/', './' and '//' across
+    // the whole repo — the same prefix claim must conflict with every bus
+    // path glob in it, in either acquire order.
+    for (const path of ['.', '/', './', '//']) {
+      const team = row({ origin: 'team', key: `team:fake/repo::${path}`, repo: 'fake/repo', path });
+      expect(coordinationRowBlocks(team, 'path:fake/repo:src/**')).toBe(true);
+      expect(coordinationRowBlocks(team, 'path:fake/repo:docs/x.md')).toBe(true);
+      expect(coordinationRowBlocks(team, 'path:fake/repo:**/*.ts')).toBe(true);
+      expect(coordinationRowBlocks(team, 'repo:fake/repo')).toBe(true);
+      expect(coordinationRowBlocks(team, 'repo:fake/other')).toBe(false);
+      expect(coordinationRowBlocks(team, 'queue:q1')).toBe(false);
+    }
+    // A bus glob canonicalizing to nothing names only the root entry `.`,
+    // which a concrete team prefix does not cover.
+    const concrete = row({ origin: 'team', key: 'team:fake/repo::src', repo: 'fake/repo', path: 'src' });
+    expect(coordinationRowBlocks(concrete, 'path:fake/repo:.')).toBe(false);
+  });
+
+  it('errs toward conflict when a team path carries dot-dot segments', () => {
+    // `..` cannot be resolved against the bus side — claim keys reject it —
+    // so coverage is unprovable and the answer must be conflict, never a miss.
+    const team = row({ origin: 'team', key: 'team:fake/repo::a/../b', repo: 'fake/repo', path: 'a/../b' });
+    expect(coordinationRowBlocks(team, 'path:fake/repo:b/x')).toBe(true);
+    expect(coordinationRowBlocks(team, 'path:fake/repo:**')).toBe(true);
+    expect(coordinationRowBlocks(team, 'path:fake/repo:.')).toBe(false);
+    expect(coordinationRowBlocks(team, 'repo:fake/other')).toBe(false);
   });
 
   it('blocks wildcard path claims that share a concrete path', () => {

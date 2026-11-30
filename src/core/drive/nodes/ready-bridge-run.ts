@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ashlrHome } from '../../cloud/store.js';
 import { runsRoot } from '../../metrics/loop-collect.js';
 import { DriveNodes } from './index.js';
+import { recordNodeBridgePass } from './bridge-pass-journal.js';
 import { LocalNodesStore } from './local-store.js';
 import { callPool, readPoolConfig } from './pool-host.js';
 import { localBridgeRouter, poolBridgeRouter, runNodeBridge, type BridgeRouter, type NodeBridgeReport } from './ready-bridge.js';
@@ -26,7 +27,7 @@ export function readNodeBridgeConfig(home: string = ashlrHome()): NodeBridgeConf
   } catch { return 'invalid'; }
 }
 
-export interface NodeBridgeRunOptions { apply: boolean; owner?: string; signal?: AbortSignal; now?: number }
+export interface NodeBridgeRunOptions { apply: boolean; owner?: string; signal?: AbortSignal; now?: number; deadlineAt?: number }
 
 /** Resolve config, router and host, then run one pass. Apply needs `enabled: true`. */
 export async function runConfiguredNodeBridge(opts: NodeBridgeRunOptions): Promise<NodeBridgeReport> {
@@ -47,11 +48,19 @@ export async function runConfiguredNodeBridge(opts: NodeBridgeRunOptions): Promi
     const store = new LocalNodesStore(directory);
     router = localBridgeRouter(new DriveNodes(store), directory);
   }
-  return runNodeBridge({
-    host: { runsRoot: runsRoot(), wtRoot: join(homedir(), 'Projects', 'ashlrai', 'wt') },
-    router, owner, apply: opts.apply, now: opts.now ?? Date.now(), inert,
+  const now = opts.now ?? Date.now();
+  const host = { runsRoot: runsRoot(), wtRoot: join(homedir(), 'Projects', 'ashlrai', 'wt') };
+  const report = await runNodeBridge({
+    host, router, owner, apply: opts.apply, now, inert,
     ...(config !== 'invalid' && config.maxPerPass ? { maxPerPass: config.maxPerPass } : {}),
     ...(config !== 'invalid' && config.pendingTtlMs ? { pendingTtlMs: config.pendingTtlMs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.deadlineAt !== undefined ? { deadlineAt: opts.deadlineAt } : {}),
   });
+  // Every completed pass — daemon off-tick job and manual `phm node bridge`
+  // alike — leaves one journal row, so recurring inert/held/refusal
+  // evidence reaches the improvement backlog (node-bridge-backlog.ts).
+  // Best-effort: the journal never blocks or fails the pass it records.
+  recordNodeBridgePass(report, { runsRoot: host.runsRoot, now });
+  return report;
 }

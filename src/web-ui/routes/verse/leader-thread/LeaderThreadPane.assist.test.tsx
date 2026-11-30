@@ -75,7 +75,7 @@ describe('Leader reply box: aiming with @', () => {
     expect(net.posted).toHaveLength(0);
 
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
-    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Look at @RQ-A' } }));
+    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { source: 'Phantom desktop', text: 'Look at @RQ-A', requestId: expect.stringMatching(/^req-/) } }));
   });
 
   it('narrows as you type, completes with Tab or a click, and wraps upward', async () => {

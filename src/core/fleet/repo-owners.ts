@@ -102,17 +102,28 @@ function receipts(root: string, now: number): BusInboxReceipt[] {
   throw new Error('bus-churn');
 }
 
-function busOwners(root: string, now: number): Map<string, string> {
-  const assigned = new Map<string, string>();
+interface BusWorkPosts {
+  /** claimKey → the `from` label of a retained work.post declaring it. */
+  owners: Map<string, string>;
+  /** jobId → the `from` label of the first retained work.post announcing it, in cursor order. */
+  jobs: Map<string, string>;
+}
+
+/** Retained work.post evidence: claim-key owners for planning, announced job ids for the feed's duplicate-job rule. */
+function busWorkPosts(root: string, now: number): BusWorkPosts {
+  const owners = new Map<string, string>();
+  const jobs = new Map<string, string>();
   for (const receipt of receipts(root, now)) {
     const post = workPostBodySchema.safeParse(receipt.envelope.body);
-    if (post.success) for (const key of post.data.claimKeys) {
-      const previous = assigned.get(key);
+    if (!post.success) continue;
+    for (const key of post.data.claimKeys) {
+      const previous = owners.get(key);
       if (previous && previous !== receipt.envelope.from) throw new Error('conflicting-bus-owners');
-      assigned.set(key, receipt.envelope.from);
+      owners.set(key, receipt.envelope.from);
     }
+    if (!jobs.has(post.data.jobId)) jobs.set(post.data.jobId, receipt.envelope.from);
   }
-  return assigned;
+  return { owners, jobs };
 }
 
 /** Stable bounded data only. Error messages never include file contents. */
@@ -162,7 +173,7 @@ export function sweepRepoOrphans(input: {
     }
     return leases;
   };
-  const assigned = busOwners(root, now);
+  const assigned = busWorkPosts(root, now).owners;
   const plan = planRepoOrphans(registry, items, live(), now, assigned);
   const candidates = plan.rows.filter(row => row.disposition === 'proposed').length;
   const report = { schema: 'fleet.repo-owners.v1', dryRun: !input.apply, complete: snapshot.complete,
@@ -209,12 +220,22 @@ export function sweepRepoOrphans(input: {
       const body = { kind: 'work.post', jobId: row.jobId, title: `Triage ${row.key}`, repo: row.repo,
         claimKeys: [row.key], provider: participant.provider };
       try {
-        const latestOwner = busOwners(root, clock()).get(row.key);
+        const latest = busWorkPosts(root, clock());
+        const latestOwner = latest.owners.get(row.key);
         if (latestOwner) { row.disposition = 'owned'; row.assignedTo = scrubSecrets(latestOwner); continue; }
+        // An announced jobId under any claim keys already owns the feed job;
+        // reposting it would refuse the whole work-feed projection.
+        const announcer = latest.jobs.get(row.jobId);
+        if (announcer !== undefined) {
+          row.disposition = 'owned';
+          const announcedBy = scrubSecrets(announcer);
+          row.assignedTo = label.safeParse(announcedBy).success ? announcedBy : 'unknown-owner';
+          continue;
+        }
         const result = post(row.assignedTo, body, `repo-orphan-${digest(`${row.key}:${row.assignedTo}`)}-${generation}`);
         row.disposition = ['posted', 'duplicate'].includes(result.status) ? 'assigned' : 'failed';
       } finally {
-        const settled = settleCoordination({ root, key: row.key, token: reservation.token, outcome: 'released', now: clock() });
+        const settled = settleCoordination({ root, origin: 'resource', key: row.key, token: reservation.token, outcome: 'released', now: clock() });
         if (settled.status !== 'released') report.status = 'partial';
       }
       if (row.disposition === 'assigned') report.assigned++;
@@ -225,7 +246,7 @@ export function sweepRepoOrphans(input: {
     report.status = 'partial';
     return report;
   } finally {
-    const settled = settleCoordination({ root, key, token: lease.token, outcome: 'completed', now: clock() });
+    const settled = settleCoordination({ root, origin: 'resource', key, token: lease.token, outcome: 'completed', now: clock() });
     if (settled.status !== 'completed') report.status = 'partial';
   }
 }
