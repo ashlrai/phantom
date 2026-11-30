@@ -143,3 +143,21 @@ it('persists an explicit open and revalidates it after remount', async () => {
   answer(); second.rerender(surface());
   expect(session()).toBeInTheDocument();
 });
+
+it('keeps an explicit choice when a pending restore later fits beside the chat', async () => {
+  stored();
+  width = 640;
+  answer();
+  const view = render(surface());
+  fireEvent.click(await screen.findByRole('button', { name: 'Read RQ-PR as a conversation' }));
+  expect(screen.getByRole('region', { name: 'Session RQ-PR' })).toHaveFocus();
+  expect(readSurfaceView().session).toBe('RQ-PR');
+
+  width = 1280;
+  act(() => resized());
+  answer();
+  view.rerender(surface());
+  expect(session()).toBeNull();
+  expect(screen.getByRole('region', { name: 'Session RQ-PR' })).toBeInTheDocument();
+  expect(readSurfaceView().session).toBe('RQ-PR');
+});
