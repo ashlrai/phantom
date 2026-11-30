@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const reader = vi.hoisted(() => vi.fn());
 vi.mock('../src/core/comms/imessage-ack-evidence.js', () => ({ readImessageAckEvidence: reader }));
+vi.mock('../src/core/comms/imessage-last-send-evidence.js', () => ({ readImessageLastSendEvidence: () => ({ sourceState: 'missing' }) }));
 vi.mock('../src/core/config.js', () => ({ loadConfigReadOnlyStrict: () => ({}) }));
 vi.mock('../src/core/integrations/imessage.js', () => ({ commsEnabled: () => true, readLastSend: () => null }));
 vi.mock('node:child_process', () => ({ execFile: (_cmd: unknown, _args: unknown, _opts: unknown, cb: (err: null) => void) => cb(null) }));
@@ -53,4 +54,15 @@ describe('default iMessage inbound store', () => {
       proof: { requestCoverage: 'unproven' } });
     expect(channel.proof.durableIngress).toBeUndefined();
   });
+
+  it.each([['rows beyond the page', { omitted: 2, tailTruncated: false }], ['a truncated tail', { omitted: 0, tailTruncated: true }]] as const)(
+    'marks a bounded ack projection incomplete on %s', async (_label, coverage) => {
+      reader.mockResolvedValue({ ...evidence('ok', [{ timestamp: at, status: 'accepted' }]),
+        matched: 3, ...coverage });
+      const channel = (await report()).channels[1]!;
+      expect(channel).toMatchObject({ state: 'UNKNOWN', lastInboundAt: at,
+        missing: ['imessage inbound journal projection incomplete'],
+        proof: { requestCoverage: 'unproven' } });
+    },
+  );
 });

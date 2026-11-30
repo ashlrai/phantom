@@ -134,7 +134,11 @@ window may not reach back the whole day, and the row then carries
 `≥n`) — a proven floor, never a complete total passed off as fact. When the
 oldest retained entry already predates the window the count stays exact and
 the flag stays absent; Slack and iMessage count their own relay stores and
-are never floored by the inbox tail.
+are never floored by the inbox tail. Their bounded inbound projections can
+still omit observations of their own — a Slack journal or iMessage ack read
+that dropped rows the retained window cannot prove outside the 24 h span
+marks the row `messages24hFloor: true` the same way, while a retained
+observation that already predates the window keeps the count exact.
 
 ## Setup and status from the CLI
 

@@ -68,7 +68,9 @@ export interface ChannelFacts {
   /** Slack/iMessage health; null when the read itself failed. */
   health: ChannelHealthReport | null;
   /** Slack/iMessage inbound and reply times (ISO); 'unknown' when the receipt store was unreadable. */
-  relay: Record<ChannelName, { inbound: Unknowable<string[]>; replies: Unknowable<string[]> }>;
+  relay: Record<ChannelName, { inbound: Unknowable<string[]>; replies: Unknowable<string[]>;
+    /** True when the channel's bounded inbound projection reported omitted observations — the retained `inbound` times are then a floor, so a `messages24h` count that cannot reach back past the window start is itself only a floor. Absent when the source reported complete coverage or never ran the evidence read. */
+    inboundOmitted?: boolean }>;
   /**
    * Newest confirmed owner-thread delivery per channel (ISO `at`), folded
    * from `<runsDir>/leader/delivery-receipts.jsonl` — the per-channel
@@ -161,6 +163,31 @@ function inbox24hWindowCovered(inbox: readonly { at: string }[], nowMs: number):
   return Number.isFinite(ms) && ms <= nowMs - DAY_MS;
 }
 
+/**
+ * Whether the retained slack/iMessage inbound times provably cover the whole
+ * 24 h count window despite the bounded projection reporting omitted rows.
+ * The health reads keep the newest contiguous slice, so the oldest retained
+ * observation bounds every dropped older row: once it already predates the
+ * window, no omitted row can land inside it and the count is exact. An
+ * absent or unparseable boundary proves nothing — the count stays a floor.
+ */
+function relay24hWindowCovered(inbound: readonly string[], nowMs: number): boolean {
+  let oldest = Number.POSITIVE_INFINITY;
+  for (const t of inbound) { const ms = Date.parse(t); if (Number.isFinite(ms) && ms < oldest) oldest = ms; }
+  return Number.isFinite(oldest) && oldest <= nowMs - DAY_MS;
+}
+
+/**
+ * Whether a slack/iMessage `messages24h` count is only a proven floor: the
+ * channel's bounded inbound projection reported omitted observations and the
+ * retained times cannot reach back past the window start, so dropped rows
+ * could still hold in-window events. An 'unknown' inbound read already
+ * reports unknown and needs no floor marker.
+ */
+function relay24hIsFloor(inbound: Unknowable<string[]>, omitted: boolean | undefined, nowMs: number): boolean {
+  return omitted === true && inbound !== 'unknown' && !relay24hWindowCovered(inbound, nowMs);
+}
+
 function maskAddress(values: string[] | undefined): string | null {
   const list = (values ?? []).map((v) => v.trim()).filter(Boolean);
   if (list.length === 0) return null;
@@ -219,6 +246,7 @@ function relayRow(channel: ChannelName, facts: ChannelFacts, nowMs: number): Cha
     lastInboundAt: newest(relay.inbound),
     lastOutboundAt: lastOutboundAcross(facts, channel, newest(relay.replies)),
     messages24h: within24h(relay.inbound, nowMs),
+    ...(relay24hIsFloor(relay.inbound, relay.inboundOmitted, nowMs) ? { messages24hFloor: true as const } : {}),
     verifiedSenders: facts.verified[channel],
     address: maskAddress(facts.addresses[channel]),
     next: plain(next),
@@ -350,13 +378,13 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
     // Wrap the health sources so the inbound/reply times health reads anyway
     // also feed the 24 h counts — one read per store.
     const base = opts.sources ?? defaultChannelSources(runsDir);
-    type Seen = { inbound?: Unknowable<string[]>; replies?: Unknowable<string[]> };
+    type Seen = { inbound?: Unknowable<string[]>; replies?: Unknowable<string[]>; inboundOmitted?: boolean };
     const seen: Record<ChannelName, Seen> = { slack: {}, imessage: {} };
     const wrapped = {} as Record<ChannelName, ChannelSource>;
     for (const name of ['slack', 'imessage'] as const) {
       const src = base[name];
       const mark = seen[name];
-      const record = async (key: keyof Seen, read: () => string[] | Promise<string[]>): Promise<string[]> => {
+      const record = async (key: 'inbound' | 'replies', read: () => string[] | Promise<string[]>): Promise<string[]> => {
         try { const v = await read(); mark[key] = v; return v; } catch (e) { mark[key] = 'unknown'; throw e; }
       };
       const inboundEvidence = src.inboundEvidence?.bind(src);
@@ -369,6 +397,10 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
             try {
               const ev = await inboundEvidence();
               mark.inbound = ev.store === 'ok' ? ev.rows.map((r) => r.at) : 'unknown';
+              // A bounded projection that reports omitted rows leaves the
+              // retained inbound times a floor; carry the signal so the 24 h
+              // count can be marked a floor instead of read as complete.
+              mark.inboundOmitted = ev.projectionOmitted === true;
               return ev;
             } catch (e) { mark.inbound = 'unknown'; throw e; }
           },
@@ -383,7 +415,11 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
       const src = wrapped[name];
       if (seen[name].inbound === undefined) await settle(() => (src.inboundEvidence ? src.inboundEvidence() : src.inbound()));
       if (seen[name].replies === undefined) await settle(() => src.replies());
-      relay[name] = { inbound: seen[name].inbound ?? 'unknown', replies: seen[name].replies ?? 'unknown' };
+      relay[name] = {
+        inbound: seen[name].inbound ?? 'unknown',
+        replies: seen[name].replies ?? 'unknown',
+        ...(seen[name].inboundOmitted === true ? { inboundOmitted: true as const } : {}),
+      };
     }
 
     const slackStatus = await settle(() => buildSlackBridgeStatus({ runsDir }));

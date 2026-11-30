@@ -272,6 +272,33 @@ describe('buildChannelsOverview', () => {
     expect(by['telegram']!.messages24hFloor).toBeUndefined();
   });
 
+  it('marks slack/iMessage 24 h counts as floors when the bounded inbound projection omitted rows the window cannot cover', () => {
+    const facts = connectedFacts();
+    // Every retained inbound time sits inside 24 h, so observations the
+    // bounded projection dropped could too — each count is a proven floor.
+    facts.relay.slack.inbound = [hoursAgo(1), hoursAgo(5)];
+    facts.relay.slack.inboundOmitted = true;
+    facts.relay.imessage.inbound = [hoursAgo(2)];
+    facts.relay.imessage.inboundOmitted = true;
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['slack']).toMatchObject({ messages24h: 2, messages24hFloor: true });
+    expect(by['imessage']).toMatchObject({ messages24h: 1, messages24hFloor: true });
+  });
+
+  it('keeps relay 24 h counts exact when the retained inbound still spans the window or nothing was omitted', () => {
+    const facts = connectedFacts();
+    // The oldest retained observation already predates the 24 h window, so no
+    // dropped row can land inside it — the count stays exact despite omission.
+    facts.relay.slack.inbound = [hoursAgo(1), hoursAgo(30)];
+    facts.relay.slack.inboundOmitted = true;
+    const by = byChannel(buildChannelsOverview(facts).channels);
+    expect(by['slack']).toMatchObject({ messages24h: 1 });
+    expect(by['slack']!.messages24hFloor).toBeUndefined();
+    // iMessage reports no omission — its count is exact as before.
+    expect(by['imessage']).toMatchObject({ messages24h: 1 });
+    expect(by['imessage']!.messages24hFloor).toBeUndefined();
+  });
+
   it('merges owner-thread delivery receipts into last outbound: newest proven wins, receipt-less channels stay unknown', () => {
     const facts = connectedFacts();
     facts.outboundAt = {
