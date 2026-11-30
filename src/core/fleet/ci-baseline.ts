@@ -1903,6 +1903,267 @@ function parseCustodyFailures(log: string): Failure[] {
   return out;
 }
 
+// ci.yml's native-macos-broker-foundation job runs the desktop broker's
+// Rust gate on macos-latest only off pull_request, push and merge_group
+// heads -- the six-hourly master cron, non-release-gate dispatch and
+// the release verify's workflow_call: checkout pins
+// `ref: ${{ github.sha }}` and ci-source-binding proves the head, so its
+// logs are verifiable master evidence. Its script steps each print only
+// their own tool's diagnostics -- rustc `error[EXXXX]:`/`error:` blocks
+// with `--> file:line:col` spans, clippy's `-D warnings` promotions,
+// rustfmt's `Diff in <file>:<line>:` hunks, cargo test's
+// `test result: FAILED` tallies, the fingerprint and cache-identity
+// heredocs' thrown `Error:` lines, the fixture's `refusing unexpected`
+// guards and the cleanup's `test ! -e` probes -- plus the runner's
+// `##[error]Process completed with exit code` step marker: no vitest
+// FAIL, TAP `not ok`, tsc diagnostic or report shape names them, so
+// without step attribution a broken broker crate, a drifted rustfmt
+// file, a bad cache-identity check or a committed sidecar/resources
+// path on master marks masterKnown false and leaves every open PR
+// unknown with no group to fix. The same `##[group]Run` step tracking
+// as the helper gates applies, but these steps are multi-line bash and
+// node-heredoc scripts, so a step qualifies when its collected script
+// lines hit exactly one step signature -- the cargo/rustfmt
+// invocations, the fingerprint's `nativeInput` predicate, the cache
+// check's EXPECTED_CARGO_CACHE_KEY destructure, the fixture's
+// resources `mkdir -p` and the cleanup's `rmdir`. Mixed or
+// unrecognized scripts, `uses:` actions (checkout, rust-toolchain,
+// cache restore/save), other cargo invocations, cancelled and passing
+// steps stay unattributed. Each step kind groups under its own
+// identity; like the other non-test identities these groups can never
+// resolve through a vitest pass line -- shared-baseline, pr-caused or
+// unknown, never probable-flake. The crate's source graph is Rust with
+// no import closure this analyzer can walk, so the cargo
+// check/clippy/test and fingerprint identities share one closed input
+// list: the fingerprint step's own `nativeInput` predicate -- its
+// explicit manifest/toolchain candidates plus every tracked file under
+// src/, capabilities/ and icons/ -- while the rustfmt gate's four
+// named files, the env-only cache check, the fixture's tauri.conf.json
+// resources guard and the cleanup get their own narrower sets.
+// tauri.linux.conf.json (Linux-quarantined), permissions/, the
+// fixture-created binaries/resources paths and Cargo's target/ output
+// sit outside the closed list. Because the job never runs on
+// pull_request heads these are always master-observed shared-baseline
+// groups that queue a master fix.
+const NATIVE_BROKER_STEPS: readonly { file: string; names: string; needle: string }[] = [
+  { file: 'desktop/src-tauri/Cargo.toml', names: '(native-test)', needle: 'cargo test --manifest-path desktop/src-tauri/Cargo.toml' },
+  { file: 'desktop/src-tauri/Cargo.toml', names: '(native-clippy)', needle: 'cargo clippy --manifest-path desktop/src-tauri/Cargo.toml' },
+  { file: 'desktop/src-tauri/Cargo.toml', names: '(native-check)', needle: 'cargo check --manifest-path desktop/src-tauri/Cargo.toml' },
+  { file: 'desktop/src-tauri/src/lib.rs', names: '(native-fmt)', needle: 'rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs' },
+  { file: 'desktop/src-tauri/Cargo.toml', names: '(native-fingerprint)', needle: 'const nativeInput = (file) =>' },
+  { file: '.github/workflows/ci.yml', names: '(native-cache-identity)', needle: 'EXPECTED_CARGO_CACHE_KEY' },
+  { file: 'desktop/src-tauri/tauri.conf.json', names: '(native-sidecar-fixture)', needle: 'mkdir -p -- "$RESOURCES"' },
+  { file: '.github/workflows/ci.yml', names: '(native-cleanup)', needle: 'rmdir -- desktop/src-tauri/resources/public' },
+];
+const NATIVE_BROKER_MAX = 8;
+
+// The fingerprint step's own `nativeInput` predicate is the gate's
+// declared compile-input domain: its explicit candidates -- workspace
+// manifests, toolchain and cargo-config files a crate-local change
+// could introduce -- plus every tracked file under the crate's src/,
+// capabilities/ and icons/ trees (`git ls-files` membership). Rust has
+// no import closure this analyzer can walk, so this closed list,
+// enumerated from the worktree, is the dependency set the cargo
+// check/clippy/test and fingerprint identities share; the workflow
+// step definition joins per identity below. tauri.linux.conf.json
+// (Linux-only; build.rs quarantines Linux) and permissions/ sit
+// outside the predicate's domain.
+const NATIVE_BROKER_CRATE_INPUTS: readonly string[] = [
+  '.github/workflows/ci.yml',
+  'Cargo.toml',
+  'Cargo.lock',
+  '.cargo/config',
+  '.cargo/config.toml',
+  'rust-toolchain',
+  'rust-toolchain.toml',
+  'desktop/src-tauri/Cargo.toml',
+  'desktop/src-tauri/Cargo.lock',
+  'desktop/src-tauri/build.rs',
+  'desktop/src-tauri/tauri.conf.json',
+  'desktop/src-tauri/Info.plist',
+  'desktop/src-tauri/Entitlements.plist',
+  'desktop/src-tauri/.cargo/config',
+  'desktop/src-tauri/.cargo/config.toml',
+  'desktop/src-tauri/rust-toolchain',
+  'desktop/src-tauri/rust-toolchain.toml',
+  'desktop/src-tauri/capabilities/launch.json',
+  'desktop/src-tauri/capabilities/main.json',
+  'desktop/src-tauri/capabilities/verse-remote.json',
+  'desktop/src-tauri/icons/128x128.png',
+  'desktop/src-tauri/icons/128x128@2x.png',
+  'desktop/src-tauri/icons/32x32.png',
+  'desktop/src-tauri/icons/64x64.png',
+  'desktop/src-tauri/icons/PLACEHOLDER.md',
+  'desktop/src-tauri/icons/Square107x107Logo.png',
+  'desktop/src-tauri/icons/Square142x142Logo.png',
+  'desktop/src-tauri/icons/Square150x150Logo.png',
+  'desktop/src-tauri/icons/Square284x284Logo.png',
+  'desktop/src-tauri/icons/Square30x30Logo.png',
+  'desktop/src-tauri/icons/Square310x310Logo.png',
+  'desktop/src-tauri/icons/Square44x44Logo.png',
+  'desktop/src-tauri/icons/Square71x71Logo.png',
+  'desktop/src-tauri/icons/Square89x89Logo.png',
+  'desktop/src-tauri/icons/StoreLogo.png',
+  'desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml',
+  'desktop/src-tauri/icons/android/mipmap-hdpi/ic_launcher.png',
+  'desktop/src-tauri/icons/android/mipmap-hdpi/ic_launcher_foreground.png',
+  'desktop/src-tauri/icons/android/mipmap-hdpi/ic_launcher_round.png',
+  'desktop/src-tauri/icons/android/mipmap-mdpi/ic_launcher.png',
+  'desktop/src-tauri/icons/android/mipmap-mdpi/ic_launcher_foreground.png',
+  'desktop/src-tauri/icons/android/mipmap-mdpi/ic_launcher_round.png',
+  'desktop/src-tauri/icons/android/mipmap-xhdpi/ic_launcher.png',
+  'desktop/src-tauri/icons/android/mipmap-xhdpi/ic_launcher_foreground.png',
+  'desktop/src-tauri/icons/android/mipmap-xhdpi/ic_launcher_round.png',
+  'desktop/src-tauri/icons/android/mipmap-xxhdpi/ic_launcher.png',
+  'desktop/src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_foreground.png',
+  'desktop/src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_round.png',
+  'desktop/src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png',
+  'desktop/src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png',
+  'desktop/src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_round.png',
+  'desktop/src-tauri/icons/android/values/ic_launcher_background.xml',
+  'desktop/src-tauri/icons/generate-icons.sh',
+  'desktop/src-tauri/icons/icon.icns',
+  'desktop/src-tauri/icons/icon.ico',
+  'desktop/src-tauri/icons/icon.png',
+  'desktop/src-tauri/icons/icon.svg',
+  'desktop/src-tauri/icons/ios/AppIcon-20x20@1x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-20x20@2x-1.png',
+  'desktop/src-tauri/icons/ios/AppIcon-20x20@2x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-20x20@3x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-29x29@1x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-29x29@2x-1.png',
+  'desktop/src-tauri/icons/ios/AppIcon-29x29@2x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-29x29@3x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-40x40@1x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-40x40@2x-1.png',
+  'desktop/src-tauri/icons/ios/AppIcon-40x40@2x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-40x40@3x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-512@2x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-60x60@2x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-60x60@3x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-76x76@1x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-76x76@2x.png',
+  'desktop/src-tauri/icons/ios/AppIcon-83.5x83.5@2x.png',
+  'desktop/src-tauri/icons/tray.png',
+  'desktop/src-tauri/src/activity_watch.rs',
+  'desktop/src-tauri/src/app_menu.rs',
+  'desktop/src-tauri/src/browser_input.rs',
+  'desktop/src-tauri/src/browser_pane.rs',
+  'desktop/src-tauri/src/browser_tap.js',
+  'desktop/src-tauri/src/child_reaper.rs',
+  'desktop/src-tauri/src/computer.rs',
+  'desktop/src-tauri/src/desktop_prefs.rs',
+  'desktop/src-tauri/src/devin_reader.rs',
+  'desktop/src-tauri/src/devin_reader_extract.js',
+  'desktop/src-tauri/src/fleet_ops.rs',
+  'desktop/src-tauri/src/health_watch.rs',
+  'desktop/src-tauri/src/hotkey.rs',
+  'desktop/src-tauri/src/launch_state.rs',
+  'desktop/src-tauri/src/lib.rs',
+  'desktop/src-tauri/src/main.rs',
+  'desktop/src-tauri/src/media_guard.rs',
+  'desktop/src-tauri/src/native_launchd_broker.rs',
+  'desktop/src-tauri/src/native_metadata_launch.rs',
+  'desktop/src-tauri/src/native_update_client.rs',
+  'desktop/src-tauri/src/native_update_runtime.rs',
+  'desktop/src-tauri/src/native_updates.rs',
+  'desktop/src-tauri/src/notify.rs',
+  'desktop/src-tauri/src/owner_assist.rs',
+  'desktop/src-tauri/src/power.rs',
+  'desktop/src-tauri/src/power_activity.rs',
+  'desktop/src-tauri/src/release_smoke.rs',
+  'desktop/src-tauri/src/shell_contract.js',
+  'desktop/src-tauri/src/shell_contract.rs',
+  'desktop/src-tauri/src/sidecar_guard.rs',
+  'desktop/src-tauri/src/sidecar_supervisor.rs',
+  'desktop/src-tauri/src/tray.rs',
+  'desktop/src-tauri/src/voice/capture.rs',
+  'desktop/src-tauri/src/voice/e2e.rs',
+  'desktop/src-tauri/src/voice/engine.rs',
+  'desktop/src-tauri/src/voice/lexicon.rs',
+  'desktop/src-tauri/src/voice/mod.rs',
+  'desktop/src-tauri/src/voice/model.rs',
+  'desktop/src-tauri/src/voice/omlx.rs',
+  'desktop/src-tauri/src/voice/parakeet.rs',
+  'desktop/src-tauri/src/voice/permission.rs',
+  'desktop/src-tauri/src/voice/protocol.rs',
+  'desktop/src-tauri/src/voice/README.md',
+  'desktop/src-tauri/src/voice/stream.rs',
+  'desktop/src-tauri/src/voice/whisper.rs',
+  'desktop/src-tauri/src/voice_hotkey.rs',
+  'desktop/src-tauri/src/window_state.rs',
+];
+const NATIVE_BROKER_INPUTS: Record<string, readonly string[]> = {
+  '(native-test)': NATIVE_BROKER_CRATE_INPUTS,
+  '(native-clippy)': NATIVE_BROKER_CRATE_INPUTS,
+  '(native-check)': NATIVE_BROKER_CRATE_INPUTS,
+  '(native-fmt)': ['.github/workflows/ci.yml', 'desktop/src-tauri/src/lib.rs', 'desktop/src-tauri/src/native_launchd_broker.rs', 'desktop/src-tauri/src/native_updates.rs', 'desktop/src-tauri/src/native_update_client.rs'],
+  '(native-fingerprint)': NATIVE_BROKER_CRATE_INPUTS,
+  '(native-cache-identity)': ['.github/workflows/ci.yml'],
+  '(native-sidecar-fixture)': ['.github/workflows/ci.yml', 'desktop/src-tauri/tauri.conf.json'],
+  '(native-cleanup)': ['.github/workflows/ci.yml'],
+};
+
+function parseNativeBrokerFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the runner's step-failure marker.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let step: { file: string; names: string } | null = null;
+  const script: string[] = [];
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; step = null; script.length = 0; recent.length = 0;
+  };
+  const classify = () => {
+    const hits = NATIVE_BROKER_STEPS.filter(candidate => script.some(text => text.includes(candidate.needle)));
+    return hits.length === 1 ? hits[0]! : null;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= NATIVE_BROKER_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') script.push(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        step = classify();
+        phase = 'output';
+        recent.length = 0;
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      script.push(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) { step = classify(); phase = 'output'; recent.length = 0; }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (step !== null) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: step.file, names: step.names, testId: `${step.file} > ${step.names}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (line !== '') { recent.push(line); if (recent.length > 6) recent.shift(); }
+    }
+  }
+  return out;
+}
+
 // The `ci` job's "Memory benchmark regression gate" step on the ubuntu
 // authority 3/3 shard runs `npm run --silent bench:memory -- --check >
 // /dev/null`: the redirect discards the script's pretty-printed JSON
@@ -2493,6 +2754,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     if (result.length >= 100) break;
     result.push(failure);
   }
+  for (const failure of parseNativeBrokerFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
   for (const failure of parseMemoryBenchmarkFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
@@ -3044,7 +3309,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

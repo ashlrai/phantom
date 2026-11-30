@@ -2382,6 +2382,85 @@ describe('CI baseline evidence', () => {
     const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'release-metrics-shared', touched: '.github/workflows/release-flow-metrics.yml' }).gh);
     expect(caused.groups.find(g => g.testId === '.github/scripts/ci-release-metrics.mjs > (release-metrics)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
   });
+  it('parses native broker job step failures per step kind', () => {
+    const failures = parseBaselineFailures(fixture('native-broker-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['desktop/src-tauri/Cargo.toml > (native-test)']);
+    expect(failures[0]).toMatchObject({ file: 'desktop/src-tauri/Cargo.toml', names: '(native-test)' });
+    expect(failures[0]?.excerpt).toContain('test result: FAILED');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('native-broker-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    // Each gate step groups under its own identity; env: metadata inside
+    // the block does not disturb attribution, and a step failure with no
+    // script output still groups under the marker.
+    expect(parseBaselineFailures(step(['set +e', 'rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs desktop/src-tauri/src/native_launchd_broker.rs desktop/src-tauri/src/native_updates.rs desktop/src-tauri/src/native_update_client.rs'], ['Diff in /src/lib.rs:12:'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/src/lib.rs > (native-fmt)']);
+    expect(parseBaselineFailures(step(['cargo check --manifest-path desktop/src-tauri/Cargo.toml', '--lib', '--locked'], ['error[E0308]: mismatched types'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/Cargo.toml > (native-check)']);
+    expect(parseBaselineFailures(step(['set +e', 'cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- -D warnings'], ['error: unused variable: `grant`'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/Cargo.toml > (native-clippy)']);
+    expect(parseBaselineFailures(step(['node <<\'NODE\'', 'const nativeInput = (file) => [', 'NODE'], ['Error: missing tracked native input'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/Cargo.toml > (native-fingerprint)']);
+    const cacheEnv = [
+      '##[group]Run node <<\'NODE\'',
+      'node <<\'NODE\'',
+      'const { EXPECTED_CARGO_CACHE_KEY: expected } = process.env;',
+      'NODE',
+      'shell: bash',
+      'env:',
+      '  EXPECTED_CARGO_CACHE_KEY: phantom-ci-broker-cargo-v1-aa-bb',
+      '##[endgroup]',
+      'Error: native compilation cache identity differs',
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(cacheEnv).map(f => f.testId)).toEqual(['.github/workflows/ci.yml > (native-cache-identity)']);
+    expect(parseBaselineFailures(step(['HOST_TRIPLE=$(rustc -vV | sed -n \'s/^host: //p\')', 'mkdir -p -- "$RESOURCES"'], ['refusing unexpected resources fixture target: desktop/src-tauri/resources'])).map(f => f.testId))
+      .toEqual(['desktop/src-tauri/tauri.conf.json > (native-sidecar-fixture)']);
+    expect(parseBaselineFailures(step(['if [[ "${ASHLR_TEST_SIDECAR_CREATED:-}" == "1" ]]; then', 'rmdir -- desktop/src-tauri/resources/public desktop/src-tauri/resources'], ['rmdir: desktop/src-tauri/resources: Directory not empty'])).map(f => f.testId))
+      .toEqual(['.github/workflows/ci.yml > (native-cleanup)']);
+    // A step qualifies only when its script hits exactly one signature:
+    // other cargo invocations, mixed native steps, other scripts,
+    // uses: actions, cancelled and passing steps stay unattributed.
+    for (const bad of [
+      step(['cargo test --manifest-path other/Cargo.toml'], ['test result: FAILED']),
+      step(['cargo build --manifest-path desktop/src-tauri/Cargo.toml'], ['error: could not compile']),
+      step(['cargo test --manifest-path desktop/src-tauri/Cargo.toml', 'cargo clippy --manifest-path desktop/src-tauri/Cargo.toml'], ['test result: FAILED']),
+      step(['set +e', 'rustfmt --edition 2021 --check desktop/src-tauri/src/lib.rs', 'cargo test --manifest-path desktop/src-tauri/Cargo.toml'], ['test result: FAILED']),
+      step(['make broker'], ['make: *** [all] Error 2']),
+      step(['actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809'], ['with:', '  path: desktop/src-tauri/target/']),
+      step(['cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- --nocapture'], ['test result: FAILED. 0 passed; 0 failed'], '##[error]The operation was canceled.'),
+      step(['cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib --locked -- --nocapture'], ['test result: ok. 13 passed; 0 failed'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad), bad.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups native broker failures as master-observed shared-baseline evidence', async () => {
+    // native-macos-broker-foundation never runs on pull_request heads,
+    // so its failures are always master-observed groups: a red broker
+    // gate on master queues a master fix instead of leaving every open
+    // PR freshness-unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-broker-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const broker = report.groups.filter(g => g.testId.includes('native'));
+    expect(broker.map(g => g.testId)).toEqual(['desktop/src-tauri/Cargo.toml > (native-test)']);
+    expect(broker[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(broker[0]?.brief).toContain('desktop/src-tauri/Cargo.toml > (native-test)');
+    expect(broker[0]?.brief).toContain('master run no open pull request reproduced');
+    // The group is master-only evidence: the closed input list is
+    // documentary, so a PR touching the workflow or crate still leaves
+    // the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'native-broker-shared', touched: '.github/workflows/ci.yml' }).gh);
+    expect(caused.groups.find(g => g.testId === 'desktop/src-tauri/Cargo.toml > (native-test)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
   it('parses memory benchmark floor violations as gate failures', () => {
     const failures = parseBaselineFailures(fixture('membench-shared'));
     expect(failures.map(f => f.testId)).toEqual(['scripts/benchmark-memory.ts > (memory-benchmark)']);
