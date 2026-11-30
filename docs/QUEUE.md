@@ -1786,12 +1786,12 @@ and leaves unused slots available to other lanes. A dispatcher pause or
 admission stop leaves no additional slots. When the dispatcher reports fleet
 cap and running counts, the plan shares the remaining fleet slots across lanes
 in deadline order. Admission evidence explicitly dated to another tick is
-ignored. Unhinted work and future arrivals are not counted.
-
-When the eligible ready queue view is available, scale-up uses its per-lane
-counts. Lanes outside that view have unknown demand and receive no scale-up
-advice. A covered lane with no eligible jobs has a measured count of zero.
-Dispatcher queue counts supply the fallback when the entire view is unavailable.
+ignored. When the planner can evaluate the ready file, it counts eligible rows
+for included lanes, including explicitly routable open rows. A checked lane
+with no eligible work has zero demand. A lane omitted from that evaluation has
+unknown demand and cannot support extra-slot advice or a banked reset proposal
+using its raw dispatcher count. Dispatcher counts remain the fallback when the
+ready-file evaluation is unavailable. Future arrivals are outside the projection.
 
 Waste is in the allowance's own units. Where there is a quota change and
 matching finishes inside the observation interval, the estimate uses the

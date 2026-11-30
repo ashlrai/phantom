@@ -128,7 +128,8 @@ export function buildFleetResourcePlan(raw: unknown, nodes: NodeRow[], status: u
       projected_jobs: null as number | null, projected_waste_at_deadline: null as number | null,
       action: row.action };
   });
-  const resetProposal = resets ? planBankedReset({ ...resets, queued: demand?.get('codex-personal')?.length ?? resets.queued },
+  const resetProposal = resets ? planBankedReset({ ...resets,
+    queued: demand === undefined ? resets.queued : laneByName.get('codex-personal')?.queued_jobs ?? null },
     plan.allowances, new Map([...readings].map(([id, row]) => [id, row.source])), now).proposal : null;
   const deadlines = new Map<string, number>();
   for (const row of allowances) {
