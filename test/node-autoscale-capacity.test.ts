@@ -4,7 +4,7 @@ import { BUILTIN_ENGINE_REGISTRY } from '../src/core/run/engine-registry.js';
 import { APPS_CATALOG } from '../src/core/verse/apps-catalog.js';
 import { CAPACITY_POLICY, computeNodeCapacity, parseNodeCapacityDoc, type NodeSnapshot } from '../src/core/drive/nodes/capacity-model.js';
 import {
-  cpuBusyPercent, measureNode, parseFootprint, parsePgrepList, parsePsRows, parseSwapTotal, parseSwapouts, type MeasureHost,
+  cpuBusyPercent, measureNode, parseFootprint, parsePgrepList, parseProcStatusRss, parsePsRows, parseSwapTotal, parseSwapouts, type MeasureHost,
 } from '../src/core/drive/nodes/node-measure.js';
 import { MEMORY_GUARD } from '../src/core/resources/lane-autopilot.js';
 
@@ -161,6 +161,9 @@ describe('measurement parsers (recorded host output)', () => {
     // Recorded from `footprint --noCategories -f bytes -p 270` on the main MBP.
     expect(parseFootprint('codex [270]: 64-bit    Footprint: 173213064 B (16384 bytes per page)\nAuxiliary data:\n    phys_footprint: 173229448 B\n    phys_footprint_peak: 366249712 B\n')).toBe(173229448);
     expect(parseFootprint('footprint: Must run as root.')).toBeNull();
+    expect(parseProcStatusRss('Name:\tcodex\nUmask:\t0022\nState:\tS (sleeping)\nVmRSS:\t  204800 kB\nVmSize:\t 900000 kB\n')).toBe(204800 * 1024);
+    expect(parseProcStatusRss('Name:\tkernel\nVmSize:\t 0 kB\n')).toBeNull();
+    expect(parseProcStatusRss(null)).toBeNull();
     expect(parseSwapouts(MBP_RECORDED.vmStat)).toBe(1520000);
     expect(parseSwapTotal(MBP_RECORDED.swap)).toBe(8 * GIB);
   });
@@ -298,6 +301,59 @@ SwapFree:        1048576 kB
     expect(blind.mem.pressureLevel).toBeNull();
     expect(blind.swap).toEqual({ usedBytes: null, totalBytes: null, swapoutsTotal: null });
     expect(computeNodeCapacity(blind).agents_runnable_now.codex).toBeNull();
+  });
+
+  it('measures harness sessions through pgrep + /proc VmRSS when ps is denied', async () => {
+    // A sandboxed Linux lane denied /bin/ps gets the same fallback a Mac gets:
+    // pgrep names and tree, /proc/<pid>/status VmRSS per process. VmRSS is in
+    // kB; pid 10 (codex) plus its node child pid 11 measure 250 MiB together.
+    const files: Record<string, string | null> = {
+      '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT,
+      '/proc/10/status': 'Name:\tcodex\nState:\tS (sleeping)\nVmRSS:\t  204800 kB\n',
+      '/proc/11/status': 'Name:\tnode\nState:\tS (sleeping)\nVmRSS:\t   51200 kB\n',
+    };
+    const host = linuxHost(files);
+    host.run = async (file, args) => {
+      if (file === '/bin/ps') return null;
+      if (file === '/usr/bin/pgrep' && args[0] === '-l') return '10 codex\n11 node\n20 bash\n';
+      if (file === '/usr/bin/pgrep' && args[0] === '-P') return args[1] === '10' ? '11\n' : '';
+      return null;
+    };
+    const s = await measureNode({ host });
+    expect(s.processSource).toBe('pgrep+proc');
+    expect(s.sessions).toEqual([
+      { harness: 'codex', rootPid: 10, processes: 2, memBytes: 250 * MIB, cpuPercent: null },
+    ]);
+    const doc = computeNodeCapacity(s);
+    expect(doc.per_harness_footprint.codex).toMatchObject({ sessions: 1, mem_bytes_max: 250 * MIB, source: 'measured' });
+    expect(doc.agents_runnable_now.codex).not.toBeNull();
+  });
+
+  it('resolves pgrep at /bin when /usr/bin has none, and stays unavailable without readFile', async () => {
+    const files: Record<string, string | null> = {
+      '/proc/meminfo': MEMINFO, '/proc/pressure/memory': PSI_NORMAL, '/proc/vmstat': VMSTAT,
+      '/proc/10/status': 'VmRSS:\t  102400 kB\n',
+    };
+    const host = linuxHost(files);
+    host.run = async (file, args) => {
+      if (file === '/bin/ps') return null;
+      if (file === '/bin/pgrep' && args[0] === '-l') return '10 codex\n';
+      if (file === '/bin/pgrep' && args[0] === '-P') return '';
+      return null;
+    };
+    const s = await measureNode({ host });
+    expect(s.processSource).toBe('pgrep+proc');
+    expect(s.sessions).toEqual([
+      { harness: 'codex', rootPid: 10, processes: 1, memBytes: 100 * MIB, cpuPercent: null },
+    ]);
+
+    // ps denied and no /proc reader: the source stays 'unavailable', never a
+    // claimed pgrep+proc measurement it cannot perform.
+    const blind = linuxHost({}, false);
+    blind.run = async () => null;
+    const b = await measureNode({ host: blind });
+    expect(b.processSource).toBe('unavailable');
+    expect(b.sessions).toBeNull();
   });
 });
 
