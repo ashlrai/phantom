@@ -725,6 +725,10 @@ rebase retries resolve to their base job's PRs — a retry is the same
 conflict, not a new one. References in titles, prompts, and requirements do
 not contribute to the estimate.
 
+The board groups reported tiers by the [router tier vocabulary](#tier-values)
+after trimming whitespace and folding case. READY rows with missing or
+unsupported tier labels are counted under `unknown`.
+
 `phm queue` owns the separate `queue.v1` coordination snapshot at
 `~/.ashlr-runs/queue/queue.v1.json`. `--dir <directory>` selects an isolated store.
 The CLI accepts and round-trips the same requirements. Adding to this snapshot
