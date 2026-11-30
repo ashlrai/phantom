@@ -651,6 +651,29 @@ test('an unattributed completion cannot bias pool placement after a worker moves
   expect(f.plan()[0]?.nodeId).toBe(other.nodeId);
 });
 
+test('pool latency ignores completions without a recorded execution host after a worker moves', () => {
+  const f = fixture();
+  const worker = f.add('worker', { hostId: 'old-mac', slots: 1 });
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(worker)!;
+  f.advance(500);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs[0]!.executionHostId; // Older persisted completion.
+
+  f.enqueue('recorded');
+  const recorded = nodes.pull(worker)!;
+  f.advance(1000);
+  expect(nodes.complete(recorded.claim, 'done')).toBe(true);
+  f.run('leave', ['--node', worker.nodeId, '--session', String(worker.session)]);
+  f.add('worker', { hostId: 'new-mac', slots: 1 });
+  f.add('sibling', { hostId: 'old-mac', slots: 1 });
+
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'new-mac')?.latency).toMatchObject({ samples: 0, medianMs: null });
+  expect(hosts.find(h => h.hostId === 'old-mac')?.latency).toMatchObject({ samples: 1, medianMs: 1000 });
+});
+
 test('a producer withdrawal is a fence, not latency evidence; accepted completions still count', () => {
   const f = fixture();
   const worker = f.add('worker', { hostId: 'mac', slots: 4 });
