@@ -1882,6 +1882,10 @@ Expiring-capacity queue reroutes require an admitting dispatcher snapshot.
 When its admission record carries `ts`, it must match the snapshot's
 `last_tick`. A mismatch leaves the ready queue and reroute journal untouched.
 Legacy admission records without `ts` remain usable.
+Live queue eligibility and expiring-quota reroutes require a fresh dispatcher
+snapshot that permits admission. When the admission record supplies a
+timestamp, it must match the snapshot's `last_tick`. Older records that omit
+the admission timestamp still use `last_tick` for freshness.
 
 ## Is each pool fed?
 
