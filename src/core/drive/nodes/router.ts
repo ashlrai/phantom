@@ -1,7 +1,7 @@
 import { scrubSecrets } from '../../util/scrub.js';
 import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeRecord, type NodesState } from './state.js';
-import type { QueueJobV1 } from './queue-v1.js';
+import type { LeaderLease, QueueJobV1 } from './queue-v1.js';
 
 /** Load added per claim a node already holds or is planned to receive (permille). */
 const CLAIM_LOAD = 100;
@@ -29,6 +29,16 @@ export function routable(job: QueueJobV1, now: number): boolean {
 
 export function liveNodes(state: NodesState, now: number): NodeRecord[] {
   return state.nodes.filter(n => nodeCanAcceptWork(n, now));
+}
+
+/** The live leader lease: unexpired, and its own node session is still live.
+ * A lapsed lease is not live. Callers that must treat that lapse as pending
+ * renewal (claim authority, withdraw) do not use this helper. */
+export function liveLeader(state: NodesState, now: number): LeaderLease | null {
+  const leader = state.leader;
+  return leader && leader.expiresAt > now &&
+    state.nodes.some(n => n.nodeId === leader.nodeId && n.session === leader.session && n.expiresAt > now)
+    ? leader : null;
 }
 
 /** True while a running job's claim can still be acted on: the claim is

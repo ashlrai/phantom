@@ -20,6 +20,18 @@ reward rows and `notHeldDays` for rows with `merged: false`, both based on
 the UTC date of `recordedAt`. The latter supplies the recurrence day gate
 and the dates quoted in discovery briefs.
 
+## Node claim accounting
+
+`liveLeader(state, now)` and `actionableClaim(state, job, now)` in
+`src/core/drive/nodes/router.ts` evaluate the supplied witness snapshot and
+clock. `liveLeader` is the unexpired lease whose node session is still live.
+A running claim occupies a slot while its claim lease and worker session are
+unexpired and its leader token is still the recorded epoch. A lapsed lease
+whose recorded session still lives is pending renewal and still occupies the
+slot; a new leader token frees it. Normal pulls retry a running job after its
+claim lease expires. Fleet compute and node views count claims with
+`actionableClaim`.
+
 ## Fleet lane ledger
 
 `parseUsageJournals(texts, asOfMs?)` (`src/core/fleet/lane-console.ts`) selects

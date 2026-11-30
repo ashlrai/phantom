@@ -1,6 +1,6 @@
 import type { JobClaim, LeaderLease, NodeSession, QueueJobV1, QueueV1 } from './queue-v1.js';
 import { validNodeTask, type EmbeddedNodeTask } from './task.js';
-import { actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
+import { actionableClaim, jobBlockers, liveLeader, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
@@ -199,11 +199,6 @@ export class DriveNodes implements QueueV1 {
     return state.nodes.some(n => sameSession(n, session) && n.expiresAt > now);
   }
 
-  private liveLeader(state: NodesState, now: number): LeaderLease | null {
-    const leader = state.leader;
-    return leader && leader.expiresAt > now && this.liveNode(state, leader, now) ? leader : null;
-  }
-
   /** Leader authority for an action by `session`: the live lease, the recorded
    * lease revived when its own session is the one acting — a lapsed lease is
    * pending renewal, not a fence, until another session's election rotates the
@@ -211,7 +206,7 @@ export class DriveNodes implements QueueV1 {
    * sit exactly on the lease TTL; without revival every pass would rotate the
    * token and fence every claim the leader ever issued. */
   private leaderFor(state: NodesState, now: number, session: NodeSession): LeaderLease {
-    const live = this.liveLeader(state, now);
+    const live = liveLeader(state, now);
     if (live !== null) return live;
     const recorded = state.leader;
     if (recorded !== null && sameSession(recorded, session)) {
@@ -442,7 +437,7 @@ export class DriveNodes implements QueueV1 {
    * still live. A lapsed lease is pending renewal, not a fence; only a new
    * election's different token fences the claims it issued. */
   private claimAuthority(state: NodesState, now: number, leaderToken: number): LeaderLease | null {
-    const live = this.liveLeader(state, now);
+    const live = liveLeader(state, now);
     if (live !== null) return live.token === leaderToken ? live : null;
     const recorded = state.leader;
     return recorded !== null && recorded.token === leaderToken && this.liveNode(state, recorded, now) ? recorded : null;
@@ -462,7 +457,7 @@ export class DriveNodes implements QueueV1 {
    * Owner scope stays the leader's deliberate choice. */
   claim(leader: LeaderLease, worker: NodeSession, jobId: string): JobClaim | null {
     return this.transaction((state, now) => {
-      const current = this.liveLeader(state, now);
+      const current = liveLeader(state, now);
       if (!current || current.token !== leader.token || !sameSession(current, leader) ||
           !this.liveNode(state, worker, now)) return null;
       const node = state.nodes.find(n => sameSession(n, worker))!;
