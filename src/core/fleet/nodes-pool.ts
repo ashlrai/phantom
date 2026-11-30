@@ -16,7 +16,7 @@ import { NODES_POOL_SCHEMA, seenWords, type NodesPool, type PoolNode, type PoolS
 export { NODES_POOL_SCHEMA, type NodesPool, type PoolNode, type PoolOffload, type PoolStatus, seenWords } from './nodes-pool-types.js';
 
 type Unknown = typeof UNKNOWN;
-export interface NodesPoolDeps { view: NodesViewDeps; readOffload?: () => boolean }
+interface NodesPoolDeps { view: NodesViewDeps; readOffload?: () => boolean }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const gb = (bytes: number) => Math.round(bytes / 1e8) / 10;

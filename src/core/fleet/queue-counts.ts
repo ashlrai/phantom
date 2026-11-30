@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { getFleetLaneSnapshot } from './lane-console.js';
 import { readFleetQueue, readSourceEnds } from './runs-parked-queue.js';
 
-export interface LaneQueueCountsRow {
+interface LaneQueueCountsRow {
   lane: string;
   /** READY rows queued for the lane; null when ready.tsv was unreadable. */
   ready: number | null;
@@ -20,9 +20,9 @@ export interface LaneQueueCountsRow {
   stale: number | null;
 }
 
-export type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
+type QueueCountsSourceState = 'healthy' | 'missing' | 'degraded' | 'unavailable';
 
-export interface LaneQueueCountsReport {
+interface LaneQueueCountsReport {
   schema: 'fleet.queue-counts.v1';
   generatedAt: string;
   windowMinutes: 60;
@@ -45,7 +45,7 @@ const rankReasons = (counts: ReadonlyMap<string, number>) => [...counts]
   .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
 
 /** Per-end bound on the metrics ledger read; the two windows can overlap on smaller files. */
-export const QUEUE_COUNTS_LEDGER_BYTES = 2 * 1024 * 1024;
+const QUEUE_COUNTS_LEDGER_BYTES = 2 * 1024 * 1024;
 
 /** Queue-arrival event spellings in metrics/jobs.jsonl — dispatchd writes `enqueue`; `queued` is the older alias. */
 const ARRIVAL_EVENTS = new Set(['enqueue', 'queued']);

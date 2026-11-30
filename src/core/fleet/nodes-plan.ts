@@ -36,7 +36,7 @@ export const TAILSCALE_MISSING_WORDS = 'Tailscale is not installed here.';
 /** Only the first jobs in launch order are planned; the rest wait for a later look. */
 export const PLAN_JOB_LIMIT = 50;
 
-export interface PlanNode {
+interface PlanNode {
   name: string;
   online: boolean | Unknown;
   free_mem_pct: number | Unknown;
@@ -47,9 +47,9 @@ export interface PlanNode {
   /** Plain words. */
   why: string;
 }
-export interface PlanAssignment { job: string; node: string; lane?: string; why: string }
+interface PlanAssignment { job: string; node: string; lane?: string; why: string }
 /** Queued jobs that waited because no computer could take their lane, grouped by lane. */
-export interface PlanUnassigned { lane: string; jobs: number; why: string }
+interface PlanUnassigned { lane: string; jobs: number; why: string }
 export interface NodesPlan {
   schema: typeof NODES_PLAN_SCHEMA;
   as_of: string;
@@ -218,7 +218,7 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
   return { schema: NODES_PLAN_SCHEMA, as_of: view.asOf, nodes, assignable, unassigned, unassigned_reasons: [...starved.values()], reasons };
 }
 
-export interface NodesPlanDeps { view: NodesViewDeps; readQueue(): Promise<QueueOrderV1> }
+interface NodesPlanDeps { view: NodesViewDeps; readQueue(): Promise<QueueOrderV1> }
 
 /** Read every source through its seam and plan; never throws. */
 export async function readNodesPlan(deps: NodesPlanDeps): Promise<NodesPlan> {

@@ -66,7 +66,7 @@ const valid = (s: MeterSample): boolean =>
   s.usedPercent >= 0 && s.usedPercent <= 100 && !!s.window &&
   s.resetAt !== null && Date.parse(s.sampledAt) < Date.parse(s.resetAt);
 
-export interface LaneTruthRow {
+interface LaneTruthRow {
   lane: string;
   target: number | null;
   running: number | null;
@@ -128,13 +128,13 @@ export async function readLaneTruth(readers: LaneTruthReaders, now = Date.now())
   return { schema: 'fleet.lane-truth.v1', lanes: analyzeLaneTruth(lanes, meters, now).map(analysis => analysis.row) };
 }
 
-export interface LaneTruthMeterWire {
+interface LaneTruthMeterWire {
   provider: string;
   usedPercent: number | null;
   resetAt: string | null;
   sampledAt: string;
 }
-export interface LaneTruthWireLane extends LaneTruthRow {
+interface LaneTruthWireLane extends LaneTruthRow {
   meter: LaneTruthMeterWire | null;
   reason: string;
 }
