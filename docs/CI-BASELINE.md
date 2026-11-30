@@ -40,7 +40,11 @@ reason: it checks out `ref: master`, which resolves at step time and can
 land on a different commit than the run's head, so its checkout can never
 prove the analyzed head — counted as evidence its runs (four crons a day
 plus every auto-tag dispatch) could only mark masterKnown false, never
-group. Leaving them in would mark every open PR unknown on every tip and
+group. `pr-topology` shares that unverifiable-checkout reason: its
+`workflow_dispatch` runs land on the default branch but check out
+`ref: <default branch>` — a branch name, never the head SHA — into a
+trusted-auditor directory, and the workflow is explicitly
+non-authoritative shadow telemetry. Leaving them in would mark every open PR unknown on every tip and
 leave probable-flake and update-branch readiness unreachable. The exclusion is deliberately narrow: a workflow that can
 print a recognized failure on a provable checkout — or one the list has
 never seen — still counts, so an unrecognized automation workflow fails

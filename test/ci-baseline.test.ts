@@ -272,6 +272,29 @@ describe('CI baseline evidence', () => {
     // The excluded run never entered evidence collection: no jobs or logs call.
     expect(calls.some(c => (c[1] ?? '').includes('/runs/50/'))).toBe(false);
   });
+  it('excludes pr-topology dispatch runs from master check evidence', async () => {
+    // pr-topology's workflow_dispatch lands on the default branch but checks
+    // out `ref: <default branch>` — a branch name that resolves at step
+    // time, never the head SHA — into a trusted-auditor dir, so its logs
+    // can only read unverifiable; counted as evidence a same-tip dispatch
+    // would mark masterKnown false. It is explicitly non-authoritative
+    // shadow telemetry, not a check of the ref's code.
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      if (!endpoint.includes('/actions/runs?')) return gh(args);
+      const params = new URLSearchParams(endpoint.split('?')[1]);
+      if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
+      const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
+      base.total_count += 1;
+      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/pr-topology.yml', event: 'workflow_dispatch' });
+      return { ok: true, stdout: JSON.stringify(base), stderr: '' };
+    });
+    expect(report.master).toEqual({ head: master, known: true });
+    expect(report.groups[0]).toMatchObject({ classification: 'probable-flake', action: 'rerun-failed', master: 'pass' });
+    // The excluded run never entered evidence collection: no jobs or logs call.
+    expect(calls.some(c => (c[1] ?? '').includes('/runs/50/'))).toBe(false);
+  });
   it('still counts master runs of workflows outside the automation list', async () => {
     // An unrecognized workflow path fails toward unknown: it is fetched and
     // its unverifiable log keeps masterKnown false rather than being skipped.
