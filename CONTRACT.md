@@ -243,7 +243,14 @@ Exports:
   writes state. A `handoffs.jsonl` holding rows the tolerant parse skipped
   refuses both plans and both applies with 'Seat handoff journal unreadable.'
   — dedup and eligibility decide against the complete journal, so a partial
-  record never proves what is pending. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
+  record never proves what is pending. A `handoff-notices.json` that is not
+  the plain receipt object `saveReceipts` writes — malformed JSON or any
+  non-object shape — makes `applySeatHandoff` throw and `applySeatHandoffs`
+  report that seat `failed` with 'Seat handoff notices unreadable.' before
+  anything persists, journals, releases or notifies: notice dedup cannot be
+  proven from damaged evidence, and a non-object file would otherwise drop
+  string-keyed receipts on the next save or throw mid-apply. The dry-run
+  plans never read the receipts map. `applySeatHandoff(id, opts?)` uses a stale-safe lock, fsyncs one
   `phantom-bot-handoff.v1` record per work/lease identity before releasing work,
   retries held releases on replay, declines node sessions and releases bus
   claims by source — `origin:'message'` claims first settle through the bus
