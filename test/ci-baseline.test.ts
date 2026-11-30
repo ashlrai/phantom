@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; unittest?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -90,7 +90,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         ].join('\n'));
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.unittest ? 'unittest-shared' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -3785,6 +3785,152 @@ describe('CI baseline evidence', () => {
     const empty = await analyzeCiBaseline('owner/repo', github({ count: 0, smoke: true }).gh);
     expect(empty.groups.map(g => g.testId)).toEqual(smoke.map(g => g.testId));
     expect(empty.groups.every(g => g.prs.length === 0 && g.action === 'queue-master-fix')).toBe(true);
+  });
+  it('parses unittest -v failures under their discovered test modules', () => {
+    // mac-python.yml runs `python3 -B -m unittest discover -v` in
+    // contrib/mac/tests: one `test (module.Class.test) ... ok|FAIL|ERROR`
+    // line per case, then `=`/`FAIL:`/`-` blocks and a
+    // `FAILED (failures=…, errors=…)` tally. Each block groups under the
+    // test module as `contrib/mac/tests/<module>.py > (unittest) ...`;
+    // `unittest.loader._FailedTest.<module>` import errors group under
+    // `(unittest)` alone.
+    const failures = parseBaselineFailures(fixture('unittest-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      'contrib/mac/tests/test_restock.py > (unittest) LeverageTests > test_leveraged',
+      'contrib/mac/tests/test_missing_mod.py > (unittest)',
+      'contrib/mac/tests/test_dispatchd.py > (unittest) DispatchTests > test_priority',
+    ]);
+    expect(failures[0]).toMatchObject({ file: 'contrib/mac/tests/test_restock.py', names: '(unittest) LeverageTests > test_leveraged' });
+    expect(failures[0]?.excerpt).toContain('FileNotFoundError');
+    expect(failures[1]).toMatchObject({ file: 'contrib/mac/tests/test_missing_mod.py', names: '(unittest)' });
+    expect(failures[1]?.excerpt).toContain('ModuleNotFoundError');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('unittest-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    // A class-level setUpClass/tearDownClass error carries `module.Class`
+    // with no method and groups under the class alone.
+    const classLevel = [
+      '======================================================================',
+      'ERROR: setUpClass (test_dispatchd.DispatchTests)',
+      '----------------------------------------------------------------------',
+      'Traceback (most recent call last):',
+      '  File "test_dispatchd.py", line 9, in setUpClass',
+      'RuntimeError: boom',
+      '----------------------------------------------------------------------',
+      'Ran 0 tests in 0.001s',
+      '',
+      'FAILED (errors=1)',
+    ].join('\n');
+    expect(parseBaselineFailures(classLevel, 'owner/repo').map(f => f.testId))
+      .toEqual(['contrib/mac/tests/test_dispatchd.py > (unittest) DispatchTests']);
+  });
+  it('keeps unrecognized unittest output unparsed', () => {
+    // Blocks count only inside a log carrying exactly one `Ran N tests`
+    // line and one FAILED/OK summary, and a FAILED tally's
+    // failure/error/unexpected-success counts must equal the parsed
+    // blocks: truncation, a second suite run, an OK suite or a foreign
+    // `OK`/`FAILED` line is not one verdict.
+    const tally = 'FAILED (failures=1, errors=2)';
+    const ran = '----------------------------------------------------------------------\nRan 57 tests in 12.345s\n';
+    for (const log of [
+      ran + '\nOK\n',
+      ran + '\nOK (skipped=3)\n',
+      'Ran 5 tests in 0.100s\n\n' + tally + '\n',
+      fixture('unittest-shared').replace(tally, 'FAILED (failures=2, errors=2)'),
+      fixture('unittest-shared') + '\nOK\n',
+      fixture('unittest-shared') + '\nRan 1 tests in 0.001s\n',
+      'ERROR: test_x (test_mod.TestX.test_x)\n' + ran + '\n' + tally + '\n',
+      'FAIL: test_x (test_mod.TestX.test_x)\n' + ran + '\nFAILED (unexpected successes=1)\n',
+    ]) {
+      expect(parseBaselineFailures(log, 'owner/repo'), log.slice(0, 60)).toEqual([]);
+    }
+  });
+  it('groups unittest failures and attributes the contrib/mac suite inputs', async () => {
+    // The suite's dependency set is the contrib/mac machinery tree minus
+    // markdown docs and sibling test modules (each test_*.py is an
+    // independent unittest module), plus the workflow and the repo
+    // files the suite reads outside contrib/mac.
+    const tree = [
+      { path: 'contrib/mac/dispatchd.py', type: 'blob', mode: '100644' },
+      { path: 'contrib/mac/restock.py', type: 'blob', mode: '100644' },
+      { path: 'contrib/mac/install.sh', type: 'blob', mode: '100755' },
+      { path: 'contrib/mac/README.md', type: 'blob', mode: '100644' },
+      { path: 'contrib/mac/tests/test_restock.py', type: 'blob', mode: '100644' },
+      { path: 'contrib/mac/tests/test_other.py', type: 'blob', mode: '100644' },
+      { path: 'contrib/mac/tests/fixtures/posture.json', type: 'blob', mode: '100644' },
+      { path: 'fleet/manifest.json', type: 'blob', mode: '100644' },
+    ];
+    const report = await analyzeCiBaseline('owner/repo', github({ unittest: true, tree }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const groups = report.groups.filter(g => g.file.startsWith('contrib/mac/tests/'));
+    expect(groups.map(g => g.testId)).toEqual([
+      'contrib/mac/tests/test_dispatchd.py > (unittest) DispatchTests > test_priority',
+      'contrib/mac/tests/test_missing_mod.py > (unittest)',
+      'contrib/mac/tests/test_restock.py > (unittest) LeverageTests > test_leveraged',
+    ]);
+    for (const group of groups) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [1, 2] });
+    }
+    // Machinery, fixtures, static inputs and the failing module itself
+    // are pr-caused; markdown docs and sibling test modules stay
+    // unattributed baseline evidence.
+    for (const touched of [
+      'contrib/mac/dispatchd.py',
+      'contrib/mac/tests/fixtures/posture.json',
+      'fleet/manifest.json',
+      'test/fixtures/lane-capabilities/prompts.json',
+      '.github/workflows/mac-python.yml',
+    ]) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ unittest: true, tree, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      for (const group of groups) expect(byId.get(group.testId), touched).toBe('pr-caused');
+    }
+    // The failing module's own file is pr-caused for its group only:
+    // sibling test modules are independent and stay shared-baseline.
+    const ownFile = await analyzeCiBaseline('owner/repo', github({ unittest: true, tree, touched: 'contrib/mac/tests/test_restock.py' }).gh);
+    const ownById = new Map(ownFile.groups.map(g => [g.testId, g.action]));
+    expect(ownById.get('contrib/mac/tests/test_restock.py > (unittest) LeverageTests > test_leveraged')).toBe('pr-caused');
+    expect(ownById.get('contrib/mac/tests/test_dispatchd.py > (unittest) DispatchTests > test_priority')).toBe('queue-master-fix');
+    expect(ownById.get('contrib/mac/tests/test_missing_mod.py > (unittest)')).toBe('queue-master-fix');
+    for (const touched of ['contrib/mac/README.md', 'contrib/mac/tests/test_other.py', 'docs/README.md']) {
+      const shared = await analyzeCiBaseline('owner/repo', github({ unittest: true, tree, touched }).gh);
+      expect(shared.groups.filter(g => g.file.startsWith('contrib/mac/tests/')).every(g => g.action === 'queue-master-fix'), touched).toBe(true);
+    }
+    // An unreadable or truncated tree listing fails the dependency set
+    // closed: touched stays unknown rather than guessing pr-caused.
+    for (const options of [{ treeError: true }, { treeTruncated: true }]) {
+      const unknown = await analyzeCiBaseline('owner/repo', github({ unittest: true, tree, touched: 'contrib/mac/dispatchd.py', ...options }).gh);
+      for (const group of unknown.groups.filter(g => g.file.startsWith('contrib/mac/tests/'))) {
+        expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+      }
+    }
+    // Parenthesized unittest identities can never resolve through a
+    // vitest pass line: a singleton unaffected failure stays unknown.
+    const singleton = await analyzeCiBaseline('owner/repo', github({ unittest: true, tree, count: 1, pass: true, filePass: true }).gh);
+    for (const group of singleton.groups.filter(g => g.file.startsWith('contrib/mac/tests/'))) {
+      expect(group).toMatchObject({ classification: 'unknown', action: 'unknown' });
+    }
+  });
+  it('emits unittest failures as master-observed evidence on a red master run', async () => {
+    // mac-python.yml's pull_request checkout is unpinned, so its PR runs
+    // can never prove head evidence; the parser's reach is master
+    // evidence. Before the unittest shape parsed, a red mac-python
+    // master run marked masterKnown false and queued no fix.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'unittest-shared' }).gh);
+    expect(report.master.known).toBe(true);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    const uni = report.groups.filter(g => g.file.startsWith('contrib/mac/tests/'));
+    expect(uni.map(g => g.testId)).toEqual([
+      'contrib/mac/tests/test_dispatchd.py > (unittest) DispatchTests > test_priority',
+      'contrib/mac/tests/test_missing_mod.py > (unittest)',
+      'contrib/mac/tests/test_restock.py > (unittest) LeverageTests > test_leveraged',
+    ]);
+    for (const group of uni) {
+      expect(group).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', prs: [], runs: [], unaffectedPrs: [] });
+      expect(group.brief).toContain('master run no open pull request reproduced');
+      expect(group.brief).toContain(group.testId);
+    }
   });
   it('keeps TAP indentation on timestamped job-log lines', () => {
     const block = [
