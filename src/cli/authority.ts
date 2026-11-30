@@ -43,7 +43,6 @@ import { pauseReleaseTrainForStop, resumeReleaseTrainAfterStop } from '../core/r
 import { resolveBinAbsolute } from '../core/run/engines.js';
 import type { ResidentAdmission, ResidentPlistState } from '../core/authority/resident.js';
 import type { RepoEnforcement } from '../core/fleet/fleet-types.js';
-import { UNATTENDED_NEEDS_MACOS } from '../core/fleet/fleet-control-model.js';
 import type {
   AuthoritySetupNeed,
   AuthoritySetupReportV1,
@@ -2163,7 +2162,9 @@ async function runSetup(parsed: Parsed, deps: AuthorityCliDeps, opts: SetupRunOp
     // 0. Windows has no custody helper to install, so no later step can apply.
     // Say what works here instead of a sudo command that cannot exist.
     if ((deps.platform ?? process.platform) === 'win32') {
-      note('custody helper', 'blocked', `${UNATTENDED_NEEDS_MACOS}. On this computer, Propose mode and Work with me (interactive chat) still work.`, { command: null, needs: [] });
+      // Same words as UNATTENDED_NEEDS_MACOS in fleet-control-model.ts, inlined so the
+      // fleet model stays out of the Tier-1 authority import closure (SPEC-310B §2).
+      note('custody helper', 'blocked', `unattended autonomy needs macOS for now — the custody helper that signs grants (Touch ID, root) is Mac-only. On this computer, Propose mode and Work with me (interactive chat) still work.`, { command: null, needs: [] });
       // done() would add the resident step pointing at `authority grant`, which cannot run here either.
       note('resident runtime', 'blocked', 'needs macOS: the resident fleet runs only under a grant the custody helper signs', { command: null, needs: [] });
       return done();

@@ -11,5 +11,10 @@
 .row[data-state='stale'] { background: color-mix(in srgb, var(--status-warning-bg) 80%, transparent); }
 .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.state { flex: none; font-size: var(--text-xs, 11px); text-transform: uppercase; letter-spacing: 0.04em; }
-.meta { font-size: var(--text-xs, 11px); color: var(--text-tertiary, var(--text-secondary)); }
+.state { flex: none; font-size: var(--text-xs-size); text-transform: uppercase; letter-spacing: 0.04em; }
+.meta { font-size: var(--text-xs-size); color: var(--text-tertiary, var(--text-secondary)); }
+/* Narrow rail: stack name over state, centred, each clipped to the rail. */
+.group:not([data-expanded]) .row { align-items: center; padding: 4px 2px; }
+.group:not([data-expanded]) .line { flex-direction: column; gap: 1px; width: 100%; }
+.group:not([data-expanded]) .name { width: 100%; text-align: center; font-size: var(--text-2xs-size); }
+.group:not([data-expanded]) .state { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-2xs-size); letter-spacing: 0; }

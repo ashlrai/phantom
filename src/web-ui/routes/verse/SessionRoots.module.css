@@ -12,7 +12,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0 0 var(--space-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-size);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -29,7 +29,7 @@
 
 .workspace {
   margin: 0 0 var(--space-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-size);
   color: var(--text-muted);
 }
 
@@ -62,7 +62,7 @@
 }
 
 .name {
-  font-size: var(--text-sm);
+  font-size: var(--text-sm-size);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -90,7 +90,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-size);
   color: var(--text-muted);
 }
 
@@ -98,7 +98,7 @@
 .remote,
 .caveat {
   margin: var(--space-1) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-size);
   color: var(--text-muted);
 }
 
@@ -116,7 +116,7 @@
 .note,
 .error {
   margin: var(--space-2) 0 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-xs-size);
   line-height: 1.45;
   color: var(--text-muted);
 }

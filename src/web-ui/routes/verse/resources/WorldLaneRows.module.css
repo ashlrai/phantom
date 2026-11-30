@@ -12,7 +12,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: var(--text-xs, 11px);
+  font-size: var(--text-xs-size);
   overflow-wrap: anywhere;
 }
 
@@ -108,11 +108,13 @@
   padding: 3px 0;
 }
 .group:not([data-expanded]) { align-items: center; }
+/* The rail is too narrow for mark and badge side by side at a readable size: stack them. */
+.group:not([data-expanded]) .line { flex-direction: column; gap: 1px; }
 
 .monogram {
   flex: none;
   width: 14px;
-  font-size: 9px;
+  font-size: var(--text-2xs-size);
   font-weight: 650;
   letter-spacing: -0.03em;
   color: var(--text-secondary);
@@ -126,7 +128,7 @@
   padding: 0 4px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  font-size: 10px;
+  font-size: var(--text-2xs-size);
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
@@ -138,7 +140,8 @@
   max-width: 100%;
   padding: 0;
   border: 0;
-  font-size: 9px;
+  font-size: var(--text-2xs-size);
+  line-height: var(--text-2xs-line);
 }
 
 /* The window itself is the shared WindowBar; this file only places it. */

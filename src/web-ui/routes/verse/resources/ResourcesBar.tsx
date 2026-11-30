@@ -738,7 +738,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
       <span className={styles.visuallyHidden} role="status">{announcement}</span>
       {(observeRead.data !== undefined || observeRead.error) && !observationsAvailable ? <span role="status">Usage observations unavailable.</span> : null}
       <WorldLaneRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onWorldLive} />
-      <NodeProfileRows enabled={resources.bar} />
+      <NodeProfileRows enabled={resources.bar} expanded={expanded} />
       {providerView && expanded ? <Suspense fallback={null}>
         <LazyProviderResourceGroups resources={descriptors} nowMs={now} maxAgeMs={data.budget?.readingMaxAgeMs} kind="bar" ready={providerView === 2} onReady={setProviderView}
           classes={{ group: styles.providerGroup, account: styles.accountGroup, note: styles.coverageNote }}
