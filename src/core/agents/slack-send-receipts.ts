@@ -18,6 +18,15 @@ const MAX_MESSAGES = 1024;
 export interface SlackSendReceiptRead {
   state: 'ok' | 'missing' | 'degraded';
   receipts: SentReceipt[];
+  /**
+   * Damaged store rows the per-key parse skipped and counted — a verified
+   * count, present only when at least one row was skipped. Absent on a
+   * clean, 'missing' or structurally-damaged read (oversized, unparseable
+   * or wrong-version store, row cap) where no per-row count exists: a
+   * 'degraded' state with no `skipped` means coverage is unknown, never a
+   * proven zero.
+   */
+  skipped?: number;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -35,6 +44,7 @@ export function readSlackSendReceipts(options: { stateRoot?: string } = {}): Sla
     if (rows.length > MAX_MESSAGES) return { state: 'degraded', receipts: [] };
     const receipts: SentReceipt[] = [];
     let degraded = false;
+    let skipped = 0;
     for (const [key, row] of rows) {
       // The store key is the 64-hex identity the transport derived from the
       // envelope id; an invalid key is damaged evidence, not a keyless row.
@@ -42,6 +52,7 @@ export function readSlackSendReceipts(options: { stateRoot?: string } = {}): Sla
           (row.thread !== undefined && !isSlackTs(row.thread)) ||
           (row.ts !== undefined && !isSlackTs(row.ts)) || (row.state === 'sent' && row.ts === undefined)) {
         degraded = true;
+        skipped += 1;
         continue;
       }
       receipts.push({
@@ -50,7 +61,7 @@ export function readSlackSendReceipts(options: { stateRoot?: string } = {}): Sla
         ...(row.ts !== undefined ? { ts: row.ts as string } : {}),
       });
     }
-    return { state: degraded ? 'degraded' : 'ok', receipts };
+    return { state: degraded ? 'degraded' : 'ok', receipts, ...(skipped > 0 ? { skipped } : {}) };
   } catch {
     return { state: 'degraded', receipts: [] };
   }

@@ -53,6 +53,16 @@ export interface SlackRequestTraceRead extends SlackRequestTrace {
    * from them is unproven for the omitted tail. Present only when true.
    */
   journalProjectionOmitted?: boolean;
+  /**
+   * Damaged send-store rows the per-key parse skipped and counted
+   * (`SlackSendReceiptRead.skipped`): `receipts` then covers only verified
+   * rows, so a reply binding drawn from them is unproven for the dropped
+   * records — `sources.sends` is already 'degraded' whenever this is
+   * nonzero. Present only when at least one row was skipped; a degraded
+   * send read with no count (oversized, unparseable or wrong-version
+   * store) leaves this absent because per-row coverage is unknown.
+   */
+  sendsSkipped?: number;
 }
 
 export interface SlackRequestTraceOptions {
@@ -149,5 +159,6 @@ export function readSlackRequestTrace(options: SlackRequestTraceOptions = {}): S
     ...trace,
     sources: { journal: journal.state, sends: sends.state },
     ...(journal.projectionOmitted === true ? { journalProjectionOmitted: true } : {}),
+    ...((sends.skipped ?? 0) > 0 ? { sendsSkipped: sends.skipped } : {}),
   };
 }

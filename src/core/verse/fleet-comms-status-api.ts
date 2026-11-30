@@ -216,6 +216,8 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
       busFailedSample: { channelId: string; threadTs: string; at: string }[];
       sample: { channelId: string; threadTs: string; at: string }[];
       journalProjectionOmitted?: true;
+      /** Damaged send-store rows skipped by the replies read (`SlackBridgeStatus.replies.sendsSkipped`), nonzero only. */
+      sendsSkipped?: number;
     } | null = null;
     let slackRepliesSource: 'healthy' | 'degraded' = 'healthy';
     try {
@@ -238,6 +240,7 @@ export function createFleetCommsStatusApi(deps: FleetCommsStatusApiDeps = {}): A
           .slice(0, SLACK_SAMPLE_MAX)
           .map(row => ({ channelId: row.channelId, threadTs: row.threadTs, at: row.at })),
         ...(read.journalProjectionOmitted === true ? { journalProjectionOmitted: true as const } : {}),
+        ...(r.sendsSkipped !== undefined ? { sendsSkipped: r.sendsSkipped } : {}),
       };
     } catch {
       slackRepliesSource = 'degraded';

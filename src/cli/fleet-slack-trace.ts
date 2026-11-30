@@ -180,6 +180,9 @@ export async function cmdFleetSlackTrace(
     if (trace.journalProjectionOmitted === true) {
       console.log('journal projection omitted valid stored rows; rows and counts cover the retained window only.');
     }
+    if (trace.sendsSkipped !== undefined) {
+      console.log(`send store skipped ${trace.sendsSkipped} damaged row(s); reply binding covers verified receipts only.`);
+    }
     if (claimSources) console.log(`ownership sources: board=${claimSources.board} bindings=${claimSources.bindings}`);
     if (trace.rows.length === 0) console.log('No matching request evidence; verification unsuccessful.');
     for (const row of trace.rows) {

@@ -88,6 +88,17 @@ export interface SlackBridgeStatus {
     unansweredSample: { channelId: string; threadTs: string; messageTs: string; at: string }[];
     busFailed: number;
     busFailedSample: { channelId: string; threadTs: string; messageTs: string; at: string }[];
+    /**
+     * Damaged send-store rows the per-key parse skipped and counted
+     * (`SlackSendReceiptRead.skipped`): every `replies` count then covers
+     * verified receipts only — a dropped `sent` receipt could have answered
+     * a request the counts call unanswered, and a dropped `attempted` one
+     * could hide an unconfirmed send. `state` is already 'degraded' whenever
+     * this is nonzero; a structurally-damaged send store reports 'degraded'
+     * with no count because per-row coverage is unknown. Present only when
+     * at least one row was skipped.
+     */
+    sendsSkipped?: number;
   };
   work: SlackWorkStatus;
   ready: boolean;
@@ -309,6 +320,7 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       busFailedSample: failedRows.slice(0, 5).map((r) => ({
         channelId: r.channelId, threadTs: r.threadTs, messageTs: r.messageTs, at: r.at,
       })),
+      ...((sends.skipped ?? 0) > 0 ? { sendsSkipped: sends.skipped } : {}),
     },
     work: readSlackWorkStatus(options),
     ready,
