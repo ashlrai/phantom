@@ -1746,7 +1746,7 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_inbox',
-    description: 'List pending Comms inbox messages awaiting triage — the read `phm comms-agent inbox` serves; status only counts them and run mutates the store to surface them. Rows carry id, transport, sender, subject, the class a pass would file under, labels and a scrubbed body excerpt. transport, class, contains and limit narrow the page; pending keeps the store depth. Read-only: writes nothing, sends nothing, drafts nothing.',
+    description: 'List pending Comms inbox messages awaiting triage — the `phm comms-agent inbox` read; status counts them, run mutates the store. Rows carry id, transport, sender, subject, triage class, labels and a scrubbed excerpt. transport, class, contains and limit narrow the page; pending keeps store depth, matched the filtered total, truncated marks a clipped page. Read-only: writes nothing, sends nothing, drafts nothing.',
     inputSchema: { type: 'object', properties: {
       transport: { type: 'string' },
       class: { type: 'string', enum: ['owner', 'person', 'bulk', 'bot', 'unknown'] },

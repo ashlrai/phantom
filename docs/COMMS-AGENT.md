@@ -134,7 +134,10 @@ and inbox to one channel, `--class` is inbox-only, and `--contains` and
 scrubbed sender, subject or body carries the needle under the same rule
 drafts keeps, so whitespace collapses on both sides and a secret-shaped
 value stays unfindable even though it sits in the stored record. `pending`
-still reports the store's full depth. A filter flag
+still reports the store's full depth, `matched` the filtered total before
+`--limit` clips the page and `truncated` marks a clipped page — the same
+honest-truncation pair `drafts` reports, so a paged read never passes a
+slice off as the whole filtered view. A filter flag
 on the wrong verb is a usage error. The read writes nothing: an absent
 inbox file is a verified-empty read and an unreadable or malformed one
 is an error, never an empty list.
