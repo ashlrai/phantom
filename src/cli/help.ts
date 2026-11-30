@@ -38,6 +38,7 @@ export interface AgentCommandDoc {
  * actual effects and command-specific result/exit semantics.
  */
 export const AGENT_COMMANDS: AgentCommandDoc[] = [
+  { usage: 'phm pr recut-check <n> [--repo owner/name] [--json]', description: 'Read which PR files are already on master and which still need a recut. Unknown evidence never skips work. Exit 0 checked, 1 unknown, 2 usage.', safety: 'read', jsonShape: 'PrRecutCheckReport {schema:pr.recut-check.v1,repo,pr,alreadyOnMaster,alreadyOnMasterFiles,remainingFiles,evidence,next}' },
   { usage: 'phm wiki map [repo] [--focus <node-or-file>] [--json]', description: 'Read a commit-pinned source graph for an enrolled repository. Refreshes only the private metadata cache; no model calls.', safety: 'read', jsonShape: 'phantom.wiki.map.v1' },
   { usage: 'phm wiki brain [repo] [--focus <node-id>] [--json]', description: 'Read system map evidence links and their staleness at HEAD.', safety: 'read', jsonShape: 'phantom.wiki.brain.v1' },
   { usage: 'phm wiki brain stats --json', description: 'Compare Fleet and Cloud merge rates by Wiki slice usage.', safety: 'read', jsonShape: 'phantom.wiki.slice-stats.v1' },
@@ -1261,6 +1262,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'daemon resolve-state --dry-run|--execute', desc: 'Preview or explicitly resolve one exact quarantine, restoring daemon state after `daemon recover-state`.', topic: 'autonomy' },
   { cmd: 'worker setup',                 desc: 'Temporarily unavailable and fail-closed before config, enrollment, queue, wizard, or service mutation.', topic: 'autonomy' },
   { cmd: 'pr resolve-conflicts [--repo owner/name] [--pr N] [--apply] [--json]', desc: 'Dry-run append-union conflict repair; apply verifies an isolated merge and exports a supersede bundle. See docs/PR-CONFLICT-RESOLVER.md.', topic: 'autonomy' },
+  { cmd: 'pr recut-check <n> [--repo owner/name] [--json]', desc: 'Check which PR files are already on master and which still need a recut. Missing evidence never skips work.', topic: 'autonomy' },
   { cmd: 'prs arm-sweep [--repos <list>] [--since 24h] [--apply] [--json]', desc: 'Preview auto-merge across seven AshlrAI repos; --apply arms PRs with no failing checks, preserving GitHub gates and owner holds. Reports superseded open PRs without closing them.', topic: 'autonomy' },
   { cmd: 'prs triage [--repo ashlrai/<name>] [--limit N] --json', desc: 'Read-only classification of open pull requests.', topic: 'autonomy' },
   { cmd: 'log [--since 6h] [--lane <lane>] [--repo <repo>] [--json] [--frame <cli>]', desc: 'What the fleet did, one row per job, newest first, under a one-line summary: jobs, merged, no-change rate and median time to merge. --frame prints the same rows as one bounded block marked untrusted.', topic: 'observability' },
