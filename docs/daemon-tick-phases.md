@@ -92,6 +92,19 @@ same cadence folds the tail's windowed worker empty finishes into
 --record` appends by hand, now automatic; it is best-effort, never throws,
 and writes only under the runs dir. Precheck skips stay out of both
 the log-classification budget and the dupcheck outcome feed.
+A `model-cap-sync` off-tick job on the same cadence folds the same tail's
+current-attempt finishes into `metrics/model-caps.json`
+(`src/core/fleet/model-cap-sync.ts`) — the per-model usage-cap marks
+`phm pools` lists and `pickModel` falls back on, which had readers but no
+producer while the finish-time recording call lived in pinned dispatcher
+code. Each candidate's `<job>.log` tail feeds `capFromLog` for
+model-specific limit marks stamped with the finish row's own time; an
+explicit non-empty finish clears marks for the model its `.base.meta`
+`SUBLANE`/`MODEL` lines (or the launch row's `sublane`/`model` when meta is
+gone) prove ran, in finish order so a later success ends only older marks.
+It is best-effort, never throws, writes only under the runs dir, and skips
+the pass entirely when the caps ledger is unreadable rather than risking
+dropped marks.
 A `visit-sync` off-tick job on the
 same cadence folds the same jobs-ledger tail plus the live READY rows of
 `queue/router-queue.md` into the queue visit journal
@@ -205,6 +218,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `reward-sync`    | 1 min            | `TICK_PHASE_REWARD_SYNC_MS`; resident off-tick reward-ledger feed |
 | `skill-nudge`    | 1 min            | `TICK_PHASE_SKILL_NUDGE_MS`; resident off-tick shadow skill-card feed |
 | `empty-tag-sync` | 1 min            | `TICK_PHASE_EMPTY_TAG_SYNC_MS`; resident off-tick empty-tag/dupcheck evidence feed |
+| `model-cap-sync` | 1 min            | `TICK_PHASE_MODEL_CAP_SYNC_MS`; resident off-tick worker-log/meta → model-caps.json feed |
 | `visit-sync`     | 1 min            | `TICK_PHASE_VISIT_SYNC_MS`; resident off-tick queue-visit journal feed |
 | `swapout-sync`   | 1 min            | `TICK_PHASE_SWAPOUT_SYNC_MS`; resident off-tick memstat → swapout-rate ledger feed |
 | `ci-boundary-sync` | 2 min          | `TICK_PHASE_CI_BOUNDARY_SYNC_MS`; resident off-tick gh → jobs.jsonl CI-boundary feed |
