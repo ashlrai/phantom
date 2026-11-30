@@ -514,21 +514,27 @@ export function selectShebangScripts(changedPaths, existingPaths, readLine) {
 const GITHUB_SCRIPT_FILE = /^\.github\/scripts\/([^/]+)\.mjs$/;
 const GITHUB_NODE_TEST_FILE = /^\.github\/tests\/([^/]+)\.test\.mjs$/;
 const GITHUB_NODE_TEST_DIR = '.github/tests/';
-const GITHUB_SUITE_SCRIPT_SPEC = /['"`]((?:\.\.\/)+)scripts\/([^'"`]+)['"`]/g;
+const GITHUB_SUITE_SPEC = /['"`]((?:\.\.\/)+)([A-Za-z0-9_-]+)\/([^'"`]*)['"`]/g;
 
 /**
- * Repo script paths one `.github/tests` suite source names through relative
- * specifiers: `../scripts/<path>` resolves to `.github/scripts/<path>` and
- * `../../scripts/<path>` to `scripts/<path>` (every contract suite is a
- * top-level `.github/tests/*.test.mjs`). Returns the resolved repo paths —
- * any extension, since a suite can read a `.json` fixture or helper the same
- * way it imports a `.mjs`. A specifier that climbs past the repo root is
- * skipped rather than guessed.
+ * Repo paths one `.github/tests` suite source names through relative
+ * specifiers. One `../` climbs into `.github/`, so every subtree there —
+ * `scripts/`, `workflows/`, `path-filters/` — is contract surface; two `../`
+ * reach the repo root, where only `scripts/` stays indexed (`src/`, `test/`
+ * and friends are vitest's import-graph domain, and suite strings naming
+ * them are mostly fixture payloads). `../scripts/<path>` resolves to
+ * `.github/scripts/<path>` and `../../scripts/<path>` to `scripts/<path>`
+ * (every contract suite is a top-level `.github/tests/*.test.mjs`). A
+ * specifier that ends at the directory or interpolates a name
+ * (`../workflows/${name}`) resolves to a trailing-slash directory key: the
+ * suite reads whatever the directory holds, so githubContractSuites matches
+ * it against every ancestor of a changed path. A specifier that climbs past
+ * the repo root is skipped rather than guessed.
  */
 export function githubSuiteScriptRefs(suite, text) {
   const refs = new Set();
   const dir = suite.slice(0, suite.lastIndexOf('/'));
-  for (const m of text.matchAll(GITHUB_SUITE_SCRIPT_SPEC)) {
+  for (const m of text.matchAll(GITHUB_SUITE_SPEC)) {
     const depth = m[1].split('../').length - 1;
     const segs = dir.split('/');
     let escaped = false;
@@ -537,13 +543,16 @@ export function githubSuiteScriptRefs(suite, text) {
       segs.pop();
     }
     if (escaped) continue;
-    refs.add(segs.length === 0 ? `scripts/${m[2]}` : `${segs.join('/')}/scripts/${m[2]}`);
+    if (segs.length === 0 && m[2] !== 'scripts') continue;
+    const rest = m[3] === '' || m[3].includes('${') ? `${m[2]}/` : `${m[2]}/${m[3]}`;
+    refs.add(segs.length === 0 ? rest : `${segs.join('/')}/${rest}`);
   }
   return refs;
 }
 
 /**
- * script repo path -> the `.github/tests` suites whose source names it.
+ * repo path -> the `.github/tests` suites whose source names it (a trailing-
+ * slash key means the suite reads that whole directory).
  * `suites` is the caller's snapshot of top-level `.github/tests/*.test.mjs`
  * paths; `readSuite` returns a suite's text or null when unreadable. Several
  * contract suites are grab-bags — ci-os-gates.test.mjs alone exercises five
@@ -591,8 +600,9 @@ function listGithubContractSuites(root) {
  * `.github/scripts/<stem>.mjs` selects `.github/tests/<stem>.test.mjs`
  * when that suite exists, a changed top-level suite selects itself, and —
  * when the caller supplies `scriptDependents` from githubSuiteScriptIndex —
- * a changed script also selects every suite whose source names it, closing
- * the grab-bag gap the stem rule leaves. verify-changed linted the script
+ * a changed `.github/` file or repo `scripts/` path also selects every suite
+ * whose source names it (or whose directory scan covers it), closing
+ * the grab-bag gap the stem rule leaves. verify-changed linted the file
  * but never ran the suite, so a contract
  * break surfaced only after push on the hosted gate — an outside agent's
  * local loop had no verdict for the exact check Merge Gate enforces. The
@@ -610,9 +620,17 @@ export function githubContractSuites(changedPaths, fileExists, scriptDependents 
     } else if (GITHUB_NODE_TEST_FILE.test(path) && fileExists(path)) {
       suites.add(path);
     }
-    for (const suite of scriptDependents?.get(path) ?? []) {
-      if (fileExists(suite)) suites.add(suite);
-    }
+    const dependents = (key) => {
+      for (const suite of scriptDependents?.get(key) ?? []) {
+        if (fileExists(suite)) suites.add(suite);
+      }
+    };
+    dependents(path);
+    // A suite that reads a whole directory ('../workflows/') or interpolates
+    // a name registers under a trailing-slash key; match it against every
+    // ancestor of the changed path.
+    const segs = path.split('/');
+    for (let i = segs.length - 1; i > 0; i--) dependents(`${segs.slice(0, i).join('/')}/`);
   }
   return [...suites].sort();
 }
@@ -4039,7 +4057,7 @@ async function main() {
     perlFiles = [...new Set([...selection.perlFiles, ...shebangScripts.perl])];
     powershellFiles = selection.powershellFiles;
     nodeFiles = shebangScripts.node;
-    const suiteIndex = changed.some((path) => path.includes('scripts/'))
+    const suiteIndex = changed.some((path) => path.startsWith('.github/') || path.includes('scripts/'))
       ? githubSuiteScriptIndex(listGithubContractSuites(root), (path) => {
         try {
           return readFileSync(resolve(root, path), 'utf8');
