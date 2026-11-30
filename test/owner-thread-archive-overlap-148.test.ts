@@ -34,7 +34,7 @@ it('merges identical copies from overlapping archives so the page holds unique r
   }));
   archive(f.dir, 1, 10, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(seq => message(seq)));
   const result = readOwnerThreadHistory(f, { limit: 4 });
-  expect(result).toMatchObject({ archives: 2, skipped: 0 });
+  expect(result).toMatchObject({ archives: 2, skipped: 0, matched: 12, omitted: 8 });
   expect(seqs(result)).toEqual([9, 10, 11, 12]);
   expect(new Set(seqs(result)).size).toBe(4);
   expect(result.messages[3]!.text).toContain('[REDACTED]');
@@ -45,15 +45,24 @@ it('pages backward through overlaps without repeating a message', () => {
   archive(f.dir, 1, 10, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(seq => message(seq)));
   archive(f.dir, 8, 12, [8, 9, 10, 11, 12].map(seq => message(seq)));
   const pages: number[][] = [];
+  const matched: number[] = [];
+  const omitted: number[] = [];
   let before: number | undefined;
   for (let page = 0; page < 4; page++) {
     const result = readOwnerThreadHistory(f, { limit: 4, ...(before === undefined ? {} : { before }) });
     if (result.messages.length === 0) break;
     pages.push(seqs(result));
+    matched.push(result.matched);
+    omitted.push(result.omitted);
     before = result.messages[0]!.seq;
   }
   expect(pages).toEqual([[9, 10, 11, 12], [5, 6, 7, 8], [1, 2, 3, 4]]);
   expect(pages.flat().sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  // matched is the filtered total inside each page's seq window: 12 unique
+  // messages overall, then the older remainder each cursor exposes; omitted
+  // is the matched rows each page's cap left out.
+  expect(matched).toEqual([12, 8, 4]);
+  expect(omitted).toEqual([8, 4, 0]);
 });
 
 it('keeps conflicting same-seq copies as distinct rows in deterministic order', () => {
@@ -65,6 +74,7 @@ it('keeps conflicting same-seq copies as distinct rows in deterministic order', 
   expect(first.messages.map(m => [m.seq, m.text])).toEqual([
     [9, 'newer archive copy'], [9, 'overlap copy'], [10, 'fake message 10'],
   ]);
+  expect(first.omitted).toBe(1);
   expect(second.messages).toEqual(first.messages);
 });
 

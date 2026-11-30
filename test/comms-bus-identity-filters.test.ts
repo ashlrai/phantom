@@ -60,6 +60,45 @@ it('matches --to, --from and --exclude-from under every label of one identity', 
   expect(await read(options, ['--to', 'agent:worker', '--from', 'bot-main'])).toEqual(['w0', 'w1', 'w2', 'w3', 'b0', 'b1', 'b2']);
 });
 
+it('matches --with as the to↔peer exchange under every label of both identities', async () => {
+  const { options } = setup();
+  register(options, 'worker', ['w-ops']);
+  register(options, 'bot', ['bot-main']);
+  register(options, 'leader');
+  const rows = [
+    // bot→worker exchange under every label of both identities.
+    message('a1', 'agent:bot', 'agent:worker'),
+    message('a2', 'bot-main', 'w-ops'),
+    // worker→bot, the reverse direction of the same pair.
+    message('a3', 'worker', 'agent:bot'),
+    // A different sender to the worker, and worker mail elsewhere.
+    message('a4', 'agent:leader', 'agent:worker'),
+    message('a5', 'agent:bot', 'elsewhere'),
+  ];
+  for (const row of rows) expect(appendBusInbox(row, options).status).toBe('posted');
+
+  // --to worker --with bot keeps only bot→worker: the reverse direction, the
+  // other sender and the elsewhere-bound row all stay out.
+  expect(await read(options, ['--to', 'worker', '--with', 'bot'])).toEqual(['a1', 'a2']);
+  // `with` resolves the peer through the same identity registry as `to`.
+  expect(await read(options, ['--to', 'agent:worker', '--with', 'agent:bot'])).toEqual(['a1', 'a2']);
+  // A peer that is not the sender drops the row even under a matching --to.
+  expect(await read(options, ['--to', 'agent:worker', '--with', 'agent:leader'])).toEqual(['a4']);
+});
+
+it('refuses --with without --to on read and watch', async () => {
+  const { options } = setup();
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  // `with` names the peer half of the `to`↔peer exchange; with no `to`
+  // anchor there is no exchange for it to bind — the same refusal
+  // `fleet bus-follow --with` applies.
+  for (const verb of ['read', 'watch']) {
+    expect(await cmdCommsBus([verb, '--with', 'agent:bot'], options)).toBe(2);
+    expect(await cmdCommsBus([verb, '--from', 'agent:bot', '--with', 'agent:worker'], options)).toBe(2);
+  }
+  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({ status: 'invalid' });
+});
+
 it('does not match a different registered identity', async () => {
   const { options } = setup();
   register(options, 'worker');

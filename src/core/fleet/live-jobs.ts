@@ -18,7 +18,12 @@ export interface LiveJobsSnapshot extends Omit<LiveJobsReport, 'jobs'> {
   running: (Pick<LiveJob, 'id' | 'lane' | 'repo' | 'elapsed'> & { process: NonNullable<LiveJob['process']>; lastLogWriteAge: number | 'unknown'; state: LiveJob['status'] })[];
 }
 export const LIVE_JOBS_FILE = 'queue/live-jobs.json';
-const STALE_AFTER_MS = 48 * 60 * 60_000;
+/** A confirmed-gone job still listed after this horizon is stale evidence, not live work. */
+export const LIVE_JOB_STALE_AFTER_MS = 48 * 60 * 60_000;
+/** The stale rule the jobs feed and the fleet map share: the process probe confirmed gone and the job started past the horizon. Missing evidence (`undefined`/`null`) never reads stale. */
+export function isStaleLiveJob(processLive: boolean | undefined, startedMs: number | null, now: number): boolean {
+  return processLive === false && startedMs !== null && now - startedMs > LIVE_JOB_STALE_AFTER_MS;
+}
 const iso = (ms: number | null) => ms !== null && Number.isFinite(ms) && Math.abs(ms) < 8.64e15 ? new Date(ms).toISOString() : 'unknown';
 const processAlive = (pid: number): boolean | null => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return null;
@@ -48,13 +53,14 @@ export async function readLiveJobs(opts: Omit<StuckReadOptions, 'alive'> & { wtR
     let alive: boolean | null = null;
     try { if (job.pid !== null && Number.isSafeInteger(job.pid) && job.pid > 0) alive = (opts.alive ?? processAlive)(job.pid); } catch { /* Failed probes stay unknown. */ }
     const processState = alive === true ? 'live' : alive === false ? 'gone' : 'unknown';
+    const processLive = alive ?? undefined;
     // Age alone never proves that a process ended; unknown evidence needs a fresh observation.
-    const status = processState === 'gone' && job.startedMs !== null && now - job.startedMs > STALE_AFTER_MS ? 'stale'
+    const status = isStaleLiveJob(processLive, job.startedMs, now) ? 'stale'
       : processState === 'unknown' ? 'unknown' : processState === 'gone' || idle > 60 * 60_000 ? 'stuck'
       : job.logMtimeMs === null ? 'unknown' : idle < 10 * 60_000 ? 'moving' : 'quiet';
     report.jobs.push({ id: scrubJobLogLine(job.job), lane: scrubJobLogLine(job.lane), repo: scrubJobLogLine(job.repo ?? 'unknown'),
       started: iso(job.startedMs), elapsed: iso(job.startedMs) === 'unknown' ? 'unknown' : Math.max(0, Math.floor((now - job.startedMs!) / 1000)),
-      lastLogWrite: iso(job.logMtimeMs), lastLine, process: processState, processLive: alive ?? undefined, status });
+      lastLogWrite: iso(job.logMtimeMs), lastLine, process: processState, processLive, status });
   }
   try {
     const entries = await readdir(opts.wtRoot ?? defaultWtRoot(), { withFileTypes: true });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { privateDirectory } from '../../universe/artifacts.js';
 import { resolveProviderBinary } from './provider-binary.js';
 
-export const CODEX_FILE_PACK = 'codex-file';
+const CODEX_FILE_PACK = 'codex-file';
 const JOB_DIR = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}$/;
 const MAX_TASK = 64 * 1024;
 /** Review output kept in the result artifact: the last 48 KiB of stdout. */

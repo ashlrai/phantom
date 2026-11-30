@@ -4,7 +4,7 @@
  * Hermetic: tmp runsDir, fake bridge, no osascript.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ingestIMessages } from '../src/core/comms/imessage-inbox-bridge.js';
@@ -112,6 +112,50 @@ describe('outbound leader replies', () => {
     const good = await sendLeaderReplies(live, { runsDir: runs, readReplies: all, send: ok });
     expect(good.sent).toBe(LEADER_REPLY_BATCH);
     expect(good.waiting).toBe(5 - LEADER_REPLY_BATCH);
+  });
+
+  it('fails closed on a torn ledger line rather than deduping on partial coverage', async () => {
+    const live = cfg({ leaderRepliesSend: true });
+    const send = vi.fn(async () => ({ ok: true }));
+    // A real live pass writes the 'start' baseline row, so the ledger exists.
+    await sendLeaderReplies(live, { runsDir: runs, readReplies: replies(), send });
+    const file = join(runs, 'imessage', 'leader-sent.jsonl');
+    // A crash mid-append leaves a partial final line; skipping it could drop
+    // a recorded claim, so the pass must error instead of risking a resend.
+    appendFileSync(file, '{"at":"2026-01-01T00:00:00.000Z","hash":"abc');
+    const r = await sendLeaderReplies(live, { runsDir: runs, readReplies: replies('new'), send });
+    expect(r.state).toBe('error');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('fails closed on a ledger row outside the {at, hash, status} contract', async () => {
+    const live = cfg({ leaderRepliesSend: true });
+    const send = vi.fn(async () => ({ ok: true }));
+    await sendLeaderReplies(live, { runsDir: runs, readReplies: replies(), send });
+    const file = join(runs, 'imessage', 'leader-sent.jsonl');
+    for (const bad of [
+      { at: 'not-a-date', hash: 'start', status: 'sent' },
+      { at: '2026-01-01T00:00:00.000Z', hash: 'start', status: 'bogus' },
+      { at: '2026-01-01T00:00:00.000Z', hash: 'not-hex', status: 'sent' },
+      'just a string',
+    ]) {
+      appendFileSync(file, `${typeof bad === 'string' ? bad : JSON.stringify(bad)}\n`);
+      const r = await sendLeaderReplies(live, { runsDir: runs, readReplies: replies('new'), send });
+      expect(r.state).toBe('error');
+      expect(send).not.toHaveBeenCalled();
+      rmSync(file);
+      await sendLeaderReplies(live, { runsDir: runs, readReplies: replies(), send }); // re-baseline
+    }
+  });
+
+  it('tolerates blank ledger lines — they are not rows', async () => {
+    const live = cfg({ leaderRepliesSend: true });
+    const send = vi.fn(async () => ({ ok: true }));
+    await sendLeaderReplies(live, { runsDir: runs, readReplies: replies(), send });
+    appendFileSync(join(runs, 'imessage', 'leader-sent.jsonl'), '\n\n');
+    const r = await sendLeaderReplies(live, { runsDir: runs, readReplies: replies('new'), send });
+    expect(r).toMatchObject({ state: 'sent', sent: 1 });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('reads the real leader journals (outbox and PLAN-LOG reply)', async () => {

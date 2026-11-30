@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { BOT_ID_PATTERN } from '../agents/bot-templates.js';
 import { participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
-import { agentIdentityKeys, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
+import { readAgentRegistry, resolveAgent, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
 import { coordinationRoot, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
 import { sendDirectMessage } from '../agents/bus-unified.js';
 import { localWriteGate } from '../agents/send-gate.js';
@@ -15,9 +15,10 @@ import { budgetEntryQuota } from '../fabric/lane-usage-self.js';
 import { DriveNodes, LocalNodesStore, type NodesStore } from '../drive/nodes/index.js';
 import type { QueueJobV1 } from '../drive/nodes/queue-v1.js';
 import { ashlrHome } from '../cloud/store.js';
-import { privateDirectory } from '../universe/artifacts.js';
+import { canonicalPath, privateDirectory } from '../universe/artifacts.js';
 import { LEADERS_ADDRESS } from '../fleet/bus-leader-inbox.js';
 import { appendBusInbox } from '../fleet/bus-inbox.js';
+import { releaseBusWorkClaimForOwner } from '../fleet/bus-work-claims.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -142,9 +143,26 @@ export function advisorySeatAdapter(s: BotSeat, usage: () => Promise<QuotaEviden
     async message(text) { assertMetadata(text); return { status: 'advisory', reason: s.kind === 'local' ? 'loopback-only-no-execution' : 'no-documented-bot-messaging-api' }; } };
 }
 function nodes(o: SeatOptions): NodesStore {
-  return o.nodesStore ?? { transaction: fn => new LocalNodesStore(privateDirectory(join(o.home ? join(o.home, '.ashlr') : ashlrHome(), 'nodes'))).transaction(fn) };
+  return o.nodesStore ?? { transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(join(o.home ? join(o.home, '.ashlr') : ashlrHome(), 'nodes')))).transaction(fn) };
 }
-async function openWork(s: BotSeat, o: SeatOptions, identityOf?: AgentIdentityKeyFor) {
+interface SeatClaimOwners {
+  identityOf: AgentIdentityKeyFor | undefined;
+  registry: 'missing' | 'available' | 'unavailable';
+}
+
+/** One registry snapshot for matching and diagnostics; labels are never authentication. */
+function claimOwnerResolver(o: SeatOptions): SeatClaimOwners {
+  const read = readAgentRegistry({ root: fleet(o), now: o.now });
+  if (read.status !== 'ok') return { registry: 'unavailable', identityOf: undefined };
+  const cache = new Map<string, string | undefined>();
+  return { registry: read.source, identityOf: label => {
+    if (!cache.has(label)) cache.set(label, (resolveAgent(read.registry, label) ?? resolveAgent(read.registry, label.toLowerCase()))?.id);
+    return cache.get(label);
+  } };
+}
+
+async function openWork(s: BotSeat, o: SeatOptions, owners: SeatClaimOwners) {
+  const { identityOf } = owners;
   const coordination = listCoordination(fleet(o), (o.now ?? Date.now)());
   if (coordination.source === 'unavailable') throw new Error('Coordination store unavailable.');
   // A seat's open claims are the live rows its participantId owns — or any
@@ -166,19 +184,42 @@ async function openWork(s: BotSeat, o: SeatOptions, identityOf?: AgentIdentityKe
     if (exists) jobs = nodes(o).transaction(state => structuredClone(state.jobs));
     jobs = jobs.filter(j => j.state === 'running' && j.claim?.nodeId === s.nodeId);
   }
-  return { claims, jobs };
+  return { claims, jobs, claimsOwner: { ref: s.participantId, identity: ownerKey ?? null, registry: owners.registry } };
+}
+/** The tolerant `handoffs.jsonl` parse the seat views share: blank lines
+ * carry no record; a line that fails `JSON.parse` or parses to `null` — the
+ * one JSON value downstream `.seatId`/`.handoffId` lookups cannot index —
+ * is a damaged row, skipped and counted in `skipped` (the verified count,
+ * 0 on a clean or absent journal) rather than failing every seat surface
+ * the way the strict per-line parse did. Non-record JSON lines stay exactly
+ * as the strict parse left them — inert under the seat/handoff-id filters —
+ * matching `inspectSeatStore`'s retained-line rule. The plan and apply reads
+ * re-check `skipped` and refuse: eligibility and dedup decide against the
+ * complete journal, so a partial record can never prove what is pending. */
+function seatHandoffJournal(text: string | null): { history: SeatHandoff[]; skipped: number } {
+  const history: SeatHandoff[] = [];
+  let skipped = 0;
+  for (const line of (text ?? '').split('\n')) {
+    if (line === '') continue;
+    let record: unknown;
+    try { record = JSON.parse(line); }
+    catch { skipped += 1; continue; }
+    if (record === null) { skipped += 1; continue; }
+    history.push(record as SeatHandoff);
+  }
+  return { history, skipped };
 }
 async function snapshot(o: SeatOptions) {
   const states = JSON.parse(await read(o, 'seat-state.json') ?? '{}') as Record<string, SeatState>;
-  const history = (await read(o, 'handoffs.jsonl') ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line) as SeatHandoff);
+  const journal = seatHandoffJournal(await read(o, 'handoffs.jsonl'));
   const now = new Date((o.now ?? Date.now)()).toISOString();
-  const identityOf = agentIdentityKeys({ root: fleet(o), now: o.now });
+  const owners = claimOwnerResolver(o);
   const seats = await Promise.all((await roster(o)).map(async seat => {
-    const evidence = await quota(seat, o), work = await openWork(seat, o, identityOf);
+    const evidence = await quota(seat, o), work = await openWork(seat, o, owners);
     const state = nextSeatState(states[seat.id] ?? { state: 'active', since: now, exhaustedReset: null }, { quota: evidence, openWork: work.claims.length + work.jobs.length, now });
     return { seat, quota: evidence, work, state };
   }));
-  return { seats, states, history, now };
+  return { seats, states, history: journal.history, handoffsSkipped: journal.skipped, now };
 }
 async function persist(states: Record<string, SeatState>, o: SeatOptions) {
   const path = await safe(o, 'seat-state.json');
@@ -192,9 +233,9 @@ async function seatsView(o: SeatOptions, persistProjected: boolean) {
   const seats = await Promise.all(data.seats.map(async ({ seat, quota: evidence, state, work }) => {
     const adapter = seat.kind === 'devin-bot' ? createDevinBotAdapter({ ...seat, readUsage: async () => evidence }) : advisorySeatAdapter(seat, async () => evidence);
     return { ...seat, provider: provider(seat), participant: participant(seat, state), state: state.state, acceptsNewWork: state.state === 'active' && evidence.status === 'measured', quota: evidence,
-      claims: work.claims, inFlight: work.jobs.map(j => ({ id: j.id, state: j.state })), handoffs: data.history.filter(h => h.seatId === seat.id).slice(-20), adapter: await adapter.status() };
+      claims: work.claims, claimsOwner: work.claimsOwner, inFlight: work.jobs.map(j => ({ id: j.id, state: j.state })), handoffs: data.history.filter(h => h.seatId === seat.id).slice(-20), adapter: await adapter.status() };
   }));
-  const output = { schema: 'phantom-bot-seats.v1' as const, seats };
+  const output = { schema: 'phantom-bot-seats.v1' as const, seats, handoffsSkipped: data.handoffsSkipped };
   assertMetadata(JSON.stringify({ ...output, seats: output.seats.map(s => ({ ...s, handoffs: s.handoffs.map(({ handoffId: _id, ...h }) => h) })) }));
   if (persistProjected) {
     let changed = false;
@@ -231,7 +272,7 @@ export async function seatParticipants(o: SeatOptions = {}): Promise<Participant
   return (await listSeats(o)).seats.map(s => s.participant);
 }
 
-/** What `inspectSeatStore` reports about the three files under
+/** What `inspectSeatStore` reports about the four files under
  * `<home>/.phantom/bots` — retained counts only, never seat contents. */
 export interface SeatStoreInspection {
   /** 'missing' when the bots directory itself is absent — a verified-empty
@@ -251,6 +292,12 @@ export interface SeatStoreInspection {
    * read or holds a line `snapshot()` cannot parse — `null` parses but
    * throws on the `.seatId`/`.handoffId` lookups downstream. */
   handoffs: number | null;
+  /** handoff-notices.json receipt-map entries; null when the file could not
+   * be read or does not parse to the plain object `applySeatHandoff` indexes
+   * and rewrites — every other JSON shape throws on a receipt lookup or
+   * silently drops receipts on the next `saveReceipts`, so applies would
+   * fail or resend while a seats/states/handoffs-only probe stayed green. */
+  notices: number | null;
 }
 
 type SeatFileInspection = { kind: 'absent' } | { kind: 'unsafe' } | { kind: 'text'; text: string };
@@ -271,18 +318,20 @@ function inspectSeatFile(dir: string, name: string): SeatFileInspection {
 }
 
 /**
- * Read-only probe of the seat store `planSeatHandoffs`, `listSeats` and the
- * unified bus's seats surfaces share — the synchronous counterpart of the
- * file half of `snapshot()`. Never throws and never writes: an absent bots
+ * Read-only probe of the seat store `planSeatHandoffs`, `listSeats`, the
+ * unified bus's seats surfaces and the apply path's notice receipts share —
+ * the synchronous counterpart of the file half of `snapshot()` plus the
+ * `handoff-notices.json` map `applySeatHandoff` indexes and rewrites.
+ * Never throws and never writes: an absent bots
  * directory is a verified-empty store (real zeros); a directory or file
  * failing the `safe()` checks, or a file whose contents `roster()`/
- * `snapshot()` would reject, reports `unavailable` with that file's count
- * null while the other files still report what they really hold. Seat
- * contents, live claims and quota evidence are never read here — this
- * names store health only.
+ * `snapshot()`/the receipts read would reject, reports `unavailable` with
+ * that file's count null while the other files still report what they
+ * really hold. Seat contents, live claims and quota evidence are never
+ * read here — this names store health only.
  */
 export function inspectSeatStore(home?: string): SeatStoreInspection {
-  const unavailable: SeatStoreInspection = { source: 'unavailable', seats: null, states: null, handoffs: null };
+  const unavailable: SeatStoreInspection = { source: 'unavailable', seats: null, states: null, handoffs: null, notices: null };
   const phantomDir = join(home ?? homedir(), '.phantom');
   const dir = join(phantomDir, 'bots');
   // The same directory rule safe() enforces on every read: each existing
@@ -299,7 +348,7 @@ export function inspectSeatStore(home?: string): SeatStoreInspection {
     if (!stat.isDirectory()) return unavailable;
     if (path === dir) dirPresent = true;
   }
-  if (!dirPresent) return { source: 'missing', seats: 0, states: 0, handoffs: 0 };
+  if (!dirPresent) return { source: 'missing', seats: 0, states: 0, handoffs: 0, notices: 0 };
 
   let degraded = false;
 
@@ -338,7 +387,50 @@ export function inspectSeatStore(home?: string): SeatStoreInspection {
     } catch { handoffs = null; degraded = true; }
   }
 
-  return { source: degraded ? 'unavailable' : 'available', seats, states, handoffs };
+  const noticesFile = inspectSeatFile(dir, 'handoff-notices.json');
+  let notices: number | null = 0;
+  if (noticesFile.kind === 'unsafe') { notices = null; degraded = true; }
+  else if (noticesFile.kind === 'text') {
+    try {
+      const parsed: unknown = JSON.parse(noticesFile.text);
+      // applySeatHandoff keeps this file as a receipts map it indexes by
+      // handoff id and rewrites through saveReceipts: only a plain object
+      // survives that round trip. `null` throws on the lookup, primitives
+      // throw on the write and an array silently drops the string-keyed
+      // receipts on stringify — all three leave applies failing or
+      // resending notices the file was meant to suppress.
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error('Invalid handoff notices.');
+      }
+      notices = Object.keys(parsed).length;
+    } catch { notices = null; degraded = true; }
+  }
+
+  return { source: degraded ? 'unavailable' : 'available', seats, states, handoffs, notices };
+}
+/** The journal's own row-label rule: printable ASCII, at most 128 chars. A
+ * claim whose id or owner cannot name a journal row — a hand-built
+ * `origin:'message'` lease, say — falls back to the coordination release
+ * alone, which is safe because no journal lease can exist for it. */
+const JOURNAL_LABEL = /^[\x21-\x7e]{1,128}$/;
+/** The journal coordinates a message claim's `queue:<id>` key and
+ * `<id>:<cursor>:<receivedAt>` sourceId carry — the same triple the
+ * claim-store drift read joins the two stores on. Undefined when the claim
+ * is not a standard bus-work-claims row (a foreign `queue:` key or an
+ * unparseable sourceId), in which case only the coordination release below
+ * applies. An id may itself contain ':'; the tail is split only after the
+ * known `<id>:` prefix, the same rule the drift read applies. */
+function busWorkClaimTarget(claim: CoordinationView): { id: string; cursor: number; receivedAt: number } | undefined {
+  if (!claim.key.startsWith('queue:')) return undefined;
+  const id = claim.key.slice('queue:'.length);
+  if (!JOURNAL_LABEL.test(id) || !JOURNAL_LABEL.test(claim.owner)) return undefined;
+  const prefix = `${id}:`;
+  if (!claim.sourceId.startsWith(prefix)) return undefined;
+  const tail = claim.sourceId.slice(prefix.length).split(':');
+  if (tail.length !== 2 || !/^\d+$/.test(tail[0]!) || !/^\d+$/.test(tail[1]!)) return undefined;
+  const cursor = Number(tail[0]), receivedAt = Number(tail[1]);
+  if (!Number.isSafeInteger(cursor) || cursor < 1 || !Number.isSafeInteger(receivedAt)) return undefined;
+  return { id, cursor, receivedAt };
 }
 function handoff(seatId: string, kind: SeatHandoff['work']['kind'], ref: string, identity: string, now: string, claim?: CoordinationView): SeatHandoff {
   return { schema: 'phantom-bot-handoff.v1', handoffId: createHash('sha256').update(JSON.stringify([seatId, kind, ref, identity])).digest('hex'), seatId,
@@ -358,8 +450,30 @@ function seatHandoffRecords(seatId: string, work: SeatOpenWork, now: string): Se
   return [...work.claims.map(c => handoff(seatId, 'bus-claim', c.key, `${c.origin}:${c.sourceId}:${c.leaseUntil}`, now, c)),
     ...work.jobs.map(j => handoff(seatId, 'node-job', j.id, `${j.claim!.session}:${j.claim!.token}`, now))];
 }
+/** The refusal the plan/apply reads raise on a journal holding skipped
+ * rows: eligibility and dedup decide against the complete `history`, so a
+ * partial journal can never prove what is pending — the plan refuses rather
+ * than report or release against damaged evidence. Value-free like the
+ * other apply failure phrases, and listed in `APPLY_FIXED_REASONS`. */
+const SEAT_HANDOFF_JOURNAL_UNREADABLE = 'Seat handoff journal unreadable.';
+/** The refusal the apply raises on a notices file it cannot use as the
+ * receipt map — the same shape rule `inspectSeatStore` reports: only a
+ * plain object survives the `saveReceipts` round trip. `null` throws on a
+ * receipt lookup, primitives throw on the write and an array silently drops
+ * the string-keyed receipts on stringify, so each would fail mid-apply or
+ * resend notices the file exists to suppress; the apply refuses rather than
+ * guess which notices already went out. Value-free like the other apply
+ * failure phrases, and listed in `APPLY_FIXED_REASONS`. */
+const SEAT_HANDOFF_NOTICES_UNREADABLE = 'Seat handoff notices unreadable.';
+/** The snapshot the plan/apply reads share: `snapshot()` plus the
+ * complete-journal rule the seat views deliberately relax. */
+async function planSnapshot(o: SeatOptions) {
+  const data = await snapshot(o);
+  if (data.handoffsSkipped > 0) throw new Error(SEAT_HANDOFF_JOURNAL_UNREADABLE);
+  return data;
+}
 async function plan(id: string, o: SeatOptions) {
-  const data = await snapshot(o), row = data.seats.find(s => s.seat.id === id);
+  const data = await planSnapshot(o), row = data.seats.find(s => s.seat.id === id);
   if (!row) throw new Error('Unknown seat.');
   if (!seatHandoffEligible(row.state.state, row.work, data.history, id)) throw new Error('Seat must be draining or idle with open work.');
   const records = seatHandoffRecords(id, row.work, data.now);
@@ -400,7 +514,7 @@ export interface SeatHandoffsPlan {
  * Read-only: no locks, no writes, no releases, no notices.
  */
 export async function planSeatHandoffs(o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
-  const data = await snapshot(o);
+  const data = await planSnapshot(o);
   const seats = data.seats.map(({ seat, state, work }) => {
     const eligible = seatHandoffEligible(state.state, work, data.history, seat.id);
     const handoffs = eligible
@@ -477,8 +591,19 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
   if (!lock) throw new Error('Seat handoff store unavailable or contended.');
   try {
     const { data, row, records } = await plan(id, o);
-    const identityOf = agentIdentityKeys({ root: fleet(o), now: o.now });
-    const receipts = JSON.parse(await read(o, 'handoff-notices.json') ?? '{}') as Record<string, NoticeReceipt>;
+    const owners = claimOwnerResolver(o);
+    // The receipts map is the apply's notice-dedup evidence, held to the same
+    // plain-object rule inspectSeatStore reports — a damaged file refuses
+    // here, before any state persist, journal append, release or notice,
+    // with the same fixed-phrase class a damaged handoff journal raises.
+    let receipts: Record<string, NoticeReceipt>;
+    try {
+      const parsed: unknown = JSON.parse(await read(o, 'handoff-notices.json') ?? '{}');
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not a receipts map');
+      receipts = parsed as Record<string, NoticeReceipt>;
+    } catch {
+      throw new Error(SEAT_HANDOFF_NOTICES_UNREADABLE);
+    }
     const pending = [...records];
     for (const old of data.history.filter(h => h.seatId === id)) {
       if (!pending.some(h => h.handoffId === old.handoffId) && (!receipts[old.handoffId]?.bus || !receipts[old.handoffId]?.owner)) pending.push(old);
@@ -497,10 +622,29 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
       if (held && record.work.kind === 'node-job') {
         const claim = row.work.jobs.find(j => j.id === record.work.ref)!.claim!;
         const released = o.releaseNode ? o.releaseNode(claim) : new DriveNodes(nodes(o), { now: o.now }).release(claim, true);
-        if (!released && (await openWork(row.seat, o, identityOf)).jobs.some(j => j.claim?.token === claim.token && j.id === claim.jobId)) throw new Error('Node claim release refused.');
+        if (!released && (await openWork(row.seat, o, owners)).jobs.some(j => j.claim?.token === claim.token && j.id === claim.jobId)) throw new Error('Node claim release refused.');
       } else if (held) {
         const claim = row.work.claims.find(c => c.key === record.work.ref)!;
         if (claim.origin === 'queue') throw new Error('Bus claim release refused.');
+        // An origin 'message' claim is dual-written to the bus work-claims
+        // journal: releasing only the coordination row would leave the
+        // journal lease live — the message stays claimed and the claim-drift
+        // read reports it forever. The journal's owner-authorized release
+        // settles both stores under its writer lock first; the by-source
+        // release below then answers 'lost' for the already-dropped partner
+        // or finishes a claim that never journaled. Journal-side refusals
+        // (unavailable, contended, a disagreeing live partner) fail the
+        // apply honestly so a retry resumes the release.
+        if (claim.origin === 'message') {
+          const target = busWorkClaimTarget(claim);
+          if (target !== undefined) {
+            const journal = releaseBusWorkClaimForOwner({ ...target, owner: claim.owner,
+              root: fleet(o), now: (o.now ?? Date.now)() });
+            if (!['released', 'lost', 'expired', 'completed'].includes(journal.status)) {
+              throw new Error('Bus claim release refused.');
+            }
+          }
+        }
         const result = releaseCoordinationBySource({ root: fleet(o), origin: claim.origin, sourceId: claim.sourceId,
           owner: claim.owner, leaseUntil: claim.leaseUntil, now: (o.now ?? Date.now)() });
         if (!['released', 'lost', 'stale', 'expired'].includes(result.status)) throw new Error('Bus claim release refused.');
@@ -523,7 +667,7 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
       }
       applied.push({ ...record, notifications });
     }
-    const remaining = await openWork(row.seat, o, identityOf);
+    const remaining = await openWork(row.seat, o, owners);
     data.states[id] = nextSeatState(row.state, { quota: row.quota, openWork: remaining.claims.length + remaining.jobs.length, now: data.now });
     await persist(data.states, o);
     return { schema: 'phantom-bot-handoff-plan.v1', seatId: id, state: data.states[id]!.state, apply: true, handoffs: applied };
@@ -570,6 +714,8 @@ const APPLY_FIXED_REASONS: ReadonlySet<string> = new Set([
   'Unknown seat.',
   'Seat must be draining or idle with open work.',
   'Seat handoff store unavailable or contended.',
+  'Seat handoff journal unreadable.',
+  'Seat handoff notices unreadable.',
   'Node claim release refused.',
   'Bus claim release refused.',
 ]);
@@ -622,23 +768,44 @@ export async function applySeatHandoffs(o: SeatOptions = {}): Promise<SeatHandof
     seats: seats.map(({ handoffs, ...rest }) => ({ ...rest, handoffs: handoffs.map(({ handoffId: _id, ...h }) => h) })) }));
   return { schema: 'phantom-bot-handoffs-apply.v1', apply: true, seats };
 }
-export async function sendSeatMessage(input: { from: string; to: string; text: string }, o: SeatOptions = {}) {
+export async function sendSeatMessage(input: { from: string; to: string; text: string;
+    /** v2 conversational body kind; default `note`. Seat-to-seat only — an
+     * owner notice has no bus body to carry it. */
+    kind?: 'note' | 'context';
+    /** v2 thread label (for example `job:<id>`); seat-to-seat only. */
+    thread?: string;
+    /** v2 references (for example `pr:<n>`); seat-to-seat only. */
+    refs?: string[];
+    /** v2 envelope id this note replies to; seat-to-seat only. */
+    replyTo?: string }, o: SeatOptions = {}) {
   assertMetadata(input.text);
   const seats = await roster(o);
-  const sender = seats.find(s => s.id === input.from || s.participantId === input.from);
-  // `to` resolves like `from`: a participantId wins over a seat id, so both
-  // roster spellings reach the same seat and 'owner' stays the thread target.
+  // Both ends resolve the same way: a participantId wins over a seat id, so
+  // one label names one seat on either side of the message and 'owner'
+  // stays the thread target.
+  const sender = seats.find(s => s.participantId === input.from) ?? seats.find(s => s.id === input.from);
   const target = input.to === 'owner' ? undefined
     : seats.find(s => s.participantId === input.to) ?? seats.find(s => s.id === input.to);
   if (!sender || (input.to !== 'owner' && !target)) throw new Error('Unknown seat.');
+  const note = input.kind !== undefined || input.thread !== undefined
+    || input.refs !== undefined || input.replyTo !== undefined;
   if (input.to === 'owner') {
+    if (note) throw new Error('Note fields need a seat recipient.');
     const notice = { text: input.text, idempotencyKey: `seat-message:${randomUUID()}` };
     if (o.ownerNotice) return o.ownerNotice(notice);
     return postOwnerNotice(notice, ownerOptions(o));
   }
   // The DM resolves identities and appends through the same fleet root and
   // clock the seat's claims and handoff notices use; runsRoot only places the
-  // wake hint queue.
-  return sendDirectMessage({ from: sender.participantId, to: target!.participantId, text: input.text },
+  // wake hint queue. The note fields ride the same v2 body every other bus
+  // send verb exposes, so a seat message can join a job thread, cite refs
+  // and answer a specific envelope exactly like `agents bus dm` — the
+  // --job/--thread/--in-reply-to/--with reads and conversation threading find
+  // it in the same pass.
+  return sendDirectMessage({ from: sender.participantId, to: target!.participantId, text: input.text,
+    ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.thread === undefined ? {} : { thread: input.thread }),
+    ...(input.refs === undefined ? {} : { refs: input.refs }),
+    ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }) },
     { root: fleet(o), runsRoot: runs(o), now: o.now });
 }

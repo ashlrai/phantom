@@ -34,6 +34,12 @@ vi.mock('../src/core/verse/verse-api.js', () => ({
   expandHomePrefix: (p: string) => p,
 }));
 
+const fleetBoard = vi.hoisted(() => ({ digest: null as string | null }));
+vi.mock('../src/core/fleet/leader-journal.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../src/core/fleet/leader-journal.js')>();
+  return { ...mod, fleetBoardDigest: async () => fleetBoard.digest };
+});
+
 const reads = vi.hoisted(() => ({ runs: 0, swarms: 0, proposals: 0 }));
 vi.mock('../src/core/run/orchestrator.js', () => ({
   listRuns: vi.fn(() => { reads.runs += 1; return []; }),
@@ -93,6 +99,7 @@ beforeEach(() => {
   verse.sessions = [{ id: 'a' }];
   verse.posts = 0;
   verse.readings = null;
+  fleetBoard.digest = null;
   reads.runs = 0;
   reads.swarms = 0;
   reads.proposals = 0;
@@ -210,5 +217,50 @@ describe('account reading invalidations', () => {
       expect(chunks.join('')).not.toContain('private-digest');
       expect(chunks.join('').split('data: ').slice(1).map(row => JSON.parse(row.split('\n')[0]!))).toEqual([{ changed: true }, { changed: true }]);
     } finally { api.drainSseConnections(); vi.useRealTimers(); }
+  });
+});
+
+describe('fleet-board push', () => {
+  it('publishes an invalidation only when the board digest moves, carrying no board content', async () => {
+    vi.useFakeTimers();
+    try {
+      const { res, events, chunks } = makeSseRes();
+      await api.handleApi(makeReq('/api/events?topics=fleet-board'), res, cfg, {
+        token: 't', allowDispatch: false, readSession: session, readProjections: hungProjections,
+      });
+      expect(events()).toEqual([]);
+      // The first sample is the silent baseline: the pane's mount fetch already
+      // holds the current board, so it must not force a duplicate read.
+      fleetBoard.digest = '12:1700000000000';
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(events()).toEqual([]);
+      // A rewritten board is a change: one invalidation, then quiet again.
+      fleetBoard.digest = '34:1700000001000';
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(events()).toEqual(['fleet-board']);
+      await vi.advanceTimersByTimeAsync(4500);
+      expect(events()).toHaveLength(1);
+      // The board disappearing is a change too — the pane must learn 'missing'.
+      fleetBoard.digest = null;
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(events()).toEqual(['fleet-board', 'fleet-board']);
+      // Payloads are invalidation-only: {changed:true}, never board fields.
+      const payloads = chunks.join('').split('data: ').slice(1).map(row => JSON.parse(row.split('\n')[0]!));
+      expect(payloads).toEqual([{ changed: true }, { changed: true }]);
+      expect(reads.runs + reads.swarms).toBe(0);
+    } finally { api.drainSseConnections(); vi.useRealTimers(); }
+  });
+
+  it('a fleet-board-only stream reads no runs, swarms, inbox, snapshot, or daemon state', async () => {
+    const reader = { read: vi.fn(() => new Promise(() => {})), invalidate: async () => {}, close: async () => {} };
+    const { res, events } = makeSseRes();
+    await api.handleApi(makeReq('/api/events?topics=fleet-board'), res, cfg, {
+      token: 't', allowDispatch: false, readSession: session,
+      readProjections: reader as unknown as ReadProjectionReader,
+    });
+    await turn();
+    expect(events()).toEqual([]);
+    expect(reader.read).not.toHaveBeenCalled();
+    expect(reads.runs + reads.swarms).toBe(0);
   });
 });

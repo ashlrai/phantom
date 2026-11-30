@@ -1,6 +1,8 @@
 /** Local companion coordination evidence. No record authorizes provider contact. */
 import { createHash } from 'node:crypto';
+import type { ProactiveResourceIdentity } from './resource-evidence-types.js';
 import type { ProactiveIdentity } from './types.js';
+import { canonicalJson } from './validation.js';
 
 export type CompanionIdentity = ProactiveIdentity;
 export type CompanionTaskState = 'draft' | 'assigned' | 'handoff-intent' | 'cancel-requested' | 'reported' | 'verified' | 'needs-attention';
@@ -45,8 +47,7 @@ export interface CompanionRecord {
   schemaVersion: 1; revision: number; previousDigest: string | null; commandId: string;
   requestDigest: string; taskId: string; state: CompanionLedger; digest: string;
 }
-export interface CompanionCommandBase { commandId: string; expectedRevision: number }
-export type CompanionCommand = CompanionCommandBase & (
+export type CompanionCommand = { commandId: string; expectedRevision: number } & (
   | { kind: 'create'; task: CompanionTaskInput }
   | { kind: 'assign'; taskId: string; assignee: CompanionIdentity; ownerId: string; leaseMs: number }
   | { kind: 'handoff'; taskId: string; attemptId: string; epoch: number; ownerId: string }
@@ -85,17 +86,20 @@ export interface CompanionCoordinator {
 export const COMPANION_LIMITS = Object.freeze({ tasks: 64, attempts: 32, reports: 64, verifications: 128, events: 512,
   goalBytes: 8000, resultBytes: 16000, reportBytes: 8000, recordBytes: 1024 * 1024, records: 2048,
   ledgerBytes: 64 * 1024 * 1024, leaseMaxMs: 24 * 60 * 60 * 1000 });
-export function companionCanonical(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(companionCanonical).join(',')}]`;
-  return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-    .map(([key, item]) => `${JSON.stringify(key)}:${companionCanonical(item)}`).join(',')}}`;
-}
-export function companionDigest(value: unknown): string { return createHash('sha256').update(companionCanonical(value)).digest('hex'); }
+export function companionDigest(value: unknown): string { return createHash('sha256').update(canonicalJson(value)).digest('hex'); }
 export function companionTextDigest(text: string): string { return createHash('sha256').update(text, 'utf8').digest('hex'); }
 export function companionTaskId(input: Pick<CompanionTaskInput, 'tenantId' | 'projectBindingId' | 'taskKey'>): string {
   return `ct_${companionDigest([input.tenantId, input.projectBindingId, input.taskKey]).slice(0, 32)}`;
 }
-export function companionIdentityEqual(left: CompanionIdentity, right: CompanionIdentity): boolean {
+export function companionIdentityEqual(left: ProactiveResourceIdentity, right: ProactiveResourceIdentity): boolean {
   return left.provider === right.provider && left.accountId === right.accountId && left.agentId === right.agentId;
+}
+export function isTerminalAttemptContact(contact: string): boolean {
+  return contact === 'proved-unstarted' || contact === 'cancel-confirmed';
+}
+export function isCanceledBeforeIntent(
+  attempt: Pick<CompanionAttempt, 'contact' | 'handoffAt' | 'cancelRequestedAt' | 'providerRunId'>,
+): boolean {
+  return attempt.contact === 'not-contacted' && attempt.handoffAt === null &&
+    attempt.cancelRequestedAt !== null && attempt.providerRunId === null;
 }

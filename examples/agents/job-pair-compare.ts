@@ -48,7 +48,7 @@ function parseArgs(args: readonly string[]): { before: string; after: string; wi
 async function notesComparison(beforeJob: string, afterJob: string, read: NonNullable<Dependencies['readNotes']>) {
   const get = async (job: string): Promise<FleetJobTextV1> => {
     try { return await read(job, 'notes'); }
-    catch { return { v: 1, job, kind: 'notes', state: 'unreadable', bytes: null, truncated: false, text: '' }; }
+    catch { return { v: 1, job, kind: 'notes', state: 'unreadable', source: null, bytes: null, truncated: false, text: '' }; }
   };
   const [before, after] = await Promise.all([get(beforeJob), get(afterJob)]);
   const lines = (source: FleetJobTextV1) => new Set(source.state === 'ok'

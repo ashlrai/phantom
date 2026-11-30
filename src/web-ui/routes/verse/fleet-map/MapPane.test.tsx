@@ -22,11 +22,13 @@ const NOW = Date.parse('2026-11-17T12:00:00Z'), AT = new Date(NOW).toISOString()
 const receipt = (from: string, to: string, receivedAt: number) => ({ cursor: 1, receivedAt,
   envelope: { id: `${from}-${to}-${receivedAt}`, from, to, priority: 'P2' as const, ttl: 3_600_000, body: { text: 'fixture' } } });
 const computer = (name: string, jobs: string[], isSelf = false): NodeRow => ({ name, isSelf, reachable: true, lastSeen: AT, heartbeatAgeSeconds: 2, phantom: 'running',
-  freeMemoryBytes: 8e9, freeMemoryPercent: 25, load: 1, cpuHeadroomPercent: 50, lanes: ['claude'], jobsRunning: jobs, freeSlots: 1, stateCode: 'ready', state: 'ready for work', joined: true, joinCommand: null });
+  freeMemoryBytes: 8e9, freeMemoryPercent: 25, load: 1, cpuHeadroomPercent: 50, lanes: ['claude'], auth: 'unknown', jobsRunning: jobs, freeSlots: 1, stateCode: 'ready', state: 'ready for work', joined: true, joinCommand: null });
 
 function fleet(): FleetLiveMap {
-  const messages = { schema: 'fleet.edges.v1' as const, source: 'available' as const, edges: projectFleetEdges([
-    receipt('leader', 'claude', NOW - 20_000), receipt('claude', 'RQ-A', NOW - 5 * 60_000)] as never, NOW, 15) };
+  const edges = projectFleetEdges([
+    receipt('leader', 'claude', NOW - 20_000), receipt('claude', 'RQ-A', NOW - 5 * 60_000)] as never, NOW, 15);
+  const messages = { schema: 'fleet.edges.v1' as const, source: 'available' as const, edges,
+    messages: edges.reduce((sum, edge) => sum + edge.messages, 0), skipped: 0 };
   const map = fleetOrgMap(null, { now: NOW, minutes: 15, messages, sessions: { generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions: [
     { job: 'RQ-A', lane: 'claude', repo: 'phantom', model: 'fixture-model', status: 'running', elapsedSeconds: 60, startedAt: '2026-11-17T11:59:00Z', live: 'yes' },
   ] } as unknown as FleetSessionsV1 });
@@ -129,7 +131,10 @@ const FAN: Said[] = [...JOBS.map((job, i): Said => ['claude', job, 200 + i, `sta
 function scene(said: Said[], jobs: string[] = []) {
   const rows = said.map(([from, to, ago, text], i) => ({ cursor: i + 1, receivedAt: NOW - ago * 1000,
     envelope: { id: `m${i}`, from, to, priority: 'P2' as const, ttl: 3_600_000, body: { text } } }));
-  const org = fleetOrgMap(null, { now: NOW, minutes: 15, messages: { schema: 'fleet.edges.v1', source: 'available', edges: projectFleetEdges(rows as never, NOW, 15) },
+  const edges = projectFleetEdges(rows as never, NOW, 15);
+  const org = fleetOrgMap(null, { now: NOW, minutes: 15, observedLanes: ['claude'],
+    messages: { schema: 'fleet.edges.v1', source: 'available', edges,
+      messages: edges.reduce((sum, edge) => sum + edge.messages, 0), skipped: 0 },
     sessions: { generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions: jobs.map(job => (
       { job, lane: 'claude', repo: 'phantom', model: 'fixture-model', status: 'running', elapsedSeconds: 60, startedAt: '2026-11-17T11:59:00Z', live: 'yes' })) } as unknown as FleetSessionsV1 });
   return { map: narrowLiveMap(JSON.parse(JSON.stringify(buildFleetLiveMap({ now: NOW, org: { ...org, tree: fleetOrgTree(org) } }))))!,

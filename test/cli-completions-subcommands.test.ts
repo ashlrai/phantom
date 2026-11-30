@@ -59,6 +59,8 @@ describe('completions offer every dispatched verb', () => {
     inbox: ['submit'],
     authority: ['resident'],
     daemon: ['pause', 'resume', 'doctor'],
+    fleet: ['bus-hops', 'stray-slots', 'stray-stop', 'stranded', 'kept-worktrees', 'pace', 'lane-truth', 'queue-parked'],
+    nodes: ['offload', '--discover'],
     universe: [
       'controller', 'console', 'resources', 'firm', 'preparation-measurement',
       'preparation-measurement-capture', 'preparation-measurement-compare',
@@ -79,6 +81,7 @@ describe('completions offer every dispatched verb', () => {
     expect(text).toMatch(/mirror\) _values 'subcommand' [^;]*'release'/);
     expect(text).toMatch(/devin\) _values 'subcommand' [^;]*'seat'/);
     expect(text).toMatch(/inbox\) _values 'subcommand' [^;]*'submit'/);
+    expect(text).toMatch(/fleet\) _values 'subcommand' [^;]*'bus-hops'/);
   });
 
   it.each([

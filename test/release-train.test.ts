@@ -139,6 +139,15 @@ describe('release train', () => {
     expect(diverged.state.reason).toContain('compare_not_ahead: diverged');
   });
 
+  it('treats an in_progress check run that already carries a failure conclusion as settled red', () => {
+    const gate = (status: string, conclusion: string | null) => (
+      { name: 'Merge Gate', status, conclusion, appId: 15368 }
+    );
+    expect(judgeRequiredChecks(['Merge Gate'], [gate('in_progress', 'failure')])).toBe('red');
+    expect(judgeRequiredChecks(['Merge Gate'], [gate('in_progress', 'success')])).toBe('pending');
+    expect(judgeRequiredChecks(['Merge Gate'], [gate('in_progress', null)])).toBe('pending');
+  });
+
   it('judges only named required checks and does not treat pending or later suites as red', () => {
     const gate = (status: string, conclusion: string | null) => (
       { name: 'Merge Gate', status, conclusion, appId: 15368 }
@@ -309,7 +318,7 @@ describe('release train', () => {
           [`repos/ashlrai/phantom/compare/${candidate}...${master}`]: { status: 'ahead', ahead_by: 4 },
           'repos/ashlrai/phantom/tags?per_page=100&page=1': [{ name: 'v3.30.34', commit: { sha: candidate } }],
           'repos/ashlrai/phantom/releases?per_page=100&page=1': [{ id: 34, tag_name: 'v3.30.34', draft: true, name: 'Phantom 3.30.34', body: 'notes', created_at: '2026-11-16T02:05:00Z', assets: [] }],
-          'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [],
+          'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [],
           [`repos/ashlrai/phantom/actions/workflows/ci.yml/runs?head_sha=${candidate}&per_page=20`]: { total_count: 1, workflow_runs: [pushRun(conclusion)] },
           ...greenCi(candidate),
           [`repos/ashlrai/phantom/commits/${master}/check-runs?filter=latest&app_id=15368&per_page=100&page=1`]: {
@@ -547,7 +556,7 @@ describe('release train', () => {
         { id: 35, tag_name: 'v3.30.35', draft: true, name: 'Phantom 3.30.35', body: 'notes', created_at: '2026-11-16T18:30:00Z', assets: [] },
         { id: 34, tag_name: 'v3.30.34', draft: true, name: 'Phantom 3.30.34', body: 'held', created_at: '2026-11-15T00:00:00Z', assets: [] },
       ],
-      'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [],
+      'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [],
       [`repos/ashlrai/phantom/actions/workflows/ci.yml/runs?head_sha=${tagged}&per_page=20`]: { total_count: 0, workflow_runs: [] },
       [`repos/ashlrai/phantom/actions/workflows/dependency-audit.yml/runs?head_sha=${tagged}&per_page=10`]: { total_count: 0, workflow_runs: [] },
       'registry/npm/@ashlr/phantom/3.30.35': null,
@@ -594,7 +603,7 @@ describe('release train', () => {
         'repos/ashlrai/phantom/tags?per_page=100&page=1': [{ name: 'v3.30.27', commit: { sha: later } }],
         [`repos/ashlrai/phantom/commits?sha=${later}&per_page=30`]: rows,
         'repos/ashlrai/phantom/releases?per_page=100&page=1': [],
-        'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [],
+        'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [],
         ...greenCi(later),
       };
       if (Object.hasOwn(data, path)) return data[path];
@@ -628,7 +637,7 @@ describe('release train', () => {
       [`repos/ashlrai/phantom/commits?sha=${badSha}&per_page=30`]: [{ commit: { message: badMessage } }],
       'repos/ashlrai/phantom/tags?per_page=100&page=1': [{ name: badTag, commit: { sha: badSha } }, { name: goodTag, commit: { sha: goodSha } }],
       'repos/ashlrai/phantom/releases?per_page=100&page=1': [],
-      'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [],
+      'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [],
       ...greenCi(goodSha),
     };
     const observed = await observeTrain(async (path) => {
@@ -683,7 +692,8 @@ describe('release train', () => {
         { id: 32, tag_name: 'v3.30.32', draft: true, name: 'Phantom 3.30.32', body: 'notes', created_at: '2026-11-10T13:40:00Z', assets: [] },
         { id: 31, tag_name: 'v3.30.31', draft: false, name: 'Phantom 3.30.31', body: 'notes', created_at: '2026-11-10T08:10:00Z', assets: signed31 },
       ],
-      'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [
+      'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [{ ref: 'refs/heads/release-please--branches--master--components--phantom' }],
+      'repos/ashlrai/phantom/pulls?state=open&head=ashlrai%3Arelease-please--branches--master--components--phantom&per_page=100&page=1': [
         { number: 4760, title: 'chore(master): release 3.30.33', head: { ref: 'release-please--branches--master--components--phantom' } },
       ],
       'repos/ashlrai/phantom/pulls/4760': {
@@ -1043,7 +1053,7 @@ describe('release train', () => {
       [`repos/ashlrai/phantom/compare/${head}...${sha}`]: { status: 'ahead', ahead_by: 2 },
       'repos/ashlrai/phantom/tags?per_page=100&page=1': [{ name: 'v3.30.27', commit: { sha: head } }],
       'repos/ashlrai/phantom/releases?per_page=100&page=1': [{ id: 3, tag_name: 'v3.30.27', draft: true, name: 'Phantom 3.30.27', body: '', created_at: '2026-11-09T02:36:49Z', assets: [] }],
-      'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [],
+      'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [],
       [`repos/ashlrai/phantom/actions/workflows/ci.yml/runs?head_sha=${head}&per_page=20`]: { total_count: 0, workflow_runs: [] },
       [`repos/ashlrai/phantom/actions/workflows/dependency-audit.yml/runs?head_sha=${head}&per_page=10`]: { total_count: 0, workflow_runs: [] },
       'registry/npm/@ashlr/phantom/3.30.27': null,
@@ -1083,7 +1093,8 @@ describe('release train', () => {
       [`repos/ashlrai/phantom/compare/${head}...${sha}`]: { status: 'ahead', ahead_by: 2 },
       'repos/ashlrai/phantom/tags?per_page=100&page=1': [{ name: 'v3.30.27', commit: { sha: head } }],
       'repos/ashlrai/phantom/releases?per_page=100&page=1': [],
-      'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [{ number: 9, title: 'chore(master): release 3.30.28', head: { ref: 'release-please--master' } }],
+      'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [{ ref: 'refs/heads/release-please--master' }],
+      'repos/ashlrai/phantom/pulls?state=open&head=ashlrai%3Arelease-please--master&per_page=100&page=1': [{ number: 9, title: 'chore(master): release 3.30.28', head: { ref: 'release-please--master' } }],
       'repos/ashlrai/phantom/pulls/9': {
         number: 9, title: 'chore(master): release 3.30.28', state: 'open', merged_at: null,
         node_id: 'PR_kwDO_test', mergeable: true, mergeable_state: 'clean',
@@ -1165,7 +1176,8 @@ describe('release train', () => {
       [`repos/ashlrai/phantom/compare/${head}...${sha}`]: { status: 'ahead', ahead_by: 2 },
       'repos/ashlrai/phantom/tags?per_page=100&page=1': [{ name: 'v3.30.27', commit: { sha: head } }],
       'repos/ashlrai/phantom/releases?per_page=100&page=1': [],
-      'repos/ashlrai/phantom/pulls?state=open&per_page=100&page=1': [{ number: 9, title: 'chore(master): release 3.30.28', head: { ref: 'release-please--master' } }],
+      'repos/ashlrai/phantom/git/matching-refs/heads/release-please--': [{ ref: 'refs/heads/release-please--master' }],
+      'repos/ashlrai/phantom/pulls?state=open&head=ashlrai%3Arelease-please--master&per_page=100&page=1': [{ number: 9, title: 'chore(master): release 3.30.28', head: { ref: 'release-please--master' } }],
       'repos/ashlrai/phantom/pulls/9': {
         number: 9, title: 'chore(master): release 3.30.28', state: 'open', merged_at: null,
         node_id: 'PR_kwDO_test', mergeable: true, mergeable_state: 'clean',
