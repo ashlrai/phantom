@@ -53,6 +53,30 @@ it('ignores merge events with missing or invalid timestamps', async () => {
   expect(devin).toMatchObject({ lane: 'devin', merges: 1 });
 });
 
+it('reports zero merges only when the merge ledger is healthy', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), [
+    'id\tstatus\tpool\tat',
+    `m-1\tLAND\tdevin\t${minutesAgo(5)}`,
+    'a-1\tREADY\tcodex\t',
+  ].join('\n'));
+  const ledger = join(queueDir, 'jobs.jsonl');
+  const cases = [
+    { contents: null, state: 'missing', codex: null, total: null },
+    { contents: 'malformed\n', state: 'degraded', codex: null, total: null },
+    { contents: '', state: 'healthy', codex: 0, total: 1 },
+  ];
+  for (const { contents, state, codex, total } of cases) {
+    if (contents !== null) await writeFile(ledger, contents);
+    const report = await getLaneQueueCounts({ runsDir: root, now });
+    expect(report.sources.ledger).toBe(state);
+    expect(report.lanes).toMatchObject([
+      { lane: 'codex', merges: codex },
+      { lane: 'devin', merges: 1 },
+    ]);
+    expect(report.totals.merges).toBe(total);
+  }
+});
+
 it('counts a duplicated merge event once, by PR then by job', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'a-1', 'devin'));
   const pr = 'https://github.com/ashlrai/phantom/pull/42';
@@ -63,6 +87,42 @@ it('counts a duplicated merge event once, by PR then by job', async () => {
   ].join('\n'));
   const [devin] = (await getLaneQueueCounts({ runsDir: root, now })).lanes;
   expect(devin!.merges).toBe(2);
+});
+
+it('keeps late duplicate receipts out of the trailing-hour merge count', async () => {
+  const url = (id: number) => `https://github.com/example/phantom/pull/${id}`;
+  const receipts = [
+    { job: 'old', lane: 'devin', state: 'MERGED', prUrl: url(1), ts: minutesAgo(5), mergedAt: minutesAgo(70) },
+    { job: 'other-attempt', lane: 'claude', state: 'MERGED', prUrl: url(1), ts: minutesAgo(4) },
+    { job: 'old', lane: 'devin', state: 'MERGED', ts: minutesAgo(3) },
+    { job: 'old', lane: 'devin', state: 'MERGED', prUrl: url(2), ts: minutesAgo(2) },
+    { job: 'recent', lane: 'codex', state: 'MERGED', prUrl: url(3), ts: minutesAgo(1), mergedAt: minutesAgo(15) },
+    { job: 'recent-copy', lane: 'claude', state: 'MERGED', prUrl: url(3), ts: minutesAgo(16) },
+    { job: 'unattributed', state: 'MERGED', prUrl: url(4), mergedAt: minutesAgo(20) },
+    { job: 'unattributed-copy', lane: 'devin', state: 'MERGED', prUrl: url(4), ts: minutesAgo(19) },
+  ];
+  await writeFile(join(queueDir, 'jobs.jsonl'), receipts.reverse().map(receipt => JSON.stringify(receipt)).join('\n'));
+  await writeFile(join(queueDir, 'ready.tsv'), `id\tstatus\tpool\tat\nold\tLAND\tdevin\t${minutesAgo(5)}\n`);
+
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.lanes.map(({ lane, merges }) => ({ lane, merges }))).toEqual([
+    { lane: 'codex', merges: 1 }, { lane: 'devin', merges: 2 },
+  ]);
+  expect(report.totals.merges).toBe(3);
+});
+
+it('attributes timed merges only from duplicate receipts with usable timestamps', async () => {
+  const prUrl = 'https://github.com/example/phantom/pull/10';
+  await writeFile(join(queueDir, 'jobs.jsonl'), [
+    { lane: 'claude', state: 'MERGED', prUrl },
+    { lane: 'devin', state: 'MERGED', prUrl, ts: minutesAgo(-1) },
+    { lane: 'codex', state: 'MERGED', prUrl, ts: minutesAgo(5) },
+    { state: 'MERGED', prUrl, mergedAt: minutesAgo(10) },
+  ].map(receipt => JSON.stringify(receipt)).join('\n'));
+
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.lanes.map(({ lane, merges }) => ({ lane, merges }))).toEqual([{ lane: 'codex', merges: 1 }]);
+  expect(report.totals.merges).toBe(1);
 });
 
 it('reports unknown (null), not zero, when sources are absent', async () => {
@@ -122,6 +182,19 @@ it('measures wait from re-arrival, not the first-ever enqueue', async () => {
   // dwell; a-1's retry restarted its own clock only 10 minutes ago.
   await writeFile(join(queueDir, 'ready.tsv'), [row('READY', 'a-1', 'devin'), row('READY', 'a-3', 'devin')].join('\n'));
   expect((await getLaneQueueCounts({ runsDir: root, now })).lanes[0]!.oldestWaitSeconds).toBe(1200);
+});
+
+it.each([15, 20])('keeps the retry dwell when a departure is recorded late or at the same time (%i)', async (departureAge) => {
+  await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'a-1', 'devin'));
+  await mkdir(join(root, 'metrics'));
+  const mark = (event: string, age: number) => ({ job: 'a-1', event, ts: minutesAgo(age) });
+  const departure = mark('launch', departureAge);
+  const retry = { ...mark('launch_failed', 15), action: 'retry' };
+  const transitions = departureAge === 15 ? [departure, retry] : [retry, departure];
+  await writeFile(join(root, 'metrics', 'jobs.jsonl'), [
+    mark('enqueue', 60), ...transitions,
+  ].map(entry => JSON.stringify(entry)).join('\n'));
+  expect((await getLaneQueueCounts({ runsDir: root, now })).lanes[0]!.oldestWaitSeconds).toBe(900);
 });
 
 it('counts batch departures and retried member outcomes as queue marks', async () => {
@@ -190,8 +263,8 @@ it('prints text and JSON from the CLI and rejects bad arguments', async () => {
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   expect(await cmdFleetQueueCounts(['--root', root])).toBe(0);
   expect(log.mock.calls.map(c => String(c[0]))).toEqual([
-    'devin  ready 1  parked 0  running 0  oldest wait unknown  merges in last hour unknown',
-    'total  ready 1  parked 0  running 0  merges in last hour unknown',
+    'devin  ready 1  parked 0  running unknown  oldest wait unknown  merges in last hour unknown',
+    'total  ready 1  parked 0  running unknown  merges in last hour unknown',
     'note: merge ledger (jobs.jsonl) not found: merges are unknown.',
     'note: metrics/jobs.jsonl not found: oldest waits are unknown.',
   ]);
@@ -243,13 +316,63 @@ it('flags stale parked rows whose dependency gates are all merged', async () => 
   expect(report.totals.stale).toBe(1);
 });
 
+it('counts merges from a truncated ledger tail that covers the window', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'a-1', 'devin'));
+  // The byte cut lands inside the padding row, so the first retained event
+  // predates the merge window — the tail provably covers it even though the
+  // file itself was only partially read.
+  const pad = JSON.stringify({ event: 'launch', job: 'RQ-PAD', lane: 'devin', ts: minutesAgo(600), padding: 'x'.repeat(600) });
+  await writeFile(join(queueDir, 'jobs.jsonl'), [
+    pad,
+    JSON.stringify({ event: 'outcome', job: 'RQ-PRE', state: 'MERGED', lane: 'devin', ts: minutesAgo(120) }),
+    merge('m-in', 'devin', minutesAgo(30)),
+  ].join('\n'));
+  const report = await getLaneQueueCounts({ runsDir: root, now, ledgerBytes: 512 });
+  expect(report.lanes.find(l => l.lane === 'devin')).toMatchObject({ merges: 1 });
+  expect(report.totals.merges).toBe(1);
+  expect(report.sources.ledger).toBe('healthy');
+});
+
+it('keeps merge totals unknown when the ledger window is only partially covered', async () => {
+  await writeFile(join(queueDir, 'ready.tsv'), row('READY', 'a-1', 'devin'));
+  // The retained tail starts inside the window, so an earlier in-window
+  // merge could sit in the unread bytes — the count stays unknown, not zero.
+  await writeFile(join(queueDir, 'jobs.jsonl'), [
+    JSON.stringify({ event: 'outcome', job: 'RQ-CUT', state: 'MERGED', lane: 'devin', ts: minutesAgo(30), padding: 'x'.repeat(500) }),
+    JSON.stringify({ event: 'launch', job: 'RQ-LATE', lane: 'devin', ts: minutesAgo(15) }),
+  ].join('\n'));
+  const report = await getLaneQueueCounts({ runsDir: root, now, ledgerBytes: 512 });
+  expect(report.sources.ledger).toBe('degraded');
+  expect(report.totals.merges).toBeNull();
+});
+
 it('marks a malformed queue as degraded and keeps counts null-safe', async () => {
   await writeFile(join(queueDir, 'ready.tsv'), `${row('READY', 'a-1', 'devin')}\nthis is not a row`);
   await writeFile(join(queueDir, 'jobs.jsonl'), 'not json');
   const report = await getLaneQueueCounts({ runsDir: root, now });
   expect(report.sources.ready).toBe('degraded');
+  expect(report.totals.ready).toBe(1);
+  expect(report.notes.join(' ')).toContain('may be incomplete');
   expect(report.sources.ledger).toBe('degraded');
   expect(report.notes.some(n => n.includes('unreadable or has malformed rows'))).toBe(true);
+});
+
+it('keeps queue counts unknown when ready.tsv exists but cannot be read', async () => {
+  const readyFile = join(queueDir, 'ready.tsv');
+  await mkdir(readyFile);
+  await writeFile(join(queueDir, 'jobs.jsonl'), merge('m-1', 'devin', minutesAgo(3)));
+
+  const report = await getLaneQueueCounts({ runsDir: root, now });
+  expect(report.sources.ready).toBe('degraded');
+  expect(report.totals).toMatchObject({ ready: null, parked: null, stale: null, merges: 1 });
+  expect(report.lanes).toMatchObject([
+    { lane: 'devin', ready: null, parked: null, stale: null, merges: 1 },
+  ]);
+  await rm(readyFile, { recursive: true });
+  await writeFile(readyFile, '');
+  const empty = await getLaneQueueCounts({ runsDir: root, now });
+  expect(empty.sources.ready).toBe('healthy');
+  expect(empty.totals).toMatchObject({ ready: 0, parked: 0, stale: 0, merges: 1 });
 });
 
 it('prints blocked reasons and notes in text output', async () => {

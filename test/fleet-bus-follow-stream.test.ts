@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendBusInbox, listBusInboxAfter, type BusInboxPage } from '../src/core/fleet/bus-inbox.js';
@@ -48,7 +48,7 @@ it('streams a message appended after start and ends with a resume checkpoint (re
   const result = await pending;
   expect(result).toMatchObject({ status: 'expired', cursor: 1, delivered: 1 });
   expect(records[0]).toMatchObject({ type: 'message', cursor: 1, envelope: { id: 'late', to: 'worker-a', priority: 'P2' } });
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
 });
 
 it('delivers only exact --to matches while checkpoints advance past filtered rows', async () => {
@@ -59,7 +59,7 @@ it('delivers only exact --to matches while checkpoints advance past filtered row
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['mine']);
   expect(messages(records)[0]!.cursor).toBe(2);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('streams mail addressed under every label of the --to agent identity', async () => {
@@ -73,7 +73,7 @@ it('streams mail addressed under every label of the --to agent identity', async 
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual(['a-bare', 'a-address', 'a-alias', 'a-id']);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
   }
 });
 
@@ -94,7 +94,7 @@ it('streams channel posts addressed to a member identity, minus its own posts', 
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual(['chan-work', 'direct']);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
   }
 });
 
@@ -110,7 +110,7 @@ it('delivers only envelopes addressed to group:<channel>:* under every topic', a
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['eng-general', 'eng-alerts']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
 });
 
 it('composes --channel with --to matching', async () => {
@@ -127,13 +127,69 @@ it('composes --channel with --to matching', async () => {
   // --to worker-a sees its member room minus its own posts; --channel eng
   // then keeps only that room's traffic — the self-post and the DM drop out.
   expect(messages(records).map(row => row.envelope.id)).toEqual(['eng-1']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('rejects an invalid --channel before touching the store', async () => {
   const list = vi.fn(listBusInboxAfter);
   for (const channel of ['Eng', 'has space', 'x'.repeat(33), '-lead', 'group:eng', 'eng:general']) {
     const { records, pending } = follow({ channel }, { list });
+    const result = await pending;
+    expect(result.status).toBe('invalid');
+    expect(messages(records)).toEqual([]);
+  }
+  expect(list).not.toHaveBeenCalled();
+  expect(existsSync(join(root, 'bus-inbox'))).toBe(false);
+});
+
+it('delivers only envelopes addressed to group:<room>:<topic> carrying that topic', async () => {
+  post('eng-general', 'group:eng:general');
+  post('ops-general', 'group:ops:general');
+  post('eng-alerts', 'group:eng:alerts');
+  post('direct', 'worker-a');
+  post('eng-bare', 'group:eng');
+  post('bad-room', 'group:Eng:general');
+  post('bad-topic', 'group:eng:General');
+  post('deep', 'group:eng:general:extra');
+  const { records, pending, expire } = follow({ groupTopic: 'general' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  // One topic across every room; agent addresses, bare rooms and malformed
+  // group labels never match.
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['eng-general', 'ops-general']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 8, skipped: 0 });
+});
+
+it('composes --group-topic with --channel into one room and one topic', async () => {
+  post('eng-general', 'group:eng:general');
+  post('ops-general', 'group:ops:general');
+  post('eng-alerts', 'group:eng:alerts');
+  const { records, pending, expire } = follow({ channel: 'eng', groupTopic: 'general' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['eng-general']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('keeps --group-topic distinct from the protocol-v1 --topic', async () => {
+  post('room-mail', 'group:eng:general');
+  post('protocol-mail', 'fleet.deploy', { body: { protocol: { version: 1, kind: 'task', topic: 'fleet.deploy' } } });
+  const { records, pending, expire } = follow({ groupTopic: 'general' });
+  expire();
+  await pending;
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['room-mail']);
+  const protocol = follow({ topic: 'fleet.*' });
+  protocol.expire();
+  await protocol.pending;
+  expect(messages(protocol.records).map(row => row.envelope.id)).toEqual(['protocol-mail']);
+});
+
+it('rejects an invalid --group-topic before touching the store', async () => {
+  const list = vi.fn(listBusInboxAfter);
+  for (const groupTopic of ['Eng', 'has space', 'x'.repeat(33), '-lead', 'group:eng', 'eng:general']) {
+    const { records, pending } = follow({ groupTopic }, { list });
     const result = await pending;
     expect(result.status).toBe('invalid');
     expect(messages(records)).toEqual([]);
@@ -153,7 +209,9 @@ it('keeps channel posts out of the stream when the identity registry is unreadab
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['direct']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The channel post may be member mail once the registry reads again, so the
+  // checkpoint holds behind it instead of advancing past cursor 1.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 0, skipped: 0 });
 });
 
 it('keeps exact-label matching when the identity registry is unreadable', async () => {
@@ -165,7 +223,39 @@ it('keeps exact-label matching when the identity registry is unreadable', async 
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  // The alias-addressed row may match once the registry reads again, so the
+  // checkpoint holds at cursor 1 rather than advancing past it.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
+});
+
+it('replays alias-addressed mail on resume after a registry outage', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
+  const registryFile = join(root, 'agent-identities', 'registry.json');
+  const saved = readFileSync(registryFile, 'utf8');
+  post('first', 'agent:worker-a');
+  post('alias-work', 'wa-alias');
+  post('last', 'agent:worker-a');
+  writeFileSync(registryFile, '{invalid', { mode: 0o600 });
+  // During the outage the degraded --to match streams only literal
+  // agent:worker-a mail; the alias-addressed row holds the checkpoint at 1
+  // while the exact match after it still emits.
+  const down = follow({ to: 'agent:worker-a' });
+  down.expire();
+  const first = await down.pending;
+  expect(first.status).toBe('expired');
+  expect(messages(down.records).map(row => row.envelope.id)).toEqual(['first', 'last']);
+  expect(down.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
+  expect(first.cursor).toBe(1);
+  // After the registry recovers, resuming from that checkpoint replays the
+  // alias-addressed row the outage stream could not classify; 'last' is
+  // delivered again, the documented at-least-once cost of the held span.
+  writeFileSync(registryFile, saved, { mode: 0o600 });
+  const up = follow({ after: first.cursor, to: 'agent:worker-a' });
+  up.expire();
+  const second = await up.pending;
+  expect(second.status).toBe('expired');
+  expect(messages(up.records).map(row => row.envelope.id)).toEqual(['alias-work', 'last']);
+  expect(up.records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only envelopes citing --job while checkpoints advance past the rest', async () => {
@@ -184,7 +274,7 @@ it('delivers only envelopes citing --job while checkpoints advance past the rest
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['work-post', 'wake', 'thread-note', 'handoff']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 8 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 8, skipped: 0 });
 });
 
 it('applies --job on top of --to matching', async () => {
@@ -197,7 +287,7 @@ it('applies --job on top of --to matching', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['mine-job']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('resumes from an emitted checkpoint without redelivering messages', async () => {
@@ -225,7 +315,7 @@ it('advances checkpoints over expired retained rows (sparse cursors)', async () 
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => [row.cursor, row.envelope.id])).toEqual([[2, 'fresh']]);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('never emits a checkpoint ahead of records accepted by the output stream', async () => {
@@ -282,6 +372,27 @@ it('fails closed on unavailable, malformed or beyond-store pages without advanci
   expect(records).toEqual([]);
 });
 
+it('streams past a damaged retained row and reports the skipped coverage', async () => {
+  post('d-1'); post('d-2'); post('d-3');
+  const file = join(root, 'bus-inbox', 'messages.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+  snapshot.rows[1]!.envelope = {};
+  writeFileSync(file, JSON.stringify(snapshot));
+  // An injected strict page read still fails closed on the same store; the
+  // stream's tolerant scan skips the damaged row, counts it and keeps going.
+  const strict = collect();
+  expect(await followBusStream({ after: 0, durationMs: 250, intervalMs: 100, root },
+    { emit: strict.emit, list: listBusInboxAfter }))
+    .toMatchObject({ status: 'source-unavailable', cursor: 0, delivered: 0 });
+  const { records, pending, expire } = follow();
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(result).toMatchObject({ cursor: 3, delivered: 2, skipped: 1 });
+  expect(messages(records).map(row => [row.cursor, row.envelope.id])).toEqual([[1, 'd-1'], [3, 'd-3']]);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 1 });
+});
+
 it('retries retryable reads within the deadline and still expires cleanly', async () => {
   post('ok');
   let calls = 0;
@@ -311,11 +422,20 @@ it('bus-follow rejects invalid arguments before touching the store', async () =>
     ['--after', '0', '--duration-ms', '100', '--channel', 'x'.repeat(33), '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--channel=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--channel', 'eng', '--channel', 'ops', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'Eng', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'has space', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'x'.repeat(33), '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'group:eng', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic=', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--group-topic', 'general', '--group-topic', 'alerts', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--job', 'RQ-1', '--job', 'RQ-2', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--from', 'bad label', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from', 'bad label', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--to', 'worker-a', '--with', 'bad label', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--with', 'worker-b', '--root', root, '--json'],
+    ['--after', '0', '--duration-ms', '100', '--to', 'worker-a', '--with', 'worker-b', '--with', 'worker-c', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from=', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--exclude-from', 'worker-a', '--exclude-from', 'worker-b', '--root', root, '--json'],
     ['--after', '0', '--duration-ms', '100', '--priority', 'P9', '--root', root, '--json'],
@@ -358,7 +478,7 @@ it('emits scrubbed JSONL through the CLI and expires with a final checkpoint', a
   expect(rows[0]).toMatchObject({ type: 'message', cursor: 1, envelope: { id: 'secret-body' } });
   expect(emitted.join()).not.toContain('fake-token-value');
   expect(emitted.join()).not.toContain('FAKE0000000000000000');
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
 });
 
 it('filters the CLI stream by --job', async () => {
@@ -371,7 +491,7 @@ it('filters the CLI stream by --job', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 2 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
 });
 
 it('filters the CLI stream by --channel', async () => {
@@ -386,7 +506,22 @@ it('filters the CLI stream by --channel', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['eng-1', 'eng-2']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
+});
+
+it('filters the CLI stream by --group-topic', async () => {
+  post('eng-general', 'group:eng:general');
+  post('noise', 'worker-a');
+  post('ops-general', 'group:ops:general');
+  post('eng-alerts', 'group:eng:alerts');
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--group-topic', 'general', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['eng-general', 'ops-general']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('filters the CLI stream by --before', async () => {
@@ -401,7 +536,7 @@ it('filters the CLI stream by --before', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['old']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only envelopes from --from senders under every registered spelling', async () => {
@@ -418,7 +553,7 @@ it('delivers only envelopes from --from senders under every registered spelling'
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual(['bare', 'address', 'alias', 'id']);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
   }
 });
 
@@ -436,7 +571,7 @@ it('keeps exact-label --from matching for a case-variant agent ref', async () =>
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual(ids);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
   }
 });
 
@@ -451,7 +586,9 @@ it('keeps exact-label --from matching when the identity registry is unreadable',
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['exact']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  // The alias- and handle-sent rows may match once the registry reads again,
+  // so the checkpoint holds at cursor 1 rather than advancing past them.
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
 });
 
 it('drops envelopes sent under every registered spelling of --exclude-from', async () => {
@@ -468,7 +605,7 @@ it('drops envelopes sent under every registered spelling of --exclude-from', asy
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual(['noise', 'other']);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
   }
 });
 
@@ -484,7 +621,7 @@ it('keeps exact-label --exclude-from matching when the identity registry is unre
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['alias', 'bare', 'other']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('composes --exclude-from with --to', async () => {
@@ -498,7 +635,67 @@ it('composes --exclude-from with --to', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['kept']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
+});
+
+it('delivers only the --to/--with pairwise exchange while checkpoints advance', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a', aliases: ['wa-alias'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker-b', aliases: ['wb-alias'] }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker-c' }, { root }).status).toBe('created');
+  expect(createAgentChannel({ name: 'eng', createdBy: 'worker-a', members: ['worker-b'] }, { root }).status).toBe('created');
+  post('b-direct', 'worker-a', { from: 'agent:worker-b' });
+  post('b-address', 'agent:worker-a', { from: 'wb-alias' });
+  post('c-direct', 'worker-a', { from: 'agent:worker-c' });
+  // A member-channel post the peer sent still streams under --to worker-a,
+  // but --with keeps only the identity-addressed exchange, so it drops out.
+  post('b-channel', 'group:eng:general', { from: 'agent:worker-b' });
+  post('b-bare', 'worker-a', { from: 'worker-b' });
+  post('b-reverse', 'worker-b', { from: 'agent:worker-a' });
+  const { records, pending, expire } = follow({ to: 'worker-a', with: 'worker-b' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['b-direct', 'b-address', 'b-bare']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
+});
+
+it('rejects --with without --to as an invalid request', async () => {
+  const list = vi.fn(listBusInboxAfter);
+  for (const request of [{ with: 'worker-b' }, { with: 'worker-b', from: 'worker-a' }]) {
+    const { pending } = follow(request, { list });
+    const result = await pending;
+    expect(result.status).toBe('invalid');
+  }
+  expect(list).not.toHaveBeenCalled();
+});
+
+it('keeps exact-label --with matching when the peer resolves to no identity', async () => {
+  post('hit', 'worker-a', { from: 'worker-b' });
+  post('miss-sender', 'worker-a', { from: 'agent:worker-b' });
+  post('miss-recipient', 'worker-b', { from: 'worker-b' });
+  post('noise', 'worker-c', { from: 'worker-b' });
+  const { records, pending, expire } = follow({ to: 'worker-a', with: 'worker-b' });
+  expire();
+  const result = await pending;
+  expect(result.status).toBe('expired');
+  expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
+});
+
+it('filters the CLI stream by --with', async () => {
+  expect(registerAgentIdentity({ handle: 'worker-a' }, { root }).status).toBe('created');
+  expect(registerAgentIdentity({ handle: 'worker-b' }, { root }).status).toBe('created');
+  post('peer-dm', 'worker-a', { from: 'agent:worker-b' });
+  post('noise', 'worker-a');
+  post('peer-other', 'worker-b', { from: 'agent:worker-b' });
+  const emitted: string[] = [];
+  const code = await cmdFleetBusFollow(['--after', '0', '--duration-ms', '250', '--interval-ms', '100',
+    '--to', 'worker-a', '--with', 'worker-b', '--root', root, '--json'],
+    { emit: (json: string) => { emitted.push(json); } });
+  expect(code).toBe(0);
+  const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
+  expect(messages(rows).map(row => row.envelope.id)).toEqual(['peer-dm']);
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('filters the CLI stream by --exclude-from', async () => {
@@ -512,7 +709,7 @@ it('filters the CLI stream by --exclude-from', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['noise', 'keep']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only envelopes at --priority while checkpoints advance past the rest', async () => {
@@ -525,7 +722,7 @@ it('delivers only envelopes at --priority while checkpoints advance past the res
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['p0', 'p0-two']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('delivers only note/context envelopes carrying --thread', async () => {
@@ -539,7 +736,7 @@ it('delivers only note/context envelopes carrying --thread', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['t1-note', 't1-context']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
 });
 
 it('delivers only envelopes received at or after --since', async () => {
@@ -551,7 +748,7 @@ it('delivers only envelopes received at or after --since', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['boundary', 'new']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only envelopes received strictly before --before', async () => {
@@ -564,7 +761,7 @@ it('delivers only envelopes received strictly before --before', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['old']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('keeps only envelopes inside the [since, before) window', async () => {
@@ -580,7 +777,7 @@ it('keeps only envelopes inside the [since, before) window', async () => {
   // since is inclusive and before exclusive: w-lo sits on the lower bound,
   // w-hi on the upper, and only w-lo streams.
   expect(messages(records).map(row => row.envelope.id)).toEqual(['w-lo']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('applies --from, --priority, --thread and --since together', async () => {
@@ -594,7 +791,7 @@ it('applies --from, --priority, --thread and --since together', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
 });
 
 it('filters the CLI stream by --from, --priority, --thread and --since', async () => {
@@ -609,7 +806,7 @@ it('filters the CLI stream by --from, --priority, --thread and --since', async (
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only envelopes whose summary carries --contains while checkpoints advance', async () => {
@@ -636,7 +833,7 @@ it('delivers only envelopes whose summary carries --contains while checkpoints a
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual([...expected]);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 6, skipped: 0 });
   }
 });
 
@@ -649,7 +846,7 @@ it('composes --contains with the other bus-follow filters', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('filters the CLI stream by --contains', async () => {
@@ -663,7 +860,7 @@ it('filters the CLI stream by --contains', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit', 'hit-two']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only the envelope carrying --id while checkpoints advance past the rest', async () => {
@@ -673,7 +870,7 @@ it('delivers only the envelope carrying --id while checkpoints advance past the 
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['wanted']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only object bodies whose own inReplyTo matches --in-reply-to', async () => {
@@ -691,7 +888,7 @@ it('delivers only object bodies whose own inReplyTo matches --in-reply-to', asyn
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['reply-one', 'reply-two', 'proto-reply']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 8 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 8, skipped: 0 });
 });
 
 it('delivers only protocol-v1 bodies of --kind while v2 and plain bodies never match', async () => {
@@ -705,7 +902,7 @@ it('delivers only protocol-v1 bodies of --kind while v2 and plain bodies never m
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['task', 'task-two']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
 });
 
 it('delivers only protocol bodies whose topic matches --topic exactly or by namespace', async () => {
@@ -726,7 +923,7 @@ it('delivers only protocol bodies whose topic matches --topic exactly or by name
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual([...expected]);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
   }
 });
 
@@ -759,7 +956,7 @@ it('delivers only envelopes whose body carries the --body-kind discriminator', a
     const result = await pending;
     expect(result.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual([...expected]);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 10 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 10, skipped: 0 });
   }
 });
 
@@ -772,7 +969,7 @@ it('composes --body-kind with the other bus-follow filters', async () => {
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('delivers only work.result envelopes whose own outcome matches --result', async () => {
@@ -806,7 +1003,7 @@ it('delivers only work.result envelopes whose own outcome matches --result', asy
     const stream = await pending;
     expect(stream.status).toBe('expired');
     expect(messages(records).map(row => row.envelope.id)).toEqual([...expected]);
-    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 12 });
+    expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 12, skipped: 0 });
   }
 });
 
@@ -822,7 +1019,7 @@ it('composes --result with the other bus-follow filters', async () => {
   const stream = await pending;
   expect(stream.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('filters the CLI stream by --result', async () => {
@@ -836,7 +1033,7 @@ it('filters the CLI stream by --result', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('composes --id, --in-reply-to, --kind and --topic with the other filters', async () => {
@@ -854,7 +1051,7 @@ it('composes --id, --in-reply-to, --kind and --topic with the other filters', as
   const result = await pending;
   expect(result.status).toBe('expired');
   expect(messages(records).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5 });
+  expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 5, skipped: 0 });
 });
 
 it('rejects invalid --id, --in-reply-to, --kind and --topic before touching the store', async () => {
@@ -894,7 +1091,7 @@ it('filters the CLI stream by --kind and --topic', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 4, skipped: 0 });
 });
 
 it('filters the CLI stream by --body-kind', async () => {
@@ -908,7 +1105,7 @@ it('filters the CLI stream by --body-kind', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['hit']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('filters the CLI stream by --id and --in-reply-to', async () => {
@@ -922,7 +1119,7 @@ it('filters the CLI stream by --id and --in-reply-to', async () => {
   expect(code).toBe(0);
   const rows = emitted.map(line => JSON.parse(line) as BusFollowRecord);
   expect(messages(rows).map(row => row.envelope.id)).toEqual(['reply']);
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
 it('owns its help and dispatches through the fleet verb convention', async () => {
@@ -940,5 +1137,5 @@ it('owns its help and dispatches through the fleet verb convention', async () =>
   expect(await cmdFleet(['bus-follow', '--after', '0', '--duration-ms', '250', '--interval-ms', '100', '--root', root, '--json'])).toBe(0);
   const rows = lines.map(line => JSON.parse(line) as BusFollowRecord);
   expect(rows[0]).toMatchObject({ type: 'message', cursor: 1, envelope: { id: 'via-dispatch' } });
-  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 1 });
+  expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 1, skipped: 0 });
 });

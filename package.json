@@ -1,6 +1,6 @@
 {
   "name": "@ashlr/phantom",
-  "version": "3.30.75",
+  "version": "3.30.104",
   "description": "Phantom by AshlrAI: the open-source engineering agent workbench for CLI accounts, local models and autonomous fleets.",
   "publishConfig": {
     "access": "public"
@@ -53,6 +53,7 @@
     "docs/SIGNALS.md",
     "docs/FLEET-API.md",
     "docs/model-registry.json",
+    "docs/model-docs.json",
     "docs/CLI-AGENT-READINESS.md",
     "docs/PHANTOM-BRAND.md",
     "docs/COMPANIONS.md",

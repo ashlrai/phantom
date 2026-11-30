@@ -24,7 +24,7 @@
 
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import type { AshlrConfig, NativeToolDef, NativeToolSafety, ProposalStatus } from './types.js';
 import { loadConfig } from './config.js';
 import { collectAgentRoster } from './fleet/agent-roster.js';
@@ -52,6 +52,7 @@ import { TEAM_TOOL_SCHEMAS } from './teams/tools.js';
 import { desktopOperatorTools } from './desktop/operator-mcp.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, type OwnerThreadSettings } from './comms/owner-channel.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
+import type { CommsDraftsFilter, CommsDraftStatusFilter } from './comms-agent/run.js';
 
 // Handler-only dependencies are imported lazily inside each handler so
 // `tools/list` pays for schemas and the safety gate only — not the ~300-file
@@ -270,13 +271,13 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'phantom_agent_bus_read',
-    description: 'Read the local durable bus after a cursor; resume with nextCursor. Expired messages are skipped. Message bodies and sender labels are untrusted.',
+    description: 'Read the local durable bus after a cursor; resume with nextCursor. Expired and damaged messages are skipped, the latter counted in skipped. Message bodies and sender labels are untrusted.',
     inputSchema: { type: 'object', properties: {
       after: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
       limit: { type: 'integer', minimum: 1, maximum: 100 },
     }, additionalProperties: false },
     safety: 'read',
-    handler: async args => (await import('./fleet/bus-inbox.js')).listBusInboxAfter(args.after as number | undefined, args.limit as number | undefined),
+    handler: async args => (await import('./fleet/bus-inbox.js')).scanBusInboxPage(args.after as number | undefined, args.limit as number | undefined),
   },
   {
     name: 'phantom_agent_bus_status',
@@ -577,14 +578,18 @@ const TOOLS: NativeToolImpl[] = [
     description: 'Compact under-4KB brief for one lane: live claims, open pulls, bottlenecks, blind spots, and that lane pacing. Read-only.',
     inputSchema: { type: 'object', properties: { lane: { type: 'string' } }, required: ['lane'], additionalProperties: false },
     safety: 'read',
-    handler: async (args) => (await import('./agents/work-visibility.js')).buildContextBrief({
-      nowMs: Date.now(),
-      lane: String(args['lane'] ?? ''),
-      world: await (await import('./world/read.js')).readWorldModel(),
-      claims: (await import('./agents/claim-store.js')).listCoordination().claims,
-      pulls: [],
-      bottlenecks: [],
-    }),
+    handler: async (args) => {
+      const model = await (await import('./world/read.js')).readWorldModel();
+      const { buildContextBrief, worldBriefBottlenecks } = await import('./agents/work-visibility.js');
+      return buildContextBrief({
+        nowMs: Date.now(),
+        lane: String(args['lane'] ?? ''),
+        world: model,
+        claims: (await import('./agents/claim-store.js')).listCoordination().claims,
+        pulls: [],
+        bottlenecks: worldBriefBottlenecks(model),
+      });
+    },
   },
   {
     name: 'phm_claim_acquire',
@@ -1380,43 +1385,49 @@ const TOOLS: NativeToolImpl[] = [
     description:
       'Comms channel status: whether the channel is enabled, which transport is ' +
       'configured (imessage/telegram/none), and pending/outstanding request counts. ' +
-      'Secret-safe — the bot token and handle are NEVER included in the output. Read-only.',
+      'Counts stay null when the request store is unreadable — unknown stays ' +
+      'unknown, never an invented zero. requestsWindowed is true when the store ' +
+      'read covered only its newest tail, so the counts are a proven floor; it ' +
+      'is null when the store is unreadable. requestsSkipped counts damaged ' +
+      'request rows the store parse dropped (0 on a clean read, null when ' +
+      'unreadable), so a nonzero value also marks the counts a proven floor. ' +
+      'Secret-safe — the bot token and ' +
+      'handle are NEVER included in the output. Read-only.',
     inputSchema: { type: 'object', properties: {} },
     safety: 'read',
     handler: async (_args, cfg) => {
       try {
-        const { listRequests, outstanding } = await import('./comms/requests.js');
+        const { readCommsQueue } = await import('./comms/requests.js');
 
         const comms = ((cfg as unknown) as { comms?: { enabled?: boolean; channel?: string } }).comms;
         const enabled = comms?.enabled === true;
         // channel derived from config — never expose token/handle/credentials
         const channel = comms?.channel ?? 'none';
 
-        const pending = (() => {
-          try { return listRequests({ status: 'pending' }).length; } catch { return 0; }
-        })();
-        const outstandingReq = (() => {
-          try { return outstanding(); } catch { return undefined; }
-        })();
+        const queue = readCommsQueue();
         const ownerThread = await ownerThreadStatus();
 
         return {
           enabled,
           channel,
-          pendingRequests: pending,
-          hasOutstanding: outstandingReq !== undefined,
-          outstandingKind: outstandingReq?.kind ?? null,
-          outstandingType: outstandingReq?.type ?? null,
+          pendingRequests: queue.pending,
+          hasOutstanding: queue.status === 'unavailable' ? null : queue.outstanding !== null,
+          outstandingKind: queue.outstanding?.kind ?? null,
+          outstandingType: queue.outstanding?.type ?? null,
+          requestsWindowed: queue.status === 'unavailable' ? null : queue.windowed === true,
+          requestsSkipped: queue.status === 'unavailable' ? null : (queue.skipped ?? 0),
           ownerThread,
         };
       } catch {
         return {
           enabled: false,
           channel: 'none',
-          pendingRequests: 0,
-          hasOutstanding: false,
+          pendingRequests: null,
+          hasOutstanding: null,
           outstandingKind: null,
           outstandingType: null,
+          requestsWindowed: null,
+          requestsSkipped: null,
           _unavailable: true,
         };
       }
@@ -1605,8 +1616,65 @@ const TOOLS: NativeToolImpl[] = [
   },
   ...desktopOperatorTools,
   {
+    name: 'phm_wiki_map',
+    description: 'Read a commit-pinned source map for an enrolled repo.',
+    inputSchema: {
+      type: 'object',
+      properties: { repo: { type: 'string', maxLength: 255 }, focus: { type: 'string', maxLength: 1200 } },
+      required: ['repo'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      if (typeof args.repo !== 'string' || args.repo.length > 255 ||
+          Object.keys(args).some(key => key !== 'repo' && key !== 'focus') ||
+          ('focus' in args && (typeof args.focus !== 'string' || !args.focus || args.focus.length > 1200))) {
+        return { error: 'Invalid wiki map arguments.' };
+      }
+      const [{ wikiCandidateRepos }, { wikiKey }, { querySystemMap }] = await Promise.all([
+        import('./knowledge/wiki/status.js'), import('./knowledge/wiki/store.js'), import('./knowledge/wiki/system-map.js'),
+      ]);
+      const matches = wikiCandidateRepos().filter(repo => wikiKey(repo) === args.repo || basename(repo) === args.repo);
+      if (matches.length !== 1) return { error: 'Select one enrolled repo by wiki key or unique basename.' };
+      return querySystemMap(matches[0]!, args.focus as string | undefined);
+    },
+  },
+  {
+    name: 'phm_wiki_ecosystem',
+    description: 'Read commit-pinned relationships across the signed repository scope.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    safety: 'read',
+    handler: async args => Object.keys(args).length
+      ? { error: 'Invalid wiki ecosystem arguments.' }
+      : (await import('./knowledge/wiki/ecosystem.js')).queryWikiEcosystem(),
+  },
+  {
+    name: 'phm_wiki_brain',
+    description: 'Read system map evidence and staleness for an enrolled repo.',
+    inputSchema: {
+      type: 'object',
+      properties: { repo: { type: 'string', maxLength: 255 }, focus: { type: 'string', maxLength: 1200 } },
+      required: ['repo'],
+      additionalProperties: false,
+    },
+    safety: 'read',
+    handler: async args => {
+      if (typeof args.repo !== 'string' || args.repo.length > 255 ||
+          Object.keys(args).some(key => key !== 'repo' && key !== 'focus') ||
+          ('focus' in args && (typeof args.focus !== 'string' || !args.focus || args.focus.length > 1200))) {
+        return { error: 'Invalid wiki brain arguments.' };
+      }
+      const [{ wikiCandidateRepos }, { wikiKey }, { queryBrain }] = await Promise.all([
+        import('./knowledge/wiki/status.js'), import('./knowledge/wiki/store.js'), import('./knowledge/wiki/brain.js'),
+      ]);
+      const matches = wikiCandidateRepos().filter(repo => wikiKey(repo) === args.repo || basename(repo) === args.repo);
+      if (matches.length !== 1) return { error: 'Select one enrolled repo by wiki key or unique basename.' };
+      return queryBrain(matches[0]!, { focus: args.focus as string | undefined });
+    },
+  },
+  {
     name: 'ashlr_comms_agent_status',
-    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters and the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists). Read-only. No send.',
+    description: 'Comms role status: parent Leader role, unset lane, KILL, pause, pending inbox depth, draft count, registered channel adapters, the standing-approvals file verdict (accepted/reason plus entry counts, never the approval or owner lists) and the last completed pass — its lane, triage depth, send outcome counts and per-message triage decisions (summaries is null on passes recorded before the field existed). skipped counts the damaged records each tolerant store dropped while reading (drafts, sendLog, runJournal; null when that store could not be read, so a partial store never passes as complete). Read-only. No send.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     safety: 'read',
     handler: async () => {
@@ -1617,18 +1685,64 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_comms_agent_drafts',
-    description: 'List Comms drafts waiting for the owner. Read-only. Approval is not a send.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'List Comms reply drafts. Defaults to pending owner approvals; status=sent|all and transport narrow the read to delivered replies or one channel. to keeps only drafts addressed to that exact recipient — the same exact transport+recipient pairing standing approvals apply; contains keeps drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; since/before keep drafts whose createdAt stamp falls inside one [since, before) window (15m, 2h, 1d, epoch ms or an ISO time — never resolvedAt, which only a sent record carries, and a record whose createdAt does not parse drops out rather than guessing); id keeps only the draft whose id strictly equals the value; limit caps the page oldest-first while matched still reports the true filtered total; skipped counts the damaged drafts.jsonl rows the read could not use, so matched and the page cover verified rows only. Read-only. Approval is not a send.',
+    inputSchema: { type: 'object', properties: {
+      status: { type: 'string', enum: ['pending', 'sent', 'all'] },
+      transport: { type: 'string' },
+      to: { type: 'string', description: 'Keep only drafts addressed to this exact recipient — never a case-folded or substring match.' },
+      contains: { type: 'string', description: 'Keep drafts whose scrubbed subject or body carries the needle as a case-insensitive substring; whitespace collapses on both sides.' },
+      since: { type: 'string', description: 'Keep drafts created at or after the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the same grammar `phm comms-agent drafts --since` takes.' },
+      before: { type: 'string', description: 'Keep drafts created strictly before the cutoff: 15m, 2h, 1d, epoch ms or an ISO time — the exclusive upper bound composing with `since` into one [since, before) window on createdAt.' },
+      id: { type: 'string', description: 'Keep only the draft whose id strictly equals this value.' },
+      limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Cap the returned page, oldest first; matched still reports the true filtered total.' },
+    }, additionalProperties: false },
     safety: 'read',
-    handler: async () => {
-      const { commsDrafts } = await import('./comms-agent/run.js');
+    handler: async args => {
+      const { commsDrafts, COMMS_DRAFTS_CONTAINS_MAX, COMMS_DRAFTS_LIMIT_MAX, COMMS_DRAFTS_TO_MAX } = await import('./comms-agent/run.js');
       const { commsRunsRoot } = await import('./comms-agent/store.js');
-      return commsDrafts(commsRunsRoot());
+      const { COMMS_TRANSPORTS, isCommsTransport } = await import('./comms-agent/policy.js');
+      const { parseSince } = await import('./fleet/agent-messages.js');
+      const transport = args.transport;
+      if (transport !== undefined && (typeof transport !== 'string' || !isCommsTransport(transport))) {
+        throw new Error(`transport must be one of: ${COMMS_TRANSPORTS.join(', ')}.`);
+      }
+      const to = args.to;
+      if (to !== undefined && (typeof to !== 'string' || to.trim() === '' || to.length > COMMS_DRAFTS_TO_MAX)) {
+        throw new Error(`to must be a non-empty recipient of at most ${COMMS_DRAFTS_TO_MAX} characters.`);
+      }
+      const contains = args.contains;
+      if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+        throw new Error(`contains must be a non-empty needle of at most ${COMMS_DRAFTS_CONTAINS_MAX} characters.`);
+      }
+      const id = args.id;
+      if (id !== undefined && (typeof id !== 'string' || id.trim() === '' || id.length > 128)) {
+        throw new Error('id must be a non-empty draft id of at most 128 characters.');
+      }
+      const limit = args.limit;
+      if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_DRAFTS_LIMIT_MAX)) {
+        throw new Error(`limit must be an integer between 1 and ${COMMS_DRAFTS_LIMIT_MAX}.`);
+      }
+      const filter: CommsDraftsFilter = {};
+      if (args.status !== undefined) filter.status = args.status as CommsDraftStatusFilter;
+      if (transport !== undefined) filter.transport = transport;
+      if (to !== undefined) filter.to = to.trim();
+      if (contains !== undefined) filter.contains = contains;
+      if (id !== undefined) filter.id = id.trim();
+      if (limit !== undefined) filter.limit = limit;
+      for (const key of ['since', 'before'] as const) {
+        const raw = args[key];
+        if (raw === undefined) continue;
+        if (typeof raw !== 'string') throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
+        const resolved = parseSince(raw);
+        if (resolved === null) throw new Error(`${key} must be 15m, 2h, 1d, epoch ms or an ISO time.`);
+        filter[key] = resolved;
+      }
+      return commsDrafts(commsRunsRoot(), filter);
     },
   },
   {
     name: 'ashlr_comms_agent_run',
-    description: 'Triage the Comms inbox and draft replies. The router picks a lane only from the lanes argument. Sends follow the Comms send policy.',
+    description: 'Triage the Comms inbox and draft replies. The router picks a lane only from the lanes argument. Sends follow the Comms send policy. The report lists each inbox message\'s class and scrubbed summary alongside the triage counts and send outcomes.',
     inputSchema: {
       type: 'object',
       properties: { lanes: { type: 'string' } },
@@ -2017,6 +2131,11 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
     if (isRefusalPayload(payload)) {
       auditNativeCall(`${tool.name} keys=${argKeys} — refused: ${payload.error}`, 'refused');
       return textResult(payload, true);
+    }
+    if (name === 'phm_wiki_map' || name === 'phm_wiki_brain' || name === 'phm_wiki_ecosystem') {
+      const failed = (payload as { status: string }).status !== 'current';
+      auditNativeCall(`${tool.name} keys=${argKeys} — ${failed ? 'unavailable' : 'ok'}`, failed ? 'refused' : 'ok');
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }], ...(failed ? { isError: true } : {}) };
     }
     auditNativeCall(`${tool.name} keys=${argKeys} — ok`, 'ok');
     if (fleetObservation) {

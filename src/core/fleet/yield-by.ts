@@ -18,7 +18,7 @@ import { FILLER_ID, JOB_STOP_RATE, YIELD_MIN_LAUNCHES, yieldTally, type YieldRun
 
 export type YieldBy = 'source' | 'lane';
 export const YIELD_SOURCES = ['leader', 'core', 'cl-stream', 'guardian', 'filler', 'other'] as const;
-export type YieldSource = typeof YIELD_SOURCES[number];
+type YieldSource = typeof YIELD_SOURCES[number];
 
 /** Tags a producer is known to write, mapped to the source they count as. */
 const TAGS: Record<string, YieldSource> = {
@@ -51,7 +51,7 @@ export interface YieldByRow {
   median_minutes_to_merge: number | null;
 }
 
-export interface YieldByReport {
+interface YieldByReport {
   schema: 'jobs.yield-by.v1';
   version: 1;
   by: YieldBy;
@@ -105,7 +105,7 @@ function rank(rows: YieldByRow[]): YieldByRow[] {
     || (judged(a) ? a.merged_per_launch - b.merged_per_launch : 0) || b.launches - a.launches || a.name.localeCompare(b.name));
 }
 
-export function unknownYieldBy(by: YieldBy, hours: number): YieldByReport {
+function unknownYieldBy(by: YieldBy, hours: number): YieldByReport {
   return { schema: 'jobs.yield-by.v1', version: 1, by, window_hours: hours, known: false, launches: null, rows: [], worst: null,
     verdict: 'Job yield: unknown (job metrics file unreadable)', gaps: ['job metrics file unreadable'] };
 }

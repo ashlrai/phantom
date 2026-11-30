@@ -14,7 +14,7 @@
  * Every argument is optional and takes the same value rules the
  * `phm agents conversations` flags and the API params share, all validated
  * before any store read: `agent`, `job`, `waitingOn`, `with`, `inReplyTo`,
- * `id`, `from`, `excludeFrom`, `thread` and `bodyKind` printable routing
+ * `id`, `from`, `excludeFrom`, `to`, `thread` and `bodyKind` printable routing
  * labels (`agent` keeps threads that identity is in, resolved through the
  * server-owned registry; `waitingOn` keeps the waiting threads one agent
  * owes a reply on — its own labels or a `group:<channel>:<topic>` address
@@ -45,9 +45,10 @@
  *
  * The result is the projection untouched plus the MCP envelope metadata:
  * `source` keeps missing/unavailable honest — an unreadable store or
- * registry leaves `conversations`, `matched` and `waiting` null, never an
+ * registry leaves `conversations`, `matched`, `omitted` and `waiting` null, never an
  * invented empty thread list — `matched` reports every thread the filters
- * kept before `limit` cut the page, `waiting` counts the unfiltered
+ * kept before `limit` cut the page, `omitted` the matched threads beyond
+ * the shown page, `waiting` counts the unfiltered
  * waiting threads, `skipped` counts damaged bus rows, and each thread
  * reports its participants, scrubbed subject, message count, last
  * activity, state, waiting detail, job links, cross-links and member
@@ -66,15 +67,15 @@ import {
 } from '../core/fleet/agent-conversations.js';
 import { AGENT_MESSAGE_KINDS, parseSince, type AgentMessageKind } from '../core/fleet/agent-messages.js';
 
-/** The printable-label rule `agent`, `job`, `waitingOn`, `inReplyTo`, `id`, `from`, `excludeFrom` and `with` share. */
+/** The printable-label rule `agent`, `job`, `waitingOn`, `inReplyTo`, `id`, `from`, `excludeFrom`, `to`, `with`, `thread` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const CONVERSATION_KEYS = new Set([
   'agent', 'waiting', 'blocked', 'state', 'job', 'waitingOn', 'since', 'before', 'contains',
-  'inReplyTo', 'id', 'channel', 'priority', 'from', 'excludeFrom', 'with', 'thread', 'bodyKind',
+  'inReplyTo', 'id', 'channel', 'topic', 'priority', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind',
   'result', 'kind', 'limit',
 ]);
-const LABEL_KEYS = ['agent', 'job', 'waitingOn', 'inReplyTo', 'id', 'from', 'excludeFrom', 'with', 'thread', 'bodyKind'] as const;
+const LABEL_KEYS = ['agent', 'job', 'waitingOn', 'inReplyTo', 'id', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind'] as const;
 /** The same page cap `phm agents conversations --limit` and the API param share. */
 const CONVERSATIONS_LIMIT_MAX = 1024;
 
@@ -103,12 +104,16 @@ export interface FleetAgentConversationsArgs {
   id?: string;
   /** Keep only threads where at least one member message is addressed to `group:<channel>:*` — the shared `--channel` rule. */
   channel?: string;
+  /** Keep only threads where at least one member message is addressed to a well-formed `group:<room>:<topic>` label carrying this exact topic component — the shared `--topic` rule, composing with `channel` into one room AND one topic. */
+  topic?: string;
   /** Keep only threads where at least one member message carries this exact P0..P3 band — the shared `--priority` rule. */
   priority?: BusPriority;
   /** Keep only threads where at least one member message was sent under this agent's labels — the shared `--from` rule. */
   from?: string;
   /** Drop threads where any member message was sent under this agent's labels — the shared `--exclude-from` rule. */
   excludeFrom?: string;
+  /** Keep only threads where a member message's `to` label the addressed-to ref matches — the shared `--to` rule. */
+  to?: string;
   /** Keep only threads holding the two-way exchange `agent` and this agent name — the shared `--with` rule; needs `agent`, refused without it. */
   with?: string;
   /** Keep only threads where at least one member message declared this exact conversation bucket — a thread label, threadId, job:<id> or origin key — the shared `--thread` rule. */
@@ -180,6 +185,11 @@ export function parseFleetAgentConversationsArgs(args: Record<string, unknown>):
     if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
     parsed.channel = channel;
   }
+  const topic = args.topic;
+  if (topic !== undefined) {
+    if (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) return null;
+    parsed.topic = topic;
+  }
   const priority = args.priority;
   if (priority !== undefined) {
     if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
@@ -221,12 +231,12 @@ export type FleetAgentConversationsResult = AgentConversations & {
  * One conversation page through the shared `readAgentConversations`
  * projection — the identical read `phm agents conversations` and the API
  * endpoint run, so reply-chain grouping, identity-label matching,
- * waiting-on scope, per-filter semantics, `matched`/`waiting`/`skipped`
+ * waiting-on scope, per-filter semantics, `matched`/`omitted`/`waiting`/`skipped`
  * honesty and unavailable-source nulls can never diverge between the
  * CLI, the API and this tool. `waiting`/`blocked` map to the query's
  * `waitingOnly`/`blockedOnly` exactly as `--waiting`/`?waiting=1` do.
- * The projection's `source`, `conversations`, `matched`, `waiting` and
- * `skipped` pass through untouched — a missing or unreadable store or
+ * The projection's `source`, `conversations`, `matched`, `omitted`,
+ * `waiting` and `skipped` pass through untouched — a missing or unreadable store or
  * registry stays `missing`/`unavailable` with null counts, never an
  * invented empty thread list — under the standard MCP envelope metadata.
  */
@@ -248,9 +258,11 @@ export async function readFleetAgentConversations(
     ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
     ...(args.id === undefined ? {} : { id: args.id }),
     ...(args.channel === undefined ? {} : { channel: args.channel }),
+    ...(args.topic === undefined ? {} : { topic: args.topic }),
     ...(args.priority === undefined ? {} : { priority: args.priority }),
     ...(args.from === undefined ? {} : { from: args.from }),
     ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
+    ...(args.to === undefined ? {} : { to: args.to }),
     ...(args.with === undefined ? {} : { with: args.with }),
     ...(args.thread === undefined ? {} : { thread: args.thread }),
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),

@@ -1,11 +1,13 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { setTimeout, clearTimeout } from 'node:timers';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
+import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
 
 /**
  * Paths whose change can move the authority drift snapshots: src/ (Tier-1 roots and closure),
@@ -49,6 +51,21 @@ const CARGO_LOCK_FILE = /(?:^|\/)Cargo\.lock$/;
 const TSBUILDINFO_FILE = /\.tsbuildinfo$/;
 
 /**
+ * .json files whose own consumers parse JSON-with-comments (JSONC) — the
+ * grammar tsc applies to tsconfig and jsconfig files, VS Code applies to
+ * .vscode settings and *.code-snippets, and Deno applies to deno.json:
+ * line and block comments plus trailing commas are legal there even
+ * though strict JSON.parse rejects them. For exactly these paths the
+ * JSON check reads the normalized text normalizeJsonc produces; every
+ * other .json — package.json, manifests, schemas, registries, the PWA
+ * webmanifest and build-info records — keeps the strict grammar its
+ * consumer enforces.
+ * A name that only resembles a member (my-tsconfig.json, tsconfigfoo.json)
+ * stays strict: the segment must start with the tool's own filename.
+ */
+const JSONC_TOLERANT_FILE = /(?:^|\/)(?:tsconfig(?:\.[^/]*)?|jsconfig|deno)\.json$|(?:^|\/)\.vscode\/.*\.json$|\.code-snippets$/;
+
+/**
  * src/raycast and examples/universe-site own their toolchains: eslint.config.js
  * ignores both trees and no root tsconfig includes them, so a changed script
  * there escapes lint, typecheck and the shebang buckets — shipped authored
@@ -60,21 +77,85 @@ const DETACHED_SCRIPT_TREE = /^(?:src\/raycast|examples\/universe-site)\//;
 const DETACHED_SCRIPT_FILE = /\.(?:[cm]?[jt]sx?)$/;
 
 /**
- * contrib/router/*.ts is the Ashlr issue→PR router supervisor — operational
- * fleet machinery that dispatches, reviews and merges pull requests. It runs
- * under tsx, which transpiles without type checking, and no tsconfig project
- * covers the tree: the backend project includes only src/, the web and
- * desktop projects their own trees. ESLint's flat config still lints the
- * files, but no check ever type-checked them — SUPERVISOR.md documents a
- * manual `tsc --noEmit` invocation nothing ran on a diff. The program's only
- * reach outside the directory is src/core/authority/protected-paths.ts, and
- * a dependency bump can break it through the shared manifests, so the
- * trigger names those inputs; a new cross-boundary import must extend it.
+ * The contrib/ TypeScript surface is operational fleet machinery — the
+ * Ashlr issue→PR router supervisor and the Mac bridge's memory guard —
+ * that runs under tsx or node directly: ESLint's flat config still lints
+ * the files, but no tsconfig project covers the tree (the backend project
+ * includes only src/, the web and desktop projects their own trees) and
+ * no check ever type-checked them. verify-changed closes the hole with
+ * one tsc file-list run over the whole contrib TypeScript surface, the
+ * invocation contrib/router/SUPERVISOR.md documents.
+ *
+ * Two program boundaries feed that run:
+ *  - contrib/router keeps its documented non-recursive boundary: top-level
+ *    *.ts only — lib/ holds shell helpers and router_io.cjs (a spawned
+ *    subprocess payload, never imported) and test/ a bash suite — so
+ *    nested files are never program roots; they still join through
+ *    imports.
+ *  - Every other .ts-family file under contrib/, at any depth, is a
+ *    satellite root — today contrib/mac/memguard, the Mac bridge's memory
+ *    guard backend tests import, which sat in the same hole.
+ *
+ * The program's only reach outside contrib/ is
+ * src/core/authority/protected-paths.ts, and a dependency bump can break
+ * it through the shared manifests, so the trigger names those inputs; a
+ * new cross-boundary import must extend it. examples/ and the root
+ * configs stay outside every project on their own boundaries — each
+ * needs its own verified program before a check can claim it; test/
+ * and the repository-root files get the file-scoped check below
+ * instead, not a program.
  */
+const CONTRIB_DIR = 'contrib';
 const CONTRIB_ROUTER_DIR = 'contrib/router';
 const ROUTER_PROGRAM_FILE = /\.ts$/;
+const TS_FAMILY_FILE = /\.[cm]?tsx?$/;
 const ROUTER_SRC_BOUNDARY = 'src/core/authority/protected-paths.ts';
 const SHARED_MANIFEST_FILE = /^package(?:-lock)?\.json$/;
+
+/**
+ * The scripts/ TypeScript surface is operational tooling — fleet and
+ * evaluator scripts run through tsx (`npm run eval:memory`,
+ * `bench:memory`, `conformance:ecosystem`, ...) and the preparation
+ * evaluator .ts sources bundle into the shipped dist builtin — that no
+ * tsconfig project covers: the backend project includes only src/ and
+ * its program never sees these files, while ESLint lints them but
+ * cannot type-check. tsx transpiles without checking types, so a type
+ * error here ships silently until the script runs — exactly the hole
+ * the contrib check closed for its tree. verify-changed closes it the
+ * same way: one tsc file-list run over every .ts-family file under
+ * scripts/, at any depth, pruned only at node_modules (there is no
+ * documented non-recursive boundary like contrib/router's).
+ *
+ * The program's reach outside scripts/ is the backend src/ tree: the
+ * ~60 direct src imports pull a transitive closure of roughly 2 900 src
+ * files — most of src/core — so the trigger names the whole backend
+ * src/ boundary (the same src/(?!web-ui|raycast) prefix the backend
+ * project selects on) rather than a file list that would silently rot;
+ * a new cross-boundary import needs no trigger edit. A dependency bump
+ * can also break the program through @types, so the shared manifests
+ * join the trigger. docs/, examples/ and the root configs stay outside:
+ * scripts import no test/ module (the shipped fixture bundle rejects
+ * test/ inputs outright), and each remaining tree needs its own verified
+ * program before a check can claim it. test/ and the repository-root
+ * files get a file-scoped check instead — see testTypecheckFiles and
+ * rootTypecheckFiles below.
+ */
+const SCRIPTS_DIR = 'scripts';
+const BACKEND_SRC_FILE = /^src\/(?!web-ui\/|raycast\/)/;
+
+/**
+ * examples/ and benchmarks/ hold the last authored TypeScript trees no
+ * tsconfig project covers: the runnable agent demos, plugin samples and
+ * eval harnesses that ESLint lints but cannot type-check and that tsx
+ * transpiles without checking — the same hole the file-scoped test/
+ * check closed, so the check is file-scoped the same way (see
+ * examplesTypecheckFiles below). examples/universe-site/ stays out on
+ * the same boundary DETACHED_SCRIPT_TREE draws for src/raycast: it
+ * owns its toolchain, down to its own tsconfig.
+ */
+const EXAMPLES_DIR = 'examples';
+const BENCHMARKS_DIR = 'benchmarks';
+const EXAMPLES_OWNED_SUBTREE = 'examples/universe-site/';
 
 /**
  * Shipped .html pages embed three grammars no other check reads: classic and
@@ -96,6 +177,36 @@ const HTML_FILE = /\.html?$/i;
  * silently to every Windows install.
  */
 const POWERSHELL_FILE = /\.ps[dm]?1$/i;
+
+/**
+ * .bats files are bash plus the @test DSL: `bash -n` rejects the @test
+ * lines outright, and every bats entry point that gathers tests
+ * (`--count`, bats-exec-file) evaluates the file's top level while
+ * discovering cases, so neither is a parse-only check. The grammar step
+ * is bats' own preprocessor — a pure file-to-bash transform that never
+ * executes the suite — piped through `bash -n`, which parses the emitted
+ * bash without running it. The repo's staging suites
+ * (staging/<job>/precheck_dup_match.bats) escaped every check until this
+ * bucket existed. test/fixtures/ payloads are exempt like the html and
+ * conflict-marker checks: a fixture may intentionally embed an invalid
+ * suite as input to another test.
+ */
+const BATS_FILE = /\.bats$/i;
+
+/**
+ * Binary assets carry container grammars no text check reads: a truncated
+ * or bit-rotted PNG, JPEG, icon, font or gzip payload ships silently —
+ * browsers paint a broken image or drop the font, and eslint, every
+ * tsconfig, the shebang buckets and the per-extension parsers all skip
+ * non-text files. The extension set is the repo's shipped asset inventory
+ * plus its immediate siblings (.jpeg, .cur, .otf, .ttc, .woff): PNG and
+ * JPEG imagery, RIFF WebP, ICO/CUR icon directories, ICNS icon families,
+ * sfnt fonts (TrueType/OpenType and collections), WOFF/WOFF2 web fonts and
+ * gzip members. test/fixtures/ payloads are exempt like the bats/html/
+ * conflict-marker checks: a fixture may intentionally embed a corrupt
+ * asset as input to another test.
+ */
+const BINARY_ASSET_FILE = /\.(?:png|jpe?g|webp|ico|cur|icns|ttf|otf|ttc|woff2?|gz)$/i;
 
 /**
  * scripts/check-realio-lane-membership.mjs reads every .test.ts file under
@@ -122,6 +233,113 @@ const REALIO_LANE_INPUTS = new Set([
 const VERSE_ROUTE_FILE = /^src\/core\/verse\/.*-api\.ts$/;
 const VERSE_SYNC_IO_CHECKER = 'scripts/check-verse-sync-io.mjs';
 
+/**
+ * The Merge Gate "Check generated files" job regenerates docs/llms.txt from
+ * the docs page tree and verifies bin/ashlr's sha256 is still listed in the
+ * canonical launcher digest manifest, then fails on any drift. verify-changed
+ * runs the same read-only --check modes when a diff can stale either output,
+ * so the verdict lands locally instead of as a red gate step. The index
+ * inputs are every docs markdown page (docs/internal pages are excluded from
+ * the index but still trigger the cheap check), the index source block, the
+ * committed index itself, and the generator plus its page model. The digest
+ * inputs are the launcher bytes, the manifest and the checker.
+ */
+const LLMS_INDEX_INPUT = /^docs\/(?:.*\.md|llms-source\.txt|llms\.txt)$/;
+const LLMS_INDEX_GENERATOR = 'scripts/generate-docs-llms.mjs';
+const LLMS_INDEX_PAGE_MODEL = 'scripts/lib/docs-pages.mjs';
+const LAUNCHER_DIGEST_INPUTS = new Set([
+  'bin/ashlr',
+  'scripts/canonical-launcher-digests.json',
+  'scripts/canonical-launcher-digests.mjs',
+]);
+
+/**
+ * capabilities/generated/ is deterministic codegen output: `phm caps
+ * generate` renders every registered surface/model pair's adapter configs
+ * from capabilities/registry.v1.json through src/core/caps/ (generate,
+ * registry validation, schema, output writer, service). The committed tree
+ * is held honest by test/caps-registry.test.ts's freshness cases, which
+ * otherwise run only inside the backend suite — a diff that stales the
+ * output (a registry edit, a generator change, a hand-edited adapter) used
+ * to pass verify-changed green and fail later in CI. The same suite now
+ * runs here when a generator input or the committed output changes, so an
+ * outside agent gets the drift verdict inside the same minutes-level pass
+ * instead of a queued-suite round trip. The trigger names the registry,
+ * the whole caps module tree (dispatch.ts over-selects harmlessly), the
+ * source imports outside that tree the generator's validation reads —
+ * connectors/profile's assertMetadata, run/engine-registry's
+ * BUILTIN_ENGINE_REGISTRY and run/model-catalog's KNOWN_MODELS — and every
+ * file under capabilities/generated/ so a hand edit fails too. Deletions
+ * count: removing the registry or a generator file stales the output the
+ * same way an edit does.
+ */
+const CAPS_GENERATED_PREFIX = 'capabilities/generated/';
+const CAPS_GENERATOR_PREFIX = 'src/core/caps/';
+const CAPS_GENERATOR_INPUTS = new Set([
+  'capabilities/registry.v1.json',
+  'src/core/connectors/profile.ts',
+  'src/core/run/engine-registry.ts',
+  'src/core/run/model-catalog.ts',
+]);
+const CAPS_FRESHNESS_SUITE = 'test/caps-registry.test.ts';
+
+/**
+ * `npm run build` opens with `check:version`
+ * (`node scripts/sync-candidate-version.mjs --check`), which re-derives
+ * the candidate version from package.json and fails when any of the
+ * eleven tracked metadata files drifted: package.json,
+ * package-lock.json, desktop/package.json, the Tauri and Cargo
+ * manifests and locks, server.json, and the three docs that carry the
+ * "targets version" line. A version bump that reached only some files
+ * prints a compact drift JSON and exits 1, so every CI build job goes
+ * red while no vitest, typecheck or lint line names it — the
+ * `(version-sync)` failure shape src/core/fleet/ci-baseline.ts parses.
+ * verify-changed runs the same read-only --check when a diff can stale
+ * the sync: any tracked input, or the checker itself (a checker edit
+ * can change the verdict on an identical tree). Deletions count:
+ * removing a metadata file fails the check exactly as it fails the
+ * build. The input list mirrors the script's `files` array — keep the
+ * two in step, as ci-baseline.ts's VERSION_SYNC_INPUTS does.
+ */
+const VERSION_SYNC_FILE = 'scripts/sync-candidate-version.mjs';
+const VERSION_SYNC_INPUTS = new Set([
+  'package.json', 'package-lock.json', 'desktop/package.json',
+  'desktop/src-tauri/tauri.conf.json', 'desktop/src-tauri/Cargo.toml',
+  'desktop/src-tauri/Cargo.lock', 'server.json',
+  'desktop/README.md', 'README.md', 'docs/QUICKSTART.md',
+]);
+
+/**
+ * test/doc-facts.test.ts holds the agent-facing docs to the real CLI:
+ * every `phm`/`ashlr` invocation, verb and `--flag` a listed doc or site
+ * page shows must exist — commands and verbs come from
+ * src/cli/completions and every flag spelling is scanned across all of
+ * src/ — and the companion server list must match .mcp.json while
+ * documented `npm run` scripts must exist in package.json. Merge Gate's
+ * docs-mode selection picks the suite up when a listed doc changes (the
+ * suite names each doc path literally, so the doc-reader grep finds it)
+ * and the related-test graph selects it for src/cli/completions edits,
+ * but a flag whose last src/ spelling an unrelated edit removes stales a
+ * documented fact that no fast check names — verify-changed's docs pass
+ * ran check:docs, never this suite, so the drift surfaced only on the
+ * scheduled master run. The trigger therefore mirrors the suite's inputs:
+ * the doc pages (root and docs/ markdown, docs text sources, the site
+ * pages and site README — asset trees stay out), the two manifests, the
+ * suite itself, and every .ts/.tsx/.mjs/.js under src/ the flag scan
+ * reads. Deletions count: removing a listed doc or the last spelling of
+ * a documented flag fails the suite the same way an edit does.
+ */
+const DOC_FACTS_SUITE = 'test/doc-facts.test.ts';
+const DOC_FACTS_SRC_FILE = /^src\/.*\.(?:ts|tsx|mjs|js)$/;
+const affectsDocFacts = (path) =>
+  (path.startsWith('docs/') && /\.(?:md|txt)$/i.test(path)) ||
+  (path.startsWith('site/') && (HTML_FILE.test(path) || DOC_MARKDOWN.test(path))) ||
+  (!path.includes('/') && DOC_MARKDOWN.test(path)) ||
+  path === '.mcp.json' ||
+  path === 'package.json' ||
+  path === DOC_FACTS_SUITE ||
+  DOC_FACTS_SRC_FILE.test(path);
+
 /** Pure selection: keep deleted paths for the web decision, but never lint them. */
 export function selectChangedFiles(changedPaths, existingPaths) {
   const changed = [...new Set(changedPaths)].filter(Boolean).sort();
@@ -132,8 +350,10 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     shellFiles: changed.filter((path) => existing.has(path) && /\.sh$/.test(path)),
     perlFiles: changed.filter((path) => existing.has(path) && /\.pl$/i.test(path)),
     powershellFiles: changed.filter((path) => existing.has(path) && POWERSHELL_FILE.test(path)),
+    batsFiles: changed.filter((path) => existing.has(path) && BATS_FILE.test(path) && !path.startsWith('test/fixtures/')),
     jsonFiles: changed.filter((path) => existing.has(path) && (/\.(?:json|webmanifest)$/.test(path) || TSBUILDINFO_FILE.test(path))),
     jsonlFiles: changed.filter((path) => existing.has(path) && /\.jsonl$/.test(path)),
+    encodingFiles: changed.filter((path) => existing.has(path) && /\.(?:b64|hex)$/i.test(path)),
     xmlFiles: changed.filter((path) => existing.has(path) && /\.(?:xml|plist(?:\.in)?|svg)$/.test(path)),
     webTypecheck: changed.some((path) => path.startsWith('src/web-ui/')),
     authorityDrift: changed.some(affectsAuthorityDrift),
@@ -142,18 +362,74 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     quarantineCheck: changed.some((path) => QUARANTINE_TEST_FILE.test(path) || path === QUARANTINE_LEDGER),
     rustFiles: changed.filter((path) => existing.has(path) && /\.rs$/.test(path)),
     swiftFiles: changed.filter((path) => existing.has(path) && /\.swift$/.test(path)),
-    yamlFiles: changed.filter((path) => existing.has(path) && /\.ya?ml$/.test(path)),
+    yamlFiles: changed.filter((path) => existing.has(path) && /\.(?:ya?ml|cff)$/.test(path)),
     tomlFiles: changed.filter((path) => existing.has(path) && (/\.toml$/.test(path) || CARGO_LOCK_FILE.test(path))),
     cssFiles: changed.filter((path) => existing.has(path) && /\.css$/i.test(path)),
     snapFiles: changed.filter((path) => existing.has(path) && /\.snap$/i.test(path)),
     patchFiles: changed.filter((path) => existing.has(path) && /\.(?:patch|diff)$/i.test(path)),
     htmlFiles: changed.filter((path) => existing.has(path) && HTML_FILE.test(path) && !path.startsWith('test/fixtures/')),
+    seatbeltFiles: changed.filter((path) => existing.has(path) && /\.sb$/i.test(path)),
+    mdcFiles: changed.filter((path) => existing.has(path) && /\.mdc$/i.test(path)),
+    binaryFiles: changed.filter((path) => existing.has(path) && BINARY_ASSET_FILE.test(path) && !path.startsWith('test/fixtures/')),
     detachedScriptFiles: changed.filter((path) => existing.has(path) && DETACHED_SCRIPT_TREE.test(path) && DETACHED_SCRIPT_FILE.test(path)),
-    contribRouterTypecheck: changed.some((path) =>
-      (path.startsWith(`${CONTRIB_ROUTER_DIR}/`) && ROUTER_PROGRAM_FILE.test(path)) ||
+    contribTypecheck: changed.some((path) =>
+      (path.startsWith(`${CONTRIB_DIR}/`) && TS_FAMILY_FILE.test(path)) ||
       path === ROUTER_SRC_BOUNDARY || SHARED_MANIFEST_FILE.test(path)),
+    scriptsTypecheck: changed.some((path) =>
+      (path.startsWith(`${SCRIPTS_DIR}/`) && TS_FAMILY_FILE.test(path)) ||
+      SHARED_MANIFEST_FILE.test(path) || BACKEND_SRC_FILE.test(path)),
+    // The backend suites are the last authored TypeScript surface no
+    // check type-checked: ~6 000 .ts-family files under test/ sit outside
+    // every tsconfig project, ESLint lints but cannot type-check, and
+    // vitest transpiles without checking — so a type error in a test
+    // ships silently until it changes runtime behavior. The whole tree
+    // is too large for one file-list verdict inside the per-run budget,
+    // so the check is file-scoped like the lane lints: the changed
+    // .ts-family files themselves are the tsc roots and only diagnostics
+    // located in them fail the run; pre-existing errors in unchanged
+    // files they import print as a WARN count. Deletions carry no file
+    // to check and stay out.
+    testTypecheckFiles: changed.filter((path) =>
+      existing.has(path) && path.startsWith('test/') && TS_FAMILY_FILE.test(path)),
+    // examples/ (minus the self-toolchained universe-site subtree) and
+    // benchmarks/ are the remaining authored TypeScript no check
+    // type-checked: ESLint lints changed files but cannot type-check,
+    // no vitest lane covers them, and tsx transpiles without checking.
+    // The whole set is small but its members import the backend src/
+    // closure, so — like test/ — the check is file-scoped: the changed
+    // .ts-family files are the tsc roots and only diagnostics located
+    // in them fail the run; pre-existing errors in unchanged files they
+    // import print as a WARN count. Deletions carry no file to check
+    // and stay out.
+    examplesTypecheckFiles: changed.filter((path) =>
+      existing.has(path) && TS_FAMILY_FILE.test(path) &&
+      ((path.startsWith(`${EXAMPLES_DIR}/`) && !path.startsWith(EXAMPLES_OWNED_SUBTREE)) ||
+       path.startsWith(`${BENCHMARKS_DIR}/`))),
+    // The .ts-family files at the repository root — the vitest and
+    // vite configs that drive every lane — are the last authored
+    // TypeScript no check type-checked: every tsconfig project is
+    // rooted at a subdirectory (src/, src/web-ui/, desktop/), the
+    // tree-scoped selections above all require a directory prefix,
+    // ESLint lints changed files but cannot type-check, and vitest
+    // transpiles its configs without checking — so a type error in a
+    // lane's own config ships silently until the lane runs. The set
+    // is tiny but its members import the test/ helpers and package
+    // types, so the check is file-scoped like test/'s: the changed
+    // files are the tsc roots and only diagnostics located in them
+    // fail the run. Deletions carry no file to check and stay out.
+    rootTypecheckFiles: changed.filter((path) =>
+      existing.has(path) && TS_FAMILY_FILE.test(path) && !path.includes('/')),
     realioLaneCheck: changed.some((path) => REALIO_LANE_TEST_FILE.test(path) || REALIO_LANE_INPUTS.has(path)),
     verseSyncIoCheck: changed.some((path) => VERSE_ROUTE_FILE.test(path) || path === VERSE_SYNC_IO_CHECKER),
+    llmsIndexCheck: changed.some((path) =>
+      LLMS_INDEX_INPUT.test(path) || path === LLMS_INDEX_GENERATOR || path === LLMS_INDEX_PAGE_MODEL),
+    launcherDigestCheck: changed.some((path) => LAUNCHER_DIGEST_INPUTS.has(path)),
+    capsGeneratedCheck: changed.some((path) =>
+      path.startsWith(CAPS_GENERATED_PREFIX) ||
+      path.startsWith(CAPS_GENERATOR_PREFIX) ||
+      CAPS_GENERATOR_INPUTS.has(path)),
+    versionSyncCheck: changed.some((path) => VERSION_SYNC_INPUTS.has(path) || path === VERSION_SYNC_FILE),
+    docFactsCheck: changed.some(affectsDocFacts),
   };
 }
 
@@ -166,7 +442,17 @@ export function selectChangedFiles(changedPaths, existingPaths) {
  * real command. Only interpreters with a matching grammar step classify —
  * python, node, perl, and the POSIX shells `bash -n` parses (sh/bash/dash).
  * zsh, ksh and friends return null and stay unchecked, exactly as before.
+ *
+ * env options that take a separate argument (`-u NAME`, `-C DIR`,
+ * `--unset NAME`, `--chdir DIR`, `--argv0 ARG`) consume the following token,
+ * so without the skip the argument itself would be mistaken for the command
+ * and a `#!/usr/bin/env -u FOO node` script would classify to nothing and
+ * escape its syntax check. Attached forms (`-uFOO`, `--unset=FOO`) already
+ * arrive as one `-` token; `-S`'s payload is the command line itself, so it
+ * stays a plain option skip.
  */
+const ENV_ARG_OPTIONS = new Set(['-u', '-C', '--unset', '--chdir', '--argv0']);
+
 export function shebangInterpreter(firstLine) {
   if (typeof firstLine !== 'string' || !firstLine.startsWith('#!')) return null;
   const tokens = firstLine.slice(2).trim().split(/\s+/).filter(Boolean);
@@ -174,7 +460,15 @@ export function shebangInterpreter(firstLine) {
   let command = tokens[index] ?? '';
   if (/(^|\/)env$/.test(command)) {
     index += 1;
-    while (index < tokens.length && (tokens[index].startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index]))) index += 1;
+    while (index < tokens.length) {
+      const token = tokens[index];
+      if (token.startsWith('-')) {
+        index += ENV_ARG_OPTIONS.has(token) ? 2 : 1;
+        continue;
+      }
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) { index += 1; continue; }
+      break;
+    }
     command = tokens[index] ?? '';
   }
   const base = command.split('/').pop() ?? '';
@@ -215,6 +509,86 @@ export function selectShebangScripts(changedPaths, existingPaths, readLine) {
     if (kind) buckets[kind].push(path);
   }
   return buckets;
+}
+
+const GITHUB_SCRIPT_FILE = /^\.github\/scripts\/([^/]+)\.mjs$/;
+const GITHUB_NODE_TEST_FILE = /^\.github\/tests\/([^/]+)\.test\.mjs$/;
+const GITHUB_NODE_TEST_DIR = '.github/tests/';
+
+/**
+ * The node:test contract suites covering the changed `.github/` files,
+ * mirroring the stem rule Merge Gate's fast gate applies in
+ * .github/scripts/ci-fast-select.mjs `domainTests`: a changed
+ * `.github/scripts/<stem>.mjs` selects `.github/tests/<stem>.test.mjs`
+ * when that suite exists, and a changed top-level suite selects itself.
+ * verify-changed linted the script but never ran the suite, so a contract
+ * break surfaced only after push on the hosted gate — an outside agent's
+ * local loop had no verdict for the exact check Merge Gate enforces. The
+ * `fileExists` predicate is injected so the selection stays pure; a
+ * missing suite selects nothing and a deleted suite or script still maps
+ * (the surviving side's suite is exactly what CI would run).
+ */
+export function githubContractSuites(changedPaths, fileExists) {
+  const suites = new Set();
+  for (const path of [...new Set(changedPaths)].filter(Boolean).sort()) {
+    const script = GITHUB_SCRIPT_FILE.exec(path);
+    if (script) {
+      const suite = `${GITHUB_NODE_TEST_DIR}${script[1]}.test.mjs`;
+      if (fileExists(suite)) suites.add(suite);
+    } else if (GITHUB_NODE_TEST_FILE.test(path) && fileExists(path)) {
+      suites.add(path);
+    }
+  }
+  return [...suites].sort();
+}
+
+/**
+ * Repo `*.test.mjs` node:test suites that guard the script trees but live
+ * outside the .github/tests stem mapping: scripts/** beside the scripts,
+ * tests/** and test/** (test/contracts/ stays out — it is the opt-in
+ * Secrets contract lane whose integration suite refuses to run without
+ * PHANTOM_CONTRACT_BIN). Vitest collects only test/**, the .github
+ * contract mapping covers only .github/, and no stem convention ties a
+ * suite to one script, so without this selection the suites are orphans:
+ * written and passing, run by nothing — a script regression would reach
+ * master with no local or hosted verdict. Any change under scripts/ or
+ * .github/scripts/, or to a suite file itself, selects every suite present
+ * on disk; Merge Gate's fast gate applies the same rule in domainTests.
+ * `suites` is the caller's snapshot of the eligible `*.test.mjs` paths
+ * that exist on disk.
+ */
+const REPO_NODE_SUITE = /^(?:scripts\/(?:[^/]+\/)*[^/]+|tests\/(?:[^/]+\/)*[^/]+|test\/(?!contracts\/)(?:[^/]+\/)*[^/]+)\.test\.mjs$/;
+
+export function repoNodeTestSuites(changedPaths, suites) {
+  const changed = new Set(changedPaths.filter(Boolean));
+  const eligible = [...new Set(suites)].filter((path) => REPO_NODE_SUITE.test(path));
+  if (eligible.length === 0) return [];
+  const touched = [...changed].some((path) =>
+    path.startsWith('scripts/') || path.startsWith('.github/scripts/') || REPO_NODE_SUITE.test(path));
+  return touched ? eligible.sort() : [];
+}
+
+/** Eligible repo `*.test.mjs` paths present on disk (posix-separated), for repoNodeTestSuites. */
+function listRepoNodeTestSuites(root) {
+  const suites = [];
+  for (const dir of ['scripts', 'tests', 'test']) {
+    const base = join(root, dir);
+    let names;
+    try {
+      names = readdirSync(base, { recursive: true });
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (!name.endsWith('.test.mjs')) continue;
+      const rel = `${dir}/${name.split(sep).join('/')}`;
+      if (!REPO_NODE_SUITE.test(rel)) continue;
+      try {
+        if (statSync(join(base, name)).isFile()) suites.push(rel);
+      } catch { /* the entry vanished between listing and stat */ }
+    }
+  }
+  return suites.sort();
 }
 
 /**
@@ -293,6 +667,37 @@ export function selectConflictScanFiles(changedPaths, existingPaths) {
 }
 
 /**
+ * Editor and patch leftovers whose trailing token claims no grammar: the
+ * file's real extension already named its type, so ESLint, every syntax
+ * bucket and the test collectors all skip the name — a committed
+ * `foo.test.ts-E` sits beside the live suite vitest never sees, and
+ * `docs/CLI-REFERENCE.md.backup` beside the doc it copies. The class:
+ * `.orig`/`.rej` from patch(1) and merge tools, `.bak`/`.backup`/`.save`
+ * editor copies, vim `.swp`/`.swo`/`.swn` swaps, `.tmp`/`.temp`/`.old`
+ * scratch renames, a trailing `~`, and the `<ext>-<letter><digits>` tag
+ * (`foo.ts-E`, `foo.md-W2`). `git ls-files` shows the class is otherwise
+ * empty in this repo, and .gitignore's lone `*.bak` rule cannot stop a
+ * force-added or bridge-committed file. `test/fixtures/` payloads are
+ * exempt — a fixture may legitimately carry a `.orig`/`.rej` name as tool
+ * input — and deletions pass: removing a stray is the fix, not the
+ * offense. The `-[a-z]` clause requires a dotted extension before it, so
+ * extensionless names like `plan-E` stay untouched.
+ */
+const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old)|~|\.[^/.]+-[a-z]\d*)$/i;
+const STRAY_BACKUP_EXEMPT = /^test\/fixtures\//;
+
+/**
+ * Bucket changed, existing files whose names are editor/patch leftovers.
+ * Name-scoped like selectConflictScanFiles: every changed path still on
+ * disk is a candidate, deduped and sorted.
+ */
+export function strayBackupFiles(changedPaths, existingPaths) {
+  const existing = new Set(existingPaths);
+  return [...new Set(changedPaths)].filter(Boolean).sort()
+    .filter((path) => existing.has(path) && !STRAY_BACKUP_EXEMPT.test(path) && STRAY_BACKUP_FILE.test(path));
+}
+
+/**
  * Git writes unresolved-conflict markers at column 0 only: `<<<<<<<` and
  * `>>>>>>>` (each optionally carrying a label) plus the diff3 `|||||||`
  * base marker. `=======` is deliberately absent — a seven-equals line is a
@@ -367,11 +772,141 @@ export function masterMergeBase(root, exec = execFileSync) {
   return exec('git', ['merge-base', 'HEAD', 'origin/master'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
+/**
+ * Merge-base recovery for clones that never fetched enough history. A
+ * single-branch clone has no `origin/master` ref at all, and a shallow clone
+ * of a topic branch keeps a grafted boundary that shares no commit with
+ * master until both sides deepen — either way `git merge-base` fails and the
+ * run would degrade to checking only uncommitted work. The heal fetches only
+ * what the merge-base needs: the master tracking ref (written explicitly so
+ * narrow configured refspecs cannot skip it), then staged `--deepen` of the
+ * remote branches on HEAD's truncated ancestry. Returns the base sha, or null
+ * when the clone still cannot reach one — unrelated histories, an unreachable
+ * remote, or a fork point deeper than the last stage all degrade to the
+ * caller's status-mode fallback exactly as before.
+ */
+/** Refspec that always writes the master tracking ref, whatever the clone's configured refspec. */
+const HEAL_MASTER_REF = '+refs/heads/master:refs/remotes/origin/master';
+/** First deepen is absolute commits-from-tip; it must exceed the clone's current depth to extend, never shorten. */
+const HEAL_MIN_DEPTH = 400;
+const HEAL_MAX_DEPTH = 12000;
+const HEAL_GROWTH = 5;
+const HEAL_STAGES = 3;
+/** Bound on each heal fetch; a stalled remote must not hang verification for long. */
+const HEAL_FETCH_TIMEOUT_MS = 180_000;
+/** Remote branches one heal may deepen alongside master; keeps a pathological ref set bounded. */
+const HEAL_MAX_REFSPECS = 8;
+
+/** One git probe for the heal: trimmed stdout, or null on any failure (non-zero exit, timeout, spawn error). */
+function healGit(exec, root, args) {
+  try {
+    const out = exec('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const trimmed = typeof out === 'string' ? out.trim() : '';
+    return trimmed === '' ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One heal fetch. Fetch progress stays on stderr so a slow deepen is visible;
+ * returns 'ok', 'fail' or 'timeout' so the caller can stop spending time on a
+ * remote that already proved it cannot answer in time.
+ */
+function healFetch(exec, root, args) {
+  try {
+    exec('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: HEAL_FETCH_TIMEOUT_MS });
+    return 'ok';
+  } catch (err) {
+    const killed = !!err && typeof err === 'object'
+      && (err.killed === true || err.code === 'ETIMEDOUT' || err.signal === 'SIGTERM' || err.signal === 'SIGKILL');
+    return killed ? 'timeout' : 'fail';
+  }
+}
+
+/**
+ * Branch names on origin whose history carries HEAD's truncated ancestry:
+ * HEAD's upstream when it points at origin, then the remote branches
+ * containing each shallow boundary commit reachable from HEAD (the grafted
+ * tips `git rev-list --max-parents=0` exposes). Master is excluded — the
+ * caller always adds it — and the list stays capped so a many-branch clone
+ * cannot turn the heal into a whole-repo fetch.
+ */
+function healBranchNames(root, exec) {
+  const names = [];
+  const seen = new Set(['master']);
+  const push = (name) => {
+    if (name && !seen.has(name) && names.length < HEAL_MAX_REFSPECS - 1) {
+      seen.add(name);
+      names.push(name);
+    }
+  };
+  const upstream = healGit(exec, root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']);
+  if (upstream !== null && upstream.startsWith('origin/')) push(upstream.slice('origin/'.length));
+  const bases = (healGit(exec, root, ['rev-list', '--max-parents=0', 'HEAD']) ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^[0-9a-f]{40}$/.test(line))
+    .slice(0, 4);
+  for (const sha of bases) {
+    const containing = healGit(exec, root, ['branch', '-r', '--contains', sha]) ?? '';
+    for (const line of containing.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('origin/') || trimmed.includes(' -> ')) continue;
+      push(trimmed.slice('origin/'.length));
+    }
+  }
+  return names;
+}
+
+/**
+ * Attempt to reach a merge-base the clone never fetched: ensure the master
+ * tracking ref exists, then in a shallow clone deepen master plus the remote
+ * branches on HEAD's ancestry in growing absolute-depth stages until the fork
+ * point is reachable. Never throws; every failure degrades to null so the
+ * caller falls back to status mode.
+ */
+export function healedMergeBase(root, exec = execFileSync) {
+  try {
+    const shallow = healGit(exec, root, ['rev-parse', '--is-shallow-repository']) === 'true';
+    const hasMaster = healGit(exec, root, ['rev-parse', '--verify', '--quiet', 'origin/master^{commit}']) !== null;
+    if (!shallow && hasMaster) return null;
+    if (!shallow) {
+      // A complete clone missing only the tracking ref — the single-branch case.
+      if (healFetch(exec, root, ['fetch', '--no-tags', 'origin', HEAL_MASTER_REF]) === 'timeout') return null;
+      return healGit(exec, root, ['merge-base', 'HEAD', 'origin/master']);
+    }
+    const refspecs = [HEAL_MASTER_REF, ...healBranchNames(root, exec).map((name) => `+refs/heads/${name}:refs/remotes/origin/${name}`)];
+    // --deepen is absolute commits-from-tip and can shorten a ref already
+    // deeper than the requested depth, so stage one must clear the deepest
+    // known side — HEAD's chain and master's — not just HEAD's.
+    const depthNow = Math.max(
+      Number.parseInt(healGit(exec, root, ['rev-list', '--count', 'HEAD']) ?? '0', 10) || 0,
+      hasMaster ? Number.parseInt(healGit(exec, root, ['rev-list', '--count', 'origin/master']) ?? '0', 10) || 0 : 0,
+    );
+    let depth = Math.max(HEAL_MIN_DEPTH, depthNow + HEAL_MIN_DEPTH);
+    for (let stage = 0; stage < HEAL_STAGES; stage += 1) {
+      const fetched = healFetch(exec, root, ['fetch', '--no-tags', `--deepen=${depth}`, 'origin', ...refspecs]);
+      const base = healGit(exec, root, ['merge-base', 'HEAD', 'origin/master']);
+      if (base !== null) return base;
+      if (fetched === 'timeout') return null;
+      const next = Math.min(depth * HEAL_GROWTH, HEAL_MAX_DEPTH);
+      if (next === depth) return null;
+      depth = next;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** Without shared history, verify only this worker's index and working tree. */
 export function verificationBase(root, exec = execFileSync) {
   try {
     return { base: masterMergeBase(root, exec), mode: 'merge-base' };
   } catch {
+    const healed = healedMergeBase(root, exec);
+    if (healed !== null) return { base: healed, mode: 'merge-base' };
     const git = (...args) => exec('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     return { base: git('rev-parse', '--verify', 'HEAD^{commit}'), mode: 'status' };
   }
@@ -627,6 +1162,196 @@ export function runNodeSyntaxCheck(root, files, spawn = spawnSync) {
 }
 
 /**
+ * bats-preprocess locations relative to an install root, matching the
+ * upstream/Homebrew `libexec/bats-core/` layout and distro `lib/bats-core/`
+ * repackaging. The preprocessor sources `$BATS_ROOT/$BATS_LIBDIR/bats-core/
+ * common.bash`, so the returned root is always the ancestor that owns the
+ * `lib/bats-core/` library tree.
+ */
+const BATS_PREPROCESS_LOCATIONS = [
+  'libexec/bats-core/bats-preprocess',
+  'lib/bats-core/bats-preprocess',
+];
+
+/**
+ * Locate bats' file-to-bash preprocessor beside the `bats` binary on PATH.
+ * Install layouts differ (Homebrew's versioned Cellar path behind a bin/
+ * symlink, a source checkout's libexec/, a distro lib/), so the search
+ * realpaths the PATH entry and walks its ancestors for either documented
+ * location; the nearest ancestor wins. Returns { path, root } or null when
+ * no candidate exists — the caller reports that as SKIP, never a failure.
+ */
+export function batsPreprocessPath(pathEnv = process.env.PATH) {
+  for (const dir of String(pathEnv ?? '').split(delimiter)) {
+    if (dir === '') continue;
+    const entry = join(dir, 'bats');
+    try {
+      if (!statSync(entry).isFile()) continue;
+    } catch {
+      continue;
+    }
+    let resolved;
+    try {
+      resolved = realpathSync(entry);
+    } catch {
+      resolved = entry;
+    }
+    let ancestor = dirname(resolved);
+    for (let depth = 0; depth < 8; depth += 1) {
+      for (const location of BATS_PREPROCESS_LOCATIONS) {
+        const candidate = join(ancestor, location);
+        try {
+          if (statSync(candidate).isFile()) return { path: candidate, root: ancestor };
+        } catch { /* keep walking ancestors */ }
+      }
+      const parent = dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+  }
+  return null;
+}
+
+/**
+ * Probe for a working bats and its preprocessor. `bats --version` proves the
+ * runner exists; batsPreprocessPath proves the parse-only transform the
+ * check needs is installed beside it. Either absence prints SKIP.
+ */
+export function batsPreflight(spawn = spawnSync, pathEnv = process.env.PATH) {
+  const probe = spawn('bats', ['--version'], { encoding: 'utf8', timeout: 15000 });
+  if (probe.error || probe.signal || probe.status !== 0) {
+    return { ok: false, reason: 'bats is unavailable or did not run; changed .bats files cannot be syntax-checked locally' };
+  }
+  const preprocess = batsPreprocessPath(pathEnv);
+  if (preprocess === null) {
+    return { ok: false, reason: 'bats is installed but bats-preprocess was not found beside it; changed .bats files cannot be syntax-checked locally' };
+  }
+  return { ok: true, preprocess };
+}
+
+/**
+ * Syntax-check changed .bats files by running bats' own preprocessor — a
+ * pure text transform that never executes the suite — and parsing the
+ * emitted bash with `bash -n`. One file at a time keeps the diagnostic
+ * pointed at the failing path, matching the perl/node/powershell checks.
+ * BATS_ROOT/BATS_LIBDIR point the preprocessor at the library tree beside
+ * the resolved install, and CHECK_BATS_COMMENT_COMMANDS applies the same
+ * tag validation bats-exec-file enables, so an invalid `# bats test_tags=`
+ * comment fails exactly as it would under `bats` itself.
+ */
+export function runBatsSyntaxCheck(root, files, preprocess, spawn = spawnSync) {
+  for (const path of files) {
+    // bash runs the preprocessor explicitly: the script is bash by contract
+    // (bats itself cannot run without it) and this never depends on the
+    // install's exec bits.
+    const transformed = spawn('bash', [preprocess.path, `./${path}`], {
+      cwd: root, encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, BATS_ROOT: preprocess.root, BATS_LIBDIR: 'lib', CHECK_BATS_COMMENT_COMMANDS: '1' },
+    });
+    if (transformed.error || transformed.signal || transformed.status !== 0) {
+      if (transformed.stdout) console.log(transformed.stdout.trimEnd());
+      if (transformed.stderr) console.error(transformed.stderr.trimEnd());
+      if (transformed.error) console.error(transformed.error.message);
+      console.log(`FAIL bats syntax check: ${path}`);
+      return false;
+    }
+    const parsed = spawn('bash', ['-n'], {
+      cwd: root, encoding: 'utf8', timeout: 120000, input: transformed.stdout,
+    });
+    if (parsed.error || parsed.signal || parsed.status !== 0) {
+      if (parsed.stdout) console.log(parsed.stdout.trimEnd());
+      if (parsed.stderr) console.error(parsed.stderr.trimEnd());
+      if (parsed.error) console.error(parsed.error.message);
+      console.log(`FAIL bats syntax check: ${path}`);
+      return false;
+    }
+  }
+  console.log('PASS bats syntax check');
+  return true;
+}
+
+/**
+ * Reduce JSONC text to the strict JSON JSON.parse reads: drop a leading
+ * BOM, line and block comments, and commas that only precede a closing
+ * brace or bracket. String literals — escapes included — pass through
+ * verbatim, so "http://x" and ",}" inside quotes survive. A comma is
+ * dropped only when the last significant character emitted is not one of
+ * `{`, `[`, `:` or `,` itself, so `[,]`, `{,}` and `[1,,]` still fail
+ * instead of being silently repaired into valid JSON. Parse-error
+ * positions in the result refer to the normalized text, which stays
+ * line-aligned because comments are removed without touching newlines.
+ */
+export function normalizeJsonc(text) {
+  const source = typeof text === 'string' ? text : String(text);
+  // Pass 1: strip a leading BOM and every comment, copying string
+  // literals whole so comment markers inside them are never seen.
+  let stripped = '';
+  let i = source.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const n = source.length;
+  while (i < n) {
+    const c = source[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < n) {
+        const d = source[j];
+        if (d === '\\') { j += 2; continue; }
+        if (d === '"') { j += 1; break; }
+        j += 1;
+      }
+      stripped += source.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (c === '/' && source[i + 1] === '/') {
+      const newline = source.indexOf('\n', i + 2);
+      i = newline === -1 ? n : newline;
+      continue;
+    }
+    if (c === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end === -1 ? n : end + 2;
+      continue;
+    }
+    stripped += c;
+    i += 1;
+  }
+  // Pass 2: drop trailing commas — a comma whose next non-space character
+  // closes the container AND which follows a completed value.
+  let out = '';
+  let lastSignificant = '';
+  i = 0;
+  const m = stripped.length;
+  while (i < m) {
+    const c = stripped[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < m) {
+        const d = stripped[j];
+        if (d === '\\') { j += 2; continue; }
+        if (d === '"') { j += 1; break; }
+        j += 1;
+      }
+      out += stripped.slice(i, j);
+      lastSignificant = '"';
+      i = j;
+      continue;
+    }
+    if (c === ',') {
+      let j = i + 1;
+      while (j < m && /\s/.test(stripped[j])) j += 1;
+      if ((stripped[j] === '}' || stripped[j] === ']') && !'{[,:'.includes(lastSignificant)) {
+        i += 1;
+        continue;
+      }
+    }
+    out += c;
+    if (!/\s/.test(c)) lastSignificant = c;
+    i += 1;
+  }
+  return out;
+}
+
+/**
  * Strict-parse changed .json, .webmanifest and .tsbuildinfo files with
  * JSON.parse — the same grammar tscCachePaths already applies to
  * tsconfig.json and sync-plan's checkSyntax applies to fleet machinery,
@@ -635,15 +1360,21 @@ export function runNodeSyntaxCheck(root, files, spawn = spawnSync) {
  * incremental-build record is written in — so a failure is a real break
  * for package.json, manifests, schemas, registries, the PWA manifest the
  * web UI ships and tracked build-info files like
- * src/web-ui/tsconfig.minimal.tsbuildinfo. No external interpreter is
- * needed, so unlike the Python and shell checks there is no preflight or
- * SKIP path; every failing path is named with its parse error.
+ * src/web-ui/tsconfig.minimal.tsbuildinfo. Files whose own tool parses
+ * JSON-with-comments instead — tsconfig and jsconfig files, deno.json,
+ * .vscode *.json and *.code-snippets (JSONC_TOLERANT_FILE) — are normalized by
+ * normalizeJsonc first, so a legal comment or trailing comma in one of
+ * those configs no longer fails a file tsc or the editor accepts. No
+ * external interpreter is needed, so unlike the Python and shell checks
+ * there is no preflight or SKIP path; every failing path is named with
+ * its parse error.
  */
 export function runJsonSyntaxCheck(root, files, read = readFileSync) {
   const failures = [];
   for (const path of files) {
     try {
-      JSON.parse(read(resolve(root, path), 'utf8'));
+      const text = read(resolve(root, path), 'utf8');
+      JSON.parse(JSONC_TOLERANT_FILE.test(path) ? normalizeJsonc(text) : text);
     } catch (error) {
       failures.push(`${path}: ${error.message}`);
     }
@@ -700,6 +1431,81 @@ export function runJsonlSyntaxCheck(root, files, read = readFileSync) {
     return false;
   }
   console.log('PASS jsonl syntax check');
+  return true;
+}
+
+/**
+ * The .b64 payload — ASCII whitespace removed, since Node's base64
+ * decoder skips it and the corpus wraps long payloads across lines —
+ * must be canonical base64: the fixture readers Buffer.from(...,
+ * 'base64') the file and the strictest assert the decode re-encodes to
+ * the same text, so a payload that only decodes leniently — stray
+ * characters the decoder skips, missing padding, non-canonical trailing
+ * bits — fails the same way here. Each violated rule is named; an empty
+ * payload is a failure too (the file carries no record).
+ */
+function base64PayloadFailure(compact) {
+  if (compact === '') return 'the payload is empty';
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return 'contains characters outside the canonical base64 alphabet';
+  if (compact.length % 4 !== 0) return 'length is not a multiple of 4 characters';
+  if (Buffer.from(compact, 'base64').toString('base64') !== compact) {
+    return 'does not round-trip: decoding and re-encoding changes the text';
+  }
+  return null;
+}
+
+/**
+ * The trimmed .hex payload must be an even-length run of hexadecimal
+ * digits — the whole-byte encoding Buffer.from(..., 'hex') readers apply.
+ * Node's hex decoder stops silently at the first non-hex pair, so an
+ * invalid character or an odd length would decode to truncated bytes
+ * without any reader error; the grammar check fails it here instead.
+ * What the bytes mean (the current fixtures are UTF-8 JSON) is the
+ * consumer's contract, not the file format's, so it stays unchecked.
+ */
+function hexPayloadFailure(compact) {
+  if (compact === '') return 'the payload is empty';
+  if (!/^[0-9a-fA-F]+$/.test(compact)) return 'contains characters outside the hexadecimal alphabet';
+  if (compact.length % 2 !== 0) return 'length is odd — hex encodes whole bytes';
+  return null;
+}
+
+/**
+ * Encoded-payload check for changed .b64 and .hex files — the repo's
+ * encoded fixture corpora (.b64 payloads under test/fixtures and the
+ * workplan receipt fixtures), the only structured file types no other
+ * grammar step reads. .b64 holds base64 text, line-wrapped where long —
+ * the decoder skips ASCII whitespace, so the check strips it and then
+ * requires the canonical form (the decode re-encodes to itself). .hex
+ * holds a contiguous even-length hexadecimal run — the hex decoder
+ * stops at the first non-hex byte, so whitespace there is corruption,
+ * not wrapping. Like the .jsonl check there is no preflight or SKIP
+ * path; the check needs no external tool. Each failing path is named
+ * with the rule it broke.
+ */
+export function runEncodedPayloadCheck(root, files, read = readFileSync) {
+  const failures = [];
+  for (const path of files) {
+    let text;
+    try {
+      text = read(resolve(root, path), 'utf8');
+    } catch (error) {
+      failures.push(`${path}: ${error.message}`);
+      continue;
+    }
+    if (/\.b64$/i.test(path)) {
+      const failure = base64PayloadFailure(text.replace(/[ \t\r\n\f\v]+/g, ''));
+      if (failure !== null) failures.push(`${path}: ${failure}`);
+    } else {
+      const failure = hexPayloadFailure(text.trim());
+      if (failure !== null) failures.push(`${path}: ${failure}`);
+    }
+  }
+  if (failures.length) {
+    for (const failure of failures) console.error(`FAIL encoded payload check: ${failure}`);
+    return false;
+  }
+  console.log('PASS encoded payload check');
   return true;
 }
 
@@ -813,14 +1619,15 @@ export function runSwiftSyntaxCheck(root, files, spawn = spawnSync) {
 }
 
 /**
- * .yaml/.yml and .toml files — GitHub workflows, dependabot, codecov,
+ * .yaml/.yml, .cff and .toml files — GitHub workflows, dependabot, codecov,
  * socket, the pnpm workspace and lock manifests, agent-network, lexicon
- * and cliff configs, Cargo.toml — are consumed by parsers a text diff can
- * never prove. `yaml` and `smol-toml` are already bundled dependencies, so
- * the grammar steps use the same parsers the codebase itself ships, but
- * they run in a child node process: a top-level import here would keep
- * this script from loading at all when node_modules is absent, while the
- * preflight reports that case as SKIP like the ESLint and docs checks.
+ * and cliff configs, CITATION.cff, Cargo.toml — are consumed by parsers a
+ * text diff can never prove. `yaml` and `smol-toml` are already bundled
+ * dependencies, so the grammar steps use the same parsers the codebase
+ * itself ships, but they run in a child node process: a top-level import
+ * here would keep this script from loading at all when node_modules is
+ * absent, while the preflight reports that case as SKIP like the ESLint
+ * and docs checks.
  * Bare specifiers resolve against the spawned cwd (the repo root), which
  * is where npm ci and install:worktree place the packages.
  */
@@ -859,7 +1666,7 @@ for (const path of process.argv.slice(1)) {
 process.exit(failed ? 1 : 0);
 `;
 
-/** Syntax-check changed .yaml/.yml files with the bundled yaml parser; false on any parse failure. */
+/** Syntax-check changed .yaml/.yml/.cff files with the bundled yaml parser; false on any parse failure. */
 export function runYamlSyntaxCheck(root, files, spawn = spawnSync) {
   const result = spawn(process.execPath, ['--input-type=module', '-e', YAML_SYNTAX_CHECK, ...files], {
     cwd: root, encoding: 'utf8', timeout: 120000,
@@ -872,6 +1679,67 @@ export function runYamlSyntaxCheck(root, files, spawn = spawnSync) {
     return false;
   }
   console.log('PASS yaml syntax check');
+  return true;
+}
+
+/**
+ * `.mdc` files are agent rule files (Cursor rules under .cursor/rules/)
+ * whose optional YAML frontmatter — the `---` fenced block the rule
+ * loader reads for description/globs/alwaysApply — no other gate step
+ * parses: eslint's JS/TS globs, the markdown docs check's curated list and
+ * every tsconfig skip them, and the markdown body itself has no grammar
+ * worth a step. A file that opens with a `---` line promises frontmatter:
+ * an unterminated fence or a block the yaml parser rejects fails here,
+ * the same rejection the loader's own YAML read applies. Files without a
+ * leading fence are plain markdown and pass untouched. The child shares
+ * the yaml package and its SKIP preflight with the .yaml/.yml/.cff check.
+ */
+const MDC_SYNTAX_CHECK = `import { readFileSync } from 'node:fs';
+import pkg from 'yaml';
+const { parseAllDocuments } = pkg;
+const firstLine = (error) => String(error && error.message ? error.message : error).split('\\n')[0];
+const FENCE = /^---[ \\t]*$/;
+const CLOSE = /^(?:---|\\.\\.\\.)[ \\t]*$/;
+let failed = false;
+for (const path of process.argv.slice(1)) {
+  const errors = [];
+  try {
+    const lines = readFileSync(path, 'utf8').replace(/^\\uFEFF/, '').split('\\n').map((line) => line.replace(/\\r$/, ''));
+    if (FENCE.test(lines[0] ?? '')) {
+      let close = -1;
+      for (let index = 1; index < lines.length; index += 1) {
+        if (CLOSE.test(lines[index] ?? '')) { close = index; break; }
+      }
+      if (close === -1) {
+        errors.push(new Error('unterminated frontmatter fence'));
+      } else {
+        const frontmatter = lines.slice(1, close).join('\\n');
+        for (const doc of parseAllDocuments(frontmatter)) errors.push(...doc.errors);
+      }
+    }
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const error of errors.slice(0, 8)) console.error(path + ': ' + firstLine(error));
+  if (errors.length > 8) console.error(path + ': ' + (errors.length - 8) + ' more errors');
+  if (errors.length) failed = true;
+}
+process.exit(failed ? 1 : 0);
+`;
+
+/** Syntax-check changed .mdc agent-rule files' YAML frontmatter; false on any parse failure. */
+export function runMdcSyntaxCheck(root, files, spawn = spawnSync) {
+  const result = spawn(process.execPath, ['--input-type=module', '-e', MDC_SYNTAX_CHECK, ...files], {
+    cwd: root, encoding: 'utf8', timeout: 120000,
+  });
+  if (result.status !== 0) {
+    if (result.stdout) console.log(result.stdout.trimEnd());
+    if (result.stderr) console.error(result.stderr.trimEnd());
+    if (result.error) console.error(result.error.message);
+    console.log('FAIL mdc frontmatter syntax check');
+    return false;
+  }
+  console.log('PASS mdc frontmatter syntax check');
   return true;
 }
 
@@ -998,6 +1866,521 @@ export function runSnapSyntaxCheck(root, files, read = readFileSync) {
     return false;
   }
   console.log('PASS snap syntax check');
+  return true;
+}
+
+/**
+ * `.sb` files are macOS Seatbelt (SBPL) sandbox profiles — the GATES-v3
+ * confinement boundary the fleet lanes run under (contrib/mac/
+ * host-integration/*.sb, contrib/mac/sandbox/*.sb). sandbox-exec compiles a
+ * profile at launch; a truncated or garbled one fails inside the launcher,
+ * far from the edit that broke it, and no other gate step reads the
+ * grammar: eslint's JS/TS globs, every tsconfig include, the shebang
+ * buckets and the per-extension parsers all skip it. The language is
+ * s-expressions — `(version 1)`, `(allow file-read* (subpath "..."))`,
+ * `(deny ...)`, `(define (wp n) ...)`, `(require-all ...)`, regex literals
+ * `#"..."` and `;` comments — so the grammar step here is a structural
+ * parse: balanced parentheses, terminated string and regex literals, and
+ * every top-level form a proper list headed by an atom. Operation names
+ * and filter semantics stay unchecked on purpose — SBPL grows new
+ * operations and a whitelist would reject valid future profiles; what
+ * sandbox-exec's own reader rejects first is exactly what this catches.
+ * Like the snap check the parse runs in-process, so there is no preflight
+ * or SKIP path.
+ */
+const SEATBELT_MAX_DEPTH = 1000;
+
+/** First structural error in SBPL text as {line, column, message}, or null. Never throws. */
+function seatbeltSyntaxError(text) {
+  const tokens = [];
+  let i = 0;
+  let line = 1;
+  let column = 1;
+  const length = text.length;
+  const space = (c) => c === ' ' || c === '\t' || c === '\r' || c === '\f' || c === '\v' || c === '\n';
+  while (i < length) {
+    const ch = text[i];
+    if (ch === '\n') { line += 1; column = 1; i += 1; continue; }
+    if (space(ch)) { column += 1; i += 1; continue; }
+    if (ch === ';') {
+      while (i < length && text[i] !== '\n') { i += 1; column += 1; }
+      continue;
+    }
+    if (ch === '(' || ch === ')') {
+      tokens.push({ kind: ch, line, column });
+      i += 1; column += 1;
+      continue;
+    }
+    const startLine = line;
+    const startColumn = column;
+    const quoted = ch === '"' ? 'string' : ch === '#' && text[i + 1] === '"' ? 'regex' : null;
+    if (quoted !== null) {
+      i += quoted === 'regex' ? 2 : 1;
+      column += quoted === 'regex' ? 2 : 1;
+      let closed = false;
+      while (i < length) {
+        const c = text[i];
+        if (c === '\\') {
+          i += 1; column += 1;
+          if (i < length) {
+            if (text[i] === '\n') { line += 1; column = 1; i += 1; }
+            else { i += 1; column += 1; }
+          }
+          continue;
+        }
+        if (c === '"') { i += 1; column += 1; closed = true; break; }
+        if (c === '\n') { line += 1; column = 1; i += 1; continue; }
+        i += 1; column += 1;
+      }
+      if (!closed) return { line: startLine, column: startColumn, message: `unterminated ${quoted} literal` };
+      tokens.push({ kind: quoted, line: startLine, column: startColumn });
+      continue;
+    }
+    while (i < length) {
+      const c = text[i];
+      if (space(c) || c === '(' || c === ')' || c === ';' || c === '"') break;
+      i += 1; column += 1;
+    }
+    tokens.push({ kind: 'atom', line: startLine, column: startColumn });
+  }
+  let pos = 0;
+  const parse = (depth) => {
+    if (depth > SEATBELT_MAX_DEPTH) {
+      const tok = tokens[pos];
+      return { error: { line: tok ? tok.line : line, column: tok ? tok.column : column, message: `nesting deeper than ${SEATBELT_MAX_DEPTH} levels` } };
+    }
+    const tok = tokens[pos];
+    if (!tok || tok.kind !== '(') {
+      if (tok && tok.kind === ')') return { error: { line: tok.line, column: tok.column, message: 'unexpected )' } };
+      if (tok) pos += 1;
+      return {};
+    }
+    const open = tok;
+    pos += 1;
+    const head = tokens[pos];
+    if (!head) return { error: { line: open.line, column: open.column, message: 'unclosed list' } };
+    if (head.kind === ')') { pos += 1; return {}; }
+    if (head.kind !== 'atom') return { error: { line: head.line, column: head.column, message: 'list head must be an atom' } };
+    pos += 1;
+    while (pos < tokens.length && tokens[pos].kind !== ')') {
+      const element = parse(depth + 1);
+      if (element.error) return element;
+    }
+    if (pos >= tokens.length) return { error: { line: open.line, column: open.column, message: 'unclosed list' } };
+    pos += 1;
+    return {};
+  };
+  while (pos < tokens.length) {
+    if (tokens[pos].kind !== '(') {
+      const tok = tokens[pos];
+      return { line: tok.line, column: tok.column, message: 'top-level form must be a list' };
+    }
+    const form = parse(0);
+    if (form.error) return form.error;
+  }
+  return null;
+}
+
+/** Syntax-check changed .sb Seatbelt profiles; false on the first structural error per file. */
+export function runSeatbeltSyntaxCheck(root, files, read = readFileSync) {
+  const failures = [];
+  for (const path of files) {
+    let text;
+    try {
+      text = read(resolve(root, path), 'utf8');
+    } catch (error) {
+      failures.push(`${path}: unreadable (${String(error && error.message ? error.message : error).split('\n')[0]})`);
+      continue;
+    }
+    const error = seatbeltSyntaxError(text);
+    if (error) failures.push(`${path}:${error.line}:${error.column}: ${error.message}`);
+  }
+  if (failures.length) {
+    for (const failure of failures) console.error(`FAIL seatbelt syntax check: ${failure}`);
+    return false;
+  }
+  console.log('PASS seatbelt syntax check');
+  return true;
+}
+
+/**
+ * Binary asset containers, parsed in-process like the JSON and snap
+ * checks — there is no preflight and no SKIP path. Each validator reads
+ * only the container grammar its format's own readers enforce, so a
+ * truncated download, a botched binary merge or a hand-edited header
+ * fails here instead of shipping a broken image, icon or font:
+ *
+ *  - PNG: signature, then every chunk's length, type letters, bounds and
+ *    CRC-32 (zlib.crc32 over type+data, the check every decoder runs).
+ *    IHDR must lead with sane dimensions and a legal bit-depth/color-type
+ *    pair, and IEND must close the file — trailing bytes after it are a
+ *    spec violation, not a tolerated quirk.
+ *  - JPEG: SOI, then the marker walk — standalone markers (TEM, RSTn,
+ *    SOI) carry no length, every other marker's segment must fit, SOS
+ *    hands off to entropy data where FF00 is a stuffed data byte,
+ *    FFD0-FFD7 restart markers are skipped, and the scan ends at EOI
+ *    or hands the next real marker (DNL, a further SOS) back to the
+ *    outer walk.
+ *  - WebP: RIFF header, declared RIFF size equal to the file, and the
+ *    chunk walk with RIFF's even-byte padding rule.
+ *  - ICO/CUR: little-endian ICONDIR, per-entry offset+length bounds, and
+ *    each payload identified as PNG (recursively validated) or a DIB
+ *    header size.
+ *  - ICNS: 'icns' magic, declared file length equal to the file, and the
+ *    back-to-back element walk (element data is not padded).
+ *  - TTF/OTF/TTC: sfnt version, table-directory bounds, every table's
+ *    offset+length inside the file, and the head table's magicNumber —
+ *    the integrity field font tools maintain (checkSumAdjustment is
+ *    deliberately not enforced: subsetters legitimately leave it stale
+ *    and no shipped consumer reads it). TTC recurses per member font.
+ *  - WOFF: header length, table-directory bounds and per-table
+ *    offset+stored-length bounds.
+ *  - WOFF2: header length, the variable-length table directory (flags,
+ *    known-tag index or arbitrary tag, UIntBase128 origLength and
+ *    transformLength with the spec's leading-zero, 5-byte and 32-bit
+ *    limits, duplicate tags and the loca transformLength==0 rule), then
+ *    the brotli stream decompressing to exactly the directory's
+ *    uncompressed total — the same check fontTools' reader applies.
+ *  - gzip: zlib's own inflate, which validates the header, deflate body
+ *    and trailing CRC-32/ISIZE.
+ */
+const BINARY_U16 = (b, o) => b.readUInt16BE(o);
+const BINARY_U16LE = (b, o) => b.readUInt16LE(o);
+const BINARY_U32 = (b, o) => b.readUInt32BE(o);
+const BINARY_U32LE = (b, o) => b.readUInt32LE(o);
+const BINARY_CHUNK_TYPE = /^[A-Za-z][A-Z][A-Za-z]{2}$/;
+
+function binaryPngError(b) {
+  if (b.length < 8 || BINARY_U32(b, 0) !== 0x89504e47 || BINARY_U32(b, 4) !== 0x0d0a1a0a) return 'bad signature';
+  let off = 8;
+  let first = true;
+  let sawIend = false;
+  while (off < b.length) {
+    if (off + 8 > b.length) return `truncated chunk header at ${off}`;
+    const len = BINARY_U32(b, off);
+    const type = b.toString('latin1', off + 4, off + 8);
+    if (!BINARY_CHUNK_TYPE.test(type)) return `bad chunk type at ${off}`;
+    if (off + 12 + len > b.length) return `truncated ${type} chunk at ${off}`;
+    const dataStart = off + 8;
+    if ((crc32(b.subarray(off + 4, dataStart + len)) >>> 0) !== BINARY_U32(b, dataStart + len)) {
+      return `CRC mismatch in ${type} chunk at ${off}`;
+    }
+    if (first) {
+      first = false;
+      if (type !== 'IHDR' || len !== 13) return 'first chunk is not IHDR(13)';
+      const w = BINARY_U32(b, dataStart);
+      const h = BINARY_U32(b, dataStart + 4);
+      if (w === 0 || h === 0) return 'IHDR zero dimension';
+      const bitDepth = b[dataStart + 8];
+      const colorType = b[dataStart + 9];
+      const compression = b[dataStart + 10];
+      const filter = b[dataStart + 11];
+      const interlace = b[dataStart + 12];
+      const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+      if (!(depths[colorType] ?? []).includes(bitDepth)) return `IHDR bit depth ${bitDepth} illegal for color type ${colorType}`;
+      if (compression !== 0) return 'IHDR compression method not 0';
+      if (filter !== 0) return 'IHDR filter method not 0';
+      if (interlace !== 0 && interlace !== 1) return 'IHDR bad interlace method';
+    }
+    if (type === 'IEND' && len !== 0) return 'IEND carries data';
+    off += 12 + len;
+    if (type === 'IEND') { sawIend = true; break; }
+  }
+  if (!sawIend) return 'missing IEND';
+  if (off !== b.length) return `trailing ${b.length - off} bytes after IEND`;
+  return null;
+}
+
+function binaryJpegError(b) {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return 'missing SOI';
+  let off = 2;
+  while (off < b.length) {
+    if (b[off] !== 0xff) return `expected marker at ${off}`;
+    while (off < b.length && b[off] === 0xff) off += 1;
+    if (off >= b.length) return 'truncated marker';
+    const marker = b[off++];
+    if (marker === 0xd9) return null;
+    if (marker === 0x00) return 'FF00 stuffed byte outside scan data';
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (off + 2 > b.length) return 'truncated segment length';
+    const len = BINARY_U16(b, off);
+    if (len < 2) return `bad segment length ${len} for marker FF${marker.toString(16)}`;
+    if (off + len > b.length) return `truncated segment FF${marker.toString(16)} at ${off}`;
+    if (marker !== 0xda) { off += len; continue; }
+    // SOS: skip the header, then entropy data until EOI or the next marker.
+    off += len;
+    while (off < b.length) {
+      if (b[off] !== 0xff) { off += 1; continue; }
+      const ffStart = off;
+      while (off < b.length && b[off] === 0xff) off += 1;
+      if (off >= b.length) return 'truncated marker run in scan data';
+      const m = b[off++];
+      if (m === 0x00) continue;
+      if (m === 0xd9) return null;
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) continue;
+      off = ffStart;
+      break;
+    }
+    if (off >= b.length) return 'scan data ran to EOF without EOI';
+  }
+  return 'no EOI found';
+}
+
+function binaryWebpError(b) {
+  if (b.length < 12 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP') return 'bad RIFF/WEBP header';
+  if (BINARY_U32LE(b, 4) + 8 !== b.length) return `RIFF size ${BINARY_U32LE(b, 4)}+8 != file ${b.length}`;
+  let off = 12;
+  let chunks = 0;
+  while (off < b.length) {
+    if (off + 8 > b.length) return `truncated chunk header at ${off}`;
+    const fourcc = b.toString('latin1', off, off + 4);
+    const size = BINARY_U32LE(b, off + 4);
+    const padded = size + (size & 1);
+    if (off + 8 + padded > b.length) return `truncated ${fourcc} chunk at ${off}`;
+    off += 8 + padded;
+    chunks += 1;
+  }
+  if (chunks === 0) return 'no chunks';
+  return null;
+}
+
+const BINARY_DIB_HEADER_SIZES = new Set([12, 40, 52, 56, 64, 108, 124]);
+
+function binaryIcoError(b) {
+  if (b.length < 6) return 'too small';
+  const type = BINARY_U16LE(b, 2);
+  const count = BINARY_U16LE(b, 4);
+  if (BINARY_U16LE(b, 0) !== 0) return `reserved field ${BINARY_U16LE(b, 0)} != 0`;
+  if (type !== 1 && type !== 2) return `type ${type} is neither icon nor cursor`;
+  if (b.length < 6 + count * 16) return 'truncated directory';
+  for (let i = 0; i < count; i += 1) {
+    const e = 6 + i * 16;
+    const bytesInRes = BINARY_U32LE(b, e + 8);
+    const offset = BINARY_U32LE(b, e + 12);
+    if (bytesInRes === 0) return `entry ${i} empty`;
+    if (offset + bytesInRes > b.length) return `entry ${i} out of bounds`;
+    const payload = b.subarray(offset, offset + bytesInRes);
+    const isPng = payload.length >= 8 && BINARY_U32(payload, 0) === 0x89504e47 && BINARY_U32(payload, 4) === 0x0d0a1a0a;
+    if (isPng) {
+      const pngError = binaryPngError(payload);
+      if (pngError) return `entry ${i}: ${pngError}`;
+      continue;
+    }
+    const dibSize = payload.length >= 4 ? BINARY_U32(payload, 0) : 0;
+    if (!BINARY_DIB_HEADER_SIZES.has(dibSize)) return `entry ${i} payload is neither PNG nor DIB`;
+  }
+  return null;
+}
+
+function binaryIcnsError(b) {
+  if (b.length < 8 || b.toString('latin1', 0, 4) !== 'icns') return 'bad magic';
+  if (BINARY_U32(b, 4) !== b.length) return `length field ${BINARY_U32(b, 4)} != file ${b.length}`;
+  let off = 8;
+  while (off < b.length) {
+    if (off + 8 > b.length) return `truncated element header at ${off}`;
+    const len = BINARY_U32(b, off + 4);
+    if (len < 8 || off + len > b.length) return `bad element length ${len} at ${off}`;
+    off += len;
+  }
+  return null;
+}
+
+function binarySfntError(b, base = 0) {
+  if (base + 12 > b.length) return 'too small for sfnt';
+  const tag = b.toString('latin1', base, base + 4);
+  if (tag === 'ttcf') {
+    const version = BINARY_U32(b, base + 4);
+    if (version !== 0x00010000 && version !== 0x00020000) return `bad ttcf version ${version}`;
+    const numFonts = BINARY_U32(b, base + 8);
+    if (base + 12 + numFonts * 4 > b.length) return 'ttcf directory out of bounds';
+    for (let i = 0; i < numFonts; i += 1) {
+      const off = BINARY_U32(b, base + 12 + i * 4);
+      if (off >= b.length) return `ttcf font ${i} offset out of bounds`;
+      const error = binarySfntError(b, off);
+      if (error) return `ttcf font ${i}: ${error}`;
+    }
+    return null;
+  }
+  const magic = BINARY_U32(b, base);
+  if (!(magic === 0x00010000 || tag === 'OTTO' || tag === 'true' || tag === 'typ1')) return `bad sfnt version ${JSON.stringify(tag)}`;
+  const numTables = BINARY_U16(b, base + 4);
+  const dirEnd = base + 12 + numTables * 16;
+  if (dirEnd > b.length) return `table directory (${numTables} tables) out of bounds`;
+  let headOffset = -1;
+  let headLength = 0;
+  for (let i = 0; i < numTables; i += 1) {
+    const r = base + 12 + i * 16;
+    const tableTag = b.toString('latin1', r, r + 4);
+    const offset = BINARY_U32(b, r + 8);
+    const length = BINARY_U32(b, r + 12);
+    if (offset + length > b.length) return `table ${tableTag} out of bounds (${offset}+${length} > ${b.length})`;
+    if (tableTag === 'head') { headOffset = offset; headLength = length; }
+  }
+  if (headOffset >= 0) {
+    if (headLength < 54 || headOffset + 54 > b.length) return 'head table truncated';
+    if (BINARY_U32(b, headOffset + 12) !== 0x5f0f3cf5) return 'head magicNumber mismatch';
+  }
+  return null;
+}
+
+function binaryWoffError(b) {
+  if (b.length < 44) return 'too small for WOFF';
+  if (b.toString('latin1', 0, 4) !== 'wOFF') return 'bad magic';
+  if (BINARY_U32(b, 8) !== b.length) return `length field ${BINARY_U32(b, 8)} != file ${b.length}`;
+  const numTables = BINARY_U16(b, 12);
+  if (BINARY_U32(b, 16) === 0) return 'totalSfntSize 0';
+  const dirEnd = 44 + numTables * 20;
+  if (dirEnd > b.length) return 'table directory out of bounds';
+  for (let i = 0; i < numTables; i += 1) {
+    const r = 44 + i * 20;
+    const offset = BINARY_U32(b, r + 4);
+    const compLength = BINARY_U32(b, r + 8);
+    const origLength = BINARY_U32(b, r + 12);
+    if (offset + compLength > b.length) return `table ${b.toString('latin1', r, r + 4)} out of bounds`;
+    if (origLength === 0 && compLength !== 0) return `table ${b.toString('latin1', r, r + 4)} origLength 0 with compLength ${compLength}`;
+  }
+  return null;
+}
+
+/** WOFF2 known-tags table (spec order; flags bits 0-5 index it, 0x3F means an arbitrary tag follows). */
+const WOFF2_KNOWN_TAGS = [
+  'cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm',
+  'glyf', 'loca', 'prep', 'CFF ', 'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern',
+  'LTSH', 'PCLT', 'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS', 'GSUB', 'EBSC',
+  'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar',
+  'bdat', 'bloc', 'bsln', 'cvar', 'fdsc', 'feat', 'fmtx', 'fvar', 'gvar', 'hsty',
+  'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf', 'Silf', 'Glat',
+  'Gloc', 'Feat', 'Sill',
+];
+
+/** UIntBase128 per the WOFF2 spec: 1-5 bytes, high bit continues, no leading 0x80, at most 2^32-1. */
+function binaryWoff2Base128(b, pos) {
+  if (pos >= b.length) return { error: 'truncated base128' };
+  if (b[pos] === 0x80) return { error: 'base128 leading zeros' };
+  let result = 0;
+  for (let i = 0; i < 5; i += 1) {
+    if (pos + i >= b.length) return { error: 'truncated base128' };
+    const code = b[pos + i];
+    if (result & 0xfe000000) return { error: 'base128 exceeds 2^32-1' };
+    result = (result << 7) | (code & 0x7f);
+    if ((code & 0x80) === 0) return { value: result >>> 0, next: pos + i + 1 };
+  }
+  return { error: 'base128 longer than 5 bytes' };
+}
+
+function binaryWoff2Error(b) {
+  if (b.length < 48) return 'too small for WOFF2';
+  if (b.toString('latin1', 0, 4) !== 'wOF2') return 'bad magic';
+  if (BINARY_U32(b, 8) !== b.length) return `length field ${BINARY_U32(b, 8)} != file ${b.length}`;
+  const numTables = BINARY_U16(b, 12);
+  if (BINARY_U16(b, 14) !== 0) return `reserved field ${BINARY_U16(b, 14)} != 0`;
+  const totalSfnt = BINARY_U32(b, 16);
+  const totalCompressed = BINARY_U32(b, 20);
+  const metaOffset = BINARY_U32(b, 28);
+  const metaLength = BINARY_U32(b, 32);
+  const privOffset = BINARY_U32(b, 40);
+  const privLength = BINARY_U32(b, 44);
+  if (totalSfnt === 0) return 'totalSfntSize 0';
+  // The variable-length table directory sits between the 48-byte header and
+  // the brotli stream; its per-entry transform lengths sum to the exact
+  // decompressed size, the check fontTools' reader applies.
+  let pos = 48;
+  let uncompressedSize = 0;
+  const seen = new Set();
+  for (let i = 0; i < numTables; i += 1) {
+    if (pos >= b.length) return `table ${i} directory truncated`;
+    const flags = b[pos++];
+    const knownIndex = flags & 0x3f;
+    let tag;
+    if (knownIndex === 0x3f) {
+      if (pos + 4 > b.length) return `table ${i} tag truncated`;
+      tag = b.toString('latin1', pos, pos + 4);
+      pos += 4;
+    } else {
+      tag = WOFF2_KNOWN_TAGS[knownIndex];
+    }
+    if (seen.has(tag)) return `duplicate table ${tag}`;
+    seen.add(tag);
+    const orig = binaryWoff2Base128(b, pos);
+    if (orig.error) return `table ${tag} origLength: ${orig.error}`;
+    pos = orig.next;
+    const transformVersion = flags >> 6;
+    const transformed = tag === 'glyf' || tag === 'loca' ? transformVersion !== 3 : transformVersion !== 0;
+    let entryLength = orig.value;
+    if (transformed) {
+      const tlen = binaryWoff2Base128(b, pos);
+      if (tlen.error) return `table ${tag} transformLength: ${tlen.error}`;
+      pos = tlen.next;
+      entryLength = tlen.value;
+      if (tag === 'loca' && entryLength !== 0) return "'loca' transformLength must be 0";
+    }
+    uncompressedSize += entryLength;
+    if (!Number.isSafeInteger(uncompressedSize)) return 'uncompressed size overflow';
+  }
+  if (pos + totalCompressed > b.length) return `compressed font data ${totalCompressed} out of bounds`;
+  for (const [name, offset, length] of [['meta', metaOffset, metaLength], ['priv', privOffset, privLength]]) {
+    if (length > 0 && (offset === 0 || offset + length > b.length)) return `${name} block out of bounds`;
+  }
+  try {
+    const out = brotliDecompressSync(b.subarray(pos, pos + totalCompressed));
+    if (out.length !== uncompressedSize) return `brotli stream decodes to ${out.length} bytes, directory total ${uncompressedSize}`;
+  } catch (error) {
+    return `brotli decompress failed: ${error.message}`;
+  }
+  return null;
+}
+
+function binaryGzipError(b) {
+  try {
+    gunzipSync(b);
+    return null;
+  } catch (error) {
+    return `gunzip failed: ${error.message}`;
+  }
+}
+
+const BINARY_ASSET_CHECKERS = [
+  [/\.png$/i, binaryPngError],
+  [/\.jpe?g$/i, binaryJpegError],
+  [/\.webp$/i, binaryWebpError],
+  [/\.ico$/i, binaryIcoError],
+  [/\.cur$/i, binaryIcoError],
+  [/\.icns$/i, binaryIcnsError],
+  [/\.(?:ttf|otf|ttc)$/i, (b) => binarySfntError(b)],
+  [/\.woff$/i, binaryWoffError],
+  [/\.woff2$/i, binaryWoff2Error],
+  [/\.gz$/i, binaryGzipError],
+];
+
+/** First structural error in a binary asset as a string, or null; never throws. */
+export function binaryAssetError(data, path) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  const lower = path.toLowerCase();
+  const checker = BINARY_ASSET_CHECKERS.find(([pattern]) => pattern.test(lower))?.[1];
+  if (!checker) return `no checker for ${path}`;
+  try {
+    return checker(buf);
+  } catch (error) {
+    return `parser error: ${error.message}`;
+  }
+}
+
+/** Syntax-check changed binary assets; false with one FAIL line per corrupt file. */
+export function runBinaryAssetCheck(root, files, read = readFileSync) {
+  const failures = [];
+  for (const path of files) {
+    try {
+      const error = binaryAssetError(read(resolve(root, path)), path);
+      if (error) failures.push(`${path}: ${error}`);
+    } catch (error) {
+      failures.push(`${path}: unreadable: ${error.message}`);
+    }
+  }
+  if (failures.length) {
+    for (const failure of failures) console.error(`FAIL binary asset check: ${failure}`);
+    return false;
+  }
+  console.log('PASS binary asset check');
   return true;
 }
 
@@ -1255,7 +2638,81 @@ export function contribRouterProgramFiles(root, readdir = readdirSync) {
 }
 
 /**
- * Type-check the whole contrib/router program in one tsc run with the flags
+ * Every .ts-family file under contrib/ outside the router subtree, sorted
+ * for a deterministic command line. The router keeps its documented
+ * non-recursive boundary, so the walk prunes the whole contrib/router/
+ * subtree rather than re-admitting nested files the boundary excludes;
+ * node_modules is pruned the same way — vendored trees are never program
+ * roots. An absent or unreadable directory yields an empty list for that
+ * branch — the caller skips rather than fails.
+ */
+export function contribSatelliteProgramFiles(root, readdir = readdirSync) {
+  const files = [];
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = readdir(resolve(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const child = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || child === CONTRIB_ROUTER_DIR) continue;
+        walk(child);
+      } else if (entry.isFile() && TS_FAMILY_FILE.test(entry.name)) {
+        files.push(child);
+      }
+    }
+  };
+  walk(CONTRIB_DIR);
+  return files.sort();
+}
+
+/**
+ * The whole contrib TypeScript program: the router's documented
+ * top-level *.ts boundary plus every other .ts-family file under
+ * contrib/. Sorted and deduplicated for a deterministic command line, so
+ * one tsc run can never split the program's verdict.
+ */
+export function contribProgramFiles(root, readdir = readdirSync) {
+  return [...new Set([
+    ...contribRouterProgramFiles(root, readdir),
+    ...contribSatelliteProgramFiles(root, readdir),
+  ])].sort();
+}
+
+/**
+ * The file-list typecheck argv the contrib and scripts checks share —
+ * one source for the synchronous runners and the parallel orchestrator
+ * so the two paths can never drift on the flags that are the contract.
+ */
+export function fileListTypecheckArgs(files) {
+  return ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
+    '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
+    '--strict', '--skipLibCheck', ...files];
+}
+
+/**
+ * Type-check a file-list program in one tsc run with the flags the
+ * contrib and scripts checks share — file-list mode ignores
+ * tsconfig.json, so the flags are the contract, and tsc follows each
+ * program's src/ imports on its own. Diagnostics already carry
+ * path:line. The child gets a generous heap: the scripts src import
+ * closure is a few thousand files, which the default ceiling clips
+ * under load. The caller holds a typecheck slot like the project
+ * checks — a compiler is a compiler on a shared machine.
+ */
+function runFileListTypecheck(root, files, spawn, label) {
+  const result = spawn(process.execPath, fileListTypecheckArgs(files), {
+    cwd: root, encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL' });
+  const report = fileListTypecheckReport(result, label);
+  printCheckEntries(report.entries);
+  return report.ok;
+}
+
+/**
+ * Type-check the whole contrib program in one tsc run with the flags
  * SUPERVISOR.md documents — file-list mode ignores tsconfig.json, so the
  * flags are the contract, and tsc follows the program's
  * ../../src/core/authority/protected-paths.js import into src/ on its own.
@@ -1264,21 +2721,165 @@ export function contribRouterProgramFiles(root, readdir = readdirSync) {
  * under load. The caller holds a typecheck slot like the project checks —
  * a compiler is a compiler on a shared machine.
  */
-export function runContribRouterTypecheck(root, files, spawn = spawnSync) {
-  const result = spawn(process.execPath,
-    ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
-     '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
-     '--strict', '--skipLibCheck', ...files],
-    { cwd: root, encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL' });
-  if (result.status !== 0) {
-    if (result.stdout) console.log(result.stdout.trimEnd());
-    if (result.stderr) console.error(result.stderr.trimEnd());
-    if (result.error) console.error(result.error.message);
-    console.log('FAIL contrib router typecheck');
-    return false;
+export function runContribTypecheck(root, files, spawn = spawnSync) {
+  return runFileListTypecheck(root, files, spawn, 'contrib');
+}
+
+/**
+ * Every .ts-family file under scripts/, sorted for a deterministic
+ * command line. scripts/ has no documented non-recursive boundary like
+ * contrib/router's, so the walk covers the whole tree at any depth;
+ * node_modules is pruned — vendored trees are never program roots. An
+ * absent or unreadable directory yields an empty list — the caller
+ * skips rather than fails.
+ */
+export function scriptsProgramFiles(root, readdir = readdirSync) {
+  const files = [];
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = readdir(resolve(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const child = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules') continue;
+        walk(child);
+      } else if (entry.isFile() && TS_FAMILY_FILE.test(entry.name)) {
+        files.push(child);
+      }
+    }
+  };
+  walk(SCRIPTS_DIR);
+  return files.sort();
+}
+
+/**
+ * Type-check the whole scripts program in one tsc run — the same
+ * file-list invocation runContribTypecheck documents, because both
+ * trees execute under tsx/node which transpiles without checking types
+ * and no tsconfig project covers either. tsc follows the program's
+ * src/ imports on its own; the scripts closure is a few thousand files,
+ * so the shared 4 GB heap ceiling applies here too.
+ */
+export function runScriptsTypecheck(root, files, spawn = spawnSync) {
+  return runFileListTypecheck(root, files, spawn, 'scripts');
+}
+
+/**
+ * Ambient `any` declarations for the untyped JavaScript modules the
+ * file-scoped checks' trees import — operational .mjs/.js scripts
+ * under scripts/ and test/helpers, and any .mjs/.cjs an example or
+ * benchmark reaches, that no tsconfig project or sibling .d.mts
+ * covers. vitest and tsx transpile without checking, so those imports
+ * are legal today; under tsc strict each one is a TS7016 "could not
+ * find a declaration file" error that says nothing about the file's
+ * own correctness. Declaring the wildcards any is the honest type —
+ * the modules genuinely carry none — and file resolution still wins
+ * for every specifier that does resolve to a .ts source, so src/
+ * imports keep their real types. The file is always a program root in
+ * the file-scoped checks, never a diagnostic target.
+ */
+const TEST_TYPECHECK_SHIM = 'test/untyped-js-imports.d.ts';
+
+/** One tsc diagnostic line: `path(line,col): error|warning TSnnnn: …`. */
+const TSC_DIAGNOSTIC_LINE = /^([^\s].*?)\((\d+),(\d+)\): (?:error|warning) TS\d+/;
+
+/** Repo-relative diagnostic path normalization for changed-file matching. */
+function normalizeTscPath(path) {
+  return path.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
+/**
+ * The file-scoped typecheck argv the test, examples and root checks
+ * share — file-list mode ignores tsconfig.json, so the flags are the
+ * contract, and the untyped-JS shim is always a program root. One
+ * source for the synchronous runners and the parallel orchestrator.
+ */
+export function fileScopedTypecheckArgs(files, shim = TEST_TYPECHECK_SHIM) {
+  return ['--max-old-space-size=4096', 'node_modules/typescript/bin/tsc', '--noEmit',
+    '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
+    '--strict', '--skipLibCheck', '--esModuleInterop', '--jsx', 'react-jsx',
+    ...new Set([shim, ...files])];
+}
+
+/**
+ * Split a file-scoped tsc run's diagnostics into the changed files' own
+ * errors, pre-existing errors in unchanged files and unparseable error
+ * lines. tsc prints diagnostic paths relative to cwd — repo paths stay
+ * repo-relative, anything else can come back with `..` segments or
+ * absolute — so both sides resolve against root before comparing.
+ */
+export function classifyScopedTypecheckDiagnostics(root, output, files) {
+  const changed = new Set(files.map((path) => resolve(root, path)));
+  const ownDiagnostics = [];
+  const otherDiagnostics = [];
+  let unparsedErrors = 0;
+  for (const line of output.split('\n')) {
+    const match = line.match(TSC_DIAGNOSTIC_LINE);
+    if (!match) {
+      if (/\berror\b/.test(line)) unparsedErrors++;
+      continue;
+    }
+    (changed.has(resolve(root, match[1])) ? ownDiagnostics : otherDiagnostics).push(line);
   }
-  console.log('PASS contrib router typecheck');
-  return true;
+  return { ownDiagnostics, otherDiagnostics, unparsedErrors };
+}
+
+/**
+ * Type-check changed TypeScript files outside every tsconfig project —
+ * backend test files, examples and benchmarks, and the repository-root
+ * configs — in one file-scoped tsc
+ * run: the same file-list invocation the contrib and scripts checks
+ * share, plus --esModuleInterop (the backend tsconfig sets it and the
+ * suites and examples rely on default-import interop), --jsx react-jsx
+ * and the untyped-JS shim root. Unlike those whole-program checks the
+ * verdict is file-scoped: tsc still follows each file's imports into
+ * src/ and sibling helpers, but only diagnostics located in the changed
+ * files themselves fail the run — the same changed-file boundary the
+ * lane lints apply. Diagnostics in unchanged files are pre-existing
+ * debt the diff did not introduce; they print as a bounded WARN count
+ * instead of failing, and are caught when their own file changes. A
+ * non-zero tsc result with no parseable diagnostics at all
+ * (compiler-level failure, spawn error, signal) still fails.
+ */
+function runFileScopedTypecheck(root, files, spawn, label, shim) {
+  const result = spawn(process.execPath, fileScopedTypecheckArgs(files, shim),
+    { cwd: root, encoding: 'utf8', timeout: 300000, killSignal: 'SIGKILL' });
+  const report = scopedTypecheckReport(root, result, files, label);
+  printCheckEntries(report.entries);
+  return report.ok;
+}
+
+/**
+ * Type-check the changed backend test files — the file-scoped verdict
+ * runFileScopedTypecheck documents, with the test tree's shim root.
+ */
+export function runTestTypecheck(root, files, spawn = spawnSync) {
+  return runFileScopedTypecheck(root, files, spawn, 'test', TEST_TYPECHECK_SHIM);
+}
+
+/**
+ * Type-check the changed examples/ and benchmarks/ files — the same
+ * file-scoped verdict and shim root: the untyped-.mjs/.cjs ambient
+ * declarations are the honest type for those imports in these trees
+ * too, and file resolution still wins for every specifier that
+ * resolves to a .ts source.
+ */
+export function runExamplesTypecheck(root, files, spawn = spawnSync) {
+  return runFileScopedTypecheck(root, files, spawn, 'examples', TEST_TYPECHECK_SHIM);
+}
+
+/**
+ * Type-check the changed .ts-family files at the repository root — the
+ * vitest/vite configs every lane loads — with the same file-scoped
+ * verdict and shim root: their test/config/*.mjs imports are the same
+ * untyped modules the shim declares for the other trees.
+ */
+export function runRootTypecheck(root, files, spawn = spawnSync) {
+  return runFileScopedTypecheck(root, files, spawn, 'root', TEST_TYPECHECK_SHIM);
 }
 
 /** Shared root for the typecheck cache and slots; worktrees resolve to the git common dir. */
@@ -1462,6 +3063,18 @@ export function copyBuildInfo(source, destination) {
   }
 }
 
+/**
+ * The native-first diagnostic verdict shared by the synchronous runner
+ * and the parallel orchestrator: true on a clean run, false on a real
+ * diagnostic exit or a timeout (never retried), null on a crash that
+ * falls back to tsc.
+ */
+export function nativeTypecheckVerdict(result) {
+  if (result.error?.code === 'ETIMEDOUT') return false;
+  if (result.error || result.signal || result.status === null || result.status > 2) return null;
+  return result.status === 0;
+}
+
 /** Native diagnostics (exit 1/2) are final; only crashes use the JS compiler. */
 export function runNativeTypecheck(root, timeout, spawn = spawnSync, exists = existsSync, config = 'tsconfig.json') {
   const binary = resolve(root, 'node_modules/.bin/tsgo');
@@ -1469,12 +3082,9 @@ export function runNativeTypecheck(root, timeout, spawn = spawnSync, exists = ex
   const result = spawn(binary, typecheckArgs(root, config), {
     cwd: root, stdio: 'inherit', timeout: timeout * 1000, killSignal: 'SIGKILL',
   });
-  if (result.error?.code === 'ETIMEDOUT') return false;
-  if (result.error || result.signal || result.status === null || result.status > 2) {
-    console.warn('Native compiler crashed; falling back to tsc');
-    return null;
-  }
-  return result.status === 0;
+  const verdict = nativeTypecheckVerdict(result);
+  if (verdict === null) console.warn('Native compiler crashed; falling back to tsc');
+  return verdict;
 }
 
 /** Run one tsconfig project with the backend's native-first diagnostic policy. */
@@ -1493,6 +3103,429 @@ export function runWebTypecheck(root, timeout, run, spawn = spawnSync, exists = 
 /** Run the desktop compiler (fleet-map components, desktop scripts) the same way. */
 export function runDesktopTypecheck(root, timeout, run, spawn = spawnSync, exists = existsSync) {
   return runProjectTypecheck(root, timeout, run, 'desktop/tsconfig.json', 'desktop', spawn, exists);
+}
+
+/* ------------------------------------------------------------------ */
+/* Parallel typecheck phase                                            */
+/*                                                                     */
+/* The typecheck checks are independent compilers — file-list,        */
+/* file-scoped and per-project — that the serial runner executed one   */
+/* at a time inside a single machine-wide slot. On a diff that         */
+/* selects several of them the wall time was the sum of every tsc/     */
+/* tsgo run, which is what made verify-changed slow for outside        */
+/* agents. The phase below runs the same checks concurrently, bounded  */
+/* by the slots it holds: it acquires up to PHANTOM_TSC_SLOTS slots    */
+/* (one per concurrent compiler) so the machine-wide cap on concurrent */
+/* typechecks is preserved exactly, then prints each check's buffered  */
+/* output in the canonical order the serial runner used.               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One ordered output entry a typecheck check produced. `stream` selects
+ * the console channel so buffered parallel results print exactly where
+ * the serial runners printed them: compiler diagnostics to stdout,
+ * spawn/environment errors to stderr, verdict lines to stdout.
+ */
+
+/** Live typecheck children, killed if the phase is interrupted. */
+const activeTypecheckChildren = new Set();
+
+/**
+ * Promise twin of the spawnSync contract the typecheck runners share,
+ * with piped output so parallel checks never interleave on the
+ * terminal. Resolves the same {status, stdout, stderr, error, signal}
+ * shape; a `timeoutMs` kill reports error.code 'ETIMEDOUT' exactly like
+ * spawnSync's timeout does.
+ */
+export function spawnTypecheckAsync(cmd, args, options = {}) {
+  const { cwd, timeoutMs, killSignal = 'SIGKILL' } = options;
+  return new Promise((resolvePromise) => {
+    let child;
+    try {
+      child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolvePromise({ status: null, stdout: '', stderr: '', error, signal: null });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const timer = timeoutMs === undefined || timeoutMs === null
+      ? null
+      : setTimeout(() => { timedOut = true; child.kill(killSignal); }, timeoutMs);
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      activeTypecheckChildren.delete(child);
+      resolvePromise(result);
+    };
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => finish({ status: null, stdout, stderr, error, signal: null }));
+    child.on('close', (status, signal) => {
+      const error = timedOut
+        ? Object.assign(new Error(`spawn ${cmd} ETIMEDOUT`), { code: 'ETIMEDOUT' })
+        : undefined;
+      finish({ status, stdout, stderr, error, signal });
+    });
+    activeTypecheckChildren.add(child);
+  });
+}
+
+/** Captured child output as ordered log/err entries, trimEnd like the runners print. */
+function spawnResultEntries(result) {
+  const entries = [];
+  if (result.stdout) entries.push({ stream: 'log', text: result.stdout.trimEnd() });
+  if (result.stderr) entries.push({ stream: 'err', text: result.stderr.trimEnd() });
+  if (result.error) entries.push({ stream: 'err', text: result.error.message });
+  return entries;
+}
+
+/** Print a check's buffered entries on their recorded streams. */
+function printCheckEntries(entries) {
+  for (const entry of entries) {
+    if (entry.stream === 'err') console.error(entry.text);
+    else console.log(entry.text);
+  }
+}
+
+/**
+ * The file-list verdict as data: the same PASS/FAIL rule and message
+ * order runFileListTypecheck prints, shared with the parallel phase.
+ */
+export function fileListTypecheckReport(result, label) {
+  if (result.status !== 0) {
+    return { ok: false, entries: [...spawnResultEntries(result), { stream: 'log', text: `FAIL ${label} typecheck` }] };
+  }
+  return { ok: true, entries: [{ stream: 'log', text: `PASS ${label} typecheck` }] };
+}
+
+/**
+ * The file-scoped verdict as data: the same classification, WARN
+ * suppression and PASS/FAIL order runFileScopedTypecheck prints,
+ * shared with the parallel phase.
+ */
+export function scopedTypecheckReport(root, result, files, label) {
+  if (result.error || result.signal) {
+    const entries = [];
+    if (result.stderr) entries.push({ stream: 'err', text: result.stderr.trimEnd() });
+    if (result.error) entries.push({ stream: 'err', text: result.error.message });
+    entries.push({ stream: 'log', text: `FAIL ${label} typecheck` });
+    return { ok: false, entries };
+  }
+  if (result.status === 0) {
+    return { ok: true, entries: [{ stream: 'log', text: `PASS ${label} typecheck` }] };
+  }
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const { ownDiagnostics, otherDiagnostics, unparsedErrors } =
+    classifyScopedTypecheckDiagnostics(root, output, files);
+  if (unparsedErrors > 0 || (ownDiagnostics.length === 0 && otherDiagnostics.length === 0)) {
+    // A non-zero exit the file-scoped read cannot classify: a compiler
+    // or environment failure (bad flags, missing types, spawn-level
+    // error text) rather than file diagnostics.
+    const entries = [];
+    if (result.stdout) entries.push({ stream: 'log', text: result.stdout.trimEnd() });
+    if (result.stderr) entries.push({ stream: 'err', text: result.stderr.trimEnd() });
+    entries.push({ stream: 'log', text: `FAIL ${label} typecheck` });
+    return { ok: false, entries };
+  }
+  const entries = [];
+  if (otherDiagnostics.length > 0) {
+    const unchanged = [...new Set(otherDiagnostics.map((line) => normalizeTscPath(line.match(TSC_DIAGNOSTIC_LINE)[1])))].sort();
+    const shown = unchanged.slice(0, 10).join(', ');
+    entries.push({ stream: 'log', text: `WARN ${label} typecheck: ${otherDiagnostics.length} pre-existing diagnostic(s) in ${unchanged.length} unchanged file(s) suppressed (${shown}${unchanged.length > 10 ? ', …' : ''}); they fail when their own file changes` });
+  }
+  if (ownDiagnostics.length > 0) {
+    for (const line of ownDiagnostics) entries.push({ stream: 'log', text: line });
+    entries.push({ stream: 'log', text: `FAIL ${label} typecheck` });
+    return { ok: false, entries };
+  }
+  entries.push({ stream: 'log', text: `PASS ${label} typecheck` });
+  return { ok: true, entries };
+}
+
+/**
+ * Acquire up to `wanted` typecheck slots under one shared deadline — the
+ * parallel phase's way to hold exactly as many slots as it will run
+ * compilers under, so the machine-wide cap still bounds concurrent tsc
+ * processes (each held slot authorizes one concurrent check). Returns
+ * the held slots — possibly fewer than `wanted` when the deadline cut
+ * the scan short — or null when none could be taken; slots already
+ * taken are released before returning null.
+ */
+export function acquireTscSlots(slotsDir, options = {}) {
+  const { wanted = 1, count = 3, maxWaitMs = 900_000, now = Date.now, ...rest } = options;
+  const deadline = now() + maxWaitMs;
+  const slots = [];
+  for (let index = 0; index < wanted; index += 1) {
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    const slot = acquireTscSlot(slotsDir, { ...rest, count, maxWaitMs: remaining });
+    if (slot === null) break;
+    slots.push(slot);
+  }
+  if (slots.length === 0) return null;
+  return slots;
+}
+
+/**
+ * Async twin of withTscSlot for the parallel phase: hold every acquired
+ * slot while body(slots) runs, releasing all on success, failure,
+ * timeout-free exit and on SIGINT/SIGTERM/SIGHUP — which also kills any
+ * in-flight typecheck children before re-raising the signal, so an
+ * interrupted run never leaks a compiler or a slot.
+ */
+export async function withTscSlots(slotsDir, options, body) {
+  const slots = acquireTscSlots(slotsDir, options);
+  if (slots === null) return { acquired: false };
+  const releaseAll = () => {
+    for (const slot of slots) {
+      try { slot.release(); } catch { /* release must never throw during exit */ }
+    }
+  };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  const handlers = signals.map((signal) => {
+    const handler = () => {
+      for (const child of activeTypecheckChildren) {
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+      }
+      releaseAll();
+      process.kill(process.pid, signal);
+    };
+    process.once(signal, handler);
+    return [signal, handler];
+  });
+  process.on('exit', releaseAll);
+  try {
+    return { acquired: true, result: await body(slots) };
+  } finally {
+    process.off('exit', releaseAll);
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+    releaseAll();
+  }
+}
+
+/**
+ * Run check jobs with at most `concurrency` in flight, preserving
+ * submission order in the returned results. A job that throws reports
+ * as its own failure instead of sinking the phase — the serial runner
+ * let one check's exception abort the rest, but a parallel phase that
+ * loses every other verdict to one bad job reports less, not more.
+ */
+export async function runCheckPool(jobs, concurrency) {
+  const results = new Array(jobs.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= jobs.length) return;
+      const job = jobs[index];
+      try {
+        results[index] = await job.run();
+      } catch (error) {
+        results[index] = {
+          ok: false,
+          entries: [
+            { stream: 'err', text: error instanceof Error ? error.message : String(error) },
+            { stream: 'log', text: `FAIL ${job.label}` },
+          ],
+        };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), jobs.length) }, worker));
+  return results;
+}
+
+/** A skip line is a zero-cost job so printed order stays canonical. */
+function skipTypecheckJob(text) {
+  return { label: text, compiles: false, run: async () => ({ ok: true, entries: [{ stream: 'log', text }] }) };
+}
+
+/** Whole-program file-list check (contrib/, scripts/) as a pool job. */
+function fileListTypecheckJob(root, files, label, spawnAsync) {
+  return {
+    label: `${label} typecheck`,
+    compiles: true,
+    run: async () => {
+      const result = await spawnAsync(process.execPath, fileListTypecheckArgs(files), {
+        cwd: root, timeoutMs: 300_000,
+      });
+      return fileListTypecheckReport(result, label);
+    },
+  };
+}
+
+/** Changed-file-scoped check (test/, examples+benchmarks/, root) as a pool job. */
+function scopedTypecheckJob(root, files, label, spawnAsync) {
+  return {
+    label: `${label} typecheck`,
+    compiles: true,
+    run: async () => {
+      const result = await spawnAsync(process.execPath, fileScopedTypecheckArgs(files), {
+        cwd: root, timeoutMs: 300_000,
+      });
+      return scopedTypecheckReport(root, result, files, label);
+    },
+  };
+}
+
+/**
+ * One tsconfig project check as a pool job, preserving the serial
+ * runner's native-first policy: tsgo when installed (diagnostic exits
+ * are final, crashes fall back), then tsc through run()'s verdict —
+ * timeout is a failure, never a retry. `cache` marks the backend
+ * project, whose tsc fallback alone wraps the shared tsbuildinfo
+ * copyin/copyout the serial block performed.
+ */
+function projectTypecheckJob(root, { config, nativeLabel, tscLabel, cache }, timeout, spawnAsync, exists) {
+  return {
+    label: tscLabel,
+    compiles: true,
+    run: async () => {
+      const entries = [];
+      const tsgo = resolve(root, 'node_modules/.bin/tsgo');
+      if (exists(tsgo)) {
+        const native = await spawnAsync(tsgo, typecheckArgs(root, config), {
+          cwd: root, timeoutMs: timeout * 1000,
+        });
+        const verdict = nativeTypecheckVerdict(native);
+        if (verdict !== null) {
+          // The serial runner streamed the native child's output and
+          // printed only the verdict — spawn errors never reached the
+          // log for a diagnostic-or-timeout result.
+          if (native.stdout) entries.push({ stream: 'log', text: native.stdout.trimEnd() });
+          if (native.stderr) entries.push({ stream: 'err', text: native.stderr.trimEnd() });
+          entries.push({ stream: 'log', text: `${verdict ? 'PASS' : 'FAIL'} ${nativeLabel}` });
+          return { ok: verdict, entries };
+        }
+        entries.push({ stream: 'err', text: 'Native compiler crashed; falling back to tsc' });
+      }
+      let cachePaths = null;
+      if (cache) {
+        cachePaths = tscCachePaths(root);
+        try {
+          copyBuildInfo(cachePaths.shared, cachePaths.local);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }
+      const tsc = await spawnAsync(process.execPath,
+        ['node_modules/typescript/bin/tsc', ...typecheckArgs(root, config)],
+        { cwd: root, timeoutMs: timeout * 1000 });
+      if (tsc.stdout) entries.push({ stream: 'log', text: tsc.stdout.trimEnd() });
+      if (tsc.stderr) entries.push({ stream: 'err', text: tsc.stderr.trimEnd() });
+      const passed = !tsc.error && tsc.status === 0;
+      if (tsc.error?.code === 'ETIMEDOUT') {
+        entries.push({ stream: 'log', text: `FAIL tsc timed out after ${timeout}s` });
+      } else {
+        entries.push({ stream: 'log', text: `${passed ? 'PASS' : 'FAIL'} ${tscLabel}` });
+      }
+      if (tsc.error && tsc.error.code !== 'ETIMEDOUT' && tsc.error.message) {
+        entries.push({ stream: 'err', text: tsc.error.message });
+      }
+      if (passed && cache) copyBuildInfo(cachePaths.local, cachePaths.shared);
+      return { ok: passed, entries };
+    },
+  };
+}
+
+/**
+ * Build the typecheck phase's job list in the serial runner's canonical
+ * order — contrib, scripts, test, examples, root, backend, web, desktop —
+ * with each check's skip/empty/preflight conditions evaluated exactly as
+ * the serial block evaluated them, so the printed PASS/SKIP lines are
+ * identical; only the scheduling changed.
+ */
+export function buildTypecheckJobs(root, { selection, projects, timeout, spawnAsync = spawnTypecheckAsync, exists = existsSync } = {}) {
+  const jobs = [];
+  const typescript = () => parserPackagePreflight(root, 'typescript', exists);
+
+  if (!selection.contribTypecheck) {
+    jobs.push(skipTypecheckJob('PASS contrib typecheck skipped: no contrib program input changed'));
+  } else {
+    const preflight = typescript();
+    if (!preflight.ok) {
+      jobs.push(skipTypecheckJob(`SKIP contrib typecheck: ${preflight.reason}`));
+    } else {
+      const files = contribProgramFiles(root);
+      jobs.push(files.length === 0
+        ? skipTypecheckJob('PASS contrib typecheck skipped: no program files under contrib/')
+        : fileListTypecheckJob(root, files, 'contrib', spawnAsync));
+    }
+  }
+
+  if (!selection.scriptsTypecheck) {
+    jobs.push(skipTypecheckJob('PASS scripts typecheck skipped: no scripts program input changed'));
+  } else {
+    const preflight = typescript();
+    if (!preflight.ok) {
+      jobs.push(skipTypecheckJob(`SKIP scripts typecheck: ${preflight.reason}`));
+    } else {
+      const files = scriptsProgramFiles(root);
+      jobs.push(files.length === 0
+        ? skipTypecheckJob('PASS scripts typecheck skipped: no program files under scripts/')
+        : fileListTypecheckJob(root, files, 'scripts', spawnAsync));
+    }
+  }
+
+  if (selection.testTypecheckFiles.length === 0) {
+    jobs.push(skipTypecheckJob('PASS test typecheck skipped: no changed TypeScript file under test/'));
+  } else {
+    const preflight = typescript();
+    jobs.push(!preflight.ok
+      ? skipTypecheckJob(`SKIP test typecheck: ${preflight.reason}`)
+      : scopedTypecheckJob(root, selection.testTypecheckFiles, 'test', spawnAsync));
+  }
+
+  if (selection.examplesTypecheckFiles.length === 0) {
+    jobs.push(skipTypecheckJob('PASS examples typecheck skipped: no changed TypeScript file under examples/ or benchmarks/'));
+  } else {
+    const preflight = typescript();
+    jobs.push(!preflight.ok
+      ? skipTypecheckJob(`SKIP examples typecheck: ${preflight.reason}`)
+      : scopedTypecheckJob(root, selection.examplesTypecheckFiles, 'examples', spawnAsync));
+  }
+
+  if (selection.rootTypecheckFiles.length === 0) {
+    jobs.push(skipTypecheckJob('PASS root typecheck skipped: no changed TypeScript file at the repository root'));
+  } else {
+    const preflight = typescript();
+    jobs.push(!preflight.ok
+      ? skipTypecheckJob(`SKIP root typecheck: ${preflight.reason}`)
+      : scopedTypecheckJob(root, selection.rootTypecheckFiles, 'root', spawnAsync));
+  }
+
+  if (!projects.backend) {
+    jobs.push(skipTypecheckJob('PASS backend typecheck skipped: no backend change'));
+  } else {
+    jobs.push(projectTypecheckJob(root,
+      { config: 'tsconfig.json', nativeLabel: 'tsgo --noEmit', tscLabel: 'tsc --noEmit', cache: true },
+      timeout, spawnAsync, exists));
+  }
+
+  if (!projects.web) {
+    jobs.push(skipTypecheckJob('PASS web typecheck skipped: no changed path under src/web-ui/'));
+  } else {
+    jobs.push(projectTypecheckJob(root,
+      { config: 'src/web-ui/tsconfig.json', nativeLabel: 'web typecheck', tscLabel: 'web typecheck', cache: false },
+      timeout, spawnAsync, exists));
+  }
+
+  if (!projects.desktop) {
+    jobs.push(skipTypecheckJob('PASS desktop typecheck skipped: no desktop change'));
+  } else {
+    jobs.push(projectTypecheckJob(root,
+      { config: 'desktop/tsconfig.json', nativeLabel: 'desktop typecheck', tscLabel: 'desktop typecheck', cache: false },
+      timeout, spawnAsync, exists));
+  }
+
+  return jobs;
 }
 
 /** Scope the guard's failing file lists while preserving unexpected failures. */
@@ -1658,7 +3691,7 @@ export function verifyForceRequested(argv, env = process.env) {
   return /^(?:1|true|yes|on)$/i.test(env.PHANTOM_VERIFY_FORCE ?? '');
 }
 
-function main() {
+async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   let comparison;
   let dedupe = null;
@@ -1686,6 +3719,8 @@ function main() {
   let perlFiles = [];
   let powershellFiles = [];
   let nodeFiles = [];
+  let githubContractTests = [];
+  let repoNodeTests = [];
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -1704,7 +3739,7 @@ function main() {
     const projectScope = projectNames.length > 1
       ? `${projectNames.slice(0, -1).join(', ')} and ${projectNames.at(-1)}`
       : projectNames[0] ?? null;
-    const scope = [projectScope, selection.contribRouterTypecheck && 'contrib router'].filter(Boolean).join(' and ') || 'typecheck skipped';
+    const scope = [projectScope, selection.contribTypecheck && 'contrib', selection.scriptsTypecheck && 'scripts', selection.testTypecheckFiles.length > 0 && 'test', selection.examplesTypecheckFiles.length > 0 && 'examples', selection.rootTypecheckFiles.length > 0 && 'root'].filter(Boolean).join(' and ') || 'typecheck skipped';
     console.log(`verify: ${new Set(changed).size} changed files (${comparison?.mode ?? 'merge-base'}), ${scope}${projects.backend || projects.web || projects.desktop ? ', incremental' : changed.length ? ': no project change' : ': no changes'}`);
     const shebangScripts = selectShebangScripts(changed, existing, (path) => readFirstLine(root, path));
     pythonFiles = [...new Set([...selection.pythonFiles, ...shebangScripts.python])];
@@ -1712,6 +3747,15 @@ function main() {
     perlFiles = [...new Set([...selection.perlFiles, ...shebangScripts.perl])];
     powershellFiles = selection.powershellFiles;
     nodeFiles = shebangScripts.node;
+    githubContractTests = githubContractSuites(changed, (path) => {
+      try {
+        return statSync(resolve(root, path)).isFile();
+      } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+        throw error;
+      }
+    });
+    repoNodeTests = repoNodeTestSuites(changed, listRepoNodeTestSuites(root));
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -1721,6 +3765,14 @@ function main() {
       return;
     }
     console.log('PASS empty test check');
+    const strayBackups = strayBackupFiles(changed, existing);
+    if (strayBackups.length) {
+      for (const path of strayBackups) console.error(`FAIL stray backup file check: ${path}`);
+      console.error('Editor and patch leftovers name no grammar — lint, typecheck and every syntax check skip them, so the file would ship silently. Delete or rename it; test/fixtures/ payloads are exempt and deletions pass.');
+      process.exitCode = 1;
+      return;
+    }
+    console.log('PASS stray backup file check');
   } catch (error) {
     console.error(`FAIL file selection: ${error.message}`);
     process.exitCode = 1;
@@ -1732,7 +3784,7 @@ function main() {
       killSignal: timeoutSeconds ? 'SIGKILL' : undefined,
     });
     const passed = !result.error && result.status === 0;
-    if (result.error?.code === 'ETIMEDOUT') console.log(`FAIL tsc timed out after ${timeoutSeconds}s`);
+    if (result.error?.code === 'ETIMEDOUT') console.log(`FAIL ${name} timed out after ${timeoutSeconds}s`);
     else console.log(`${passed ? 'PASS' : 'FAIL'} ${name}`);
     if (result.error && result.error.code !== 'ETIMEDOUT') console.error(result.error.message);
     if (!passed) process.exitCode = 1;
@@ -1775,6 +3827,41 @@ function main() {
     }
   } else {
     console.log('PASS docs check skipped: no markdown change or file deletion');
+  }
+  if (selection.docFactsCheck) {
+    run('doc facts', 'scripts/test-ci.mjs', [DOC_FACTS_SUITE]);
+  } else {
+    console.log('PASS doc facts skipped: no agent doc, site page, manifest or src change');
+  }
+  if (selection.llmsIndexCheck) {
+    run('docs llms index freshness', 'scripts/generate-docs-llms.mjs', ['--check']);
+  } else {
+    console.log('PASS docs llms index freshness skipped: no docs page or index input change');
+  }
+  if (selection.launcherDigestCheck) {
+    run('canonical launcher digests', 'scripts/canonical-launcher-digests.mjs', ['--check']);
+  } else {
+    console.log('PASS canonical launcher digests skipped: no launcher or manifest change');
+  }
+  if (selection.capsGeneratedCheck) {
+    run('caps generated freshness', 'scripts/test-ci.mjs', [CAPS_FRESHNESS_SUITE]);
+  } else {
+    console.log('PASS caps generated freshness skipped: no capability registry, generator or generated-output change');
+  }
+  if (selection.versionSyncCheck) {
+    run('version sync check', 'scripts/sync-candidate-version.mjs', ['--check']);
+  } else {
+    console.log('PASS version sync check skipped: no version metadata or checker change');
+  }
+  if (githubContractTests.length === 0) {
+    console.log('PASS github contract tests skipped: no .github script or contract-suite change');
+  } else if (!run('github contract tests', '--test', githubContractTests, 600)) {
+    console.error('A .github contract suite failed — the same node --test job Merge Gate selects for this diff.');
+  }
+  if (repoNodeTests.length === 0) {
+    console.log('PASS repo node tests skipped: no script-tree or repo suite change');
+  } else if (!run('repo node tests', '--test', repoNodeTests, 600)) {
+    console.error('A repo *.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
   }
   const preflight = eslintPreflight(root);
   if (!preflight.ok) {
@@ -1830,6 +3917,16 @@ function main() {
   } else if (!runNodeSyntaxCheck(root, nodeFiles)) {
     process.exitCode = 1;
   }
+  if (selection.batsFiles.length === 0) {
+    console.log('PASS bats syntax check skipped: no bats change');
+  } else {
+    const bats = batsPreflight();
+    if (!bats.ok) {
+      console.log(`SKIP bats syntax check: ${bats.reason}`);
+    } else if (!runBatsSyntaxCheck(root, selection.batsFiles, bats.preprocess)) {
+      process.exitCode = 1;
+    }
+  }
   if (selection.detachedScriptFiles.length === 0) {
     console.log('PASS detached script syntax check skipped: no script change under src/raycast/ or examples/universe-site/');
   } else {
@@ -1848,6 +3945,11 @@ function main() {
   if (selection.jsonlFiles.length === 0) {
     console.log('PASS jsonl syntax check skipped: no jsonl change');
   } else if (!runJsonlSyntaxCheck(root, selection.jsonlFiles)) {
+    process.exitCode = 1;
+  }
+  if (selection.encodingFiles.length === 0) {
+    console.log('PASS encoded payload check skipped: no b64 or hex change');
+  } else if (!runEncodedPayloadCheck(root, selection.encodingFiles)) {
     process.exitCode = 1;
   }
   if (selection.xmlFiles.length === 0) {
@@ -1881,7 +3983,7 @@ function main() {
     }
   }
   if (selection.yamlFiles.length === 0) {
-    console.log('PASS yaml syntax check skipped: no yaml change');
+    console.log('PASS yaml syntax check skipped: no yaml or cff change');
   } else {
     const yaml = parserPackagePreflight(root, 'yaml');
     if (!yaml.ok) {
@@ -1930,6 +4032,26 @@ function main() {
       process.exitCode = 1;
     }
   }
+  if (selection.seatbeltFiles.length === 0) {
+    console.log('PASS seatbelt syntax check skipped: no .sb change');
+  } else if (!runSeatbeltSyntaxCheck(root, selection.seatbeltFiles)) {
+    process.exitCode = 1;
+  }
+  if (selection.mdcFiles.length === 0) {
+    console.log('PASS mdc frontmatter syntax check skipped: no .mdc change');
+  } else {
+    const mdc = parserPackagePreflight(root, 'yaml');
+    if (!mdc.ok) {
+      console.log(`SKIP mdc frontmatter syntax check: ${mdc.reason}`);
+    } else if (!runMdcSyntaxCheck(root, selection.mdcFiles)) {
+      process.exitCode = 1;
+    }
+  }
+  if (selection.binaryFiles.length === 0) {
+    console.log('PASS binary asset check skipped: no binary asset change');
+  } else if (!runBinaryAssetCheck(root, selection.binaryFiles)) {
+    process.exitCode = 1;
+  }
   if (conflictFiles.length === 0) {
     console.log('PASS conflict marker check skipped: no changed file to scan');
   } else if (!runConflictMarkerCheck(root, conflictFiles)) {
@@ -1955,55 +4077,26 @@ function main() {
   } else {
     run('verse sync-I/O lint', 'scripts/check-verse-sync-io.mjs');
   }
-  if (projects.backend || projects.web || projects.desktop || selection.contribRouterTypecheck) try {
+  if (projects.backend || projects.web || projects.desktop || selection.contribTypecheck || selection.scriptsTypecheck || selection.testTypecheckFiles.length > 0 || selection.examplesTypecheckFiles.length > 0 || selection.rootTypecheckFiles.length > 0) try {
     const timeout = Number(process.env.PHANTOM_TSC_TIMEOUT_SECONDS ?? 900);
     if (!Number.isFinite(timeout) || !Number.isInteger(timeout * 1000) || timeout * 1000 < 1 || timeout * 1000 > 2_147_483_647) {
       throw new Error('PHANTOM_TSC_TIMEOUT_SECONDS must be a positive number of seconds within the supported timeout range');
     }
-    const held = withTscSlot(tscSlotsDir(root), { count: tscSlotCount(), maxWaitMs: timeout * 1000 }, () => {
-      mkdirSync(resolve(root, '.ashlr-gate/verify'), { recursive: true });
-      if (!selection.contribRouterTypecheck) {
-        console.log('PASS contrib router typecheck skipped: no router program input changed');
-      } else {
-        const router = parserPackagePreflight(root, 'typescript');
-        if (!router.ok) {
-          console.log(`SKIP contrib router typecheck: ${router.reason}`);
-        } else {
-          const routerFiles = contribRouterProgramFiles(root);
-          if (routerFiles.length === 0) {
-            console.log('PASS contrib router typecheck skipped: no program files under contrib/router/');
-          } else if (!runContribRouterTypecheck(root, routerFiles)) {
-            process.exitCode = 1;
-          }
-        }
+    mkdirSync(resolve(root, '.ashlr-gate/verify'), { recursive: true });
+    const jobs = buildTypecheckJobs(root, { selection, projects, timeout });
+    const compilers = jobs.reduce((count, job) => count + (job.compiles ? 1 : 0), 0);
+    const held = await withTscSlots(tscSlotsDir(root), {
+      wanted: Math.min(Math.max(compilers, 1), tscSlotCount()),
+      count: tscSlotCount(),
+      maxWaitMs: timeout * 1000,
+    }, async (slots) => {
+      console.log(`typecheck: ${compilers} compiler run(s), ${slots.length} at a time`);
+      const results = await runCheckPool(jobs, slots.length);
+      for (const result of results) {
+        printCheckEntries(result.entries);
+        if (!result.ok) process.exitCode = 1;
       }
-      if (projects.backend) {
-        const native = runNativeTypecheck(root, timeout);
-        if (native !== null) {
-          console.log(`${native ? 'PASS' : 'FAIL'} tsgo --noEmit`);
-          if (!native) process.exitCode = 1;
-        } else {
-          const cache = tscCachePaths(root);
-          try {
-            copyBuildInfo(cache.shared, cache.local);
-          } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
-          }
-          if (run('tsc --noEmit', 'node_modules/typescript/bin/tsc', typecheckArgs(root), timeout)) {
-            copyBuildInfo(cache.local, cache.shared);
-          }
-        }
-      } else console.log('PASS backend typecheck skipped: no backend change');
-      if (projects.web) {
-        if (!runWebTypecheck(root, timeout, run)) process.exitCode = 1;
-      } else {
-        console.log('PASS web typecheck skipped: no changed path under src/web-ui/');
-      }
-      if (projects.desktop) {
-        if (!runDesktopTypecheck(root, timeout, run)) process.exitCode = 1;
-      } else {
-        console.log('PASS desktop typecheck skipped: no desktop change');
-      }
+      return results;
     });
     if (!held.acquired) {
       console.log(`FAIL tsc slot wait: no typecheck slot freed within ${timeout}s`);
@@ -2023,4 +4116,9 @@ function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`FAIL verify-changed: ${error?.stack ?? error}`);
+    process.exitCode = 1;
+  });
+}

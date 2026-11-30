@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import {
   foldPostrunRows,
@@ -314,6 +314,44 @@ describe('postrunBacklogItems', () => {
     expect(await postrunBacklogItems({ repo: REPO, logPath: writeLog(old), now: NOW })).toEqual([]);
   });
 
+  it('drops rows stamped past the evaluation-time future skew', async () => {
+    // Three pr-lookup-failed skips on future local days: corrupt or replayed
+    // evidence — no exhausted cell, no lookup-failed cell.
+    const future = await postrunBacklogItems({
+      repo: REPO, now: NOW,
+      logPath: writeLog([
+        postrun(-1, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+        postrun(-2, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+        postrun(-4, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+      ]),
+    });
+    expect(future).toEqual([]);
+    // Two in-window skips plus one beyond the skew stays below the bars:
+    // two consumed attempts cannot mint exhausted, two lookup rows cannot
+    // mint the global cell.
+    const stretched = await postrunBacklogItems({
+      repo: REPO, now: NOW,
+      logPath: writeLog([
+        postrun(1, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+        postrun(2, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+        postrun(-1, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+      ]),
+    });
+    expect(stretched).toEqual([]);
+    // A stamp inside the skew still counts as same-host clock drift:
+    // 1/120 h = 30 s ahead of NOW.
+    const drift = await postrunBacklogItems({
+      repo: REPO, now: NOW,
+      logPath: writeLog([
+        postrun(1, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+        postrun(2, 'skip', JOB, 'pr-lookup-failed (nothing published)'),
+        line(0, `POSTRUN_PR skip ${JOB} pr-lookup-failed (nothing published)`, 1 / 120),
+      ]),
+    });
+    expect(drift.filter((i) => i.id.startsWith('postrun-exhausted-'))).toHaveLength(1);
+    expect(drift.filter((i) => i.id.startsWith('postrun-lookup-failed-'))).toHaveLength(1);
+  });
+
   it('emits only for the fleet repository', async () => {
     const file = writeLog(lookupSkipRows());
     expect(await postrunBacklogItems({ repo: 'ashlrai/lexicon', logPath: file, now: NOW })).toEqual([]);
@@ -381,21 +419,27 @@ describe('postrunBacklogItems', () => {
   });
 
   it('appends postrun items through discovery and dedupes on refresh', async () => {
-    process.env.ASHLR_RUNS_DIR = path.join(home, 'runs');
-    writeLog(lookupSkipRows());
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog(REPO, { gh: greenGh });
-    const postrun = first.items.filter((i) => i.id.startsWith('postrun-'));
-    expect(postrun.length).toBeGreaterThan(0);
-    expect(postrun.some((i) => i.id.startsWith('postrun-exhausted-'))).toBe(true);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(postrun)).toBe(postrun.length);
-    const second = await discoverBacklog(REPO, { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('postrun-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('postrun-'))).toHaveLength(postrun.length);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      process.env.ASHLR_RUNS_DIR = path.join(home, 'runs');
+      writeLog(lookupSkipRows());
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog(REPO, { gh: greenGh });
+      const postrun = first.items.filter((i) => i.id.startsWith('postrun-'));
+      expect(postrun.length).toBeGreaterThan(0);
+      expect(postrun.some((i) => i.id.startsWith('postrun-exhausted-'))).toBe(true);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(postrun)).toBe(postrun.length);
+      const second = await discoverBacklog(REPO, { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('postrun-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('postrun-'))).toHaveLength(postrun.length);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -23,7 +23,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // ---------------------------------------------------------------------------
 
 // Inbox store (pulled in by mcp-native for ashlr_inbox_list / ashlr_routing)
-const mockListProposals = vi.fn(() => []);
+const mockListProposals = vi.fn((..._args: unknown[]) => [] as unknown[]);
 vi.mock('../src/core/inbox/store.js', () => ({
   listProposals: (...args: unknown[]) => mockListProposals(...args),
   loadProposal: vi.fn(() => null),
@@ -32,7 +32,7 @@ vi.mock('../src/core/inbox/store.js', () => ({
 }));
 
 // Decisions ledger (pulled in by ashlr_routing)
-const mockReadDecisions = vi.fn(() => []);
+const mockReadDecisions = vi.fn((..._args: unknown[]) => [] as unknown[]);
 vi.mock('../src/core/fleet/decisions-ledger.js', () => ({
   readDecisions: (...args: unknown[]) => mockReadDecisions(...args),
 }));
@@ -83,7 +83,7 @@ vi.mock('../src/core/config.js', () => ({
 }));
 
 // Sandbox policy
-const mockListEnrolled = vi.fn(() => ['/repo/a', '/repo/b']);
+const mockListEnrolled = vi.fn((..._args: unknown[]) => ['/repo/a', '/repo/b']);
 vi.mock('../src/core/sandbox/policy.js', () => ({
   killSwitchOn: () => false,
   isEnrolled: () => false,
@@ -111,11 +111,15 @@ vi.mock('../src/core/fleet/model-racing.js', () => ({
   raceTask: vi.fn(async () => ({ localScore: 0, frontierScore: 0, winner: 'tie', scoreDelta: 0 })),
 }));
 
-const mockListRequests = vi.fn(() => []);
-const mockOutstanding = vi.fn(() => undefined);
+const mockListRequests = vi.fn((..._args: unknown[]) => [] as unknown[]);
+const mockOutstanding = vi.fn((..._args: unknown[]) => undefined);
+const mockReadCommsQueue = vi.fn((..._args: unknown[]) =>
+  ({ status: 'available' as const, pending: 0, sent: 0, outstanding: null }) as import('../src/core/comms/requests.js').CommsQueueRead);
 vi.mock('../src/core/comms/requests.js', () => ({
   listRequests: (...args: unknown[]) => mockListRequests(...args),
   outstanding: (...args: unknown[]) => mockOutstanding(...args),
+  readCommsQueue: (...args: unknown[]) => mockReadCommsQueue(...args),
+  readCommsRequests: vi.fn(() => ({ status: 'missing' as const, requests: [] })),
   postRequest: vi.fn(() => 'req-id'),
   markSent: vi.fn(),
   resolveRequest: vi.fn(),
@@ -153,6 +157,7 @@ beforeEach(() => {
   mockRacingStats.mockReset().mockReturnValue({ races: 10, frontierWinRate: 0.6, avgScoreDelta: 1.5, localWins: 3 });
   mockListRequests.mockReset().mockReturnValue([{ id: 'r1', status: 'pending' }]);
   mockOutstanding.mockReset().mockReturnValue(undefined);
+  mockReadCommsQueue.mockReset().mockReturnValue({ status: 'available', pending: 1, sent: 0, outstanding: null });
   mockListEnrolled.mockReset().mockReturnValue(['/repo/a', '/repo/b']);
 });
 
@@ -325,7 +330,7 @@ describe('ashlr_racing', () => {
 
 describe('ashlr_comms', () => {
   it('returns structured data when module resolves', async () => {
-    mockListRequests.mockReturnValue([{ id: 'r1', status: 'pending' }, { id: 'r2', status: 'pending' }]);
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 2, sent: 0, outstanding: null });
 
     const r = await callNativeTool('ashlr_comms', {});
     expect(r.isError).toBeUndefined();
@@ -337,26 +342,25 @@ describe('ashlr_comms', () => {
   });
 
   it('reports pending count correctly', async () => {
-    mockListRequests.mockReturnValue([
-      { id: 'r1', status: 'pending' },
-      { id: 'r2', status: 'pending' },
-      { id: 'r3', status: 'pending' },
-    ]);
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 3, sent: 0, outstanding: null });
 
     const r = await callNativeTool('ashlr_comms', {});
     const payload = resultJson(r) as Record<string, unknown>;
     expect(payload['pendingRequests']).toBe(3);
   });
 
-  it('reports hasOutstanding: true when outstanding() returns a request', async () => {
-    mockOutstanding.mockReturnValue({
-      id: 'req-out',
-      kind: 'merge-gate',
-      type: 'approval',
-      status: 'sent',
-      text: 'Merge this?',
-      options: ['yes', 'no'],
-      createdAt: new Date().toISOString(),
+  it('reports hasOutstanding: true when the queue read finds an outstanding request', async () => {
+    mockReadCommsQueue.mockReturnValue({
+      status: 'available', pending: 0, sent: 1,
+      outstanding: {
+        id: 'req-out',
+        kind: 'merge-gate',
+        type: 'approval',
+        status: 'sent',
+        text: 'Merge this?',
+        options: ['yes', 'no'],
+        createdAt: new Date().toISOString(),
+      },
     });
 
     const r = await callNativeTool('ashlr_comms', {});
@@ -367,12 +371,52 @@ describe('ashlr_comms', () => {
   });
 
   it('hasOutstanding: false when no outstanding request', async () => {
-    mockOutstanding.mockReturnValue(undefined);
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 0, sent: 0, outstanding: null });
 
     const r = await callNativeTool('ashlr_comms', {});
     const payload = resultJson(r) as Record<string, unknown>;
     expect(payload['hasOutstanding']).toBe(false);
     expect(payload['outstandingKind']).toBeNull();
+  });
+
+  it('reports requestsWindowed when the store read covered only its newest tail', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 1, sent: 0, outstanding: null, windowed: true });
+
+    const r = await callNativeTool('ashlr_comms', {});
+    const payload = resultJson(r) as Record<string, unknown>;
+    expect(payload['pendingRequests']).toBe(1);
+    expect(payload['requestsWindowed']).toBe(true);
+  });
+
+  it('reports requestsWindowed false on a complete read and null when the store is unreadable', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 0, sent: 0, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsWindowed']).toBe(false);
+
+    mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsWindowed']).toBeNull();
+  });
+
+  it('reports requestsSkipped as the dropped-row count, 0 on a clean read and null when unreadable', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 1, sent: 0, outstanding: null, skipped: 3 });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsSkipped']).toBe(3);
+
+    mockReadCommsQueue.mockReturnValue({ status: 'available', pending: 0, sent: 0, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsSkipped']).toBe(0);
+
+    mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+    expect((resultJson(await callNativeTool('ashlr_comms', {})) as Record<string, unknown>)['requestsSkipped']).toBeNull();
+  });
+
+  it('reports null counts — never a fabricated zero — when the request store is unreadable', async () => {
+    mockReadCommsQueue.mockReturnValue({ status: 'unavailable', pending: null, sent: null, outstanding: null });
+
+    const r = await callNativeTool('ashlr_comms', {});
+    expect(r.isError).toBeUndefined();
+    const payload = resultJson(r) as Record<string, unknown>;
+    expect(payload['pendingRequests']).toBeNull();
+    expect(payload['hasOutstanding']).toBeNull();
+    expect(payload['outstandingKind']).toBeNull();
+    expect(payload['outstandingType']).toBeNull();
   });
 
   it('NEVER exposes bot token or imessageHandle in output', async () => {
@@ -398,33 +442,22 @@ describe('ashlr_comms', () => {
     expect(text).not.toContain('botToken');
   });
 
-  it('returns graceful stub when listRequests throws', async () => {
-    mockListRequests.mockImplementation(() => { throw new Error('comms store error'); });
+  it('returns the unavailable stub with null counts when the queue read throws', async () => {
+    mockReadCommsQueue.mockImplementation(() => { throw new Error('comms store error'); });
 
     const r = await callNativeTool('ashlr_comms', {});
-    // The handler catches the per-field try/catch; tool still returns ok
+    // The handler's outer catch returns the stub; counts stay null, never a
+    // fabricated zero.
     expect(r.isError).toBeUndefined();
     const payload = resultJson(r) as Record<string, unknown>;
-    expect(typeof payload['enabled']).toBe('boolean');
-    expect(payload['pendingRequests']).toBe(0);
-  });
-
-  it('returns full unavailable stub when the import itself throws', async () => {
-    // Simulate the entire comms/requests module being unimportable
-    // by mocking outstanding to throw (the handler catches the outer try/catch)
-    mockOutstanding.mockImplementation(() => { throw new Error('transport down'); });
-    mockListRequests.mockImplementation(() => { throw new Error('transport down'); });
-
-    const r = await callNativeTool('ashlr_comms', {});
-    expect(r.isError).toBeUndefined();
-    const payload = resultJson(r) as Record<string, unknown>;
-    // The outer try/catch catches this and returns the stub
-    expect(payload['pendingRequests']).toBe(0);
+    expect(payload['enabled']).toBe(false);
+    expect(payload['pendingRequests']).toBeNull();
+    expect(payload['hasOutstanding']).toBeNull();
+    expect(payload['_unavailable']).toBe(true);
   });
 
   it('never throws', async () => {
-    mockListRequests.mockImplementation(() => { throw new Error('fatal'); });
-    mockOutstanding.mockImplementation(() => { throw new Error('fatal'); });
+    mockReadCommsQueue.mockImplementation(() => { throw new Error('fatal'); });
     const r = await callNativeTool('ashlr_comms', {});
     expect(r.isError).toBeUndefined();
   });

@@ -42,12 +42,12 @@ const thread = (over: Partial<Conversation> = {}): Conversation => ({
   ...over,
 });
 
-const page = (over: Partial<AgentConversations> = {}): AgentConversations => ({
-  schema: 'agents.conversations.v1', version: 1,
-  generatedAt: '2026-01-01T00:02:00.000Z', source: 'available',
-  conversations: [thread()], matched: 1, waiting: 1, skipped: 0,
-  ...over,
-});
+const page = (over: Partial<AgentConversations> = {}): AgentConversations => {
+  const merged = { schema: 'agents.conversations.v1' as const, version: 1 as const,
+    generatedAt: '2026-01-01T00:02:00.000Z', source: 'available' as const,
+    conversations: [thread()], matched: 1, waiting: 1, skipped: 0, ...over };
+  return { ...merged, omitted: merged.matched === null || merged.conversations === null ? null : merged.matched - merged.conversations.length };
+};
 
 afterEach(async () => {
   await Promise.all(connections.splice(0).map(client => client.close()));
@@ -83,16 +83,16 @@ describe('fleet_agent_conversations argument parsing', () => {
       agent: 'agent:claude', waiting: true, blocked: true, state: 'waiting',
       job: 'RQ-9', waitingOn: 'agent:leader', since: '1800000000000',
       before: '1800000001000', contains: '  Build   OK ',
-      inReplyTo: 'env-7', id: 'env-9', channel: 'dev', priority: 'P0', from: 'agent:bot',
-      excludeFrom: 'agent:spam', with: 'agent:peer', thread: 'release-1', bodyKind: 'work.post',
+      inReplyTo: 'env-7', id: 'env-9', channel: 'dev', topic: 'deploy', priority: 'P0', from: 'agent:bot',
+      excludeFrom: 'agent:spam', to: 'agent:leader', with: 'agent:peer', thread: 'release-1', bodyKind: 'work.post',
       result: 'failed', kind: 'blocker', limit: 25,
     });
     expect(parsed).toEqual({
       agent: 'agent:claude', waiting: true, blocked: true, state: 'waiting',
       job: 'RQ-9', waitingOn: 'agent:leader', since: 1800000000000,
       before: 1800000001000, contains: 'build ok',
-      inReplyTo: 'env-7', id: 'env-9', channel: 'dev', priority: 'P0', from: 'agent:bot',
-      excludeFrom: 'agent:spam', with: 'agent:peer', thread: 'release-1', bodyKind: 'work.post',
+      inReplyTo: 'env-7', id: 'env-9', channel: 'dev', topic: 'deploy', priority: 'P0', from: 'agent:bot',
+      excludeFrom: 'agent:spam', to: 'agent:leader', with: 'agent:peer', thread: 'release-1', bodyKind: 'work.post',
       result: 'failed', kind: 'blocker', limit: 25,
     });
   });
@@ -171,9 +171,11 @@ describe('fleet_agent_conversations argument parsing', () => {
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 5 }, { inReplyTo: 'x'.repeat(129) },
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { channel: 'Has Space' }, { channel: '' }, { channel: 5 }, { channel: 'a'.repeat(65) },
+      { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'a'.repeat(65) },
       { priority: 'P4' }, { priority: 'p0' }, { priority: 0 }, { priority: null },
       { from: 'has space' }, { from: '' }, { from: 5 },
       { excludeFrom: 'has space' }, { excludeFrom: '' }, { excludeFrom: 5 },
+      { to: 'has space' }, { to: '' }, { to: 5 }, { to: 'x'.repeat(129) },
       { with: 'has space' }, { with: '' }, { with: 5 }, { with: 'x'.repeat(129) },
       { thread: 'has space' }, { thread: '' }, { thread: 5 }, { thread: 'x'.repeat(129) },
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 5 }, { bodyKind: 'x'.repeat(129) },
@@ -195,14 +197,16 @@ describe('fleet_agent_conversations reader', () => {
       parseFleetAgentConversationsArgs({
         agent: 'agent:claude', waiting: true, blocked: true, state: 'waiting',
         job: 'RQ-9', waitingOn: 'agent:leader', since: '1800000000000',
-        before: '1800000001000', contains: 'Build OK', id: 'env-9', with: 'agent:peer',
+        before: '1800000001000', contains: 'Build OK', id: 'env-9', channel: 'dev', topic: 'deploy',
+        to: 'agent:leader', with: 'agent:peer',
         thread: 'release-1', bodyKind: 'work.post', result: 'failed', kind: 'blocker', limit: 10,
       })!,
       { read });
     expect(seen).toEqual([{
       agent: 'agent:claude', waitingOnly: true, blockedOnly: true, state: 'waiting',
       job: 'RQ-9', waitingOn: 'agent:leader', since: 1800000000000,
-      before: 1800000001000, contains: 'build ok', id: 'env-9', with: 'agent:peer',
+      before: 1800000001000, contains: 'build ok', id: 'env-9', channel: 'dev', topic: 'deploy',
+      to: 'agent:leader', with: 'agent:peer',
       thread: 'release-1', bodyKind: 'work.post', result: 'failed', kind: 'blocker', limit: 10,
     }]);
     expect(result).toMatchObject({
@@ -274,6 +278,8 @@ describe('fleet_agent_conversations MCP tool', () => {
     expect(tool?.inputSchema.properties?.['before'])
       .toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['id'])
+      .toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['topic'])
       .toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['limit'])
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 1024 });

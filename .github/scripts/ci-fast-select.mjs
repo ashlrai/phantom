@@ -176,6 +176,19 @@ export function domainTests(paths, existing) {
     const stem = m?.[1] ?? m?.[2];
     if (stem && existing.has(`.github/tests/${stem}.test.mjs`)) node.add(`.github/tests/${stem}.test.mjs`);
   }
+  // Repo node:test suites that guard the script trees but live outside the
+  // .github stem mapping — scripts/** beside the scripts, tests/** and
+  // test/** (test/contracts/ is the opt-in Secrets lane and stays out).
+  // No stem convention ties a suite to one script and vitest never collects
+  // them, so a change under scripts/ or .github/scripts/, or to a suite
+  // file itself, selects the whole set — verify-changed applies the same
+  // rule locally (repoNodeTestSuites).
+  const repoSuite = /^(?:scripts\/(?:[^/]+\/)*[^/]+|tests\/(?:[^/]+\/)*[^/]+|test\/(?!contracts\/)(?:[^/]+\/)*[^/]+)\.test\.mjs$/;
+  if (paths.some((p) => p.startsWith('scripts/') || p.startsWith('.github/scripts/') || repoSuite.test(p))) {
+    for (const p of existing) {
+      if (repoSuite.test(p)) node.add(p);
+    }
+  }
   return { tests: [...tests], node: [...node] };
 }
 
@@ -355,7 +368,7 @@ export function selectSmoke({ cwd }) {
 export function selectRelated({ cwd, paths, cap = MAX_RELATED_TESTS, graph = null }) {
   const testFiles = new Set(git(cwd, ['ls-files', '-z', '--', 'test']).split('\0').filter((f) => TEST_FILE.test(f)));
   const webFiles = webTests(cwd);
-  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test']).split('\0'));
+  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0'));
   const alive = paths.filter((p) => existing.has(p) || git(cwd, ['ls-files', '--', p]).trim() !== '');
   const ranked = [];
   const web = [];
@@ -498,6 +511,27 @@ export function selectFallback({ cwd, requiredTests = [] }) {
 
 export { changedPaths };
 
+// A master push runs the same diff selection a pull request would, then unions
+// the bounded fallback sample. That sample is the set most red pull requests
+// actually run, so a failure on master shows up on the push instead of only
+// on the next pull request.
+export function masterUnion(sel, cwd) {
+  const broad = selectFallback({
+    cwd,
+    requiredTests: [...(sel.tests ?? []), ...(sel.node ?? [])],
+  });
+  return {
+    mode: 'fallback',
+    reason: `master push unions the diff selection with the bounded fallback sample (${sel.reason ?? sel.mode ?? 'no diff selection'})`,
+    tests: broad.tests,
+    shards: broad.shards,
+    node: sel.node ?? [],
+    web: sel.web ?? [],
+    capped: sel.capped ?? 0,
+    deferred: sel.deferred ?? [],
+  };
+}
+
 function pinnedWeb(paths, files) {
   const web = [];
   for (const path of paths) {
@@ -510,7 +544,7 @@ function pinnedWeb(paths, files) {
 // Stride sample plus the pins a precise selection would have kept, and any
 // colocated web test. Used whenever the precise set would be a guess.
 function broaden({ cwd, paths, reason, extraRequired = [] }) {
-  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test']).split('\0').filter(Boolean));
+  const existing = new Set(git(cwd, ['ls-files', '-z', '--', '.github/tests', 'test', 'tests', 'scripts']).split('\0').filter(Boolean));
   const domain = domainTests(paths, existing);
   const changed = paths.filter((path) => TEST_FILE.test(path) && existing.has(path));
   const picked = selectFallback({ cwd, requiredTests: [...extraRequired, ...changed, ...domain.tests] });
@@ -603,6 +637,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // Selection errors fall back to the bounded broader set, never to no tests.
     console.error(`fast-gate selection failed (${error.message}); using fallback`);
     result = { paths: [], mode: 'fallback', reason: `selection error: ${error.message}`, ...selectFallback({ cwd }), web: [], capped: 0 };
+  }
+  if (process.env.ASHLR_CI_FAST_SCOPE === 'master-union') {
+    result = { paths: result.paths ?? [], ...masterUnion(result, cwd) };
   }
   const out = process.env.RUNNER_TEMP ?? '.';
   writeFileSync(resolve(out, 'fast-gate-plan.json'), JSON.stringify(result, null, 2));

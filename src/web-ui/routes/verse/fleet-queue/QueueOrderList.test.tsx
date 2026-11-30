@@ -10,7 +10,7 @@ import { QueueOrderList } from './QueueOrderList.js';
 import { QUEUE_ORDER_PATH, queueOrderQuery } from './queue-order-action.js';
 
 const job = (position: number, id: string, lane: string, supersededBy: string | null = null) =>
-  ({ position, id, repo: 'phantom', lane, tier: 'mid', ageSeconds: position === 1 ? 600 : null, family: null, supersededBy });
+  ({ position, id, repo: 'phantom', lane, tier: 'mid', ageSeconds: position === 1 ? 600 : null, family: null, supersededBy, market: null });
 const order = (): QueueOrderV1 => ({ schema: 'queue.order.v1', version: 1, generatedAt: '2026-11-17T12:00:00Z', count: 3, parked: 0,
   lanes: ['claude', 'codex-personal', 'devin'], jobs: [job(1, 'RQ-FIRST', 'claude'), job(2, 'RQ-PHX-AREAC541', 'devin', 'RQ-PHX-AREAC544'), job(3, 'RQ-PHX-AREAC544', 'devin')] });
 const done = (message: string) => Response.json({ schema: 'queue.action.v1', version: 1, action: 'top', id: 'x', dryRun: false, changed: true, verified: true,

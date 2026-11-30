@@ -49,6 +49,8 @@ import {
 const MAX_MESSAGES = 2_000;
 const MAX_BYTES = 1_048_576;
 const KEY = /^[A-Za-z0-9._:-]{8,80}$/;
+/** Bound on bus mirrors owed by live messages; oldest pendings drop first. */
+const PENDING_MIRROR_MAX = 500;
 
 export interface OwnerThreadMessage {
   seq: number;
@@ -62,6 +64,8 @@ export interface OwnerThreadMessage {
   replyTo?: string;
   fanout?: OwnerChannel[];
   channelRef?: string;
+  /** Local notices may contain private excerpts, even on the desktop channel. */
+  localNotice?: true;
 }
 
 interface ThreadState {
@@ -71,6 +75,8 @@ interface ThreadState {
   deliveries: Record<string, 'sent'>;
   base?: number;
   archivedKeys?: string[];
+  /** Idempotency keys of live messages whose bus mirror has not been confirmed posted; retried on each write. */
+  pendingMirror?: string[];
 }
 
 export interface OwnerThreadOptions {
@@ -123,6 +129,8 @@ export interface OwnerCommsStatus {
   awaitingReply: number | null;
   /** Additive: recorded replies with at least one fanout destination not confirmed delivered; null when the thread is unreadable. */
   undeliveredReplies: number | null;
+  /** Additive: live messages whose bus mirror still owes a post; null when the thread is unreadable. */
+  pendingMirrors: number | null;
 }
 
 function clock(options: OwnerThreadOptions): number {
@@ -165,7 +173,8 @@ function blank(): ThreadState {
 function validMessage(value: OwnerThreadMessage, seq: number): boolean {
   return value.seq === seq && KEY.test(value.idempotencyKey) && isOwnerChannel(value.channel) &&
     (value.direction === 'inbound' || value.direction === 'outbound') &&
-    typeof value.at === 'string' && typeof value.text === 'string' && typeof value.senderId === 'string';
+    typeof value.at === 'string' && typeof value.text === 'string' && typeof value.senderId === 'string' &&
+    (value.localNotice === undefined || (value.localNotice === true && value.channel === 'desktop' && value.direction === 'outbound'));
 }
 
 function readState(options: { runsDir: string }): ThreadState {
@@ -184,7 +193,9 @@ function readState(options: { runsDir: string }): ThreadState {
   const base = parsed.base ?? 0;
   if (!Number.isSafeInteger(base) || base < 0 || !Number.isSafeInteger(base + parsed.messages.length) ||
       (parsed.archivedKeys !== undefined && (!Array.isArray(parsed.archivedKeys) || parsed.archivedKeys.length > 5000 ||
-        parsed.archivedKeys.some(key => typeof key !== 'string' || !/^[a-f0-9]{16}$/.test(key))))) {
+        parsed.archivedKeys.some(key => typeof key !== 'string' || !/^[a-f0-9]{16}$/.test(key)))) ||
+      (parsed.pendingMirror !== undefined && (!Array.isArray(parsed.pendingMirror) || parsed.pendingMirror.length > PENDING_MIRROR_MAX ||
+        parsed.pendingMirror.some(key => typeof key !== 'string' || !KEY.test(key))))) {
     throw new Error('Owner thread unavailable');
   }
   parsed.messages.forEach((message, index) => {
@@ -259,6 +270,7 @@ async function transaction<T>(options: OwnerThreadOptions, work: (state: ThreadS
   try {
     const state = readState(options);
     const result = await work(state);
+    flushPendingMirrors(options, state);
     rotate(options, state);
     writeState(options, state);
     return result;
@@ -280,13 +292,52 @@ function envelope(id: string, channel: BusChannel, direction: 'inbound' | 'outbo
   };
 }
 
-function mirror(options: OwnerThreadOptions, message: OwnerThreadMessage): void {
+/**
+ * Mirror one recorded message onto the bus. The mirror is fleet visibility,
+ * never the record: a store that cannot take the post must not veto the
+ * thread write — rolling back a recorded send mark would make the retry
+ * deliver to the owner a second time on channels whose transports carry no
+ * idempotency. A transient post failure keeps the message's idempotency key
+ * in `pendingMirror` so the next thread write retries it; `posted` and
+ * `duplicate` clear the debt. `invalid` and `conflict` can never post, so
+ * the key drops rather than retrying forever.
+ */
+function mirror(options: OwnerThreadOptions, state: ThreadState, message: OwnerThreadMessage): void {
   const busChannel = ownerChannelToBus(message.channel);
-  const text = message.channel === 'imessage' ? null : message.text;
+  const text = message.channel === 'imessage' || message.localNotice === true ? null : message.text;
   const post = appendBusInbox(envelope(`ot-${message.idempotencyKey}`, busChannel, message.direction, text), {
     root: options.busRoot, now: options.now,
   });
-  if (post.status !== 'posted' && post.status !== 'duplicate') throw new Error('Owner thread bus mirror unavailable');
+  if (post.status === 'posted' || post.status === 'duplicate') {
+    if (state.pendingMirror !== undefined) {
+      const kept = state.pendingMirror.filter(key => key !== message.idempotencyKey);
+      if (kept.length === 0) delete state.pendingMirror;
+      else state.pendingMirror = kept;
+    }
+    return;
+  }
+  if (post.status === 'invalid' || post.status === 'conflict') return;
+  if (state.pendingMirror?.includes(message.idempotencyKey)) return;
+  state.pendingMirror = [...(state.pendingMirror ?? []), message.idempotencyKey].slice(-PENDING_MIRROR_MAX);
+}
+
+/**
+ * Retry bus mirrors a previous write could not post. Runs inside the thread
+ * transaction before rotation, so a message still live gets its mirror ahead
+ * of archival; a key whose message already rotated out is dropped — the
+ * archive keeps the record and the bus TTL would likely have lapsed anyway.
+ */
+function flushPendingMirrors(options: OwnerThreadOptions, state: ThreadState): void {
+  const pending = state.pendingMirror;
+  if (pending === undefined || pending.length === 0) return;
+  const live = new Set(state.messages.map(message => message.idempotencyKey));
+  const kept = pending.filter(key => live.has(key));
+  if (kept.length === 0) delete state.pendingMirror;
+  else state.pendingMirror = kept;
+  for (const key of [...(state.pendingMirror ?? [])]) {
+    const message = state.messages.find(row => row.idempotencyKey === key);
+    if (message) mirror(options, state, message);
+  }
 }
 
 function appendMessage(state: ThreadState, message: Omit<OwnerThreadMessage, 'seq' | 'id'>): OwnerThreadMessage {
@@ -328,7 +379,7 @@ export async function acceptOwnerInbound(input: OwnerInboundInput, options: Owne
         direction: 'inbound', at: new Date(input.at).toISOString(), text,
         ...(input.channelRef ? { channelRef: input.channelRef } : {}),
       });
-      mirror(options, stored);
+      mirror(options, state, stored);
       return { status: 'accepted' as const, seq: stored.seq, idempotencyKey: stored.idempotencyKey };
     });
   } catch (error) {
@@ -358,6 +409,9 @@ export async function sendOwnerReply(input: OwnerReplyInput, options: OwnerThrea
         ? state.messages.find(message => message.direction === 'inbound' && message.idempotencyKey === input.replyTo)
         : [...state.messages].reverse().find(message => message.direction === 'inbound');
       if (!inbound) return { status: 'refused' as const, reason: 'No owner message to answer.' };
+      if (!ownerAllowed(inbound.channel, inbound.senderId, options.settings)) {
+        return { status: 'refused' as const, reason: 'Sender is not the configured owner for that channel.' };
+      }
       const key = replyKey(input, inbound.idempotencyKey, text);
       if (!KEY.test(key)) return { status: 'refused' as const, reason: 'Reply identity is invalid.' };
       if (state.archivedKeys?.includes(keyDigest(key))) return { status: 'duplicate' as const, idempotencyKey: key };
@@ -425,7 +479,7 @@ export async function sendOwnerReply(input: OwnerReplyInput, options: OwnerThrea
           idempotencyKey: key, channel: inbound.channel, senderId: 'leader', direction: 'outbound',
           at: new Date(clock(options)).toISOString(), text, replyTo: inbound.idempotencyKey, fanout: destinations,
         });
-        mirror(options, stored);
+        mirror(options, state, stored);
         messageId = stored.id;
       }
       if (messageId) {
@@ -467,7 +521,7 @@ export async function postOwnerNotice(input: { text: string; idempotencyKey: str
         idempotencyKey: key, channel: 'desktop', senderId: 'leader', direction: 'outbound',
         at: new Date(clock(options)).toISOString(), text, fanout: ['desktop'],
       });
-      mirror(options, stored);
+      mirror(options, state, stored);
       return { status: 'accepted' as const, seq: stored.seq, idempotencyKey: key };
     });
   } catch {
@@ -485,7 +539,8 @@ export interface OwnerHelloResult {
 /**
  * Tell the owner, once per enabled channel, that the channel is live. Same gate
  * as `sendOwnerReply`: only the confirmed owner, never while halted or paused.
- * A recorded receipt makes every later call a no-op for that channel.
+ * A recorded receipt makes later calls a no-op for the same verified binding.
+ * Legacy channel-only receipts do not establish which owner received them.
  */
 export async function sendOwnerHello(options: OwnerThreadOptions): Promise<OwnerHelloResult> {
   if (halted(options) || paused(options)) return { status: 'halted', deliveries: [] };
@@ -494,12 +549,6 @@ export async function sendOwnerHello(options: OwnerThreadOptions): Promise<Owner
       const deliveries: OwnerHelloResult['deliveries'] = [];
       for (const channel of OWNER_CHANNELS) {
         if (channel === 'desktop') continue;
-        const key = `hello-${channel}-v1`;
-        const receiptKey = `${key}:${channel}`;
-        if (state.deliveries[receiptKey] === 'sent' || state.archivedKeys?.includes(keyDigest(key))) {
-          deliveries.push({ channel, status: 'duplicate', reason: 'Hello already sent.' });
-          continue;
-        }
         const ownerId = options.settings.owners[channel];
         const gate = adapterStatus(channel, options.settings, false, false);
         if (!gate.enabled || !ownerId) {
@@ -525,6 +574,13 @@ export async function sendOwnerHello(options: OwnerThreadOptions): Promise<Owner
           deliveries.push({ channel, status: 'halted', reason: 'Adapters are halted.' });
           continue;
         }
+        const digest = createHash('sha256').update(JSON.stringify([channel, ownerId])).digest('hex');
+        const key = `hello-${channel}-v2-${digest.slice(0, 40)}`;
+        const receiptKey = `${key}:${channel}`;
+        if (state.deliveries[receiptKey] === 'sent' || state.archivedKeys?.includes(keyDigest(key))) {
+          deliveries.push({ channel, status: 'duplicate', reason: 'Hello already sent.' });
+          continue;
+        }
         let result: { status: 'sent' | 'duplicate' | 'refused' };
         try { result = await transport.deliver({ idempotencyKey: receiptKey, text: OWNER_HELLO_TEXT, ownerId }); }
         catch { result = { status: 'refused' }; }
@@ -533,10 +589,11 @@ export async function sendOwnerHello(options: OwnerThreadOptions): Promise<Owner
           continue;
         }
         state.deliveries[receiptKey] = 'sent';
-        mirror(options, appendMessage(state, {
+        const stored = appendMessage(state, {
           idempotencyKey: key, channel, senderId: 'leader', direction: 'outbound',
           at: new Date(clock(options)).toISOString(), text: OWNER_HELLO_TEXT, fanout: [channel],
-        }));
+        });
+        mirror(options, state, stored);
         deliveries.push({ channel, status: result.status, reason: 'Delivered to the owner.' });
       }
       // Disabled channels are skipped, not failures. Only a refusal makes the run partial.
@@ -694,15 +751,22 @@ export function ownerThreadViewPredicate(filter?: OwnerThreadReadFilter): (messa
  * `awaitingReply` reports, sliced into the view itself. `undelivered` keeps
  * only the live outbound replies the `undeliveredReplies` mark names — the
  * same set `readOwnerUndeliveredReplies` reports, sliced into the view
- * itself. An unreadable thread still
+ * itself. `matched` reports the filtered total before the `limit` cap and
+ * `omitted` the matched messages the cap left out — `matched` minus the
+ * shown page, the same honest-truncation pair `--matched` on the bus reads
+ * and `matched`/`omitted` on the work feed apply — so a capped page never
+ * passes a truncated slice off as the whole view. An unreadable thread
+ * still
  * reports `unavailable` with
- * `awaitingReply: null` and `undeliveredReplies: null` — unknown stays
+ * `awaitingReply: null`, `undeliveredReplies: null`, `matched: null` and
+ * `omitted: null` —
+ * unknown stays
  * unknown, never an empty filtered
  * list passed off as fact.
  */
 export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter?: OwnerThreadReadFilter):
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[] }
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true } {
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number; omitted: number }
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null; omitted: null } {
   const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 200;
   const inView = ownerThreadViewPredicate(filter);
   try {
@@ -723,15 +787,24 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
       inView(message)
       && (awaiting === undefined || awaiting.has(message.id))
       && (filter?.undelivered !== true || undelivered.has(message.id));
-    const messages = state.messages.filter(inSlice).slice(-cap);
+    // `matched` is the filtered total before the `-cap` slice and `omitted`
+    // the matched messages that slice left out — the same honest-truncation
+    // pair every other paged bus and comms read reports, so a `--limit`
+    // page can never pass a truncated slice off as the whole view.
+    // Archived messages stay outside the live window the slice reads.
+    const slice = state.messages.filter(inSlice);
+    const matched = slice.length;
+    const messages = slice.slice(-cap);
     return {
       schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages,
       receipts: readReceipts(options.runsDir, messages.filter(m => m.direction === 'outbound').map(m => m.id)),
       awaitingReply: awaitingReplyMessages(state).filter(inSlice).map(message => message.id),
       undeliveredReplies: state.messages.filter(message => undelivered.has(message.id) && inSlice(message)).map(message => message.id),
+      matched,
+      omitted: matched - messages.length,
     };
   } catch {
-    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true };
+    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null };
   }
 }
 
@@ -871,17 +944,19 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
   let messages: number | null = null;
   let awaitingReply: number | null = null;
   let undeliveredReplies: number | null = null;
+  let pendingMirrors: number | null = null;
   try {
     const state = readState(options);
     messages = (state.base ?? 0) + state.messages.length;
     awaitingReply = awaitingReplyIds(state).length;
     undeliveredReplies = undeliveredReplyItems(state, options.runsDir).length;
+    pendingMirrors = state.pendingMirror?.length ?? 0;
   } catch { /* unreadable thread: all counts stay null, never a fabricated 0 */ }
   return {
     schema: 'comms.owner-thread.status.v1',
     claimKey: OWNER_THREAD_CLAIM_KEY,
     threadId: OWNER_THREAD_ID,
-    kill, paused: hold, messages, awaitingReply, undeliveredReplies,
+    kill, paused: hold, messages, awaitingReply, undeliveredReplies, pendingMirrors,
     adapters: listAdapterStatus(options.settings, kill, hold),
     replyGap: teammateReplyGapFromInbox(clock(options), options.runsDir),
   };
@@ -928,7 +1003,8 @@ export async function postOwnerThreadNotice(text: string, idempotencyKey: string
       if (state.archivedKeys?.includes(keyDigest(idempotencyKey)) || state.messages.some(m => m.idempotencyKey === idempotencyKey)) {
         return { status: 'duplicate' as const };
       }
-      const stored = appendMessage(state, { idempotencyKey, channel: 'desktop', senderId: 'leader', direction: 'outbound', at: new Date(clock(options)).toISOString(), text: clean, fanout: ['desktop'] });
+      const stored = appendMessage(state, { idempotencyKey, channel: 'desktop', senderId: 'leader', direction: 'outbound', at: new Date(clock(options)).toISOString(), text: clean, fanout: ['desktop'], localNotice: true });
+      mirror(options, state, stored);
       return { status: 'accepted' as const, seq: stored.seq };
     });
   } catch { return { status: 'unavailable' }; }

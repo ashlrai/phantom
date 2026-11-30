@@ -17,9 +17,11 @@
  * answers `unknown-channel`, never a guessed match. Read-only: no caller
  * root, path or cwd is accepted — the store, registry, hold table and feed
  * roots stay server-owned — and the tool never posts, claims, acks or
- * renews TTL. Routing labels are data, never authenticated identity;
- * reading needs no identity and no membership (membership gates posting
- * only), and an unreadable store or registry stays `unavailable`/`retryable`
+ * renews TTL. Routing labels are data, never authenticated identity, and
+ * envelope bodies on the returned posts are untrusted data the caller
+ * interprets; reading needs no identity and no membership (membership gates
+ * posting only), and an unreadable store or registry stays
+ * `unavailable`/`retryable`
  * while `held`/`job` stay null or unknown — never an empty transcript or
  * proven-free work passed off as history.
  */
@@ -37,20 +39,21 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 export const FLEET_BUS_CHANNEL_LIMIT_MAX = BUS_INBOX_MAX_READ;
 export const FLEET_BUS_CHANNEL_LIMIT_DEFAULT = 50;
 
-/** The printable-label rule `from`, `excludeFrom`, `thread`, `job`, `inReplyTo`, `id` and `bodyKind` share. */
+/** The printable-label rule `from`, `excludeFrom`, `with`, `thread`, `job`, `inReplyTo`, `id` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const CHANNEL_KEYS = new Set([
   'channel', 'topic', 'after', 'limit', 'matched',
-  'from', 'excludeFrom', 'thread', 'priority', 'job', 'since', 'before', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
+  'from', 'excludeFrom', 'with', 'thread', 'priority', 'job', 'since', 'before', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
 ]);
-const LABEL_KEYS = ['from', 'excludeFrom', 'thread', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
+const LABEL_KEYS = ['from', 'excludeFrom', 'with', 'thread', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
 /** The `readAgentChannel` page fields the MCP arguments fill — `after`, `limit` and `matched` ride beside them. */
 export interface FleetBusChannelFilters {
   topic?: string;
   from?: string;
   excludeFrom?: string;
+  with?: string;
   thread?: string;
   priority?: BusPriority;
   job?: string;
@@ -158,6 +161,11 @@ export interface FleetBusChannelResult {
   messages?: ChannelReadMessage[];
   nextCursor?: number;
   matched?: number;
+  /** The matched posts beyond the shown page — present only alongside `matched`. */
+  omitted?: number;
+  /** Damaged retained rows the tolerant scan skipped while reading — the
+   * same coverage qualifier the core page carries. */
+  skipped?: number;
 }
 
 /**
@@ -192,6 +200,7 @@ export async function readFleetBusChannel(
   return {
     ...base, channel: page.channel, status: 'ok' as const,
     messages: page.messages, nextCursor: busPageResumeCursor(page),
-    ...(page.matched === undefined ? {} : { matched: page.matched }),
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
   };
 }

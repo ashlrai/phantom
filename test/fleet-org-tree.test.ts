@@ -16,7 +16,7 @@ import { cmdOrg } from '../src/cli/org.js';
 const NOW = Date.parse('2026-11-17T12:00:00Z'), AT = '2026-11-17T12:00:00Z';
 const session = (job: string, lane: string, extra: object = {}) => ({ job, lane, repo: 'phantom', model: 'claude-fable-5-2', status: 'running',
   elapsedSeconds: 600, startedAt: '2026-11-17T11:50:00Z', live: 'yes', ...extra });
-function map(sessions: object[], messages?: Parameters<typeof fleetOrgMap>[1]['messages']): FleetOrgMap {
+function map(sessions: object[], messages?: NonNullable<Parameters<typeof fleetOrgMap>[1]>['messages']): FleetOrgMap {
   return fleetOrgMap(null, { now: NOW, messages,
     sessions: { generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions } as unknown as FleetSessionsV1 });
 }
@@ -54,7 +54,9 @@ describe('fleetOrgTree', () => {
   });
 
   it('says idle for an empty lane, and unknown when no job source answered', () => {
-    const tree = fleetOrgTree(map([]), { runs: runs([lane('gemini', 0, 1, 0)]) });
+    const tree = fleetOrgTree(fleetOrgMap(null, { observedLanes: ['gemini'], sessions: {
+      generatedAt: AT, sourceState: 'healthy', truncated: false, recent: [], sessions: [],
+    } as unknown as FleetSessionsV1 }), { runs: runs([lane('gemini', 0, 1, 0)]) });
     expect(find(tree, 'gemini')).toMatchObject({ running: 0, target: 1, queued: 0, jobs: [] });
     expect(tree.jobsKnown).toBe(true);
     expect(renderOrgTreeText(tree, NOW)).toMatch(/gemini \(Google, model unknown\): idle\. Idle, nothing queued\. 0 running of 1, 0 queued, usage unknown\n {4}idle/);
@@ -66,7 +68,7 @@ describe('fleetOrgTree', () => {
   it('keeps missing usage and missing counts unknown, never zero', () => {
     const tree = fleetOrgTree(map([session('RQ-A', 'devin')]), { runs: runs([]), usage: usage([{ lane: 'devin', usedPct: null, resetAt: null }]) });
     expect(find(tree, 'devin')).toMatchObject({ running: null, target: null, queued: null, held: null, usage: { usedPct: null, asOf: '2026-11-17T11:00:00Z' } });
-    expect(find(tree, 'grok').usage).toEqual({ usedPct: null, asOf: null, resetAt: null });
+    expect(tree.lanes.find(row => row.lane === 'grok')).toBeUndefined();
     const text = renderOrgTreeText(tree, NOW);
     expect(text).toContain('devin (Cognition, claude-fable-5-2): running. unknown running of unknown, unknown queued, usage unknown');
     expect(text).not.toMatch(/\b0 running|usage 0%/);
@@ -93,25 +95,26 @@ describe('fleetOrgTree', () => {
     const rows = [session('RQ-B', 'zz-custom'), session('RQ-C', 'claude', { startedAt: '2026-11-17T11:40:00Z' }), session('RQ-A', 'claude'), session('RQ-D', 'aa-custom')];
     const laneRows = [lane('zz-custom', 1, 1, 0), lane('claude', 2, 8, 0), lane('aa-custom', 1, 1, 0)];
     const build = (flip: boolean) => JSON.stringify(fleetOrgTree(
-      map(flip ? [...rows].reverse() : rows, { schema: 'fleet.edges.v1', source: 'available', edges: flip ? [...edges].reverse() : edges }),
+      map(flip ? [...rows].reverse() : rows, { schema: 'fleet.edges.v1', source: 'available', messages: 4, skipped: 0, edges: flip ? [...edges].reverse() : edges }),
       { runs: runs(flip ? [...laneRows].reverse() : laneRows) }));
     expect(build(true)).toBe(build(false));
     const tree = JSON.parse(build(false)) as FleetOrgTree;
     expect(Object.keys(tree)).toEqual(['schema', 'version', 'generatedAt', 'leader', 'planners', 'lanes', 'jobsKnown', 'messages', 'messageWindowMinutes', 'unmappedMessages', 'sources']);
-    expect(tree.lanes.map(row => row.lane)).toEqual(['codex-personal', 'codex-cmp', 'claude', 'claude-api', 'devin', 'devin-flash', 'codex-local', 'zai', 'gemini', 'grok', 'cursor', 'aa-custom', 'zz-custom']);
+    expect(tree.lanes.map(row => row.lane)).toEqual(['aa-custom', 'claude', 'zz-custom']);
     expect(find(tree, 'claude').jobs.map(job => job.id)).toEqual(['RQ-C', 'RQ-A']);
-    expect(tree.messages).toEqual([{ from: 'Leader (CEO)', to: 'claude', count: 3, lastAt: '1970-01-01T00:00:00.001Z' }, { from: 'Leader (CEO)', to: 'devin', count: 1, lastAt: '1970-01-01T00:00:00.002Z' }]);
+    expect(tree.messages).toEqual([{ from: 'Leader (CEO)', to: 'claude', count: 3, lastAt: '1970-01-01T00:00:00.001Z' }]);
+    expect(tree.unmappedMessages).toBe(1);
   });
 });
 
 describe('fleetOrgTree health and message times', () => {
   it('carries each lane health badge, null for a lane with no reading, and the last message time', () => {
-    const edges = { source: 'available', edges: [{ from: { address: 'leader', provider: null }, to: { address: 'claude', provider: null }, messages: 2, messagesLastHour: 2, lastAt: Date.parse('2026-11-17T11:55:00Z') }] } as unknown as Parameters<typeof fleetOrgMap>[1]['messages'];
+    const edges = { source: 'available', edges: [{ from: { address: 'leader', provider: null }, to: { address: 'claude', provider: null }, messages: 2, messagesLastHour: 2, lastAt: Date.parse('2026-11-17T11:55:00Z') }] } as unknown as NonNullable<Parameters<typeof fleetOrgMap>[1]>['messages'];
     const tree = fleetOrgTree(map([session('RQ-A', 'claude')], edges), { runs: runs([lane('claude', 1, 8, 0)]),
       laneHealth: [{ lane: 'claude', health: { state: 'starved', reason: 'starved: 5 free slots', number: 5 } }, { lane: 'devin' }] });
     expect(find(tree, 'claude').health).toEqual({ state: 'starved', reason: 'starved: 5 free slots', number: 5 });
-    expect(find(tree, 'devin').health).toBeNull();
-    expect(find(tree, 'zai').health).toBeNull();
+    expect(tree.lanes.find(row => row.lane === 'devin')).toBeUndefined();
+    expect(tree.lanes.find(row => row.lane === 'zai')).toBeUndefined();
     expect(fleetOrgTree(map([]), {}).lanes.every(row => row.health === null)).toBe(true);
     expect(tree.messages).toEqual([{ from: 'Leader (CEO)', to: 'claude', count: 2, lastAt: '2026-11-17T11:55:00.000Z' }]);
   });
@@ -136,8 +139,12 @@ describe('phm org', () => {
       expect(await cmdOrg(['--text', '--minutes', '15'])).toBe(0);
       expect(out.pop()).toContain('claude (Anthropic, claude-fable-5-2): running. 1 running of 8, 0 queued, usage unknown');
       expect(mocks.read).toHaveBeenLastCalledWith(15);
+      // --minutes=N spells the same window inline, the form the subcommand
+      // flags and the node pool parser already take.
+      expect(await cmdOrg(['--minutes=45', '--json'])).toBe(0);
+      expect(mocks.read).toHaveBeenLastCalledWith(45);
       mocks.read.mockClear();
-      for (const args of [['--apply'], ['--minutes'], ['--file', 'org.toml']]) expect(await cmdOrg(args)).toBe(2);
+      for (const args of [['--apply'], ['--minutes'], ['--minutes=abc'], ['--file', 'org.toml']]) expect(await cmdOrg(args)).toBe(2);
       // A window outside 1..1440 or not a whole number is usage (exit 2) with
       // the org.error.v1 envelope — the same refusal --window and --minutes
       // give on the fleet verbs — never the operational 'error' exit 1.
@@ -153,5 +160,33 @@ describe('phm org', () => {
       mocks.read.mockRejectedValueOnce(new Error('fixture failure'));
       expect(await cmdOrg([])).toBe(1);
     } finally { log.mockRestore(); error.mockRestore(); }
+  });
+
+  it('starts the groups read alongside the org map instead of after it', async () => {
+    const tree = fleetOrgTree(map([session('RQ-A', 'claude')]), { runs: runs([lane('claude', 1, 8, 0)]) });
+    mocks.read.mockReset();
+    mocks.groups.mockReset();
+    let releaseMap!: (value: { tree: FleetOrgTree }) => void;
+    mocks.read.mockReturnValue(new Promise(resolve => { releaseMap = resolve; }));
+    mocks.groups.mockResolvedValue({ schema: 'fleet.org-groups.v1', root: 'leader', nodes: [] });
+    const out: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation(line => { out.push(String(line)); });
+    try {
+      const pending = cmdOrg(['--json']);
+      // The groups projection must already be in flight while the map read is
+      // still pending — that overlap is what keeps the command from paying
+      // both source passes back to back.
+      await vi.waitFor(() => expect(mocks.groups).toHaveBeenCalledTimes(1));
+      expect(mocks.read).toHaveBeenCalledWith(60);
+      releaseMap({ tree });
+      expect(await pending).toBe(0);
+      expect(JSON.parse(out.at(-1)!)).toMatchObject({ schema: 'fleet.org.v1',
+        groups: { schema: 'fleet.org-groups.v1' } });
+      // --text still never pays for the groups projection.
+      mocks.groups.mockClear();
+      mocks.read.mockResolvedValue({ tree });
+      expect(await cmdOrg(['--text'])).toBe(0);
+      expect(mocks.groups).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
   });
 });

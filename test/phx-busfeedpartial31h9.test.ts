@@ -34,11 +34,18 @@ describe('dispatch feed incomplete records', () => {
     const partial = await readFleetBusFeed(opts);
     expect(partial.events.map((event) => event.text)).toEqual(['INCIDENT retained']);
     expect(partial.sources.events).toBe('degraded');
+    // The oversized file was cut at the read window and its final row is
+    // torn: coverage reports both bounds — the window is provable, the torn
+    // row keeps the parsed count a floor the degraded state already flags.
+    expect(partial.eventsWindowed).toBe(true);
+    expect(partial.eventsOmitted).toBe(0);
 
     await appendFile(log, '\n');
     const complete = await readFleetBusFeed(opts);
     expect(complete.events.map((event) => event.text)).toEqual(['INCIDENT retained', 'LAUNCH pending']);
     expect(complete.sources.events).toBe('healthy');
+    expect(complete.eventsWindowed).toBe(true);
+    expect(complete.eventsOmitted).toBe(0);
   });
 
   it('marks a tail containing only an oversized unfinished record degraded', async () => {

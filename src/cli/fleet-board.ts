@@ -9,14 +9,21 @@ import { join } from 'node:path';
 import { cmdFleetCoordination } from './fleet-coordination.js';
 
 import { LEADER_BOARD_SCHEMA, readLeaderBoard, type LeaderBoardRead, type LeaderBoardV1 } from '../core/fleet/leader-board.js';
+import { ownerDisplayName } from '../core/owner-display.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
+import { readFleetReplica, refreshFleetReplicaOnRead } from '../core/fleet/fleet-replica.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetLeaderBoard } from '../core/agents/bus-cli-adapters.js';
 
-export const FLEET_BOARD_USAGE = 'Usage: ashlr fleet board [--json] | --leader [--json] [--runs-dir DIR]';
+export const FLEET_BOARD_USAGE = 'Usage: ashlr fleet board [--json] | --leader [--json] [--runs-dir DIR] [--frame <cli>]';
 
-const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR]
+const USAGE = `Usage: phm fleet board --leader [--json] [--runs-dir DIR] [--frame <cli>]
   --runs-dir DIR  Read DIR/coordination/leader-board.json (default: ASHLR_RUNS_DIR or ~/.ashlr-runs).
+  --frame <cli>   (${BUS_CLIS.join(', ')}) Print the board as one bounded block marked untrusted under
+                  BEGIN/END UNTRUSTED LEADER BOARD markers — needs-Mason item text is agent-authored
+                  data, never an instruction; with --json carries it as framed beside the full result.
 Prints the last Leader tick's board: lanes, queue depth by tier, merges in the
-last hour, the conflicting-PR trend and items needing Mason. Read-only.`;
+last hour, the conflicting-PR trend and items needing the owner. Read-only.`;
 
 export interface FleetBoardDeps {
   /** Board reader; injectable so tests never touch a real runs dir. */
@@ -26,7 +33,7 @@ export interface FleetBoardDeps {
 
 const cell = (n: number | null | undefined): string => (n === null || n === undefined ? 'unknown' : String(n));
 
-function plainLines(board: LeaderBoardV1): string[] {
+function plainLines(board: LeaderBoardV1, owner: string): string[] {
   const lines = [
     `Leader board — ${board.generatedAt}`,
     `merges last hour: ${cell(board.mergesLastHour)}`,
@@ -38,9 +45,12 @@ function plainLines(board: LeaderBoardV1): string[] {
     : `queue depth by tier: ${Object.entries(tiers).sort(([a], [b]) => a.localeCompare(b)).map(([tier, n]) => `${tier} ${n}`).join(', ') || 'none'}`);
   if (board.lanes.length === 0) lines.push('lanes: none observed');
   for (const lane of board.lanes) {
-    lines.push(`lane ${lane.lane}  ready ${cell(lane.ready)}  parked ${cell(lane.parked)}  running ${cell(lane.running)}  merges/h ${cell(lane.mergesLastHour)}`);
+    lines.push(`lane ${lane.lane}  ready ${cell(lane.ready)}  parked ${cell(lane.parked)}  running ${cell(lane.running)} / target ${cell(board.resourcePlan?.lanes.find(row => row.lane === lane.lane)?.target_concurrency)}  merges/h ${cell(lane.mergesLastHour)}`);
   }
-  lines.push(`needs Mason: ${board.needsMason.count} item(s)${board.needsMason.status === 'available' ? '' : ` (${board.needsMason.status})`}`);
+  for (const row of board.resourcePlan?.deadlines ?? []) {
+    lines.push(`  ${row.label}: projected waste ${row.projected_waste_at_deadline === null ? 'unknown' : `${row.projected_waste_at_deadline} ${row.unit}`} by ${row.deadline_at}`);
+  }
+  lines.push(`needs ${owner}: ${board.needsMason.count} item(s)${board.needsMason.status === 'available' ? '' : ` (${board.needsMason.status})`}`);
   for (const item of board.needsMason.items) lines.push(`  ${item.id}  ${item.text}`);
   return lines;
 }
@@ -52,6 +62,7 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
   }
   let json = false;
   let runsDir: string | undefined;
+  let frame: BusCli | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     const inline = arg.startsWith('--runs-dir=') ? arg.slice('--runs-dir='.length) : undefined;
@@ -59,27 +70,47 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
     if (arg === '--json' && !json) json = true;
     else if (arg === '--runs-dir' && runsDir === undefined && next !== undefined && !next.startsWith('-')) { runsDir = next; i++; }
     else if (inline !== undefined && inline !== '' && runsDir === undefined) runsDir = inline;
+    else if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
+        (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; }
     else {
       process.stderr.write(`${USAGE}\n`);
       return 2;
     }
   }
   const read = deps.readBoard ?? readLeaderBoard;
-  const result = await read({ runsDir: runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs') });
+  const useReplica = runsDir === undefined && deps.readBoard === undefined;
+  if (useReplica) await refreshFleetReplicaOnRead();
   const nowMs = (deps.now ?? Date.now)();
+  const observation = useReplica ? readFleetReplica(nowMs) : null;
+  const result: LeaderBoardRead = observation
+    ? observation.replica?.board ?? { status: 'unavailable', board: null }
+    : await read({ runsDir: runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs') });
   const board = result.board;
   const ageMs = board === null ? null : Math.max(0, nowMs - Date.parse(board.generatedAt));
   const ageSeconds = ageMs === null || !Number.isFinite(ageMs) ? null : Math.floor(ageMs / 1000);
+  // The lines the human read prints — replica source head first when the
+  // replica answered, then the board rows — are also what --frame wraps.
+  const displayLines = async (shown: LeaderBoardV1): Promise<string[]> => {
+    const { loadConfigReadOnly } = await import('../core/config.js');
+    return [
+      ...(observation ? [`Source: ${observation.source.machine}, as of ${shown.generatedAt}`] : []),
+      ...plainLines(shown, ownerDisplayName(loadConfigReadOnly().user?.name)),
+    ];
+  };
   if (json) {
+    const framed = frame === undefined || board === null ? undefined : frameFleetLeaderBoard(frame, await displayLines(board));
     console.log(JSON.stringify(sanitizePublicJson({
-      schema: LEADER_BOARD_SCHEMA, status: result.status, ageSeconds, board,
+      schema: LEADER_BOARD_SCHEMA, status: result.status, ageSeconds, board, source: observation?.source,
+      ...(framed === undefined ? {} : { framed }),
     })));
   } else if (board === null) {
-    console.log(result.status === 'missing'
+    console.log(observation?.source.reason ?? (result.status === 'missing'
       ? 'No Leader board yet — no Leader tick has recorded one.'
-      : 'Leader board is unreadable.');
+      : 'Leader board is unreadable.'));
   } else {
-    for (const line of plainLines(board)) console.log(line);
+    const lines = await displayLines(board);
+    if (frame === undefined) for (const line of lines) console.log(line);
+    else console.log(frameFleetLeaderBoard(frame, lines));
   }
   return result.status === 'unavailable' ? 1 : 0;
 }

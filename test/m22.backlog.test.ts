@@ -5,7 +5,7 @@
  *  - HOME is overridden to a tmp dir so the real ~/.ashlr/backlog.json and
  *    ~/.ashlr/enrollment.json are never touched.
  *  - A TMP git repo is created and enrolled only for tests that require it;
- *    unenrolled between tests.
+ *    discarded with its private enrollment store between tests.
  *  - child_process.execFile is mocked so NO real subprocesses run during scans.
  *  - The empty-enrollment invariant is verified explicitly: with nothing
  *    enrolled, buildBacklog MUST return an empty backlog and MUST NOT scan disk.
@@ -29,6 +29,8 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { PRIVATE_STORAGE_TEST_CONTROL, _setPrivateStorageTestControlForTest } from '../src/core/util/private-storage.js';
+import { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } from './helpers/semantic-private-storage.js';
 
 // ---------------------------------------------------------------------------
 // HOME isolation (must happen before any module import resolves homedir())
@@ -159,6 +161,10 @@ beforeEach(() => {
   tmpHome = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-m22-backlog-home-')));
   tmpRepo = makePhysicalTmpRepo('ashlr-m22-backlog-repo-');
   setFixtureHome(tmpHome);
+  if (process.platform === 'win32') {
+    const { runner } = createSemanticPrivateStorageHarness({ systemRoot: trustedWindowsSystemRootForTest() });
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, { runner });
+  }
 
   // Safe baseline — all execFile calls error so no real subprocesses run
   _execFileImpl = makeErrorStub();
@@ -174,13 +180,20 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Unenroll the tmp repo if it's still enrolled
-  try { unenroll(tmpRepo); } catch { /* ignore */ }
-
-  fs.rmSync(tmpHome, { recursive: true, force: true });
-  fs.rmSync(tmpRepo, { recursive: true, force: true });
-  restoreFixtureHome();
-  vi.clearAllMocks();
+  try {
+    for (const [fixture, dir] of [['tmpHome', tmpHome], ['tmpRepo', tmpRepo]] as const) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        const cause = error as NodeJS.ErrnoException;
+        expect.fail(`M22 afterEach: rmSync(${fixture}) failed: code=${cause.code ?? 'unknown'} path=${cause.path ?? dir} message=${cause.message}`);
+      }
+    }
+  } finally {
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
+    restoreFixtureHome();
+    vi.clearAllMocks();
+  }
 });
 
 // ===========================================================================
@@ -189,7 +202,9 @@ afterEach(() => {
 
 describe('M22 scoreItem — pure priority heuristic', () => {
   it('higher value with same effort yields higher score', () => {
-    expect(scoreItem(5, 2)).toBeGreaterThan(scoreItem(2, 2));
+    const higher = scoreItem(5, 2);
+    const lower = scoreItem(2, 2);
+    expect(higher, `M22 scoreItem(5, 2)=${higher}; scoreItem(2, 2)=${lower}`).toBeGreaterThan(lower);
   });
 
   it('lower effort with same value yields higher score', () => {
@@ -500,11 +515,7 @@ describe('M22 buildBacklog — ENROLLMENT-SCOPED: empty enrollment = empty backl
 describe('M22 buildBacklog — over an enrolled tmp repo', () => {
   beforeEach(() => {
     // Enroll the tmp repo for each test in this suite
-    enroll(tmpRepo);
-  });
-
-  afterEach(() => {
-    unenroll(tmpRepo);
+    expect(enroll(tmpRepo)).toMatchObject({ ok: true, quiesced: true });
   });
 
   it('includes the enrolled repo in backlog.repos', async () => {

@@ -14,7 +14,7 @@ import { laneHealthFor, narrowLaneHealth, type LaneHealthInput } from '../src/co
 const NOW = Date.parse('2026-11-19T10:00:00Z');
 const minutesAgo = (m: number): string => new Date(NOW - m * 60_000).toISOString();
 const input = (over: Partial<LaneHealthInput> = {}): LaneHealthInput => ({
-  lane: 'claude', remainingPct: 60, held: false, heldReason: null, slotTarget: 8, starved: false, freeSlots: 0,
+  lane: 'claude', remainingPct: 60, drained: false, held: false, heldReason: null, slotTarget: 8, starved: false, freeSlots: 0,
   readyRows: 2, starvedSince: null, starts: 2, merged: 2, windowMinutes: 60, liveJobs: 3, ...over,
 });
 
@@ -47,6 +47,11 @@ describe('laneHealthFor', () => {
   it('drained: credit is spent', () => {
     expect(laneHealthFor(input({ remainingPct: 0 }), NOW))
       .toEqual({ state: 'drained', reason: 'drained: credit is spent, nothing launched here would run', number: 0 });
+  });
+
+  it('drained: the launch gate quota verdict spends the lane even when the percent reads high', () => {
+    expect(laneHealthFor(input({ drained: true, remainingPct: 76 }), NOW).state).toBe('drained');
+    expect(laneHealthFor(input({ drained: true, remainingPct: null }), NOW).state).toBe('drained');
   });
 
   it('precedence: drained > held > starved > wasteful', () => {

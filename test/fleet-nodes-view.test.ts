@@ -48,8 +48,8 @@ describe('readNodesView', () => {
       schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
-        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
-        stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope>` here',
+        heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', freeSlots: 'unknown',
+        stateCode: 'not-running', state: 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here',
         joined: true, joinCommand: null,
       }],
       reasons: ['no node pool on this computer: other computers cannot join its list (docs/NODES.md)'],
@@ -76,6 +76,25 @@ describe('readNodesView', () => {
     expect(nodesThatCanTake(view, 'gemini')).toEqual([]);
   });
 
+  it('reports the gh verdict the live sessions stamped: ok wins, missing beats unknown, expired sessions never report', () => {
+    // The gh fence routing applies is per live session. One session that
+    // probed ok keeps the cap honest even when a sibling never probed;
+    // 'missing' means a check ran and refused on every live session; with
+    // nothing live reporting, the row stays unknown — never a guessed ok.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true), peer('node-d', true)]), registry(
+      [node('node-a'),
+       node('node-b', { caps: ['claude', 'gh'], auth: 'ok' }),
+       node('node-c', { session: 2, caps: ['gh'], auth: 'missing' }),
+       node('node-d', { session: 3, caps: ['gh'], auth: 'ok', expiresAt: NOW - 1 })],
+    )));
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ auth: 'ok' });
+    expect(view.nodes.find(row => row.name === 'node-c')).toMatchObject({ auth: 'missing' });
+    // node-d's only record is expired: its stale 'ok' is history, not a live
+    // report, so the row reports unknown.
+    expect(view.nodes.find(row => row.name === 'node-d')).toMatchObject({ auth: 'unknown' });
+    expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ auth: 'unknown' });
+  });
+
   it('frees slots for claims no live session can still act on', () => {
     const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
       [node('node-a', { slots: 1 }), node('node-b', { session: 2, slots: 1 })],
@@ -89,6 +108,39 @@ describe('readNodesView', () => {
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({ jobsRunning: ['held'], freeSlots: 0, stateCode: 'busy' });
     expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ jobsRunning: [], freeSlots: 1, stateCode: 'ready' });
     expect(nodesThatCanTake(view, 'codex').map(row => row.name)).toEqual(['node-b']);
+  });
+
+  it('pool workers sharing one measured host count its free slots once, not per session', () => {
+    // Two worker sessions on node-b each advertise slots=4 derived from the same
+    // shared host budget; the machine's free slots are the host's, not their sum.
+    const capacity = { hostId: 'node-b', sampledAtMs: NOW, ramBytes: 32 * GIB, slots: 4, held: null };
+    const records = [
+      node('w1', { capacity, slots: 4 }),
+      node('w2', { session: 2, capacity, slots: 4 }),
+    ];
+    const jobs: NodesState['jobs'] = [{ id: 'job-1', state: 'running', claim: { jobId: 'job-1', nodeId: 'w1', session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 } }];
+    const pooled = registry(records, jobs);
+    pooled.state!.pool = { primary: 'primary-mac', backup: 'backup-mac', active: 'primary', epoch: 1, heartbeatAt: NOW - 2_000 };
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), pooled));
+    // w1: 4 slots - 1 claim = 3; w2: 4 - 0 = 4; shared host reports the tighter 3.
+    expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({ jobsRunning: ['job-1'], freeSlots: 3 });
+    // The same records in a non-pool store keep per-session bounds: 4+4-1 = 7.
+    const standalone = readNodesView(deps(tailnet([peer('node-b', true)]), registry(records, jobs)));
+    expect(standalone.nodes.find(row => row.name === 'node-b')).toMatchObject({ freeSlots: 7 });
+  });
+
+  it('standalone registry: sessions on this computer share one slot budget', () => {
+    // The standalone store is single-host authority, so two joined node ids
+    // are sessions on the same computer: their advertised bounds are one
+    // physical budget — the tightest per-session remainder (4-1=3, 4-0=4),
+    // never the sum a non-pool store keeps for hosts it cannot prove shared.
+    const local = (nodes: NodeRecord[], jobs: NodesState['jobs']): NodesRegistry => ({ source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes, leader: null, jobs } });
+    const records = [node('w1', { slots: 4 }), node('w2', { session: 2, slots: 4 })];
+    const jobs: NodesState['jobs'] = [{ id: 'job-1', state: 'running', claim: { jobId: 'job-1', nodeId: 'w1', session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 } }];
+    const view = readNodesView(deps(tailnet([]), local(records, jobs)));
+    expect(view.nodes).toHaveLength(1);
+    expect(view.nodes[0]).toMatchObject({ isSelf: true, jobsRunning: ['job-1'], freeSlots: 3, stateCode: 'ready' });
   });
 
   it('one offline: says since when, today and on an earlier day', () => {
@@ -123,14 +175,34 @@ describe('readNodesView', () => {
     // The standalone store is single-host, so the record is this computer:
     // the self row reports Phantom running and the peer named laptop stays
     // not joined instead of inheriting the local heartbeat. With no node pool
-    // the peer cannot join this computer's list at all, so no command is shown.
+    // the peer cannot join this computer's list at all, so no command is
+    // shown — and the single-host registry cannot see whether the peer runs
+    // its own Phantom, so its status is unknown, never a claimed
+    // "not running".
     const view = readNodesView(deps(tailnet([peer('laptop', true)]), local([node('laptop', { caps: ['build', 'gh'], slots: undefined })])));
     expect(view.nodes.map(row => [row.name, row.isSelf, row.phantom, row.state])).toEqual([
       ['node-a', true, 'running', 'Phantom running; free slots unknown'],
-      ['laptop', false, 'not-running', 'reachable but Phantom not running'],
+      ['laptop', false, 'unknown', 'reachable; Phantom status unknown'],
     ]);
     expect(view.nodes[0]).toMatchObject({ joined: true, joinCommand: null, lanes: ['build', 'gh'], jobsRunning: [], freeSlots: 'unknown' });
     expect(view.nodes[1]).toMatchObject({ joined: false, joinCommand: null, reachable: true, lanes: 'unknown' });
+  });
+
+  it('standalone registry: a peer\'s Phantom status is unknown, never a claimed not-running', () => {
+    // The standalone store is single-host: it holds only this computer's
+    // sessions, so a tailnet peer's silence proves nothing about whether the
+    // peer runs its own Phantom — reachable or not. 'none' and 'elsewhere'
+    // already answer unknown for the same reason; joining locally must not
+    // make other computers' status more known. Offline still wins on
+    // reachability alone.
+    const local: NodesRegistry = { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes: [], leader: null, jobs: [] } };
+    const view = readNodesView(deps(tailnet([peer('studio-mac', true), peer('old-mini', false)]), local));
+    expect(view.nodes.map(row => [row.name, row.phantom, row.stateCode, row.state])).toEqual([
+      ['node-a', 'not-running', 'not-running', 'reachable but Phantom not running: run `phm node join --owner <scope> --watch` here'],
+      ['old-mini', 'unknown', 'offline', 'offline since 10:42'],
+      ['studio-mac', 'unknown', 'unknown', 'reachable; Phantom status unknown'],
+    ]);
   });
 
   it('standalone registry: an expired local session is told the rejoin its record proves', () => {
@@ -138,8 +210,19 @@ describe('readNodesView', () => {
       version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
       nodes: [node('laptop', { expiresAt: NOW - 1, owners: ['acme'] })], leader: null, jobs: [] } }));
     expect(view.nodes).toHaveLength(1);
+    // The hint restores the last advertised profile — owners, caps and slots —
+    // the same command a session-expired fix prints, so the suggested rejoin
+    // never silently downgrades the node's capabilities.
     expect(view.nodes[0]).toMatchObject({ isSelf: true, phantom: 'not-running', stateCode: 'not-running',
-      state: 'reachable but Phantom not running: run `phm node join --node laptop --owner acme` here' });
+      state: 'reachable but Phantom not running: run `phm node join --node laptop --owner acme --caps claude,codex --slots 2 --watch` here' });
+  });
+
+  it('standalone registry: a record with no advertised profile gets placeholders, not invented flags', () => {
+    const view = readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [node('laptop', { expiresAt: NOW - 1, owners: undefined, caps: undefined, slots: undefined })], leader: null, jobs: [] } }));
+    expect(view.nodes[0]).toMatchObject({ isSelf: true, stateCode: 'not-running',
+      state: 'reachable but Phantom not running: run `phm node join --node laptop --owner <scope> --watch` here' });
   });
 
   it('missing tailscale: reachability is unknown with the reason, registry facts still shown', () => {
@@ -226,10 +309,77 @@ describe('chooseNodeForLane', () => {
   it('does not inherit a lane from an expired record on an otherwise ready computer', () => {
     const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry([
       node('node-a'), node('node-b'), node('old-worker', { expiresAt: NOW, caps: ['gemini'],
-        capacity: { hostId: 'node-b', sampledAtMs: NOW, ramBytes: 32 * GIB, slots: 2 } }),
+        capacity: { hostId: 'node-b', sampledAtMs: NOW, ramBytes: 32 * GIB, slots: 2, held: null } }),
     ])));
     expect(view.nodes[1]?.lanes).toEqual(['claude', 'codex']);
     expect(chooseNodeForLane(view, 'gemini')).toMatchObject({ node: null, reason: 'no-ready-node' });
+  });
+
+  it('keeps the phm-<version> build marker out of lanes while caps keep it', () => {
+    // Every join advertises `phm-<version>` for self-update drift; it is build
+    // metadata, not a lane a job can name, so the lanes projection drops it —
+    // `--can-take` and the plain-words row must not offer it as work.
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['claude', 'phm-3.30.77', 'pack:codex-file'] }),
+      node('node-b', { caps: ['phm-3.30.40'] }),
+    ])));
+    expect(view.nodes[0]?.lanes).toEqual(['claude', 'pack:codex-file']);
+    expect(view.nodes[1]?.lanes).toEqual([]);
+    expect(nodesThatCanTake(view, 'claude').map(row => row.name)).toEqual(['node-a']);
+    expect(nodesThatCanTake(view, 'phm-3.30.77')).toEqual([]);
+    expect(chooseNodeForLane(view, 'phm-3.30.77')).toMatchObject({ node: null, reason: 'no-ready-node' });
+  });
+
+  it('local-model is the oMLX cap family: omlx caps serve it, pack caps do not', () => {
+    // Workers advertise `omlx`/`omlx-<tier>` and the queue routes lane `omlx`;
+    // `local-model` is only the report name. A `pack:omlx-chat` runner cap is
+    // not a model lane and must not count.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry([
+      node('node-a'),
+      node('node-b', { caps: ['omlx', 'omlx-work', 'pack:omlx-chat'] }),
+      node('node-c', { caps: ['pack:omlx-chat'] }),
+    ])));
+    expect(nodesThatCanTake(view, 'local-model').map(row => row.name)).toEqual(['node-b']);
+    expect(nodesThatCanTake(view, 'omlx').map(row => row.name)).toEqual(['node-b']);
+    expect(nodesThatCanTake(view, 'omlx-work').map(row => row.name)).toEqual(['node-b']);
+    expect(chooseNodeForLane(view, 'local-model')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready' });
+  });
+
+  it('local-model ignores omlx-* caps outside the advertised family', () => {
+    // `phm node join --caps` accepts any well-formed cap name, so a typo or a
+    // pack-style name can land in the registry. LOCAL_MODEL_CAPS is the
+    // catalog's whitelist — "anything else named omlx-* is not ours" — and a
+    // node advertising `omlx-typo` must not read as local-model ready.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry([
+      node('node-a'),
+      node('node-b', { caps: ['omlx-typo', 'omlx-chat'] }),
+      node('node-c', { caps: ['omlx-frontier'] }),
+    ])));
+    expect(nodesThatCanTake(view, 'local-model').map(row => row.name)).toEqual(['node-c']);
+    expect(chooseNodeForLane(view, 'local-model')).toMatchObject({ node: 'node-c', target: 'remote', reason: 'remote-ready' });
+  });
+
+  it('market lane names resolve to the remote caps the claim bridge requires', () => {
+    // `codex-personal`/`claude-max` are queue lanes, not advertised caps: the
+    // claim bridge, `phm nodes plan` and the fleet resource plan all resolve
+    // them through remoteLaneCap to the `codex`/`claude` caps a node must
+    // advertise. --can-take must name the same computers or it contradicts
+    // the plan that would assign those jobs.
+    const view = readNodesView(deps(tailnet([peer('node-b', true), peer('node-c', true)]), registry([
+      node('node-a', { caps: ['claude'] }),
+      node('node-b', { caps: ['codex'] }),
+      node('node-c', { caps: ['claude', 'codex'] }),
+    ])));
+    expect(nodesThatCanTake(view, 'codex-personal').map(row => row.name)).toEqual(['node-b', 'node-c']);
+    expect(nodesThatCanTake(view, 'claude-max').map(row => row.name)).toEqual(['node-a', 'node-c']);
+    // The remote pick follows the same most-free-slots rule plan uses: node-c
+    // advertises both caps but holds the same slots, so name order breaks the tie.
+    expect(chooseNodeForLane(view, 'codex-personal')).toMatchObject({ node: 'node-b', target: 'remote', reason: 'remote-ready' });
+    // Lanes that never leave this host or ride an API key resolve to no remote
+    // cap: they keep the direct advertised-cap match only, so a provider cap
+    // cannot stand in for them.
+    expect(nodesThatCanTake(view, 'claude-api')).toEqual([]);
+    expect(nodesThatCanTake(view, 'codex-local')).toEqual([]);
   });
 });
 
@@ -271,7 +421,7 @@ describe('phm nodes', () => {
     const view = JSON.parse(first.out);
     expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
-      'load', 'cpuHeadroomPercent', 'lanes', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
+      'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
 
   it('--can-take lists only computers ready for that lane', async () => {
@@ -292,20 +442,47 @@ describe('phm nodes', () => {
       .toMatchObject({ node: null, target: 'none', reason: 'no-ready-node' });
   });
 
-  it('says "Only this Mac." when no other computer is known', async () => {
+  it('--can-take resolves a queue lane to the caps its jobs need', async () => {
+    // codex-personal is a market lane, not an advertised cap: both computers
+    // here advertise `codex`, the cap the claim bridge requires for it, so the
+    // answer names them and still prefers the ready remote one.
+    const json = JSON.parse((await run(['--can-take', 'codex-personal', '--json'])).out);
+    expect([json.canTake, json.nodes.map((row: { name: string }) => row.name)]).toEqual(['codex-personal', ['node-a', 'node-b']]);
+    expect(json.placement).toMatchObject({ lane: 'codex-personal', node: 'node-b', target: 'remote', reason: 'remote-ready' });
+    vi.restoreAllMocks();
+    expect((await run(['--can-take', 'codex-personal'])).out).toContain('Suggested computer: node-b.');
+  });
+
+  it('--can-take=<lane> spells the same flag as --can-take <lane>', async () => {
+    const json = JSON.parse((await run(['--can-take=codex', '--json'])).out);
+    expect(json.canTake).toBe('codex');
+    expect(json.nodes.map((row: { name: string }) => row.name)).toEqual(['node-a', 'node-b']);
+    expect(json.placement).toMatchObject({ lane: 'codex', node: 'node-b', target: 'remote' });
+    vi.restoreAllMocks();
+    expect((await run(['--can-take=gemini'])).out).toBe('No computer can take a gemini job now. Run `phm nodes` to see why.');
+  });
+
+  it('says "Only this computer." when no other computer is known', async () => {
     const solo = await run([], deps(tailnet([]), NO_POOL));
-    expect(solo.out.split('\n')).toContain('Only this Mac.');
-    expect((await run([])).out).not.toContain('Only this Mac.');
+    expect(solo.out.split('\n')).toContain('Only this computer.');
+    expect((await run([])).out).not.toContain('Only this computer.');
     expect(JSON.parse((await run(['--json'], deps(tailnet([]), NO_POOL))).out).schema).toBe('phantom.nodes-view.v1');
   });
 
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
-      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | jobs 0',
-      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | jobs 0',
+      'node-a (this computer): ready for work | memory free 12.0 GB | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0',
+      'node-b: ready for work | memory free unknown | CPU free unknown | lanes codex | free slots 2 | jobs 0',
     ].join('\n'));
     vi.restoreAllMocks();
-    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--json', '--json']]) {
+    // A gh-advertising computer also names the login verdict its live sessions
+    // last reported — the same fence routing applies to gh jobs.
+    const gh = await run([], deps(tailnet([peer('node-b', true)]),
+      registry([node('node-a'), node('node-b', { caps: ['gh'], auth: 'missing' })])));
+    expect(gh.out.split('\n')[1]).toBe('node-b: ready for work | memory free unknown | CPU free unknown | lanes gh | gh auth missing | free slots 2 | jobs 0');
+    vi.restoreAllMocks();
+    for (const bad of [['--nope'], ['--can-take'], ['--can-take', 'Bad Lane'], ['--can-take='], ['--can-take==codex'],
+      ['--can-take=codex', '--can-take', 'codex'], ['--json', '--json'], ['--json=x'], ['--discover=x']]) {
       expect(await run(bad)).toMatchObject({ code: 2, err: 1 });
       vi.restoreAllMocks();
     }

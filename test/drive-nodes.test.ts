@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
+import { DriveNodes, type NodeProfile, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { executeNodeFleet } from '../src/core/drive/nodes/commands.js';
 import { emptyState, parseState } from '../src/core/drive/nodes/state.js';
 import { versionFromCaps } from '../src/core/drive/nodes/phm-version.js';
@@ -161,6 +161,29 @@ describe('drive node leases', () => {
     expect(f.a.claim(leader, noauth, 'needs-gh')!.jobId).toBe('needs-gh');
   });
 
+  it('join can carry the probed auth verdict so gh work routes without a beat', () => {
+    const f = fixture();
+    // A join that already measured this machine's gh login records it: the
+    // auth fence lifts at once — no --probe-auth beat has to report it first.
+    const box = f.a.join('box', { owners: ['o'], caps: ['gh'], auth: 'ok' })!;
+    // A join that measured no working login records that verdict too, and the
+    // fence stays up exactly like an unreported auth.
+    f.a.join('nologin', { owners: ['o'], caps: ['gh'], auth: 'missing' });
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    expect(f.a.plan('o')).toEqual([{ jobId: 'needs-gh', owner: 'o', nodeId: 'box' }]);
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    expect(f.a.claim(leader, box, 'needs-gh')!.jobId).toBe('needs-gh');
+  });
+
+  it('join refuses an auth verdict outside ok/missing/unknown', () => {
+    const f = fixture();
+    // An invalid verdict must never reach the record: parseState rejects the
+    // whole store on it, so the join throws before writing anything.
+    const bad = { owners: ['o'], auth: 'bogus' } as unknown as NodeProfile;
+    expect(() => f.a.join('bad', bad)).toThrow('Invalid drive auth');
+    expect(f.store.state.nodes.map(n => n.nodeId)).toEqual(['alice', 'bob']);
+  });
+
   it('does not re-route a released job to the session that declined it', () => {
     const f = fixture();
     const alice = f.a.join('alice2', { owners: ['o'] })!, bob = f.b.join('bob2', { owners: ['o'] })!;
@@ -204,7 +227,7 @@ describe('drive node leases', () => {
       { session: f.alice.session }, { leaderToken: leader.token + 1 }, { jobId: 'other' }]) {
       expect(f.a.complete({ ...claim, ...patch }, 'forged')).toBe(false);
     }
-    f.advance(20);
+    f.advance(45);
     expect(f.a.complete({ ...claim, expiresAt: 999999 }, 'late')).toBe(false);
   });
 
@@ -258,6 +281,33 @@ describe('drive node leases', () => {
     });
   });
 
+  it('withdraw holds a claim its lapsed leader lease still backs', () => {
+    const f = fixture();
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.enqueue('job', { owner: 'o' });
+    const claim = f.a.claim(leader, f.bob, 'job')!;
+    // Past the 20 ms leader TTL but inside the 40 ms claim and 100 ms session
+    // TTLs: the recorded lease is pending renewal, not a fence — renew and
+    // complete still honor it, so withdraw must report held, not fence it.
+    f.advance(25);
+    expect(f.b.renewClaim(claim)).not.toBeNull();
+    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'held' });
+    expect(f.b.complete(claim, 'done')).toBe(true);
+  });
+
+  it('withdraw fences a claim once a new election rotates the leader token', () => {
+    const f = fixture();
+    const leader = f.a.heartbeat(f.alice)!.leader!;
+    f.a.enqueue('job', { owner: 'o' });
+    f.a.claim(leader, f.bob, 'job');
+    f.advance(25); // alice's leader lease lapsed; the claim is still live
+    // Bob's heartbeat elects him: the new token fences alice's claims, so the
+    // same withdraw that read held a moment ago now fences.
+    const next = f.b.heartbeat(f.bob)!.leader!;
+    expect(next.token).not.toBe(leader.token);
+    expect(f.a.withdraw('job', 'o')).toEqual({ state: 'withdrawn' });
+  });
+
   it('a rejoined session frees the slot its fenced claim held, while the job stays fenced', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
@@ -287,6 +337,19 @@ describe('drive node leases', () => {
     const again = f.a.join('worker', { owners: ['o'], slots: 1 })!;
     f.a.heartbeat(again);
     expect(f.a.pull(again)!.claim.jobId).toBe('job2');
+  });
+});
+
+describe('node view capability lanes', () => {
+  it('reports every advertised capability as a lane, version stamp aside', () => {
+    const f = fixture();
+    // A community node advertising only non-model caps must not read lanes: []
+    // — the view reports the same capability set `phm nodes` does, minus the
+    // phm-<version> build stamp. caps stays the raw advertisement.
+    f.a.join('helper', { owners: ['o'], caps: ['aider', 'build', 'phm-9.9.9'] });
+    const node = f.a.view(['o']).nodes.find(n => n.nodeId === 'helper')!;
+    expect(node.caps).toEqual(['aider', 'build', 'phm-9.9.9']);
+    expect(node.lanes).toEqual(['aider', 'build']);
   });
 });
 
@@ -327,8 +390,10 @@ describe('pull session honesty', () => {
   it('answers no-job only to a live session; a dead one gets session-expired', () => {
     const f = fixture();
     const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
-    // Live session, empty route: the honest "nothing for you" answer.
-    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a)).toEqual({ pulled: false });
+    // Live session, empty route: the honest "nothing for you" answer, with
+    // this node's advertised slot bound so held capacity is never silent.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1 });
     // Past the node TTL the same pull must not read as "no job": the session
     // is gone and the node has to rejoin before it can hear about work.
     f.advance(100);
@@ -339,7 +404,196 @@ describe('pull session honesty', () => {
     expect(again.session).not.toBe(worker.session);
     expect(() => executeNodeFleet('pull', pullArgs('worker', worker.session), f.a)).toThrowError(
       expect.objectContaining({ code: 'session-expired' }));
-    expect(executeNodeFleet('pull', pullArgs('worker', again.session), f.a)).toEqual({ pulled: false });
+    expect(executeNodeFleet('pull', pullArgs('worker', again.session), f.a))
+      .toEqual({ pulled: false, slots: 1 });
+  });
+  it('names this node\'s own admission hold on an empty pull', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'] })!;
+    // No slots and no capacity sample: the bare "nothing for you" answer.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a)).toEqual({ pulled: false });
+    // An advertised zero bound is reported even without a capacity sample.
+    f.a.heartbeat(worker, { slots: 0 });
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a)).toEqual({ pulled: false, slots: 0 });
+    // A measured hold reports both the bound and the reason, exactly as status does.
+    f.a.heartbeat(worker, { capacity: { hostId: 'worker-host', ramBytes: 8 * 1024 ** 3,
+      slots: 0, held: 'memory-pressure', sampledAtMs: 1_000 } });
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 0, held: 'memory-pressure' });
+  });
+  it('names the claims a session still holds on an empty pull, never their tokens', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 2 })!;
+    f.a.enqueue('job1', { owner: 'o' });
+    f.a.enqueue('job2', { owner: 'o' });
+    const first = f.a.pull(worker)!.claim;
+    const second = f.a.pull(worker)!.claim;
+    expect(second.jobId).not.toBe(first.jobId);
+    // Both claims are live and unroutable, so the third pull is empty — but the
+    // node is busy, not idle: heldClaims names each job and its lease expiry.
+    const empty = executeNodeFleet('pull', pullArgs('worker', worker.session), f.a) as
+      { pulled: boolean; slots?: number; heldClaims?: { jobId: string; expiresAt: number }[] };
+    expect(empty.pulled).toBe(false);
+    expect(empty.heldClaims).toEqual([
+      { jobId: first.jobId, expiresAt: first.expiresAt },
+      { jobId: second.jobId, expiresAt: second.expiresAt },
+    ]);
+    // Fencing tokens are delivered once at pull: the held report never re-issues them.
+    const wire = JSON.stringify(empty);
+    for (const claim of [first, second]) {
+      expect(wire).not.toContain(`"token":${claim.token}`);
+      expect(wire).not.toContain(`"leaderToken":${claim.leaderToken}`);
+    }
+    // Once both jobs complete the same pull is the bare idle answer again.
+    for (const claim of [first, second]) {
+      executeNodeFleet('complete', ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken), '--result', 'ok'], f.a);
+    }
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 2 });
+  });
+  it('names a stale heartbeat on an empty pull kept alive only by claim renewals', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      const session = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes()) as { session: number };
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const pulled = executeNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], nodes()) as
+        { claim: { token: number; leaderToken: number } };
+      const lease = ['--job', 'j1', '--node', 'box', '--session', String(session.session),
+        '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
+      // Renew the claim every 25 s: the node session and claim (30 s TTLs)
+      // stay live, but heartbeatAt stays at the join — renewals are not
+      // beats — so past NODE_OFFLINE_MS the router offers the node nothing.
+      for (let i = 0; i < 13; i++) {
+        now += 25_000;
+        expect(executeNodeFleet('renew', lease, nodes())['expiresAt']).toEqual(expect.any(Number));
+      }
+      // ~325 s since the join heartbeat: session and claim live, heartbeat stale.
+      expect(store.state.nodes.find(n => n.nodeId === 'box')!.heartbeatAt).toBe(1_000_000);
+      const empty = executeNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], nodes());
+      expect(empty).toMatchObject({ pulled: false, nodeId: 'box', session: session.session, heartbeatStale: true });
+      expect(empty['heldClaims']).toEqual([{ jobId: 'j1', expiresAt: expect.any(Number) }]);
+      // Text mode names the stale heartbeat and the beat that restores routing
+      // instead of reading the held job's silence as work routed elsewhere.
+      await cmdNodeFleet('pull', ['--node', 'box', '--session', String(session.session)], deps);
+      const text = lines.at(-1)!;
+      expect(text).toContain('heartbeat is stale');
+      expect(text).toContain(`phm node beat --node box --session ${session.session} --watch`);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('does not report a replaced session\'s claim as held by the new one', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('job', { owner: 'o' });
+    // Claim late in the node TTL's life so the claim outlives the session:
+    // the node goes quiet after its join heartbeat and the claim lands just
+    // before the session lapses.
+    f.advance(90);
+    f.a.pull(worker);
+    f.advance(20); // node session dead (100 ms TTL), claim still live (made at +90, 40 ms TTL)
+    const again = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    expect(again.session).not.toBe(worker.session);
+    // The old claim belongs to the dead session: the new session's empty pull
+    // must not call it held — it cannot act on those tokens' session.
+    expect(executeNodeFleet('pull', pullArgs('worker', again.session), f.a))
+      .toEqual({ pulled: false, slots: 1 });
+  });
+});
+
+describe('pull open-work count', () => {
+  const pullArgs = (nodeId: string, session: number) => ['--node', nodeId, '--session', String(session)];
+  it('counts open work that fit this node but routed to other nodes', () => {
+    const f = fixture();
+    f.a.join('aaa', { owners: ['o'], slots: 1 });
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('job', { owner: 'o' });
+    // 'aaa' sorts first and ties on load, so the router gives it the job; the
+    // empty pull must say work exists rather than read as an empty queue.
+    expect(f.a.plan('o')[0]).toMatchObject({ jobId: 'job', nodeId: 'aaa' });
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1, open: 1 });
+  });
+  it('counts every open job that fit, however many routed elsewhere', () => {
+    const f = fixture();
+    f.a.join('aaa', { owners: ['o'], slots: 1 });
+    f.a.join('aab', { owners: ['o'], slots: 1 });
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('job1', { owner: 'o' });
+    f.a.enqueue('job2', { owner: 'o' });
+    expect(f.a.plan('o').map(r => r.nodeId)).toEqual(['aaa', 'aab']);
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1, open: 2 });
+  });
+  it('does not count work behind a capability fence', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    // Open to the scope but 'gh' is not advertised here: not work this node can
+    // run — yet the empty pull names the fence instead of reading as an empty
+    // queue. The job hits both fences jobBlockers reports: the missing cap and,
+    // because it names gh, the unproven auth.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 1, auth: 1, declined: 0, capsNeeded: ['gh'] } });
+  });
+  it('does not count gh work behind an auth fence the node advertised past', () => {
+    const f = fixture();
+    // The cap is advertised but this machine's gh login is not ok: routing
+    // refuses the job, so an empty pull must not read it as open work here —
+    // the fenced count names the auth fence that still excludes it.
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['gh'], auth: 'missing', slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 0, auth: 1, declined: 0 } });
+  });
+  it('does not count a job this session declined', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o', requires: [], secrets: [] });
+    const claim = f.a.pull(worker)!.claim;
+    executeNodeFleet('release', ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken), '--decline'], f.a);
+    // Pending again but fenced for this session: not work it can run — the
+    // fenced count names the decline so "no job" is not an empty queue.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 0, auth: 0, declined: 1 } });
+  });
+  it('breaks fenced work down per fence kind and unions the caps a rejoin could add', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'], slots: 1 })!;
+    f.a.enqueue('needs-gh', { owner: 'o', requires: ['gh'] });
+    f.a.enqueue('needs-aider', { owner: 'o', requires: ['aider', 'build'] });
+    f.a.enqueue('fits', { owner: 'o', requires: ['build'] });
+    // 'fits' is open work that routes to this only node — the pull takes it,
+    // so pull once to drain it before the fenced counts are observable.
+    const taken = executeNodeFleet('pull', pullArgs('worker', worker.session), f.a) as { pulled: boolean; job?: { id: string } };
+    expect(taken.pulled).toBe(true);
+    // Both remaining jobs are fenced: needs-gh misses the gh cap (and its
+    // auth fence), needs-aider misses aider but already holds build. The
+    // capsNeeded union names exactly what a --caps rejoin could advertise.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 2, caps: 2, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] },
+        heldClaims: [{ jobId: 'fits', expiresAt: expect.any(Number) }] });
+  });
+  it('never lists a required phm-<version> build marker as an addable cap', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], slots: 1 })!;
+    f.a.enqueue('needs-build', { owner: 'o', requires: ['phm-99.0.0'] });
+    // The job is fenced on the missing build marker, but capsNeeded stays
+    // empty: no --caps choice serves a version cap — self-update does — so
+    // the field is omitted rather than teach an unadvertisable cap.
+    expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
+      .toEqual({ pulled: false, slots: 1,
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
   });
 });
 
@@ -364,6 +618,30 @@ describe('session-expired rejoin hint', () => {
     expect(f.a.leave(worker)).toBe(true);
     const err = failure(() => executeNodeFleet('pull', args('laptop', worker.session), f.a));
     expect(err.fix).toBe('Rejoin with: phm node join --node laptop --owner <scope>; then use the new session.');
+  });
+  it('names the scopes the store knows when the node id never joined', () => {
+    const f = fixture();
+    f.a.join('other', { owners: ['acme', 'ops'] });
+    // 'laptop' has no record, so the hint keeps --owner <scope> — but names the
+    // scopes this store already holds, the same hint the missing-flag fix gives,
+    // so the rejoin does not invent a scope label that splits the registry.
+    const err = failure(() => executeNodeFleet('pull', args('laptop', 1), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('phm node join --node laptop --owner <scope>');
+    expect(err.fix).toContain('this store knows: acme, ops');
+  });
+  it('names known scopes after leave, including scopes only jobs still carry', () => {
+    const f = fixture();
+    f.a.join('other', { owners: ['beta'] });
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    f.a.enqueue('job1', { owner: 'acme' });
+    expect(f.a.leave(worker)).toBe(true);
+    // 'acme' survives only as the enqueued job's owner — still a scope this
+    // store knows, so the rejoin hint names it alongside 'beta'.
+    const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('--owner <scope>');
+    expect(err.fix).toContain('this store knows: acme, beta');
   });
   it('refuses an id-invalid node id as usage before any session lookup', () => {
     const f = fixture();
@@ -438,6 +716,135 @@ describe('live-session recovery hints', () => {
     const f = fixture();
     expect(executeNodeFleet('leave', args('ghost', 1), f.a)).toEqual({ nodeId: 'ghost', left: false });
   });
+  it('leave under a wrong session on an expired record names the dead session and its leave', () => {
+    const f = fixture();
+    const first = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    const dead = sessionOf(first);
+    f.advance(200); // past the 100 ms node TTL: the record stays, expired
+    // A wrong session number on a node whose only record is dead used to
+    // answer a bare left:false — the same dead end every sibling verb's
+    // session-expired fix covers. The reply now names the expired session
+    // and the leave command that matches it (leave checks no liveness).
+    const out = executeNodeFleet('leave', args('laptop', dead + 1000), f.a);
+    expect(out).toMatchObject({ nodeId: 'laptop', left: false, expiredSession: dead,
+      next: `phm node leave --node laptop --session ${dead}` });
+    expect(out['liveSession']).toBeUndefined();
+    // The named session is the one leave actually matches.
+    expect(executeNodeFleet('leave', args('laptop', dead), f.a)).toMatchObject({ left: true });
+  });
+  it('leave of a node that already left stays a bare false', () => {
+    const f = fixture();
+    const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    expect(executeNodeFleet('leave', args('laptop', sessionOf(worker)), f.a)).toMatchObject({ left: true });
+    // The record is gone entirely: no live session and nothing expired to name.
+    expect(executeNodeFleet('leave', args('laptop', sessionOf(worker) + 1000), f.a))
+      .toEqual({ nodeId: 'laptop', left: false });
+  });
+  it('leave names the running claims it fences, and only the still-leased ones', () => {
+    const f = fixture();
+    const worker = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    const session = sessionOf(worker);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], f.a);
+    executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], f.a);
+    // The unbounded session pulls both jobs; each claim carries its own lease.
+    expect(executeNodeFleet('pull', args('laptop', session), f.a)['pulled']).toBe(true);
+    expect(executeNodeFleet('pull', args('laptop', session), f.a)['pulled']).toBe(true);
+    const out = executeNodeFleet('leave', args('laptop', session), f.a);
+    expect(out).toMatchObject({ nodeId: 'laptop', left: true });
+    const fenced = out['fenced'] as { jobId: string; expiresAt: number }[];
+    expect(fenced.map(c => c.jobId)).toEqual(['j1', 'j2']);
+    // The named expiry is each claim's own lease deadline.
+    const expiries = f.store.state.jobs.map(j => j.claim!.expiresAt).sort((a, b) => a - b);
+    expect(fenced.map(c => c.expiresAt)).toEqual(expiries);
+    // A claim already past its lease was re-routable before the leave, so a
+    // later departure names nothing — the node record is gone by then, so
+    // rejoin first and leave the fresh session instead.
+    const again = executeNodeFleet('join', joinArgs('laptop'), f.a);
+    f.advance(50); // past the 40 ms claim TTL; the node session (100 ms) still lives
+    const bare = executeNodeFleet('leave', args('laptop', sessionOf(again)), f.a);
+    expect(bare).toMatchObject({ nodeId: 'laptop', left: true });
+    expect(bare['fenced']).toBeUndefined();
+  });
+});
+
+describe('claim verbs on a lapsed session', () => {
+  const leaseArgs = (claim: { jobId: string; nodeId: string; session: number; token: number; leaderToken: number },
+    extra: string[] = []) =>
+    ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken), ...extra];
+  function failure(fn: () => unknown): { code?: string; message?: string; fix?: string; exit?: number } {
+    try { fn(); } catch (e) { return e as { code?: string; message?: string; fix?: string; exit?: number }; }
+    throw new Error('expected the verb to refuse');
+  }
+  function claimed(f: ReturnType<typeof fixture>) {
+    const worker = f.a.join('worker', { owners: ['o'] })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o' });
+    return { worker, claim: f.a.pull(worker)!.claim };
+  }
+  it('renew, complete and release report session-expired — not lease-lost — once the session lapses', () => {
+    const f = fixture();
+    const { claim } = claimed(f);
+    // Past the node TTL the session, its leader and the claim are all gone:
+    // every claim verb must name the dead session and end at rejoin + re-pull,
+    // never "pull again" under a session that cannot act.
+    f.advance(101);
+    for (const verb of ['renew', 'complete', 'release'] as const) {
+      const extra = verb === 'complete' ? ['--result', 'done'] : [];
+      const err = failure(() => executeNodeFleet(verb, leaseArgs(claim, extra), f.a));
+      expect(err).toMatchObject({ code: 'session-expired', exit: 1 });
+      expect(err.message).toContain('worker');
+      expect(err.fix).toContain('phm node join --node worker --owner o');
+      expect(err.fix).toContain('pull the job again');
+      expect(err.fix).not.toContain('live as session');
+    }
+  });
+  it('names the newer live session for the re-pull, and the job pulls fresh under it', () => {
+    const f = fixture();
+    const { claim } = claimed(f);
+    f.advance(101);
+    const again = f.a.join('worker', { owners: ['o'] })!;
+    const err = failure(() => executeNodeFleet('complete', leaseArgs(claim, ['--result', 'done']), f.a));
+    expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain(`live as session ${again.session}`);
+    expect(err.fix).toContain(`pull the job again under session ${again.session}`);
+    // The old tokens are dead with their session; the new session takes the job.
+    const pulled = f.a.pull(again);
+    expect(pulled?.claim.jobId).toBe('job');
+    expect(pulled?.claim.session).toBe(again.session);
+  });
+  it('a live session whose claim lapsed still hears lease-lost', () => {
+    const f = fixture();
+    const { claim } = claimed(f);
+    // The claim TTL (40) lapses while the node session (100) still lives: the
+    // refusal is about the lease, so it keeps the lease-lost wording.
+    f.advance(45);
+    const err = failure(() => executeNodeFleet('renew', leaseArgs(claim), f.a));
+    expect(err).toMatchObject({ code: 'lease-lost', exit: 1 });
+  });
+  it('the standalone CLI envelope carries session-expired with the --watch rejoin', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      const claim = (executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
+        { jobId: string; nodeId: string; session: number; token: number; leaderToken: number });
+      const lease = ['--job', 'j1', '--node', 'box', '--session', session,
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+      // 31 s idle: past the 30 s node, leader and claim TTLs — the session is gone.
+      now += 31_000;
+      expect(await cmdNodeFleet('renew', [...lease, '--json'], deps)).toBe(1);
+      const err = JSON.parse(lines.at(-1)!) as { error: { code: string; fix: string } };
+      expect(err.error.code).toBe('session-expired');
+      expect(err.error.fix).toContain('phm node join --node box --owner acme --watch');
+      expect(err.error.fix).toContain('pull the job again');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('standalone join version reporting', () => {
@@ -467,7 +874,7 @@ describe('standalone join version reporting', () => {
       expect(code).toBe(0);
       const node = store.state.nodes.find(n => n.nodeId === 'laptop')!;
       expect(node.caps).toEqual(['build', 'phm-9.9.9']);
-      expect(versionFromCaps(node.caps)).toBe('9.9.9');
+      expect(versionFromCaps(node.caps!)).toBe('9.9.9');
     } finally { vi.restoreAllMocks(); }
   });
   it('leaves --caps untouched when this build version cannot be determined', async () => {
@@ -485,6 +892,241 @@ describe('standalone join version reporting', () => {
     const f = fixture();
     const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o', '--caps', 'build'], f.a);
     expect(joined['caps']).toEqual(['build']);
+  });
+  it('the SSH endpoint join leaves auth unreported — a worker reports it on its own beats', () => {
+    const f = fixture();
+    executeNodeFleet('join', ['--node', 'worker', '--owner', 'o', '--caps', 'gh'], f.a);
+    // joinAuth is a standalone-CLI channel only; the endpoint cannot probe the
+    // worker's gh login, so the record stays unreported until a beat says so.
+    expect(f.store.state.nodes.find(n => n.nodeId === 'worker')!.auth).toBeUndefined();
+  });
+});
+
+describe('standalone join sign-in lanes', () => {
+  it('a bare join advertises the lanes this machine\'s sign-ins support', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => '9.9.9', providerLanes: () => ['gh', 'claude', 'codex'], probeAuth: () => 'ok' as const });
+      expect(code).toBe(0);
+      const node = store.state.nodes.find(n => n.nodeId === 'laptop')!;
+      expect(node.caps).toEqual(['claude', 'codex', 'gh', 'phm-9.9.9']);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', autoCaps: ['claude', 'codex', 'gh'] });
+      // gh was auto-detected, so the keep-alive beat probes auth like an explicit gh cap.
+      expect(out['next']).toContain('--probe-auth');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('an explicit --caps stays the complete advertisement and skips the sign-in probe', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => '9.9.9',
+          providerLanes: () => { throw new Error('the sign-in probe must not run'); } });
+      expect(code).toBe(0);
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toEqual(['build', 'phm-9.9.9']);
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('autoCaps');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('names the auto-detected caps in text mode', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme'],
+        { store, phmVersion: () => null, providerLanes: () => ['codex'] });
+      expect(code).toBe(0);
+      expect(lines.join('\n')).toContain('Caps auto-detected from this machine\'s sign-ins: codex. Pass --caps to advertise a different set.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a bare join that detects no sign-ins reports the empty probe instead of staying silent', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      // autoCaps: [] is the "probed, found nothing" signal — distinct from an
+      // explicit --caps, which carries no autoCaps key at all. The node still
+      // joins and advertises the version cap; it just has no sign-in lanes.
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => '9.9.9', providerLanes: () => [] })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', caps: ['phm-9.9.9'], autoCaps: [] });
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toEqual(['phm-9.9.9']);
+      // Text mode names the empty detection and the two ways to give the node lanes.
+      expect(await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme'],
+        { store, phmVersion: () => null, providerLanes: () => [] })).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('caps: none');
+      expect(text).toContain('No codex, claude or gh sign-ins detected on this machine');
+      expect(text).toContain('pass --caps');
+      // The empty probe must still point at --caps for CLIs auto-detect never
+      // probes (aider, gemini, ...): --caps takes any capability name.
+      expect(text).toContain('accepts any capability name');
+    } finally { vi.restoreAllMocks(); }
+  });
+});
+
+describe('standalone join gh auth report', () => {
+  it('names this machine\'s gh login state when the advertised caps include gh', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      // An explicit --caps skips the sign-in lane probe but still pays the
+      // one gh login check the reply reports: routing refuses gh jobs until a
+      // --probe-auth beat reports ok, so the join names the mismatch here.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,gh', '--json'],
+        { store, phmVersion: () => '9.9.9', probeAuth: () => 'missing' });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ command: 'join', ghAuth: 'missing', caps: ['build', 'gh', 'phm-9.9.9'] });
+      expect(out['next']).toContain('--probe-auth');
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toEqual(['build', 'gh', 'phm-9.9.9']);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('warns in text mode when the advertised gh cap has no working login', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const deps = { store, phmVersion: () => null };
+      // 'missing' means gh ran and reported no login: the fix is gh auth login.
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,gh'],
+        { ...deps, probeAuth: () => 'missing' })).toBe(0);
+      const missing = lines.at(-1)!;
+      expect(missing).toContain('gh is advertised but gh reports no login on this machine');
+      expect(missing).toContain('gh auth login');
+      // 'unknown' means gh could not be run at all: the fix names install too.
+      expect(await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme', '--caps', 'gh'],
+        { ...deps, probeAuth: () => 'unknown' })).toBe(0);
+      expect(lines.at(-1)!).toContain('could not check its gh login');
+      expect(lines.at(-1)!).toContain('install gh');
+      // A verified login stays quiet — the caps line already carries the fact.
+      expect(await cmdNodeFleet('join', ['--node', 'tablet', '--owner', 'acme', '--caps', 'gh'],
+        { ...deps, probeAuth: () => 'ok' })).toBe(0);
+      expect(lines.at(-1)!).not.toContain('gh auth login');
+      expect(lines.at(-1)!).not.toContain('could not check its gh login');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('reports ghAuth ok and never probes when gh is not advertised', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const probeAuth = vi.fn((): 'ok' | 'missing' | 'unknown' => 'ok');
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build,gh', '--json'],
+        { store, phmVersion: () => null, probeAuth })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ghAuth: 'ok' });
+      // No gh cap: the auth probe must not run at all and no ghAuth rides out.
+      probeAuth.mockClear();
+      expect(await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => null, probeAuth })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('ghAuth');
+      expect(probeAuth).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a bare join whose lanes name gh probes the login once for the reply', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const probeAuth = vi.fn((): 'ok' | 'missing' | 'unknown' => 'missing');
+      // providerLanes stands in for the sign-in lane probe; with it injected
+      // the gh verdict is not already known, so the reply pays the one check.
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => '9.9.9', providerLanes: () => ['gh'], probeAuth });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ ghAuth: 'missing', autoCaps: ['gh'] });
+      expect(out['caps']).toEqual(['gh', 'phm-9.9.9']);
+      expect(probeAuth).toHaveBeenCalledTimes(1);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a probe seam that throws reports ghAuth unknown instead of failing the join', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'gh', '--json'],
+        { store, phmVersion: () => null, probeAuth: () => { throw new Error('probe seam failed'); } });
+      expect(code).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ghAuth: 'unknown' });
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.caps).toContain('gh');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('records the probed login on the node so a gh job routes at join, no beat needed', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => null, probeAuth: () => 'ok' as const };
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'gh', '--json'], deps)).toBe(0);
+      const joined = JSON.parse(lines.at(-1)!) as { session: number; ghAuth: string };
+      expect(joined).toMatchObject({ ghAuth: 'ok' });
+      // The join's own probe is the node's auth report: status sees ok at once
+      // and plan routes the gh job to this node instead of answering nobody.
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('ok');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'gh-1', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(await cmdNodeFleet('plan', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const routes = (JSON.parse(lines.at(-1)!) as { routes: { jobId: string; nodeId: string | null; fix?: string }[] }).routes;
+      expect(routes.find(r => r.jobId === 'gh-1')).toMatchObject({ nodeId: 'laptop' });
+      // The node pulls the job under its join session — no --probe-auth beat ran.
+      expect(await cmdNodeFleet('pull', ['--node', 'laptop', '--session', String(joined.session), '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ pulled: true, job: { id: 'gh-1' } });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a missing gh login is stamped as missing, so plan keeps naming the real fix', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => null, probeAuth: () => 'missing' as const };
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'gh', '--json'], deps)).toBe(0);
+      const joined = JSON.parse(lines.at(-1)!) as { session: number };
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('missing');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'gh-1', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(await cmdNodeFleet('plan', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const routes = (JSON.parse(lines.at(-1)!) as { routes: { jobId: string; nodeId: string | null; fix?: string }[] }).routes;
+      const route = routes.find(r => r.jobId === 'gh-1')!;
+      expect(route.nodeId).toBeNull();
+      // The verdict was measured, not guessed: the fix still names gh auth
+      // login and the --probe-auth beat that re-reports it.
+      expect(route.fix).toContain('gh auth login');
+      expect(route.fix).toContain(`phm node beat --node laptop --session ${joined.session} --probe-auth`);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a join that does not advertise gh records no auth verdict', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const probeAuth = vi.fn((): 'ok' | 'missing' | 'unknown' => 'ok');
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => null, probeAuth })).toBe(0);
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBeUndefined();
+      expect(probeAuth).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('a bare join that auto-detects gh stamps the sign-in probe\'s verdict', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      // providerLanes stands in for the lane probe, so the gh verdict still
+      // comes from the one probeAuth check the reply reports — and now also
+      // from the record the join writes.
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
+        { store, phmVersion: () => null, providerLanes: () => ['gh'], probeAuth: () => 'ok' as const })).toBe(0);
+      const out = JSON.parse(lines.at(-1)!) as { ghAuth: string; autoCaps: string[] };
+      expect(out).toMatchObject({ ghAuth: 'ok', autoCaps: ['gh'] });
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('ok');
+    } finally { vi.restoreAllMocks(); }
   });
 });
 
@@ -510,23 +1152,27 @@ describe('standalone join node id default', () => {
     try {
       const store = new MemoryStore();
       const code = await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--json'],
-        { store, hostname: () => 'My-MacBook-Pro' });
+        { store, hostname: () => 'My-MacBook-Pro', providerLanes: () => [] });
       expect(code).toBe(0);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ nodeId: 'laptop' });
       expect(store.state.nodes.map(n => n.nodeId)).toEqual(['laptop']);
     } finally { vi.restoreAllMocks(); }
   });
-  it('a hostname that cannot form a valid id keeps the missing-flag refusal', async () => {
+  it('a hostname that cannot form a valid id names the cause and the --node fix', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       const store = new MemoryStore();
       // '_hidden' sanitizes to itself but fails validId's leading-alphanumeric rule.
       const code = await cmdNodeFleet('join', ['--owner', 'acme', '--json'],
-        { store, hostname: () => '_hidden' });
+        { store, hostname: () => '_hidden', providerLanes: () => [] });
       expect(code).toBe(2);
+      // The refusal names why --node is needed — the hostname default failed —
+      // the same cause the pool join's refusal prints, not a bare "add --node".
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
-        error: { code: 'missing-flag', message: expect.stringContaining('--node') } });
+        error: { code: 'missing-flag',
+          message: expect.stringContaining('hostname cannot form a node id'),
+          fix: expect.stringContaining('--node') } });
       expect(store.state.nodes).toEqual([]);
     } finally { vi.restoreAllMocks(); }
   });
@@ -534,6 +1180,123 @@ describe('standalone join node id default', () => {
     const f = fixture();
     expect(() => executeNodeFleet('join', ['--owner', 'o'], f.a)).toThrowError(
       expect.objectContaining({ code: 'missing-flag' }));
+  });
+});
+
+describe('join dropped-profile report', () => {
+  it('names the owners, caps and slot bound a re-join stops advertising', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', probeAuth: () => 'ok' as const };
+      // First join: nothing to drop, so the reply carries no `dropped` key.
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,beta',
+        '--caps', 'build,gh', '--slots', '2', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('dropped');
+      // Past the 30 s node TTL the record is expired; a narrower re-join
+      // replaces it wholesale, and the reply names what it dropped plus the
+      // re-join that keeps this join's profile and adds the drops back.
+      now += 31_000;
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme',
+        '--caps', 'build', '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out).toMatchObject({ owners: ['acme'], caps: ['build', 'phm-9.9.9'] });
+      expect(out).not.toHaveProperty('slots');
+      expect(out['dropped']).toEqual({
+        owners: ['beta'], caps: ['gh'], slots: 2,
+        restore: 'phm node join --node laptop --owner acme,beta --caps build,gh --slots 2 --watch',
+      });
+      // The stored profile really is the narrower one — the report is honest.
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')).toMatchObject({ owners: ['acme'], caps: ['build', 'phm-9.9.9'] });
+      expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.slots).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('prints restore caps in the same sorted order the join reply and stored profile use', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9' };
+      // The stored profile sorts caps, so a narrower re-join's new caps would
+      // concatenate in front of the dropped ones unsorted (mango,apple,zebra)
+      // if the restore did not sort like the owners list and the join reply do.
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme',
+        '--caps', 'zebra,apple', '--json'], deps)).toBe(0);
+      now += 31_000;
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme',
+        '--caps', 'mango', '--json'], deps)).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['dropped']).toMatchObject({ caps: ['apple', 'zebra'] });
+      expect(out['dropped']['restore']).toBe(
+        'phm node join --node laptop --owner acme --caps apple,mango,zebra --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('stays silent when nothing was dropped: first join, leave, and identical re-join', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9' };
+      const join = (extra: string[] = []) => cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme',
+        '--caps', 'build', ...extra, '--json'], deps);
+      await join(['--slots', '2']);
+      // Same profile re-joined after expiry drops nothing.
+      now += 31_000;
+      await join(['--slots', '2']);
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('dropped');
+      // A leave removes the record entirely, so the next join has no prior.
+      const session = String(JSON.parse(lines.at(-1)!)['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'laptop', '--session', session, '--json'], deps)).toBe(0);
+      await join();
+      expect(JSON.parse(lines.at(-1)!)).not.toHaveProperty('dropped');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('never counts the join-managed phm-<version> cap as dropped', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      let version = '1.0.0';
+      const deps = { store, now: () => now, phmVersion: () => version };
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'], deps);
+      now += 31_000;
+      // The build marker rolls over on its own; only real caps count as drops.
+      version = '2.0.0';
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'], deps);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out['caps']).toEqual(['build', 'phm-2.0.0']);
+      expect(out).not.toHaveProperty('dropped');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('prints the drop note and restore command in text mode', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: () => '9.9.9', probeAuth: () => 'ok' as const };
+      await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme,beta', '--caps', 'build,gh', '--json'], deps);
+      now += 31_000;
+      expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', 'build'], deps)).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('drops owner scopes beta; caps gh');
+      expect(text).toContain('phm node join --node laptop --owner acme,beta --caps build,gh --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('the SSH endpoint reports the same drops with a pool-shaped restore (no --watch)', () => {
+    const f = fixture();
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme,beta', '--caps', 'build,gh', '--slots', '2'], f.a);
+    f.advance(101); // past the fixture's 100 ms node TTL
+    const out = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], f.a);
+    expect(out['dropped']).toEqual({
+      owners: ['beta'], caps: ['gh'], slots: 2,
+      restore: 'phm node join --node box --owner acme,beta --caps build,gh --slots 2',
+    });
   });
 });
 
@@ -565,20 +1328,52 @@ describe('result: read-only owner-scoped outcome', () => {
     f.a.heartbeat(worker);
     f.a.enqueue('waiting', { owner: 'o' });
     f.a.enqueue('foreign', { owner: 'other' });
-    expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a)).toEqual({ jobId: 'waiting', state: 'pending' });
-    expect(executeNodeFleet('result', resultArgs('ghost', 'o'), f.a)).toEqual({ jobId: 'ghost', state: 'absent' });
-    // Another owner's job is absent inside this scope and pending inside its own.
-    expect(executeNodeFleet('result', resultArgs('foreign', 'o'), f.a)).toEqual({ jobId: 'foreign', state: 'absent' });
-    expect(executeNodeFleet('result', resultArgs('foreign', 'other'), f.a)).toEqual({ jobId: 'foreign', state: 'pending' });
+    expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
+      .toEqual({ jobId: 'waiting', state: 'pending', asOf: 1000, enqueuedAt: 1000 });
+    expect(executeNodeFleet('result', resultArgs('ghost', 'o'), f.a)).toEqual({ jobId: 'ghost', state: 'absent', asOf: 1000 });
+    // Another owner's job is absent inside this scope and pending inside its
+    // own — where no live node serves 'other', the pending read names the fix.
+    expect(executeNodeFleet('result', resultArgs('foreign', 'o'), f.a)).toEqual({ jobId: 'foreign', state: 'absent', asOf: 1000 });
+    expect(executeNodeFleet('result', resultArgs('foreign', 'other'), f.a))
+      .toEqual({ jobId: 'foreign', state: 'pending', asOf: 1000, enqueuedAt: 1000,
+        fix: "No live node belongs to owner 'other'. Run: phm node join --owner other" });
     // Pull the one routable job: running names the node whose live claim can act.
     const claim = f.a.pull(worker)!.claim;
     expect(claim.jobId).toBe('waiting');
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
-      .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker' });
+      .toEqual({ jobId: 'waiting', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
     // A lapsed claim is fenced: still running, but no live claimant is named.
+    // The claim's expiry also makes the job routable again — and with every
+    // node expired too, the read names the join that restores a taker.
     f.advance(100);
     expect(executeNodeFleet('result', resultArgs('waiting', 'o'), f.a))
-      .toEqual({ jobId: 'waiting', state: 'running' });
+      .toEqual({ jobId: 'waiting', state: 'running', asOf: 1100, enqueuedAt: 1000,
+        fix: "No live node belongs to owner 'o'. Run: phm node join --owner o" });
+  });
+  it('names the routing fix only while the job has no taker', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'], caps: ['build'] })!;
+    f.a.heartbeat(worker);
+    // A cap the live node lacks: the pending read carries the same caps
+    // rejoin fix plan and status print.
+    f.a.enqueue('stuck', { owner: 'o', requires: ['gh'] });
+    expect(executeNodeFleet('result', resultArgs('stuck', 'o'), f.a))
+      .toEqual({ jobId: 'stuck', state: 'pending', asOf: 1000, enqueuedAt: 1000,
+        fix: "No node owned by 'o' advertises every required cap (gh). On worker, rejoin with: phm node join --node worker --owner o --caps build,gh" });
+    // A job the node can take stays bare — its node will pull it.
+    f.a.enqueue('ready', { owner: 'o' });
+    expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
+      .toEqual({ jobId: 'ready', state: 'pending', asOf: 1000, enqueuedAt: 1000 });
+    // Once claimed the read is the claim, not a route.
+    const claim = f.a.pull(worker)!.claim;
+    expect(claim.jobId).toBe('ready');
+    expect(executeNodeFleet('result', resultArgs('ready', 'o'), f.a))
+      .toEqual({ jobId: 'ready', state: 'running', claimedBy: 'worker', asOf: 1000, enqueuedAt: 1000 });
+    // And a finished job never carries one.
+    f.a.complete(claim, 'done');
+    const done = executeNodeFleet('result', resultArgs('ready', 'o'), f.a);
+    expect(done).toMatchObject({ jobId: 'ready', state: 'completed', result: 'done' });
+    expect(done['fix']).toBeUndefined();
   });
   it('marks a producer withdrawal instead of passing it off as node work', () => {
     const f = fixture();
@@ -634,13 +1429,39 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(out).toContain(`Lease token ${claim.token}, leader-token ${claim.leaderToken};`);
       expect(out).toContain('Task:');
       expect(out).toContain(taskText);
+      // A job carrying work never reads as a connectivity ping.
+      expect(out).not.toContain('connectivity ping');
       const lease = `--job task-job --node worker --session ${session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
       expect(out).toContain(`Run: phm node renew ${lease}`);
       expect(out).toContain(`Done? Run: phm node complete ${lease} --result <text>`);
-      // A second pull finds the job already running and keeps the short no-job text.
+      // The hand-back verb is named too: a runner that cannot do the job must
+      // not have to discover `release` in the guide while the lease ticks down.
+      expect(out).toContain(`Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
+      // A second pull finds no new job but names the claim this session still
+      // holds — "no job" must not read as an idle node.
       lines.length = 0;
       expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', session], { store })).toBe(0);
-      expect(lines.at(-1)).toBe('No job for this node. Run: phm node plan');
+      expect(lines.at(-1)).toContain('No new job for this node; this node already holds job task-job (lease expires ');
+      expect(lines.at(-1)).toContain('Run: phm node plan');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('names a bare job a connectivity ping on a text pull', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      // A bare enqueue is the documented connectivity ping: no task, no pack.
+      executeNodeFleet('enqueue', ['--job', 'ping', '--owner', 'o'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out).toContain('Claimed ping (owner o).');
+      expect(out).toContain('connectivity ping');
+      expect(out).not.toContain('Task:');
+      // The ping still completes through the same lease verbs as real work.
+      expect(out).toContain('Done? Run: phm node complete');
+      expect(out).toContain('Cannot run it? Run: phm node release');
     } finally { vi.restoreAllMocks(); }
   });
 });
@@ -665,12 +1486,13 @@ describe('text output names outcomes in plain words', () => {
         'Owner scope: acme',
         'No nodes joined in this scope.',
         'No jobs queued in this scope.',
-        'Join this computer: phm node join --owner acme',
+        'Join this computer: phm node join --owner acme --watch',
       ].join('\n'));
       const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
-      // enqueue names the id; a duplicate id is a fact, not a failure.
+      // enqueue names the id and the node the plan routes it to; a duplicate
+      // id is a fact, not a failure.
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j1.');
+      expect(last(lines)).toBe('Enqueued j1. Routes to box.');
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
@@ -705,15 +1527,267 @@ describe('text output names outcomes in plain words', () => {
       // A lapsed claim drops the claimant from the status line.
       executeNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme'], nodes());
       executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      // result names the live claimant the same way status does.
+      expect(await cmdNodeFleet('result', ['--job', 'j4', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe('job j4: running (claimed by box)');
       advance(31_000);
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('job j4 running (no live claim)');
+      // A lapsed claim reads the same on result: still running, but no live
+      // claimant is named — and with the node's session expired too, the read
+      // names the rejoin that restores a taker, --watch included.
+      expect(await cmdNodeFleet('result', ['--job', 'j4', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe("job j4: running (no live claim) — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
       // leave names the live session on a refusal, then succeeds.
       const live = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('leave under a wrong session on an expired record names the dead session and its leave', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      advance(31_000); // past the 30 s node TTL: the record stays, expired
+      // Every sibling verb names the rejoin on a dead session; leave names
+      // the dead session itself and the leave command that matches it.
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', '999999'], deps)).toBe(0);
+      expect(last(lines)).toBe(`Node box was not left; its session ${session} expired. Run: phm node leave --node box --session ${session}`);
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status and result name how long a pending job has waited', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      // The JSON view carries the raw facts: the read's own clock and the
+      // job's enqueue time, both epoch ms like every other node timestamp.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { asOf: number; jobs: { enqueuedAt?: number }[] };
+      expect(view.asOf).toBe(1_000_000);
+      expect(view.jobs[0]?.enqueuedAt).toBe(1_000_000);
+      // A job enqueued moments ago carries no annotation — there is no wait
+      // to name yet, so the line stays bare.
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1 pending');
+      expect(last(lines)).not.toContain('job j1 pending (enqueued');
+      // Text measures the wait against that same clock — never Date.now —
+      // so the annotation cannot disagree with the state it describes.
+      advance(5 * 60_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1 pending (enqueued 5 min ago)');
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1: pending (enqueued 5 min ago)');
+      // The read-back JSON carries the same pair.
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ state: 'pending', asOf: 1_300_000, enqueuedAt: 1_000_000 });
+      // Days scale past the hour boundary.
+      advance(3 * 24 * 60 * 60_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job j1 pending (enqueued 3 days ago)');
+      // A job written before the field existed has no timestamp: the line
+      // stays bare rather than inventing an age, and the read still parses.
+      deps.store.state.jobs.push({ id: 'old1', state: 'pending', owner: 'acme' });
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('job old1 pending');
+      expect(last(lines)).not.toContain('job old1 pending (enqueued');
+      // parseState accepts the new field and still rejects a malformed one.
+      const withAge = { ...emptyState(), jobs: [{ id: 'j', state: 'pending', owner: 'o', enqueuedAt: 42 }] };
+      expect(parseState(withAge).jobs[0]?.enqueuedAt).toBe(42);
+      expect(() => parseState({ ...emptyState(), jobs: [{ id: 'j', state: 'pending', owner: 'o', enqueuedAt: 'soon' }] })).toThrow('Invalid');
+      expect(() => parseState({ ...emptyState(), jobs: [{ id: 'j', state: 'pending', owner: 'o', enqueuedAt: -1 }] })).toThrow('Invalid');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('enqueue names the stored spec when a retry conflicts on the job id', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build'], nodes());
+      // An identical retry is still the plain idempotent answer — and the JSON
+      // now carries the stored job's state for consumers that want it.
+      expect(executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build'], nodes()))
+        .toMatchObject({ enqueued: false, existing: { state: 'pending', owner: 'acme', differs: [] } });
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
+      expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
+      // Flag order and repeats carry no meaning — the same spec, no diff.
+      expect(executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build,build'], nodes()))
+        .toMatchObject({ enqueued: false, existing: { differs: [] } });
+      // A corrected flag is not silently swallowed: the reply names the field
+      // and both sides, and text says ids are single-use.
+      const conflict = executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'quantum,gh'], nodes());
+      expect(conflict).toMatchObject({ enqueued: false, existing: {
+        state: 'pending', owner: 'acme',
+        differs: [{ field: 'requires', queued: 'build', requested: 'gh,quantum' }] } });
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'quantum'], deps)).toBe(0);
+      expect(last(lines)).toBe('Job j1 already exists — pending under owner acme — spec differs: requires (queued build; requested quantum). Job ids are single-use — pick a new id for different work.');
+      // A different owner scope collides on the same global id — the stored
+      // owner is named so the producer sees whose job holds the id.
+      const other = executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'bob'], nodes());
+      expect(other).toMatchObject({ enqueued: false, existing: { owner: 'acme',
+        differs: expect.arrayContaining([{ field: 'owner', queued: 'acme', requested: 'bob' }]) } });
+      // Multi-field conflicts list each field once, in canonical order.
+      const multi = executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'gh',
+        '--pack', 'pack-fix', '--secrets', 'DEPLOY_KEY'], nodes()) as { existing: { differs: { field: string }[] } };
+      expect(multi.existing.differs.map(d => d.field)).toEqual(['requires', 'pack', 'secrets']);
+      // An embedded task conflicts by digest — the reply shows prefixes, never text.
+      const taskText = 'Summarize the README in one line.';
+      const digest = createHash('sha256').update(taskText).digest('hex');
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--pack', 'codex-file',
+        '--task-part', taskText, '--task-sha256', `sha256:${digest}`], nodes());
+      const otherTask = 'Write a sonnet about queues.';
+      const otherDigest = createHash('sha256').update(otherTask).digest('hex');
+      const taskConflict = executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--pack', 'codex-file',
+        '--task-part', otherTask, '--task-sha256', `sha256:${otherDigest}`], nodes());
+      expect(taskConflict).toMatchObject({ enqueued: false, existing: { differs: [
+        { field: 'task', queued: `embedded ${digest.slice(0, 12)}`, requested: `embedded ${otherDigest.slice(0, 12)}` }] } });
+      expect(JSON.stringify(taskConflict)).not.toContain(taskText);
+      expect(JSON.stringify(taskConflict)).not.toContain(otherTask);
+      // A finished job's id stays reserved; even an identical retry says so.
+      // j1 and j2 are withdrawn first so the pull below claims j3, not them.
+      executeNodeFleet('withdraw', ['--job', 'j1', '--owner', 'acme'], nodes());
+      executeNodeFleet('withdraw', ['--job', 'j2', '--owner', 'acme'], nodes());
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme'], nodes());
+      const claim = executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes())['claim'] as
+        { jobId: string; token: number; leaderToken: number };
+      executeNodeFleet('complete', ['--job', 'j3', '--node', 'box', '--session', session,
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken), '--result', 'done'], nodes());
+      expect(executeNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme'], nodes()))
+        .toMatchObject({ enqueued: false, existing: { state: 'completed', differs: [] } });
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe('Job j3 already exists and is completed; job ids are single-use — pick a new id for different work.');
+      // A producer withdrawal reads the same way — terminal, id still reserved.
+      executeNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme'], nodes());
+      executeNodeFleet('withdraw', ['--job', 'j4', '--owner', 'acme'], nodes());
+      expect(executeNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'gh'], nodes()))
+        .toMatchObject({ enqueued: false, existing: { state: 'completed', producerWithdrawn: true,
+          differs: [{ field: 'requires', queued: '(none)', requested: 'gh' }] } });
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
+      expect(last(lines)).toBe('Job j4 already exists — completed (withdrawn by the producer) under owner acme — spec differs: requires (queued (none); requested gh). Job ids are single-use — pick a new id for different work.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('enqueue names the node or the fix that will take the job', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // No live node in the scope: the first enqueue already prints the same
+      // join fix `phm node plan` would — standalone --watch keep-alive included
+      // — instead of a bare "Enqueued" that hides the dead end until a plan.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe("Enqueued j1. No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      // --json carries the same assignment as a route object for machine callers.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j2', enqueued: true,
+        route: { nodeId: null, fix: expect.stringContaining('phm node join --owner acme --caps gh --watch') } });
+      // A live node that lacks the required cap gets the caps rejoin fix, not a
+      // silent enqueue; a job it can take names the node it routes to.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
+      expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
+      expect(last(lines)).toBe('Enqueued j4. Routes to box.');
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j5', enqueued: true,
+        route: { nodeId: 'box' } });
+      // An idempotent retry is enqueued:false — no route field: the stored job
+      // may already be claimed or finished, where a fresh assignment misleads.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
+      const retry = JSON.parse(last(lines));
+      expect(retry).toMatchObject({ command: 'enqueue', jobId: 'j4', enqueued: false });
+      expect(retry).not.toHaveProperty('route');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('beat confirms the heartbeat in plain words, naming auth only when probed', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      // A bare beat names the node and leadership; no auth was reported.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('Heartbeat recorded for box (leader).');
+      // A probed beat adds the reported auth — 'ok' is what gh work routes on.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--probe-auth'],
+        { ...deps, probeAuth: () => 'ok' })).toBe(0);
+      expect(last(lines)).toBe('Heartbeat recorded for box (leader); auth ok.');
+      // --json keeps the bare envelope.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))).toMatchObject({ command: 'beat', nodeId: 'box', leader: true });
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('beat --json reports the session deadline it just renewed', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      // expiresAt is the session's new deadline in epoch ms — the same
+      // convention renew/complete use — so a beater outside `beat --watch`
+      // learns when its next beat must land instead of meeting session-expired.
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      const reply = JSON.parse(last(lines));
+      expect(reply).toMatchObject({ command: 'beat', nodeId: 'box', leader: true });
+      expect(reply['expiresAt']).toBe(1_000_000 + 30_000);
+      // A later beat reports the correspondingly later deadline.
+      advance(5_000);
+      expect(await cmdNodeFleet('beat', ['--node', 'box', '--session', session, '--json'], deps)).toBe(0);
+      expect(JSON.parse(last(lines))['expiresAt']).toBe(1_005_000 + 30_000);
+      // The heartbeat primitive returns the same stored deadline.
+      const nodeSession = nodes().join('other', { owners: ['acme'] })!;
+      const beat = nodes().heartbeat(nodeSession)!;
+      expect(beat.expiresAt).toBe(1_005_000 + 30_000);
+      expect(nodes().snapshot().nodes.find(n => n.nodeId === 'other')!.expiresAt).toBe(beat.expiresAt);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('leave names the running jobs it fences in plain words', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', session], deps)).toBe(0);
+      // The claim's lease is still live, so the departure strands j1 until it
+      // expires — the line names the job and when it routes again.
+      expect(last(lines)).toMatch(/^Node box left the registry\. 1 running job\(s\) it held \(j1\) stay fenced until their leases expire \(\d{4}-\d{2}-\d{2}T/);
+      expect(last(lines)).toContain('they route again after.');
+      // A leave holding no claims keeps the bare sentence.
+      const again = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', again], deps)).toBe(0);
+      expect(last(lines)).toBe('Node box left the registry.');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status names why a waiting job has no taker', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // No live node at all: the pending job carries the same fix plan prints.
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain("job j1 pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme");
+      // A live node that lacks the job's cap gets the caps fix; jobs the node
+      // can take stay bare — their node will pull them.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--requires', 'gh'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'build'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const jobLines = last(lines).split('\n').filter(l => l.startsWith('job '));
+      expect(jobLines).toContain('job j1 pending');
+      expect(jobLines).toContain("job j2 pending — No node owned by 'acme' advertises every required cap (gh). On box, rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
+      expect(jobLines).toContain('job j3 pending');
+      // list renders the same annotations.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain("job j2 pending — No node owned by 'acme' advertises every required cap (gh)");
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('result names why a pending job has no taker', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // No live node at all: the pending read carries the same fix plan prints.
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('result', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe("job j1: pending — No live node belongs to owner 'acme'. Run: phm node join --owner acme --watch");
+      // A job a live node can take stays bare — its node will pull it.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('result', ['--job', 'j2', '--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toBe('job j2: pending');
     } finally { vi.restoreAllMocks(); }
   });
   it('status names each node\'s advertised slots and last measured hold', async () => {
@@ -736,6 +1810,83 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toContain('slots=0 held=memory-pressure');
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('slots=0 held=memory-pressure');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status names the rejoin command for each expired node, restoring its full profile', async () => {
+    const { deps, nodes, lines, advance } = harness();
+    try {
+      // A live node carries no hint; the expired one names the exact rejoin.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes());
+      executeNodeFleet('join', ['--node', 'old', '--owner', 'acme,ops', '--caps', 'gh', '--slots', '2'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).not.toContain('rejoin:');
+      advance(31_000);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const out = last(lines);
+      expect(out).toContain('node box expired');
+      expect(out).toContain('node old expired');
+      // The hint restores the last advertised profile — owners outside the
+      // queried scope included — so a rejoin never silently downgrades it.
+      expect(out).toContain('rejoin: phm node join --node box --owner acme --caps build');
+      expect(out).toContain('rejoin: phm node join --node old --owner acme,ops --caps gh --slots 2');
+      // list renders the same hints; --json stays the bare scoped view.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('rejoin: phm node join --node old --owner acme,ops');
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; live: boolean }[] };
+      // --json keeps the scoped view: expired nodes stay visible via live:false,
+      // and no rejoin text leaks into the envelope.
+      expect(view.nodes.map(n => [n.nodeId, n.live])).toEqual([['box', false], ['old', false]]);
+      expect(last(lines)).not.toContain('rejoin:');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('an empty pull names this node\'s own hold in plain words', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      // No bound and no hold: the plain no-job line is unchanged.
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('No job for this node. Run: phm node plan');
+      // An advertised zero bound says so; a measured hold names its reason.
+      executeNodeFleet('beat', ['--node', 'box', '--session', session, '--slots', '0'], nodes());
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('No job for this node; this node advertises zero job slots. Run: phm node plan');
+      const held = { hostId: 'box.local', ramBytes: 17_179_869_184, slots: 0, held: 'memory-pressure', sampledAtMs: 1_000 };
+      executeNodeFleet('beat', ['--node', 'box', '--session', session, '--capacity', JSON.stringify(held)], nodes());
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('No job for this node; this node is held (memory pressure). Run: phm node plan');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('an empty pull counts open work that routed to other nodes', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      executeNodeFleet('join', ['--node', 'aaa', '--owner', 'acme'], nodes());
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      // 'aaa' sorts first at equal load and takes the job; 'box' hears the count.
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toBe('No job for this node; 1 open job fit this node but routed to other nodes or wait on a free slot. Run: phm node plan');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('an empty pull names the jobs this session still holds', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      const session = String(executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes())['session']);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      // One live claim: "no job" would read as idle, so the line leads with
+      // "No new job" and names the held job and its lease expiry.
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      expect(last(lines)).toMatch(/^No new job for this node; this node already holds job j1 \(lease expires \d{4}-\d{2}-\d{2}T/);
+      expect(last(lines)).toContain('. Run: phm node plan');
+      // A second claim joins the report; held claims never count as open work.
+      executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme'], nodes());
+      executeNodeFleet('pull', ['--node', 'box', '--session', session], nodes());
+      expect(await cmdNodeFleet('pull', ['--node', 'box', '--session', session], deps)).toBe(0);
+      const out = last(lines);
+      expect(out).toMatch(/^No new job for this node; this node already holds 2 jobs \(j1 until \d{4}-\d{2}-\d{2}T/);
+      expect(out).toContain('j2 until ');
+      expect(out).not.toContain('routed to other nodes');
     } finally { vi.restoreAllMocks(); }
   });
   it('release hands a claim back in plain words, and --decline bars this session', async () => {
@@ -798,6 +1949,51 @@ describe('text output names outcomes in plain words', () => {
         error: { code: 'missing-flag' } });
     } finally { vi.restoreAllMocks(); }
   });
+  it('status names each node\'s phm-build drift and points at self-update', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const deps = { store, phmVersion: () => '9.9.9' };
+      // executeNodeFleet joins bypass the CLI's version stamping, so caps carry
+      // exactly the build each node claims: behind, current, ahead, unreported.
+      executeNodeFleet('join', ['--node', 'old', '--owner', 'acme', '--caps', 'build,phm-1.0.0'], nodes);
+      executeNodeFleet('join', ['--node', 'new', '--owner', 'acme', '--caps', 'build,phm-9.9.9'], nodes);
+      executeNodeFleet('join', ['--node', 'ahead', '--owner', 'acme', '--caps', 'build,phm-99.0.0'], nodes);
+      executeNodeFleet('join', ['--node', 'bare', '--owner', 'acme', '--caps', 'build'], nodes);
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const out = last(lines);
+      const nodeLine = (id: string) => out.split('\n').find(l => l.startsWith(`node ${id} `))!;
+      // Non-current builds annotate; the version itself stays in caps.
+      expect(nodeLine('old')).toContain('caps=build,phm-1.0.0 phm=behind');
+      expect(nodeLine('new')).toContain('caps=build,phm-9.9.9');
+      expect(nodeLine('new')).not.toContain('phm=');
+      expect(nodeLine('ahead')).toContain('phm=ahead');
+      expect(nodeLine('bare')).toContain('phm=unreported');
+      // behind and unreported are drift: the footer names the plan command.
+      expect(out).toContain('phm node self-update --owner acme');
+      // list renders the same annotations; --json stays the bare scoped view.
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(last(lines)).toContain('phm=behind');
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
+      expect(last(lines)).not.toContain('phm=behind');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status keeps the self-update owner placeholder for a multi-scope view', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      executeNodeFleet('join', ['--node', 'old', '--owner', 'acme,ops', '--caps', 'build,phm-1.0.0'], nodes);
+      const deps = { store, phmVersion: () => '9.9.9' };
+      expect(await cmdNodeFleet('status', ['--owner', 'acme,ops'], deps)).toBe(0);
+      // self-update accepts one --owner scope, so the hint keeps the placeholder
+      // rather than silently checking only the first scope.
+      expect(last(lines)).toContain('phm node self-update --owner <scope>');
+    } finally { vi.restoreAllMocks(); }
+  });
 });
 
 describe('beat --capacity sample honesty', () => {
@@ -839,6 +2035,30 @@ describe('beat --capacity sample honesty', () => {
     const node = f.a.snapshot().nodes.find(n => n.nodeId === 'laptop')!;
     expect(node.capacity).toEqual(sample);
     expect(node.slots).toBe(4);
+  });
+  it('accepts the `phm node measure --json` envelope and records its sample', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    // measure --json wraps the sample in its command envelope; the documented
+    // --capacity paste is the bare sample, but the --json spelling carries the
+    // same object under `capacity` and must feed the beat identically.
+    const envelope = JSON.stringify({ schemaVersion: 1, command: 'measure', capacity: sample });
+    expect(executeNodeFleet('beat', beatArgs(worker.session, envelope), f.a))
+      .toMatchObject({ nodeId: 'laptop', leader: true });
+    const node = f.a.snapshot().nodes.find(n => n.nodeId === 'laptop')!;
+    expect(node.capacity).toEqual(sample);
+    expect(node.slots).toBe(4);
+  });
+  it('still refuses a measure envelope with an invalid sample, and other commands\' envelopes', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'] })!;
+    const badSample = JSON.stringify({ schemaVersion: 1, command: 'measure', capacity: { hostId: 'x' } });
+    const otherCommand = JSON.stringify({ schemaVersion: 1, command: 'status', capacity: sample });
+    for (const bad of [badSample, otherCommand]) {
+      const err = failure(() => executeNodeFleet('beat', beatArgs(worker.session, bad), f.a));
+      expect(err).toMatchObject({ code: 'bad-capacity', exit: 2 });
+      expect(err.fix).toContain('phm node measure');
+    }
   });
 });
 
@@ -884,7 +2104,7 @@ describe('fleet flag value validation', () => {
       ['withdraw', ['--job', 'j1', '--owner', 'acme,ops']],
       ['result', ['--job', 'j1', '--owner', 'acme,ops']],
     ] as const) {
-      expect(run(verb, args, f), verb).toMatchObject({ code: 'bad-owner', exit: 2 });
+      expect(run(verb, [...args], f), verb).toMatchObject({ code: 'bad-owner', exit: 2 });
     }
     // An empty or all-invalid list is refused on the list verbs too.
     for (const args of [['--owner', ''], ['--owner', ' , '], ['--owner', 'acme,,bad id']]) {
@@ -902,40 +2122,156 @@ describe('fleet flag value validation', () => {
       ['enqueue', ['--job', 'j1', '--owner', 'acme', '--secrets', 'deploy_key'], 'bad-secrets'],
       ['enqueue', ['--job', 'j1', '--owner', 'acme', '--secrets', 'DEPLOY_KEY,sk-live-value'], 'bad-secrets'],
     ] as const) {
-      expect(run(verb, args, f), `${verb} ${args.join(' ')}`).toMatchObject({ code, exit: 2 });
+      expect(run(verb, [...args], f), `${verb} ${args.join(' ')}`).toMatchObject({ code, exit: 2 });
     }
     // Nothing was recorded by the refused calls.
     expect(f.a.snapshot().nodes.map(n => n.nodeId)).not.toContain('n1');
     expect(f.a.snapshot().jobs).toEqual([]);
+  });
+  it('refuses a comma list with an empty entry instead of silently dropping it', () => {
+    const f = fixture();
+    // A trailing, leading or doubled comma used to filter down to the valid
+    // entries, narrowing what the node advertised or what a job required
+    // without saying so — the same stray-comma refusal org join's --lane makes.
+    for (const [verb, args, code] of [
+      ['join', ['--node', 'n1', '--owner', 'acme,'], 'bad-owner'],
+      ['join', ['--node', 'n1', '--owner', 'acme,,ops'], 'bad-owner'],
+      ['join', ['--node', 'n1', '--owner', ',acme'], 'bad-owner'],
+      ['status', ['--owner', 'acme,'], 'bad-owner'],
+      ['join', ['--node', 'n1', '--owner', 'acme', '--caps', 'build,'], 'bad-caps'],
+      ['join', ['--node', 'n1', '--owner', 'acme', '--caps', ',build'], 'bad-caps'],
+      ['enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build,'], 'bad-requires'],
+      ['enqueue', ['--job', 'j1', '--owner', 'acme', '--secrets', 'KEY_A,'], 'bad-secrets'],
+    ] as const) {
+      const err = run(verb, [...args], f);
+      expect(err, `${verb} ${args.join(' ')}`).toMatchObject({ code, exit: 2 });
+      expect(err.message).toContain('empty entry');
+      expect(err.fix).toContain('phm node --help');
+    }
+    // Nothing was recorded by the refused calls.
+    expect(f.a.snapshot().nodes.map(n => n.nodeId)).not.toContain('n1');
+    expect(f.a.snapshot().jobs).toEqual([]);
+    // An absent, all-blank or all-separator list value stays an empty list:
+    // the ready-bridge enqueue passes `--requires ''` when a job needs no
+    // capability fence, and ',' reads the same way.
+    for (const empty of ['', '   ', ',']) {
+      expect(executeNodeFleet('enqueue', ['--job', `j-${empty.length}`, '--owner', 'acme', '--requires', empty], f.a))
+        .toEqual({ jobId: `j-${empty.length}`, enqueued: true });
+    }
+    expect(f.a.snapshot().jobs.map(j => j.requires)).toEqual([[], [], []]);
+    // A required list still refuses the all-separator value: --owner needs
+    // 1-64 ids, so ',' is the list-shape error, not an empty entry.
+    expect(run('status', ['--owner', ','], f)).toMatchObject({ code: 'bad-owner', exit: 2 });
+  });
+  it('prints the help pointer once, at the end, on a composed list fix', () => {
+    const f = fixture();
+    // needIdList and optCapList each compose two fix sentences that both end
+    // in the help pointer; verbatim concatenation read "Run: phm node --help
+    // Separate entries …" mid-fix, as if the pointer took arguments.
+    for (const [verb, args] of [
+      ['join', ['--node', 'n1', '--owner', 'acme,,bad id']],
+      ['status', ['--owner', 'acme,,bad id']],
+      ['join', ['--node', 'n1', '--owner', 'acme', '--caps', 'Build']],
+      ['enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'GH']],
+    ] as const) {
+      const err = run(verb, [...args], f);
+      expect(err.fix, `${verb} ${args.join(' ')}`).toMatch(/Run: phm node --help$/);
+      expect(err.fix!.match(/Run: phm node --help/g), `${verb} ${args.join(' ')}`).toHaveLength(1);
+    }
   });
   it('names the embedded-task failure instead of the store fix', () => {
     const f = fixture();
     const sha = (text: string) => createHash('sha256').update(text).digest('hex');
     const taskArgs = (pack: string, digest: string, text = 'do the thing') =>
       ['--job', 'j1', '--owner', 'acme', '--pack', pack, '--task-part', text, '--task-sha256', digest];
-    expect(run('enqueue', taskArgs('codex-file', 'sha256:xyz'), f)).toMatchObject({ code: 'bad-task-sha256', exit: 2 });
+    const badDigest = run('enqueue', taskArgs('codex-file', 'sha256:xyz'), f);
+    expect(badDigest).toMatchObject({ code: 'bad-task-sha256', exit: 2 });
+    // The fix names a digest path every supported platform ships — the
+    // store-free `phm node task-digest` verb plus sha256sum, not a macOS-only
+    // shasum suggestion a Windows contributor cannot run.
+    expect(badDigest.fix).toContain('task-digest');
+    expect(badDigest.fix).toContain('sha256sum');
     expect(run('enqueue', taskArgs('codex-file', `sha256:${sha('other')}`), f)).toMatchObject({ code: 'bad-task-sha256', exit: 2 });
     expect(run('enqueue', taskArgs('codex-file', `sha256:${sha('   ')}`, '   '), f)).toMatchObject({ code: 'bad-task', exit: 2 });
     // A task without the codex-file pack is a usage error naming --pack, not a
     // masked store refusal.
     expect(run('enqueue', taskArgs('shell-check', `sha256:${sha('do the thing')}`), f)).toMatchObject({ code: 'bad-pack', exit: 2 });
     expect(run('enqueue', taskArgs('codex-file', sha('do the thing')), f)).toMatchObject({ code: 'bad-task-sha256', exit: 2 });
+    // The pair is required both ways: codex-file's only input is the embedded
+    // task text, so a taskless codex-file job would be claimed but never run —
+    // refused as usage before anything is recorded. Other packs stay taskless.
+    const taskless = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file'], f);
+    expect(taskless).toMatchObject({ code: 'bad-pack', exit: 2 });
+    expect(taskless.fix).toContain('--task-part');
+    expect(taskless.fix).toContain('task-digest');
+    // The half-given pair is the first embedded-task dead end: --task-part
+    // alone or --task-sha256 alone must point at the same store-free
+    // `phm node task-digest` helper the malformed-digest refusal names, never
+    // the bare "Add --task-sha256 <value>" that leaves the digest's source to
+    // discover.
+    const noDigest = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--task-part', 'do the thing'], f);
+    expect(noDigest).toMatchObject({ code: 'missing-flag', exit: 2 });
+    expect(noDigest.message).toContain('--task-sha256');
+    expect(noDigest.fix).toContain('task-digest');
+    const noText = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--task-sha256', `sha256:${sha('do the thing')}`], f);
+    expect(noText).toMatchObject({ code: 'missing-flag', exit: 2 });
+    expect(noText.message).toContain('--task-part');
+    expect(noText.fix).toContain('task-digest');
+    expect(executeNodeFleet('enqueue', ['--job', 'j2', '--owner', 'acme', '--pack', 'shell-check'], f.a))
+      .toEqual({ jobId: 'j2', enqueued: true });
     // The valid form still enqueues.
     expect(executeNodeFleet('enqueue', taskArgs('codex-file', `sha256:${sha('do the thing')}`), f.a))
       .toEqual({ jobId: 'j1', enqueued: true });
+  });
+  it('refuses an oversized --result as usage naming the flag, not the masked store failure', () => {
+    const f = fixture();
+    const worker = f.a.join('solo', { owners: ['o'] })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o', requires: [], secrets: [] });
+    const claim = f.a.pull(worker)!.claim;
+    const leaseArgs = ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+    // --result is the one free-text flag with a store bound (64 KiB of UTF-8
+    // bytes). Over it used to reach DriveNodes.complete's plain
+    // 'Invalid drive job result', which the dispatcher showed with the
+    // ids/caps/secrets fix and exit 1 — wrong guidance for a size refusal.
+    // The byte count is the store's own rule: multi-byte text over the byte
+    // bound is refused even when its character count is under it.
+    const err = run('complete', [...leaseArgs, '--result', 'x'.repeat(64 * 1024 + 1)], f);
+    expect(err).toMatchObject({ code: 'bad-result', exit: 2 });
+    expect(err.message).toContain('--result');
+    expect(err.message).toContain('65536');
+    expect(err.fix).toContain('phm node --help');
+    expect(run('complete', [...leaseArgs, '--result', 'é'.repeat(40_000)], f)).toMatchObject({ code: 'bad-result', exit: 2 });
+    // The refusal recorded nothing: the job is still claimed and completable.
+    expect(f.a.snapshot().jobs[0].state).toBe('running');
+    // Exactly at the bound still completes — the store's own check is `>`,
+    // and the pre-check must not narrow it.
+    expect(executeNodeFleet('complete', [...leaseArgs, '--result', 'x'.repeat(64 * 1024)], f.a))
+      .toMatchObject({ completed: true });
   });
   it('keeps the --json envelope on the new usage refusals', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
       const store = new MemoryStore();
-      const code = await cmdNodeFleet('join', ['--node', 'bad id', '--owner', 'acme', '--json'], { store });
+      const code = await cmdNodeFleet('join', ['--node', 'bad id', '--owner', 'acme', '--json'], { store, providerLanes: () => [] });
       expect(code).toBe(2);
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'join',
         error: { code: 'bad-node', fix: expect.stringContaining('phm node --help') } });
       const enqueue = await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme,ops', '--json'], { store });
       expect(enqueue).toBe(2);
       expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-owner' });
+      const taskless = await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--pack', 'codex-file', '--json'], { store });
+      expect(taskless).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-pack' });
+      // An oversized complete --result is the same usage refusal end to end:
+      // exit 2 with bad-result, never the exit-1 'rejected' the masked store
+      // error produced.
+      const big = await cmdNodeFleet('complete', ['--job', 'j1', '--node', 'n', '--session', '1',
+        '--token', '1', '--leader-token', '1', '--result', 'x'.repeat(70_000), '--json'], { store });
+      expect(big).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).error).toMatchObject({ code: 'bad-result' });
     } finally { vi.restoreAllMocks(); }
   });
 });

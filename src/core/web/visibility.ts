@@ -96,8 +96,16 @@ export interface DirectorState {
   latestDigest: string | null;
   /** Top goal objective the Director is focusing on. */
   topGoalObjective: string | null;
-  /** Number of active escalations needing Mason's attention. */
-  escalationCount: number;
+  /** Number of active escalations needing Mason's attention; null when the
+   * comms request store is unreadable — unknown stays unknown, never an
+   * invented zero. */
+  escalationCount: number | null;
+  /** `true` when the request-store read had partial coverage — it covered
+   * only its newest tail or it skipped damaged rows — so `escalationCount`
+   * is a proven floor over the observed records rather than the whole
+   * queue. Absent on a complete read and whenever the store could not be
+   * read (the count is already null then — the coverage is unknown). */
+  escalationWindowed?: true;
   /** Whether the director cycle is enabled in config. */
   directorEnabled: boolean;
   /** ISO timestamp of last director run (from decisions ledger), null if none. */
@@ -460,7 +468,7 @@ async function buildDirectorState(cfg: AshlrConfig): Promise<DirectorState> {
     resourcePosture: 'unknown',
     latestDigest: null,
     topGoalObjective: null,
-    escalationCount: 0,
+    escalationCount: null,
     directorEnabled: false,
     lastRunAt: null,
   };
@@ -473,7 +481,10 @@ async function buildDirectorState(cfg: AshlrConfig): Promise<DirectorState> {
     let resourcePosture = 'unknown';
     let topGoalObjective: string | null = null;
     let lastRunAt: string | null = null;
-    let escalationCount = 0;
+    // Null until the request store read proves a count — an unreadable store
+    // stays unknown, never a fabricated zero.
+    let escalationCount: number | null = null;
+    let escalationWindowed: true | undefined;
 
     // Read latest director context (resource posture, goals) — read-only
     try {
@@ -500,11 +511,20 @@ async function buildDirectorState(cfg: AshlrConfig): Promise<DirectorState> {
       }
     } catch { /* degrade */ }
 
-    // Escalations: count requests needing a decision
+    // Escalations: count requests needing a decision. The honest store read
+    // keeps an unreadable queue unknown — listRequests' silent degrade would
+    // report a fabricated zero.
     try {
-      const { listRequests } = await import('../comms/requests.js');
-      const reqs = listRequests() as { kind: string }[];
-      escalationCount = reqs.filter((r) => r.kind === 'decision-needed').length;
+      const { readCommsRequests } = await import('../comms/requests.js');
+      const read = readCommsRequests();
+      if (read.status !== 'unavailable') {
+        escalationCount = read.requests.filter((r) => r.kind === 'decision-needed').length;
+        // A tail-windowed store read leaves older records unobserved, and a
+        // read that skipped damaged rows drops records inside the window —
+        // either way the count is a floor, flagged, never passed off as the
+        // whole queue.
+        if (read.windowed === true || (read.skipped ?? 0) > 0) escalationWindowed = true;
+      }
     } catch { /* degrade */ }
 
     return {
@@ -512,6 +532,7 @@ async function buildDirectorState(cfg: AshlrConfig): Promise<DirectorState> {
       latestDigest,
       topGoalObjective,
       escalationCount,
+      ...(escalationWindowed === true ? { escalationWindowed: true as const } : {}),
       directorEnabled,
       lastRunAt,
     };
@@ -560,7 +581,7 @@ export async function buildVisibilitySnapshot(
       resourcePosture: 'unknown',
       latestDigest: null,
       topGoalObjective: null,
-      escalationCount: 0,
+      escalationCount: null,
       directorEnabled: false,
       lastRunAt: null,
     } as DirectorState)),

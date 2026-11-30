@@ -56,8 +56,11 @@ joining an empty team. Pulse identity does not grant team or repository access.
 Roles in the view are protocol permissions: the first joining human becomes
 `owner`, subsequent humans are `member`, and agents have role `agent`.
 Human owners/admins decide consequential handoff approvals and agent access
-requests. `join --role admin` does not promote a member, and `--as` does not
-change join or approval identity.
+requests. `join --role admin` does not promote a member — the join reply names
+the role actually granted and, when a requested role was refused, the
+`phm team role` command an owner/admin runs to grant it — and `--as` does not
+change join or approval identity. A member removed from the log cannot rejoin
+with a bare `join`; an owner/admin must re-invite them first.
 Confirm your actual work responsibility with the owner; a role or online dot
 alone does not establish readiness or authorize a release, spend or secret change.
 Do not create a replacement team or disable a control to work around refusal.
@@ -122,11 +125,13 @@ phm team view --team acme                      # confirm you are a member
 phm team remove octocat --team acme
 ```
 
-Add `--json` to any of these for machine-readable output. `remove` takes effect
-at once: the member's claims are released, their accepted handoffs go back to
-`open` for someone else, and anything they post afterwards is ignored. Re-run
-`invite` to bring them back. Owners cannot be removed, and you cannot remove
-yourself.
+Add `--json` to any of these for machine-readable output. Failures print the
+same `phantom.team.v1` envelope with `error` and `refused` on stderr instead of
+`phm team: ...` text, so a scripted caller always gets JSON back. `remove` takes
+effect at once: the member's claims are released, their accepted handoffs go
+back to `open` for someone else, and anything they post afterwards is ignored.
+Re-run `invite` to bring them back. Owners cannot be removed, and you cannot
+remove yourself.
 
 If `join` says the identity does not match, run it from the invited person's
 account or pin their name in `owner.json` as the message shows. If it says there
@@ -220,7 +225,7 @@ activity by owner so both teammates see whose fleet produced what.
 ### 1. Install ashlr
 
 ```bash
-npm i -g https://github.com/ashlrai/ashlr-hub/releases/download/v3.17.2/ashlr-hub-3.17.2.tgz
+npm install -g @ashlr/phantom
 ```
 
 ### 2. Run setup

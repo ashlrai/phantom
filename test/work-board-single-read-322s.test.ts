@@ -10,14 +10,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const real = vi.hoisted(() => ({
-  listBusInboxAfter: undefined as unknown as typeof import('../src/core/fleet/bus-inbox.js').listBusInboxAfter,
+  scanBusInbox: undefined as unknown as typeof import('../src/core/fleet/bus-inbox.js').scanBusInbox,
   inspectBusWorkClaims: undefined as unknown as typeof import('../src/core/fleet/bus-work-claims.js').inspectBusWorkClaims,
 }));
 
 vi.mock('../src/core/fleet/bus-inbox.js', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../src/core/fleet/bus-inbox.js')>();
-  real.listBusInboxAfter = mod.listBusInboxAfter;
-  return { ...mod, listBusInboxAfter: vi.fn(mod.listBusInboxAfter) };
+  real.scanBusInbox = mod.scanBusInbox;
+  return { ...mod, scanBusInbox: vi.fn(mod.scanBusInbox) };
 });
 vi.mock('../src/core/fleet/bus-work-claims.js', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../src/core/fleet/bus-work-claims.js')>();
@@ -26,7 +26,7 @@ vi.mock('../src/core/fleet/bus-work-claims.js', async (importOriginal) => {
 });
 
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
-import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { scanBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { mutateBusWorkClaim, inspectBusWorkClaims } from '../src/core/fleet/bus-work-claims.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
 import { listWorkBoard } from '../src/core/comms/work-board.js';
@@ -59,7 +59,7 @@ beforeEach(() => {
   chmodSync(root, 0o700);
   now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
-  vi.mocked(listBusInboxAfter).mockReset().mockImplementation(real.listBusInboxAfter);
+  vi.mocked(scanBusInbox).mockReset().mockImplementation(real.scanBusInbox);
   vi.mocked(inspectBusWorkClaims).mockReset().mockImplementation(real.inspectBusWorkClaims);
 });
 afterEach(() => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); });
@@ -109,32 +109,32 @@ describe('listWorkBoard single-read agreement', { timeout: 60_000 }, () => {
 });
 
 describe('listWorkBoard read counts', { timeout: 60_000 }, () => {
-  it('inbox pages and claims inspections do not scale with returned items', () => {
+  it('inbox scans and claims inspections do not scale with returned items', () => {
     for (const id of ['fake-a', 'fake-b', 'fake-c', 'fake-d', 'fake-e', 'fake-f']) request(id);
     reply('fake-a', 'fake-reply-a', { text: 'fake ack' });
     acquire('fake-b', 'fake-owner-b');
 
-    // A small store settles in exactly two page reads (one full page, then the
-    // empty settling page); the board must pay that once, not once per item.
-    vi.mocked(listBusInboxAfter).mockClear();
+    // The tolerant snapshot scan reads the whole settled store in one pass;
+    // the board must pay that once, not once per item.
+    vi.mocked(scanBusInbox).mockClear();
     vi.mocked(inspectBusWorkClaims).mockClear();
     const one = listWorkBoard({ root, now, limit: 1 });
     expect(one.items).toHaveLength(1);
     expect(one.truncated).toBe(true);
-    expect(vi.mocked(listBusInboxAfter)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(scanBusInbox)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(inspectBusWorkClaims)).toHaveBeenCalledTimes(1);
 
-    vi.mocked(listBusInboxAfter).mockClear();
+    vi.mocked(scanBusInbox).mockClear();
     vi.mocked(inspectBusWorkClaims).mockClear();
     const all = listWorkBoard({ root, now, limit: 100 });
     expect(all.items.length).toBeGreaterThan(one.items.length);
-    expect(vi.mocked(listBusInboxAfter)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(scanBusInbox)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(inspectBusWorkClaims)).toHaveBeenCalledTimes(1);
     // Nothing is cached across requests: a second board read scans again.
-    vi.mocked(listBusInboxAfter).mockClear();
+    vi.mocked(scanBusInbox).mockClear();
     vi.mocked(inspectBusWorkClaims).mockClear();
     listWorkBoard({ root, now });
-    expect(vi.mocked(listBusInboxAfter)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(scanBusInbox)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(inspectBusWorkClaims)).toHaveBeenCalledTimes(1);
   });
 });
@@ -167,15 +167,15 @@ describe('listWorkBoard consistency under churn', { timeout: 60_000 }, () => {
     expect(vi.mocked(inspectBusWorkClaims)).toHaveBeenCalledTimes(1);
   });
 
-  it('an unsettled or churning scan reports unavailable, never a partial verified read', () => {
+  it('an unreadable or churning scan reports unavailable, never a partial verified read', () => {
     request('fake-partial');
     reply('fake-partial', 'fake-reply-verified', { verified: { pr: 3, head: 'fakehead2' } });
 
-    // Page one succeeds (it already contains the verified reply); page two
-    // churns. The whole read must fail rather than classify on page one.
-    vi.mocked(listBusInboxAfter)
-      .mockImplementation(() => ({ status: 'retryable' }) as ReturnType<typeof listBusInboxAfter>)
-      .mockImplementationOnce((after, limit, options) => real.listBusInboxAfter(after, limit, options));
+    // The snapshot scan cannot settle — a damaged header, unsafe path,
+    // invalid clock or append churn — so the whole read must fail rather
+    // than classify on whatever rows a partial pass happened to keep.
+    vi.mocked(scanBusInbox)
+      .mockImplementation(() => ({ source: 'unavailable', rows: [], skipped: 0, highWater: null }));
 
     const board = listWorkBoard({ root, now });
     expect(board).toEqual({ items: [], inbox: 'unavailable', truncated: false, claims: 'missing', coordination: 'missing' });

@@ -11,7 +11,7 @@ import { configuredSlackCall, readSlackDeliveryPolicy } from '../agents/slack-le
 import { evaluateSlackAudience } from '../agents/slack-audience.js';
 import { deliverSlackEnvelope, observeSlackAudience, type SlackCall } from '../agents/slack-transport.js';
 import { parseSlackThreadRef } from '../agents/slack-network.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { appendBusInbox, scanBusInboxPage, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { appendNeedsMasonLine } from '../fleet/needs-mason-append.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { ensurePrivateDirectory, writePrivateFileAtomic } from '../verse/preferences.js';
@@ -202,7 +202,7 @@ export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusO
   const rows = existsSync(file) ? z.array(rowSchema).max(1024).parse(readPeerJson(file, paths.busRoot)) : [];
   const journal = readWorkDispatchJournal(paths.busRoot);
   const dispatched = new Map(journal.receipts.map(receipt => [receipt.receiptId, receipt]));
-  const page = listBusInboxAfter(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
+  const page = scanBusInboxPage(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
   if (page.status !== 'ok') return { ...page, workResults: journal.status };
   const messages = page.messages.filter(receipt => {
     const original = receipt.originalEnvelope;

@@ -6,17 +6,17 @@
  * observation-only rows — reverted, regressed and followed-up — to
  * $ASHLR_HOME/fleet/post-merge-observations.jsonl, keyed by merge commit.
  * `buildFleetEvalReport` (the fold `phm fleet eval-report` prints) joins
- * those rows through metrics/jobs.jsonl into per-lane, per-tier and
- * per-repo durability tallies — which parts of the fleet produce work
- * that holds. Until now that answer only ever reached the report itself
- * (and the standing merge pass's internal pacing read): a lane whose
- * merges keep coming back reverted, a tier whose diffs keep needing
- * follow-up fixes, or a repository whose merged work keeps regressing
- * never became work. postMergeBacklogItems carries the same fold into
- * discoverBacklog, so `phm improve discover` and the scheduler's
- * autoDiscover queue it exactly like the fleet outcome-learning, nightly
- * retro, policy, local-gate, pass^k, friction, tick-health, cross-review
- * and empty-tag sources beside it.
+ * those rows through metrics/jobs.jsonl into per-lane, per-tier,
+ * per-lane+tier and per-repo durability tallies — which parts of the
+ * fleet produce work that holds. Until now that answer only ever
+ * reached the report itself (and the standing merge pass's internal
+ * pacing read): a lane whose merges keep coming back reverted, a tier
+ * whose diffs keep needing follow-up fixes, or a repository whose
+ * merged work keeps regressing never became work. postMergeBacklogItems
+ * carries the same fold into discoverBacklog, so `phm improve discover`
+ * and the scheduler's autoDiscover queue it exactly like the fleet
+ * outcome-learning, nightly retro, policy, local-gate, pass^k, friction,
+ * tick-health, cross-review and empty-tag sources beside it.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. metrics/jobs.jsonl is read through readLedgerTail's
@@ -37,15 +37,18 @@
  *    followed-up) inside the report window — the fleet's
  *    RECURRING_FAILURES convention applied to realized post-merge
  *    evidence, so one unlucky merge never queues a session.
- *  - Attributed only. Lane and tier items group the report's own
- *    attributed cells — 'unattributed' merges carry no lane or tier
- *    evidence and never emit. Repo items match the group name's last
- *    path segment against the backlog target's, the same rule the
- *    fleet-outcome-learning source applies, so adverse evidence on
- *    another repository's merges never lands on this one. Lane and tier
- *    describe this fleet's executor machinery, so they emit only for
- *    the fleet's own repository ('phantom'); a repository item emits
- *    for whichever target the fold's repo name matches.
+ *  - Attributed only. Lane, tier and lane+tier items group the report's
+ *    own attributed cells — 'unattributed' merges carry no lane or tier
+ *    evidence and never emit, and a lane+tier cell with an
+ *    'unattributed' side is single-dimension evidence the lane and tier
+ *    items already carry, so it never emits either. Repo items match the
+ *    group name's last path segment against the backlog target's, the
+ *    same rule the fleet-outcome-learning source applies, so adverse
+ *    evidence on another repository's merges never lands on this one.
+ *    Lane, tier and lane+tier describe this fleet's executor machinery,
+ *    so they emit only for the fleet's own repository ('phantom'); a
+ *    repository item emits for whichever target the fold's repo name
+ *    matches.
  *  - The fold's own honesty carries through. The report is built with
  *    no gh export — the same evidence bar the standing merge pass's
  *    evalReport dep applies — so 'stable' is unreachable and the
@@ -148,10 +151,24 @@ const isAdverse = (durability: EvalPullRequest['durability']): boolean =>
 const adverseCount = (group: EvalGroupRow): number => group.reverted + group.regressed + group.followedUp;
 
 interface GroupCandidate {
-  dim: 'lane' | 'tier' | 'repo';
+  dim: 'lane' | 'tier' | 'laneTier' | 'repo';
   /** The fold's recorded group name, verbatim. */
   name: string;
   group: EvalGroupRow;
+}
+
+/**
+ * Whether the pull request's recorded attribution lands in the named
+ * group cell. Lane+tier cells are recorded as 'lane:tier' with
+ * 'unattributed' filling a missing side — the same join the fold's
+ * entry.laneTier applies, reconstructed here from the pull request's
+ * own lane/tier fields so the match stays exact.
+ */
+function prInGroup(pr: EvalPullRequest, dim: GroupCandidate['dim'], name: string): boolean {
+  if (dim === 'lane') return pr.lane === name;
+  if (dim === 'tier') return pr.tier === name;
+  if (dim === 'laneTier') return `${pr.lane ?? 'unattributed'}:${pr.tier ?? 'unattributed'}` === name;
+  return pr.repo === name;
 }
 
 /**
@@ -162,8 +179,7 @@ interface GroupCandidate {
  */
 function groupExamples(report: FleetEvalReport, dim: GroupCandidate['dim'], name: string): EvalPullRequest[] {
   return report.pullRequests
-    .filter((pr) => isAdverse(pr.durability)
-      && (dim === 'lane' ? pr.lane === name : dim === 'tier' ? pr.tier === name : pr.repo === name))
+    .filter((pr) => isAdverse(pr.durability) && prInGroup(pr, dim, name))
     .sort((a, b) => (b.mergedAt ?? '').localeCompare(a.mergedAt ?? ''))
     .slice(0, MAX_EXAMPLES);
 }
@@ -172,8 +188,7 @@ function groupExamples(report: FleetEvalReport, dim: GroupCandidate['dim'], name
 function confidenceSplit(report: FleetEvalReport, dim: GroupCandidate['dim'], name: string): { deterministic: number; heuristic: number } {
   const split = { deterministic: 0, heuristic: 0 };
   for (const pr of report.pullRequests) {
-    if (!isAdverse(pr.durability)) continue;
-    if (!(dim === 'lane' ? pr.lane === name : dim === 'tier' ? pr.tier === name : pr.repo === name)) continue;
+    if (!isAdverse(pr.durability) || !prInGroup(pr, dim, name)) continue;
     if (pr.durabilityConfidence === 'deterministic') split.deterministic++;
     else if (pr.durabilityConfidence === 'heuristic') split.heuristic++;
   }
@@ -182,13 +197,27 @@ function confidenceSplit(report: FleetEvalReport, dim: GroupCandidate['dim'], na
 
 const NO_CHANGE = 'If the pattern no longer reproduces — the window rolled forward, the offending lane/tier/repo changed, or the cause is owner-only (credentials, billing, a protected gate) — report no-change and name the evidence.';
 
+/**
+ * How the group's dimension reads inside a sentence. Lane+tier cells are
+ * recorded as 'lane:tier'; quoting the halves as "lane 'x' at tier 'y'"
+ * reads better than the raw recorded name while the id and hash keep the
+ * verbatim join.
+ */
+function cellPhrase(dim: GroupCandidate['dim'], name: string): string {
+  if (dim !== 'laneTier') return `${dim} '${fieldText(name)}'`;
+  const sep = name.indexOf(':');
+  if (sep === -1) return `lane+tier '${fieldText(name)}'`;
+  return `lane '${fieldText(name.slice(0, sep))}' at tier '${fieldText(name.slice(sep + 1))}'`;
+}
+
 function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): string {
   const { dim, name, group } = candidate;
   const label = fieldText(name);
+  const cell = cellPhrase(dim, name);
   const examples = groupExamples(report, dim, name);
   const split = confidenceSplit(report, dim, name);
   const merged = group.merged;
-  const tally = `${merged} merged PR(s) attributed to ${dim} '${label}' inside the ${report.window.days}-day window: ` +
+  const tally = `${merged} merged PR(s) attributed to ${cell} inside the ${report.window.days}-day window: ` +
     `${group.reverted} reverted, ${group.regressed} regressed, ${group.followedUp} followed-up ` +
     `(${group.pending} still pending, ${group.unobserved} unobserved).`;
   const confidence = split.deterministic + split.heuristic > 0
@@ -200,24 +229,30 @@ function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): st
   const lead = [
     dim === 'repo'
       ? `Phantom's signed post-merge observation ledger recorded recurring adverse outcomes on merges into '${label}' — work that later reverted, regressed or needed follow-up fixes — the self-improvement work this backlog exists for.`
-      : `Phantom's signed post-merge observation ledger recorded recurring adverse outcomes on merges produced through ${dim} '${label}' — work that later reverted, regressed or needed follow-up fixes — the self-improvement work this backlog exists for.`,
+      : `Phantom's signed post-merge observation ledger recorded recurring adverse outcomes on merges produced through ${cell} — work that later reverted, regressed or needed follow-up fixes — the self-improvement work this backlog exists for.`,
     '',
     tally + confidence + exampleLine,
     '',
   ];
+  const evidence = 'The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); `phm fleet eval-report --json` folds the same inputs into per-lane, per-tier, per-lane+tier and per-repo durability tallies.';
   const body: Record<GroupCandidate['dim'], string> = {
     lane: [
-      `The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); \`phm fleet eval-report --json\` folds the same inputs into per-lane/tier/repo durability tallies.`,
+      evidence,
       '',
       `A lane whose merges keep coming back adverse is producing work that does not hold: find whether the lane's prompt template, model assignment, scope rules or verification bar in this repository's fleet machinery (src/core/fleet/, queue specs, lane launch paths) lets through the failure mode the observations recorded — a revert means the change was wrong, a regression means it broke what was green, a follow-up means it shipped incomplete. Fix the cause in this repository. ${NO_CHANGE}`,
     ].join('\n'),
     tier: [
-      `The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); \`phm fleet eval-report --json\` folds the same inputs into per-lane/tier/repo durability tallies.`,
+      evidence,
       '',
       `A tier whose merges keep coming back adverse is a job class whose briefs outrun its verification: find whether the tier's scope budget, required checks or job-brief template in this repository's fleet machinery and queue conventions let the recorded failure mode through — work too large for its checks, or checks too weak for its scope. Fix the cause in this repository. ${NO_CHANGE}`,
     ].join('\n'),
+    laneTier: [
+      evidence,
+      '',
+      `A lane+tier cell (the recorded '${label}') whose merges keep coming back adverse is a dispatch pairing that does not hold: this lane's executor at this tier's scope and checks ships work that reverts, regresses or needs follow-up. Find whether the fleet machinery's tier scope budgets, required checks or job-brief templates (src/core/fleet/, queue specs, lane launch paths) assume verification this lane at this tier does not run, or whether the lane's prompt template at this tier lets the recorded failure mode through. Fix the cause in this repository. ${NO_CHANGE}`,
+    ].join('\n'),
     repo: [
-      `The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); \`phm fleet eval-report --json\` folds the same inputs into per-lane/tier/repo durability tallies.`,
+      evidence,
       '',
       `A repository whose merges keep coming back adverse either has gates that let the failure mode through or attracts job briefs that miss it: find whether this repository's own verification (its test suites, gates, review conventions) should have caught the recorded reverts/regressions/follow-ups, or whether the fleet's job briefs for it under-scope the risk. Fix the cause in this repository. ${NO_CHANGE}`,
     ].join('\n'),
@@ -231,6 +266,7 @@ function postMergeItem(candidate: GroupCandidate, report: FleetEvalReport, repo:
   const titles: Record<GroupCandidate['dim'], string> = {
     lane: `Fleet lane '${label}' merges keep coming back adverse`,
     tier: `Fleet tier '${label}' merges keep coming back adverse`,
+    laneTier: `Fleet lane+tier '${label}' merges keep coming back adverse`,
     repo: `Merges into '${label}' keep coming back adverse`,
   };
   const id = `postmerge-${dim}-${createHash('sha256').update(`${dim}:${name}`).digest('hex').slice(0, 16)}`;
@@ -295,6 +331,13 @@ export async function postMergeBacklogItems(opts: PostMergeItemsOptions): Promis
       for (const group of report.byTier) {
         if (group.name === 'unattributed') continue;
         if (adverseCount(group) >= POSTMERGE_RECURRING) candidates.push({ dim: 'tier', name: group.name, group });
+      }
+      for (const group of report.byLaneTier) {
+        // A cell recorded 'unattributed:<tier>' or '<lane>:unattributed'
+        // (or both) carries only the attributed side's evidence — the
+        // lane and tier items already speak for it.
+        if (group.name.startsWith('unattributed:') || group.name.endsWith(':unattributed')) continue;
+        if (adverseCount(group) >= POSTMERGE_RECURRING) candidates.push({ dim: 'laneTier', name: group.name, group });
       }
     }
     const targetName = fleetRepoName(repo);

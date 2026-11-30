@@ -34,7 +34,14 @@ export class LocalNodesStore implements NodesStore {
               (process.getuid && stat.uid !== process.getuid())))) {
           throw new Error('Unsafe drive nodes state');
         }
-        state = parseState(JSON.parse(readFileSync(fd, 'utf8')));
+        const raw = readFileSync(fd, 'utf8');
+        try {
+          state = parseState(JSON.parse(raw));
+        } catch {
+          // Content that is not a nodes state is a corrupt file, not bad
+          // flags: name it so callers never point the operator at --caps.
+          throw new Error('Drive nodes state file is corrupt');
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         state = emptyState();

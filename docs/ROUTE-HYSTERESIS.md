@@ -24,7 +24,7 @@ while job IDs can recur. On first rollout existing unlaunched lines begin their
 Copy and paste from a source checkout:
 
 ```sh
-npm run dev -- route explain --json
+npx tsx src/cli/index.ts route explain --json
 ```
 
 `route-moves-per-hour` is the number of accepted changes in the trailing hour,

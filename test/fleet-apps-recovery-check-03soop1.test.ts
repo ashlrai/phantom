@@ -25,6 +25,11 @@ it('uses freshness and treats incomplete or contradictory evidence conservativel
   expect(appsRecoveryVerdict(projection, other, 100, 1100).verdict).toBe('unknown');
   expect(verdict({ ...projection, availability: 'unavailable' })).toBe('unknown');
   expect(verdict({ ...projection, truncated: true })).toBe('unknown');
+  // Damaged retained rows the tolerant read skipped leave live verdicts
+  // unproven; a terminal outcome is still proven by the events read.
+  expect(verdict({ ...projection, skipped: 1 })).toBe('unknown');
+  expect(verdict({ ...projection, skipped: 1, invocations: [{ ...row, terminalOutcome: 'failed' }] }, 99999)).toBe('terminal');
+  expect(appsRecoveryVerdict({ ...projection, skipped: 2 }, id, 100, 1100).skipped).toBe(2);
   expect(verdict({ ...projection, invocations: [{ ...row, retainedHealthy: false, retainedObservedState: [{ app: 'Phantom', observedRunning: false }] }] })).toBe('unhealthy');
   expect(verdict({ ...projection, invocations: [{ ...row, retainedHealthy: false, retainedObservedState: [{ app: 'Phantom', observedRunning: null }] }] })).toBe('unhealthy');
   expect(verdict({ ...projection, invocations: [{ ...row, retainedObservedState: [] }] })).toBe('unknown');

@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const deps = vi.hoisted(() => ({ read: vi.fn(), configure: vi.fn(), call: vi.fn(), capacity: vi.fn(), worker: vi.fn() }));
+const deps = vi.hoisted(() => ({ read: vi.fn(), configure: vi.fn(), call: vi.fn(), capacity: vi.fn(), worker: vi.fn(), lanes: vi.fn() }));
 vi.mock('../src/core/drive/nodes/pool-host.js', () => ({ readPoolConfig: deps.read, configurePool: deps.configure, callPool: deps.call }));
-vi.mock('../src/core/drive/nodes/worker.js', () => ({ probeNodeLanes: () => ['codex'], runNodeWorker: deps.worker }));
+vi.mock('../src/core/drive/nodes/worker.js', () => ({ probeNodeLanes: deps.lanes, runNodeWorker: deps.worker }));
 vi.mock('../src/core/drive/nodes/capacity.js', () => ({ readNodeCapacity: deps.capacity }));
 import { cmdNode } from '../src/cli/node.js';
 import { cmdNodePool } from '../src/cli/node-pool.js';
@@ -14,6 +14,7 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   deps.read.mockReturnValue(config);
   deps.capacity.mockReturnValue({ slots: 2, held: null });
+  deps.lanes.mockReturnValue(['codex']);
   deps.call.mockImplementation((_config, verb) => ({ demoted: false, result: verb === 'join' ? { session: 3 } : { left: true } }));
 });
 describe('repeatable Mac enrollment', () => {
@@ -70,6 +71,110 @@ describe('repeatable Mac enrollment', () => {
     expect(deps.call).toHaveBeenCalledWith(config, 'join', args);
     expect(deps.call.mock.calls.some(c => c[1] === 'leave')).toBe(false);
   });
+  it('names the missing --node on an explicit pool join instead of the masked pool refusal', async () => {
+    // --caps/--slots route join past enrollment to the raw pool verb; the
+    // pool-side parser still requires --node but its refusal crosses SSH as
+    // 'held: inactive-runner'. The client names the flag before any dial.
+    expect(await cmdNodePool('join', ['--caps', 'codex', '--json'])).toBe(2);
+    expect(await cmdNodePool('join', ['--slots', '2', '--json'])).toBe(2);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } };
+    expect(out.error.code).toBe('usage');
+    expect(out.error.message).toContain('--node');
+    expect(deps.call).not.toHaveBeenCalled();
+  });
+  it('refuses join that mixes enrollment and explicit flags before dialing', async () => {
+    // --primary/--backup enroll (probed lanes/capacity); --caps/--slots are the
+    // explicit router-client form. Mixing them used to flip to the explicit
+    // path and leak the enrollment flags into the pool call as a masked
+    // refusal — or "no node pool configuration" on a fresh Mac.
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--caps', 'codex', '--json'])).toBe(2);
+    expect(lastError().code).toBe('usage');
+    expect(lastError().message).toContain('--primary/--backup');
+    expect(lastError().message).toContain('--caps/--slots');
+    deps.call.mockClear();
+    expect(await cmdNodePool('join', ['--backup', 'backup-mac', '--slots=2', '--owner', 'mason', '--json'])).toBe(2);
+    expect(lastError().message).toContain('cannot combine');
+    expect(deps.call).not.toHaveBeenCalled();
+    // The pure forms still pass the guard: enrollment-only and explicit-only.
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(0);
+    expect(deps.call).toHaveBeenCalled();
+  });
+  it('routes a lone --backup join to the pool alias check instead of flag rejection', async () => {
+    // --backup has no standalone join meaning; the dispatcher must send it to
+    // the pool path so the operator hears "need both aliases", not "flag not
+    // supported by 'phm node join'".
+    deps.read.mockReturnValue(null);
+    expect(await cmdNode(['join', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(2);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } };
+    expect(out.error.code).toBe('usage');
+    expect(out.error.message).toContain('--primary and --backup');
+    expect(deps.call).not.toHaveBeenCalled();
+    deps.read.mockReturnValue(config);
+  });
+  it('accepts --flag=value spellings on the explicit join path', async () => {
+    expect(await cmdNodePool('join', ['--node=air', '--caps=codex', '--slots=2', '--json'])).toBe(0);
+    expect(deps.call).toHaveBeenCalledWith(config, 'join', ['--node=air', '--caps=codex', '--slots=2', '--json']);
+  });
+  it('accepts --flag=value spellings on first pool enrollment', async () => {
+    // The standalone fleet parser and the explicit-join pre-check already take
+    // --flag=value; first enrollment refused the same spelling, dead-ending a
+    // community joiner's natural `--owner=scope --primary=mac` command.
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('join', ['--owner=mason', '--primary=primary-mac', '--backup=backup-mac', '--node=air', '--json'])).toBe(0);
+    expect(deps.configure).toHaveBeenCalledWith(expect.objectContaining({ role: 'worker', node: 'air', owner: 'mason', primary: 'primary-mac', backup: 'backup-mac' }));
+    expect(deps.call).toHaveBeenCalledWith(expect.objectContaining({ owner: 'mason', primary: 'primary-mac', backup: 'backup-mac' }), 'join', expect.any(Array));
+    deps.configure.mockClear(); deps.call.mockClear();
+    // Mixed spellings parse identically.
+    expect(await cmdNodePool('join', ['--owner', 'mason', '--primary=primary-mac', '--backup', 'backup-mac', '--json'])).toBe(0);
+    expect(deps.configure).toHaveBeenCalled();
+  });
+  it('accepts --flag=value on the other pool verbs', async () => {
+    deps.worker.mockResolvedValue({ slots: 2, attempts: [] });
+    expect(await cmdNodePool('worker', ['--runner=/reviewed/runner', '--light', '--json'])).toBe(0);
+    expect(deps.worker).toHaveBeenCalledWith(config, '/reviewed/runner', true);
+    deps.read.mockReturnValue(null);
+    expect(await cmdNodePool('pool', ['--role=backup', '--node=air', '--owner=mason', '--primary=primary-mac', '--backup=backup-mac', '--json'])).toBe(0);
+    expect(deps.configure).toHaveBeenCalledWith(expect.objectContaining({ role: 'backup', node: 'air' }));
+  });
+  it('still refuses a repeated flag across spellings and a valued --json', async () => {
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;
+    expect(await cmdNodePool('join', ['--owner', 'mason', '--owner=other', '--json'])).toBe(2);
+    expect(lastError().message).toContain('Duplicate');
+    expect(await cmdNodePool('join', ['--json=true', '--json'])).toBe(2);
+    expect(lastError().message).toContain('Invalid node pool flags');
+    expect(deps.call).not.toHaveBeenCalled();
+  });
+  it('shows pool-scoped join help for the --primary= spelling too', async () => {
+    expect(await cmdNode(['join', '--primary=primary-mac', '--backup=backup-mac', '--help'])).toBe(0);
+    const help = vi.mocked(console.log).mock.calls.at(-1)![0] as string;
+    expect(help).toContain('Multi-Mac pool');
+    expect(help).toContain('phm node join');
+    expect(help).not.toContain('Usage: phm node bootstrap');
+  });
+  it('refuses a foreign --owner, a bad --node, bad caps and a bad slot bound before dialing', async () => {
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { message: string } }).error.message;
+    expect(await cmdNodePool('join', ['--node', 'air', '--owner', 'other', '--caps', 'codex', '--json'])).toBe(2);
+    expect(lastError()).toContain('--owner');
+    expect(await cmdNodePool('join', ['--node', 'bad node!', '--caps', 'codex', '--json'])).toBe(2);
+    expect(lastError()).toContain('--node');
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', 'Codex', '--json'])).toBe(2);
+    expect(lastError()).toContain('--caps');
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', 'codex', '--slots', '65', '--json'])).toBe(2);
+    expect(lastError()).toContain('--slots');
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', 'codex', '--slots', 'two', '--json'])).toBe(2);
+    expect(lastError()).toContain('--slots');
+    expect(deps.call).not.toHaveBeenCalled();
+  });
+  it('still dials an explicit join whose --owner matches the pool scope or is absent', async () => {
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', 'codex', '--json'])).toBe(0);
+    expect(deps.call).toHaveBeenCalledWith(config, 'join', ['--node', 'air', '--caps', 'codex', '--json']);
+    deps.call.mockClear();
+    // An empty --caps value is an empty caps list pool-side, not a refusal.
+    expect(await cmdNodePool('join', ['--node', 'air', '--owner', 'mason', '--caps', '', '--json'])).toBe(0);
+    expect(deps.call).toHaveBeenCalledWith(config, 'join', ['--node', 'air', '--owner', 'mason', '--caps', '', '--json']);
+  });
   it('preserves a backup role and never resets its witness', async () => {
     deps.read.mockReturnValue({ ...config, role: 'backup' });
     expect(await cmdNodePool('join', ['--json'])).toBe(0);
@@ -90,10 +195,121 @@ describe('repeatable Mac enrollment', () => {
     expect(await cmdNodePool('join', ['--role', 'primary', '--json'])).toBe(2);
     expect(deps.call).not.toHaveBeenCalled();
   });
+  it('names which pool identity flag failed instead of one generic refusal', async () => {
+    deps.read.mockReturnValue(null);
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { message: string } }).error.message;
+    // First enrollment missing --owner names the flag and what it is for.
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--json'])).toBe(2);
+    expect(lastError()).toContain('--owner');
+    // One SSH alias for both pool hosts is its own refusal.
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'primary-mac', '--owner', 'mason', '--json'])).toBe(2);
+    expect(lastError()).toContain('--primary and --backup');
+    // A malformed --node on join names the flag.
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--node', 'bad node!', '--json'])).toBe(2);
+    expect(lastError()).toContain('--node');
+    // Pool setup has no hostname default: a missing --node is named as missing.
+    expect(await cmdNodePool('pool', ['--role', 'primary', '--owner', 'mason', '--primary', 'primary-mac', '--backup', 'backup-mac', '--json'])).toBe(2);
+    expect(lastError()).toContain('--node');
+    expect(deps.call).not.toHaveBeenCalled();
+    expect(deps.configure).not.toHaveBeenCalled();
+  });
+  it('names the flag a repeat join tried to change', async () => {
+    expect(await cmdNodePool('join', ['--owner', 'other', '--json'])).toBe(2);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { message: string } };
+    expect(out.error.message).toContain('--owner');
+    expect(deps.call).not.toHaveBeenCalled();
+  });
   it('never configures a failed registration', async () => {
     deps.read.mockReturnValue(null);
     deps.call.mockImplementation(() => { throw new Error('offline'); });
     expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(1);
     expect(deps.configure).not.toHaveBeenCalled();
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: false, approvalSteps: [expect.stringContaining('ssh-copy-id primary-mac'), expect.stringContaining('ssh-copy-id backup-mac')] });
+    expect(out.approvalSteps[0]).toContain('phm on the SSH PATH');
+  });
+  it('refuses repeat join while this node id holds a live pool session', async () => {
+    deps.call.mockImplementation((_config, verb) => verb === 'status'
+      ? { demoted: false, result: { nodes: [{ nodeId: 'air', live: true }, { nodeId: 'other', live: true }] } }
+      : { demoted: false, result: { session: 3 } });
+    expect(await cmdNodePool('join', ['--json'])).toBe(1);
+    expect(deps.call.mock.calls.some(c => c[1] === 'join')).toBe(false);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ command: 'join', registered: false, error: { code: 'node-live' } });
+    expect(out.error.fix).toContain('phm node status --json');
+  });
+  it('joins when only a different node id holds a live session', async () => {
+    deps.call.mockImplementation((_config, verb) => verb === 'status'
+      ? { demoted: false, result: { nodes: [{ nodeId: 'other', live: true }] } }
+      : { demoted: false, result: verb === 'join' ? { session: 3 } : { left: true } });
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(deps.call).toHaveBeenCalledWith(config, 'join', ['--node', 'air', '--caps', 'codex', '--slots', '2']);
+  });
+  it('falls through to the join attempt when the status pre-check cannot reach the pool', async () => {
+    deps.call.mockImplementation((_config, verb) => {
+      if (verb === 'status') throw new Error('offline');
+      return { demoted: false, result: verb === 'join' ? { session: 3 } : { left: true } };
+    });
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    expect(deps.call).toHaveBeenCalledWith(config, 'join', ['--node', 'air', '--caps', 'codex', '--slots', '2']);
+  });
+  it('reports a held registration without approval steps when the pool answers without a session', async () => {
+    deps.read.mockReturnValue(null);
+    deps.call.mockImplementation((_config, verb) => verb === 'status'
+      ? { demoted: false, result: { nodes: [] } }
+      : { demoted: false, result: {} });
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(1);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: false, error: { code: 'held' } });
+    expect(out.approvalSteps).toBeUndefined();
+    expect(deps.configure).not.toHaveBeenCalled();
+  });
+  it('still enrolls when releasing the probe session fails, and says so', async () => {
+    deps.call.mockImplementation((_config, verb) => {
+      if (verb === 'leave') throw new Error('offline');
+      return { demoted: false, result: verb === 'join' ? { session: 3 } : { nodes: [] } };
+    });
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, session: 3 });
+    expect(out.note).toContain('expires within about 30 seconds');
+  });
+  it('reports a local config write failure after remote registration succeeded', async () => {
+    deps.read.mockReturnValue(null);
+    deps.configure.mockImplementation(() => { throw new Error('EACCES'); });
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(1);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, configured: false, error: { code: 'error' } });
+  });
+  it('names why a registered join is not ready when no sign-in lanes were detected', async () => {
+    deps.lanes.mockReturnValue([]);
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: false, lanes: [] });
+    expect(out.note).toContain('no capabilities');
+    expect(out.note).toContain('phm node join --json');
+  });
+  it('names the capacity hold keeping a registered join from taking work', async () => {
+    deps.capacity.mockReturnValue({ slots: 0, held: 'memory-pressure' });
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(out).toMatchObject({ registered: true, ready: false });
+    expect(out.note).toContain('memory pressure');
+    expect(out.note).toContain('phm node measure');
+  });
+  it('keeps a ready join quiet and still warns when the probe release fails', async () => {
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const ready = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(ready).toMatchObject({ registered: true, ready: true });
+    expect(ready.note).toBeUndefined();
+    deps.call.mockImplementation((_config, verb) => {
+      if (verb === 'leave') throw new Error('offline');
+      return { demoted: false, result: verb === 'join' ? { session: 3 } : { nodes: [] } };
+    });
+    deps.lanes.mockReturnValue([]);
+    expect(await cmdNodePool('join', ['--json'])).toBe(0);
+    const both = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]);
+    expect(both.note).toContain('node-already-live once');
+    expect(both.note).toContain('no capabilities');
   });
 });

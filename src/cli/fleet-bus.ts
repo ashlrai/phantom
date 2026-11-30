@@ -2,21 +2,21 @@ import { hostname } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { ashlrHome } from '../core/cloud/store.js';
 import { loadConfigReadOnlyStrict } from '../core/config.js';
-import { BusBoard, busBoardPendingSender, type BusBoardDeliveryFilter, type BusBoardReceiptFilter } from '../core/fleet/bus-board.js';
+import { BusBoard, BUS_BOARD_READ_LIMIT_MAX, busBoardPageRows, busBoardPendingSender, type BusBoardDeliveryFilter, type BusBoardReceiptFilter } from '../core/fleet/bus-board.js';
 import { SharedStore } from '../core/fleet/shared-store.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import type { AshlrConfig } from '../core/types.js';
 
 export const usage = `Usage: phm bus thread create <title> [--peer <id>] [--json]
        phm bus thread join <thread-id> [--peer <id>] [--json]
-       phm bus thread read|pending|hops <thread-id> [--peer <id>] [--from <peer>] [--exclude-from <peer>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--json]
-       phm bus thread receipts <thread-id> [--peer <id>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--json]
+       phm bus thread read|pending|hops <thread-id> [--peer <id>] [--from <peer>] [--exclude-from <peer>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
+       phm bus thread receipts <thread-id> [--peer <id>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--id <envelope-id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
        phm bus thread ack <thread-id> <delivery-id> [--peer <id>] [--json]
        phm bus thread post <thread-id> <body> [--peer <id>] [--json]
-       phm bus thread list [--peer <id>] [--contains <text>] [--json]
-       phm bus board pending [--peer <id>] [--all] [--job <id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--json]
+       phm bus thread list [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
+       phm bus board pending [--peer <id>] [--all] [--job <id>] [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--json]
        phm bus task create <thread-id> <fleet-item-id> <title> [--peer <id>] [--json]
-       phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--json]
+       phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--json]
        phm bus task claim|renew|release <task-id> [--peer <id>] [--json]
        phm bus task handoff <task-id> <peer-id> [--peer <id>] [--json]
 
@@ -31,23 +31,41 @@ board pending digests one peer's unacknowledged deliveries and per-task hold
 state; --all instead returns the fleet-wide digest every thread member shares
 (the same read fleet_bus_board and comms inbox's board source project, reported
 under peers rather than peer). --job keeps only threads carrying a task whose
-fleet item id cites it. Thread delivery reads support --from and --exclude-from
-on the stored sender label; including and excluding the same label matches
+fleet item id cites it — on board pending that scopes the whole digest, on
+thread list it keeps only the joined threads carrying such a task, and on
+task list it keeps only the tasks whose itemId cites it. Thread delivery
+reads support --from and --exclude-from on the stored sender label;
+including and excluding the same label matches
 nothing. board pending takes the same two flags as agent refs resolved through
 the identity registry — the rule every other bus read's sender filter applies,
 with exact-label matching kept on an unresolvable ref or unreadable registry —
 so deliveries keep only posts the named identity sent while tasks, which
 record no author, never match under --from and stay listed under
---exclude-from. --contains, --since and --before are the same rules
-every other bus read applies — the normalized needle over scrubbed display
-text, and the [since, before) window on each row's recorded timestamp —
-scoped to the fields each read carries: thread read, pending and hops take
-all five on each delivery's createdAt, post text and sender label, thread
-receipts takes --since/--before on receivedAt, and thread/task list take
---contains on the stored title. Tasks and threads record no timestamp, so a
-time bound is valid only where a recorded time exists; --job and --all
-remain board pending only, and a filter valid nowhere on the command is a
-usage error.`;
+--exclude-from. --id keeps only rows keyed by the stored envelope id — the id
+thread ack and hops report — strictly equal to it: on board pending the
+unacknowledged delivery (tasks record no envelope id, so under --id the task
+list is provably empty rather than padded, and a thread rollup lists only
+while that surviving delivery remains), on thread read, pending and hops the
+matching delivery, and on thread receipts the receipts whose deliveryId names
+it. --contains, --since and --before are the same rules every other bus read
+applies — the normalized needle over scrubbed display text, and the
+[since, before) window on each row's recorded timestamp — scoped to the
+fields each read carries: thread read, pending and hops take all five on each
+delivery's createdAt, post text and sender label plus --id on the delivery's
+stored envelope id, thread receipts takes --since/--before on receivedAt plus
+--id on deliveryId, and thread/task list take --contains on the stored title
+plus --job on the fleet item citation. Tasks and threads record no timestamp,
+so a time bound is valid only where a recorded time exists; --all remains
+board pending only, and a filter valid nowhere on the command is a usage
+error. --limit <1..1000> pages the six list/read commands — thread read,
+pending, hops, receipts and list plus task list — keeping the first rows of
+the filtered order and reporting matched (the filtered total before the
+slice) and omitted (the rows beyond the shown page) beside result, the same
+honest-truncation pair agents bus claim list --limit applies, so a capped
+read never passes a truncated slice off as the whole board; without it every
+matching row returns and no counts are invented, and --limit stays a usage
+error on the writes and on board pending, whose digest already caps its item
+lists at 50 with matched and truncated.`;
 
 const ARITIES: Record<string, number> = {
   'thread:create': 1, 'thread:join': 1, 'thread:post': 2,
@@ -58,6 +76,8 @@ const ARITIES: Record<string, number> = {
 };
 
 const PEER_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/;
+/** The bus envelope id grammar `--id` matches: a printable ASCII token of 1-128 characters. */
+const ENVELOPE_ID = /^[\x21-\x7e]{1,128}(?![\s\S])/;
 
 const SAFE_ERRORS = new Set([
   'Fleet event bus is disabled', 'Thread missing or peer has not joined',
@@ -81,11 +101,13 @@ interface Parsed {
   queueRoot?: string;
   all?: boolean;
   job?: string;
+  id?: string;
   contains?: string;
   since?: string;
   before?: string;
   from?: string;
   excludeFrom?: string;
+  limit?: string;
   help: boolean;
 }
 
@@ -100,9 +122,9 @@ function parse(args: readonly string[]): Parsed | null {
     if (!literal && arg.startsWith('-')) {
       const flag = arg === '-h' ? '--help' : arg;
       if (flags.has(flag) ||
-        !['--peer', '--root', '--queue-root', '--json', '--help', '--all', '--job', '--contains', '--since', '--before', '--from', '--exclude-from'].includes(flag)) return null;
+        !['--peer', '--root', '--queue-root', '--json', '--help', '--all', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit'].includes(flag)) return null;
       flags.add(flag);
-      if (['--peer', '--root', '--queue-root', '--job', '--contains', '--since', '--before', '--from', '--exclude-from'].includes(flag)) {
+      if (['--peer', '--root', '--queue-root', '--job', '--id', '--contains', '--since', '--before', '--from', '--exclude-from', '--limit'].includes(flag)) {
         const value = args[++i];
         if (value === undefined) return null;
         if (flag === '--peer' || flag === '--from' || flag === '--exclude-from') {
@@ -117,8 +139,13 @@ function parse(args: readonly string[]): Parsed | null {
           if (!isAbsolute(value)) return null;
           parsed.queueRoot = value;
         } else if (flag === '--job') parsed.job = value;
+        else if (flag === '--id') {
+          if (!ENVELOPE_ID.exec(value)) return null;
+          parsed.id = value;
+        }
         else if (flag === '--contains') parsed.contains = value;
         else if (flag === '--before') parsed.before = value;
+        else if (flag === '--limit') parsed.limit = value;
         else parsed.since = value;
       }
       if (flag === '--help') parsed.help = true;
@@ -153,19 +180,33 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
   // Each board read takes only the filters its stored rows carry: deliveries
   // and receipts keep a recorded-time window, deliveries and titles keep the
   // --contains text rule, the delivery reads keep the --from/--exclude-from
-  // sender rule on the stored sender label, board pending keeps the same two
-  // flags resolved through the agent identity registry, and --job/--all stay
-  // board pending's own flags.
+  // sender rule on the stored sender label, the delivery reads and receipts
+  // keep the --id exact envelope match on the stored delivery id, board
+  // pending keeps the same two sender flags resolved through the agent
+  // identity registry plus the --id exact envelope match on each delivery's
+  // stored id, and --job/--all stay the digest and title reads' own flags —
+  // --job scopes board pending's whole digest and narrows thread/task list
+  // to the rows citing that fleet item.
   // Anywhere else a flag is refused rather than silently dropped, and --all
   // leaves no single peer view for --peer to select.
   const TIME_FILTERED = new Set(['board:pending', 'thread:read', 'thread:pending', 'thread:hops', 'thread:receipts']);
   const TEXT_FILTERED = new Set(['board:pending', 'thread:read', 'thread:pending', 'thread:hops', 'thread:list', 'task:list']);
   const SENDER_FILTERED = new Set(['board:pending', 'thread:read', 'thread:pending', 'thread:hops']);
+  const ID_FILTERED = new Set(['board:pending', 'thread:read', 'thread:pending', 'thread:hops', 'thread:receipts']);
+  const JOB_FILTERED = new Set(['board:pending', 'thread:list', 'task:list']);
+  // --limit pages the board's list/read rows; the writes have no row list to
+  // cut and board pending's digest already caps its own item lists.
+  const LIMITED = new Set(['thread:read', 'thread:pending', 'thread:hops', 'thread:receipts', 'thread:list', 'task:list']);
+  const limit = parsed.limit === undefined ? undefined
+    : /^\d+$/.test(parsed.limit) ? Number(parsed.limit) : NaN;
   if ((parsed.all === true && parsed.command !== 'board:pending') ||
-    (parsed.job !== undefined && parsed.command !== 'board:pending') ||
+    (parsed.job !== undefined && !JOB_FILTERED.has(parsed.command)) ||
+    (parsed.id !== undefined && !ID_FILTERED.has(parsed.command)) ||
     ((parsed.since !== undefined || parsed.before !== undefined) && !TIME_FILTERED.has(parsed.command)) ||
     (parsed.contains !== undefined && !TEXT_FILTERED.has(parsed.command)) ||
     ((parsed.from !== undefined || parsed.excludeFrom !== undefined) && !SENDER_FILTERED.has(parsed.command)) ||
+    (parsed.limit !== undefined && (!LIMITED.has(parsed.command) ||
+      !Number.isSafeInteger(limit) || limit! < 1 || limit! > BUS_BOARD_READ_LIMIT_MAX)) ||
     (parsed.command === 'board:pending' && parsed.all === true && parsed.peer !== undefined)) {
     out(JSON.stringify({ ok: false, error: 'Invalid bus arguments', usage }));
     return 2;
@@ -194,10 +235,12 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
     ...(parsed.contains === undefined ? {} : { contains: parsed.contains }),
     ...(parsed.from === undefined ? {} : { from: parsed.from }),
     ...(parsed.excludeFrom === undefined ? {} : { excludeFrom: parsed.excludeFrom }),
+    ...(parsed.id === undefined ? {} : { id: parsed.id }),
   };
   const receiptFilter: BusBoardReceiptFilter = {
     ...(boardSinceMs === undefined ? {} : { sinceMs: boardSinceMs }),
     ...(boardBeforeMs === undefined ? {} : { beforeMs: boardBeforeMs }),
+    ...(parsed.id === undefined ? {} : { id: parsed.id }),
   };
   // board pending's sender flags take agent refs resolved through the
   // identity registry — the rule every other bus read's sender filter
@@ -230,23 +273,37 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
       case 'thread:post': result = await board.post(actor, first!, second!); break;
       case 'thread:read': result = board.readThread(actor, first!, false, deliveryFilter); break;
       case 'thread:pending': result = board.readThread(actor, first!, true, deliveryFilter); break;
-      case 'thread:list': result = board.listThreads(actor, parsed.contains); break;
+      case 'thread:list': result = board.listThreads(actor, parsed.contains, parsed.job); break;
       case 'thread:ack': result = board.acknowledge(actor, first!, second!); break;
       case 'thread:receipts': result = board.receipts(actor, first!, receiptFilter); break;
       case 'thread:hops': result = board.hops(actor, first!, deliveryFilter); break;
       case 'board:pending':
         result = parsed.all === true
-          ? board.pendingAll(Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender)
-          : board.pending(actor, Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender);
+          ? board.pendingAll(Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender, parsed.id)
+          : board.pending(actor, Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender, parsed.id);
         break;
       case 'task:create': result = board.createTask(actor, first!, second!, third!); break;
-      case 'task:list': result = board.listTasks(actor, first!, parsed.contains); break;
+      case 'task:list': result = board.listTasks(actor, first!, parsed.contains, parsed.job); break;
       case 'task:claim': result = board.claimTask(actor, first!); break;
       case 'task:handoff': result = board.handoffTask(actor, first!, second!); break;
       case 'task:renew': result = board.renewTask(actor, first!); break;
       case 'task:release': result = board.releaseTask(actor, first!); break;
     }
-    out(JSON.stringify({ ok: true, result }));
+    // --limit keeps the first rows of the filtered order and reports the
+    // honest-truncation pair beside result — matched the filtered total
+    // before the slice, omitted the rows beyond the shown page — so a
+    // capped read never passes a truncated slice off as the whole board.
+    // Only the six list/read commands accept it, and each returns a row
+    // array, so the page applies to every result it can accompany.
+    let matched: number | undefined;
+    let omitted: number | undefined;
+    if (limit !== undefined) {
+      const paged = busBoardPageRows(result as unknown[], limit);
+      result = paged.rows;
+      matched = paged.matched;
+      omitted = paged.omitted;
+    }
+    out(JSON.stringify({ ok: true, result, ...(matched === undefined ? {} : { matched, omitted }) }));
     return 0;
   } catch (error) {
     // Filesystem, config and queue errors can contain private paths or peer

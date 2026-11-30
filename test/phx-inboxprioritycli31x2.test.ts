@@ -41,7 +41,7 @@ it('intersects priority, source and after before selecting the newest matches in
     '## Undated note\nno priority\n',
   ].join(''));
   expect(await run('read', '--priority', 'P0', '--source', 'mObIlE', '--limit', '2', '--after', '2026-10-31T04:13:00Z', '--json')).toEqual({
-    code: 0, body: { sourceState: 'healthy', omittedUndated: 1, entries: [
+    code: 0, body: { sourceState: 'healthy', omittedUndated: 1, matched: 3, omitted: 1, entries: [
       { at: '2026-10-31 00:16', source: 'MOBILE', priority: 'P0', text: 'second match' },
       { at: '2026-10-31 00:17', source: 'mobile', priority: 'P0', text: 'last match' },
     ] },

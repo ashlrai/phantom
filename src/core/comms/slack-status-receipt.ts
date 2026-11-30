@@ -10,6 +10,10 @@ export interface SlackStatusReceipt {
   claimReceipt: string | null;
   asOf: string;
   source: string;
+  /** Damaged retained rows the settled inbox scan skipped — present only
+   * when the scan settled, so partial coverage never passes as complete;
+   * absent when the store was unreadable (coverage unknown). */
+  inboxSkipped?: number;
   text: string;
 }
 
@@ -37,5 +41,6 @@ export function readSlackStatusReceipt(id: string, options: { root: string; now:
       : verified.tests ? `tests ${safe(verified.tests)}` : `artifact ${safe(verified.artifact!)}`;
   } else if (classified.missing.length) detail += `; missing: ${classified.missing.join(', ')}`;
   const text = `${state} · receipt ${receiptId === null ? 'unavailable' : safe(receiptId)} · as of ${asOf} · source ${source}\n${detail}`;
-  return { receiptId, state, owner, claimReceipt, asOf, source, text };
+  return { receiptId, state, owner, claimReceipt, asOf, source,
+    ...(sources.inboxSkipped === undefined ? {} : { inboxSkipped: sources.inboxSkipped }), text };
 }
