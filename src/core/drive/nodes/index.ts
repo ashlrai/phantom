@@ -272,9 +272,18 @@ export class DriveNodes implements QueueV1 {
       } else {
         const previousSample = node.capacity?.sampledAtMs;
         // A delayed or future-dated observation must not replace current host admission evidence.
-        if (capacity.sampledAtMs <= now &&
-            (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample)) {
-          node.capacity = structuredClone(capacity);
+        const accepted = capacity.sampledAtMs <= now &&
+          (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample);
+        if (accepted) node.capacity = structuredClone(capacity);
+        // An explicit --slots wins over an accepted sample's measured slots,
+        // except a fresh measured hold, which still advertises zero because
+        // measured incapacity outranks a manual bound. A rejected sample must
+        // not replace a bound already in place (a delayed beat cannot undo a
+        // newer hold); it fills --slots only when the node has not advertised one.
+        if (report?.slots !== undefined) {
+          if (accepted) node.slots = capacity.held !== null ? 0 : report.slots;
+          else if (node.slots === undefined) node.slots = report.slots;
+        } else if (accepted) {
           node.slots = capacity.slots;
         }
       }
