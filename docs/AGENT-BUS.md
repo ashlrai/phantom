@@ -2660,7 +2660,13 @@ same token `phm agents bus claim message renew|release|complete --id
 <envelope-id>` spends on this surface (`phm comms bus claim` is the
 legacy spelling) — while `empty` reports the observed
 `{candidates, held}` scan totals so a dry well reads differently from
-held work, and every other store state keeps its own status. `--wait-ms
+held work, and every other store state keeps its own status — an inbox
+read the strict scan cannot verify answers `unavailable`/`retryable`
+carrying `skipped`, the tolerant scan's verified damaged-row count
+(present only when a tolerant read proved one, absent when the store
+itself was unreadable, never an invented 0), so a damaged retained row
+and a dead store no longer read identically while the claim still fails
+closed rather than picking "next" over coverage it cannot prove. `--wait-ms
 <1..300000>` turns the one-shot claim into the same bounded wait `fleet
 bus-wait-claim` runs — the unified-surface spelling of that primitive, so
 an agent never leaves `agents bus` to block for work: the claim scan
@@ -3444,7 +3450,15 @@ requester's own prior claim — so `empty` distinguishes a dry well
 (`candidates: 0`) from work that exists but is held without a second
 `work mine` read. `candidates - held` failed acquire for other reasons
 (completed, expired, lost, missing, or a receipt that changed mid-claim);
-expired receipts never reach the scan, so they are never candidates.
+expired receipts never reach the scan, so they are never candidates. An
+inbox read the strict scan cannot verify fails closed the same way every
+sibling claim surface does, but now carries `skipped` — the tolerant
+scan's verified damaged-row count, present only when a tolerant read
+proved one and absent when the store itself was unreadable, never an
+invented 0 — so `unavailable`/`retryable` names how much retained damage
+a readable store held rather than answering a bare status, and the
+bounded wait's `timeout`/`cancelled` carry the last poll's proven count
+the way `work claim-next --wait-ms` already does.
 `fleet bus-request` and `fleet bus-scatter` correlate replies the same way: a
 reply counts when its `from` resolves to the request's `to` identity, its
 `to` resolves to the request's `from` identity under any of their labels, and
