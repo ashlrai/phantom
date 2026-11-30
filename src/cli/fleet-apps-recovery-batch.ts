@@ -99,7 +99,7 @@ export async function cmdFleetAppsRecoveryBatch(args: string[], deps: AppsRecove
         publisher?.publish('progress', verdicts);
         if (stream) {
           const key = JSON.stringify(verdicts.map(v => [v.verdict, v.latestCursor, v.terminalOutcome, v.truncated,
-            v.ageMs === null ? 'unknown' : v.ageMs > maxAge ? 'stale' : 'fresh']));
+            v.skipped ?? null, v.ageMs === null ? 'unknown' : v.ageMs > maxAge ? 'stale' : 'fresh']));
           if (key !== lastKey) {
             lastKey = key;
             emit(JSON.stringify({ type: 'progress', v: 1, evidence: 'retained', liveProbe: false, invocationIds: ids,

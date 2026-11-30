@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { callNativeTool, isNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
@@ -12,7 +12,7 @@ vi.mock('../src/core/sandbox/policy.js', () => ({ killSwitchOn: () => gate.kille
 
 let root: string;
 let now: number;
-const original = { append: bus.appendBusInbox, read: bus.listBusInboxAfter, status: bus.inspectBusInbox };
+const original = { append: bus.appendBusInbox, read: bus.listBusInboxAfter, page: bus.scanBusInboxPage, status: bus.inspectBusInbox };
 const message = (id = 'fake-1', ttl = 100) => ({
   id, from: 'fake-sender', to: 'fake-recipient', priority: 'P2', ttl, body: { text: 'fake message' },
 });
@@ -29,6 +29,7 @@ beforeEach(() => {
   gate.killed = false;
   vi.spyOn(bus, 'appendBusInbox').mockImplementation(input => original.append(input, options()));
   vi.spyOn(bus, 'listBusInboxAfter').mockImplementation((after, limit) => original.read(after, limit, options()));
+  vi.spyOn(bus, 'scanBusInboxPage').mockImplementation((after, limit) => original.page(after, limit, options()));
   vi.spyOn(bus, 'inspectBusInbox').mockImplementation(() => original.status(options()));
 });
 afterEach(() => {
@@ -69,6 +70,22 @@ describe('native MCP durable agent bus', () => {
     expect(await call('status')).toMatchObject({ retainedCount: 3, liveCount: 2, expiredCount: 1 });
     now = 200;
     expect(await call('read', { after: 0 })).toMatchObject({ messages: [], nextCursor: 3 });
+  });
+
+  it('reads past a damaged retained row and reports the skipped count', async () => {
+    await call('post', message('fake-1'));
+    await call('post', message('fake-2'));
+    await call('post', message('fake-3'));
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: { envelope: unknown }[] };
+    snapshot.rows[1]!.envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+    // The tolerant page serves the verified rows and counts the damage; the
+    // strict read still refuses the same store.
+    const page = await call('read');
+    expect(page).toMatchObject({ status: 'ok', skipped: 1, nextCursor: 3 });
+    expect((page.messages as { cursor: number; envelope: { id: string } }[]).map(row => row.cursor)).toEqual([1, 3]);
+    expect(original.read(0, 50, options()).status).toBe('unavailable');
   });
 
   it('rejects malformed inputs before the append API is called', async () => {

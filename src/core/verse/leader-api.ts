@@ -106,6 +106,7 @@ import { readPlannerPromptPath } from '../fleet/planner-prompt.js';
 import { composePlannerSlate, resolvePlannerPreset, PLANNER_SLATE_PRESETS, type PlannerPresetId, plannerBriefPaths, briefCandidates, defaultPlannerBriefPath } from '../fleet/planner-slate-presets.js';
 import { parsePlannerSlate, writePlannerSlate } from '../fleet/planner-slate-write.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
+import { CHANNEL_REQUEST_ID_PATTERN } from '../fleet/channel-envelope.js';
 import type { PlannerHealth } from '../fleet/planner-failover.js';
 
 // ---------------------------------------------------------------------------
@@ -856,10 +857,14 @@ export const handleLeaderApi: ApiModule = async (ctx, req, res, path, method) =>
     if (method !== 'POST') { sendJson(res, 405, { error: 'method not allowed' }); return true; }
     const body = await readMutationBody(ctx, req, res, false);
     if (!body) return true;
-    if (Object.keys(body).some(key => key !== 'text' && key !== 'source') || typeof body.text !== 'string' ||
-        (body.source !== undefined && body.source !== 'Phantom desktop')) { sendInvalid(res, 'invalid inbox body'); return true; }
+    // requestId is the client-minted idempotency key one composed message
+    // carries, same grammar as the fleet inbox route; the composer reuses it
+    // across retries so a resent compose lands once.
+    if (Object.keys(body).some(key => key !== 'text' && key !== 'source' && key !== 'requestId') || typeof body.text !== 'string' ||
+        (body.source !== undefined && body.source !== 'Phantom desktop') ||
+        (body.requestId !== undefined && (typeof body.requestId !== 'string' || !CHANNEL_REQUEST_ID_PATTERN.test(body.requestId)))) { sendInvalid(res, 'invalid inbox body'); return true; }
     const { composeLeaderInbox } = await import('../agents/leader-network-runtime.js');
-    const result = await composeLeaderInbox(body.text);
+    const result = await composeLeaderInbox(body.text, {}, typeof body.requestId === 'string' ? body.requestId : undefined);
     sendJson(res, result.ok ? 200 : 403, result); return true;
   }
   const now = hooks.now ?? Date.now;
@@ -877,6 +882,15 @@ export const handleLeaderApi: ApiModule = async (ctx, req, res, path, method) =>
       if (method !== 'GET') sendJson(res, 405, { error: 'method not allowed' });
       else if ((req.url ?? '').includes('?')) sendInvalid(res, 'this route takes no query parameters');
       else {
+        const { readFleetReplica, refreshFleetReplicaOnRead } = await import('../fleet/fleet-replica.js');
+        await refreshFleetReplicaOnRead();
+        const observation = readFleetReplica(now());
+        if (observation) {
+          const { source, replica } = observation;
+          if (!replica?.usage) sendJson(res, 503, { error: source.reason ?? 'Leader resource ledger unavailable', source });
+          else sendJson(res, 200, { ...replica.usage, source });
+          return true;
+        }
         const { readResourceLedger } = await import('../fleet/runs-resource-ledger.js');
         // Each desktop poll is a new ledger reading; keep it in the spend-down history.
         sendJson(res, 200, await readResourceLedger({ now, recordHistory: true }));

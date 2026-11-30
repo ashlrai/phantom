@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { acquireCoordination, listCoordination } from '../src/core/agents/claim-store.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
+import { readBusWorkFeed } from '../src/core/agents/bus-work-feed-read.js';
 import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import * as bus from '../src/core/fleet/bus-inbox.js';
 import { planRepoOrphans, readyOwnerItems, repoOwnersSchema, sweepRepoOrphans } from '../src/core/fleet/repo-owners.js';
@@ -86,6 +87,7 @@ describe('durable local sweep', () => {
     const lease = claim('pr:ASHLRAI/PHANTOM#12');
     claim('queue:RQ-ONE');
     expect(lease.status).toBe('acquired');
+    if (lease.status !== 'acquired' || lease.token === undefined) throw new Error('missing lease');
     const report = sweep(true);
     expect(report).toMatchObject({ assigned: 0, orphansFound: 0 });
     expect(report.rows.every(row => row.disposition === 'leased')).toBe(true);
@@ -112,7 +114,7 @@ describe('durable local sweep', () => {
     symlinkSync(source, join(root, 'repo-owners/registry.json'));
     expect(() => sweep()).toThrow();
     const output: string[] = [];
-    expect(runRepoOrphanSweep(['--prs', source, '--ready', join(root, 'missing')], line => output.push(line))).toBe(1);
+    expect(runRepoOrphanSweep(['--prs', source, '--ready', join(root, 'missing')], line => { output.push(line); return true; })).toBe(1);
     expect(JSON.parse(output[0]!)).toMatchObject({ status: 'blocked' });
   });
   it('blocks apply for partial, stale, or future PR evidence while allowing a labelled partial preview', () => {
@@ -144,6 +146,28 @@ describe('durable local sweep', () => {
     vi.restoreAllMocks();
     expect(sweep(true, { registry: twoOwners })).toMatchObject({ status: 'ok', assigned: 2 });
   }, 60_000);
+  it('never reposts an already-announced job id, so the work feed stays readable', () => {
+    appendBusInbox({ id: 'announced-1', from: 'agent:reviewer', to: 'repo-owners', priority: 'P2',
+      ttl: 86_400_000, body: { kind: 'work.post', jobId: 'RQ-ONE', title: 'Already announced',
+        repo: 'ashlrai/phantom', claimKeys: ['repo:ashlrai/phantom'], provider: 'codex-personal' } },
+      { root, now: () => now });
+    const report = sweep(true);
+    expect(report.rows.find(row => row.key === 'queue:RQ-ONE'))
+      .toMatchObject({ disposition: 'owned', assignedTo: 'agent:reviewer' });
+    expect(report.rows.find(row => row.key === 'pr:ashlrai/phantom#12')?.disposition).toBe('assigned');
+    expect(report.assigned).toBe(1);
+    const page = listBusInboxAfter(0, 100, { root, now: () => now });
+    expect(page.status).toBe('ok');
+    if (page.status !== 'ok') throw new Error('missing bus');
+    expect(page.messages.filter(row => (row.envelope.body as { jobId?: string }).jobId === 'RQ-ONE')).toHaveLength(1);
+    const feed = readBusWorkFeed({ root, now: () => now });
+    expect(feed.status).toBe('ok');
+    if (feed.status === 'ok') {
+      expect(feed.jobs).toHaveLength(2);
+      expect(feed.jobs.map(job => job.id)).toContain('RQ-ONE');
+      expect(feed.jobs.some(job => /^repo-pr-/.test(job.id))).toBe(true);
+    }
+  }, 60_000);
   it('rechecks leases acquired after planning before it assigns work', () => {
     const original = bus.appendBusInbox;
     vi.spyOn(bus, 'appendBusInbox').mockImplementationOnce((...args) => {
@@ -164,10 +188,10 @@ describe('durable local sweep', () => {
     writeFileSync(capture, JSON.stringify({ ...prs, observedAt: Date.now() }));
     writeFileSync(queue, ready);
     const output: string[] = [];
-    expect(runRepoOrphanSweep(['--prs', capture, '--ready', queue, '--root', join(root, 'fresh')], line => output.push(line))).toBe(0);
+    expect(runRepoOrphanSweep(['--prs', capture, '--ready', queue, '--root', join(root, 'fresh')], line => { output.push(line); return true; })).toBe(0);
     expect(JSON.parse(output[0]!)).toMatchObject({ orphansFound: 2, assigned: 0 });
     for (const args of [[], ['--unknown'], ['--prs', '--apply'], ['--apply', '--apply']]) {
-      expect(runRepoOrphanSweep(args, () => undefined)).toBe(1);
+      expect(runRepoOrphanSweep(args, () => true)).toBe(1);
     }
   });
   it('registers roles independently of an incomplete inventory and never assigns work in registration mode', () => {

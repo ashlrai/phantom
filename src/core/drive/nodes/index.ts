@@ -3,6 +3,7 @@ import { validNodeTask, type EmbeddedNodeTask } from './task.js';
 import { actionableClaim, jobBlockers, nodeCapacityView, nodeCanAcceptWork, planRoutes, routable, type RouteAssignment } from './router.js';
 import { validCap, validId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
+import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, isHostStats, type NodeCapacitySample, type HostStats } from './state.js';
 export { planRoutes } from './router.js';
 export type { RouteAssignment } from './router.js';
@@ -24,6 +25,10 @@ export interface NodeProfile {
   caps?: string[];
   /** Zero holds admission; omitted retains legacy unbounded routing. */
   slots?: number;
+  /** Local gh-login verdict the join already measured on this machine — a
+   * status word, never a credential. Beats may refresh it; omitted stays
+   * unreported until one does. */
+  auth?: NodeAuth;
 }
 
 /** Self-reported on each heartbeat. `auth` is the node's own local login status, never a token. */
@@ -58,15 +63,43 @@ export interface JobView {
   completedBy?: string;
   /** Status views only: the node whose live session can still act on a running claim. Never sent to a runner. */
   claimedBy?: string;
+  /** Status views only: witness-clock enqueue time; absent on jobs enqueued
+   * before the field existed — their wait age stays unknown, never reported
+   * as zero. Kept off pull's job payload, which feeds the runner's closed
+   * request protocol. */
+  enqueuedAt?: number;
 }
 
 /** Withdrawal result text; producerWithdrawn distinguishes it from a node result. */
 export const WITHDRAWN_RESULT = 'withdrawn';
+/** `complete` result bound in UTF-8 bytes. The CLI refuses an over-limit
+ * `--result` as usage naming the flag before this store check can surface as
+ * a masked operational failure. */
+export const NODE_JOB_RESULT_LIMIT = 64 * 1024;
 /** `withdrawn`: fenced terminal now (or earlier), safe to run elsewhere. `held`: a live claim still owns it. */
 export interface WithdrawOutcome {
   state: 'withdrawn' | 'held' | 'completed' | 'absent';
   /** Accepted node result reference, only for `completed`. */
   result?: string;
+}
+
+/** Read-only per-job outcome inside one owner scope. `absent` covers both an
+ * unknown id and a job owned by another scope, so the read never leaks across
+ * owners. Fencing tokens and the claim record never leave the store. */
+export interface JobOutcome {
+  state: 'pending' | 'running' | 'completed' | 'absent';
+  /** Accepted completion text; present only when `state` is `completed`. */
+  result?: string;
+  /** Executor node id of an accepted completion (the withdrawal marker's id
+   * when `producerWithdrawn` is set). */
+  completedBy?: string;
+  /** Witness-clock completion time of an accepted completion. */
+  completedAt?: number;
+  /** Node whose live session can still act on a running claim. */
+  claimedBy?: string;
+  producerWithdrawn?: true;
+  /** Witness-clock enqueue time; absent on jobs enqueued before the field existed. */
+  enqueuedAt?: number;
 }
 
 export interface NodeView {
@@ -75,11 +108,16 @@ export interface NodeView {
   live: boolean;
   owners: string[];
   caps: string[];
-  usage: number;
+  /** Self-reported permille load; null until a heartbeat reports one — never a fabricated 0. */
+  usage: number | null;
   slots?: number;
   auth: NodeAuth;
   heartbeatAt: number;
   expiresAt: number;
+  /** Capability lanes the node advertises: every cap but the `phm-<version>`
+   * build stamp — the same set `phm nodes` reports, so a community harness
+   * (`aider`, `gemini`, ...) reads as a lane here too, never as `[]`. The
+   * narrower model-lane subset the ready-bridge offloads is `nodeModelLaneCaps`. */
   lanes: string[];
 }
 
@@ -103,6 +141,15 @@ function sameSession(a: NodeSession, b: NodeSession): boolean {
 function nextToken(state: NodesState): number {
   if (state.sequence === Number.MAX_SAFE_INTEGER) throw new Error('Drive fencing counter exhausted');
   return ++state.sequence;
+}
+
+/** The model-lane subset of an advertised cap list the ready-bridge can offload:
+ * the `codex`/`claude` provider caps plus the oMLX local-model family. This is
+ * narrower than `NodeView.lanes` — a node advertising only a community harness
+ * (`aider`, `gemini`, ...) still reports those caps as lanes, but none map to a
+ * remote-offloadable market lane, so the bridge's `lanes` stays this subset. */
+export function nodeModelLaneCaps(caps: readonly string[]): string[] {
+  return caps.filter(c => c === 'codex' || c === 'claude' || isLocalModelCap(c));
 }
 
 /** Registry, election and queue completion share one serialization boundary. */
@@ -157,11 +204,32 @@ export class DriveNodes implements QueueV1 {
     return leader && leader.expiresAt > now && this.liveNode(state, leader, now) ? leader : null;
   }
 
+  /** Leader authority for an action by `session`: the live lease, the recorded
+   * lease revived when its own session is the one acting — a lapsed lease is
+   * pending renewal, not a fence, until another session's election rotates the
+   * token — or a fresh election. Beats land on the watch interval, which can
+   * sit exactly on the lease TTL; without revival every pass would rotate the
+   * token and fence every claim the leader ever issued. */
+  private leaderFor(state: NodesState, now: number, session: NodeSession): LeaderLease {
+    const live = this.liveLeader(state, now);
+    if (live !== null) return live;
+    const recorded = state.leader;
+    if (recorded !== null && sameSession(recorded, session)) {
+      recorded.expiresAt = now + this.leaderTtl;
+      return recorded;
+    }
+    const elected: LeaderLease = { ...session, token: nextToken(state), expiresAt: now + this.leaderTtl };
+    state.leader = elected;
+    return elected;
+  }
+
   join(nodeId: string, profile?: NodeProfile): NodeSession | null {
     if (!validId(nodeId)) throw new Error('Invalid drive node ID');
     if (profile?.slots !== undefined && !validSlots(profile.slots)) throw new Error('Invalid drive slots (integer 0-64)');
+    if (profile?.auth !== undefined && !['ok', 'missing', 'unknown'].includes(profile.auth)) throw new Error('Invalid drive auth');
     const extra = profile && { owners: names(profile.owners, validId, 'owner scope'), caps: names(profile.caps, validCap, 'capability'),
-      ...(profile.slots === undefined ? {} : { slots: profile.slots }) };
+      ...(profile.slots === undefined ? {} : { slots: profile.slots }),
+      ...(profile.auth === undefined ? {} : { auth: profile.auth }) };
     if (extra && extra.owners.length === 0) throw new Error('Invalid drive owner scope');
     return this.transaction((state, now) => {
       const existing = state.nodes.find(n => n.nodeId === nodeId);
@@ -176,8 +244,14 @@ export class DriveNodes implements QueueV1 {
 
   /** Call each heartbeat interval. Renews this leader or automatically elects
    * this node after the old leader expires; a stale session must rejoin first.
+   * The reply carries the session's new `expiresAt` so a beater that is not
+   * running the watch loop can see the exact deadline its next beat must beat,
+   * plus the node's just-applied admission state (`slots`, and the measured
+   * `held` its latest capacity sample reported) so a keep-alive can say whether
+   * the node is actually taking work instead of only that it is alive.
    */
-  heartbeat(session: NodeSession, report?: NodeReport): { leader: LeaderLease | null } | null {
+  heartbeat(session: NodeSession, report?: NodeReport): { leader: LeaderLease | null; expiresAt: number;
+    slots?: number; held?: NonNullable<NodeCapacitySample['held']> } | null {
     if (report?.capacity !== undefined && !isNodeCapacity(report.capacity)) throw new Error('Invalid node capacity sample');
     if (report?.hostStats !== undefined && !isHostStats(report.hostStats)) throw new Error('Invalid host stats');
     if (report?.usage !== undefined && !(Number.isSafeInteger(report.usage) && report.usage >= 0 && report.usage <= 1000)) {
@@ -187,21 +261,30 @@ export class DriveNodes implements QueueV1 {
     return this.transaction((state, now) => {
       const node = state.nodes.find(n => sameSession(n, session));
       if (!node || node.expiresAt <= now) return null;
-      // Check before extending node liveness, so expired authority never revives.
-      const previous = this.liveLeader(state, now);
+      // Resolve authority before extending node liveness, so expired authority never revives.
+      const leader = this.leaderFor(state, now, session);
       node.heartbeatAt = now;
       node.expiresAt = now + this.nodeTtl;
       if (report?.usage !== undefined) node.usage = report.usage;
-      if (report?.slots !== undefined) node.slots = report.slots;
-      if (report?.capacity !== undefined) { node.capacity = structuredClone(report.capacity); node.slots = report.capacity.slots; }
+      const capacity = report?.capacity;
+      if (capacity === undefined) {
+        if (report?.slots !== undefined) node.slots = report.slots;
+      } else {
+        const previousSample = node.capacity?.sampledAtMs;
+        // A delayed or future-dated observation must not replace current host admission evidence.
+        if (capacity.sampledAtMs <= now &&
+            (previousSample === undefined || previousSample > now || capacity.sampledAtMs >= previousSample)) {
+          node.capacity = structuredClone(capacity);
+          node.slots = capacity.slots;
+        }
+      }
       if (report?.auth !== undefined) node.auth = report.auth;
       if (report?.hostStats !== undefined) node.hostStats = structuredClone(report.hostStats);
-      if (!previous) {
-        state.leader = { ...session, token: nextToken(state), expiresAt: now + this.leaderTtl };
-      } else if (sameSession(previous, session)) {
-        previous.expiresAt = now + this.leaderTtl;
-      }
-      return { leader: state.leader };
+      if (sameSession(leader, session)) leader.expiresAt = now + this.leaderTtl;
+      const held = node.capacity?.held;
+      return { leader: state.leader, expiresAt: node.expiresAt,
+        ...(node.slots === undefined ? {} : { slots: node.slots }),
+        ...(held === null || held === undefined ? {} : { held }) };
     });
   }
 
@@ -230,9 +313,9 @@ export class DriveNodes implements QueueV1 {
       secrets: names(spec.secrets, validSecretName, 'secret name (use the NAME, never the value)'),
       ...(spec.task === undefined ? {} : { task: structuredClone(spec.task) }),
     };
-    return this.transaction(state => {
+    return this.transaction((state, now) => {
       if (state.jobs.some(j => j.id === jobId)) return false;
-      state.jobs.push({ id: jobId, state: 'pending', ...extra });
+      state.jobs.push({ id: jobId, state: 'pending', enqueuedAt: now, ...extra });
       return true;
     });
   }
@@ -254,10 +337,7 @@ export class DriveNodes implements QueueV1 {
       const mine = planRoutes(state, now).find(a => a.nodeId === node.nodeId);
       const job = mine && state.jobs.find(j => j.id === mine.jobId);
       if (!job || !routable(job, now)) return null;
-      let leader = this.liveLeader(state, now);
-      if (!leader) {
-        leader = state.leader = { ...worker, token: nextToken(state), expiresAt: now + this.leaderTtl };
-      }
+      const leader = this.leaderFor(state, now, worker);
       const claim = { ...worker, jobId: job.id, token: nextToken(state), leaderToken: leader.token,
         expiresAt: now + this.claimTtl };
       job.executionHostId = node.capacity?.hostId;
@@ -265,6 +345,26 @@ export class DriveNodes implements QueueV1 {
       job.state = 'running';
       job.claim = claim;
       return { claim, job: { ...this.jobView(job), ...(job.task === undefined ? {} : { task: job.task }) } };
+    });
+  }
+
+  /** Whether this exact session can still act right now. `pull` answers null for a
+   * dead session and for an empty route alike; a caller that must tell them apart
+   * asks here. */
+  sessionLive(session: NodeSession): boolean {
+    return this.transaction((state, now) => this.liveNode(state, session, now));
+  }
+
+  /** The last advertised join profile for a node id, live or expired; null when the
+   * id never joined or its record was removed by leave. Read-only: session and
+   * fencing tokens never leave the store through it. */
+  nodeProfile(nodeId: string): NodeProfile | null {
+    if (!validId(nodeId)) return null;
+    return this.transaction(state => {
+      const node = state.nodes.find(n => n.nodeId === nodeId);
+      if (!node) return null;
+      return { owners: [...(node.owners ?? [])], caps: [...(node.caps ?? [])],
+        ...(node.slots === undefined ? {} : { slots: node.slots }) };
     });
   }
 
@@ -279,28 +379,43 @@ export class DriveNodes implements QueueV1 {
    * owner scopes, so jobs, packs, secret names and peer nodes of another owner never appear.
    * Session and fencing tokens are not exposed.
    */
-  view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[] } {
+  view(owners: string[]): { owners: string[]; nodes: NodeView[]; jobs: JobView[]; routes: RouteAssignment[]; asOf: number } {
     const scope = new Set(names(owners, validId, 'owner scope'));
     return this.transaction((state, now) => ({
-      owners: [...scope],
+      owners: [...scope], asOf: now,
       nodes: state.nodes.filter(n => n.owners?.some(o => scope.has(o)))
         .map(n => ({ nodeId: n.nodeId, live: n.expiresAt > now, owners: (n.owners ?? []).filter(o => scope.has(o)),
-          caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => ['codex', 'claude'].includes(c) || isLocalModelCap(c)),
-          heartbeatAt: n.heartbeatAt, expiresAt: n.expiresAt, usage: n.usage ?? 0, auth: n.auth ?? 'unknown',
+          caps: n.caps ?? [], lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+          heartbeatAt: n.heartbeatAt, expiresAt: n.expiresAt, usage: n.usage ?? null, auth: n.auth ?? 'unknown',
           ...(n.capacity ? { capacity: n.capacity } : {}),
           ...(n.slots === undefined ? {} : { slots: n.slots }) }))
         .sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1)),
       jobs: state.jobs.filter(j => j.owner && scope.has(j.owner)).map(j => ({ ...this.jobView(j),
+        // enqueuedAt rides the status view only: pull's job payload feeds the
+        // runner's closed request protocol, which a claimed job has no wait
+        // age for anyway.
+        ...(j.enqueuedAt === undefined ? {} : { enqueuedAt: j.enqueuedAt }),
         ...(actionableClaim(state, j, now) ? { claimedBy: j.claim!.nodeId } : {}) })),
       routes: planRoutes(state, now).filter(a => scope.has(a.owner)),
     }));
   }
 
+  /** The leader lease a claim answers to: the live leader, or — while no other
+   * session has taken the token — the recorded leader whose own session is
+   * still live. A lapsed lease is pending renewal, not a fence; only a new
+   * election's different token fences the claims it issued. */
+  private claimAuthority(state: NodesState, now: number, leaderToken: number): LeaderLease | null {
+    const live = this.liveLeader(state, now);
+    if (live !== null) return live.token === leaderToken ? live : null;
+    const recorded = state.leader;
+    return recorded !== null && recorded.token === leaderToken && this.liveNode(state, recorded, now) ? recorded : null;
+  }
+
   private currentClaim(state: NodesState, claim: JobClaim, now: number): boolean {
     const stored = state.jobs.find(j => j.id === claim.jobId && j.state === 'running')?.claim;
-    const leader = this.liveLeader(state, now);
-    return !!stored && !!leader && stored.token === claim.token && sameSession(stored, claim) &&
-      stored.leaderToken === claim.leaderToken && stored.leaderToken === leader.token &&
+    return !!stored && this.claimAuthority(state, now, claim.leaderToken) !== null &&
+      stored.token === claim.token && sameSession(stored, claim) &&
+      stored.leaderToken === claim.leaderToken &&
       stored.expiresAt > now && this.liveNode(state, stored, now);
   }
 
@@ -337,6 +452,17 @@ export class DriveNodes implements QueueV1 {
       if (!this.currentClaim(state, claim, now)) return null;
       const stored = state.jobs.find(j => j.id === claim.jobId)!.claim!;
       stored.expiresAt = now + this.claimTtl;
+      // A renewed claim is proof the holder is alive: carry its session —
+      // and the leader lease when the holder is that leader — forward with
+      // it, so `renew --watch` keeps a pulled job alive without a parallel
+      // beat watch. Authority still dies with the session or a new
+      // election's token; heartbeatAt stays the last real beat.
+      const node = state.nodes.find(n => sameSession(n, stored));
+      if (node !== undefined) node.expiresAt = now + this.nodeTtl;
+      const leader = state.leader;
+      if (leader !== null && leader.token === stored.leaderToken && sameSession(leader, stored)) {
+        leader.expiresAt = now + this.leaderTtl;
+      }
       return stored;
     });
   }
@@ -358,7 +484,7 @@ export class DriveNodes implements QueueV1 {
   }
 
   complete(claim: JobClaim, result: string): boolean {
-    if (typeof result !== 'string' || Buffer.byteLength(result) > 64 * 1024) throw new Error('Invalid drive job result');
+    if (typeof result !== 'string' || Buffer.byteLength(result) > NODE_JOB_RESULT_LIMIT) throw new Error('Invalid drive job result');
     return this.transaction((state, now) => {
       if (!this.currentClaim(state, claim, now)) return false;
       const job = state.jobs.find(j => j.id === claim.jobId)!;
@@ -383,9 +509,14 @@ export class DriveNodes implements QueueV1 {
           ? { state: 'withdrawn' as const } : { state: 'completed' as const, result: job.result ?? '' };
       }
       const stored = job.claim;
-      const leader = this.liveLeader(state, now);
+      // 'held' means the claim is still actionable — the same authority test
+      // currentClaim applies to renew/complete/release. A lapsed leader lease
+      // whose recorded session still lives is pending renewal, not a fence
+      // (claimAuthority), so withdraw must not fence a claim those verbs
+      // would still honor; fencing it would strand the holder's in-flight
+      // work and lose its completion.
       if (job.state === 'running' && stored && stored.expiresAt > now && this.liveNode(state, stored, now) &&
-          !!leader && stored.leaderToken === leader.token) return { state: 'held' as const };
+          this.claimAuthority(state, now, stored.leaderToken) !== null) return { state: 'held' as const };
       const token = nextToken(state);
       job.claim = { nodeId: WITHDRAWN_RESULT, session: token, jobId, token, leaderToken: token, expiresAt: now };
       job.state = 'completed';
@@ -393,6 +524,30 @@ export class DriveNodes implements QueueV1 {
       job.result = WITHDRAWN_RESULT;
       job.producerWithdrawn = true;
       return { state: 'withdrawn' as const };
+    });
+  }
+
+  /** Read-only counterpart of `withdraw` for the job's owner: the accepted
+   * result text once completed, the live claim's node while running, or the
+   * bare state otherwise. Same owner match as `withdraw`, so a job in another
+   * scope answers `absent`. Never mutates state and never exposes tokens. */
+  jobOutcome(jobId: string, owner: string): JobOutcome & { asOf: number } {
+    if (!validId(jobId) || !validId(owner)) throw new Error('Invalid drive job ID');
+    return this.transaction((state, now) => {
+      const job = state.jobs.find(j => j.id === jobId && j.owner === owner);
+      if (!job) return { state: 'absent' as const, asOf: now };
+      const enqueued = job.enqueuedAt === undefined ? {} : { enqueuedAt: job.enqueuedAt };
+      if (job.state === 'completed') {
+        return { state: 'completed' as const, asOf: now, ...enqueued, result: job.result ?? '',
+          ...(job.claim ? { completedBy: job.claim.nodeId } : {}),
+          ...(job.completedAt === undefined ? {} : { completedAt: job.completedAt }),
+          ...(job.producerWithdrawn ? { producerWithdrawn: true as const } : {}) };
+      }
+      if (job.state === 'running') {
+        return { state: 'running' as const, asOf: now, ...enqueued,
+          ...(actionableClaim(state, job, now) ? { claimedBy: job.claim!.nodeId } : {}) };
+      }
+      return { state: 'pending' as const, asOf: now, ...enqueued };
     });
   }
 }

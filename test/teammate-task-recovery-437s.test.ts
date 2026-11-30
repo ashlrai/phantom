@@ -5,7 +5,7 @@
  * and a temporary store. No iMessage send, token lookup or external API.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AshlrConfig } from '../src/core/types.js';
@@ -137,6 +137,40 @@ describe('fleet teammate-tasks recovery', () => {
     expect(await cmdFleetTeammateTasks(['dispatch', '--apply', '--json'], deps)).toBe(0);
     expect(task()).toMatchObject({ state: 'replied', settled: true, result: { status: 'DONE', rowid } });
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('fails the jobs-metrics dedup closed on a damaged ledger row and settles after repair', async () => {
+    const deps = cliDeps([]);
+    const senders = peerSender();
+    await cmdFleetTeammateTasks([...enqueueArgs(), '--apply'], deps);
+    await cmdFleetTeammateTasks(['dispatch', '--apply', '--json'], deps);
+    expect(task().state).toBe('pending');
+    const token = task().token;
+    const metricsPath = join(runsDir, 'metrics', 'jobs.jsonl');
+    const before = readFileSync(metricsPath, 'utf8');
+    expect(before).toContain(`imsg:${token}:launch`);
+
+    // One retained line that is not JSON makes the dedup unverifiable: it
+    // could BE the finish record, so the append must refuse rather than
+    // risk a permanent duplicate in the shared fleet ledger.
+    appendFileSync(metricsPath, 'not-json\n', { mode: 0o600 });
+    seed(`RESULT RQ-FIXTURE-1 ${token} DONE Fixture analysis complete`, senders['dot']!);
+    expect(await cmdFleetTeammateTasks(['dispatch', '--apply', '--json'], cliDeps([]))).toBe(1);
+
+    // The replied checkpoint and queue finish already saved; the finish
+    // metric, answered marker and settled flag wait for a readable ledger.
+    expect(task()).toMatchObject({ state: 'replied', settled: false });
+    expect((await queue()).jobs[0]!.status).toBe('DONE');
+    expect(readFileSync(metricsPath, 'utf8')).toBe(`${before}not-json\n`);
+
+    // Restoring a fully parseable ledger lets the same pass finish
+    // settlement exactly once.
+    writeFileSync(metricsPath, before, { mode: 0o600 });
+    expect(await cmdFleetTeammateTasks(['dispatch', '--apply', '--json'], cliDeps([]))).toBe(0);
+    expect(task()).toMatchObject({ state: 'replied', settled: true });
+    const rows = readFileSync(metricsPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(rows.filter(row => row.event_id === `imsg:${token}:launch`)).toHaveLength(1);
+    expect(rows.filter(row => row.event_id === `imsg:${token}:finish`)).toHaveLength(1);
   });
 
   it('rejects invalid arguments and serves list/peers without config', async () => {

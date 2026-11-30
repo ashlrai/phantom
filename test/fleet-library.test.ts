@@ -43,7 +43,7 @@ const stores: Omit<LibrarySources, 'agentMemory'> = {
   leaderFiles: async () => [{ name: 'VISION.md', size: 20, modifiedAt: '2026-11-18T11:30:00.000Z', preview: 'Ship safely' }],
   attachments: async () => ({ state: 'ok', items: [{ name: '0123456789abcdef.png', bytes: 16, type: 'image/png', modifiedAt: '2026-11-18T09:00:00.000Z' }] }),
   memory: async () => [{ id: 'fact-1', kind: 'fact', source: 'cos', updated: '2026-11-18T08:00:00.000Z', text: 'Use plain words' }],
-  handoffs: async () => ({ state: 'complete', handoffs: [{ folder: 'review', name: 'NOTES.md', size: 10, modifiedAt: '2026-11-18T07:00:00.000Z', preview: 'Shared review notes' }] }),
+  handoffs: async () => ({ state: 'complete', handoffs: [{ folder: 'review', name: 'NOTES.md', size: 10, modifiedAt: '2026-11-18T07:00:00.000Z', preview: 'Shared review notes' }], matched: 1, omitted: 0 }),
   bus: () => ({ status: 'ok', messages: [], nextCursor: 0 }),
 };
 const deps = (): LibraryDeps => ({ runsDir, home: join(root, 'home'), now: () => new Date(asOf), sources: stores });
@@ -120,7 +120,7 @@ describe('typed API and CLI share the same snapshot', () => {
     const path = `${VERSE_FLEET_LIBRARY_FILES_PATH}/items`;
     const ctx = { token: 'library', allowDispatch: true, readSession: { expiresAt: Date.now() + 60_000 } } as VerseApiContext;
     await createFleetLibraryFilesApi({ readLibrary: reader, runsDir })(ctx,
-      { url: `${path}?kind=media&q=png`, headers: { 'x-ashlr-token': 'library' } } as IncomingMessage, res, path, 'GET');
+      { url: `${path}?kind=media&q=png`, headers: { 'x-ashlr-token': 'library' } } as unknown as IncomingMessage, res, path, 'GET');
     expect(status).toBe(200);
     expect(reader).toHaveBeenCalledWith({ kind: 'media', since: undefined, q: 'png' }, expect.any(Object));
     expect(JSON.parse(text)).toEqual(snapshot);

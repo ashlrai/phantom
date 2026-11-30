@@ -27,6 +27,11 @@
  * Queued entries observed for an hour are refreshed, then safely dequeued and
  * re-enrolled if all head gates still pass. Recovery shares enqueue budgets.
  *
+ * Every real cycle also records the merge-queue transitions it sampled as
+ * merge-events.jsonl rows (planMergeQueueEvents) through the optional
+ * `recordEvents` sink, so merge-latency, queue-wait and router merge_queue
+ * outcomes see fleet evidence instead of "unknown".
+ *
  * Failure policy: a failed repo read is logged and that repo is skipped (the
  * other repos still drain); a failed mutation consumes its retry budget and
  * the cycle continues. Budgets are written ahead of each call: one attempt per
@@ -35,6 +40,7 @@
  * host adapter is scripts/merge-queue-loop.mjs.
  */
 
+import { asDriveRecord, isDriveRecord, isNonNegativeSafeInt } from './pool-routing.js';
 import {
   FLEET_AUTHOR,
   REFIX_CYCLE_CAP,
@@ -44,13 +50,52 @@ import {
   REFIX_WINDOW_MS,
   drainKey,
   drainRow,
-  securityPinnedPath,
+  isPrSecurityPinned,
+  normalizeTimestampMap,
+  prRetryBudgetAllows,
+  prShortTag,
+  pruneAbsentPrefixKeys,
+  pruneExpiredEntries,
 } from './refix-loop.js';
 
 export const MERGEQ_REPOS = REFIX_REPOS;
 
 /** statusCheckRollup.state; NONE when the head reports no checks at all. */
 export type MergeQueueChecks = 'SUCCESS' | 'PENDING' | 'EXPECTED' | 'FAILURE' | 'ERROR' | 'NONE';
+
+/**
+ * Merge-events.jsonl observation vocabulary this cycle can record. The ledger
+ * (`phm fleet merge-latency`, mergeQueueStatus, router-outcome merge_queue
+ * joins) was previously populated only by hand and by merge-retry; these rows
+ * are sampled observations at cycle time, never claims of exact GitHub
+ * transition instants.
+ */
+export type MergeQueueEventType =
+  | 'eligible' | 'queued' | 'checks_passed' | 'conflict' | 'blocked'
+  | 'check_observed' | 'auto_merge_enabled' | 'auto_merge_disabled';
+/** Blocker reasons the merge-events ledger understands (its 'queue' reason is never emitted here). */
+export type MergeQueueEventReason = 'required_checks' | 'review' | 'conflict' | 'other';
+export type MergeQueueCheckConclusion = 'success' | 'failure' | 'pending';
+/** Once-per-PR event types: consumers require a unique boundary per PR. */
+export type MergeQueueOnceEvent = 'eligible' | 'queued' | 'checks_passed';
+
+export interface MergeQueueEvent {
+  repo: string;
+  pr: number;
+  type: MergeQueueEventType;
+  /** ISO observation time (the cycle's sample clock, not a GitHub transition stamp). */
+  at: string;
+  head_sha?: string;
+  reason?: MergeQueueEventReason;
+  conclusion?: MergeQueueCheckConclusion;
+}
+
+export interface MergeQueuePrSignals {
+  /** Last observed autoMergeRequest presence across head epochs. */
+  autoMerge?: boolean;
+  /** Once-per-PR merge-event types already emitted. */
+  once?: MergeQueueOnceEvent[];
+}
 
 export interface MergeQueuePr {
   /** GraphQL node id; the mutations address the PR by it. */
@@ -96,6 +141,12 @@ export interface MergeQueueLatency {
   blockers?: MergeQueueBlocker[];
   /** Sampled, overlapping durations; do not sum them as total queue time. */
   blockerMs?: Partial<Record<MergeQueueBlocker, number>>;
+  /** Last check rollup recorded on this head epoch (merge-event producer). */
+  checks?: MergeQueueChecks;
+  /** Dominant merge-events blocker reason emitted this epoch; null when clear. */
+  blockedReason?: MergeQueueEventReason | null;
+  /** The conflict merge-event was already emitted this head epoch. */
+  conflictRecorded?: boolean;
 }
 
 export interface MergeQueueState {
@@ -105,6 +156,8 @@ export interface MergeQueueState {
   /** Drain ids this loop appended (refix shares the id space via the queue). */
   drained: Record<string, number>;
   latency?: Record<string, MergeQueueLatency>;
+  /** Per-PR merge-event producer memory keyed like latency, kept across heads. */
+  signals?: Record<string, MergeQueuePrSignals>;
 }
 
 export interface MergeQueueIo {
@@ -129,6 +182,12 @@ export interface MergeQueueIo {
   readHoldList(): Set<string>;
   loadState(): unknown;
   saveState(state: MergeQueueState): void;
+  /**
+   * Optional merge-events.jsonl sink: receives the cycle's sampled transition
+   * rows once per non-dry-run cycle. A throw is logged as a constant line and
+   * never fails the cycle.
+   */
+  recordEvents?(events: readonly MergeQueueEvent[]): void;
   log(line: string): void;
   now(): number;
 }
@@ -178,11 +237,13 @@ export interface MergeQueueSummary {
 }
 
 const SHA = /^[0-9a-f]{40}$/i;
-const shortName = (repo: string): string => repo.split('/').pop() ?? repo;
 /** GraphQL reports a bot as `name`, REST as `name[bot]` (see prs/merge-identity.ts). */
 const bareLogin = (login: string): string => login.replace(/\[bot\]$/i, '').toLowerCase();
 /** Merge states GitHub reports for a mergeable head the queue may accept. */
 const QUEUEABLE = new Set(['CLEAN', 'BEHIND', 'HAS_HOOKS']);
+const MERGE_QUEUE_ACTIONS = new Set<MergeQueueAction>([
+  'enqueue', 'rebase', 'conflict', 'queued', 'wait', 'red', 'blocked', 'pinned', 'no-queue', 'skip', 'owned',
+]);
 
 /**
  * Pure decision for one PR. `fleet` and `held` are resolved by the caller so
@@ -207,7 +268,7 @@ export function classifyMergeQueuePr(
   if (green && repo.mergeQueue) {
     // Auto-merge can remain armed without queue membership. Only inMergeQueue
     // above proves admission; retry through the same head-pinned, bounded path.
-    return pr.filesTruncated || pr.files.some(securityPinnedPath) ? 'pinned' : 'enqueue';
+    return isPrSecurityPinned(pr) ? 'pinned' : 'enqueue';
   }
   if (pr.mergeState === 'BEHIND') {
     // A queue repo never needs an up-to-date branch, and updating a head whose
@@ -220,33 +281,154 @@ export function classifyMergeQueuePr(
   return 'wait';
 }
 
+const CHECKS_CONCLUSION: Record<MergeQueueChecks, MergeQueueCheckConclusion | null> = {
+  SUCCESS: 'success', FAILURE: 'failure', ERROR: 'failure',
+  PENDING: 'pending', EXPECTED: 'pending', NONE: null,
+};
+const EVENT_REASONS = new Set<MergeQueueEventReason>(['required_checks', 'review', 'conflict', 'other']);
+const CHECKS_SEEN = new Set<MergeQueueChecks>(['SUCCESS', 'PENDING', 'EXPECTED', 'FAILURE', 'ERROR', 'NONE']);
+const ONCE_EVENTS = new Set<MergeQueueOnceEvent>(['eligible', 'queued', 'checks_passed']);
+
+export interface MergeQueueEventPlanInput {
+  repo: string;
+  number: number;
+  headSha: string;
+  /** Classified action this observation (pre-recovery). */
+  action: MergeQueueAction;
+  /** Freshly computed blockers for this observation. */
+  blockers: readonly MergeQueueBlocker[];
+  checks: MergeQueueChecks;
+  autoMerge: boolean;
+  /** Cycle sample clock (epoch ms). */
+  observedAt: number;
+  /** Tracking values carried on the head-epoch latency record; undefined on first sight. */
+  priorChecks?: MergeQueueChecks;
+  priorBlockedReason?: MergeQueueEventReason | null;
+  conflictRecorded?: boolean;
+  /** Per-PR signals kept across head epochs; undefined until first read. */
+  signalAutoMerge?: boolean;
+  once?: readonly MergeQueueOnceEvent[];
+}
+
+export interface MergeQueueEventPlan {
+  events: MergeQueueEvent[];
+  /** Tracking values the caller stores back on the latency record and signals. */
+  checks: MergeQueueChecks;
+  blockedReason: MergeQueueEventReason | null;
+  conflictRecorded: boolean;
+  autoMerge: boolean;
+  once: MergeQueueOnceEvent[];
+}
+
+/**
+ * Map one sampled PR observation to merge-events.jsonl rows. Pure: the caller
+ * owns persistence. Emission rules:
+ *
+ *  - eligible / queued / checks_passed fire at most once per PR ever
+ *    (`once` survives head changes): consumers require a unique boundary.
+ *  - conflict fires at most once per head epoch (mergeable can flap).
+ *  - blocked fires whenever the dominant reason changes inside the epoch;
+ *    conflict > review > required_checks, and 'stale'-only waits record
+ *    nothing (BEHIND in a queue repo is normal, not a merge blocker).
+ *  - check_observed fires on every rollup change with a real conclusion;
+ *    NONE reports no checks and carries none.
+ *  - auto_merge_enabled/disabled fire on observed autoMergeRequest toggles,
+ *    tracked per PR across heads so a push that drops auto-merge is caught.
+ *    First sight of an armed PR records enabled; an unarmed first sight
+ *    records nothing (a disable needs a prior enable to mean anything).
+ *
+ * First sight of a head epoch or PR emits its current state: every row's `at`
+ * is the observation instant, which the ledger documents as a sample, never
+ * an exact GitHub transition time.
+ */
+export function planMergeQueueEvents(input: MergeQueueEventPlanInput): MergeQueueEventPlan {
+  const plan: MergeQueueEventPlan = {
+    events: [], checks: input.checks, blockedReason: input.priorBlockedReason ?? null,
+    conflictRecorded: input.conflictRecorded === true, autoMerge: input.autoMerge,
+    once: [...(input.once ?? [])],
+  };
+  // 'skip' covers every out-of-scope gate; the ledger is fleet evidence only.
+  if (!Number.isFinite(input.observedAt) || input.action === 'skip') return plan;
+  const at = new Date(input.observedAt).toISOString();
+  const base = { repo: input.repo, pr: input.number, at, head_sha: input.headSha };
+  const emitOnce = (type: MergeQueueOnceEvent): void => {
+    if (plan.once.includes(type)) return;
+    plan.once.push(type);
+    plan.events.push({ ...base, type });
+  };
+  if (input.action === 'enqueue') emitOnce('eligible');
+  if (input.action === 'queued') emitOnce('queued');
+  if (input.action === 'conflict' && !plan.conflictRecorded) {
+    plan.conflictRecorded = true;
+    plan.events.push({ ...base, type: 'conflict' });
+  }
+  let blockedReason: MergeQueueEventReason | null = null;
+  if (input.blockers.includes('conflict')) blockedReason = 'conflict';
+  else if (input.blockers.includes('review')) blockedReason = 'review';
+  else if (input.blockers.includes('checks') && input.checks !== 'NONE') blockedReason = 'required_checks';
+  else if (input.action === 'blocked') blockedReason = 'other';
+  if (blockedReason !== null && blockedReason !== input.priorBlockedReason) {
+    plan.events.push({ ...base, type: 'blocked', reason: blockedReason });
+  }
+  plan.blockedReason = blockedReason;
+  if (input.priorChecks !== input.checks) {
+    const conclusion = CHECKS_CONCLUSION[input.checks];
+    if (conclusion !== null) plan.events.push({ ...base, type: 'check_observed', conclusion });
+    if (input.checks === 'SUCCESS') emitOnce('checks_passed');
+  }
+  if (input.signalAutoMerge === undefined) {
+    if (input.autoMerge) plan.events.push({ ...base, type: 'auto_merge_enabled' });
+  } else if (input.autoMerge !== input.signalAutoMerge) {
+    plan.events.push({ ...base, type: input.autoMerge ? 'auto_merge_enabled' : 'auto_merge_disabled' });
+  }
+  return plan;
+}
+
 export function normalizeMergeQueueState(value: unknown): MergeQueueState {
-  const state: MergeQueueState = { v: 1, attempts: {}, drained: {} };
-  const row = (value ?? {}) as Record<string, unknown>;
-  for (const [key, entry] of Object.entries((row['attempts'] ?? {}) as Record<string, unknown>)) {
-    const e = (entry ?? {}) as Record<string, unknown>;
-    if (typeof e['pr'] === 'string' && Number.isSafeInteger(e['at'])
+  const row = asDriveRecord(value);
+  const state: MergeQueueState = { v: 1, attempts: {}, drained: normalizeTimestampMap(row['drained']) };
+  for (const [key, entry] of Object.entries(asDriveRecord(row['attempts']))) {
+    const e = asDriveRecord(entry);
+    if (typeof e['pr'] === 'string' && typeof e['at'] === 'number' && Number.isSafeInteger(e['at'])
       && (e['action'] === 'enqueue' || e['action'] === 'rebase' || e['action'] === 'resolve')) {
-      state.attempts[key] = { pr: e['pr'], action: e['action'], at: e['at'] as number };
+      state.attempts[key] = { pr: e['pr'], action: e['action'], at: e['at'] };
     }
   }
-  for (const [key, at] of Object.entries((row['drained'] ?? {}) as Record<string, unknown>)) {
-    if (Number.isSafeInteger(at)) state.drained[key] = at as number;
-  }
-  const actions = new Set<MergeQueueAction>(['enqueue', 'rebase', 'conflict', 'queued', 'wait', 'red', 'blocked', 'pinned', 'no-queue', 'skip', 'owned']);
-  for (const [key, raw] of Object.entries((row['latency'] ?? {}) as Record<string, MergeQueueLatency>)) {
-    if (raw && typeof raw.headSha === 'string' && SHA.test(raw.headSha) && actions.has(raw.state)
-      && Number.isSafeInteger(raw.since) && raw.since >= 0 && Number.isSafeInteger(raw.observedAt) && raw.observedAt >= raw.since
-      && raw.stateMs && typeof raw.stateMs === 'object' && !Array.isArray(raw.stateMs)
-      && Object.entries(raw.stateMs).every(([s, ms]) => actions.has(s as MergeQueueAction) && Number.isSafeInteger(ms) && ms >= 0)
+  for (const [key, entry] of Object.entries(asDriveRecord(row['latency']))) {
+    if (!isDriveRecord(entry)) continue;
+    const raw = entry as unknown as MergeQueueLatency;
+    if (typeof raw.headSha === 'string' && SHA.test(raw.headSha) && MERGE_QUEUE_ACTIONS.has(raw.state)
+      && isNonNegativeSafeInt(raw.since) && isNonNegativeSafeInt(raw.observedAt) && raw.observedAt >= raw.since
+      && isDriveRecord(raw.stateMs)
+      && Object.entries(raw.stateMs).every(([s, ms]) => MERGE_QUEUE_ACTIONS.has(s as MergeQueueAction) && isNonNegativeSafeInt(ms))
       && (raw.blockers === undefined || (Array.isArray(raw.blockers)
         && new Set(raw.blockers).size === raw.blockers.length && raw.blockers.every(b => BLOCKERS.includes(b))))
-      && (raw.blockerMs === undefined || (raw.blockerMs && typeof raw.blockerMs === 'object' && !Array.isArray(raw.blockerMs)
-        && Object.entries(raw.blockerMs).every(([b, ms]) => BLOCKERS.includes(b as MergeQueueBlocker) && Number.isSafeInteger(ms) && ms >= 0)))) {
+      && (raw.blockerMs === undefined || (isDriveRecord(raw.blockerMs)
+        && Object.entries(raw.blockerMs).every(([b, ms]) => BLOCKERS.includes(b as MergeQueueBlocker) && isNonNegativeSafeInt(ms))))
+      && (raw.checks === undefined || CHECKS_SEEN.has(raw.checks))
+      && (raw.blockedReason === undefined || raw.blockedReason === null || EVENT_REASONS.has(raw.blockedReason))
+      && (raw.conflictRecorded === undefined || typeof raw.conflictRecorded === 'boolean')) {
       (state.latency ??= {})[key] = { headSha: raw.headSha, state: raw.state,
         since: raw.since, observedAt: raw.observedAt, stateMs: { ...raw.stateMs },
-        blockers: [...(raw.blockers ?? [])], blockerMs: { ...raw.blockerMs } };
+        blockers: [...(raw.blockers ?? [])], blockerMs: { ...raw.blockerMs },
+        ...(raw.checks !== undefined ? { checks: raw.checks } : {}),
+        ...(raw.blockedReason !== undefined ? { blockedReason: raw.blockedReason } : {}),
+        ...(raw.conflictRecorded !== undefined ? { conflictRecorded: raw.conflictRecorded } : {}) };
     }
+  }
+  for (const [key, entry] of Object.entries(asDriveRecord(row['signals']))) {
+    if (!isDriveRecord(entry)) continue;
+    const raw = entry as unknown as MergeQueuePrSignals;
+    // Sanitize rather than reject: dropping the row would lose the dedupe
+    // memory that keeps once-per-PR events unique for the ledger consumers.
+    const autoMerge = typeof raw.autoMerge === 'boolean' ? raw.autoMerge : undefined;
+    const once = Array.isArray(raw.once)
+      ? [...new Set(raw.once.filter((t) => ONCE_EVENTS.has(t)))] : [];
+    if (autoMerge === undefined && once.length === 0) continue;
+    (state.signals ??= {})[key] = {
+      ...(autoMerge !== undefined ? { autoMerge } : {}),
+      ...(once.length > 0 ? { once } : {}),
+    };
   }
   return state;
 }
@@ -278,20 +460,17 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
     throw error;
   }
   const state = normalizeMergeQueueState(io.loadState());
-  for (const [key, entry] of Object.entries(state.attempts)) {
-    if (now - entry.at >= windowMs) delete state.attempts[key];
-  }
-  for (const [key, at] of Object.entries(state.drained)) {
-    if (now - at >= windowMs) delete state.drained[key];
-  }
+  pruneExpiredEntries(state.attempts, (entry) => entry.at, now, windowMs);
+  pruneExpiredEntries(state.drained, (at) => at, now, windowMs);
   const summary: MergeQueueSummary = {
     v: 1, dryRun, enqueued: 0, rebased: 0, resolved: 0, drained: 0, failed: 0, capped: false, repoErrors: 0, repos: [],
   };
   const spent = { enqueue: 0, rebase: 0, resolve: 0, conflict: 0 };
   const budgetAllows = (action: 'enqueue' | 'rebase' | 'resolve', tag: string): boolean => {
     const prior = Object.values(state.attempts).filter((e) => e.pr === tag && e.action === action);
-    return prior.length < prWindowCap && !prior.some((e) => now - e.at < retryMs);
+    return prRetryBudgetAllows(prior, now, prWindowCap, retryMs);
   };
+  const pendingEvents: MergeQueueEvent[] = [];
 
   try {
     for (const repo of repos) {
@@ -303,7 +482,7 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
       try {
         snapshot = io.readSnapshot(repo);
       } catch {
-        for (const key of Object.keys(state.latency ?? {})) if (key.startsWith(`${repo}#`)) delete state.latency![key];
+        pruneAbsentPrefixKeys(state.latency, `${repo}#`, new Set());
         summary.repoErrors++;
         io.log(`MERGEQ_GH_ERROR read ${repo}`);
         continue;
@@ -311,9 +490,9 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
       result.ok = true;
       result.mergeQueue = snapshot.mergeQueue;
       const observedAt = io.now();
-      for (const key of Object.keys(state.latency ?? {})) {
-        if (key.startsWith(`${repo}#`) && !snapshot.prs.some(pr => key === `${repo}#${pr.number}`)) delete state.latency![key];
-      }
+      const present = new Set(snapshot.prs.map((pr) => `${repo}#${pr.number}`));
+      pruneAbsentPrefixKeys(state.latency, `${repo}#`, present);
+      pruneAbsentPrefixKeys(state.signals, `${repo}#`, present);
       const seen = new Set<number>();
       const planned = snapshot.prs.slice().sort((a, b) => a.number - b.number)
         .filter((pr) => {
@@ -321,14 +500,14 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
           seen.add(pr.number);
           return true;
         }).map((pr) => ({ pr, action: classifyMergeQueuePr(pr, snapshot, {
-          fleet: authors.has(bareLogin(pr.author)), held: hold.has(`${shortName(repo)}#${pr.number}`),
+          fleet: authors.has(bareLogin(pr.author)), held: hold.has(prShortTag(repo, pr.number)),
         }) }));
       // Admit ready heads before slow branch updates or conflict resolution.
       // Stable sorting preserves PR-number order within each group and its caps.
       planned.sort((a, b) => Number(b.action === 'enqueue') - Number(a.action === 'enqueue'));
       for (const candidate of planned) {
         let { pr, action } = candidate;
-        const tag = `${shortName(repo)}#${pr.number}`;
+        const tag = prShortTag(repo, pr.number);
         const key = `${repo}#${pr.number}`, previous = state.latency?.[key];
         const latency: MergeQueueLatency = previous?.headSha === pr.headSha && observedAt >= previous.observedAt
           ? { ...previous, stateMs: { ...previous.stateMs }, blockerMs: { ...previous.blockerMs } }
@@ -349,6 +528,29 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
         latency.state = action;
         latency.observedAt = observedAt;
         (state.latency ??= {})[key] = latency;
+        // Sampled merge-events observation for in-scope PRs; 'skip' already
+        // covers every out-of-scope gate (non-fleet, held, draft, off-base,
+        // malformed). Tracking fields update in memory either way; only a
+        // real cycle flushes rows.
+        if (action !== 'skip') {
+          const signals = (state.signals ??= {})[key] ??= {};
+          const plan = planMergeQueueEvents({
+            repo, number: pr.number, headSha: pr.headSha, action,
+            blockers: latency.blockers ?? [], checks: pr.checks, autoMerge: pr.autoMerge,
+            observedAt,
+            priorChecks: latency.checks,
+            priorBlockedReason: latency.blockedReason,
+            conflictRecorded: latency.conflictRecorded,
+            signalAutoMerge: signals.autoMerge,
+            once: signals.once,
+          });
+          if (!dryRun) pendingEvents.push(...plan.events);
+          latency.checks = plan.checks;
+          latency.blockedReason = plan.blockedReason;
+          latency.conflictRecorded = plan.conflictRecorded;
+          signals.autoMerge = plan.autoMerge;
+          signals.once = plan.once;
+        }
         result.latency.push({ number: pr.number, ...latency });
         result.totals[action] = (result.totals[action] ?? 0) + 1;
         const stalled = action === 'queued' && observedAt - latency.since >= stalledMs;
@@ -409,7 +611,7 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
             io.appendQueueLine(drainRow(repo, {
               number: pr.number, headSha: pr.headSha, mergeState: pr.mergeState,
               inMergeQueue: pr.inMergeQueue, author: pr.author, files: pr.files, filesTruncated: pr.filesTruncated,
-            }, key, 'merge conflict (DIRTY)', pr.filesTruncated || pr.files.some(securityPinnedPath)));
+            }, key, 'merge conflict (DIRTY)', isPrSecurityPinned(pr)));
             queueIds.add(key);
             state.drained[key] = now;
             result.drained.push(pr.number);
@@ -451,6 +653,13 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
         if (action === 'enqueue') { result.enqueued.push(pr.number); summary.enqueued++; }
         else { result.rebased.push(pr.number); summary.rebased++; }
         io.log(`MERGEQ_${action.toUpperCase()} ${repo}#${pr.number} head=${pr.headSha.slice(0, 7)}`);
+      }
+    }
+    if (!dryRun && pendingEvents.length > 0) {
+      try {
+        io.recordEvents?.(pendingEvents);
+      } catch {
+        io.log('MERGEQ_EVENTS_ERROR');
       }
     }
     io.log(`MERGEQ_CYCLE enqueued=${summary.enqueued} rebased=${summary.rebased} resolved=${summary.resolved} drained=${summary.drained} ` +

@@ -15,19 +15,32 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import { sampleHostStats } from '../drive/nodes/capacity.js';
+import { joinHintCommand } from '../drive/nodes/commands.js';
 import { readPoolConfig } from '../drive/nodes/pool-host.js';
-import { isHostStats, parseState, type HostStats, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
+import { NODE_OFFLINE_MS, nodeCanAcceptWork } from '../drive/nodes/router.js';
+import { isHostStats, isNodeCapacity, parseState, type HostStats, type NodeAuth, type NodeRecord, type NodesState } from '../drive/nodes/state.js';
+import { isVersionCap } from '../drive/nodes/phm-version.js';
+import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { aliasMatches } from './pool-reach.js';
+import { remoteLaneCap } from './unfed-market.js';
 import { sanitizeIdentityText, UNKNOWN } from './runtime-identity.js';
 import { defaultTailnetPeersDeps, readTailnetPeers, type TailnetPeers, type TailnetPeersDeps } from './tailnet-peers.js';
 
 type Unknown = typeof UNKNOWN;
 /** `local`/`pool-witness` are the authority on this disk; `pool-mirror` is the primary's evidence copy;
  * `none` means no pool exists here; `elsewhere` means the list lives on another computer. */
-export type NodesRegistrySource = 'local' | 'pool-witness' | 'pool-mirror' | 'none' | 'elsewhere';
-export interface NodesRegistry { source: NodesRegistrySource; state: NodesState | null; selfNode: string | null }
-export type NodeStateCode = 'ready' | 'busy' | 'held' | 'offline' | 'not-running' | 'unknown';
+type NodesRegistrySource = 'local' | 'pool-witness' | 'pool-mirror' | 'none' | 'elsewhere';
+/** This computer's node-pool enrollment details: the owner scope and SSH aliases a new computer joins through. */
+interface NodesPoolJoin { owner: string; primary: string; backup: string }
+export interface NodesRegistry {
+  source: NodesRegistrySource;
+  state: NodesState | null;
+  selfNode: string | null;
+  /** Pool enrollment details when this computer belongs to a node pool; null for the standalone registry. */
+  pool: NodesPoolJoin | null;
+}
+type NodeStateCode = 'ready' | 'busy' | 'held' | 'offline' | 'not-running' | 'unknown';
 
 export interface NodeRow {
   name: string;
@@ -45,6 +58,13 @@ export interface NodeRow {
   load: number | Unknown;
   cpuHeadroomPercent: number | Unknown;
   lanes: string[] | Unknown;
+  /** The gh-login verdict this computer's live sessions last reported — the
+   * join that advertised `gh` or a `--probe-auth` beat. 'ok' when any live
+   * session reports a working login, 'missing' when none does but a check
+   * ran and refused, 'unknown' when no live session has reported (never
+   * probed, or the check could not complete). Routing refuses gh jobs
+   * without 'ok', so this is the same fence planRoutes applies. */
+  auth: NodeAuth;
   /** IDs of jobs that computer holds a running claim on. */
   jobsRunning: string[] | Unknown;
   freeSlots: number | Unknown;
@@ -53,13 +73,17 @@ export interface NodeRow {
   state: string;
   /** True for this computer and any computer registered in the node list. False: seen on Tailscale only ("not joined"). */
   joined: boolean;
-  /** The one command that joins this computer; run it on that computer. Null once joined. */
+  /** The command that joins this computer to this computer's node pool; run it on that computer.
+   * Null once joined, and when this computer has no node pool for it to join. */
   joinCommand: string | null;
 }
-export const JOIN_COMMAND = 'phm node join';
+/** The enrollment command a new computer runs to join this pool; null when no pool is configured here. */
+function poolJoinCommand(pool: NodesPoolJoin | null): string | null {
+  return pool === null ? null : `phm node join --owner ${pool.owner} --primary ${pool.primary} --backup ${pool.backup}`;
+}
 export const NODES_SCHEMA = 'phantom.nodes-view.v1';
 /** A Phantom heartbeat older than this means the computer is offline. */
-export const HEARTBEAT_OFFLINE_MS = 5 * 60_000;
+const HEARTBEAT_OFFLINE_MS = 5 * 60_000;
 export interface NodesView {
   schema: typeof NODES_SCHEMA;
   schemaVersion: 1;
@@ -81,7 +105,23 @@ export interface NodesViewDeps {
 }
 
 /** A mirror older than this cannot prove a node stopped; its silence is unknown. */
-export const MIRROR_FRESH_MS = 120_000;
+const MIRROR_FRESH_MS = 120_000;
+
+/** Registry disk fallback shared by the pool and doctor reports. */
+export function registryDiskFree(registry: NodesRegistry | null, row: NodeRow, now: number): number | null {
+  const state = registry?.state;
+  if (!state || row.reachable === false || !Number.isFinite(now)) return null;
+  if (registry.source === 'pool-mirror' && (state.observedAt > now || now - state.observedAt > MIRROR_FRESH_MS)) return null;
+  const latest = state.nodes.flatMap(record => {
+    const stats = record.hostStats;
+    if (!nodeCanAcceptWork(record, now) || !isHostStats(stats) || stats.sampledAtMs <= 0 ||
+        stats.sampledAtMs > now || now - stats.sampledAtMs >= NODE_OFFLINE_MS) return [];
+    const matches = registry.source === 'local' ? row.isSelf
+      : aliasMatches(record.nodeId, row.name) || (record.capacity && aliasMatches(record.capacity.hostId, row.name));
+    return matches ? [stats] : [];
+  }).sort((a, b) => b.sampledAtMs - a.sampledAtMs)[0];
+  return latest?.diskFree ?? null;
+}
 const HELD_WORDS: Record<string, string> = {
   'memory-pressure': 'low memory', 'memory-unmeasured': 'memory not measured',
   'disk-pressure': 'low disk space', 'disk-unmeasured': 'disk not measured',
@@ -115,8 +155,25 @@ function headroom(stats: HostStats | undefined): Pick<NodeRow, 'freeMemoryBytes'
 
 interface Machine { name: string; isSelf: boolean; reachable: boolean | Unknown; lastSeen: string | Unknown; records: NodeRecord[] }
 
+/** The standalone rejoin for this computer's own expired session, from its newest record.
+ * With no record it is a first join, which needs no --node: join defaults the id to the hostname.
+ * A record restores the last advertised profile — owners, caps and slots — through the same
+ * hint a session-expired fix prints, so the suggested rejoin never silently downgrades the node.
+ * Every form ends in --watch: a bare join's session dies 30 s after its last beat, so the
+ * command that restores "Phantom running" must also hold the session live. */
+function standaloneRejoin(records: NodeRecord[]): string {
+  const rec = [...records].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
+  return rec ? joinHintCommand(rec.nodeId, rec, { watch: true }) : 'phm node join --owner <scope> --watch';
+}
+
+/** The lane view of a record's advertised caps. `phm-<version>` is the
+ * self-update build marker — observation metadata, not work a job can name —
+ * so it stays in `caps` for drift checks but never lists or matches as a
+ * lane here. */
+const laneCaps = (record: NodeRecord): string[] => (record.caps ?? []).filter(cap => !isVersionCap(cap));
+
 /** Pure join of the tailnet read, the registry snapshot and this computer's sample. */
-export function buildNodesView(
+function buildNodesView(
   peers: TailnetPeers, registry: NodesRegistry | null, local: { name: string; stats: HostStats | null },
   now: Date, options: { home?: string; timeZone?: string } = {},
 ): NodesView {
@@ -124,8 +181,9 @@ export function buildNodesView(
   const safe = (text: string) => sanitizeIdentityText(text, options.home ?? '').slice(0, 120);
   const reasons = [...peers.reasons];
   const state = registry?.state ?? null;
+  const enroll = poolJoinCommand(registry?.pool ?? null);
   if (!registry) reasons.push('node list unreadable; Phantom status unknown');
-  else if (registry.source === 'none') reasons.push('no node pool on this computer: run `phm node join` on each computer to pool them');
+  else if (registry.pool === null) reasons.push('no node pool on this computer: other computers cannot join its list (docs/NODES.md)');
   else if (registry.source === 'elsewhere') reasons.push('the node list lives on the pool primary: run `phm nodes` there');
   const mirrorStale = registry?.source === 'pool-mirror' && state !== null && nowMs - state.observedAt > MIRROR_FRESH_MS;
   if (mirrorStale) reasons.push(`pool mirror last updated ${clock(iso(state.observedAt), now, options.timeZone) ?? UNKNOWN}; newer node state unknown`);
@@ -136,9 +194,16 @@ export function buildNodesView(
     if (peer.name === UNKNOWN || MOBILE_OS.test(peer.os) || machines.some(m => m.name.toLowerCase() === peer.name.toLowerCase())) continue;
     machines.push({ name: peer.name, isSelf: false, reachable: peer.online, lastSeen: peer.online === true ? asOf : peer.lastSeen, records: [] });
   }
+  // The standalone registry (~/.ashlr/nodes) is single-host authority: every
+  // record in it is a node session on this computer, whatever id it joined
+  // under. Those records attach to this machine before any tailnet name is
+  // consulted, so a local id matching a peer's name cannot mark that peer
+  // as running Phantom — and this computer stops claiming it never joined.
+  const localRegistry = registry?.source === 'local';
   for (const record of state?.nodes ?? []) {
     const ids = [record.nodeId, record.capacity?.hostId].filter((id): id is string => typeof id === 'string');
-    let machine = machines.find(m => (m.isSelf && record.nodeId === registry?.selfNode) || ids.some(id => aliasMatches(id, m.name)));
+    let machine = localRegistry ? machines.find(m => m.isSelf)
+      : machines.find(m => (m.isSelf && record.nodeId === registry?.selfNode) || ids.some(id => aliasMatches(id, m.name)));
     if (!machine) {
       // Registered but not on the tailnet read: the heartbeat is the only sighting.
       machine = { name: safe(record.nodeId), isSelf: false, reachable: UNKNOWN, lastSeen: iso(record.heartbeatAt), records: [] };
@@ -147,10 +212,29 @@ export function buildNodesView(
     machine.records.push(record);
   }
 
+  /** The command that brings this computer's Phantom back, or nothing when none exists here.
+   * A pool member re-enrolls with bare `phm node join`; a computer new to the pool needs the
+   * full enrollment command. The standalone registry is single-host, so only this computer
+   * can rejoin it — and only with the node id and owner its expired session recorded. */
+  const rejoinWords = (machine: Machine): string => {
+    if (!registry) return '';
+    const cmd = registry.pool !== null
+      ? (machine.records.length ? 'phm node join' : enroll)
+      : machine.isSelf ? standaloneRejoin(machine.records) : null;
+    return cmd ? `: run \`${cmd}\` ${machine.isSelf ? 'here' : 'there'}` : '';
+  };
+
   const nodes = machines.map((machine): NodeRow => {
     const live = machine.records.filter(record => !mirrorStale && record.expiresAt > nowMs);
-    // Absence proves "not running" only where the list is authoritative and current.
-    const silenceKnown = state !== null ? !mirrorStale : machine.isSelf && registry?.source === 'none';
+    // Absence proves "not running" only where the registry could hold that
+    // machine's record and the list is authoritative and current. The
+    // standalone registry is single-host — every record in it is this
+    // computer's session — so a tailnet peer's silence there says nothing
+    // about whether its own Phantom runs; it stays unknown, the same answer
+    // the 'none' and 'elsewhere' sources give. Pool registries are the fleet
+    // roster and cover every machine.
+    const covered = registry?.source !== 'local' || machine.isSelf;
+    const silenceKnown = covered && (state !== null ? !mirrorStale : machine.isSelf && registry?.source === 'none');
     const phantom = live.length ? 'running' : silenceKnown ? 'not-running' : UNKNOWN;
     // A claim counts only while the session that took it can still act on it:
     // unexpired claim, unexpired record on this machine, same node and session.
@@ -159,12 +243,42 @@ export function buildNodesView(
       return job.state === 'running' && claim !== undefined && claim.expiresAt > nowMs &&
         live.some(record => record.nodeId === claim.nodeId && record.session === claim.session);
     }).map(job => job.id).sort();
-    const slots = live.length && live.every(record => record.slots !== undefined) && jobs !== UNKNOWN
-      ? Math.max(0, live.reduce((sum, record) => sum + (record.slots ?? 0), 0) - jobs.length) : UNKNOWN;
+    // Per-session running claims under the same liveness rule `jobs` applies.
+    const claimsOn = (record: NodeRecord): number => state === null || mirrorStale ? 0 : state.jobs.filter(job => {
+      const claim = job.claim;
+      return job.state === 'running' && claim !== undefined && claim.expiresAt > nowMs &&
+        claim.nodeId === record.nodeId && claim.session === record.session;
+    }).length;
+    let slots: number | Unknown;
+    if (!(live.length && live.every(record => record.slots !== undefined) && jobs !== UNKNOWN)) slots = UNKNOWN;
+    else if (localRegistry) {
+      // The standalone store is single-host authority: every live record is a
+      // session on this computer sharing one physical slot budget, so free
+      // slots are the tightest per-session remainder — the same rule pool
+      // workers on one hostId follow — never the sum of advertised bounds.
+      slots = Math.max(0, Math.min(...live.map(record => Math.max(0, (record.slots ?? 0) - claimsOn(record)))));
+    } else if (state?.pool === undefined) {
+      slots = Math.max(0, live.reduce((sum, record) => sum + (record.slots ?? 0), 0) - jobs.length);
+    } else {
+      // Pool workers on one physical host share a single measured slot budget:
+      // each session's advertised bound already includes that shared free
+      // space, so summing bounds counts the host's free slots once per session.
+      // Collapse records sharing a measured capacity hostId to the tightest
+      // remaining bound (slots minus that session's own claims); records with
+      // no sample keep their own advertised bound.
+      const byHost = new Map<string, number>();
+      let total = 0;
+      for (const record of live) {
+        const remaining = Math.max(0, (record.slots ?? 0) - claimsOn(record));
+        const hostId = isNodeCapacity(record.capacity) ? record.capacity.hostId : null;
+        if (hostId === null) total += remaining;
+        else byHost.set(hostId, Math.min(byHost.get(hostId) ?? remaining, remaining));
+      }
+      slots = Math.max(0, total + [...byHost.values()].reduce((sum, free) => sum + free, 0));
+    }
     const held = live.map(record => record.capacity?.held).find(Boolean);
     const newest = [...live].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
     const joined = machine.isSelf || machine.records.length > 0;
-    const where = machine.isSelf ? 'here' : 'there';
     const newestBeat = machine.records.reduce((max, record) => Math.max(max, record.heartbeatAt), Number.NEGATIVE_INFINITY);
     const heartbeatAgeSeconds = Number.isFinite(newestBeat) && Number.isFinite(nowMs) ? Math.max(0, Math.round((nowMs - newestBeat) / 1000)) : UNKNOWN;
     // A remote computer seen only through the registry, whose last heartbeat is over 5 minutes old, is offline.
@@ -182,7 +296,7 @@ export function buildNodesView(
       } else { stateCode = 'ready'; words = 'ready for work'; }
     } else if (phantom === 'not-running') {
       stateCode = machine.reachable === true ? 'not-running' : UNKNOWN;
-      words = machine.reachable === true ? `reachable but Phantom not running: run \`phm node join\` ${where}` : 'not seen on the network; Phantom not running';
+      words = machine.reachable === true ? `reachable but Phantom not running${rejoinWords(machine)}` : 'not seen on the network; Phantom not running';
     } else {
       stateCode = UNKNOWN;
       words = machine.reachable === true ? 'reachable; Phantom status unknown' : 'unknown';
@@ -190,22 +304,59 @@ export function buildNodesView(
     return {
       name: machine.name, isSelf: machine.isSelf, reachable: silent ? false : machine.reachable, lastSeen: machine.lastSeen, heartbeatAgeSeconds, phantom,
       ...headroom(machine.isSelf ? local.stats ?? undefined : newest?.hostStats),
-      lanes: machine.records.length ? [...new Set((live.length ? live : machine.records).flatMap(record => record.caps ?? []))].sort() : UNKNOWN,
+      lanes: machine.records.length ? [...new Set((live.length ? live : machine.records).flatMap(laneCaps))].sort() : UNKNOWN,
+      // The gh fence routing applies is per live session: one 'ok' session
+      // can take gh work even when a sibling session never probed, so the
+      // row reports 'ok' on any live ok, 'missing' when a check ran and
+      // refused but none passed, and 'unknown' when nothing live reported.
+      auth: live.some(record => record.auth === 'ok') ? 'ok'
+        : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
       jobsRunning: jobs, freeSlots: slots, stateCode, state: words,
-      joined, joinCommand: joined ? null : JOIN_COMMAND,
+      joined, joinCommand: joined ? null : enroll,
     };
   });
   nodes.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { schema: NODES_SCHEMA, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, reasons };
 }
 
-/** Require confirmed reachability, free slots and a live advertisement for the lane. */
-export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
-  return view.nodes.filter(node => node.stateCode === 'ready' && node.reachable === true
-    && typeof node.freeSlots === 'number' && node.freeSlots > 0 && node.lanes !== UNKNOWN && node.lanes.includes(lane));
+/** The oMLX cap family a node advertises for local-model work: `omlx` plus
+ * per-tier `omlx-<tier>` caps. The whitelist is LOCAL_MODEL_CAPS in
+ * local-runtime/omlx/models.ts — the same list the lane planner advertises
+ * from and the catalog calls "caps a node may advertise; anything else named
+ * omlx-* is not ours" — so a hand-typed `--caps omlx-typo` never counts as
+ * local-model readiness. Runner packs advertise as `pack:<name>`, which the
+ * prefix could never claim anyway. */
+
+/** True when an advertised node cap serves `lane`. Provider lanes share their
+ * cap name; `local-model` is the doctor/`--can-take` report name for the oMLX
+ * family the worker actually publishes, so it is served by `omlx` caps —
+ * never by the category name itself or a `pack:*` runner cap. */
+export function capServesLane(cap: string, lane: string): boolean {
+  return lane === 'local-model' ? isLocalModelCap(cap) : cap === lane;
 }
 
-export interface NodePlacement {
+/** The lane names a `--can-take`/placement query matches advertised caps
+ * under: the name itself plus the remote cap a market lane resolves to through
+ * the same remoteLaneCap map the claim bridge, `phm nodes plan` and the fleet
+ * resource plan share — so `codex-personal` finds the `codex` computers a
+ * codex-personal job would actually be offered to instead of answering "no
+ * computer" while the plan assigns it. A lane that only runs on this host or
+ * on an API key resolves to no remote cap and keeps the direct match only, and
+ * `local-model` keeps its oMLX-family match through capServesLane. */
+function canTakeLaneNames(lane: string): readonly string[] {
+  const remote = remoteLaneCap(lane);
+  return remote === null || remote === lane ? [lane] : [lane, remote];
+}
+
+/** Require confirmed reachability, free slots and a live advertisement for the lane. */
+export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
+  const names = canTakeLaneNames(lane);
+  return view.nodes.filter(node => node.stateCode === 'ready' && node.reachable === true
+    && typeof node.freeSlots === 'number' && node.freeSlots > 0 && node.lanes !== UNKNOWN
+    && node.lanes.some(cap => names.some(name => capServesLane(cap, name))));
+}
+
+interface NodePlacement {
   lane: string;
   node: string | null;
   target: 'remote' | 'local' | 'none';
@@ -242,16 +393,17 @@ export function readNodesView(deps: NodesViewDeps): NodesView {
 export function readNodesRegistry(): NodesRegistry {
   const config = readPoolConfig();
   const selfNode = config?.node ?? null;
-  if (config?.role === 'worker') return { source: 'elsewhere', state: null, selfNode };
+  const pool = config === null ? null : { owner: config.owner, primary: config.primary, backup: config.backup };
+  if (config?.role === 'worker') return { source: 'elsewhere', state: null, selfNode, pool };
   const [directory, file, source] = !config ? ['nodes', 'nodes.json', 'local'] as const
     : config.role === 'backup' ? ['node-pool', 'nodes.json', 'pool-witness'] as const
       : ['node-pool', 'primary-mirror.json', 'pool-mirror'] as const;
   const root = join(ashlrHome(), directory), path = join(root, file);
-  if (!existsSync(path)) return { source: config ? 'elsewhere' : 'none', state: null, selfNode };
+  if (!existsSync(path)) return { source: config ? 'elsewhere' : 'none', state: null, selfNode, pool };
   const limit = 16 * 1024 * 1024;
   const read = readStableRegularFile(path, { anchorPath: root, maxFileBytes: limit, remainingBytes: limit });
   if (!read.ok) throw new Error('Node list unreadable');
-  return { source, state: parseState(JSON.parse(read.text)), selfNode };
+  return { source, state: parseState(JSON.parse(read.text)), selfNode, pool };
 }
 
 export function defaultNodesViewDeps(): NodesViewDeps {

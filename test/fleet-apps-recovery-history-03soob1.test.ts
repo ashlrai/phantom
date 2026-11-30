@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, chmodSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -45,6 +45,18 @@ describe('fleet apps-history', () => {
     expect(next.hasMore).toBe(false);
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect((await run(['--root', dir, '--after', '5'])).output).toContain('"events":[]');
+  });
+  it('scans retained pages past a damaged row and reports the verified skipped count', async () => {
+    const dir = root();
+    append(dir, 1, observation);
+    // A malformed retained row is skipped and counted, never fatal.
+    const file = join(dir, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+    snapshot.rows.splice(1, 0, { cursor: 'x', receivedAt: 0, envelope: { id: 'broken' } });
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    const page = JSON.parse((await run(['--root', dir, '--json'])).output!);
+    expect(page).toMatchObject({ availability: 'available', skipped: 1, hasMore: false });
+    expect(page.events).toHaveLength(1);
   });
   it('handles empty, unavailable and invalid requests and registers the verb', async () => {
     const dir = root();

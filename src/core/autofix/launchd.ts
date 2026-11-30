@@ -12,13 +12,11 @@
  */
 import { join } from 'node:path';
 
-import { alreadyRecorded, ledgerLine, scrubText } from './guard.js';
+import { launchdRunsLedgerPath, ledgerLine, planOrSkip, safeReportToken, scrubText, skipIfRecorded } from './guard.js';
 import {
-  CRASH_THRESHOLD, FRESH_MS, HOUR_MS, OPERATOR_QUIET_MS, RESIDENT_LABEL, SAMPLE_GAP_MS,
+  CRASH_THRESHOLD, FRESH_MS, HOUR_MS, LAUNCHD_LABEL_RE, OPERATOR_QUIET_MS, RESIDENT_LABEL, SAMPLE_GAP_MS,
   type AutofixHost, type LaunchdJob, type LedgerLine, type RunsSample,
 } from './types.js';
-
-const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 
 export type CrashReason = 'active' | 'no-samples' | 'stale' | 'gap' | 'flat' | 'below-threshold';
 
@@ -31,11 +29,30 @@ export interface CrashAssessment {
   lastExitCode: number | null;
 }
 
-export function isAuthorityGoverned(job: { label: string; authorityGoverned?: boolean }): boolean {
+export function launchAgentsDir(host: AutofixHost): string {
+  return join(host.homeDir(), 'Library', 'LaunchAgents');
+}
+
+export function newestRollbackMtime(
+  host: AutofixHost,
+  label: string,
+  entries: readonly string[] = host.listDir(launchAgentsDir(host)),
+): number | null {
+  const dir = launchAgentsDir(host);
+  let rollback: number | null = null;
+  for (const name of entries) {
+    if (!name.includes('.rollback.') || !name.startsWith(label)) continue;
+    const mtime = host.statMtime(join(dir, name));
+    if (mtime !== null && (rollback === null || mtime > rollback)) rollback = mtime;
+  }
+  return rollback;
+}
+
+function isAuthorityGoverned(job: { label: string; authorityGoverned?: boolean }): boolean {
   return job.authorityGoverned === true || job.label === RESIDENT_LABEL;
 }
 
-export function parseLaunchctlPrint(text: string): { runs: number; lastExitCode: number | null; pid: number | null } | null {
+function parseLaunchctlPrint(text: string): { runs: number; lastExitCode: number | null; pid: number | null } | null {
   const runs = /^\s*runs\s*=\s*(\d+)\s*$/m.exec(text);
   if (!runs) return null;
   const exit = /^\s*last exit code\s*=\s*(-?\d+|\(never exited\)|never exited)\s*$/m.exec(text);
@@ -128,8 +145,7 @@ function serviceTarget(host: AutofixHost, job: LaunchdJob): string {
 }
 
 function rqPath(host: AutofixHost, label: string): string {
-  const safe = label.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80);
-  return join(host.runsDir(), 'ledger', 'rq', `RQ-AUTOFIX-LAUNCHD-${safe}.md`);
+  return join(host.runsDir(), 'ledger', 'rq', `RQ-AUTOFIX-LAUNCHD-${safeReportToken(label, 80)}.md`);
 }
 
 function writeRq(host: AutofixHost, label: string, body: string): string {
@@ -142,21 +158,17 @@ function rememberSample(host: AutofixHost, label: string, sample: RunsSample): v
   const line = JSON.stringify({
     label, atMs: sample.atMs, runs: sample.runs, lastExitCode: sample.lastExitCode, pid: sample.pid,
   });
-  host.appendFile(join(host.runsDir(), 'ledger', 'launchd-runs.jsonl'), `${line}\n`);
+  host.appendFile(launchdRunsLedgerPath(host.runsDir()), `${line}\n`);
 }
 
 function finish(ctx: FixContext, line: LedgerLine): LedgerLine {
-  const prior = alreadyRecorded(ctx.ledger, line);
-  if (prior && line.result !== 'dry-run') {
-    return ledgerLine(ctx.host.now().toISOString(), line.fixer, line.target, line.action, line.before, prior.after, 'skipped');
-  }
-  return line;
+  return skipIfRecorded(ctx.ledger, line) ?? line;
 }
 
 export function fixLaunchdCrashloop(job: LaunchdJob, ctx: FixContext): LedgerLine | null {
   const nowMs = ctx.host.now().getTime();
   const ts = new Date(nowMs).toISOString();
-  if (job.domain === 'system' || !LABEL_RE.test(job.label)) {
+  if (job.domain === 'system' || !LAUNCHD_LABEL_RE.test(job.label)) {
     return ledgerLine(ts, 'launchd-crashloop', job.label, 'refuse-domain', { domain: job.domain }, { disabled: job.disabled }, 'refused');
   }
   const target = serviceTarget(ctx.host, job);
@@ -219,8 +231,8 @@ export function fixLaunchdCrashloop(job: LaunchdJob, ctx: FixContext): LedgerLin
       const line = ledgerLine(ts, 'launchd-crashloop', job.label, 'refuse-disable', {
         ...before, admission: 'admitted',
       }, { disabled: false, bootedOut: false }, 'refused_admitted');
-      const prior = alreadyRecorded(ctx.ledger, line);
-      if (prior) return ledgerLine(ts, line.fixer, line.target, line.action, line.before, prior.after, 'skipped');
+      const skipped = skipIfRecorded(ctx.ledger, line);
+      if (skipped) return skipped;
       const path = writeRq(ctx.host, job.label, rqBody(job, rate, 'refused_admitted', status.stdout));
       return ledgerLine(ts, 'launchd-crashloop', job.label, 'refuse-disable', line.before, {
         disabled: false, bootedOut: false, rq: path,
@@ -228,16 +240,10 @@ export function fixLaunchdCrashloop(job: LaunchdJob, ctx: FixContext): LedgerLin
     }
   }
 
-  if (ctx.dryRun) {
-    return ledgerLine(ts, 'launchd-crashloop', job.label, 'disable-keepalive', before, {
-      disabled: true, bootedOut: true,
-    }, 'dry-run');
-  }
-  const planned = ledgerLine(ts, 'launchd-crashloop', job.label, 'disable-keepalive', before, {
+  const plan = planOrSkip(ctx, ts, 'launchd-crashloop', job.label, 'disable-keepalive', before, {
     disabled: true, bootedOut: true,
-  }, 'applied');
-  const prior = alreadyRecorded(ctx.ledger, planned);
-  if (prior) return ledgerLine(ts, planned.fixer, planned.target, planned.action, planned.before, prior.after, 'skipped');
+  });
+  if (plan.done) return plan.line;
 
   const disabled = ctx.host.exec(['launchctl', 'disable', target]);
   const booted = ctx.host.exec(['launchctl', 'bootout', target]);

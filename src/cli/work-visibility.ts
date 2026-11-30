@@ -5,7 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { listCoordination } from '../core/agents/claim-store.js';
-import { acquireWorkClaim, buildContextBrief, parseOpenWorkPulls, releaseWorkClaim, type OpenWorkPull } from '../core/agents/work-visibility.js';
+import { acquireWorkClaim, buildContextBrief, parseOpenWorkPulls, releaseWorkClaim, worldBriefBottlenecks, type OpenWorkPull } from '../core/agents/work-visibility.js';
 import { readWorldModel } from '../core/world/read.js';
 
 const CONTEXT_USAGE = `phm context --for-agent <lane> --json
@@ -53,7 +53,7 @@ export async function cmdAgentContext(args: string[], deps: {
     world: model as import('../core/world/types.js').WorldModel,
     claims,
     pulls: await readPulls(flag(args, '--pulls')),
-    bottlenecks: model.views?.observe.bottlenecks.top.map((item) => ({ id: item.id, metric: item.metric, value: item.value })) ?? [],
+    bottlenecks: worldBriefBottlenecks(model),
   });
   console.log(JSON.stringify(brief));
   return 0;

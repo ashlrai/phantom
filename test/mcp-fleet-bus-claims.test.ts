@@ -58,12 +58,18 @@ describe('fleet_bus_claims argument parsing', () => {
 
   it('maps every shared claim filter onto the list options', () => {
     expect(parseFleetBusClaimsArgs({
-      key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', origin: 'resource', jobs: true,
+      key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
+      contains: 'phantom', origin: 'resource', repo: 'AshlrAI/Phantom',
+      since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
+      job: 'RQ-9', jobs: true, limit: 25,
     })).toEqual({
-      key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', origin: 'resource', jobs: true,
+      key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
+      contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
+      since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
+      job: 'RQ-9', jobs: true, limit: 25,
     });
-    expect(parseFleetBusClaimsArgs({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false }))
-      .toEqual({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false });
+    expect(parseFleetBusClaimsArgs({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 }))
+      .toEqual({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 });
     for (const key of ['repo:ashlrai/phantom', 'pr:ashlrai/phantom#12', 'path:o/r:src/**']) {
       expect(parseFleetBusClaimsArgs({ key })).toEqual({ key });
     }
@@ -72,13 +78,26 @@ describe('fleet_bus_claims argument parsing', () => {
   it('rejects unknown keys, caller roots and malformed values before any read', () => {
     for (const bad of [
       { extra: 1 }, { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' },
-      { runsDir: '/tmp' }, { home: '/tmp' }, { limit: 5 },
+      { runsDir: '/tmp' }, { home: '/tmp' },
       { key: 'bogus' }, { key: 'path:ashlrai/phantom' }, { key: 'repo:not-a-repo' },
       { key: 'path:ashlrai/phantom:../escape' }, { key: 'queue:' }, { key: 5 }, { key: null },
       { owner: 'has space' }, { owner: '' }, { owner: 5 }, { owner: null },
+      { excludeOwner: 'has space' }, { excludeOwner: '' }, { excludeOwner: 5 }, { excludeOwner: null },
+      { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { origin: 'bogus' }, { origin: 'RESOURCE' }, { origin: 1 }, { origin: null },
+      { repo: 'not-a-repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: ' has space ' },
+      { repo: 5 }, { repo: null },
+      { since: 5 }, { since: 'bogus' }, { since: null }, { since: '' },
+      { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
+      { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
       { jobs: 'yes' }, { jobs: 1 }, { jobs: null },
+      { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ]) expect(parseFleetBusClaimsArgs(bad)).toBeNull();
+  });
+
+  it('accepts the page bound at its edges — the table row bound covers the whole live set', () => {
+    expect(parseFleetBusClaimsArgs({ limit: 1 })).toEqual({ limit: 1 });
+    expect(parseFleetBusClaimsArgs({ limit: 1024 })).toEqual({ limit: 1024 });
   });
 
   it('accepts owner labels up to the claim store bound', () => {
@@ -98,11 +117,17 @@ describe('fleet_bus_claims reader', () => {
       });
     };
     const result = await readFleetBusClaims(
-      { key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', origin: 'resource', jobs: true },
+      { key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
+        contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
+        since: 1_700_000_000_000, before: 1_900_000_000_000,
+        job: 'RQ-9', jobs: true, limit: 10 },
       { list },
     );
     expect(seen).toEqual([{
-      key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', origin: 'resource', jobs: true,
+      key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
+      contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
+      since: 1_700_000_000_000, before: 1_900_000_000_000,
+      job: 'RQ-9', jobs: true, limit: 10,
     }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -143,8 +168,15 @@ describe('fleet_bus_claims MCP tool', () => {
       properties: {
         key: { type: 'string' },
         owner: { type: 'string' },
+        excludeOwner: { type: 'string' },
+        contains: { type: 'string' },
         origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
+        repo: { type: 'string' },
+        since: { type: 'string' },
+        before: { type: 'string' },
+        job: { type: 'string' },
         jobs: { type: 'boolean' },
+        limit: { type: 'integer', minimum: 1, maximum: 1024 },
       },
       additionalProperties: false,
     });
@@ -152,8 +184,11 @@ describe('fleet_bus_claims MCP tool', () => {
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
-    [{ key: 'bogus' }], [{ owner: 'has space' }], [{ origin: 'bogus' }],
-    [{ jobs: 'yes' }], [{ extra: 1 }],
+    [{ key: 'bogus' }], [{ owner: 'has space' }], [{ origin: 'bogus' }], [{ repo: 'not-a-repo' }], [{ repo: 5 }],
+    [{ excludeOwner: 'has space' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
+    [{ since: 'bogus' }], [{ before: 5 }], [{ job: 'has space' }], [{ job: 5 }],
+    [{ jobs: 'yes' }], [{ limit: 0 }], [{ limit: 1.5 }], [{ limit: '5' }], [{ limit: 1025 }],
+    [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busClaims = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busClaims });
@@ -171,10 +206,16 @@ describe('fleet_bus_claims MCP tool', () => {
     const busClaims = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busClaims });
     const { parsed } = await callClaims(client, {
-      key: 'queue:RQ-9', owner: 'agent:worker', origin: 'team', jobs: true,
+      key: 'queue:RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other',
+      contains: 'phantom', origin: 'team', repo: 'AshlrAI/Phantom',
+      since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
+      job: 'RQ-9', jobs: true, limit: 7,
     });
     expect(busClaims).toHaveBeenCalledWith({
-      key: 'queue:RQ-9', owner: 'agent:worker', origin: 'team', jobs: true,
+      key: 'queue:RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other',
+      contains: 'phantom', origin: 'team', repo: 'ashlrai/phantom',
+      since: 1_800_000_000_000,
+      before: Date.parse('2026-06-01T00:00:00.000Z'), job: 'RQ-9', jobs: true, limit: 7,
     });
     expect(parsed).toEqual(payload);
     expect((parsed.claims as unknown[]).length).toBe(1);

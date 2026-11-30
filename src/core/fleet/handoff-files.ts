@@ -36,21 +36,34 @@ async function readBounded(path: string, failed: () => void): Promise<string | n
   } catch { failed(); return null; } finally { await file?.close().catch(failed); }
 }
 
-async function folderFiles(handoff: string, folder: string, failed: () => void, readDir: typeof readdir): Promise<HandoffFile[]> {
+interface FolderRead {
+  rows: HandoffFile[];
+  /** Eligible `.md` files found before the per-folder cap; `null` when the
+   * folder's file set could not be enumerated completely — a partial count
+   * is never passed off as the folder's total. */
+  matched: number | null;
+}
+
+async function folderFiles(handoff: string, folder: string, failed: () => void, readDir: typeof readdir): Promise<FolderRead> {
   const dir = join(handoff, folder);
   let picked: { name: string; stat: Stats }[];
+  let matched: number | null;
+  // An entry whose lstat fails may be an eligible file, so one failed stat
+  // makes this folder's matched count unknown rather than a floor.
+  let enumFailed = false;
   try {
     const entries = await readDir(dir, { withFileTypes: true });
-    picked = (await Promise.all(entries.map(async entry => {
+    const eligible = (await Promise.all(entries.map(async entry => {
       if (!entry.isFile() || !entry.name.endsWith('.md')) return null;
       try {
         const stat = await lstat(join(dir, entry.name));
         return stat.isFile() && stat.size <= MAX_BYTES ? { name: entry.name, stat } : null;
-      } catch { failed(); return null; }
+      } catch { failed(); enumFailed = true; return null; }
     }))).filter((row): row is { name: string; stat: Stats } => row !== null)
-      .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || a.name.localeCompare(b.name))
-      .slice(0, MAX_PER_FOLDER);
-  } catch { failed(); return []; }
+      .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || a.name.localeCompare(b.name));
+    picked = eligible.slice(0, MAX_PER_FOLDER);
+    matched = enumFailed ? null : eligible.length;
+  } catch { failed(); return { rows: [], matched: null }; }
   const rows = await Promise.all(picked.map(async ({ name, stat }) => {
     const content = await readBounded(join(dir, name), failed);
     if (content === null) return null;
@@ -58,12 +71,20 @@ async function folderFiles(handoff: string, folder: string, failed: () => void, 
       modifiedAt: stat.mtime.toISOString(),
       preview: scrubPrivateText(content).replace(/\s+/g, ' ').trim().slice(0, 240) };
   }));
-  return rows.filter((row): row is HandoffFile => row !== null);
+  return { rows: rows.filter((row): row is HandoffFile => row !== null), matched };
 }
 
 export interface HandoffReadResult {
   handoffs: HandoffFile[];
   state: 'complete' | 'absent' | 'unavailable' | 'partial';
+  /** Eligible `.md` files found before the per-folder cap and row reads —
+   * `matched = handoffs.length + omitted` whenever every folder enumerated
+   * cleanly; `null` while any folder's file set is unknown, never a floor
+   * passed off as a total. */
+  matched: number | null;
+  /** Matched files the page does not return: per-folder cap cuts plus failed
+   * row reads; `null` with `matched`. */
+  omitted: number | null;
 }
 
 export async function readHandoffFiles(
@@ -78,18 +99,29 @@ export async function readHandoffFiles(
     names = await readDir(handoff);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    return { handoffs: [], state: code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unavailable' };
+    // 'absent' is a verified-empty read (zero files is a fact); any other
+    // failure leaves the file set unknown, so coverage stays null.
+    return code === 'ENOENT' || code === 'ENOTDIR'
+      ? { handoffs: [], state: 'absent', matched: 0, omitted: 0 }
+      : { handoffs: [], state: 'unavailable', matched: null, omitted: null };
   }
+  // A name whose lstat fails may be a folder, so one failed stat makes the
+  // whole read's matched count unknown rather than a floor.
+  let enumFailed = false;
   const folders = (await Promise.all(names.map(async name => {
     if (!FOLDER_NAME.test(name)) return null;
     try {
       return (await lstat(join(handoff, name))).isDirectory() ? name : null;
-    } catch { failed(); return null; }
+    } catch { failed(); enumFailed = true; return null; }
   }))).filter((name): name is string => name !== null);
-  const rows = await Promise.all(folders.map(folder => folderFiles(handoff, folder, failed, readDir)));
-  const handoffs = rows.flat().sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)
+  const parts = await Promise.all(folders.map(folder => folderFiles(handoff, folder, failed, readDir)));
+  const handoffs = parts.flatMap(part => part.rows).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)
     || a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
-  return { handoffs, state: failure ? (handoffs.length ? 'partial' : 'unavailable') : 'complete' };
+  const matched = enumFailed || parts.some(part => part.matched === null)
+    ? null
+    : parts.reduce((total, part) => total + part.matched!, 0);
+  return { handoffs, state: failure ? (handoffs.length ? 'partial' : 'unavailable') : 'complete',
+    matched, omitted: matched === null ? null : matched - handoffs.length };
 }
 
 export async function listHandoffFiles(root?: string): Promise<HandoffFile[]> {

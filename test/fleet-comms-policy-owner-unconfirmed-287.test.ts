@@ -74,7 +74,7 @@ async function request(api: ApiModule) {
   } as unknown as ServerResponse;
   const handled = await api(
     { cfg: {}, allowDispatch: true } as VerseApiContext,
-    new PassThrough() as IncomingMessage,
+    new PassThrough() as unknown as IncomingMessage,
     res,
     VERSE_FLEET_COMMS_STATUS_PATH,
     'GET',
@@ -108,9 +108,12 @@ async function makeApi() {
     }),
     imessageAcks: async () => ({
       sourceState: 'ok' as const,
-      rows: [{ timestamp: '2026-11-13T19:00:00.000Z', rowid: 41, status: 'accepted' as const, delivery: 'recorded-not-sent' as const }],
+      rows: [{ timestamp: '2026-11-13T19:00:00.000Z', rowid: 41, status: 'accepted' as const, delivery: 'unknown' as const }],
       malformedRows: 0,
       deliveryProof: false as const,
+      matched: 1,
+      omitted: 0,
+      tailTruncated: false,
     }),
     teammateLatency: () => ({
       v: 1 as const, windowHours: 24, targetMinutes: 60, texts: 4, answered: 3, unanswered: 1, ignorable: 0,

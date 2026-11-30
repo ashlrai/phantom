@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdBusRecent } from '../src/cli/bus-recent.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
-import { BUS_RECENT_SCHEMA, formatBusRecentText, readBusRecent, type BusRecent } from '../src/core/fleet/bus-recent.js';
+import { BUS_RECENT_SCHEMA, buildBusRecent, formatBusRecentText, readBusRecent, type BusRecent } from '../src/core/fleet/bus-recent.js';
+import type { AgentsMessages } from '../src/core/fleet/agents-messages.js';
 
 const T0 = Date.UTC(2026, 10, 18, 12, 0, 0), NOW = T0 + 60_000;
 const roots: string[] = [];
@@ -25,7 +26,7 @@ const read = (root: string, since?: string, before?: string): BusRecent => {
 describe('phm bus recent', () => {
   it('an empty bus reads "No messages yet." with a schema id and an as_of time', () => {
     const none = read(store());
-    expect(none).toEqual({ schema: BUS_RECENT_SCHEMA, as_of: '2026-11-18T12:01:00.000Z', messages: [] });
+    expect(none).toEqual({ schema: BUS_RECENT_SCHEMA, as_of: '2026-11-18T12:01:00.000Z', messages: [], matched: 0, omitted: 0, skipped: 0 });
     expect(formatBusRecentText(none)).toBe('No messages yet.');
   });
 
@@ -33,7 +34,10 @@ describe('phm bus recent', () => {
     const busy = read(store([[T0, 'leader', 'claude', 'please look at the build'], [T0 + 1_000, 'claude', 'leader', 'on it?'], [T0 + 2_000, 'claude', 'RQ-ONE', 'start the docs']]));
     expect(busy.messages!.map(m => `${m.from}>${m.to}`)).toEqual(['claude>RQ-ONE', 'claude>leader', 'leader>claude']);
     expect(Object.keys(busy.messages![0]!)).toEqual(['at', 'from', 'to', 'kind', 'summary']);
-    expect(Object.keys(busy)).toEqual(['schema', 'as_of', 'messages']);
+    expect(Object.keys(busy)).toEqual(['schema', 'as_of', 'messages', 'matched', 'omitted', 'skipped']);
+    expect(busy.matched).toBe(3);
+    expect(busy.omitted).toBe(0);
+    expect(busy.skipped).toBe(0);
   });
 
   it('a message to an agent the map does not draw is still listed', () => {
@@ -77,8 +81,92 @@ describe('phm bus recent', () => {
     expect(job.ok && job.result.messages!.map(m => m.summary)).toEqual(['RQ-ONE-1 shipped']);
     const byId = readBusRecent({ id: 'm1' }, { root, now: () => NOW });
     expect(byId.ok && byId.result.messages!.map(m => m.summary)).toEqual(['on it?']);
+    // --to decides on the recipient's routing label.
+    const to = readBusRecent({ to: 'claude' }, { root, now: () => NOW });
+    expect(to.ok && to.result.messages!.map(m => m.summary)).toEqual(['please look at the build']);
+    const toLeader = readBusRecent({ to: 'leader' }, { root, now: () => NOW });
+    expect(toLeader.ok && toLeader.result.messages!.map(m => m.summary)).toEqual(['on it?']);
     expect(readBusRecent({ with: 'codex' }, { root, now: () => NOW }))
       .toEqual({ ok: false, error: '--with takes the other agent and needs --agent.' });
+  });
+
+  it('the body-kind filter keeps only bodies carrying that discriminator', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    post('k1', T0, { text: 'kindless mail' });
+    post('k2', T0 + 1_000, { kind: 'note', text: 'a note' });
+    post('k3', T0 + 2_000, { kind: 'work.post', jobId: 'RQ-BKR', title: 'ship it', repo: 'a/b',
+      provider: 'devin', claimKeys: ['repo:a/b'] });
+    const notes = readBusRecent({ bodyKind: 'note' }, { root, now: () => NOW });
+    expect(notes.ok && notes.result.messages!.map(m => m.summary)).toEqual(['a note']);
+    const posts = readBusRecent({ bodyKind: 'work.post' }, { root, now: () => NOW });
+    expect(posts.ok && posts.result.messages).toHaveLength(1);
+    // A discriminator no body carries is an honest empty page; a malformed
+    // value is refused like every other bus read's body-kind filter.
+    const none = readBusRecent({ bodyKind: 'wake' }, { root, now: () => NOW });
+    expect(none.ok && none.result.messages).toEqual([]);
+    expect(readBusRecent({ bodyKind: 'has space' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--body-kind takes a body kind (printable, 1-128 chars).' });
+  });
+
+  it('the result filter keeps only work.result receipts reporting that outcome', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    const receipt = (id: string, at: number, outcome: string) => post(id, at,
+      { kind: 'work.result', jobId: 'RQ-RES1', claimKey: 'job:RQ-RES1',
+        queueId: 'peer-work-0123456789abcdef0123456789abcdef',
+        receiptId: 'pw-0123456789abcdef0123456789abcdef', outcome });
+    receipt('w1', T0, 'failed');
+    receipt('w2', T0 + 1_000, 'complete');
+    post('rel1', T0 + 2_000, { kind: 'work.release', claimKey: 'job:RQ-RES1', token: 'tok-1', outcome: 'released' });
+    const failed = readBusRecent({ result: 'failed' }, { root, now: () => NOW });
+    expect(failed.ok && failed.result.messages!.map(m => m.summary)).toEqual(['failed']);
+    const complete = readBusRecent({ result: 'complete' }, { root, now: () => NOW });
+    expect(complete.ok && complete.result.messages!.map(m => m.summary)).toEqual(['complete']);
+    const none = readBusRecent({ result: 'admitted' }, { root, now: () => NOW });
+    expect(none.ok && none.result.messages).toEqual([]);
+    // An outcome outside the work-result vocabulary is a usage error, never
+    // a silent empty page — the same refusal the work feed's --result gives.
+    expect(readBusRecent({ result: 'released' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--result takes one of reserved, admitted, complete, failed.' });
+  });
+
+  it('reports the true filtered total as matched and counts damaged rows as skipped', () => {
+    const root = store([[T0, 'leader', 'claude', 'first'], [T0 + 1_000, 'claude', 'leader', 'second'], [T0 + 2_000, 'codex', 'claude', 'third']]);
+    // matched counts every filter-kept row, not only the listed page.
+    const all = read(root);
+    expect(all.matched).toBe(3);
+    const filtered = readBusRecent({ to: 'claude' }, { root, now: () => NOW });
+    expect(filtered.ok && filtered.result.matched).toBe(2);
+    expect(filtered.ok && filtered.result.messages).toHaveLength(2);
+    // A damaged retained row is skipped and counted, never silently dropped.
+    const file = join(root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8')) as { rows: unknown[] };
+    snapshot.rows.splice(1, 0, { cursor: 'x', receivedAt: T0, envelope: { id: 'broken' } });
+    writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+    const damaged = read(root);
+    expect(damaged.skipped).toBe(1);
+    expect(damaged.matched).toBe(3);
+    expect(damaged.messages).toHaveLength(3);
+    const text = formatBusRecentText(damaged);
+    expect(text).toContain('3 of 3 messages, newest first.');
+    expect(text).toContain('Skipped 1 damaged bus record.');
+  });
+
+  it('an unreadable bus reports matched null beside messages null — unknown, never an invented count', () => {
+    const unavailable: AgentsMessages = { schema: 'agents.messages.v1', version: 1,
+      generatedAt: new Date(NOW).toISOString(), since: new Date(T0).toISOString(),
+      source: 'unavailable', messages: null, pairs: null, matched: null, omitted: null, skipped: 2 };
+    const recent = buildBusRecent(new Date(NOW).toISOString(), unavailable);
+    expect(recent.messages).toBeNull();
+    expect(recent.matched).toBeNull();
+    expect(recent.omitted).toBeNull();
+    expect(recent.skipped).toBe(2);
+    expect(formatBusRecentText(recent)).toBe('Agent messages: unknown (the agent bus could not be read).');
   });
 
   it('the CLI: help exits 0, a bad flag exits 2', async () => {
@@ -89,5 +177,30 @@ describe('phm bus recent', () => {
     expect(await cmdBusRecent(['--since', '5m', '--since', '1h'], () => {}, () => {})).toBe(2);
     expect(await cmdBusRecent(['--kind', 'ask', '--kind', 'reply'], () => {}, () => {})).toBe(2);
     expect(await cmdBusRecent(['--from'], () => {}, () => {})).toBe(2);
+  });
+
+  it('the CLI --frame prints the digest as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const root = store([[T0, 'leader', 'claude', 'please look at the build'], [T0 + 1_000, 'claude', 'leader', 'on it?']]);
+    const options = { root, now: () => NOW };
+    const out: string[] = [], err: string[] = [];
+    // The human read is the bare framed block.
+    expect(await cmdBusRecent(['--frame', 'claude'], t => out.push(t), t => err.push(t), options)).toBe(0);
+    const block = out.join('\n');
+    expect(block).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).toContain('please look at the build');
+    expect(block).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+    expect(block).not.toContain('"schema"');
+    // --json carries the block as `framed` beside the full bus.recent.v1 projection.
+    const json: string[] = [];
+    expect(await cmdBusRecent(['--frame', 'grok', '--json'], t => json.push(t), t => err.push(t), options)).toBe(0);
+    const parsed = JSON.parse(json.join('\n')) as { schema: string; framed: string };
+    expect(parsed.schema).toBe('bus.recent.v1');
+    expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+    expect(parsed.framed).toContain('please look at the build');
+    // A bad cli or a repeated/missing value is a usage error before any store read.
+    expect(await cmdBusRecent(['--frame', 'gemini'], () => {}, t => err.push(t), options)).toBe(2);
+    expect(await cmdBusRecent(['--frame', 'claude', '--frame', 'grok'], () => {}, t => err.push(t), options)).toBe(2);
+    expect(await cmdBusRecent(['--frame'], () => {}, t => err.push(t), options)).toBe(2);
+    expect(await cmdBusRecent(['--frame', '--json'], () => {}, t => err.push(t), options)).toBe(2);
   });
 });
