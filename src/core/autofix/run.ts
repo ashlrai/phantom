@@ -51,7 +51,16 @@ function statusOf(lines: readonly LedgerLine[]): { status: IncidentStatusLine['s
   return { status: 'refused', reason: 'no-action' };
 }
 
-function closedIncident(line: IncidentStatusLine): boolean {
+/**
+ * `fixed` for a stuck draft only means a nudge was sent. While the incident file still exists
+ * the draft is still empty, so the incident reopens after a full stuck window and the fixer's own
+ * retry throttle decides whether to nudge again.
+ */
+function closedIncident(line: IncidentStatusLine, nowMs: number, stuckMs: number, fixer: string): boolean {
+  if (line.status === 'fixed' && fixer === 'release-stuck-draft') {
+    const at = Date.parse(line.ts);
+    return !Number.isFinite(at) || nowMs - at < stuckMs;
+  }
   if (line.status === 'fixed' || line.status === 'intentional') return true;
   return line.status === 'refused' && (line.reason === 'detect-only-security' || line.reason === 'unknown-prefix');
 }
@@ -92,7 +101,7 @@ export async function runAutofix(opts: RunAutofixOptions): Promise<RunAutofixRes
       continue;
     }
     const previous = terminalIncident(priorIncidents, parsed.key);
-    if (previous && closedIncident(previous)) continue;
+    if (previous && closedIncident(previous, opts.host.now().getTime(), stuckMs, parsed.fixer)) continue;
     const ts = opts.host.now().toISOString();
     if (parsed.fixer === 'autorun-hold') {
       const path = holdReportPath(opts.host.runsDir(), parsed.key);
