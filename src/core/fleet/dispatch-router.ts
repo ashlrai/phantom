@@ -663,6 +663,15 @@ export interface DispatchRouterContext {
   learnedPenalty?: Readonly<Record<string, number>>;
   /** One-line provenance the seat router appends to the decision's why/summary. */
   learningNote?: string;
+  /**
+   * Repo-scoped refinement of `learnedPenalty` (routing/learned-seat-
+   * evidence.ts): given the item's repo, the penalty pooled over that
+   * repo's own recorded cells for resources with enough attempts on it.
+   * `routeWorkItem` merges it over `learnedPenalty`, so a covered resource
+   * takes its repo record and everything else keeps the fleet-wide prior.
+   * Absent or returning undefined = the pooled map alone.
+   */
+  penaltyForRepo?: (repo: string) => Record<string, number> | undefined;
   nowMs: number;
   /** The standing policy in force this tick. */
   policy: Pick<EffectivePolicy, 'engines' | 'spend' | 'repos'>;
@@ -837,12 +846,20 @@ export function routeWorkItem(item: WorkItem, legacy: LegacyRoute, ctx: Dispatch
   }
 
   const request = routingRequestFor(item);
+  // The item's repo refines the pooled outcome record: a resource with
+  // enough recorded attempts on this repo takes its repo-scoped penalty,
+  // everything else keeps the fleet-wide prior. Undefined = no repo
+  // evidence, so the pooled map alone decides.
+  const repoPenalty = ctx.penaltyForRepo?.(repo);
+  const learnedPenalty = repoPenalty === undefined
+    ? ctx.learnedPenalty
+    : { ...ctx.learnedPenalty, ...repoPenalty };
   const decision = routeSeat(request, ctx.capacity, ctx.budget, {
     nowMs: ctx.nowMs,
     ...(ctx.weights ? { weights: ctx.weights } : {}),
     ...(ctx.scheduling ? { scheduling: ctx.scheduling } : {}),
     ...(ctx.advisorySeatId ? { advisorySeatId: ctx.advisorySeatId } : {}),
-    ...(ctx.learnedPenalty ? { learnedPenalty: ctx.learnedPenalty } : {}),
+    ...(learnedPenalty ? { learnedPenalty } : {}),
     ...(ctx.learningNote ? { learningNote: ctx.learningNote } : {}),
   });
   const extra: SeatExclusion[] = [];
