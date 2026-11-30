@@ -35,8 +35,6 @@ runs on two nodes.
   the claim expires. A lapsed leader lease whose recorded session still lives
   is pending renewal and still consumes capacity. Pull can route a fenced job
   again when its claim expires.
-  fenced by a rejoin or departure frees the node's slot and host budget at
-  once even though the job itself stays fenced until the claim expires.
   A leader change fences the previous token immediately. Both pull and direct
   leader assignment wait for the job's claim to expire before reassigning it.
 - **Handing a claim back.** A node that pulls a job it will not run releases
