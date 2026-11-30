@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lintRestockDocument } from '../src/core/portfolio/restock-lint.js';
 import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
-import { isSupplyIssue, planSupply, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
+import { isSupplyIssue, planSupply, readIssues, readRoadmap, readTodos } from '../src/core/fleet/supply.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -150,6 +150,90 @@ describe('fleet supply work', () => {
       }
       expect(emitted).toEqual([1, 1, 1]);
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  describe('readIssues gh fallback', () => {
+    const starterIssue = (n: number) => ({ title: `Starter ${n}`, number: n, labels: [{ name: 'good first issue' }] });
+    // The issue-search endpoint wraps each page in { total_count, items }.
+    const page = (items: unknown[]) => ({ total_count: items.length, incomplete_results: false, items });
+    const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const failingFetch = () => vi.fn(async () => new Response('rate limited', { status: 403 }));
+    const GH_PAGE_1 = 'search/issues?q=repo%3Aashlrai%2Fphantom%20is%3Aissue%20is%3Aopen&per_page=100&page=1';
+
+    it('serves the scan through gh api when the anonymous read is rate-limited', async () => {
+      const ghCalls: string[] = [];
+      const issues = await readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => { ghCalls.push(endpoint); return JSON.stringify(page([starterIssue(7)])); },
+      });
+      expect(issues).toEqual([{ title: 'Starter 7', source: 'GitHub issue #7' }]);
+      expect(ghCalls).toHaveLength(1);
+      expect(ghCalls[0]).toBe(GH_PAGE_1);
+    });
+
+    it('never calls gh while the anonymous read keeps working', async () => {
+      const ghApi = vi.fn(async () => { throw new Error('gh must not run'); });
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse(page([starterIssue(3)]))) as unknown as typeof fetch,
+        ghApi,
+      });
+      expect(issues).toEqual([{ title: 'Starter 3', source: 'GitHub issue #3' }]);
+      expect(ghApi).not.toHaveBeenCalled();
+    });
+
+    it('latches onto gh after the first anonymous failure instead of retrying fetch per page', async () => {
+      const fetchImpl = vi.fn()
+        .mockResolvedValueOnce(jsonResponse(page(Array.from({ length: 100 }, (_, i) => starterIssue(i + 1)))))
+        .mockResolvedValue(new Response('rate limited', { status: 403 }));
+      const ghCalls: string[] = [];
+      const issues = await readIssues({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => { ghCalls.push(endpoint); return JSON.stringify(page([starterIssue(500)])); },
+      });
+      // Page 1 anonymous (100 rows, full page), page 2 anonymous 403 then gh (1 row, short page stops the scan).
+      expect(issues).toHaveLength(101);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      expect(ghCalls).toEqual(['search/issues?q=repo%3Aashlrai%2Fphantom%20is%3Aissue%20is%3Aopen&per_page=100&page=2']);
+    });
+
+    it('keeps paging through gh when every anonymous page is refused', async () => {
+      const ghCalls: string[] = [];
+      const issues = await readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async (endpoint: string) => {
+          ghCalls.push(endpoint);
+          const pageNo = Number(/[?&]page=(\d+)/.exec(endpoint)![1]);
+          return JSON.stringify(page(pageNo === 1
+            ? Array.from({ length: 100 }, (_, i) => starterIssue(i + 1))
+            : [starterIssue(200)]));
+        },
+      });
+      expect(issues).toHaveLength(101);
+      expect(ghCalls).toHaveLength(2);
+      expect(ghCalls[1]).toContain('page=2');
+    });
+
+    it('propagates the failure when gh is absent or signed out too', async () => {
+      await expect(readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => { throw new Error('gh: not logged in'); },
+      })).rejects.toThrow('gh: not logged in');
+    });
+
+    it('rejects a payload without an items array as an invalid issues response', async () => {
+      await expect(readIssues({
+        fetchImpl: failingFetch() as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify({ message: 'Not Found' }),
+      })).rejects.toThrow('Invalid issues response');
+    });
+
+    it('falls back to gh on a malformed anonymous body as well as on HTTP errors', async () => {
+      const issues = await readIssues({
+        fetchImpl: (async () => jsonResponse({ message: 'bad' })) as unknown as typeof fetch,
+        ghApi: async () => JSON.stringify(page([starterIssue(9)])),
+      });
+      expect(issues).toEqual([{ title: 'Starter 9', source: 'GitHub issue #9' }]);
+    });
   });
 
   it('rejects malformed --flag=value spellings with the work usage', async () => {

@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { promisify } from 'node:util';
 
 export interface SupplyCandidate { title: string; source: string }
 export type SupplySource = { status: 'ok' | 'unknown'; count: number | null };
@@ -95,13 +97,79 @@ export function isSupplyIssue(issue: unknown): issue is { title: string; number:
   });
 }
 
-export async function readIssues(): Promise<SupplyCandidate[]> {
+const ISSUES_REPO = 'ashlrai/phantom';
+// The issue-search endpoint, not /repos/.../issues: that listing mixes pull
+// requests into the same pages, and this repo's open pull requests alone
+// exceed the ten-page scan bound, so the real issues were never reached.
+// `is:issue` keeps only issues, so a short page actually ends the scan. The
+// encoded q value is shared verbatim by the fetch URL and the `gh api`
+// endpoint — both transports decode it the same.
+const ISSUES_QUERY = `q=${encodeURIComponent(`repo:${ISSUES_REPO} is:issue is:open`)}`;
+const ISSUES_API = 'https://api.github.com/search/issues';
+const ISSUES_ENDPOINT = 'search/issues';
+const GH_TIMEOUT_MS = 15_000;
+const GH_MAX_BUFFER = 8 * 1024 * 1024;
+const execFileAsync = promisify(execFile);
+
+/**
+ * Transport seams for the open-issue scan. Tests substitute both; production
+ * uses the anonymous REST read and, only when that fails, an authenticated
+ * `gh api` call. The issue-search API meters anonymous callers per IP — far
+ * tighter than an authenticated token's budget and shared across every agent
+ * behind one NAT address — which is the failure this exists for. A machine
+ * with no gh, or a signed-out gh, fails the same way the anonymous read did:
+ * the source reports `unknown`, never a partial or fabricated count.
+ */
+export interface SupplyIssueScanDeps {
+  fetchImpl?: typeof fetch;
+  /** Runs `gh api <endpoint>` and resolves its stdout; rejects when gh is absent, signed out or the call fails. */
+  ghApi?: (endpoint: string) => Promise<string>;
+}
+
+/** The real gh path: one bounded `gh api` call whose stdout is the response body. */
+async function ghApiDefault(endpoint: string): Promise<string> {
+  const { stdout } = await execFileAsync('gh', ['api', endpoint], { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER });
+  return stdout;
+}
+
+/** The search response wraps its page in `{ total_count, incomplete_results, items }`. */
+function issueItems(data: unknown): unknown[] {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid issues response');
+  const items = (data as Record<string, unknown>)['items'];
+  if (!Array.isArray(items)) throw new Error('Invalid issues response');
+  return items;
+}
+
+/**
+ * One page of issue rows. The anonymous fetch stays the fast path; the
+ * first failure latches `anonymousDown` so later pages go straight to gh
+ * instead of spending a doomed request each. gh failure propagates — there is
+ * no third transport.
+ */
+async function issuePage(page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
+  const query = `${ISSUES_QUERY}&per_page=100&page=${page}`;
+  if (!anonymousDown.value) {
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(`${ISSUES_API}?${query}`, {
+        headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('GitHub issues unavailable');
+      return issueItems(await response.json());
+    } catch {
+      anonymousDown.value = true;
+    }
+  }
+  const ghApi = deps.ghApi ?? ghApiDefault;
+  return issueItems(JSON.parse(await ghApi(`${ISSUES_ENDPOINT}?${query}`)));
+}
+
+export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
+  const anonymousDown = { value: false };
   for (let page = 1; page <= 10; page++) {
-    const response = await fetch(`https://api.github.com/repos/ashlrai/phantom/issues?state=open&per_page=100&page=${page}`, { headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error('GitHub issues unavailable');
-    const data: unknown = await response.json();
-    if (!Array.isArray(data)) throw new Error('Invalid issues response');
+    const data = await issuePage(page, deps, anonymousDown);
     for (const issue of data) {
       if (isSupplyIssue(issue)) {
         results.push({ title: issue.title, source: `GitHub issue #${issue.number}` });

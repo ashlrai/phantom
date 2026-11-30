@@ -1601,7 +1601,12 @@ reports the requested count, emitted lines, gap and each source's status. An
 unavailable source is `unknown`;
 if the queue is unavailable — missing, unreadable or over the 32 MiB read
 bound — no lines are emitted because deduplication cannot
-be verified. GitHub reads are public and may be unavailable or incomplete.
+be verified. The issue scan reads open issues through the public issue-search
+API — pull requests are excluded server-side, so the repo's open PRs cannot
+push real issues past the scan bound — and may be unavailable or incomplete.
+When the anonymous read fails — most often the shared per-IP search quota —
+the scan retries each page through `gh api` under the machine's own GitHub
+login, and reports `unknown` only when both transports fail.
 Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
