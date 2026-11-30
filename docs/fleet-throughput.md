@@ -15,6 +15,10 @@ phm fleet stuck --json
 
 Flags: `--runs-dir <directory>`, `--events <file>`, `--ready <file>`, `--json`.
 Exit 1 means the event log could not be read.
+Exit 1 means the event log is unavailable; the count is unknown, not zero.
+The report only covers the log tail: a stuck job has at least two refusals or
+failures since its last launch and its latest event is within one hour of the
+newest log event.
 
 Main JSON fields:
 
@@ -48,6 +52,8 @@ Main JSON fields:
 - `window_hours`: the window that was counted.
 - `known`: `false` when the metrics file could not be read.
 - `launches`: total launches in the window.
+- `launches`: total launches in the window. When `known` is `false`, the
+  placeholder is 0, not a measured zero; this command still exits 0.
 - `families`, `lanes`, `tiers`: lists of rows, grouped by job family (the id
   without its cycle number; leader jobs are `leader`), by lane, and by tier.
 
@@ -80,6 +86,10 @@ Flags: an optional `<file>` (stdin if omitted), `--json`, and `--apply --out <di
 so use an empty directory.
 
 Never batched: P0, `tier=frontier`, FIXUP ids, `src=leader`, and lines without `size<=200`.
+so use an empty directory. A failed apply can leave a partial plan; choose a
+new empty directory to retry.
+
+Never batched: P0, `tier=frontier`, FIXUP ids, `src=leader`, and lines without a `size<=` declaration at or below 200.
 
 Main JSON fields:
 
