@@ -2466,6 +2466,21 @@
  *     same-digest rows dedupe as replays, truncated tails are stated
  *     as lower bounds, and items emit only for the fleet's own
  *     repository since the ledger describes this install's scanners;
+ *   - the resolution observer's own durable state: the pending-
+ *     observation checkpoint and latest run summary the per-tick
+ *     observer keeps at ~/.ashlr/fleet/resolution-observer.json and
+ *     resolution-observer-run.json — until now read only by
+ *     readResolutionObserverStatus behind `phm fleet status`, so
+ *     damaged durable files (every later run returns 'write-failed'
+ *     and witness recording silently stops) and a latest run whose
+ *     outcome sits in the status reader's failure vocabulary never
+ *     became work (resolutionObserverBacklogItems below). The
+ *     damaged cell emits the moment either file reads degraded; the
+ *     failing cell emits on a fresh in-window failure outcome since
+ *     the observer runs after every durable tick; missing files are
+ *     a clean never-ran state, both files are read once through the
+ *     writers' own bounded readers, and items emit only for the
+ *     fleet's own repository;
  *   - the incident pipeline ledger's recurring re-opened incidents,
  *     aged un-receipted criticals and contract-drifted rows: the
  *     { schema: 'incident.v1', entries, admissions } document
@@ -3655,6 +3670,7 @@ import { botHandoffBacklogItems } from './bot-handoff-backlog.js';
 import { installsBacklogItems } from './installs-backlog.js';
 import { runsHistoryBacklogItems } from './runs-history-backlog.js';
 import { resolutionWitnessBacklogItems } from './resolution-witness-backlog.js';
+import { resolutionObserverBacklogItems } from './resolution-observer-backlog.js';
 import { incidentLedgerBacklogItems } from './incident-ledger-backlog.js';
 import { jobCostBacklogItems } from './job-cost-backlog.js';
 import { workedLedgerBacklogItems } from './worked-ledger-backlog.js';
@@ -6924,6 +6940,25 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // since the ledger describes this install's scanners and carries no
   // repo column of its own.
   await feed('resolutionWitnessBacklogItems', () => resolutionWitnessBacklogItems({ repo }));
+
+  // Resolution observer state (~/.ashlr/fleet/resolution-observer.json
+  // and resolution-observer-run.json): the per-tick machinery that
+  // turns scanner-flagged 'present' objectives into verified
+  // self-resolution witnesses keeps a pending-observation checkpoint
+  // and a latest-run summary — until now read only by
+  // readResolutionObserverStatus behind `phm fleet status`, a
+  // point-in-time block nobody folds into work, so damaged durable
+  // state (every later run returns 'write-failed' and witness
+  // recording silently stops) and a latest run whose outcome sits in
+  // the status reader's own failure vocabulary never became backlog
+  // items (resolutionObserverBacklogItems below). The damaged cell
+  // emits the moment either file reads degraded; the failing cell
+  // emits on a fresh in-window failure outcome — the observer runs
+  // after every durable tick, so the newest run is the current verdict
+  // — while missing files are a clean never-ran state. Both files are
+  // read once through the writers' own bounded readers; items emit
+  // only for the fleet's own repository.
+  await feed('resolutionObserverBacklogItems', () => resolutionObserverBacklogItems({ repo }));
 
   // Incident pipeline ledger (<runs>/incidents/incidents.v1.json): the
   // incident.v1 state document ingestSignal and sendReceipts rewrite
