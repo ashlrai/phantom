@@ -52,6 +52,12 @@ Outside contributors and their agents work on a focused branch, run local checks
 - [FAQ](docs/FAQ.md) and [Glossary](docs/GLOSSARY.md): common questions and Phantom terms
 
 Clone upstream as `origin` (the verifier compares against `origin/master`) and push to your fork:
+Outside contributors and their agents use the same path as the fleet: one focused branch, local checks run once, a pull request from a fork, and the one required hosted check, `Merge Gate`.
+
+- [Contribute with an agent](docs/CONTRIBUTE-WITH-AN-AGENT.md): clone to auto-merge in eight steps; step 6 lists the jobs behind `Merge Gate` and which tests the fast gate picks from your diff, step 7 covers the merge queue, failures that are not yours and the protected paths that wait for the owner
+- [verify-changed reference](docs/verify-changed.md): each step, its environment variables and the pass record
+
+Clone upstream as `origin` (`verify-changed` diffs against `origin/master`) and push to your fork:
 
 ```sh
 git clone https://github.com/ashlrai/phantom.git && cd phantom
@@ -60,6 +66,8 @@ npm ci                                   # or npm run install:worktree for paral
 node scripts/verify-changed.mjs          # once, in the foreground
 HOME=$(mktemp -d) npm run test:ci -- test/<file>.test.ts # affected suites
 npm run check:docs                       # when docs changed, if not already checked
+npm run test:ci -- test/<file>.test.ts   # affected suites, isolated HOME
+npm run check:docs                       # when markdown changed
 git push fork <topic-branch>
 gh pr create --repo ashlrai/phantom --base master --head <you>:<topic-branch>
 ```
