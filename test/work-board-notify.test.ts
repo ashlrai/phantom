@@ -2,15 +2,17 @@
  * ASSIGNED with a named owner and claim receipt, BLOCKED naming its
  * dependency, VERIFIED citing a PR, head or test artifact. RUNNING and
  * RECEIVED never post; the durable JSONL ledger makes every
- * (itemId, to-state) pair once-only; a failed send writes nothing. All
+ * (itemId, to-state) pair once-only; a failed send writes no ledger row
+ * but is journaled to attempts.jsonl. All
  * fixtures are plainly fake and no real message ever leaves a sender:
  * channel senders are injected spies, and the one real transport
  * (postBusReply) lands only in the private tmp bus root. */
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appendBusInbox, listBusInboxAfter, type BusEnvelope } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import { postBusReply } from '../src/core/fleet/bus-reply-post.js';
 import { listWorkBoard } from '../src/core/comms/work-board.js';
@@ -18,7 +20,8 @@ import { collectBusWorkItemEvidence } from '../src/core/comms/work-item-bus-evid
 import { cmdFleetBoardNotify } from '../src/cli/fleet-board-notify.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import {
-  appendBoardNotifyLedger, boardNotifyLedgerKey, boardNotifyLedgerPath, boardNotifySnapshotPath,
+  appendBoardNotifyAttempts, appendBoardNotifyLedger, boardNotifyAttemptRow, boardNotifyAttemptRows,
+  boardNotifyAttemptsPath, boardNotifyLedgerKey, boardNotifyLedgerPath, boardNotifySnapshotPath,
   boardNoticeText, diffBoard, planNotifications, readBoardNotifySent, readBoardNotifySnapshot,
   sendNotifications, snapshotAfterSend, snapshotBoard, writeBoardNotifySnapshot,
   type BoardNotice, type BoardNotifyLedgerRow, type BoardSnapshotItem, type BoardTransition,
@@ -224,6 +227,96 @@ describe('durable state', () => {
   });
 });
 
+describe('attempt journal', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'board-notify-attempts-'));
+    chmodSync(dir, 0o700);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('boardNotifyAttemptRow bounds, scrubs and normalizes; unusable input yields null', () => {
+    const row = boardNotifyAttemptRow({
+      at: '2026-11-13T22:00:00.000Z', itemId: 'req-fake-1', state: 'BLOCKED',
+      channel: 'slack', thread: TS_A, stage: 'send', outcome: 'refused',
+      reason: 'thread-ref-unusable',
+    });
+    expect(row).toEqual({
+      v: 1, at: '2026-11-13T22:00:00.000Z', itemId: 'req-fake-1', state: 'BLOCKED',
+      channel: 'slack', thread: TS_A, stage: 'send', outcome: 'refused', reason: 'thread-ref-unusable',
+    });
+    expect(boardNotifyAttemptRow({
+      at: 'not-a-date', itemId: 'x', state: 'BLOCKED', channel: 'slack',
+      thread: null, stage: 'send', outcome: 'refused', reason: '',
+    })).toBeNull();
+    expect(boardNotifyAttemptRow({
+      at: AT, itemId: '  ', state: 'BLOCKED', channel: 'slack',
+      thread: null, stage: 'send', outcome: 'refused', reason: '',
+    })).toBeNull();
+    // Untrusted strings are scrubbed and capped before they are journaled.
+    const dirty = boardNotifyAttemptRow({
+      at: AT, itemId: 'req\nfake', state: 'BLOCKED', channel: 'sl ack',
+      thread: null, stage: 'send', outcome: 'refused',
+      reason: 'token 123456789:AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHHJ\nsecond line',
+    })!;
+    expect(dirty.itemId).toBe('req fake');
+    expect(dirty.channel).toBe('sl ack');
+    expect(dirty.reason).not.toContain('AAAABBBB');
+    expect(dirty.reason).not.toContain('\n');
+    expect(dirty.reason.length).toBeLessThanOrEqual(256);
+  });
+
+  it('boardNotifyAttemptRows journals plan drops and non-delivered sends only', () => {
+    const plan = planNotifications([
+      transition({ evidence: { asOf: AT, source: 'claim:none', owner: 'fake-owner' } }),
+      transition({ itemId: 'req-fake-2', to: 'BLOCKED', evidence: { asOf: AT, source: 's', dependency: 'fake-dep' } }),
+    ], new Set());
+    expect(plan.dropped).toHaveLength(1);
+    expect(plan.notices).toHaveLength(1);
+    const results = [
+      { notice: plan.notices[0]!, status: 'sent' as const },
+      { notice: plan.notices[0]!, status: 'duplicate' as const },
+      { notice: plan.notices[0]!, status: 'refused' as const, reason: 'unmapped-channel' },
+      { notice: plan.notices[0]!, status: 'unavailable' as const },
+      { notice: plan.notices[0]!, status: 'no-sender' as const, reason: 'no sender for channel slack' },
+    ];
+    const rows = boardNotifyAttemptRows(plan, results, AT);
+    // 'sent' and 'duplicate' are durable receipts sent.jsonl owns — never journaled.
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({
+      stage: 'plan', outcome: 'drop', itemId: 'req-fake-1', state: 'ASSIGNED',
+      channel: 'slack', thread: TS_A,
+      reason: 'ASSIGNED dropped: no durable claim receipt',
+    });
+    expect(rows.slice(1).map(r => `${r.stage}:${r.outcome}`)).toEqual([
+      'send:refused', 'send:unavailable', 'send:no-sender']);
+    expect(rows[1]).toMatchObject({ itemId: 'req-fake-2', state: 'BLOCKED', channel: 'slack', thread: TS_A, reason: 'unmapped-channel' });
+    expect(rows[2]!.reason).toBe('');
+  });
+
+  it('appendBoardNotifyAttempts writes private JSONL, creates the dir, and never throws', () => {
+    const path = boardNotifyAttemptsPath(dir);
+    expect(existsSync(path)).toBe(false);
+    // Empty input writes nothing.
+    expect(appendBoardNotifyAttempts(dir, [])).toEqual({ ok: true });
+    expect(existsSync(path)).toBe(false);
+    const row = boardNotifyAttemptRow({
+      at: AT, itemId: 'req-fake-1', state: 'BLOCKED', channel: 'slack',
+      thread: TS_A, stage: 'send', outcome: 'refused', reason: 'unmapped-channel',
+    })!;
+    expect(appendBoardNotifyAttempts(dir, [row, row])).toEqual({ ok: true });
+    const lines = readFileSync(path, 'utf8').trim().split('\n');
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ v: 1, stage: 'send', outcome: 'refused' });
+    // A second append adds a line; a non-directory state dir reports ok:false.
+    expect(appendBoardNotifyAttempts(dir, [row])).toEqual({ ok: true });
+    expect(readFileSync(path, 'utf8').trim().split('\n')).toHaveLength(3);
+    const file = join(dir, 'not-a-dir');
+    writeFileSync(file, 'x');
+    expect(appendBoardNotifyAttempts(file, [row])).toEqual({ ok: false });
+  });
+});
+
 describe('boardNoticeText', () => {
   it('renders the required one-line shape', () => {
     expect(boardNoticeText('VERIFIED', 'req-fake-9', '2026-11-14T01:00:00.000Z', 'PR #5555', 'bus-reply:rb-1'))
@@ -345,6 +438,60 @@ describe('cmdFleetBoardNotify on real durable stores', { timeout: 60_000 }, () =
     expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
     expect(lastJson(log)).toMatchObject({ status: 'completed', planned: 1, sent: 1 });
     expect(slack).toHaveBeenCalledTimes(1);
+  });
+
+  it('journals failed sends and plan drops to attempts.jsonl beside the ledger', async () => {
+    post(slackRequest('slack-order-7', TS_A));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const attemptsPath = boardNotifyAttemptsPath(dir);
+    // Baseline and dry-run passes attempt nothing — no journal rows.
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack: vi.fn() }, now: () => now })).toBe(0);
+    expect(existsSync(attemptsPath)).toBe(false);
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--dry-run', '--json'], { senders: { slack: vi.fn() }, now: () => now })).toBe(0);
+    expect(existsSync(attemptsPath)).toBe(false);
+
+    now += 60_000;
+    expect(postBusReply('slack-order-7', 'fake-blocked-7', { blocked: { dependency: 'fake-dep-7' } },
+      { root, now: () => now }).outcome).toBe('posted');
+
+    // A refusing sender: the send fails, the pass still exits 0, the
+    // outcome is journaled, and sent.jsonl records nothing for it.
+    const slack = vi.fn().mockResolvedValue({ status: 'refused', reason: 'unmapped-channel' });
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
+    expect(lastJson(log)).toMatchObject({ status: 'completed', sent: 0, attemptJournal: 'ok' });
+    const readRows = () => readFileSync(attemptsPath, 'utf8').trim().split('\n').map(l => JSON.parse(l) as Record<string, unknown>);
+    expect(readRows()).toHaveLength(1);
+    expect(readRows()[0]).toMatchObject({
+      v: 1, stage: 'send', outcome: 'refused', reason: 'unmapped-channel',
+      itemId: 'slack-order-7', state: 'BLOCKED', channel: 'slack', thread: TS_A,
+    });
+    expect([...readBoardNotifySent(boardNotifyLedgerPath(dir))!].some(k => k.includes('slack-order-7'))).toBe(false);
+
+    // The failed send stays pending: the next pass retries and journals again.
+    now += 60_000;
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
+    expect(readRows()).toHaveLength(2);
+    expect(readRows()[1]).toMatchObject({ stage: 'send', outcome: 'refused', itemId: 'slack-order-7' });
+
+    // A legacy (delta-less) sent row fences re-entry: the planner drops
+    // the retried transition as already-notified, and that plan drop is
+    // journaled too — the dedupe itself leaves a durable trace.
+    writeFileSync(boardNotifyLedgerPath(dir), `${JSON.stringify({
+      v: 1, at: new Date(now).toISOString(), itemId: 'slack-order-7', state: 'BLOCKED',
+      channel: 'slack', thread: TS_A, receipt: 'fake-legacy-receipt',
+    })}\n`);
+    now += 60_000;
+    expect(await cmdFleetBoardNotify(['--root', root, '--state-dir', dir, '--json'], { senders: { slack }, now: () => now })).toBe(0);
+    const fenced = lastJson(log);
+    expect(fenced).toMatchObject({ status: 'completed', planned: 0 });
+    expect(fenced.dropped).toHaveLength(1);
+    const rows = readRows();
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toMatchObject({
+      stage: 'plan', outcome: 'drop', itemId: 'slack-order-7', state: 'BLOCKED',
+      channel: 'slack', thread: TS_A, reason: 'BLOCKED dropped: already notified',
+    });
+    expect(slack).toHaveBeenCalledTimes(2);
   });
 
   it('exits 2 on bad flags and prints nothing on stdout', async () => {

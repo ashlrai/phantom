@@ -21,7 +21,8 @@ export function summarizeWorkBoard(board: WorkBoardResult, now: Date): string[] 
   const counts = Object.fromEntries(ORDER.map(state => [state, 0])) as Record<WorkItemState, number>;
   for (const item of board.items) counts[item.state]++;
   const head = `Work items as of ${clock(now)} ET: ${ORDER.map(state => `${counts[state]} ${state}`).join(', ')}`
-    + (board.truncated ? ' (latest only)' : '');
+    + (board.truncated ? ' (latest only)' : '')
+    + (board.skipped !== undefined && board.skipped > 0 ? ' (some inbox rows damaged)' : '');
   const attention = [
     ...board.items.filter(item => item.state === 'BLOCKED'),
     ...board.items.filter(item => item.state === 'RECEIVED' && item.missing.includes('named owner')),

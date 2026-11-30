@@ -34,8 +34,8 @@ afterEach(() => { vi.restoreAllMocks(); rmSync(home, { recursive: true, force: t
 async function invoke(args: string[], load = () => bus) {
   stdout.mockClear(); stderr.mockClear();
   const code = await cmdBus(args, load);
-  const lines = stdout.mock.calls.map(call => String(call[0]));
-  return { code, lines, error: stderr.mock.calls.map(call => String(call[0])).join('\n') };
+  const lines = stdout.mock.calls.map((call: unknown[]) => String(call[0]));
+  return { code, lines, error: stderr.mock.calls.map((call: unknown[]) => String(call[0])).join('\n') };
 }
 async function json(args: string[], load = () => bus) {
   const result = await invoke([...args, '--json'], load);
@@ -231,6 +231,28 @@ describe('phm bus inbox read filters', () => {
     expect(ids(excluded.value)).toEqual(['via-other']);
   });
 
+  it('keeps only the peer→to leg of the named exchange for --with', async () => {
+    const registered = registerAgentIdentity({ handle: 'peerbot', aliases: ['old-peerbot'] });
+    expect(registered.status).toBe('created');
+    bus.send(envelope({ id: 'peer-handle', from: 'agent:peerbot', priority: 'P0' }));
+    bus.send(envelope({ id: 'peer-alias', from: 'old-peerbot' }));
+    bus.send(envelope({ id: 'other-sender', from: 'other' }));
+    bus.send(envelope({ id: 'peer-other-box', from: 'agent:peerbot', to: 'other' }));
+    // --with resolves the peer through the registry like --from: every label
+    // of the identity matches, and only this mailbox's pending rows list —
+    // the agent→peer leg lives in the peer's own mailbox, never here.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot'])).value).sort())
+      .toEqual(['peer-alias', 'peer-handle']);
+    // An unresolvable peer ref keeps exact-label matching: no identity named 'carol' exists.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'carol'])).value)).toEqual([]);
+    // The peer's mail to a different recipient never enters this mailbox's page.
+    expect(ids((await json(['inbox', '--to', 'other', '--with', 'peerbot'])).value)).toEqual(['peer-other-box']);
+    // The exchange filter composes with the sender and band filters like every other flag.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot', '--exclude-from', 'peerbot'])).value)).toEqual([]);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot', '--priority', 'P0'])).value)).toEqual(['peer-handle']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--with', 'peerbot', '--from', 'other'])).value)).toEqual([]);
+  });
+
   it('keeps mail inside the [since, before) acceptance-time window', async () => {
     // ttl outlives the whole window so expiry never masquerades as a filter miss.
     const live = { ttl: 86_400_000 };
@@ -269,6 +291,25 @@ describe('phm bus inbox read filters', () => {
     expect(ids((await json(['inbox', '--to', 'fleet', '--contains', 'nomatch'])).value)).toEqual([]);
   });
 
+  it('keeps only mail whose group address carries the exact topic component', async () => {
+    bus.send(envelope({ id: 'topic-work', to: 'group:general:work' }));
+    // --topic reads the to label's own topic component through the shared
+    // groupAddressTopicOf parse: the same topic keeps the mail, another topic
+    // or a non-group to drops it, and --channel composes into room AND topic.
+    expect(ids((await json(['inbox', '--to', 'group:general:work', '--topic', 'work'])).value)).toEqual(['topic-work']);
+    expect(ids((await json(['inbox', '--to', 'group:general:work', '--topic', 'alerts'])).value)).toEqual([]);
+    expect(ids((await json(['inbox', '--to', 'group:general:work', '--channel', 'general', '--topic', 'work'])).value)).toEqual(['topic-work']);
+    expect(ids((await json(['inbox', '--to', 'group:general:work', '--channel', 'alerts', '--topic', 'work'])).value)).toEqual([]);
+    // A bare room label, a deeper group label and a plain label carry no
+    // well-formed topic component, so --topic never matches them.
+    bus.send(envelope({ id: 'bare-room', to: 'group:general' }));
+    bus.send(envelope({ id: 'deep-label', to: 'group:general:work:extra' }));
+    bus.send(envelope({ id: 'plain', to: 'fleet' }));
+    for (const to of ['group:general', 'group:general:work:extra', 'fleet']) {
+      expect(ids((await json(['inbox', '--to', to, '--topic', 'work'])).value)).toEqual([]);
+    }
+  });
+
   it('keeps only the envelope whose own id is strictly equal', async () => {
     bus.send(envelope({ id: 'want-me' }));
     bus.send(envelope({ id: 'want-me-too' }));
@@ -300,6 +341,21 @@ describe('phm bus inbox read filters', () => {
     expect(ids((await json(['inbox', '--to', 'fleet', '--body-kind', 'missing'])).value)).toEqual([]);
   });
 
+  it('keeps only work.result mail reporting the requested outcome', async () => {
+    bus.send(envelope({ id: 'result-failed', body: { kind: 'work.result', outcome: 'failed' } }));
+    bus.send(envelope({ id: 'result-complete', body: { kind: 'work.result', outcome: 'complete' } }));
+    bus.send(envelope({ id: 'result-no-outcome', body: { kind: 'work.result' } }));
+    bus.send(envelope({ id: 'release', body: { kind: 'work.release', outcome: 'released' } }));
+    bus.send(envelope({ id: 'note', body: { kind: 'note', text: 'failed but not a result' } }));
+    expect(ids((await json(['inbox', '--to', 'fleet', '--result', 'failed'])).value)).toEqual(['result-failed']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--result', 'complete'])).value)).toEqual(['result-complete']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--result', 'reserved'])).value)).toEqual([]);
+    // The match is kind-scoped and exact: a work.release body's own outcome,
+    // a work.result carrying no outcome and every other body kind never
+    // match, so "which leftover mail reports failed" is one filtered read.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--result', 'admitted'])).value)).toEqual([]);
+  });
+
   it('ANDs every supplied filter and keeps hasMore honest about the filtered set', async () => {
     bus.send(envelope({ id: 'hit', from: 'alice', priority: 'P0', body: { kind: 'note', thread: 'job:RQ-9', text: 'needle here' } }));
     bus.send(envelope({ id: 'miss-priority', from: 'alice', priority: 'P2', body: { kind: 'note', thread: 'job:RQ-9', text: 'needle here' } }));
@@ -311,6 +367,56 @@ describe('phm bus inbox read filters', () => {
     expect(result.value.hasMore).toBe(false);
   });
 
+  it('frames the pending page as bounded untrusted data and reports it in JSON', async () => {
+    await json(sendArgs);
+    const framed = await invoke(['inbox', '--to', 'fleet', '--frame', 'claude']);
+    expect(framed.code).toBe(0);
+    expect(framed.lines).toHaveLength(1);
+    const text = framed.lines[0]!;
+    expect(text).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    expect(text).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+    expect(text).toContain('[P2 id=');
+    expect(text).toContain('from codex-cmp to fleet');
+    const asJson = await json(['inbox', '--to', 'fleet', '--frame=devin']);
+    expect(asJson.code).toBe(0);
+    expect(asJson.value.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    expect(asJson.value.framed).toContain('END UNTRUSTED AGENT BUS MESSAGES');
+    expect(asJson.value.messages).toHaveLength(1);
+    expect(asJson.value.hasMore).toBe(false);
+    await json(['ack', (await json(['inbox', '--to', 'fleet'])).value.messages[0].id, '--to', 'fleet']);
+    const empty = await invoke(['inbox', '--to', 'fleet', '--frame', 'grok']);
+    expect(empty.lines[0]!.split('\n')).toHaveLength(2);
+  });
+
+  it('reports matched, the true filtered pending total, only when asked', async () => {
+    bus.send(envelope({ id: 'urgent', priority: 'P0' }));
+    time++;
+    bus.send(envelope({ id: 'urgent-later', priority: 'P0' }));
+    bus.send(envelope({ id: 'normal', priority: 'P2' }));
+    // Without the flag the page is byte-identical to before: no matched field.
+    const plain = await json(['inbox', '--to', 'fleet', '--priority', 'P0']);
+    expect(Object.keys(plain.value).sort()).toEqual(['hasMore', 'messages', 'ok']);
+    // --matched counts the whole filtered pending set even when the page truncates.
+    const limited = await json(['inbox', '--to', 'fleet', '--priority', 'P0', '--limit', '1', '--matched']);
+    expect(limited.value.matched).toBe(2);
+    expect(limited.value.hasMore).toBe(true);
+    expect(limited.value.messages.map((m: BusEnvelope) => m.id)).toEqual(['urgent']);
+    const all = await json(['inbox', '--to', 'fleet', '--matched']);
+    expect(all.value.matched).toBe(3);
+    const none = await json(['inbox', '--to', 'fleet', '--priority', 'P1', '--matched']);
+    expect(none.value).toEqual({ ok: true, hasMore: false, messages: [], matched: 0 });
+    const human = await invoke(['inbox', '--to', 'fleet', '--priority', 'P0', '--limit', '1', '--matched']);
+    expect(human.lines[0]).toContain('matched 2');
+    expect(human.lines[0]).toContain('More pending messages');
+    const framed = await json(['inbox', '--to', 'fleet', '--matched', '--frame', 'claude']);
+    expect(framed.value.matched).toBe(3);
+    expect(framed.value.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESSAGES');
+    // The store reports the same count through its own report flag.
+    expect(bus.inbox('fleet', 1, undefined, { matched: true }).matched).toBe(3);
+    expect(bus.inbox('fleet', 1, undefined, { matched: false }).matched).toBeUndefined();
+    expect(bus.inbox('fleet').matched).toBeUndefined();
+  });
+
   it('rejects malformed filter values before loading the store', async () => {
     const load = vi.fn(() => bus);
     for (const args of [
@@ -319,12 +425,31 @@ describe('phm bus inbox read filters', () => {
       ['inbox', '--to', 'fleet', '--before', 'not-a-time'],
       ['inbox', '--to', 'fleet', '--contains', '   '],
       ['inbox', '--to', 'fleet', '--channel', 'Bad Channel'],
+      ['inbox', '--to', 'fleet', '--topic', 'Bad Topic'],
+      ['inbox', '--to', 'fleet', '--topic', ''],
+      ['inbox', '--to', 'fleet', '--topic='],
       ['inbox', '--to', 'fleet', '--job', 'two words'],
       ['inbox', '--to', 'fleet', '--from', ''],
+      ['inbox', '--to', 'fleet', '--with', ''],
+      ['inbox', '--to', 'fleet', '--with='],
+      ['inbox', '--to', 'fleet', '--with', 'two words'],
+      ['inbox', '--to', 'fleet', '--with'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--with', 'peer'],
+      ['ack', 'a', '--to', 'fleet', '--with', 'peer'],
       ['inbox', '--to', 'fleet', '--in-reply-to', 'has space'],
       ['inbox', '--to', 'fleet', '--id', 'has space'],
       ['inbox', '--to', 'fleet', '--id='],
       ['inbox', '--to', 'fleet', '--body-kind', 'two words'],
+      ['inbox', '--to', 'fleet', '--result', 'bogus'],
+      ['inbox', '--to', 'fleet', '--result', 'Failed'],
+      ['inbox', '--to', 'fleet', '--frame', 'bogus'],
+      ['inbox', '--to', 'fleet', '--frame='],
+      ['inbox', '--to', 'fleet', '--matched', '--matched'],
+      ['inbox', '--to', 'fleet', '--matched=true'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--frame', 'claude'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--matched'],
+      ['ack', 'a', '--to', 'fleet', '--frame', 'claude'],
+      ['ack', 'a', '--to', 'fleet', '--matched'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--priority', 'P0', '--contains', 'x'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--body-kind', 'note'],
       ['ack', 'a', '--to', 'fleet', '--since', '1h'],

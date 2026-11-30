@@ -5,6 +5,7 @@ import { readFleetStartStatus } from '../core/fleet/admission-status.js';
 import { fleetAdmissionVerdict } from '../core/fleet/admission-verdict.js';
 import { laneLaunchTarget } from '../core/fleet/lane-launch-target.js';
 import { parseAdmissionCtl, type LoadAdmission } from '../core/fleet/load-owners.js';
+import { queueStatusFailureMessage, readQueueStatusDocument, type QueueStatusFailure } from '../core/fleet/queue-status-read.js';
 import { readJobsTail } from '../core/fleet/report-ledger.js';
 import { settleAdvice } from '../core/fleet/settle-advice.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
@@ -63,7 +64,7 @@ A lane is blocked by the global cap when it has queued work, is under its launch
 --details exits 1 when any such lane has ${FLEET_ADMISSION_RED_QUEUED} or more queued.
 Other waits: ashlr fleet lane-idle.`;
 
-const UNREADABLE = 'Queue status is unreadable or invalid.';
+const COMMAND = 'phm fleet admission';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid status');
@@ -206,20 +207,28 @@ export async function cmdFleetAdmission(
     console.log(args.includes('--json') ? JSON.stringify(report) : report.summary);
     return report.state === 'unknown' ? 2 : report.state === 'open' ? 0 : 1;
   }
+  const read = reader ?? (async (path: string) => path.endsWith('fleet-controller.jsonl')
+    ? (await readJobsTail(path)).text ?? '' : readFile(path, 'utf8'));
+  const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+  const statusPath = join(root, 'queue/status.json');
+  const optional = (path: string) => read(join(root, path)).catch(() => null);
+  // The details report reads three files but answers only from the status
+  // document, so a status failure is classified like the other fleet reads:
+  // the probed path plus the no-fleet fix, never the thrown error's text.
+  const [statusDoc, guard, history] = await Promise.all([
+    readQueueStatusDocument(statusPath, read), optional('queue/admission-ctl.json'), optional('metrics/fleet-controller.jsonl'),
+  ]);
+  const fail = (failure: QueueStatusFailure): number => {
+    const error = queueStatusFailureMessage(COMMAND, statusPath, failure);
+    console.log(args.includes('--json') ? JSON.stringify({ schema: FLEET_ADMISSION_SCHEMA, readOnly: true, error }) : error);
+    return 2;
+  };
+  if (!statusDoc.ok) return fail(statusDoc.failure);
   try {
-    const read = reader ?? (async (path: string) => path.endsWith('fleet-controller.jsonl')
-      ? (await readJobsTail(path)).text ?? '' : readFile(path, 'utf8'));
-    const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-    const optional = (path: string) => read(join(root, path)).catch(() => null);
-    const [status, guard, history] = await Promise.all([
-      read(join(root, 'queue/status.json')), optional('queue/admission-ctl.json'), optional('metrics/fleet-controller.jsonl'),
-    ]);
-    const report = sanitizePublicJson(explainFleetAdmission(JSON.parse(status), guard, history, now)) as FleetAdmissionReport;
+    const report = sanitizePublicJson(explainFleetAdmission(statusDoc.status, guard, history, now)) as FleetAdmissionReport;
     console.log(args.includes('--json') ? JSON.stringify(report) : formatFleetAdmission(report));
     return report.status === 'red' ? 1 : 0;
   } catch {
-    const body = { schema: FLEET_ADMISSION_SCHEMA, readOnly: true, error: UNREADABLE };
-    console.log(args.includes('--json') ? JSON.stringify(body) : UNREADABLE);
-    return 2;
+    return fail('invalid');
   }
 }

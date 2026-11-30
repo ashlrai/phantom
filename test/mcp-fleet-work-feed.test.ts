@@ -31,7 +31,7 @@ const feed = (
   jobs: BusWorkFeedJob[],
   over: Partial<Extract<BusWorkFeedReadResult, { status: 'ok' }>> = {},
 ): BusWorkFeedReadResult => ({
-  status: 'ok', jobs, receipts: 3, asOf: '2026-01-01T00:00:00.000Z', ...over,
+  status: 'ok', jobs, receipts: 3, skipped: 0, asOf: '2026-01-01T00:00:00.000Z', ...over,
 });
 
 afterEach(async () => {
@@ -88,12 +88,19 @@ describe('fleet_work_feed argument parsing', () => {
     expect(parseFleetWorkFeedArgs({ provider: 'claude' })?.filters).toMatchObject({ provider: 'claude' });
     expect(parseFleetWorkFeedArgs({ tier: 'frontier' })?.filters).toMatchObject({ tier: 'frontier' });
     expect(parseFleetWorkFeedArgs({ to: 'leaders' })?.filters.toMatch).toBeTypeOf('function');
+    // `with` is the pairwise exchange peer — it validates through the same
+    // shared parser, so it needs `to` and a printable label like the CLI.
+    expect(parseFleetWorkFeedArgs({ to: 'leaders', with: 'agent:planner' })?.filters.withMatch)
+      .toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ owner: 'agent:planner' })?.filters.ownerMatch).toBeTypeOf('function');
+    expect(parseFleetWorkFeedArgs({ excludeOwner: 'agent:planner' })?.filters.excludeOwnerMatch).toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ since: '1800000000000' })?.filters).toMatchObject({ since: 1800000000000 });
     expect(parseFleetWorkFeedArgs({ before: '1800000000000' })?.filters).toMatchObject({ before: 1800000000000 });
     expect(parseFleetWorkFeedArgs({ contains: 'parser' })?.filters).toMatchObject({ contains: 'parser' });
     expect(parseFleetWorkFeedArgs({ channel: 'release' })?.filters).toMatchObject({ channel: 'release' });
+    expect(parseFleetWorkFeedArgs({ topic: 'deploy' })?.filters).toMatchObject({ topic: 'deploy' });
     expect(parseFleetWorkFeedArgs({ result: 'complete' })?.filters).toMatchObject({ result: 'complete' });
+    expect(parseFleetWorkFeedArgs({ id: 'm-9' })?.filters).toMatchObject({ id: 'm-9' });
   });
 
   it('rejects unknown keys, caller roots and malformed values before any read', () => {
@@ -101,11 +108,14 @@ describe('fleet_work_feed argument parsing', () => {
       { extra: 1 }, { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' },
       { status: 'bogus' }, { status: 5 }, { job: 'has space' }, { job: '' },
       { repo: 'no-slash' }, { repo: 'a/b/c' }, { provider: 'bogus' }, { tier: 'bogus' },
-      { to: 'has space' }, { owner: 5 }, { since: 'not-a-time' }, { since: '' },
+      { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' }, { excludeOwner: 5 }, { since: 'not-a-time' }, { since: '' },
+      { with: 'has space' }, { with: 5 }, { with: 'agent:planner' }, { to: 'leaders', with: 'has space' },
       { before: 'not-a-time' }, { before: '' }, { before: 5 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { channel: 'Has Space' }, { channel: '' }, { channel: 5 }, { channel: 'x'.repeat(33) },
+      { topic: 'Has Space' }, { topic: '' }, { topic: 5 }, { topic: 'x'.repeat(33) }, { topic: 'UPPER' },
       { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
+      { id: 'has space' }, { id: '' }, { id: 5 }, { id: null },
       { status: null }, { job: null },
     ]) expect(parseFleetWorkFeedArgs(bad)).toBeNull();
   });
@@ -156,7 +166,7 @@ describe('fleet_work_feed reader', () => {
   });
 
   it('passes refused and unavailable feeds through untouched', async () => {
-    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, asOf: '2026-01-01T00:00:00.000Z' };
+    const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 1, asOf: '2026-01-01T00:00:00.000Z' };
     expect(await readFleetWorkFeed(parseFleetWorkFeedArgs({})!, { read: () => refused })).toBe(refused);
     const unavailable: BusWorkFeedReadResult = { status: 'unavailable', asOf: '2026-01-01T00:00:00.000Z' };
     expect(await readFleetWorkFeed(parseFleetWorkFeedArgs({})!, { read: () => unavailable })).toBe(unavailable);
@@ -184,6 +194,10 @@ describe('fleet_work_feed MCP tool', () => {
     expect(tool?.inputSchema.properties?.['tier'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['fast', 'frontier']) });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['topic'])
+      .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
+    expect(tool?.inputSchema.properties?.['id'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
   });
 
   it.each([
@@ -199,8 +213,8 @@ describe('fleet_work_feed MCP tool', () => {
   });
 
   it('passes validated arguments to the injected reader and returns its projection', async () => {
-    const payload = { status: 'ok', jobs: [job('a'), job('b')], matched: 2, omitted: 0, receipts: 3, asOf: '2026-01-01T00:00:00.000Z' };
-    const workFeed = vi.fn(async () => payload);
+    const payload = { status: 'ok', jobs: [job('a'), job('b')], matched: 2, omitted: 0, receipts: 3, skipped: 0, asOf: '2026-01-01T00:00:00.000Z' };
+    const workFeed = vi.fn(async (_input?: unknown) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), workFeed });
     const { parsed } = await callFeed(client, { status: 'queued', limit: 10, claims: true });
     expect(workFeed).toHaveBeenCalledWith(expect.objectContaining({ limit: 10, claims: true }));

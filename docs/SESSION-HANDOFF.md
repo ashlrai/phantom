@@ -55,7 +55,30 @@ the provider adapter or measured budget; arbitrary transcript text is not a sign
 `{"kind":"completed"}` requires every plan step done and closes the journal.
 
 `phm checkpoint handoff show /absolute/runs JOB --json` validates the full journal
-and prints the latest row. `phm checkpoint handoff plan resume.json --json` is
+and prints the latest row. `phm checkpoint handoff list /absolute/runs --json`
+indexes every journal without knowing job ids: each entry reports job, attempt,
+revision, timestamp, lane, model, tier, repo, signal, required capabilities,
+open-or-completed state and HEAD — never goal, plan, decisions or context
+digest, which stay behind `show`. The scan is bounded to the newest 256 journals
+by file time and sets `truncated` when more exist; a journal that fails the same
+validation `show` applies lands in `unreadable` by job id instead of poisoning
+the index. `list` also takes the shared read filters — `--state open|completed`,
+`--job`, `--lane`, `--repo owner/name` (matched case-insensitively),
+`--signal <kind>`, `--pressure` (the same failover verdict `planSessionFailover`
+applies: rate-limit, quota-exhausted or a budget under its threshold),
+`--capabilities <id>` (repeatable — the resuming candidate's capability set;
+a checkpoint matches when every need it declares is covered, the same
+admission rule `plan`/`resume` applies, so "which open checkpoints could I
+or this lane take" is one read) and
+`--since`/`--before` on the 15m/2h/1d/epoch-ms/ISO grammar composing into one
+[since, before) window on each entry's revision time — so "which sessions await
+failover on this lane or repo" is one read instead of a client-side pass;
+`fleet_session_handoffs` accepts the same arguments (`capabilities` as an id
+or list of ids). Only `--job` narrows
+`unreadable`, since no other field is provable for a journal that cannot be
+read. A never-written store reports `status: "missing"` (verified absent,
+empty lists); a store that cannot be read reports `status: "unavailable"` with
+null lists — unknown stays unknown. `phm checkpoint handoff plan resume.json --json` is
 read-only. Its request contains `runs`, `worktree`, `job`, `attempt`, `repo`,
 `lane`, `model`, `tier`, `owner` and `capabilities`. For example, a target can be
 `lane: "claude", model: "model-b", tier: "work", capabilities: ["typescript"]`.
@@ -70,6 +93,15 @@ available lane with measured remaining capacity is selected, excluding the
 exhausted lane. Unknown/zero capacity and lower tiers stay pending. A ready
 advisory contains a validated packet and exact resume arguments; it executes
 nothing. The acceptance harness consumes those arguments to run the next turn.
+
+The `show`, `plan` and `failover` reads also take `--frame <cli>` (`claude`,
+`codex`, `devin`, `cursor` or `grok`): the verb's JSON result prints as one
+bounded block marked untrusted under BEGIN/END UNTRUSTED SESSION HANDOFF
+markers — data only, never execution authority — with `--json` carrying it
+as `framed` beside the full result. Every field is agent-authored checkpoint
+text, so a host feeding the read to a CLI's next turn gets it marked like a
+bus page; `save` is a write and `list` projects no authored text, so neither
+takes a frame.
 
 ## Harness resume contract
 

@@ -113,8 +113,8 @@ by this change. No host vendor directory, including `~/.codex`, is accessed.
 Preview from a source checkout:
 
 ```sh
-npm run dev -- node bootstrap --dry-run
-npm run dev -- node bootstrap --dry-run --json
+npx tsx src/cli/index.ts node bootstrap --dry-run
+npx tsx src/cli/index.ts node bootstrap --dry-run --json
 ```
 
 After a human has measured capacity, the following is the proposed manual local

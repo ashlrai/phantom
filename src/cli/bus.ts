@@ -1,18 +1,22 @@
 /** Thin argv adapter over the local bus core. Exit 0 success, 1 operational error, 2 usage. */
 import { randomUUID } from 'node:crypto';
-import { MAX_BUS_ENVELOPE_BYTES, BUS_PRIORITIES, validateBusEnvelope, type BusPriority } from '../core/fleet/bus-envelope.js';
+import { MAX_BUS_ENVELOPE_BYTES, BUS_PRIORITIES, validateBusEnvelope, type BusEnvelope, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { BusMailboxError, createBusMailbox, validateBusAddress, type BusMailbox, type BusMailboxPendingMessage } from '../core/fleet/bus-mailbox.js';
+import { groupAddressTopicOf } from '../core/fleet/bus-group.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, type AgentRegistry } from '../core/agents/bus-identity.js';
+import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, BUS_CLIS,
+  type AgentRegistry, type BusCli } from '../core/agents/bus-identity.js';
+import { frameBusMailbox } from '../core/agents/bus-cli-adapters.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch, BUS_READ_CONTAINS_MAX } from '../core/agents/bus-unified.js';
-import { busBodyKind, busBodyThread } from '../core/agents/bus-v2-schema.js';
+import { busBodyKind, busBodyResultOutcome, busBodyThread, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 
 export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
   send --from <label> --to <label> --body <json> [--id <id>] [--priority P0|P1|P2|P3] [--ttl <ms>]
   inbox --to <label> [--limit <1..1000>] [--from <label>] [--exclude-from <label>]
-        [--priority P0|P1|P2|P3] [--job <id>] [--channel <name>]
+        [--with <label>] [--priority P0|P1|P2|P3] [--job <id>] [--channel <name>] [--topic <t>]
         [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
         [--in-reply-to <id>] [--thread <t>] [--id <id>] [--body-kind <kind>]
+        [--result <${WORK_RESULT_OUTCOMES.join('|')}>] [--frame <cli>] [--matched]
   ack <id> --to <label>
 
 Local durable mailboxes under $ASHLR_HOME/bus-mailbox (default ~/.ashlr/bus-mailbox).
@@ -27,20 +31,41 @@ with AND: --from keeps mail one sender label wrote and --exclude-from drops it
 (each resolves through the agent identity registry like agents bus inbox
 --from, so an identity's handle, agent: address, id and aliases all match, and
 an unresolvable ref or unreadable registry keeps exact-label matching);
---priority keeps one P0..P3 band; --job keeps only envelopes whose body cites
+--with keeps only the peer-to-agent leg of the exchange the --to label and
+one peer name — the same pairwise rule fleet_bus_inbox, comms bus read and
+fleet bus-follow --with apply, resolved through the same registry matchers —
+so "our private pending thread with one peer" is one filtered read while
+mail to the --to label from anyone else stays out (the reverse leg lives in
+the peer's own mailbox, never in this one); --priority keeps one P0..P3 band; --job keeps only envelopes whose body cites
 that job — the same busBodyJobMatch rule agents bus inbox --job applies;
 --channel keeps only mail addressed to group:<name>:* — the room's whole
-traffic under every topic; --since keeps mail accepted at or after the cutoff
-and --before only mail accepted strictly before its own cutoff, composing one
-[since, before) window on the store acceptance time; --contains keeps only
-envelopes whose scrubbed one-line summary carries the needle as a
-case-insensitive substring — the same text agents bus inbox --contains
-matches, never the raw body; --in-reply-to keeps only bodies whose own
-inReplyTo field cites that envelope id; --thread keeps only note/context
+traffic under every topic; --topic keeps only mail whose to is a well-formed
+group:<room>:<topic> address carrying that exact topic component — the same
+groupAddressTopicOf match every other bus read's --topic applies, composing
+with --channel into one room AND one topic; --since keeps mail accepted at or
+after the cutoff and --before only mail accepted strictly before its own
+cutoff, composing one [since, before) window on the store acceptance time;
+--contains keeps only envelopes whose scrubbed one-line summary carries the
+needle as a case-insensitive substring — the same text agents bus inbox
+--contains matches, never the raw body; --in-reply-to keeps only bodies whose
+own inReplyTo field cites that envelope id; --thread keeps only note/context
 bodies carrying that conversation label; --id keeps only the envelope whose
 own id is strictly equal; --body-kind keeps only mail whose retained body
 carries that kind discriminator — the same busBodyKind read agents bus
-inbox --body-kind applies, so a kindless body never matches.
+inbox --body-kind applies, so a kindless body never matches; --result keeps
+only mail whose body is a work.result receipt reporting that one outcome —
+the same WORK_RESULT_OUTCOMES vocabulary the work feed's --result filter
+validates, read through the same busBodyResultOutcome own-field match every
+other bus read's --result applies, so every other body kind and a result
+carrying no outcome never matches. --frame <cli> (claude, codex, devin,
+cursor or grok) prints the same pending page as one bounded block under the
+BEGIN/END UNTRUSTED AGENT BUS MESSAGES markers every other bus read's
+--frame uses — sender and recipient labels stay unauthenticated routing
+data — and --json adds the block as a framed field beside the page.
+--matched adds matched, the true pending total across the whole filtered
+set — the same count agents bus inbox --matched and channel read --matched
+report, so a truncated page still answers how much mail waits without
+paging through it; --json carries it as the matched field.
 Use --name=value for flag-shaped values, and ack --to <label> [--json] -- <id>
 for a flag-shaped message ID.
 No remote dispatch or agent execution. Use Phantom Secrets phm_<name> references.
@@ -52,8 +77,9 @@ class UsageError extends Error {}
 
 const OPTIONS: Record<string, readonly string[]> = {
   send: ['--from', '--to', '--body', '--id', '--priority', '--ttl'],
-  inbox: ['--to', '--limit', '--from', '--exclude-from', '--priority', '--job', '--channel',
-    '--since', '--before', '--contains', '--in-reply-to', '--thread', '--id', '--body-kind'],
+  inbox: ['--to', '--limit', '--from', '--exclude-from', '--with', '--priority', '--job', '--channel', '--topic',
+    '--since', '--before', '--contains', '--in-reply-to', '--thread', '--id', '--body-kind', '--result',
+    '--frame'],
   ack: ['--to'],
 };
 
@@ -81,20 +107,36 @@ function filterLabel(values: Map<string, string>, flag: string): string | undefi
  * exact prior behavior. Every rule is the one the other bus reads share:
  * `busBodyJobMatch`/`busBodyInReplyToMatch`/`busReadContainsMatch`/`busBodyThread`/`busBodyKind`
  * body citations plus the strict `envelope.id` equality `--id` applies, the
- * `group:<channel>:` `to` prefix, the P0..P3 band, the
- * `[since, before)` acceptance-time window, and `agentRefAddressMatcher`
+ * `group:<channel>:` `to` prefix, the exact topic component of a well-formed
+ * `group:<room>:<topic>` address through the shared `groupAddressTopicOf`
+ * parse — composing with `--channel` into one room AND one topic, the same
+ * `--topic` rule every other bus read applies — the P0..P3 band, the
+ * `[since, before)` acceptance-time window, `agentRefAddressMatcher`
  * sender matching that resolves each ref through the agent identity registry
  * (exact-label fallback on an unresolvable ref or unreadable registry, so
- * unknown identity state never widens the filter). All flags AND together.
+ * unknown identity state never widens the filter), the `--with` pairwise
+ * exchange the `to` label and one peer name keep — the same
+ * `toMatch(envelope.to) && peerMatch(envelope.from)` rule
+ * `fleet_bus_inbox`/`comms bus read`/`fleet bus-follow --with` apply — and
+ * the kind-scoped
+ * `busBodyResultOutcome` own-field match `--result` applies — the same
+ * `work.result` outcome vocabulary the work feed's `--result` filter
+ * validates. All flags AND together.
  */
-function inboxMatch(values: Map<string, string>): ((message: BusMailboxPendingMessage) => boolean) | undefined {
+function inboxMatch(values: Map<string, string>, to: string): ((message: BusMailboxPendingMessage) => boolean) | undefined {
   const from = filterLabel(values, '--from');
   const excludeFrom = filterLabel(values, '--exclude-from');
+  const withPeer = filterLabel(values, '--with');
   const job = filterLabel(values, '--job');
   const thread = filterLabel(values, '--thread');
   const inReplyTo = filterLabel(values, '--in-reply-to');
   const id = filterLabel(values, '--id');
   const bodyKind = filterLabel(values, '--body-kind');
+  const resultRaw = values.get('--result');
+  if (resultRaw !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(resultRaw)) {
+    throw new UsageError(`--result takes one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
+  }
+  const result = resultRaw as WorkResultOutcome | undefined;
   const priorityRaw = values.get('--priority');
   if (priorityRaw !== undefined && !(BUS_PRIORITIES as readonly string[]).includes(priorityRaw)) {
     throw new UsageError('--priority takes P0, P1, P2 or P3.');
@@ -105,6 +147,10 @@ function inboxMatch(values: Map<string, string>): ((message: BusMailboxPendingMe
     throw new UsageError('--channel takes a bus channel name (a-z, 0-9, _ -; 1-32 chars).');
   }
   const channelPrefix = channelRaw === undefined ? undefined : `group:${channelRaw}:`;
+  const topic = values.get('--topic');
+  if (topic !== undefined && !agentChannelNameSchema.safeParse(topic).success) {
+    throw new UsageError('--topic takes a bus channel topic (a-z, 0-9, _ -; 1-32 chars).');
+  }
   const bound = (flag: '--since' | '--before'): number | undefined => {
     const raw = values.get(flag);
     if (raw === undefined) return undefined;
@@ -118,33 +164,50 @@ function inboxMatch(values: Map<string, string>): ((message: BusMailboxPendingMe
   if (containsNeedle === null) {
     throw new UsageError(`--contains takes a non-empty search text of at most ${BUS_READ_CONTAINS_MAX} characters.`);
   }
-  if (from === undefined && excludeFrom === undefined && job === undefined && thread === undefined &&
-    inReplyTo === undefined && id === undefined && bodyKind === undefined && priority === undefined &&
+  if (from === undefined && excludeFrom === undefined && withPeer === undefined && job === undefined && thread === undefined &&
+    inReplyTo === undefined && id === undefined && bodyKind === undefined && result === undefined &&
+    priority === undefined && topic === undefined &&
     channelPrefix === undefined && sinceMs === undefined && beforeMs === undefined && containsNeedle === undefined) return undefined;
-  // The registry read runs only when a sender filter needs it; an unreadable
+  // The registry read runs only when a sender or exchange filter needs it; an unreadable
   // or missing registry resolves nothing, so both matchers keep exact-label
   // matching — the same unknown-stays-unknown rule every bus read applies.
   let registry: AgentRegistry | undefined;
-  if (from !== undefined || excludeFrom !== undefined) {
+  if (from !== undefined || excludeFrom !== undefined || withPeer !== undefined) {
     const read = readAgentRegistry();
     registry = read.status === 'ok' ? read.registry : undefined;
   }
   const fromMatch = from === undefined ? undefined : agentRefAddressMatcher(from, registry);
   const excludeFromMatch = excludeFrom === undefined ? undefined : agentRefAddressMatcher(excludeFrom, registry);
+  // --with keeps the peer→to leg of the exchange the --to label and one
+  // peer name — the same pairwise rule fleet_bus_inbox, comms bus read and
+  // fleet bus-follow --with apply, resolved through the same registry
+  // matchers --from/--exclude-from use. Every pending row already carries
+  // envelope.to === --to, so the exchange's addressed side always holds and
+  // the peer's labels on `from` decide; the agent→peer leg lives in the
+  // peer's own mailbox, never in this one.
+  let exchange: ((envelope: BusEnvelope) => boolean) | undefined;
+  if (withPeer !== undefined) {
+    const toMatch = agentRefAddressMatcher(to, registry);
+    const peerMatch = agentRefAddressMatcher(withPeer, registry);
+    exchange = envelope => toMatch(envelope.to) && peerMatch(envelope.from);
+  }
   return (message) => {
     const { envelope, acceptedAt } = message;
     return (fromMatch === undefined || fromMatch(envelope.from)) &&
       (excludeFromMatch === undefined || !excludeFromMatch(envelope.from)) &&
+      (exchange === undefined || exchange(envelope)) &&
       (priority === undefined || envelope.priority === priority) &&
       (job === undefined || busBodyJobMatch(envelope.body, job)) &&
       (channelPrefix === undefined || envelope.to.startsWith(channelPrefix)) &&
+      (topic === undefined || groupAddressTopicOf(envelope.to) === topic) &&
       (sinceMs === undefined || acceptedAt >= sinceMs) &&
       (beforeMs === undefined || acceptedAt < beforeMs) &&
       (containsNeedle === undefined || busReadContainsMatch(envelope.body, containsNeedle)) &&
       (inReplyTo === undefined || busBodyInReplyToMatch(envelope.body, inReplyTo)) &&
       (thread === undefined || busBodyThread(envelope.body) === thread) &&
       (id === undefined || envelope.id === id) &&
-      (bodyKind === undefined || busBodyKind(envelope.body) === bodyKind);
+      (bodyKind === undefined || busBodyKind(envelope.body) === bodyKind) &&
+      (result === undefined || busBodyResultOutcome(envelope.body) === result);
   };
 }
 
@@ -161,6 +224,7 @@ export async function cmdBus(argv: string[], load: () => BusMailbox = createBusM
     const allowed = sub && Object.hasOwn(OPTIONS, sub) ? OPTIONS[sub] : undefined;
     let help = false;
     let seenJson = false;
+    let seenMatched = false;
     // Parse values before interpreting booleans: a quoted body of "--help"
     // must not bypass validation or turn an intended send into a help request.
     for (let i = 0; i < argv.length; i++) {
@@ -176,6 +240,9 @@ export async function cmdBus(argv: string[], load: () => BusMailbox = createBusM
       } else if (token === '--json') {
         if (seenJson) throw new UsageError('Duplicate --json option.');
         seenJson = true;
+      } else if (token === '--matched' && sub === 'inbox') {
+        if (seenMatched) throw new UsageError('Duplicate --matched option.');
+        seenMatched = true;
       } else if (token === '--help' || token === '-h') {
         help = true;
       } else { args.push(token); }
@@ -210,12 +277,22 @@ export async function cmdBus(argv: string[], load: () => BusMailbox = createBusM
       output({ ok: true, ...result }, `Message ${result.replayed ? 'already accepted' : 'accepted'}: ${result.id}`);
     } else if (sub === 'inbox') {
       const limit = integer(values.get('--limit') ?? '100', '--limit', 1000);
-      const match = inboxMatch(values);
-      const result = load().inbox(to, limit, match);
-      output({ ok: true, ...result }, result.messages.length
-        ? result.messages.map(m => `${m.id} ${m.priority} ${m.from} -> ${m.to}\n${JSON.stringify(m.body)}`).join('\n') +
-          (result.hasMore ? '\nMore pending messages; increase --limit or acknowledge processed messages.' : '')
-        : 'No pending messages.');
+      const frameRaw = values.get('--frame');
+      if (frameRaw !== undefined && !(BUS_CLIS as readonly string[]).includes(frameRaw)) {
+        throw new UsageError('--frame takes one of claude, codex, devin, cursor or grok.');
+      }
+      const frame = frameRaw as BusCli | undefined;
+      const match = inboxMatch(values, to);
+      const result = load().inbox(to, limit, match, seenMatched ? { matched: true } : undefined);
+      if (frame !== undefined) {
+        const framed = frameBusMailbox(frame, result.messages);
+        output({ ok: true, ...result, framed }, framed);
+      } else {
+        const lines = result.messages.map(m => `${m.id} ${m.priority} ${m.from} -> ${m.to}\n${JSON.stringify(m.body)}`);
+        if (result.matched !== undefined) lines.push(`matched ${result.matched}`);
+        if (result.hasMore) lines.push('More pending messages; increase --limit or acknowledge processed messages.');
+        output({ ok: true, ...result }, lines.length > 0 ? lines.join('\n') : 'No pending messages.');
+      }
     } else {
       const id = operands[0]!;
       validateBusAddress(id);

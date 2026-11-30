@@ -1,6 +1,26 @@
 .sparkline { display: inline-flex; align-items: center; gap: 4px; }
 .sparkline [data-exhaust='before-reset'] { color: var(--color-warning, #d99b45); }
 /* Live lane rows inside the rail resource bar. The parent bar scrolls. */
+.capacity {
+  display: grid;
+  gap: 4px;
+  padding-block: 4px;
+}
+
+.capacityLine,
+.resetProposal {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs, 11px);
+  overflow-wrap: anywhere;
+}
+
+.resetProposal {
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  padding: 3px 5px;
+}
 
 .group {
   display: flex;
@@ -43,6 +63,9 @@
 .provider + .provider { margin-top: var(--space-2); }
 .unmeasured { color: var(--text-link); }
 .providerName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-2) 0;
   font-size: var(--text-2xs-size, 11px);
   font-weight: var(--font-weight-semibold, 600);

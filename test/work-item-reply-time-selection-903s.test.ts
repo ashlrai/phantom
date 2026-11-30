@@ -38,11 +38,11 @@ it.each([['verified', 'VERIFIED'], ['blocked', 'BLOCKED']] as const)(
       .toMatchObject({ state, source: 'bus-reply:fake-reply-4' });
   });
 
-it('excludes earlier generations and preserves verification precedence', () => {
+it('excludes earlier generations and selects the newest eligible result across kinds', () => {
   expect(classify([reply(1, now, 'verified'), reply(3, request.receivedAt - 1, 'blocked')]))
     .toMatchObject({ state: 'ASSIGNED' });
   expect(classify([reply(3, now, 'verified'), reply(4, now, 'blocked')]))
-    .toMatchObject({ state: 'VERIFIED', source: 'bus-reply:fake-reply-3' });
+    .toMatchObject({ state: 'BLOCKED', source: 'bus-reply:fake-reply-4' });
 });
 
 it('collects a settled durable inbox without changing it', () => {

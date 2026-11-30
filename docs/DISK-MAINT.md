@@ -15,6 +15,7 @@ phm disk-maint --only run-logs,agent-sessions
 phm disk-maint --apply --allow venvs --allow hub-claude
 phm disk-maint schedule          # print the daily launchd/systemd units
 phm disk-maint schedule --install --hour 4   # install the daily job (report-only)
+phm disk-maint schedule --worktrees         # print a separate 30-minute worktree timer
 ```
 
 ## Reclaim classes
@@ -39,9 +40,25 @@ and the apply report's `freedBytes` attribute every byte to one of:
   leftovers under `~/.ashlr/tmp` older than 7 days.
 - `caches`: `summary-cache/` entries and `genome-index-*.cache` files older
   than 14 days.
-- `worktrees-runs`: `~/.ashlr-runs/wt` worktrees whose job is `merged` or
-  `empty` in the ledger, using `git worktree remove` (never `--force`).
-- `worktrees-jobs`: `~/Projects/ashlrai/wt` worktrees, merged only.
+- `worktrees-runs`: job worktrees under `~/.ashlr-runs/wt`.
+- `worktrees-jobs`: job and publisher worktrees under `~/Projects/ashlrai/wt`.
+  Both classes use terminal metrics ledger outcomes (including outcome-only
+  reconciler rows). A dispatcher `publish` row's PR `url` is terminal only when
+  GitHub reports it closed or merged. Older empty or nonzero-exit `finish` rows
+  qualify after 24 hours by default (`--worktree-failed-hours N`); an
+  `abort_secret_shape` publish stays protected for supervisor review.
+  Without a ledger row, an exact bridge job in local `origin/master` history or
+  a merged bridge PR can establish completion. Inbox bundles and PR drafts
+  alone are not proof of completion. A merged commit or PR URL alone is not
+  proof the worktree's current HEAD was pushed. The reaper requires
+  HEAD to match a verified PR head or be reachable from a local
+  remote-tracking ref. It protects queued, leased, live, pinned, and unknown
+  trees. Git refuses dirty worktrees, and disk-maint refuses worktrees with
+  protected local payloads even when Git ignores them. Committed copies of
+  repository files whose names match a protection pattern are not local payloads.
+  The leader's cloud publisher is not shipped here; the worktree timer is the
+  repository-side cleanup path after closure or merge, not a post-push hook
+  in the installed publisher.
 - `job-artifacts`: archived dispatcher results (`JOB.publish.prev-<timestamp>`)
   older than 45 days for jobs whose latest attempt finished and merged. A
   surviving workspace, base, dispatch or reap marker keeps the artifact;
@@ -59,6 +76,22 @@ and `--prune-days` override the 7/45-day log policy. Root overrides
 (`--home`, `--runs-dir`, `--ashlr-dir`, `--wt-dir`, `--side-projects`,
 `--hub-dir`) take absolute paths for tests and relocated homes.
 
+For the ops-side cloud publisher: after a successful PR push, write the
+`publish` receipt (job id, PR URL, timestamp, and pushed `headSha`) to
+`metrics/jobs.jsonl`, release the job's lease, and run from outside the
+worktree once the publisher has stopped using it:
+
+```sh
+phm disk-maint --worktree "$J" --only worktrees-jobs --apply --json
+```
+
+Without `--apply` this previews the job only. Without `--only`, it checks
+both worktree roots for that exact job id. A head-bearing receipt alone no
+longer bypasses the PR verdict or the normal one-hour grace period. All
+process, lease, payload, and Git checks still apply. Check the JSON result
+before assuming cleanup succeeded. This command does not delete local or
+remote branches or bundles.
+
 ## The protect-list
 
 Refused unconditionally, at plan time and again at apply time; no flag
@@ -73,7 +106,7 @@ unprotects them:
 - `~/Documents` and the named Desktop client trees (`dhs*`, `rde*`,
   `client*work*`), including `hle-solver/models`
 - Git internals (`.git` components, refs, stashes: worktrees leave through
-  `git worktree remove`, which itself refuses dirty or unmerged trees)
+  `git worktree remove`, which itself refuses dirty worktrees)
 - Auth and secrets: `.ssh`, `.gnupg`, `.aws`, `.kube`, `.env*`, `netrc`,
   keychains, `secrets`/`credentials`/`tokens` names, `auth.json`,
   `config.toml`, key/cert extensions, plus `~/.phantom`, `~/.ashlr` secret
@@ -95,18 +128,35 @@ any failure.
 daily run at minute 43 of the chosen hour (03:43 by default). The installed
 job runs `phm disk-maint --json`; add `--apply` at install time for the
 applying variant. It never carries `--allow`: gated classes stay off in the
-scheduled job. Uninstall by deleting the printed unit paths and running the
+scheduled job. Use `phm disk-maint schedule --worktrees --install --apply`
+for the separate 30-minute worktree-only job. Preview without `--install`;
+`--worktrees` and `--hour` cannot be combined. Uninstall by deleting the printed unit paths and running the
 printed activation commands' disable forms (`launchctl bootout` /
 `systemctl --user disable --now`).
 
 ## JSON shape
 
 `phm disk-maint --json` prints `disk-maint.v1`: `roots`, `freeGb`,
-`diskguardReuseOnlyGb`, `jobsSource`, per-class `candidates`/`bytes`, plan
+`diskguardReuseOnlyGb`, `jobsSource`, per-class `candidates`/`bytes`, worktree
+counts `scanned`, `reapable`, and `protected` for each worktree root, and
+separate `reapReasons` and `protectReasons` maps. Each worktree class also
+breaks these totals and reasons down by `prefixes`, with trailing numeric
+and `-N<digits>` segments removed from job names. Each scanned worktree
+contributes to exactly one reason; the maps sum to `reapable` and
+`protected` respectively. The JSON also includes plan
 `totals`, and the `refused` evidence list. With `--apply` the same object
 gains `results` (per-class per-path status and `freedBytes`), updates `freeGb`
 from the runs volume after the sweep, and adds
 `totals.freedBytes`/`failures`. Paths are home-relative sanitized.
+
+Both roots share one bounded GitHub request per sweep for uncached PRs.
+`disk-maint-pulls.json` under the runs root holds verdicts for five minutes;
+missing or expired verdicts protect the worktree if the lookup fails.
+`disk-maint-bridges.json` caches the last 20,000 first-parent commits' exact
+bridge matches keyed by the local `origin/master` SHA. Disk-maint does not
+fetch Git refs. These evidence caches may be written during a dry run; no
+worktree or Git ref is changed. The GitHub request also checks the latest
+100 merged PRs in Phantom for exact bridge titles or bridge head names.
 
 Dry runs also return typed `reclaimAdvice`, printed in the human view. It
 compares free space with a 150 GB review target, without changing DISKGUARD.

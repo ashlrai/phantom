@@ -78,7 +78,7 @@ export async function runInMemoryDemo() {
   const host = createChannelHost({
     ports: { desktop: port(), telegram: port(), email: port() },
     allowedSenderIds: new Set(['mason-example']),
-    write: async (entry) => { entries.push(entry); return { ok: true, at: entry.receivedAt, bytes: 1 }; },
+    write: async (entry) => { entries.push(entry); return { ok: true, at: entry.receivedAt, bytes: 1, id: entry.requestId ?? entry.dedupeKey }; },
     now: () => new Date('2026-01-01T00:00:00Z'),
   });
   const desktop = await host.desktop({ evidence: 'fake-verified-session', body: ' Hello\r\nworld ' });

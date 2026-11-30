@@ -12,7 +12,7 @@ export function appRow(over: Partial<MacAppRow> = {}): MacAppRow {
 
 /** Claude in front, Cursor closed, Safari running, Codex absent, Phantom itself with no action. */
 export function macApps(over: Partial<MacAppsReport> = {}): MacAppsReport {
-  return { schema: 'phm.apps/2', version: 2, probe: 'ok', reason: null, apps: [
+  return { schema: 'phm.apps/2', version: 2, probe: 'ok', reason: null, lastActions: { source: 'available', skipped: 0 }, apps: [
     appRow({ id: 'phantom', name: 'Phantom', kind: 'phantom', action: null, memoryMb: 300 }),
     appRow({ id: 'cursor', name: 'Cursor', kind: 'ide', running: false, pid: null, memoryMb: null, action: 'open' }),
     appRow({ frontmost: true, memoryMb: 1536, action: null }),

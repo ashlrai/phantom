@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,12 +13,13 @@ import { planSeatHandoffs, type SeatHandoffsPlan, type SeatOptions } from '../sr
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import type { BusWorkFeedHold, BusWorkFeedJob } from '../src/core/agents/bus-work-feed-read.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { claimFleetWork, concludeFleetClaim, postFleetMessage, proposeFleetAssignment } from '../src/core/fleet/coordination.js';
 import { BusBoard } from '../src/core/fleet/bus-board.js';
 import { enqueueBusWake, readBusWakes } from '../src/core/fleet/bus-wake-queue.js';
 import { createBusMailbox } from '../src/core/fleet/bus-mailbox.js';
 import { SharedStore } from '../src/core/fleet/shared-store.js';
 import type { AshlrConfig } from '../src/core/types.js';
-import type { BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import type { BusEnvelope, BusPriority } from '../src/core/fleet/bus-envelope.js';
 import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import { runAgentsBusUnified } from '../src/cli/agents-bus-unified.js';
 
@@ -595,7 +596,7 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok') throw new Error('unreachable');
     // The refused feed names the retained receipt that poisoned it.
     expect(result.announced).toEqual({ status: 'refused', reason: 'duplicate-job', receipts: 2,
-      receipt: { id: 'post-dup-2', receivedAt: 1_000, ttl: 120_000 } });
+      skipped: 0, receipt: { id: 'post-dup-2', receivedAt: 1_000, ttl: 120_000 } });
     // The jobs section reports the same feed state.
     expect(result.jobs).toMatchObject({ status: 'refused', reason: 'duplicate-job',
       receipt: { id: 'post-dup-2' } });
@@ -897,15 +898,16 @@ describe('readBusWorkMine', () => {
       { root: options.root, now: options.now });
     expect(aliasPost.status).toBe('posted');
     // Handoff-shaped bodies handoff-receive would refuse are not pending assignments.
-    for (const [i, body] of [
+    const badBodies: BusEnvelope['body'][] = [
       { kind: 'worker-handoff', taskId: 'not a job id!', prompt: 'x' },
       { kind: 'worker-handoff', taskId: 'RQ-H-9', prompt: '' },
       { kind: 'worker-handoff', taskId: 'RQ-H-9', prompt: 'x', extra: 1 },
       { kind: 'worker-handoff', taskId: 'RQ-H-9' },
       { kind: 'note', text: 'worker-handoff-ish' },
-    ].entries()) {
+    ];
+    for (const [i, body] of badBodies.entries()) {
       const posted = appendBusInbox({ id: `ho-bad-${i}`, from: 'agent:nova', to: 'agent:atlas',
-        priority: 'P0', ttl: 120_000, body: body as BusEnvelope['body'] },
+        priority: 'P0', ttl: 120_000, body },
         { root: options.root, now: options.now });
       expect(posted.status).toBe('posted');
     }
@@ -1010,14 +1012,14 @@ describe('readBusWorkMine', () => {
       prompt: 'take the unanswered task', id: 'ho-unans' }, options)).toMatchObject({ status: 'posted' });
     // A bystander citing the id and the assigner replying onward are not the
     // assignee's routed answer, so the assignment stays pending.
-    for (const env of [
-      { id: 'ho-unans-bye', from: 'agent:bystander', to: 'leaders',
+    const envelopes: BusEnvelope[] = [
+      { id: 'ho-unans-bye', from: 'agent:bystander', to: 'leaders', priority: 'P2', ttl: 120_000,
         body: { kind: 'note', inReplyTo: 'ho-unans', text: 'fyi' } },
-      { id: 'ho-unans-fwd', from: 'agent:nova', to: 'agent:atlas',
+      { id: 'ho-unans-fwd', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 120_000,
         body: { kind: 'worker-exit', inReplyTo: 'ho-unans', exitCode: 0, succeeded: true } },
-    ]) {
-      const posted = appendBusInbox({ ...env, priority: 'P2', ttl: 120_000 } as BusEnvelope,
-        { root: options.root, now: options.now });
+    ];
+    for (const env of envelopes) {
+      const posted = appendBusInbox(env, { root: options.root, now: options.now });
       expect(posted.status).toBe('posted');
     }
     const result = readBusWorkMine('atlas', options);
@@ -1426,8 +1428,166 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok') throw new Error('unreachable');
     expect(result.next).toEqual({ status: 'unavailable', reason: 'Bus store is not readable.' });
     expect(result.handoffs).toEqual({ status: 'unavailable', reason: 'Bus store is not readable.' });
+    expect(result.deadLetters).toEqual({ status: 'unavailable', reason: 'Bus store is not readable.' });
     expect(result.threads).toEqual({ status: 'unavailable', reason: 'Bus store is not readable.' });
     expect(result.blocked).toEqual({ status: 'unavailable', reason: 'Bus store is not readable.' });
+  });
+
+  /** The sink's wire body (bus-transport-file `createFileDeadLetterSink`): a
+   * protocol status whose payload carries the deadLetter summary, the
+   * payloadDropped flag and the kept original transport envelope or null. */
+  const deadLetterBody = (over: { id?: string; from?: string; to?: string; kind?: string;
+      reason?: string; priority?: string; attempts?: number; payloadDropped?: boolean;
+      withPayload?: boolean; bare?: boolean } = {}) => ({
+    protocol: { version: 1, kind: 'status' },
+    correlation_id: 'corr-dead-1',
+    payload: {
+      ...(over.bare === true ? {} : {
+        deadLetter: {
+          id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
+          kind: over.kind ?? 'task', priority: over.priority ?? 'P1', correlationId: 'corr-dead-1',
+          reason: over.reason ?? 'exhausted', deadLetteredAt: 1_000,
+          attempts: Array.from({ length: over.attempts ?? 2 }, (_, i) => ({
+            attempt: i + 1, transport: 'fake-transport', outcome: 'retryable', at: 900 - i,
+          })),
+        },
+      }),
+      payloadDropped: over.payloadDropped ?? false,
+      envelope: over.withPayload === false || over.bare === true ? null : {
+        id: over.id ?? 'orig-env-1', from: over.from ?? 'agent:nova', to: over.to ?? 'agent:atlas',
+        kind: over.kind ?? 'task', priority: over.priority ?? 'P1',
+        body: { kind: 'work', text: 'fake lost work' },
+        correlationId: 'corr-dead-1', ttlMs: 3_600_000,
+      },
+    },
+  });
+  const postLetter = (options: BusWorkMineOptions, id: string, body: unknown,
+    extra: Partial<BusEnvelope> = {}) => {
+    const posted = appendBusInbox({ id, from: 'bus-router', to: 'bus.dead-letter',
+      priority: 'P1', ttl: 120_000, body: body as BusEnvelope['body'], ...extra },
+      { root: options.root, now: options.now });
+    expect(posted.status).toBe('posted');
+  };
+
+  it('lists dead-letter reports whose original mail was addressed to the agent', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', aliases: ['atlas-alias'],
+      runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    // Two reports for atlas (one alias-addressed), one for someone else, one
+    // unparseable, one the agent sent itself to its own channel.
+    postLetter(options, 'dl-p0', deadLetterBody({ to: 'agent:atlas', reason: 'no-route', priority: 'P0', attempts: 0 }), { priority: 'P0' });
+    postLetter(options, 'dl-alias', deadLetterBody({ id: 'orig-2', to: 'atlas-alias', kind: 'review' }));
+    postLetter(options, 'dl-other', deadLetterBody({ id: 'orig-3', to: 'agent:ghost' }));
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+    postLetter(options, 'dl-self', deadLetterBody({ id: 'orig-5', from: 'agent:atlas', to: 'group:eng:general' }));
+    createAgentChannel({ name: 'eng', createdBy: 'atlas', members: ['atlas'] }, options);
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok' || result.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(result.deadLetters).toMatchObject({ matched: 2, truncated: false });
+    // Claim order: the P0 letter first, then cursor order.
+    expect(result.deadLetters.items.map(item => item.id)).toEqual(['dl-p0', 'dl-alias']);
+    expect(result.deadLetters.items[0]).toMatchObject({
+      originalId: 'orig-env-1', to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova',
+      kind: 'task', reason: 'no-route', attempts: 0, priority: 'P0', payloadDropped: false });
+    expect(result.deadLetters.items[0]!.summary).toContain('dead letter no-route');
+    expect(result.deadLetters.items[0]!.summary).toContain('agent:nova → agent:atlas');
+    expect(result.deadLetters.items[0]!.summary).toContain('original orig-env-1');
+    expect(result.deadLetters.items[1]).toMatchObject({ id: 'dl-alias', originalId: 'orig-2',
+      to: 'atlas-alias', kind: 'review', attempts: 2 });
+    for (const item of result.deadLetters.items) {
+      expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
+    }
+    const rendered = formatBusWorkMine(result);
+    expect(rendered.some(line => line.startsWith('dead-letters=2 shown=2'))).toBe(true);
+    expect(rendered.some(line => line.includes('[P0 dead-letter id=dl-p0 from agent:nova to agent:atlas]')
+      && line.includes('dead letter no-route') && line.includes('expires='))).toBe(true);
+    // The alias ref sees the same reports under its own labels.
+    const aliased = readBusWorkMine('atlas-alias', options);
+    expect(aliased.status).toBe('ok');
+    if (aliased.status !== 'ok' || aliased.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(aliased.deadLetters.matched).toBe(2);
+    // ghost's own digest never sees atlas's lost mail.
+    const other = readBusWorkMine('ghost', options);
+    expect(other.status).toBe('ok');
+    if (other.status !== 'ok' || other.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(other.deadLetters.matched).toBe(1);
+    expect(other.deadLetters.items[0]).toMatchObject({ id: 'dl-other', to: 'agent:ghost' });
+  });
+
+  it('keeps a payload-dropped letter on its summary facts and filters honestly', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    postLetter(options, 'dl-drop', deadLetterBody({ payloadDropped: true, withPayload: false }));
+    postLetter(options, 'dl-keep', deadLetterBody({ id: 'orig-keep' }));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok' || result.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(result.deadLetters.matched).toBe(2);
+    const dropped = result.deadLetters.items.find(item => item.id === 'dl-drop')!;
+    expect(dropped).toMatchObject({ payloadDropped: true, originalId: 'orig-env-1',
+      to: 'agent:atlas', kind: 'task', attempts: 2 });
+    expect(dropped.summary).toContain('payload dropped');
+
+    // --id matches the letter's own wire id or the original's.
+    for (const [id, expected] of [['dl-keep', ['dl-keep']], ['orig-env-1', ['dl-drop']]] as const) {
+      const filtered = readBusWorkMine('atlas', { ...options, id });
+      expect(filtered.status).toBe('ok');
+      if (filtered.status !== 'ok' || filtered.deadLetters.status !== 'ok') throw new Error('unreachable');
+      expect(filtered.deadLetters.items.map(item => item.id)).toEqual(expected);
+    }
+    // --body-kind keeps the original transport kind; --priority the letter's band.
+    const byKind = readBusWorkMine('atlas', { ...options, bodyKind: 'task' });
+    expect(byKind.status).toBe('ok');
+    if (byKind.status !== 'ok' || byKind.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byKind.deadLetters.matched).toBe(2);
+    const byPriority = readBusWorkMine('atlas', { ...options, priority: 'P0' });
+    expect(byPriority.status).toBe('ok');
+    if (byPriority.status !== 'ok' || byPriority.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byPriority.deadLetters.matched).toBe(0);
+    // --from/--exclude-from match the ORIGINAL sender; --contains the report text.
+    const byFrom = readBusWorkMine('atlas', { ...options, from: 'nova' });
+    expect(byFrom.status).toBe('ok');
+    if (byFrom.status !== 'ok' || byFrom.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byFrom.deadLetters.matched).toBe(2);
+    const byExclude = readBusWorkMine('atlas', { ...options, excludeFrom: 'nova' });
+    expect(byExclude.status).toBe('ok');
+    if (byExclude.status !== 'ok' || byExclude.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byExclude.deadLetters.matched).toBe(0);
+    // --with pairs the ORIGINAL routing labels the same way the sender
+    // filters read them: both letters' originals run nova→atlas, so the
+    // peer keeps them and any other peer drops them — a letter naming no
+    // provable original sender never lists.
+    const byWith = readBusWorkMine('atlas', { ...options, with: 'nova' });
+    expect(byWith.status).toBe('ok');
+    if (byWith.status !== 'ok' || byWith.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byWith.deadLetters.matched).toBe(2);
+    const byWithOther = readBusWorkMine('atlas', { ...options, with: 'ghost' });
+    expect(byWithOther.status).toBe('ok');
+    if (byWithOther.status !== 'ok' || byWithOther.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byWithOther.deadLetters.matched).toBe(0);
+    // --contains matches the report facts — never the parties or original
+    // id, which keep their own filters.
+    const byContains = readBusWorkMine('atlas', { ...options, contains: 'payload dropped' });
+    expect(byContains.status).toBe('ok');
+    if (byContains.status !== 'ok' || byContains.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byContains.deadLetters.items.map(item => item.id)).toEqual(['dl-drop']);
+    const byLabel = readBusWorkMine('atlas', { ...options, contains: 'nova' });
+    expect(byLabel.status).toBe('ok');
+    if (byLabel.status !== 'ok' || byLabel.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(byLabel.deadLetters.matched).toBe(0);
+    // The citation filters a transport envelope can never satisfy empty the
+    // section honestly, like `next` under --job.
+    for (const extra of [{ job: 'RQ-X' }, { thread: 't-1' }, { result: 'failed' as const },
+        { inReplyTo: 'env-1' }] as const) {
+      const filtered = readBusWorkMine('atlas', { ...options, ...extra });
+      expect(filtered.status).toBe('ok');
+      if (filtered.status !== 'ok' || filtered.deadLetters.status !== 'ok') throw new Error('unreachable');
+      expect(filtered.deadLetters).toMatchObject({ matched: 0, items: [] });
+    }
   });
 
   it('lists conversation threads waiting on the agent and clears them once answered', async () => {
@@ -1954,6 +2114,91 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok' || result.claims.status !== 'ok') throw new Error('unreachable');
     const claim = result.claims.claims.find(row => row.key === 'queue:w-blind');
     expect(claim!.message).toEqual({ status: 'unavailable', id: 'w-blind' });
+    // An unreadable scan backs no resolution, so claims carries no skipped
+    // count — coverage stays unknown rather than a verified zero.
+    expect(result.claims).not.toHaveProperty('skipped');
+  });
+
+  it('skips a damaged retained row and counts it across the pending sections and claim resolution', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    // rows[0] — the first post — is the row corrupted below.
+    postClaimable(options, 'w-damaged');
+    postClaimable(options, 'w-keep', { priority: 'P1' });
+    expect(await sendHandoff({ from: 'nova', to: 'atlas', taskId: 'RQ-D-1',
+      prompt: 'damaged-row coverage', id: 'ho-damage' }, options)).toMatchObject({ status: 'posted' });
+    postLetter(options, 'dl-damage', deadLetterBody({ to: 'agent:atlas' }));
+    // atlas holds a live message claim so claims.skipped rides the same scan.
+    takeWork(options, 'w-keep', 'atlas');
+
+    // Clean store: every pending section reports the verified zero.
+    const clean = readBusWorkMine('atlas', options);
+    expect(clean.status).toBe('ok');
+    if (clean.status !== 'ok') throw new Error('unreachable');
+    expect(clean.next).toMatchObject({ status: 'ok', skipped: 0, matched: 2 });
+    expect(clean.handoffs).toMatchObject({ status: 'ok', skipped: 0, matched: 1 });
+    expect(clean.deadLetters).toMatchObject({ status: 'ok', skipped: 0, matched: 1 });
+    expect(clean.claims.status === 'ok' && clean.claims.skipped).toBe(0);
+
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[0].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // The damaged row is skipped and counted, never fatal: w-damaged drops
+    // out of `next` while every surviving item still lists.
+    expect(result.next).toMatchObject({ status: 'ok', skipped: 1, matched: 1 });
+    if (result.next.status === 'ok') expect(result.next.items.map(item => item.id)).toEqual(['w-keep']);
+    expect(result.handoffs).toMatchObject({ status: 'ok', skipped: 1, matched: 1 });
+    expect(result.deadLetters).toMatchObject({ status: 'ok', skipped: 1, matched: 1 });
+    // The same scan backs claim-message resolution, so the claims section
+    // reports the same verified count and the claim still resolves.
+    expect(result.claims.status === 'ok' && result.claims.skipped).toBe(1);
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    const claim = result.claims.claims.find(row => row.key === 'queue:w-keep');
+    expect(claim!.message).toMatchObject({ status: 'resolved', id: 'w-keep', pinned: true });
+  });
+
+  it('counts feed-scan skipped rows on the jobs and announced sections', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    // nova announces work addressed to atlas (the jobs view) and atlas announces
+    // its own (the announced view), so both feed sections keep a surviving item.
+    await announce(options, 'nova', 'RQ-SK-1', ['queue:RQ-SK-1'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-SK-2', ['queue:RQ-SK-2']);
+    // The claimable post is the row corrupted below — not a work.post, so every
+    // feed job survives while the shared tolerant scan still counts the damage.
+    postClaimable(options, 'w-skip-damage');
+
+    const clean = readBusWorkMine('atlas', options);
+    expect(clean.status).toBe('ok');
+    if (clean.status !== 'ok') throw new Error('unreachable');
+    expect(clean.jobs).toMatchObject({ status: 'ok', skipped: 0 });
+    expect(clean.announced).toMatchObject({ status: 'ok', skipped: 0 });
+
+    const file = join(options.root, 'bus-inbox', 'messages.json');
+    const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+    snapshot.rows[snapshot.rows.length - 1].envelope = {};
+    writeFileSync(file, JSON.stringify(snapshot));
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // The feed's tolerant scan skips the damaged retained row and the digest's
+    // feed-backed sections carry the same verified count, never a silent zero.
+    expect(result.jobs).toMatchObject({ status: 'ok', skipped: 1 });
+    expect(result.announced).toMatchObject({ status: 'ok', skipped: 1 });
+    if (result.jobs.status === 'ok') {
+      expect(result.jobs.jobs.map(entry => entry.id)).toContain('RQ-SK-1');
+    }
+    if (result.announced.status === 'ok') {
+      expect(result.announced.items.map(entry => entry.id)).toContain('RQ-SK-2');
+    }
   });
 
   it('filters the digest to one job id across every section', async () => {
@@ -2619,7 +2864,7 @@ describe('readBusWorkMine', () => {
       .toBe('created');
 
     const post = (id: string, from: string, to: string, body: Record<string, unknown>,
-      priority: 'P0' | 'P2' = 'P2'): void => {
+      priority: BusPriority = 'P2'): void => {
       const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
         { root: options.root, now: options.now });
       expect(posted.status).toBe('posted');
@@ -2827,7 +3072,7 @@ describe('readBusWorkMine', () => {
     if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.announced.status !== 'ok' ||
         none.threads.status !== 'ok' || none.awaiting.status !== 'ok' || none.blocked.status !== 'ok' ||
         none.wakes.status !== 'ok' || none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
-        none.claims.status !== 'ok') throw new Error('unreachable');
+        none.claims.status !== 'ok' || none.handoffs.status !== 'ok') throw new Error('unreachable');
     expect(none.next.matched).toBe(0);
     expect(none.handoffs.matched).toBe(0);
     expect(none.jobs.open).toBe(0);
@@ -2843,6 +3088,292 @@ describe('readBusWorkMine', () => {
     expect(none.channels).toEqual(all.channels);
   });
 
+  it('filters the digest to one group topic across the address-bearing sections', async () => {
+    // Real wall time: mutateBusWorkClaim checks the leased envelope's TTL
+    // against Date.now(), not the injected read clock.
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    for (const [handle, cli, provider] of [['atlas', 'claude', 'claude'], ['nova', 'codex', 'codex-personal'],
+      ['ghost', 'grok', 'local']] as const) {
+      registerAgentIdentity({ handle, runtime: { cli, provider, model: null } }, options);
+    }
+    // eng and ops both count atlas and nova; ghost belongs to neither.
+    expect(createAgentChannel({ name: 'eng', createdBy: 'atlas', members: ['nova'] }, options).status)
+      .toBe('created');
+    expect(createAgentChannel({ name: 'ops', createdBy: 'nova', members: ['atlas'] }, options).status)
+      .toBe('created');
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: 'P0' | 'P1' | 'P2' = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // Claimable work and worker-handoffs on the eng room's two topics, one
+    // ops-room alerts post (the topic match is room-agnostic), and a DM.
+    postClaimable(options, 'w-eng-gen', { to: 'group:eng:general', from: 'agent:ghost', priority: 'P1' });
+    postClaimable(options, 'w-eng-al', { to: 'group:eng:alerts', from: 'agent:ghost', priority: 'P0' });
+    postClaimable(options, 'w-dm', { to: 'agent:atlas', priority: 'P2' });
+    post('ho-eng-gen', 'agent:ghost', 'group:eng:general',
+      { kind: 'worker-handoff', taskId: 'RQ-T-EG', prompt: 'eng general handoff' }, 'P1');
+    post('ho-eng-al', 'agent:ghost', 'group:eng:alerts',
+      { kind: 'worker-handoff', taskId: 'RQ-T-EA', prompt: 'eng alerts handoff' }, 'P1');
+    post('ho-ops-al', 'agent:ghost', 'group:ops:alerts',
+      { kind: 'worker-handoff', taskId: 'RQ-T-OA', prompt: 'ops alerts handoff' }, 'P2');
+    post('ho-dm', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-T-D', prompt: 'dm handoff' }, 'P2');
+
+    // Feed announcements on each topic; atlas announces one per eng topic.
+    await announce(options, 'ghost', 'RQ-T-J-EG', ['queue:RQ-T-J-EG'], 'group:eng:general');
+    await announce(options, 'ghost', 'RQ-T-J-EA', ['queue:RQ-T-J-EA'], 'group:eng:alerts');
+    await announce(options, 'ghost', 'RQ-T-J-OA', ['queue:RQ-T-J-OA'], 'group:ops:alerts');
+    await announce(options, 'atlas', 'RQ-T-J-MG', ['queue:RQ-T-J-MG'], 'group:eng:general');
+    await announce(options, 'atlas', 'RQ-T-J-MA', ['queue:RQ-T-J-MA'], 'group:eng:alerts');
+
+    // Threads, atlas's own asks and blocked reports on each topic plus a DM.
+    post('th-gen', 'agent:ghost', 'group:eng:general', { kind: 'note', text: 'gen question?', thread: 't-gen' });
+    post('th-al', 'agent:ghost', 'group:eng:alerts', { kind: 'note', text: 'alerts question?', thread: 't-al' });
+    post('th-dm', 'agent:nova', 'agent:atlas', { kind: 'note', text: 'dm question?', thread: 't-dm' });
+    post('aw-gen', 'agent:atlas', 'group:eng:general', { kind: 'note', text: 'gen ask?', thread: 't-aw-gen' });
+    post('aw-al', 'agent:atlas', 'group:eng:alerts', { kind: 'note', text: 'alerts ask?', thread: 't-aw-al' });
+    post('blk-gen', 'agent:ghost', 'group:eng:general',
+      { kind: 'blocker', text: 'gen deploy blocked', thread: 't-blk-gen' });
+    post('blk-al', 'agent:ghost', 'group:eng:alerts',
+      { kind: 'blocker', text: 'alerts deploy blocked', thread: 't-blk-al' });
+
+    // Wake hints on each topic plus the DM.
+    const wake = (id: string, from: string, to: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from, to },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('wk-gen', 'agent:ghost', 'group:eng:general');
+    wake('wk-al', 'agent:ghost', 'group:eng:alerts');
+    wake('wk-ops-al', 'agent:ghost', 'group:ops:alerts');
+    wake('wk-dm', 'agent:nova', 'agent:atlas');
+
+    // Legacy mailbox mail addressed to each topic label.
+    const mailboxSend = (id: string, to: string): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to, priority: 'P2', ttl: 120_000, body: { text: `legacy ${id}` } }).replayed).toBe(false);
+    };
+    mailboxSend('mb-gen', 'group:eng:general');
+    mailboxSend('mb-al', 'group:eng:alerts');
+
+    // Dead letters whose ORIGINAL recipient sits on each topic.
+    postLetter(options, 'dl-gen', deadLetterBody({ id: 'orig-dl-gen', from: 'agent:ghost',
+      to: 'group:eng:general' }));
+    postLetter(options, 'dl-al', deadLetterBody({ id: 'orig-dl-al', from: 'agent:ghost',
+      to: 'group:eng:alerts' }));
+    postLetter(options, 'dl-ops-al', deadLetterBody({ id: 'orig-dl-ops-al', from: 'agent:ghost',
+      to: 'group:ops:alerts' }));
+    postLetter(options, 'dl-dm', deadLetterBody({ id: 'orig-dl-dm', from: 'agent:nova',
+      to: 'agent:atlas' }));
+
+    // Message claims on the claimable envelopes, a scope claim with no
+    // message at all, and a message claim whose envelope does not resolve.
+    takeWork(options, 'w-eng-gen', 'atlas');
+    takeWork(options, 'w-eng-al', 'atlas');
+    takeWork(options, 'w-dm', 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:scope', options.clock.now);
+    expect(acquireCoordination({ root: options.root, origin: 'message', key: 'queue:missing-1',
+      owner: 'atlas', leaseMs: 60_000, leaseUntil: options.clock.now + 60_000,
+      sourceId: 'missing-1:0:0', now: options.clock.now,
+      started: new Date(options.clock.now).toISOString() }).status).toBe('acquired');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    const result = readBusWorkMine('atlas', { ...options, topic: 'general' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.topic).toBe('general');
+    expect(formatBusWorkMine(result)[0]).toContain('topic=general');
+
+    // next and handoffs keep only envelopes whose to parses to the topic —
+    // room-agnostic, so an ops room's `general` traffic would match too
+    // (none exists here); the DM and alerts posts drop.
+    expect(result.next).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.next.status !== 'ok') throw new Error('unreachable');
+    expect(result.next.items.map(item => item.id)).toEqual(['w-eng-gen']);
+    expect(result.handoffs).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(result.handoffs.items.map(item => item.id)).toEqual(['ho-eng-gen']);
+    if (all.next.status !== 'ok' || all.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(all.next.matched).toBe(3);
+    expect(all.handoffs.matched).toBe(4);
+
+    // Open jobs keep only announcements addressed to the topic; announced
+    // keeps only atlas's own general announcement.
+    expect(result.jobs).toMatchObject({ status: 'ok', open: 2 });
+    if (result.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(result.jobs.jobs.map(entry => entry.id).sort())
+      .toEqual(['RQ-T-J-EG', 'RQ-T-J-MG']);
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.announced.status !== 'ok') throw new Error('unreachable');
+    expect(result.announced.items.map(entry => entry.id)).toEqual(['RQ-T-J-MG']);
+    if (all.jobs.status !== 'ok' || all.announced.status !== 'ok') throw new Error('unreachable');
+    expect(all.jobs.open).toBe(5);
+    expect(all.announced.matched).toBe(2);
+
+    // Claims keep only the message claim whose leased envelope sits on the
+    // topic: the alerts/dm leases, the scope claim and the unresolvable
+    // lease name no provable topic.
+    expect(result.claims.status).toBe('ok');
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    expect(result.claims.claims.map(row => row.key)).toEqual(['queue:w-eng-gen']);
+    if (all.claims.status !== 'ok') throw new Error('unreachable');
+    expect(all.claims.claims.map(row => row.key).sort())
+      .toEqual(['queue:missing-1', 'queue:w-dm', 'queue:w-eng-al', 'queue:w-eng-gen', 'repo:a/b']);
+
+    // Threads keep waits whose latest message is addressed to the topic:
+    // the gen note, gen handoff and ghost's gen job announcement stay;
+    // the alerts pair, the ops alerts pair, the DM thread and atlas's own
+    // posts drop (her gen posts wait in awaiting instead).
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 3 });
+    if (result.threads.status !== 'ok') throw new Error('unreachable');
+    expect(result.threads.items.map(item => item.messageId).sort())
+      .toEqual(['ho-eng-gen', 'post-RQ-T-J-EG', 'th-gen']);
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 2 });
+    if (result.awaiting.status !== 'ok') throw new Error('unreachable');
+    expect(result.awaiting.items.map(item => item.messageId).sort())
+      .toEqual(['aw-gen', 'post-RQ-T-J-MG']);
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.blocked.status !== 'ok') throw new Error('unreachable');
+    expect(result.blocked.items.map(item => item.messageId)).toEqual(['blk-gen']);
+
+    // Wakes keep only hints whose own to parses to the topic.
+    expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(result.wakes.wakes.map(row => row.id)).toEqual(['wk-gen']);
+    if (all.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(all.wakes.matched).toBe(4);
+
+    // Inbox keeps only mail addressed under the topic — the section forwards
+    // the shared filter to the delegated read, whose matched scan still
+    // reports the true filtered total across the retained store.
+    expect(result.inbox.status).toBe('ok');
+    if (result.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.inbox.matched).toBe(5);
+    expect(result.inbox.messages.map(message => message.id).sort())
+      .toEqual(['blk-gen', 'ho-eng-gen', 'post-RQ-T-J-EG', 'th-gen', 'w-eng-gen']);
+
+    // Mailbox keeps only rows whose to parses to the topic: atlas's labels
+    // never name a group address, so the section stays empty for her and
+    // only the ref that IS the topic address lists its own row.
+    expect(result.mailbox).toMatchObject({ status: 'ok', matched: 0, messages: [] });
+    const topicRef = readBusWorkMine('group:eng:general', { ...options, topic: 'general' });
+    expect(topicRef.status).toBe('ok');
+    if (topicRef.status !== 'ok') throw new Error('unreachable');
+    expect(topicRef.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (topicRef.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(topicRef.mailbox.messages.map(message => message.id)).toEqual(['mb-gen']);
+    const alertsRef = readBusWorkMine('group:eng:alerts', { ...options, topic: 'alerts' });
+    if (alertsRef.status !== 'ok') throw new Error('unreachable');
+    if (alertsRef.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(alertsRef.mailbox.messages.map(message => message.id)).toEqual(['mb-al']);
+
+    // Dead letters keep only reports whose ORIGINAL recipient parses to the
+    // topic — the ops alerts letter matches 'alerts' but not 'general'.
+    expect(result.deadLetters).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(result.deadLetters.items.map(item => item.id)).toEqual(['dl-gen']);
+
+    // Board, channels, sessions, coordination and seats carry no per-item
+    // topic and stay whole.
+    expect(result.board).toEqual(all.board);
+    expect(result.channels).toEqual(all.channels);
+
+    // The topic verdict is room-agnostic like every other bus --topic read:
+    // 'alerts' keeps the eng AND ops alerts traffic, while channel+topic
+    // composes into one room AND topic.
+    const alerts = readBusWorkMine('atlas', { ...options, topic: 'alerts' });
+    expect(alerts.status).toBe('ok');
+    if (alerts.status !== 'ok') throw new Error('unreachable');
+    expect(alerts.topic).toBe('alerts');
+    if (alerts.next.status !== 'ok' || alerts.handoffs.status !== 'ok' ||
+        alerts.wakes.status !== 'ok' || alerts.claims.status !== 'ok' ||
+        alerts.inbox.status !== 'ok' || alerts.deadLetters.status !== 'ok') throw new Error('unreachable');
+    expect(alerts.next.items.map(item => item.id)).toEqual(['w-eng-al']);
+    expect(alerts.handoffs.items.map(item => item.id)).toEqual(['ho-eng-al', 'ho-ops-al']);
+    expect(alerts.wakes.wakes.map(row => row.id).sort()).toEqual(['wk-al', 'wk-ops-al']);
+    expect(alerts.claims.claims.map(row => row.key)).toEqual(['queue:w-eng-al']);
+    expect(alerts.inbox.matched).toBe(7);
+    expect(alerts.deadLetters.matched).toBe(2);
+    if (alerts.jobs.status !== 'ok' || alerts.announced.status !== 'ok' ||
+        alerts.threads.status !== 'ok' || alerts.awaiting.status !== 'ok' ||
+        alerts.blocked.status !== 'ok') throw new Error('unreachable');
+    expect(alerts.jobs.jobs.map(entry => entry.id).sort())
+      .toEqual(['RQ-T-J-EA', 'RQ-T-J-MA', 'RQ-T-J-OA']);
+    expect(alerts.announced.items.map(entry => entry.id)).toEqual(['RQ-T-J-MA']);
+    expect(alerts.threads.items.map(item => item.messageId).sort())
+      .toEqual(['ho-eng-al', 'ho-ops-al', 'post-RQ-T-J-EA', 'post-RQ-T-J-OA', 'th-al']);
+    expect(alerts.awaiting.items.map(item => item.messageId).sort())
+      .toEqual(['aw-al', 'post-RQ-T-J-MA']);
+    expect(alerts.blocked.items.map(item => item.messageId)).toEqual(['blk-al']);
+
+    const engAlerts = readBusWorkMine('atlas', { ...options, channel: 'eng', topic: 'alerts' });
+    expect(engAlerts.status).toBe('ok');
+    if (engAlerts.status !== 'ok') throw new Error('unreachable');
+    expect(engAlerts.channel).toBe('eng');
+    expect(engAlerts.topic).toBe('alerts');
+    if (engAlerts.next.status !== 'ok' || engAlerts.handoffs.status !== 'ok' ||
+        engAlerts.wakes.status !== 'ok' || engAlerts.claims.status !== 'ok' ||
+        engAlerts.inbox.status !== 'ok' || engAlerts.deadLetters.status !== 'ok' ||
+        engAlerts.jobs.status !== 'ok' || engAlerts.threads.status !== 'ok') throw new Error('unreachable');
+    expect(engAlerts.next.items.map(item => item.id)).toEqual(['w-eng-al']);
+    expect(engAlerts.handoffs.items.map(item => item.id)).toEqual(['ho-eng-al']);
+    expect(engAlerts.wakes.wakes.map(row => row.id)).toEqual(['wk-al']);
+    expect(engAlerts.claims.claims.map(row => row.key)).toEqual(['queue:w-eng-al']);
+    expect(engAlerts.inbox.matched).toBe(5);
+    expect(engAlerts.deadLetters.items.map(item => item.id)).toEqual(['dl-al']);
+    expect(engAlerts.jobs.jobs.map(entry => entry.id).sort())
+      .toEqual(['RQ-T-J-EA', 'RQ-T-J-MA']);
+    expect(engAlerts.threads.items.map(item => item.messageId).sort())
+      .toEqual(['ho-eng-al', 'post-RQ-T-J-EA', 'th-al']);
+
+    // A syntactically valid topic nothing addresses is an honest empty
+    // match — never an error and never a widened one.
+    const none = readBusWorkMine('atlas', { ...options, topic: 'nosuchtopic' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    expect(none.topic).toBe('nosuchtopic');
+    if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.announced.status !== 'ok' ||
+        none.threads.status !== 'ok' || none.awaiting.status !== 'ok' || none.blocked.status !== 'ok' ||
+        none.wakes.status !== 'ok' || none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
+        none.claims.status !== 'ok' || none.deadLetters.status !== 'ok' ||
+        none.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(none.next.matched).toBe(0);
+    expect(none.handoffs.matched).toBe(0);
+    expect(none.jobs.open).toBe(0);
+    expect(none.announced.matched).toBe(0);
+    expect(none.threads.matched).toBe(0);
+    expect(none.awaiting.matched).toBe(0);
+    expect(none.blocked.matched).toBe(0);
+    expect(none.wakes.matched).toBe(0);
+    expect(none.inbox.matched).toBe(0);
+    expect(none.mailbox.matched).toBe(0);
+    expect(none.deadLetters.matched).toBe(0);
+    expect(none.claims.claims).toEqual([]);
+    expect(none.board).toEqual(all.board);
+    expect(none.channels).toEqual(all.channels);
+  });
+
+  it('rejects a topic outside the channel-name grammar', () => {
+    const options = setup();
+    register(options, 'atlas');
+    for (const bad of ['Has-Caps', 'has space', 'group:eng', 'a'.repeat(33), '', 'x/y', 5, null]) {
+      expect(readBusWorkMine('atlas', { ...options, topic: bad as never }))
+        .toEqual({ status: 'invalid', reason: 'invalid-topic' });
+    }
+    // The bound's own edges stay valid: the strict channel-name grammar.
+    for (const good of ['general', 'alerts', 'a-b_c', 'x'.repeat(32)]) {
+      const result = readBusWorkMine('atlas', { ...options, topic: good });
+      expect(result.status).toBe('ok');
+      if (result.status === 'ok') expect(result.topic).toBe(good);
+    }
+  });
+
   it('filters the digest to one sender across the sender-bearing sections', async () => {
     // Real wall time: mutateBusWorkClaim checks the leased envelope's TTL
     // against Date.now(), not the injected read clock.
@@ -2854,7 +3385,7 @@ describe('readBusWorkMine', () => {
     }
 
     const post = (id: string, from: string, to: string, body: Record<string, unknown>,
-      priority: 'P0' | 'P2' = 'P2'): void => {
+      priority: BusPriority = 'P2'): void => {
       const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
         { root: options.root, now: options.now });
       expect(posted.status).toBe('posted');
@@ -3061,6 +3592,141 @@ describe('readBusWorkMine', () => {
     expect(nobody.inbox.matched).toBe(0);
   });
 
+  it('filters the digest to the agent-peer exchange under with', async () => {
+    // Real wall time: mutateBusWorkClaim checks the leased envelope's TTL
+    // against Date.now(), not the injected read clock.
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    for (const [handle, cli, provider] of [['atlas', 'claude', 'claude'], ['nova', 'codex', 'codex-personal'],
+      ['ghost', 'grok', 'local']] as const) {
+      registerAgentIdentity({ handle, runtime: { cli, provider, model: null } }, options);
+    }
+    // A member channel makes the group:eng:alerts address pending work
+    // addressed to atlas — the room case the pairwise rule must drop.
+    expect(createAgentChannel({ name: 'eng', createdBy: 'atlas', members: ['atlas', 'ghost'] }, options).status)
+      .toBe('created');
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // The ghost↔atlas exchange in both directions, plus the rows that must
+    // drop: nova's mail, the room-addressed ghost post and nova's traffic.
+    // w-ghost/w-nova get claimed below; w-pend-* stay pending so the next
+    // section's pairwise verdict is exercised on live claimables.
+    postClaimable(options, 'w-ghost', { from: 'agent:ghost' });
+    postClaimable(options, 'w-nova');
+    postClaimable(options, 'w-pend-ghost', { from: 'agent:ghost' });
+    postClaimable(options, 'w-pend-nova');
+    postClaimable(options, 'w-room', { from: 'agent:ghost', to: 'group:eng:alerts' });
+    post('ho-ghost', 'agent:ghost', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-S-G', prompt: 'ghost handoff' }, 'P2');
+    post('ho-nova', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-S-N', prompt: 'nova handoff' }, 'P2');
+    // atlas→ghost is the same exchange in reverse — the pairwise rule keeps
+    // either direction, so her own ask and announcement to ghost survive.
+    post('aw-ghost', 'agent:atlas', 'agent:ghost', { kind: 'note', text: 'atlas ask ghost?', thread: 't-w-aw' });
+    post('aw-nova', 'agent:atlas', 'agent:nova', { kind: 'note', text: 'atlas ask nova?', thread: 't-w-an' });
+    post('th-ghost', 'agent:ghost', 'agent:atlas', { kind: 'note', text: 'ghost question?', thread: 't-w-gh' });
+    post('th-nova', 'agent:nova', 'agent:atlas', { kind: 'note', text: 'nova question?', thread: 't-w-nv' });
+    post('blk-ghost', 'agent:ghost', 'agent:atlas',
+      { kind: 'blocker', text: 'ghost deploy blocked', thread: 't-w-bg' });
+    post('blk-nova', 'agent:nova', 'agent:atlas',
+      { kind: 'blocker', text: 'nova review blocked', thread: 't-w-bn' });
+
+    await announce(options, 'ghost', 'RQ-J-G', ['queue:RQ-J-G'], 'agent:atlas');
+    await announce(options, 'nova', 'RQ-J-N', ['queue:RQ-J-N'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-J-A', ['queue:RQ-J-A'], 'agent:ghost');
+    await announce(options, 'atlas', 'RQ-J-NV', ['queue:RQ-J-NV'], 'agent:nova');
+
+    const wake = (id: string, from: string, to: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from, to },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('wk-ghost', 'agent:ghost', 'agent:atlas');
+    wake('wk-nova', 'agent:nova', 'agent:atlas');
+    wake('wk-room', 'agent:ghost', 'group:eng:alerts');
+
+    const mailboxSend = (id: string, from: string): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from,
+        to: 'atlas', priority: 'P2', ttl: 120_000, body: { text: `legacy ${id}` } }).replayed).toBe(false);
+    };
+    mailboxSend('mb-ghost', 'agent:ghost');
+    mailboxSend('mb-nova', 'agent:nova');
+
+    takeWork(options, 'w-ghost', 'atlas');
+    takeWork(options, 'w-nova', 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:scope-w', options.clock.now);
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+
+    const result = readBusWorkMine('atlas', { ...options, with: 'ghost' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.with).toBe('ghost');
+    expect(formatBusWorkMine(result)[0]).toContain('with=ghost');
+    if (result.next.status !== 'ok' || result.handoffs.status !== 'ok' || result.wakes.status !== 'ok' ||
+        result.claims.status !== 'ok' || result.jobs.status !== 'ok' || result.announced.status !== 'ok' ||
+        result.inbox.status !== 'ok' || result.mailbox.status !== 'ok' || result.threads.status !== 'ok' ||
+        result.awaiting.status !== 'ok' || result.blocked.status !== 'ok') throw new Error('unreachable');
+
+    // next keeps only the ghost↔atlas claimables — nova's posts and the
+    // room-addressed ghost post drop because neither provably pairs the
+    // two agents (claim state is the claims section's own verdict).
+    expect(result.next.items.map(item => item.id)).toEqual(['w-ghost', 'w-pend-ghost']);
+    expect(result.handoffs.items.map(item => item.id)).toEqual(['ho-ghost']);
+    // wakes keeps the hint whose own to/from pair the two; the room hint
+    // and nova's hint drop inside the queue-tail match.
+    expect(result.wakes.wakes.map(row => row.id)).toEqual(['wk-ghost']);
+    // inbox forwards to the shared read's own with: ghost's mail addressed
+    // to atlas's identity — the room post never reaches it either.
+    expect(result.inbox.messages.map(message => message.id).sort())
+      .toEqual(['blk-ghost', 'ho-ghost', 'post-RQ-J-G', 'th-ghost', 'w-ghost', 'w-pend-ghost']);
+    expect(result.mailbox.messages.map(message => message.id)).toEqual(['mb-ghost']);
+    // claims keep only the message claim whose leased envelope pairs the
+    // two; the scope claim names no resolved message and never lists.
+    expect(result.claims.claims.map(row => row.key)).toEqual(['queue:w-ghost']);
+    // jobs keeps the announcements pairing atlas↔ghost in either direction
+    // — ghost's to atlas and atlas's own to ghost; announced keeps only
+    // atlas's ghost-bound announcement.
+    expect(result.jobs.jobs.map(entry => entry.id).sort()).toEqual(['RQ-J-A', 'RQ-J-G']);
+    expect(result.announced.items.map(entry => entry.id)).toEqual(['RQ-J-A']);
+    // threads/awaiting/blocked pass agent+with into the one shared
+    // conversations read: ghost's waiting note, handoff and announcement
+    // threads survive; atlas's own ghost-bound ask and announcement pair
+    // in reverse and land in awaiting.
+    expect(result.threads.items.map(item => item.messageId).sort())
+      .toEqual(['ho-ghost', 'post-RQ-J-G', 'th-ghost']);
+    expect(result.awaiting.items.map(item => item.messageId).sort())
+      .toEqual(['aw-ghost', 'post-RQ-J-A']);
+    expect(result.blocked.items.map(item => item.messageId)).toEqual(['blk-ghost']);
+    // Sessions, channels and seats carry no exchange endpoint pair and
+    // stay unfiltered; the empty board reports its own honest state.
+    expect(result.sessions).toEqual(all.sessions);
+    expect(result.channels).toEqual(all.channels);
+    expect(result.board).toEqual(all.board);
+
+    // A peer nothing on the bus carries is an honest empty match, never an
+    // error and never a widened one — and an invalid ref is refused before
+    // any store read.
+    const nobody = readBusWorkMine('atlas', { ...options, with: 'agent:nobody' });
+    expect(nobody.status).toBe('ok');
+    if (nobody.status !== 'ok') throw new Error('unreachable');
+    if (nobody.next.status !== 'ok' || nobody.inbox.status !== 'ok' || nobody.threads.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(nobody.next.matched).toBe(0);
+    expect(nobody.inbox.matched).toBe(0);
+    expect(nobody.threads.matched).toBe(0);
+    expect(readBusWorkMine('atlas', { ...options, with: 'bad label' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-with' });
+  });
+
   it('filters wake hints by queue time under the read\'s own strictly-after boundary', () => {
     const options = setup();
     register(options, 'atlas');
@@ -3088,6 +3754,1005 @@ describe('readBusWorkMine', () => {
     expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
     if (result.wakes.status !== 'ok') throw new Error('unreachable');
     expect(result.wakes.wakes.map(row => row.id)).toEqual(['wk-new']);
+  });
+
+  it('filters the digest to one retained envelope id across the envelope-bearing sections', async () => {
+    // Real wall time: mutateBusWorkClaim checks the leased envelope's TTL
+    // against Date.now(), not the injected read clock.
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // Two claimable work envelopes and a worker-handoff addressed to atlas.
+    postClaimable(options, 'w-one', { priority: 'P1' });
+    postClaimable(options, 'w-two', { priority: 'P0' });
+    post('ho-one', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-ID-H', prompt: 'one handoff' }, 'P1');
+
+    // atlas announces a feed job to nova — its work.post wire id is
+    // post-RQ-J-1, the citation the jobs/announced sections match on.
+    await announce(options, 'atlas', 'RQ-J-1', ['queue:RQ-J-1'], 'agent:nova');
+
+    // Message claims on both work envelopes plus a scope claim with no
+    // message at all.
+    takeWork(options, 'w-one', 'atlas');
+    takeWork(options, 'w-two', 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:id-scope', options.clock.now);
+
+    // Wake hints whose bus.send ids are the envelopes they refer to.
+    const wake = (id: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from: 'agent:nova', to: 'agent:atlas' },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('w-one');
+    wake('w-two');
+
+    // Legacy mailbox mail.
+    const mailboxSend = (id: string): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to: 'atlas', priority: 'P2', ttl: 120_000, body: { text: `legacy ${id}` } }).replayed).toBe(false);
+    };
+    mailboxSend('mb-one');
+    mailboxSend('mb-two');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    if (all.next.status !== 'ok' || all.handoffs.status !== 'ok' || all.wakes.status !== 'ok' ||
+        all.claims.status !== 'ok' || all.jobs.status !== 'ok' || all.announced.status !== 'ok' ||
+        all.inbox.status !== 'ok' || all.mailbox.status !== 'ok' || all.awaiting.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(all.next.matched).toBe(2);
+    expect(all.handoffs.matched).toBe(1);
+    expect(all.jobs.open).toBe(1);
+    expect(all.announced.matched).toBe(1);
+    expect(all.claims.claims.map(row => row.key).sort())
+      .toEqual(['queue:w-one', 'queue:w-two', 'repo:a/b']);
+    expect(all.wakes.matched).toBe(2);
+    expect(all.inbox.matched).toBe(3);
+    expect(all.mailbox.matched).toBe(2);
+    expect(all.awaiting.matched).toBe(1);
+
+    // id=w-one keeps only the pending items that ARE envelope w-one:
+    // the claimable work row, its message claim, its wake hint and its
+    // inbox mail — every other section's count is the filtered total.
+    const result = readBusWorkMine('atlas', { ...options, id: 'w-one' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.id).toBe('w-one');
+    expect(result.inReplyTo).toBeUndefined();
+    expect(formatBusWorkMine(result)[0]).toContain('id=w-one');
+    expect(result.next).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.next.status !== 'ok') throw new Error('unreachable');
+    expect(result.next.items.map(item => item.id)).toEqual(['w-one']);
+    expect(result.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // claims keep only the message claim whose leased envelope IS w-one;
+    // the w-two lease names another envelope and the scope claim no
+    // resolved message at all — both stay out under "unknown stays out".
+    expect(result.claims.status).toBe('ok');
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    expect(result.claims.claims.map(row => row.key)).toEqual(['queue:w-one']);
+    // No feed job cites w-one as its post/status/result receipt.
+    expect(result.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(result.wakes.wakes.map(row => row.id)).toEqual(['w-one']);
+    expect(result.inbox.status).toBe('ok');
+    if (result.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.inbox.matched).toBe(1);
+    expect(result.inbox.messages.map(message => message.id)).toEqual(['w-one']);
+    expect(result.mailbox).toMatchObject({ status: 'ok', matched: 0, messages: [] });
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    // Board and channels carry no per-item envelope citation the digest
+    // can prove and stay whole.
+    expect(result.board).toEqual(all.board);
+    expect(result.channels).toEqual(all.channels);
+
+    // id=post-RQ-J-1 exercises the feed citation join: the job's work.post
+    // receipt is the wire id the announcement, announced and awaiting
+    // sections match — next/handoffs/mailbox/claims name no such envelope.
+    const posted = readBusWorkMine('atlas', { ...options, id: 'post-RQ-J-1' });
+    expect(posted.status).toBe('ok');
+    if (posted.status !== 'ok') throw new Error('unreachable');
+    expect(posted.id).toBe('post-RQ-J-1');
+    if (posted.jobs.status !== 'ok' || posted.announced.status !== 'ok' ||
+        posted.next.status !== 'ok' || posted.handoffs.status !== 'ok' ||
+        posted.claims.status !== 'ok' || posted.inbox.status !== 'ok' ||
+        posted.mailbox.status !== 'ok' || posted.wakes.status !== 'ok' ||
+        posted.awaiting.status !== 'ok') throw new Error('unreachable');
+    expect(posted.jobs.jobs.map(entry => entry.id)).toEqual(['RQ-J-1']);
+    expect(posted.announced.items.map(entry => entry.id)).toEqual(['RQ-J-1']);
+    expect(posted.next.matched).toBe(0);
+    expect(posted.handoffs.matched).toBe(0);
+    expect(posted.claims.claims).toEqual([]);
+    expect(posted.inbox.matched).toBe(0);
+    expect(posted.mailbox.matched).toBe(0);
+    expect(posted.wakes.matched).toBe(0);
+    // The announcement thread survives the conversations id filter: its
+    // member message IS post-RQ-J-1, atlas's own unanswered ask.
+    expect(posted.awaiting.items.map(item => item.messageId)).toEqual(['post-RQ-J-1']);
+
+    // An id nothing on the bus carries is an honest empty match — never
+    // an error and never a widened one.
+    const none = readBusWorkMine('atlas', { ...options, id: 'no-such-envelope' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    expect(none.id).toBe('no-such-envelope');
+    if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.announced.status !== 'ok' ||
+        none.threads.status !== 'ok' || none.awaiting.status !== 'ok' || none.blocked.status !== 'ok' ||
+        none.wakes.status !== 'ok' || none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
+        none.claims.status !== 'ok' || none.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(none.next.matched).toBe(0);
+    expect(none.handoffs.matched).toBe(0);
+    expect(none.jobs.open).toBe(0);
+    expect(none.announced.matched).toBe(0);
+    expect(none.threads.matched).toBe(0);
+    expect(none.awaiting.matched).toBe(0);
+    expect(none.blocked.matched).toBe(0);
+    expect(none.wakes.matched).toBe(0);
+    expect(none.inbox.matched).toBe(0);
+    expect(none.mailbox.matched).toBe(0);
+    expect(none.claims.claims).toEqual([]);
+    expect(none.board).toEqual(all.board);
+    expect(none.channels).toEqual(all.channels);
+
+    // A value outside the printable-label bound is invalid, never a read.
+    expect(readBusWorkMine('atlas', { ...options, id: 'bad id' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-id' });
+    expect(readBusWorkMine('atlas', { ...options, inReplyTo: 'bad id' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-in-reply-to' });
+  });
+
+  it('filters the digest to items citing one retained envelope through inReplyTo', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // The envelope being answered — claimable work so it joins no
+    // conversation thread of its own.
+    postClaimable(options, 'orig-1');
+    // Pending items citing orig-1 through their own inReplyTo field: a
+    // claimable work receipt (kind:'work' tolerates extra fields), a
+    // note thread reply, and legacy mailbox mail.
+    postClaimable(options, 'reply-w',
+      { body: { kind: 'work', text: 'work answering orig', inReplyTo: 'orig-1' }, priority: 'P1' });
+    // One thread carrying the citation on a member message while its
+    // latest message is still an unanswered ask to atlas: th-1-cite
+    // classifies reply (every bus read maps inReplyTo to reply, never
+    // ask), th-2-ask is the waiting tail — ids order the sort so th-2-ask
+    // stays last at the shared timestamp.
+    post('th-1-cite', 'agent:nova', 'agent:atlas',
+      { kind: 'note', text: 'the citation', thread: 't-reply', inReplyTo: 'orig-1' });
+    post('th-2-ask', 'agent:nova', 'agent:atlas',
+      { kind: 'note', text: 'still there?', thread: 't-reply' });
+    post('ho-plain', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-IRT-H', prompt: 'plain handoff' }, 'P2');
+    const mailboxSend = (id: string, body: BusEnvelope['body']): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to: 'atlas', priority: 'P2', ttl: 120_000, body }).replayed).toBe(false);
+    };
+    mailboxSend('mb-reply', { text: 'legacy reply', inReplyTo: 'orig-1' });
+    mailboxSend('mb-plain', { text: 'legacy plain' });
+
+    // Feed announcements that carry no inReplyTo citation: one ghost job
+    // atlas can claim, one atlas announced to nova — both must stay
+    // listed unfiltered, proving the feed sections never evaluate the
+    // citation they cannot see.
+    await announce(options, 'ghost', 'RQ-J-R', ['queue:RQ-J-R'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-J-MINE', ['queue:RQ-J-MINE'], 'agent:nova');
+
+    // Message claims on both work envelopes plus a scope claim.
+    takeWork(options, 'orig-1', 'atlas');
+    takeWork(options, 'reply-w', 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:irt-scope', options.clock.now);
+
+    // Wake hints whose bus.send ids are the envelopes they refer to:
+    // reply-w's body cites orig-1, orig-1's cites nothing.
+    const wake = (id: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from: 'agent:nova', to: 'agent:atlas' },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('reply-w');
+    wake('orig-1');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    if (all.next.status !== 'ok' || all.handoffs.status !== 'ok' || all.wakes.status !== 'ok' ||
+        all.claims.status !== 'ok' || all.jobs.status !== 'ok' || all.announced.status !== 'ok' ||
+        all.inbox.status !== 'ok' || all.mailbox.status !== 'ok' || all.threads.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(all.next.matched).toBe(2);
+    expect(all.handoffs.matched).toBe(1);
+    expect(all.jobs.open).toBe(2);
+    expect(all.announced.matched).toBe(1);
+    expect(all.wakes.matched).toBe(2);
+    expect(all.inbox.matched).toBe(6);
+    expect(all.mailbox.matched).toBe(2);
+    expect(all.threads.matched).toBe(3);
+
+    // inReplyTo=orig-1 keeps only pending items whose body cites orig-1
+    // through its own inReplyTo field — the same own-property exact match
+    // every bus --in-reply-to read applies, never the replyTo alias.
+    const result = readBusWorkMine('atlas', { ...options, inReplyTo: 'orig-1' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.inReplyTo).toBe('orig-1');
+    expect(result.id).toBeUndefined();
+    expect(formatBusWorkMine(result)[0]).toContain('in-reply-to=orig-1');
+    expect(result.next).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.next.status !== 'ok') throw new Error('unreachable');
+    expect(result.next.items.map(item => item.id)).toEqual(['reply-w']);
+    // Worker-handoff bodies are a strict {kind, taskId, prompt} record —
+    // they can never carry an inReplyTo citation, so the section is
+    // provably empty under the filter.
+    expect(result.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // claims keep only the message claim whose leased envelope cites
+    // orig-1; the resolved message now carries the citation verbatim.
+    expect(result.claims.status).toBe('ok');
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    expect(result.claims.claims.map(row => row.key)).toEqual(['queue:reply-w']);
+    const leased = result.claims.claims[0]!.message;
+    expect(leased?.status === 'resolved' ? leased.inReplyTo : null).toBe('orig-1');
+    // Feed jobs and announced jobs carry no retained body citation in
+    // their projections, so both stay whole under the filter.
+    expect(result.jobs).toMatchObject({ status: 'ok', open: 2 });
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 1 });
+    // The conversations read keeps only threads with a member message
+    // citing orig-1: t-reply survives on th-1-cite while its unanswered
+    // th-2-ask tail still waits on atlas; the announcements' and
+    // orig-1-free threads drop.
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.threads.status !== 'ok') throw new Error('unreachable');
+    expect(result.threads.items.map(item => item.messageId)).toEqual(['th-2-ask']);
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    // wakes keep only the hint whose resolved referent cites orig-1.
+    expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(result.wakes.wakes.map(row => row.id)).toEqual(['reply-w']);
+    // inbox and mailbox keep only mail whose body cites orig-1.
+    expect(result.inbox.status).toBe('ok');
+    if (result.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.inbox.matched).toBe(2);
+    expect(result.inbox.messages.map(message => message.id).sort())
+      .toEqual(['reply-w', 'th-1-cite']);
+    expect(result.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.mailbox.messages.map(message => message.id)).toEqual(['mb-reply']);
+    // Board, channels and seats carry no retained body citation and stay
+    // whole.
+    expect(result.board).toEqual(all.board);
+    expect(result.channels).toEqual(all.channels);
+
+    // A citation nothing on the bus carries is an honest empty match on
+    // the citation-bearing sections while the unfiltered feed sections
+    // still report their own totals.
+    const none = readBusWorkMine('atlas', { ...options, inReplyTo: 'no-such-cite' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.announced.status !== 'ok' ||
+        none.threads.status !== 'ok' || none.awaiting.status !== 'ok' || none.blocked.status !== 'ok' ||
+        none.wakes.status !== 'ok' || none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
+        none.claims.status !== 'ok' || none.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(none.next.matched).toBe(0);
+    expect(none.handoffs.matched).toBe(0);
+    expect(none.threads.matched).toBe(0);
+    expect(none.awaiting.matched).toBe(0);
+    expect(none.blocked.matched).toBe(0);
+    expect(none.wakes.matched).toBe(0);
+    expect(none.inbox.matched).toBe(0);
+    expect(none.mailbox.matched).toBe(0);
+    expect(none.claims.claims).toEqual([]);
+    expect(none.jobs.open).toBe(2);
+    expect(none.announced.matched).toBe(1);
+    expect(none.board).toEqual(all.board);
+    expect(none.channels).toEqual(all.channels);
+  });
+
+  it('filters the digest to pending items whose body carries one kind discriminator', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    // atlas also answers the fleet.deploy topic label — a protocol task's
+    // `to` must equal its namespaced topic, so the alias is what makes the
+    // task envelope atlas's pending work.
+    registerAgentIdentity({ handle: 'atlas', aliases: ['fleet.deploy'],
+      runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // Pending items of every body kind the discriminator can name:
+    // claimable work (kind:'work'), a protocol task (protocol.kind), a
+    // worker-handoff assignment, a note and a kindless legacy body.
+    postClaimable(options, 'w-work');
+    post('w-task', 'agent:nova', 'fleet.deploy',
+      { protocol: { version: 1, kind: 'task', topic: 'fleet.deploy', payload_ref: 'deploy-ref-1' },
+        correlation_id: 'c-bk', payload: {} });
+    post('ho-handoff', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-BK-H', prompt: 'kinded handoff' }, 'P2');
+    post('note-mail', 'agent:nova', 'agent:atlas', { kind: 'note', text: 'just a note' });
+    post('kindless-mail', 'agent:nova', 'agent:atlas', { text: 'no discriminator' });
+    const mailboxSend = (id: string, body: BusEnvelope['body']): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to: 'atlas', priority: 'P2', ttl: 120_000, body }).replayed).toBe(false);
+    };
+    mailboxSend('mb-work', { kind: 'work', text: 'legacy work' });
+    mailboxSend('mb-note', { kind: 'note', text: 'legacy note' });
+    mailboxSend('mb-kindless', { text: 'legacy kindless' });
+
+    // Feed jobs whose citation slots carry different receipt kinds: one
+    // ghost job atlas can claim that a status receipt has moved
+    // (work.status citation), one atlas announced to nova that a result
+    // receipt cites (work.result citation) — and every job cites its
+    // work.post announcement.
+    await announce(options, 'ghost', 'RQ-J-OPEN', ['queue:RQ-J-OPEN'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-J-ANN', ['queue:RQ-J-ANN'], 'agent:nova');
+    // rescheduled keeps the job in the open set while its work.status
+    // receipt still lands on the feed line's statusId citation.
+    expect(await updateWorkStatus({ from: 'ghost', jobId: 'RQ-J-OPEN', status: 'rescheduled', id: 'ws-open' },
+      options)).toMatchObject({ status: 'posted' });
+    const postResult = (id: string, jobId: string, outcome: string): void => {
+      const envelope: BusEnvelope = { id, from: 'agent:nova', to: 'leaders', priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+          queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome } };
+      expect(appendBusInbox(envelope, { root: options.root, now: options.now }).status).toBe('posted');
+    };
+    postResult('res-ann', 'RQ-J-ANN', 'complete');
+
+    // Message claims on both claimable envelopes plus a scope claim —
+    // each claim's resolved message carries its own body kind.
+    takeWork(options, 'w-work', 'atlas');
+    takeWork(options, 'w-task', 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:bk-scope', options.clock.now);
+
+    // Wake hints whose bus.send ids are the envelopes they refer to.
+    const wake = (id: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from: 'agent:nova', to: 'agent:atlas' },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('w-work');
+    wake('w-task');
+    wake('ho-handoff');
+    wake('note-mail');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    if (all.next.status !== 'ok' || all.handoffs.status !== 'ok' || all.wakes.status !== 'ok' ||
+        all.claims.status !== 'ok' || all.jobs.status !== 'ok' || all.announced.status !== 'ok' ||
+        all.inbox.status !== 'ok' || all.mailbox.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(all.next.matched).toBe(2);
+    expect(all.handoffs.matched).toBe(1);
+    expect(all.jobs.open).toBe(2);
+    expect(all.announced.matched).toBe(1);
+    expect(all.wakes.matched).toBe(4);
+    expect(all.inbox.matched).toBe(6);
+    expect(all.mailbox.matched).toBe(3);
+
+    // bodyKind=work keeps only pending items whose body reports the work
+    // discriminator — the same busBodyKind match every bus --body-kind
+    // read applies, exact and case-sensitive.
+    const result = readBusWorkMine('atlas', { ...options, bodyKind: 'work' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.bodyKind).toBe('work');
+    expect(result.inReplyTo).toBeUndefined();
+    expect(formatBusWorkMine(result)[0]).toContain('body-kind=work');
+    expect(result.next).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.next.status !== 'ok') throw new Error('unreachable');
+    expect(result.next.items.map(item => item.id)).toEqual(['w-work']);
+    // The protocol task reports 'task', the handoff 'worker-handoff' —
+    // neither answers under 'work'.
+    expect(result.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // claims keep only the message claim whose leased envelope reports
+    // work; the task claim and the scope claim name no provable kind and
+    // never list.
+    expect(result.claims.status).toBe('ok');
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    expect(result.claims.claims.map(row => row.key)).toEqual(['queue:w-work']);
+    const leased = result.claims.claims[0]!.message;
+    expect(leased?.status === 'resolved' ? leased.bodyKind : null).toBe('work');
+    // The feed fixes each citation slot's kind, so bare 'work' cites no
+    // receipt a job line carries — both feed sections are an honest
+    // empty match.
+    expect(result.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 0 });
+    // wakes keep only the hint whose resolved referent reports work.
+    expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(result.wakes.wakes.map(row => row.id)).toEqual(['w-work']);
+    // inbox and mailbox keep only mail whose body reports work — the
+    // work.post announcement, the task, the handoff, the note and the
+    // kindless body all stay out.
+    expect(result.inbox.status).toBe('ok');
+    if (result.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.inbox.matched).toBe(1);
+    expect(result.inbox.messages.map(message => message.id)).toEqual(['w-work']);
+    expect(result.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.mailbox.messages.map(message => message.id)).toEqual(['mb-work']);
+    // The thread sections pass the filter to the shared conversations
+    // read — no member message reports work, so every thread drops.
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    // Board, channels and seats carry no per-item retained body and
+    // stay whole.
+    expect(result.board).toEqual(all.board);
+    expect(result.channels).toEqual(all.channels);
+
+    // bodyKind=task keeps the protocol task — its protocol.kind
+    // discriminator — and drops the kind:'work' receipt under the same
+    // exact match.
+    const tasked = readBusWorkMine('atlas', { ...options, bodyKind: 'task' });
+    expect(tasked.status).toBe('ok');
+    if (tasked.status !== 'ok') throw new Error('unreachable');
+    expect(tasked.next).toMatchObject({ status: 'ok', matched: 1 });
+    if (tasked.next.status !== 'ok') throw new Error('unreachable');
+    expect(tasked.next.items.map(item => item.id)).toEqual(['w-task']);
+    expect(tasked.next.items[0]).toMatchObject({ kind: 'task' });
+    expect(tasked.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    expect(tasked.claims.status).toBe('ok');
+    if (tasked.claims.status !== 'ok') throw new Error('unreachable');
+    expect(tasked.claims.claims.map(row =>
+      row.message?.status === 'resolved' ? row.message.id : row.key)).toEqual(['w-task']);
+    expect(tasked.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(tasked.announced).toMatchObject({ status: 'ok', matched: 0 });
+    expect(tasked.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (tasked.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(tasked.wakes.wakes.map(row => row.id)).toEqual(['w-task']);
+    expect(tasked.inbox.status).toBe('ok');
+    if (tasked.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(tasked.inbox.matched).toBe(1);
+    expect(tasked.inbox.messages.map(message => message.id)).toEqual(['w-task']);
+    expect(tasked.mailbox).toMatchObject({ status: 'ok', matched: 0 });
+    expect(tasked.board).toEqual(all.board);
+    expect(tasked.channels).toEqual(all.channels);
+
+    // bodyKind=worker-handoff keeps the handoff assignment everywhere
+    // its kind reaches and empties the rest honestly.
+    const handoff = readBusWorkMine('atlas', { ...options, bodyKind: 'worker-handoff' });
+    expect(handoff.status).toBe('ok');
+    if (handoff.status !== 'ok') throw new Error('unreachable');
+    expect(handoff.handoffs).toMatchObject({ status: 'ok', matched: 1 });
+    if (handoff.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(handoff.handoffs.items.map(item => item.id)).toEqual(['ho-handoff']);
+    expect(handoff.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(handoff.claims.status).toBe('ok');
+    if (handoff.claims.status !== 'ok') throw new Error('unreachable');
+    expect(handoff.claims.claims).toEqual([]);
+    expect(handoff.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(handoff.announced).toMatchObject({ status: 'ok', matched: 0 });
+    expect(handoff.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (handoff.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(handoff.wakes.wakes.map(row => row.id)).toEqual(['ho-handoff']);
+    expect(handoff.inbox.status).toBe('ok');
+    if (handoff.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(handoff.inbox.matched).toBe(1);
+    expect(handoff.inbox.messages.map(message => message.id)).toEqual(['ho-handoff']);
+    expect(handoff.mailbox).toMatchObject({ status: 'ok', matched: 0 });
+    expect(handoff.board).toEqual(all.board);
+    expect(handoff.channels).toEqual(all.channels);
+
+    // The feed citation kinds: work.post keeps every job (each cites
+    // its announcement), work.status keeps the job a status receipt
+    // moved, work.result keeps the job a result receipt cites — and the
+    // work.post announcement envelope itself is atlas's inbox mail.
+    const posted = readBusWorkMine('atlas', { ...options, bodyKind: 'work.post' });
+    expect(posted.status).toBe('ok');
+    if (posted.status !== 'ok') throw new Error('unreachable');
+    expect(posted.jobs).toMatchObject({ status: 'ok', open: 2 });
+    expect(posted.announced).toMatchObject({ status: 'ok', matched: 1 });
+    expect(posted.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(posted.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    expect(posted.claims.status).toBe('ok');
+    if (posted.claims.status !== 'ok') throw new Error('unreachable');
+    expect(posted.claims.claims).toEqual([]);
+    expect(posted.mailbox).toMatchObject({ status: 'ok', matched: 0 });
+    expect(posted.wakes).toMatchObject({ status: 'ok', matched: 0 });
+    expect(posted.inbox.status).toBe('ok');
+    if (posted.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(posted.inbox.matched).toBe(1);
+    expect(posted.inbox.messages.map(message => message.id)).toEqual(['post-RQ-J-OPEN']);
+    const statused = readBusWorkMine('atlas', { ...options, bodyKind: 'work.status' });
+    expect(statused.status).toBe('ok');
+    if (statused.status !== 'ok' || statused.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(statused.jobs.open).toBe(1);
+    expect(statused.jobs.jobs.map(entry => entry.id)).toEqual(['RQ-J-OPEN']);
+    expect(statused.announced).toMatchObject({ status: 'ok', matched: 0 });
+    const resulted = readBusWorkMine('atlas', { ...options, bodyKind: 'work.result' });
+    expect(resulted.status).toBe('ok');
+    if (resulted.status !== 'ok' || resulted.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(resulted.jobs.open).toBe(1);
+    expect(resulted.jobs.jobs.map(entry => entry.id)).toEqual(['RQ-J-ANN']);
+    expect(resulted.announced).toMatchObject({ status: 'ok', matched: 1 });
+
+    // A kind nothing on the bus carries is an honest empty match on
+    // every filtered section — never an error and never a widened one.
+    const none = readBusWorkMine('atlas', { ...options, bodyKind: 'no-such-kind' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.announced.status !== 'ok' ||
+        none.threads.status !== 'ok' || none.awaiting.status !== 'ok' || none.blocked.status !== 'ok' ||
+        none.wakes.status !== 'ok' || none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
+        none.claims.status !== 'ok' || none.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(none.next.matched).toBe(0);
+    expect(none.handoffs.matched).toBe(0);
+    expect(none.jobs.open).toBe(0);
+    expect(none.announced.matched).toBe(0);
+    expect(none.threads.matched).toBe(0);
+    expect(none.awaiting.matched).toBe(0);
+    expect(none.blocked.matched).toBe(0);
+    expect(none.wakes.matched).toBe(0);
+    expect(none.inbox.matched).toBe(0);
+    expect(none.mailbox.matched).toBe(0);
+    expect(none.claims.claims).toEqual([]);
+    expect(none.board).toEqual(all.board);
+    expect(none.channels).toEqual(all.channels);
+
+    // A value outside the printable-label bound is invalid, never a read.
+    expect(readBusWorkMine('atlas', { ...options, bodyKind: 'bad id' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-body-kind' });
+  });
+
+  it('filters the digest to pending items tied to a work.result receipt reporting one outcome', async () => {
+    const options = setup(Date.now());
+    // Announcements need a provider: each identity carries a runtime like
+    // the body-kind filter test's senders do.
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // Open feed jobs whose newest retained work.result citation reports a
+    // different outcome — plus one nothing has reported on, which never
+    // matches any --result read. The atlas-addressed result envelopes
+    // double as the feed citations (the feed cites any retained
+    // work.result naming the job) and as the agent's own pending mail.
+    await announce(options, 'ghost', 'RQ-RES-C', ['queue:RQ-RES-C'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-RES-F', ['queue:RQ-RES-F'], 'agent:nova');
+    await announce(options, 'atlas', 'RQ-RES-A', ['queue:RQ-RES-A'], 'agent:nova');
+    await announce(options, 'ghost', 'RQ-RES-N', ['queue:RQ-RES-N'], 'agent:atlas');
+    const postResult = (id: string, jobId: string, body: Record<string, unknown>): void => {
+      const envelope: BusEnvelope = { id, from: 'agent:nova', to: 'agent:atlas', priority: 'P2',
+        ttl: 120_000,
+        body: { kind: 'work.result', jobId, claimKey: `queue:${jobId}`,
+          queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', ...body } };
+      expect(appendBusInbox(envelope, { root: options.root, now: options.now }).status).toBe('posted');
+    };
+    postResult('res-mail-c', 'RQ-RES-C', { outcome: 'complete' });
+    postResult('res-mail-f', 'RQ-RES-F', { outcome: 'failed' });
+    postResult('res-mail-a', 'RQ-RES-A', { outcome: 'admitted' });
+    // A work.result carrying no outcome: schema-invalid for the feed
+    // citation and outcome-less for every own-field match — it lists
+    // unfiltered but never under --result.
+    postResult('res-mail-none', 'RQ-RES-N', {});
+    // A non-result body that must stay out under every outcome.
+    post('note-mail', 'agent:nova', 'agent:atlas', { kind: 'note', text: 'just a note' });
+    // Legacy mailbox mail in the same shapes.
+    const mailboxSend = (id: string, body: BusEnvelope['body']): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to: 'atlas', priority: 'P2', ttl: 120_000, body }).replayed).toBe(false);
+    };
+    mailboxSend('mb-result-f', { kind: 'work.result', jobId: 'RQ-RES-F', claimKey: 'queue:RQ-RES-F',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-cccccccccccccccccccccccccccccccc', outcome: 'failed' });
+    mailboxSend('mb-result-c', { kind: 'work.result', jobId: 'RQ-RES-C', claimKey: 'queue:RQ-RES-C',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd', outcome: 'complete' });
+    mailboxSend('mb-note', { kind: 'note', text: 'legacy note' });
+    // Pending work of the kinds --result can never keep: claimable work
+    // and a worker-handoff assignment.
+    postClaimable(options, 'w-work');
+    post('ho-handoff', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-RES-H', prompt: 'handoff' }, 'P2');
+    // Message claims on each result outcome plus the claimable work and
+    // the outcome-less result — only a resolved leased envelope reporting
+    // the filtered outcome may list.
+    takeWork(options, 'res-mail-c', 'atlas');
+    takeWork(options, 'res-mail-f', 'atlas');
+    takeWork(options, 'res-mail-a', 'atlas');
+    takeWork(options, 'res-mail-none', 'atlas');
+    takeWork(options, 'w-work', 'atlas');
+    // Wake hints whose bus.send ids are the envelopes they refer to.
+    const wake = (id: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from: 'agent:nova', to: 'agent:atlas' },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('res-mail-c');
+    wake('res-mail-f');
+    wake('res-mail-a');
+    wake('res-mail-none');
+    wake('w-work');
+    wake('note-mail');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    if (all.jobs.status !== 'ok' || all.announced.status !== 'ok') throw new Error('unreachable');
+    expect(all.jobs.open).toBe(4);
+    expect(all.announced.matched).toBe(2);
+
+    // result=failed keeps only pending items tied to a work.result
+    // receipt reporting failed — the same kind-scoped busBodyResultOutcome
+    // own-field match every bus --result read applies.
+    const failed = readBusWorkMine('atlas', { ...options, result: 'failed' });
+    expect(failed.status).toBe('ok');
+    if (failed.status !== 'ok') throw new Error('unreachable');
+    expect(failed.result).toBe('failed');
+    expect(failed.bodyKind).toBeUndefined();
+    expect(formatBusWorkMine(failed)[0]).toContain('result=failed');
+    // jobs/announced keep the feed jobs whose newest retained work.result
+    // citation reports failed — the feed's own --result rule.
+    expect(failed.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (failed.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(failed.jobs.jobs.map(entry => entry.id)).toEqual(['RQ-RES-F']);
+    expect(failed.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (failed.announced.status !== 'ok') throw new Error('unreachable');
+    expect(failed.announced.items.map(item => item.id)).toEqual(['RQ-RES-F']);
+    // next/handoffs/mailbox keep envelopes whose body is a work.result
+    // reporting failed — claimable work and worker-handoff bodies never
+    // match, so the pending-work sections are provably empty.
+    expect(failed.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(failed.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // claims keep only the message claim whose resolved leased envelope
+    // reports failed; the complete/admitted/outcome-less/work claims name
+    // no provable failed outcome and never list.
+    expect(failed.claims.status).toBe('ok');
+    if (failed.claims.status !== 'ok') throw new Error('unreachable');
+    expect(failed.claims.claims.map(row => row.key)).toEqual(['queue:res-mail-f']);
+    const leasedFailed = failed.claims.claims[0]!.message;
+    expect(leasedFailed?.status === 'resolved' ? leasedFailed.resultOutcome : null).toBe('failed');
+    // wakes and inbox pass the outcome to their own reads' result
+    // filters — only the hint and the mail whose resolved referent/body
+    // reports failed survive.
+    expect(failed.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (failed.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(failed.wakes.wakes.map(row => row.id)).toEqual(['res-mail-f']);
+    expect(failed.inbox.status).toBe('ok');
+    if (failed.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(failed.inbox.matched).toBe(1);
+    expect(failed.inbox.messages.map(message => message.id)).toEqual(['res-mail-f']);
+    expect(failed.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (failed.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(failed.mailbox.messages.map(message => message.id)).toEqual(['mb-result-f']);
+    // The thread sections pass the outcome to the shared conversations
+    // read's own member-message result filter: the blocked thread whose
+    // member reports failed survives, while the worker-handoff thread —
+    // no member reports failed — drops, the same whole-thread member
+    // match `agents conversations --result` applies. Board and channels
+    // carry no per-item result evidence and stay whole.
+    expect(failed.threads).toMatchObject({ status: 'ok', matched: 0 });
+    expect(failed.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(failed.blocked).toMatchObject({ status: 'ok', matched: 1 });
+    if (failed.blocked.status !== 'ok') throw new Error('unreachable');
+    expect(failed.blocked.items.map(item => item.id)).toEqual(['job:RQ-RES-F']);
+    expect(failed.board).toEqual(all.board);
+    expect(failed.channels).toEqual(all.channels);
+
+    // result=complete keeps the mirror image: the complete-cited job,
+    // its claim and its mail — atlas's own announcements report failed
+    // and admitted, so announced comes back honestly empty.
+    const complete = readBusWorkMine('atlas', { ...options, result: 'complete' });
+    expect(complete.status).toBe('ok');
+    if (complete.status !== 'ok') throw new Error('unreachable');
+    expect(complete.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (complete.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(complete.jobs.jobs.map(entry => entry.id)).toEqual(['RQ-RES-C']);
+    expect(complete.announced).toMatchObject({ status: 'ok', matched: 0 });
+    expect(complete.claims.status).toBe('ok');
+    if (complete.claims.status !== 'ok') throw new Error('unreachable');
+    expect(complete.claims.claims.map(row => row.key)).toEqual(['queue:res-mail-c']);
+    expect(complete.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (complete.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(complete.wakes.wakes.map(row => row.id)).toEqual(['res-mail-c']);
+    expect(complete.inbox.status).toBe('ok');
+    if (complete.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(complete.inbox.messages.map(message => message.id)).toEqual(['res-mail-c']);
+    expect(complete.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (complete.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(complete.mailbox.messages.map(message => message.id)).toEqual(['mb-result-c']);
+    expect(complete.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(complete.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // No member of any waiting, awaiting or blocked thread reports
+    // complete — the failed-report thread's members name no complete
+    // outcome — so the thread sections come back honestly empty while
+    // board and channels stay whole.
+    expect(complete.threads).toMatchObject({ status: 'ok', matched: 0 });
+    expect(complete.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(complete.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    expect(complete.board).toEqual(all.board);
+    expect(complete.channels).toEqual(all.channels);
+
+    // result=admitted keeps atlas's own admitted announcement on both
+    // feed views and its claim/mail/wake — the outcome filter composes
+    // with the announcer and addressed rules exactly like the feed's.
+    const admitted = readBusWorkMine('atlas', { ...options, result: 'admitted' });
+    expect(admitted.status).toBe('ok');
+    if (admitted.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (admitted.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.jobs.jobs.map(entry => entry.id)).toEqual(['RQ-RES-A']);
+    expect(admitted.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (admitted.announced.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.announced.items.map(item => item.id)).toEqual(['RQ-RES-A']);
+    expect(admitted.claims.status).toBe('ok');
+    if (admitted.claims.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.claims.claims.map(row => row.key)).toEqual(['queue:res-mail-a']);
+    expect(admitted.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (admitted.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.wakes.wakes.map(row => row.id)).toEqual(['res-mail-a']);
+    expect(admitted.inbox.status).toBe('ok');
+    if (admitted.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(admitted.inbox.messages.map(message => message.id)).toEqual(['res-mail-a']);
+    expect(admitted.mailbox).toMatchObject({ status: 'ok', matched: 0 });
+    // The admitted report sits on a thread that is neither waiting on
+    // atlas, awaiting its reply nor blocked, so no thread section lists
+    // it; board and channels stay whole.
+    expect(admitted.threads).toMatchObject({ status: 'ok', matched: 0 });
+    expect(admitted.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(admitted.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    expect(admitted.board).toEqual(all.board);
+    expect(admitted.channels).toEqual(all.channels);
+
+    // result=reserved is an outcome nothing on the bus reports — an
+    // honest empty match on every filtered section, never an error and
+    // never a widened one; the unfiltered-evidence sections still read
+    // whole.
+    const reserved = readBusWorkMine('atlas', { ...options, result: 'reserved' });
+    expect(reserved.status).toBe('ok');
+    if (reserved.status !== 'ok') throw new Error('unreachable');
+    if (reserved.next.status !== 'ok' || reserved.jobs.status !== 'ok' ||
+        reserved.announced.status !== 'ok' || reserved.wakes.status !== 'ok' ||
+        reserved.inbox.status !== 'ok' || reserved.mailbox.status !== 'ok' ||
+        reserved.claims.status !== 'ok' || reserved.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(reserved.next.matched).toBe(0);
+    expect(reserved.handoffs.matched).toBe(0);
+    expect(reserved.jobs.open).toBe(0);
+    expect(reserved.announced.matched).toBe(0);
+    expect(reserved.wakes.matched).toBe(0);
+    expect(reserved.inbox.matched).toBe(0);
+    expect(reserved.mailbox.matched).toBe(0);
+    expect(reserved.claims.claims).toEqual([]);
+    // No member of any thread reports reserved either, so the thread
+    // sections are an honest empty match too; board and channels stay
+    // whole.
+    expect(reserved.threads).toMatchObject({ status: 'ok', matched: 0 });
+    expect(reserved.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(reserved.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    expect(reserved.board).toEqual(all.board);
+    expect(reserved.channels).toEqual(all.channels);
+
+    // A value outside WORK_RESULT_OUTCOMES is invalid, never a read.
+    expect(readBusWorkMine('atlas', { ...options, result: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-result' });
+  });
+
+  it('filters the digest to pending items tied to one v2 conversation thread label', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>,
+      priority: BusPriority = 'P2'): void => {
+      const posted = appendBusInbox({ id, from, to, priority, ttl: 120_000, body },
+        { root: options.root, now: options.now });
+      expect(posted.status).toBe('posted');
+    };
+
+    // Pending work of the kinds --thread can never keep: claimable work
+    // and a worker-handoff assignment declare no thread label.
+    postClaimable(options, 'work-free');
+    post('ho-plain', 'agent:nova', 'agent:atlas',
+      { kind: 'worker-handoff', taskId: 'RQ-TH-H', prompt: 'plain handoff' }, 'P2');
+    // Two labelled threads plus unlabelled mail: slice-1 carries a reply
+    // and its unanswered ask tail, slice-2 one ask, note-free no label at
+    // all (the synthesized pair bucket). Every note is addressed to atlas.
+    post('th-1-note', 'agent:nova', 'agent:atlas',
+      { kind: 'note', text: 'context in slice', thread: 'slice-1', inReplyTo: 'work-free' });
+    post('th-2-ask', 'agent:nova', 'agent:atlas',
+      { kind: 'note', text: 'still there?', thread: 'slice-1' });
+    post('th-other', 'agent:nova', 'agent:atlas',
+      { kind: 'note', text: 'other slice still open?', thread: 'slice-2' });
+    post('note-free', 'agent:nova', 'agent:atlas',
+      { kind: 'note', text: 'no thread label' });
+    // Legacy mailbox mail in the same shapes.
+    const mailboxSend = (id: string, body: BusEnvelope['body']): void => {
+      expect(createBusMailbox(dirname(options.root), options.now).send({ id, from: 'agent:nova',
+        to: 'atlas', priority: 'P2', ttl: 120_000, body }).replayed).toBe(false);
+    };
+    mailboxSend('mb-t1', { kind: 'note', text: 'legacy slice', thread: 'slice-1' });
+    mailboxSend('mb-free', { text: 'legacy plain' });
+    // Feed announcements carry no thread label in their projections —
+    // one ghost job atlas can claim, one atlas announced to nova.
+    await announce(options, 'ghost', 'RQ-T-R', ['queue:RQ-T-R'], 'agent:atlas');
+    await announce(options, 'atlas', 'RQ-T-MINE', ['queue:RQ-T-MINE'], 'agent:nova');
+    // Message claims on the labelled and unlabelled envelopes plus a
+    // scope claim — only a resolved leased envelope whose body carries
+    // the filtered label may list.
+    takeWork(options, 'th-1-note', 'atlas');
+    takeWork(options, 'th-other', 'atlas');
+    takeWork(options, 'work-free', 'atlas');
+    takeWork(options, 'note-free', 'atlas');
+    claim(options, 'repo:a/b', 'atlas', 'test:th-scope', options.clock.now);
+    // Wake hints whose bus.send ids are the envelopes they refer to.
+    const wake = (id: string): void => {
+      expect(enqueueBusWake({ kind: 'bus.send', id, from: 'agent:nova', to: 'agent:atlas' },
+        { root: options.runsRoot, now: options.now })).toBe('queued');
+    };
+    wake('th-1-note');
+    wake('th-2-ask');
+    wake('th-other');
+    wake('work-free');
+    wake('note-free');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    if (all.next.status !== 'ok' || all.handoffs.status !== 'ok' || all.wakes.status !== 'ok' ||
+        all.claims.status !== 'ok' || all.jobs.status !== 'ok' || all.announced.status !== 'ok' ||
+        all.inbox.status !== 'ok' || all.mailbox.status !== 'ok' || all.threads.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(all.next.matched).toBe(1);
+    expect(all.handoffs.matched).toBe(1);
+    expect(all.wakes.matched).toBe(5);
+    // work-free, ho-plain, the four notes and the ghost announcement all
+    // land in atlas's inbox; the atlas announcement goes to nova.
+    expect(all.inbox.matched).toBe(7);
+    expect(all.mailbox.matched).toBe(2);
+    // slice-1 and slice-2 wait on atlas's answer, the worker-handoff
+    // assignment waits on its recipient and the ghost announcement's
+    // work.post reads as an ask — four waiting threads.
+    expect(all.threads.matched).toBe(4);
+    expect(all.jobs.open).toBe(2);
+    expect(all.announced.matched).toBe(1);
+
+    // thread=slice-1 keeps only pending items tied to that v2 thread
+    // label — the same kind-scoped busBodyThread own-field match every
+    // bus --thread read applies.
+    const result = readBusWorkMine('atlas', { ...options, thread: 'slice-1' });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.thread).toBe('slice-1');
+    expect(result.result).toBeUndefined();
+    expect(formatBusWorkMine(result)[0]).toContain('thread=slice-1');
+    // Claimable work and worker-handoff bodies declare no thread label,
+    // so the pending-work sections are provably empty under the filter.
+    expect(result.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    // claims keep only the message claim whose resolved leased envelope
+    // carries slice-1; the slice-2, work and unlabelled-note claims name
+    // no provable slice-1 thread and never list.
+    expect(result.claims.status).toBe('ok');
+    if (result.claims.status !== 'ok') throw new Error('unreachable');
+    expect(result.claims.claims.map(row => row.key)).toEqual(['queue:th-1-note']);
+    const leased = result.claims.claims[0]!.message;
+    expect(leased?.status === 'resolved' ? leased.thread : null).toBe('slice-1');
+    // Feed jobs and announced jobs carry no per-item thread label in
+    // their projections, so both stay whole under the filter.
+    expect(result.jobs).toMatchObject({ status: 'ok', open: 2 });
+    expect(result.announced).toMatchObject({ status: 'ok', matched: 1 });
+    // The conversations read keeps only threads with a member message
+    // whose declared conversation bucket equals slice-1: the labelled
+    // thread survives on its unanswered ask tail while the slice-2,
+    // pair-bucket and job-bucket threads drop.
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.threads.status !== 'ok') throw new Error('unreachable');
+    expect(result.threads.items.map(item => item.id)).toEqual(['slice-1']);
+    expect(result.threads.items.map(item => item.messageId)).toEqual(['th-2-ask']);
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    // wakes keep only the hints whose resolved referent is a note/context
+    // body carrying slice-1.
+    expect(result.wakes).toMatchObject({ status: 'ok', matched: 2 });
+    if (result.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(result.wakes.wakes.map(row => row.id).sort()).toEqual(['th-1-note', 'th-2-ask']);
+    // inbox and mailbox keep only mail whose body carries slice-1.
+    expect(result.inbox.status).toBe('ok');
+    if (result.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.inbox.matched).toBe(2);
+    expect(result.inbox.messages.map(message => message.id).sort())
+      .toEqual(['th-1-note', 'th-2-ask']);
+    expect(result.mailbox).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.mailbox.status !== 'ok') throw new Error('unreachable');
+    expect(result.mailbox.messages.map(message => message.id)).toEqual(['mb-t1']);
+    // Board, channels and seats carry no per-item thread label and stay
+    // whole.
+    expect(result.board).toEqual(all.board);
+    expect(result.channels).toEqual(all.channels);
+
+    // thread=slice-2 keeps the mirror image: its own claim, mail, wake
+    // and waiting thread — nothing from slice-1 or the unlabelled mail.
+    const other = readBusWorkMine('atlas', { ...options, thread: 'slice-2' });
+    expect(other.status).toBe('ok');
+    if (other.status !== 'ok') throw new Error('unreachable');
+    expect(other.claims.status).toBe('ok');
+    if (other.claims.status !== 'ok') throw new Error('unreachable');
+    expect(other.claims.claims.map(row => row.key)).toEqual(['queue:th-other']);
+    expect(other.threads).toMatchObject({ status: 'ok', matched: 1 });
+    if (other.threads.status !== 'ok') throw new Error('unreachable');
+    expect(other.threads.items.map(item => item.id)).toEqual(['slice-2']);
+    expect(other.wakes).toMatchObject({ status: 'ok', matched: 1 });
+    if (other.wakes.status !== 'ok') throw new Error('unreachable');
+    expect(other.wakes.wakes.map(row => row.id)).toEqual(['th-other']);
+    expect(other.inbox.status).toBe('ok');
+    if (other.inbox.status !== 'ok') throw new Error('unreachable');
+    expect(other.inbox.messages.map(message => message.id)).toEqual(['th-other']);
+    expect(other.mailbox).toMatchObject({ status: 'ok', matched: 0 });
+    expect(other.next).toMatchObject({ status: 'ok', matched: 0 });
+    expect(other.handoffs).toMatchObject({ status: 'ok', matched: 0 });
+    expect(other.awaiting).toMatchObject({ status: 'ok', matched: 0 });
+    expect(other.blocked).toMatchObject({ status: 'ok', matched: 0 });
+    expect(other.jobs).toMatchObject({ status: 'ok', open: 2 });
+    expect(other.announced).toMatchObject({ status: 'ok', matched: 1 });
+    expect(other.board).toEqual(all.board);
+    expect(other.channels).toEqual(all.channels);
+
+    // A label nothing on the bus carries is an honest empty match on the
+    // thread-bearing sections while the unfiltered feed sections still
+    // report their own totals.
+    const none = readBusWorkMine('atlas', { ...options, thread: 'no-such-thread' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    if (none.next.status !== 'ok' || none.jobs.status !== 'ok' || none.announced.status !== 'ok' ||
+        none.threads.status !== 'ok' || none.awaiting.status !== 'ok' || none.blocked.status !== 'ok' ||
+        none.wakes.status !== 'ok' || none.inbox.status !== 'ok' || none.mailbox.status !== 'ok' ||
+        none.claims.status !== 'ok' || none.handoffs.status !== 'ok') throw new Error('unreachable');
+    expect(none.next.matched).toBe(0);
+    expect(none.handoffs.matched).toBe(0);
+    expect(none.threads.matched).toBe(0);
+    expect(none.awaiting.matched).toBe(0);
+    expect(none.blocked.matched).toBe(0);
+    expect(none.wakes.matched).toBe(0);
+    expect(none.inbox.matched).toBe(0);
+    expect(none.mailbox.matched).toBe(0);
+    expect(none.claims.claims).toEqual([]);
+    expect(none.jobs.open).toBe(2);
+    expect(none.announced.matched).toBe(1);
+    expect(none.board).toEqual(all.board);
+    expect(none.channels).toEqual(all.channels);
+
+    // A value outside the printable-label bound is invalid, never a read.
+    expect(readBusWorkMine('atlas', { ...options, thread: 'bad id' }))
+      .toEqual({ status: 'invalid', reason: 'invalid-thread' });
   });
 });
 
@@ -3575,6 +5240,494 @@ describe('board section', () => {
   });
 });
 
+describe('workBoard section', () => {
+  type Setup = BusWorkMineOptions & { clock: { now: number }; root: string; runsRoot: string };
+
+  function board(options: Setup, agent = 'atlas') {
+    const result = readBusWorkMine(agent, options);
+    if (result.status !== 'ok') throw new Error(`work mine failed: ${result.status}`);
+    const section = result.workBoard;
+    if (section.status !== 'ok') throw new Error(`workBoard unavailable: ${section.reason}`);
+    return section;
+  }
+
+  it('reports a verified-empty board and an unreadable inbox scan honestly', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const empty = readBusWorkMine('atlas', options);
+    expect(empty.status).toBe('ok');
+    if (empty.status !== 'ok') throw new Error('unreachable');
+    expect(empty.workBoard).toMatchObject({ status: 'ok', matched: 0, items: [], truncated: false });
+
+    // A poisoned inbox scan can never pass as an empty board.
+    postClaimable(options, 'w-one');
+    writeFileSync(join(options.root, 'bus-inbox', 'messages.json'), '{invalid', { mode: 0o600 });
+    const broken = readBusWorkMine('atlas', options);
+    expect(broken.status).toBe('ok');
+    if (broken.status !== 'ok') throw new Error('unreachable');
+    expect(broken.workBoard).toEqual({ status: 'unavailable', reason: 'work-board-unreadable' });
+  });
+
+  it('lists only pending requests involving the agent, with honest roles and board states', () => {
+    // Real clock: mutateBusWorkClaim stamps leaseUntil from Date.now(), so
+    // claim-bound items need wall-time receipts like every takeWork test.
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova');
+    // Claim-bound items post while the test clock still equals real time —
+    // mutateBusWorkClaim stamps leaseUntil from Date.now() and refuses a
+    // receipt stamped in its future.
+    // ASSIGNED to atlas: owner + claim receipt; the 3s lease is dead by the
+    // board read below but inside the freshness window, so no running
+    // evidence stands.
+    postClaimable(options, 'w-own', { to: 'agent:nova', from: 'agent:ghost' });
+    takeWork(options, 'w-own', 'atlas', 3_000);
+    // RUNNING under nova's live lease — never a pending board row.
+    postClaimable(options, 'w-run', { to: 'agent:atlas', from: 'agent:nova' });
+    takeWork(options, 'w-run', 'nova');
+    options.clock.now += 5_000;
+    const laterAt = options.clock.now;
+    // RECEIVED, addressed to atlas under its agent: label.
+    postClaimable(options, 'w-addr', { to: 'agent:atlas', from: 'agent:nova' });
+    // RECEIVED, sent by atlas — the 'sent' role, nobody addressed.
+    postClaimable(options, 'w-sent', { to: 'agent:nova', from: 'agent:atlas' });
+    // VERIFIED by nova's reply — done is not pending.
+    postClaimable(options, 'w-ver', { to: 'agent:nova', from: 'agent:atlas' });
+    expect(appendBusInbox({ id: 'r-ver', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 120_000,
+      body: { inReplyTo: 'w-ver', verified: { pr: 7, head: 'abc123' } } }, { root: options.root, now: options.now }).status).toBe('posted');
+    // BLOCKED: ghost's request to atlas answered with a named dependency.
+    postClaimable(options, 'w-blk', { to: 'agent:atlas', from: 'agent:ghost' });
+    expect(appendBusInbox({ id: 'r-blk', from: 'agent:atlas', to: 'agent:ghost', priority: 'P2', ttl: 120_000,
+      body: { inReplyTo: 'w-blk', blocked: { dependency: 'needs api key' } } }, { root: options.root, now: options.now }).status).toBe('posted');
+    // Involves nobody the digest asks about.
+    postClaimable(options, 'w-other', { to: 'agent:ghost', from: 'agent:someone' });
+
+    const section = board(options);
+    expect(section.matched).toBe(4);
+    expect(section.truncated).toBe(false);
+    const byId = new Map(section.items.map(item => [item.id, item]));
+    expect([...byId.keys()].sort()).toEqual(['w-addr', 'w-blk', 'w-own', 'w-sent']);
+
+    const addr = byId.get('w-addr')!;
+    expect(addr).toMatchObject({ state: 'RECEIVED', from: 'agent:nova', to: 'agent:atlas',
+      channel: 'bus', channelRef: null, owner: null, claimReceipt: null, blockedOn: null,
+      roles: ['addressed'] });
+    expect(addr.missing).toEqual(expect.arrayContaining(['named owner', 'durable claim receipt']));
+    expect(addr.receivedAt).toBe(new Date(laterAt).toISOString());
+
+    expect(byId.get('w-sent')!.roles).toEqual(['sent']);
+
+    const own = byId.get('w-own')!;
+    expect(own).toMatchObject({ state: 'ASSIGNED', owner: 'atlas', roles: ['owner'], blockedOn: null });
+    expect(own.claimReceipt).toMatch(/^bus-claim:w-own:\d+:\d+$/);
+
+    const blk = byId.get('w-blk')!;
+    expect(blk).toMatchObject({ state: 'BLOCKED', blockedOn: 'needs api key', roles: ['addressed'] });
+    expect(blk.missing).toEqual([]);
+
+    // The same pending requests surface under the other party's digest:
+    // nova sent w-addr, is addressed by w-sent and w-own — w-blk involves
+    // only atlas and ghost, and w-run/w-ver are RUNNING/VERIFIED for
+    // everyone, so none of them list.
+    const sent = board(options, 'nova');
+    expect(sent.matched).toBe(3);
+    const novaById = new Map(sent.items.map(item => [item.id, item]));
+    expect(novaById.get('w-addr')!.roles).toEqual(['sent']);
+    expect(novaById.get('w-sent')!.roles).toEqual(['addressed']);
+    expect(novaById.get('w-own')!.roles).toEqual(['addressed']);
+    expect(novaById.has('w-blk')).toBe(false);
+    expect(novaById.has('w-run')).toBe(false);
+    expect(novaById.has('w-ver')).toBe(false);
+  });
+
+  it('keeps an item out when no role matches and reports sub-read honesty', () => {
+    const options = setup();
+    register(options, 'atlas');
+    postClaimable(options, 'w-theirs', { to: 'agent:nova', from: 'agent:ghost' });
+    const section = board(options);
+    expect(section).toMatchObject({ matched: 0, items: [], truncated: false });
+    expect(section.claims).toBeDefined();
+  });
+
+  it('applies the shared filters: window, id, sender, channel, contains, job/inReplyTo', () => {
+    const options = setup();
+    register(options, 'atlas', 'nova', 'ghost');
+    expect(createAgentChannel({ name: 'eng', createdBy: 'atlas', members: ['atlas', 'nova'] }, options).status)
+      .toBe('created');
+    postClaimable(options, 'w-one', { to: 'agent:atlas', from: 'agent:nova' });
+    options.clock.now += 30_000;
+    postClaimable(options, 'w-two', { to: 'agent:atlas', from: 'agent:nova' });
+    options.clock.now += 30_000;
+    postClaimable(options, 'w-three', { to: 'agent:atlas', from: 'agent:ghost' });
+    postClaimable(options, 'w-grp', { to: 'group:eng:general', from: 'agent:nova' });
+
+    expect(board(options).matched).toBe(4);
+
+    // [since, before) on the envelope's recorded receivedAt.
+    const windowed = board({ ...options, since: 31_000, before: 61_000 });
+    expect(windowed.items.map(item => item.id)).toEqual(['w-two']);
+
+    // Exact envelope id.
+    const byId = board({ ...options, id: 'w-one' });
+    expect(byId.items.map(item => item.id)).toEqual(['w-one']);
+
+    // Sender filters resolve through the registry: 'nova' keeps the two
+    // agent:nova rows; 'ghost' the third; excludeFrom inverts.
+    expect(board({ ...options, from: 'nova' }).items.map(item => item.id).sort())
+      .toEqual(['w-grp', 'w-one', 'w-two']);
+    expect(board({ ...options, from: 'ghost' }).items.map(item => item.id)).toEqual(['w-three']);
+    expect(board({ ...options, excludeFrom: 'nova' }).items.map(item => item.id)).toEqual(['w-three']);
+
+    // with pairs the request's from/to endpoints: the two nova→atlas rows
+    // pair, the ghost row drops, and the room-addressed row drops — a
+    // group: to is a room, never the peer — while with=atlas proves no
+    // exchange (the agent never pairs with itself) and matches nothing.
+    expect(board({ ...options, with: 'nova' }).items.map(item => item.id).sort())
+      .toEqual(['w-one', 'w-two']);
+    expect(board({ ...options, with: 'ghost' }).items.map(item => item.id)).toEqual(['w-three']);
+    expect(board({ ...options, with: 'atlas' }).matched).toBe(0);
+    expect(board({ ...options, with: 'agent:nobody' }).matched).toBe(0);
+
+    // Channel keeps requests whose `to` carries group:<name>: — membership
+    // is what makes the room address involve atlas at all.
+    expect(board({ ...options, channel: 'eng' }).items.map(item => item.id)).toEqual(['w-grp']);
+    expect(board({ ...options, channel: 'ops' }).matched).toBe(0);
+
+    // contains matches the scrubbed state/missing/dependency text — never
+    // routing labels, so the ghost sender's row does not match 'ghost'.
+    expect(board({ ...options, contains: 'named owner' }).matched).toBe(4);
+    expect(board({ ...options, contains: 'ghost' }).matched).toBe(0);
+
+    // job/inReplyTo are honestly empty — a request envelope carries neither.
+    expect(board({ ...options, job: 'J-1' })).toMatchObject({ matched: 0, items: [] });
+    expect(board({ ...options, inReplyTo: 'w-one' })).toMatchObject({ matched: 0, items: [] });
+
+    // priority/bodyKind/result/thread leave the section whole.
+    expect(board({ ...options, priority: 'P0' }).matched).toBe(4);
+    expect(board({ ...options, bodyKind: 'note' }).matched).toBe(4);
+    expect(board({ ...options, result: 'complete' }).matched).toBe(4);
+    expect(board({ ...options, thread: 't-1' }).matched).toBe(4);
+  });
+
+  it('renders the work-board section in the human digest', () => {
+    const options = setup();
+    register(options, 'atlas');
+    postClaimable(options, 'w-one');
+    const result = readBusWorkMine('atlas', options);
+    if (result.status !== 'ok') throw new Error('unreachable');
+    const lines = formatBusWorkMine(result);
+    expect(lines.some(line => line.startsWith('work-board=1 shown=1'))).toBe(true);
+    expect(lines.some(line => line.includes('[RECEIVED id=w-one addressed'))).toBe(true);
+  });
+});
+
+describe('sessions section', () => {
+  const AT = '2026-11-20T10:00:00.000Z';
+  const AT_MS = Date.parse(AT);
+
+  function handoffRecord(job: string, extra: Record<string, unknown> = {}) {
+    return {
+      schema: 'session-handoff.v1', revision: 1, at: AT,
+      signal: { kind: 'checkpoint' },
+      job, attempt: 'att-1', repo: 'test/fixture', lane: 'codex-personal', model: 'model-a',
+      minTier: 'work', needs: ['typescript'], goal: 'Do the fake thing',
+      plan: [{ action: 'step 1', state: 'pending' }], filesTouched: ['result'],
+      decisions: ['keep it'], evidence: ['e1'], nextAction: 'do step 1', contextDigest: 'ctx',
+      repoState: { root: '/fake/host/root', head: 'a'.repeat(40), digest: 'b'.repeat(64), entireCheckpoint: null },
+      ...extra,
+    };
+  }
+
+  function writeHandoffJournal(runsRoot: string, job: string, records: object[]): void {
+    const dir = join(runsRoot, 'handoffs');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${job}.jsonl`), records.map(record => JSON.stringify(record)).join('\n') + '\n');
+  }
+
+  it('lists open checkpoints with their resume facts and excludes completed journals', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writeHandoffJournal(options.runsRoot, 'job-open', [handoffRecord('job-open')]);
+    writeHandoffJournal(options.runsRoot, 'job-done', [
+      handoffRecord('job-done'),
+      handoffRecord('job-done', { revision: 2, at: '2026-11-20T11:00:00.000Z',
+        signal: { kind: 'completed' }, plan: [{ action: 'step 1', state: 'done' }] }),
+    ]);
+    writeHandoffJournal(options.runsRoot, 'job-pressured', [
+      handoffRecord('job-pressured', { at: '2026-11-20T11:00:00.000Z',
+        signal: { kind: 'rate-limit', status: 429 } }),
+    ]);
+
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.sessions).toMatchObject({ status: 'ok', source: 'available',
+      matched: 2, unreadable: 0, truncated: false });
+    if (result.sessions.status !== 'ok') throw new Error('unreachable');
+    // Newest revision first: the 11:00 pressured checkpoint sorts ahead.
+    expect(result.sessions.sessions.map(session => session.job)).toEqual(['job-pressured', 'job-open']);
+    expect(result.sessions.sessions[1]).toEqual({
+      job: 'job-open', attempt: 'att-1', revision: 1, at: AT,
+      lane: 'codex-personal', model: 'model-a', minTier: 'work', repo: 'test/fixture',
+      signal: 'checkpoint', pressure: false, needs: ['typescript'], head: 'a'.repeat(40),
+      resumeBy: '2026-11-21T10:00:00.000Z' });
+    expect(result.sessions.sessions[0]).toMatchObject({ job: 'job-pressured',
+      signal: 'rate-limit', pressure: true });
+  });
+
+  it('reports a missing runs store as missing and counts unreadable journals', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const missing = readBusWorkMine('atlas', options);
+    expect(missing.status).toBe('ok');
+    if (missing.status !== 'ok') throw new Error('unreachable');
+    // No runs directory was ever written — verified-absent, never unavailable.
+    expect(missing.sessions).toEqual({ status: 'ok', source: 'missing', matched: 0,
+      sessions: [], unreadable: 0, truncated: false });
+
+    writeHandoffJournal(options.runsRoot, 'job-open', [handoffRecord('job-open')]);
+    mkdirSync(join(options.runsRoot, 'handoffs'), { recursive: true });
+    writeFileSync(join(options.runsRoot, 'handoffs', 'corrupt.jsonl'), 'not json\n');
+    const torn = join(options.runsRoot, 'handoffs', 'torn.jsonl');
+    writeFileSync(torn, JSON.stringify(handoffRecord('torn'))); // no trailing newline
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.sessions).toMatchObject({ status: 'ok', source: 'available',
+      matched: 1, unreadable: 2 });
+    if (result.sessions.status !== 'ok') throw new Error('unreachable');
+    expect(result.sessions.sessions.map(session => session.job)).toEqual(['job-open']);
+  });
+
+  it('applies the shared job/contains/since/before filters and leaves the section whole under sender filters', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writeHandoffJournal(options.runsRoot, 'job-open', [handoffRecord('job-open')]);
+    const sessionsOf = (over: BusWorkMineOptions) => {
+      const result = readBusWorkMine('atlas', { ...options, ...over });
+      expect(result.status).toBe('ok');
+      if (result.status !== 'ok') throw new Error('unreachable');
+      if (result.sessions.status !== 'ok') throw new Error('unreachable');
+      return result.sessions;
+    };
+
+    expect(sessionsOf({}).matched).toBe(1);
+    // job: the journal job id, delegated to the shared list filter.
+    expect(sessionsOf({ job: 'job-open' }).matched).toBe(1);
+    expect(sessionsOf({ job: 'job-other' }).matched).toBe(0);
+    // contains: the scrubbed lane/model/repo/signal/tier/needs text — never the job id.
+    expect(sessionsOf({ contains: 'codex-personal' }).matched).toBe(1);
+    expect(sessionsOf({ contains: 'typescript' }).matched).toBe(1);
+    expect(sessionsOf({ contains: 'job-open' }).matched).toBe(0);
+    // since/before: the [since, before) window on the latest revision's at.
+    expect(sessionsOf({ since: AT_MS }).matched).toBe(1);
+    expect(sessionsOf({ since: AT_MS + 1 }).matched).toBe(0);
+    expect(sessionsOf({ before: AT_MS + 1 }).matched).toBe(1);
+    expect(sessionsOf({ before: AT_MS }).matched).toBe(0);
+    // Every other filter leaves the section whole: a checkpoint record
+    // carries no envelope, band, room or sender the digest could prove.
+    expect(sessionsOf({ priority: 'P0' }).matched).toBe(1);
+    expect(sessionsOf({ channel: 'eng' }).matched).toBe(1);
+    expect(sessionsOf({ from: 'agent:nova' }).matched).toBe(1);
+    expect(sessionsOf({ excludeFrom: 'agent:nova' }).matched).toBe(1);
+    expect(sessionsOf({ id: 'env-1' }).matched).toBe(1);
+    expect(sessionsOf({ inReplyTo: 'env-1' }).matched).toBe(1);
+    expect(sessionsOf({ bodyKind: 'work' }).matched).toBe(1);
+    expect(sessionsOf({ result: 'failed' }).matched).toBe(1);
+    expect(sessionsOf({ thread: 'job:job-open' }).matched).toBe(1);
+  });
+
+  it('renders the sessions section in the human digest', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writeHandoffJournal(options.runsRoot, 'job-open', [handoffRecord('job-open')]);
+    const lines = formatBusWorkMine(readBusWorkMine('atlas', options));
+    expect(lines).toContain('sessions=1 shown=1 source=available unreadable=0');
+    const row = lines.find(line => line.includes('job-open rev=1'));
+    expect(row).toContain('lane=codex-personal model=model-a tier=work repo=test/fixture');
+    expect(row).toContain('signal=checkpoint needs=typescript');
+    expect(row).toContain(`head=${'a'.repeat(40)} resumeBy=2026-11-21T10:00:00.000Z`);
+  });
+});
+
+describe('coordination section', () => {
+  const ledgerPath = (options: BusWorkMineOptions) => join(dirname(options.root!), 'coordination.jsonl');
+  const ledger = (options: BusWorkMineOptions, now?: number) =>
+    ({ path: ledgerPath(options), now: now ?? options.now?.() ?? 0 });
+
+  function postMessage(options: BusWorkMineOptions,
+    input: { from: string; to: string; body: string; ttlMs?: number; id?: string }, now?: number): void {
+    expect(postFleetMessage(input, ledger(options, now)).ok).toBe(true);
+  }
+  function propose(options: BusWorkMineOptions,
+    input: { repo: string; task: string; to: string; ttlMs?: number }, now?: number): void {
+    expect(proposeFleetAssignment(input, ledger(options, now)).ok).toBe(true);
+  }
+  /** A claim concluded `intended` whose receipt publish never ran — the unpublished RESULT intent class. */
+  function pendingReturn(options: BusWorkMineOptions, agent: string, now?: number): void {
+    const at = ledger(options, now);
+    const claim = claimFleetWork({ repo: 'ashlrai/phantom', task: 'claimed work', agent }, at);
+    if (!claim.ok) throw new Error('fixture claim failed');
+    const concluded = concludeFleetClaim({
+      id: claim.value.claim.id, agent, lease: claim.value.lease,
+      message: { id: `return-${claim.value.claim.id}`, from: agent, to: 'all',
+        body: `RESULT VERIFIED ashlrai/phantom claim ${claim.value.claim.id} task "claimed work": tests passed`,
+        ttlMs: 86_400_000 },
+    }, at);
+    if (!concluded.ok || concluded.value.outcome !== 'intended') throw new Error('fixture return failed');
+  }
+  const mine = (options: BusWorkMineOptions, over: BusWorkMineOptions = {}) =>
+    readBusWorkMine('atlas', { ...options, coordination: { path: ledgerPath(options) }, ...over });
+  const section = (options: BusWorkMineOptions, over: BusWorkMineOptions = {}) => {
+    const result = mine(options, over);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    if (result.coordination.status !== 'ok') {
+      throw new Error(`coordination unavailable: ${result.coordination.reason}`);
+    }
+    return result.coordination;
+  };
+
+  it('reports a verified-absent ledger as missing, never an invented backlog', () => {
+    const options = setup();
+    register(options, 'atlas');
+    const result = readBusWorkMine('atlas', options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    // No coordination.path override — the default locator resolves under the
+    // isolated test home, still a verified-absent ledger.
+    expect(result.coordination).toEqual({ status: 'ok', source: 'missing',
+      messages: { matched: 0, items: [], truncated: false },
+      proposals: { matched: 0, items: [], truncated: false },
+      returns: { matched: 0, items: [], truncated: false } });
+  });
+
+  it('scopes messages, proposals and returns to the agent\'s labels', () => {
+    const options = setup();
+    expect(registerAgentIdentity({ handle: 'atlas', aliases: ['fleet-pilot'] }, options).status).toBe('created');
+    register(options, 'nova');
+    postMessage(options, { id: 'm-direct', from: 'agent:nova', to: 'agent:atlas', body: 'direct ping' }, 1_000);
+    postMessage(options, { id: 'm-alias', from: 'agent:sol', to: 'fleet-pilot', body: 'alias ping' }, 1_001);
+    postMessage(options, { id: 'm-all', from: 'agent:nova', to: 'all', body: 'broadcast note' }, 1_002);
+    postMessage(options, { id: 'm-other', from: 'agent:atlas', to: 'agent:nova', body: 'not for atlas' }, 1_003);
+    propose(options, { repo: 'ashlrai/phantom', task: 'review the queue migration', to: 'atlas' });
+    propose(options, { repo: 'ashlrai/phantom', task: 'other work', to: 'agent:nova' });
+    pendingReturn(options, 'atlas');
+    pendingReturn(options, 'agent:nova');
+
+    const coord = section(options);
+    expect(coord.source).toBe('available');
+    expect(coord.messages.matched).toBe(3);
+    expect(coord.messages.items.map(item => item.id)).toEqual(['m-all', 'm-alias', 'm-direct']);
+    expect(coord.messages.items[0]).toMatchObject({ from: 'agent:nova', to: 'all', body: 'broadcast note' });
+    expect(coord.proposals.matched).toBe(1);
+    expect(coord.proposals.items[0]).toMatchObject({ repo: 'ashlrai/phantom',
+      task: 'review the queue migration', to: 'atlas' });
+    expect(coord.returns.matched).toBe(1);
+    expect(coord.returns.items[0]).toMatchObject({ agent: 'atlas',
+      message: { to: 'all' } });
+    expect(coord.returns.items[0]!.message.body).toContain('RESULT VERIFIED');
+  });
+
+  it('matches the literal ref alone when no identity resolves', () => {
+    const options = setup();
+    const path = ledgerPath(options);
+    postMessage(options, { id: 'm-bare', from: 'agent:nova', to: 'ghost', body: 'bare label' });
+    postMessage(options, { id: 'm-prefixed', from: 'agent:nova', to: 'agent:ghost', body: 'prefixed label' });
+    const result = readBusWorkMine('ghost', { ...options, coordination: { path } });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    if (result.coordination.status !== 'ok') throw new Error('unreachable');
+    // The unregistered ref contributes only its literal label — `agent:ghost`
+    // is a different coordination name and stays out, the same narrowing the
+    // mailbox/board sections apply.
+    expect(result.coordination.messages.matched).toBe(1);
+    expect(result.coordination.messages.items[0]!.id).toBe('m-bare');
+  });
+
+  it('applies the shared job/contains/since/before/from/excludeFrom filters', () => {
+    const options = setup(2_000);
+    register(options, 'atlas');
+    postMessage(options, { id: 'm-old', from: 'agent:nova', to: 'atlas', body: 'please review the diff' }, 500);
+    postMessage(options, { id: 'm-new', from: 'agent:sol', to: 'atlas', body: 'standup notes' }, 1_500);
+    propose(options, { repo: 'ashlrai/phantom', task: 'migrate the queue', to: 'atlas' }, 1_000);
+    pendingReturn(options, 'atlas', 1_000);
+    const counts = (over: BusWorkMineOptions) => {
+      const coord = section(options, over);
+      return { m: coord.messages.matched, p: coord.proposals.matched, r: coord.returns.matched };
+    };
+
+    expect(counts({})).toEqual({ m: 2, p: 1, r: 1 });
+    // job: a ledger record carries no job citation the digest could prove.
+    expect(counts({ job: 'RQ-X-1' })).toEqual({ m: 0, p: 0, r: 0 });
+    // contains: scrubbed message bodies, proposal repo+task text, return receipt bodies.
+    expect(counts({ contains: 'review the diff' })).toEqual({ m: 1, p: 0, r: 0 });
+    expect(counts({ contains: 'queue' })).toEqual({ m: 0, p: 1, r: 0 });
+    expect(counts({ contains: 'tests passed' })).toEqual({ m: 0, p: 0, r: 1 });
+    expect(counts({ contains: 'agent:nova' })).toEqual({ m: 0, p: 0, r: 0 });
+    // since/before: each record's own at on the [since, before) window.
+    expect(counts({ since: 1_500 })).toEqual({ m: 1, p: 0, r: 0 });
+    expect(counts({ before: 1_000 })).toEqual({ m: 1, p: 0, r: 0 });
+    expect(counts({ before: 1_500 })).toEqual({ m: 1, p: 1, r: 1 });
+    // from: exact recorded sender label — proposals carry no sender and drop out.
+    expect(counts({ from: 'agent:nova' })).toEqual({ m: 1, p: 0, r: 0 });
+    expect(counts({ from: 'atlas' })).toEqual({ m: 0, p: 0, r: 1 });
+    // excludeFrom: drops only records whose sender label equals the value.
+    expect(counts({ excludeFrom: 'agent:nova' })).toEqual({ m: 1, p: 1, r: 1 });
+    expect(counts({ excludeFrom: 'atlas' })).toEqual({ m: 2, p: 1, r: 0 });
+    // with: exact pairwise exchange on the recorded labels — the
+    // nova→atlas message pairs, the sol→atlas one and the senderless
+    // proposal drop, and the atlas→all return receipt pairs no peer.
+    expect(counts({ with: 'agent:nova' })).toEqual({ m: 1, p: 0, r: 0 });
+    expect(counts({ with: 'agent:sol' })).toEqual({ m: 1, p: 0, r: 0 });
+    expect(counts({ with: 'agent:nobody' })).toEqual({ m: 0, p: 0, r: 0 });
+    // Every other filter leaves the section whole: a ledger record carries
+    // no envelope, band, room, wire id, body citation, kind, result or thread.
+    for (const over of [{ priority: 'P0' as const }, { channel: 'eng' }, { id: 'env-1' },
+      { inReplyTo: 'env-1' }, { bodyKind: 'work' }, { result: 'failed' as const }, { thread: 't' }]) {
+      expect(counts(over)).toEqual({ m: 2, p: 1, r: 1 });
+    }
+  });
+
+  it('caps each class at 20 newest-first with matched the true total', () => {
+    const options = setup();
+    register(options, 'atlas');
+    for (let i = 0; i < 21; i += 1) {
+      postMessage(options, { from: 'agent:nova', to: 'atlas', body: `note ${i}` }, 1_000 + i);
+    }
+    const coord = section(options);
+    expect(coord.messages.matched).toBe(21);
+    expect(coord.messages.items).toHaveLength(20);
+    expect(coord.messages.truncated).toBe(true);
+    expect(coord.messages.items[0]!.body).toBe('note 20');
+    expect(coord.messages.items[19]!.body).toBe('note 1');
+  });
+
+  it('reports an unreadable ledger as unavailable, never an empty list', () => {
+    const options = setup();
+    register(options, 'atlas');
+    writeFileSync(ledgerPath(options), 'this is not jsonl\n');
+    const result = mine(options);
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') throw new Error('unreachable');
+    expect(result.coordination).toEqual({ status: 'unavailable', reason: 'coordination-ledger-unreadable' });
+  });
+
+  it('renders the coordination section in the human digest', () => {
+    const options = setup();
+    register(options, 'atlas');
+    postMessage(options, { id: 'm-fmt', from: 'agent:nova', to: 'atlas', body: 'please review the diff' });
+    propose(options, { repo: 'ashlrai/phantom', task: 'migrate the queue', to: 'atlas' });
+    pendingReturn(options, 'atlas');
+    const lines = formatBusWorkMine(mine(options));
+    expect(lines).toContain('coordination source=available messages=1 shown=1 proposals=1 shown=1 returns=1 shown=1');
+    expect(lines.some(line => line.includes('[message id=m-fmt from agent:nova to atlas]') &&
+      line.includes('please review the diff'))).toBe(true);
+    expect(lines.some(line => line.includes('[proposal id=') && line.includes('ashlrai/phantom migrate the queue'))).toBe(true);
+    expect(lines.some(line => line.includes('[return claim=') && line.includes('agent=atlas') &&
+      line.includes('RESULT VERIFIED'))).toBe(true);
+  });
+});
+
 describe('formatBusWorkMine', () => {
   it('renders every section with unknown states spelled out', async () => {
     const options = setup();
@@ -3659,6 +5812,10 @@ describe('phm agents bus work mine', () => {
       wakes: { status: 'ok', wakes: [] },
       inbox: { status: 'ok', messages: [], truncated: false },
       mailbox: { status: 'ok', matched: 0, messages: [], truncated: false },
+      coordination: { status: 'ok', source: 'missing',
+        messages: { matched: 0, items: [], truncated: false },
+        proposals: { matched: 0, items: [], truncated: false },
+        returns: { matched: 0, items: [], truncated: false } },
       seats: { status: 'ok', matched: 0, seats: [], truncated: false } });
   });
 
@@ -3747,6 +5904,17 @@ describe('phm agents bus work mine', () => {
     expect(bad.json).toMatchObject({ error: 'invalid-argument' });
   });
 
+  it('accepts --topic, echoes the applied topic and rejects a bad value', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    const result = await run(['work', 'mine', '--topic', 'general'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', topic: 'general' });
+    const bad = await run(['work', 'mine', '--topic', 'Bad Name'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ error: 'invalid-argument' });
+  });
+
   it('accepts --from and --exclude-from, echoes the applied senders and rejects bad values', async () => {
     const env = { PHM_AGENT_ID: 'atlas' };
     await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
@@ -3760,6 +5928,71 @@ describe('phm agents bus work mine', () => {
     const badExclude = await run(['work', 'mine', '--exclude-from', 'bad label'], env);
     expect(badExclude.code).toBe(2);
     expect(badExclude.json).toMatchObject({ error: 'invalid-argument' });
+  });
+
+  it('accepts --with, echoes the applied peer and rejects a bad value', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    await run(['id', 'register', 'ghost', '--cli', 'codex'], env);
+    const result = await run(['work', 'mine', '--with', 'ghost'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', with: 'ghost' });
+    const bad = await run(['work', 'mine', '--with', 'bad label'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ error: 'invalid-argument' });
+  });
+
+  it('accepts --id and --in-reply-to, echoes the applied citations and rejects bad values', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    const result = await run(['work', 'mine', '--id', 'env-1', '--in-reply-to', 'env-0'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', id: 'env-1', inReplyTo: 'env-0' });
+    const badId = await run(['work', 'mine', '--id', 'bad id'], env);
+    expect(badId.code).toBe(2);
+    expect(badId.json).toMatchObject({ status: 'invalid', reason: 'invalid-id' });
+    const badReply = await run(['work', 'mine', '--in-reply-to', 'bad id'], env);
+    expect(badReply.code).toBe(2);
+    expect(badReply.json).toMatchObject({ status: 'invalid', reason: 'invalid-in-reply-to' });
+  });
+
+  it('accepts --body-kind, echoes the applied discriminator and rejects a bad value', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    const result = await run(['work', 'mine', '--body-kind', 'work.result'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', bodyKind: 'work.result',
+      next: { status: 'ok', matched: 0 },
+      jobs: { status: 'ok', open: 0 } });
+    const bad = await run(['work', 'mine', '--body-kind', 'bad id'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ status: 'invalid', reason: 'invalid-body-kind' });
+  });
+
+  it('accepts --result, echoes the applied outcome and rejects a bad value', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    const result = await run(['work', 'mine', '--result', 'failed'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', result: 'failed',
+      next: { status: 'ok', matched: 0 },
+      jobs: { status: 'ok', open: 0 } });
+    const bad = await run(['work', 'mine', '--result', 'bogus'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ error: 'invalid-argument' });
+  });
+
+  it('accepts --thread, echoes the applied label and rejects a bad value', async () => {
+    const env = { PHM_AGENT_ID: 'atlas' };
+    await run(['id', 'register', 'atlas', '--cli', 'claude'], env);
+    const result = await run(['work', 'mine', '--thread', 'eng-slice'], env);
+    expect(result.code).toBe(0);
+    expect(result.json).toMatchObject({ status: 'ok', thread: 'eng-slice',
+      next: { status: 'ok', matched: 0 },
+      jobs: { status: 'ok', open: 0 } });
+    const bad = await run(['work', 'mine', '--thread', 'bad id'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ status: 'invalid', reason: 'invalid-thread' });
   });
 });
 
@@ -3905,6 +6138,22 @@ describe('seats section', () => {
     expect(exclude).toMatchObject({ status: 'ok', matched: 1 });
   });
 
+  it('stays unfiltered under id and in-reply-to — seat work names no retained envelope', async () => {
+    const options = setup();
+    const home = seatHome();
+    register(options, 'atlas');
+    writeSeatStore(home, [seatRecord('helper', 'atlas')], { helper: draining(options.clock.now) });
+    claim(options, 'repo:a/b', 'atlas', 'test:atlas-1', options.clock.now);
+
+    // Envelope-citation filters narrow the bus-envelope sections but seat
+    // handoff records hold no envelope id or body citation, so the section
+    // stays whole like it does under channel.
+    const byId = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), id: 'env-1' });
+    expect(byId).toMatchObject({ status: 'ok', matched: 1 });
+    const byReply = await readBusWorkMineSeats('atlas', { ...withSeats(options, home), inReplyTo: 'env-0' });
+    expect(byReply).toMatchObject({ status: 'ok', matched: 1 });
+  });
+
   it('matches a seat by literal seat id when the ref resolves to no identity', async () => {
     const options = setup();
     const home = seatHome();
@@ -3966,7 +6215,7 @@ describe('seats section', () => {
       claim: { nodeId: 'n1', session: 1, jobId: 'J-1', token: 5, leaderToken: 2,
         expiresAt: options.clock.now + 60_000 } });
     const seats: SeatOptions = { ...seatOptions(options, home),
-      nodesStore: { transaction: fn => fn(nodes, options.clock.now) } };
+      nodesStore: { transaction: fn => fn(nodes) } };
 
     const unfiltered = await readBusWorkMineSeats('atlas', { ...options, seats });
     expect(unfiltered).toMatchObject({ status: 'ok', matched: 1 });

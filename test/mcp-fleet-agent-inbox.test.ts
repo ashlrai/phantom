@@ -89,18 +89,18 @@ describe('fleet_agent_inbox argument parsing', () => {
   it('maps every shared inbox filter onto the page fields', () => {
     const parsed = parseFleetAgentInboxArgs({
       agent: 'agent:planner', after: 3, limit: 10, matched: true,
-      thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot',
+      thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', kind: 'handoff', job: 'RQ-9',
-      since: '1800000000000', before: '1700000000000', channel: 'ops', contains: '  Parser   Fix ',
-      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result',
+      since: '1800000000000', before: '1700000000000', channel: 'ops', topic: 'deploy', contains: '  Parser   Fix ',
+      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
     });
     expect(parsed).toMatchObject({
       agent: 'agent:planner', after: 3, limit: 10, matched: true,
       filters: {
-        thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot',
+        thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
         priority: 'P1', kind: 'handoff', job: 'RQ-9',
-        since: 1800000000000, before: 1700000000000, channel: 'ops', contains: 'parser fix',
-        inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result',
+        since: 1800000000000, before: 1700000000000, channel: 'ops', topic: 'deploy', contains: 'parser fix',
+        inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed',
       },
     });
   });
@@ -110,14 +110,19 @@ describe('fleet_agent_inbox argument parsing', () => {
       { agent: 'a', extra: 1 }, { agent: 'a', root: '/tmp/fake' }, { agent: 'a', path: '/tmp/x' },
       { agent: 'a', cwd: '/tmp' }, { agent: 'a', runsDir: '/tmp' }, { agent: 'a', home: '/tmp' },
       { agent: 'a', thread: 'has space' }, { agent: 'a', thread: '' }, { agent: 'a', thread: 5 },
-      { agent: 'a', from: 5 }, { agent: 'a', excludeFrom: null }, { agent: 'a', job: 'has space' },
+      { agent: 'a', from: 5 }, { agent: 'a', excludeFrom: null }, { agent: 'a', with: 5 },
+      { agent: 'a', with: '' }, { agent: 'a', with: 'has space' }, { agent: 'a', with: 'x'.repeat(129) },
+      { agent: 'a', job: 'has space' },
       { agent: 'a', inReplyTo: 'has space' }, { agent: 'a', inReplyTo: '' }, { agent: 'a', inReplyTo: 5 },
       { agent: 'a', id: 'has space' }, { agent: 'a', id: '' }, { agent: 'a', id: 5 }, { agent: 'a', id: 'x'.repeat(129) },
       { agent: 'a', bodyKind: 'has space' }, { agent: 'a', bodyKind: '' }, { agent: 'a', bodyKind: 5 }, { agent: 'a', bodyKind: 'x'.repeat(129) },
+      { agent: 'a', result: 'bogus' }, { agent: 'a', result: 'released' }, { agent: 'a', result: '' }, { agent: 'a', result: 5 },
       { agent: 'a', priority: 'P9' }, { agent: 'a', priority: 1 }, { agent: 'a', priority: 'p0' },
       { agent: 'a', kind: 'bogus' }, { agent: 'a', kind: 'work' }, { agent: 'a', kind: 3 },
       { agent: 'a', channel: 'Bad Channel!' }, { agent: 'a', channel: 'x'.repeat(33) },
       { agent: 'a', channel: 7 },
+      { agent: 'a', topic: 'Bad Topic' }, { agent: 'a', topic: 'deploy:extra' }, { agent: 'a', topic: 'x'.repeat(33) },
+      { agent: 'a', topic: 7 },
       { agent: 'a', since: 'never' }, { agent: 'a', since: 5 }, { agent: 'a', since: '' },
       { agent: 'a', before: 'never' }, { agent: 'a', before: 5 }, { agent: 'a', before: '' },
       { agent: 'a', before: '1960-01-01T00:00:00.000Z' },
@@ -151,24 +156,24 @@ describe('fleet_agent_inbox reader', () => {
     // store's end — resuming there would skip the unshown matches. The
     // adapter reports the same honest resume point the CLI does.
     const read: typeof readAgentInbox = () => okPage({
-      matched: 3,
+      matched: 3, omitted: 1,
       messages: [message({ cursor: 4 }), message({ cursor: 7 })],
       nextCursor: 9,
     });
     const result = await readFleetAgentInbox(
       parseFleetAgentInboxArgs({ agent: 'planner', matched: true })!, { read });
-    expect(result).toMatchObject({ status: 'ok', matched: 3, nextCursor: 7 });
+    expect(result).toMatchObject({ status: 'ok', matched: 3, omitted: 1, nextCursor: 7 });
     expect(result.messages).toHaveLength(2);
   });
 
   it('keeps the store-end cursor when every match fits the page', async () => {
     const read: typeof readAgentInbox = () => okPage({
-      matched: 2,
+      matched: 2, omitted: 0,
       messages: [message({ cursor: 4 }), message({ cursor: 7 })],
     });
     const result = await readFleetAgentInbox(
       parseFleetAgentInboxArgs({ agent: 'planner', matched: true })!, { read });
-    expect(result).toMatchObject({ status: 'ok', matched: 2, nextCursor: 9 });
+    expect(result).toMatchObject({ status: 'ok', matched: 2, omitted: 0, nextCursor: 9 });
   });
 
   it('omits matched when the page did not count the whole store', async () => {
@@ -186,14 +191,14 @@ describe('fleet_agent_inbox reader', () => {
       return okPage({ messages: [] });
     };
     await readFleetAgentInbox(parseFleetAgentInboxArgs({
-      agent: 'a', since: '1800000000000', before: '1700000000000', contains: 'Parser Fix', channel: 'ops',
-      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot',
-      priority: 'P0', kind: 'channel', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake',
+      agent: 'a', since: '1800000000000', before: '1700000000000', contains: 'Parser Fix', channel: 'ops', topic: 'deploy',
+      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
+      priority: 'P0', kind: 'channel', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
     })!, { read });
     expect(seenPage).toMatchObject({
-      since: 1800000000000, before: 1700000000000, contains: 'parser fix', channel: 'ops',
-      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot',
-      priority: 'P0', kind: 'channel', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake',
+      since: 1800000000000, before: 1700000000000, contains: 'parser fix', channel: 'ops', topic: 'deploy',
+      thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
+      priority: 'P0', kind: 'channel', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
     });
   });
 
@@ -235,6 +240,8 @@ describe('fleet_agent_inbox MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['id'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['result'])
+      .toMatchObject({ type: 'string', enum: expect.arrayContaining(['reserved', 'admitted', 'complete', 'failed']) });
   });
 
   it.each([
@@ -242,7 +249,7 @@ describe('fleet_agent_inbox MCP tool', () => {
     [{ agent: 'a', root: '/tmp/fake-root' }], [{ agent: 'a', path: '/tmp/x' }], [{ agent: 'a', cwd: '/tmp' }],
     [{ agent: 'a', limit: 0 }], [{ agent: 'a', limit: 101 }], [{ agent: 'a', limit: '5' }],
     [{ agent: 'a', after: -1 }], [{ agent: 'a', matched: 'yes' }],
-    [{ agent: 'a', kind: 'bogus' }], [{ agent: 'a', priority: 'P9' }],
+    [{ agent: 'a', kind: 'bogus' }], [{ agent: 'a', priority: 'P9' }], [{ agent: 'a', result: 'bogus' }],
     [{ agent: 'a', channel: 'Bad Channel!' }], [{ agent: 'a', since: 'never' }], [{ agent: 'a', before: 'never' }],
     [{ agent: 'a', contains: '' }], [{ agent: 'a', extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
@@ -259,7 +266,7 @@ describe('fleet_agent_inbox MCP tool', () => {
       generatedAt: '2026-01-01T00:00:00.000Z', agent: 'planner', status: 'ok',
       messages: [message()], nextCursor: 9, matched: 3,
     };
-    const agentInbox = vi.fn(async () => payload);
+    const agentInbox = vi.fn(async (_input: FleetAgentInboxArgs) => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentInbox });
     const { parsed } = await callInbox(client, { agent: 'planner', kind: 'handoff', limit: 10, matched: true });
     expect(agentInbox).toHaveBeenCalledWith(expect.objectContaining({ agent: 'planner', limit: 10, matched: true }));

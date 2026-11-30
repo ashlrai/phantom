@@ -33,10 +33,11 @@ const message = (over: Partial<AgentMessage> = {}): AgentMessage => ({
   ...over,
 });
 
-const page = (over: Partial<AgentMessages> = {}): AgentMessages => ({
-  schema: 'agent-messages.v1', source: 'available',
-  messages: [message()], matched: 1, skipped: 0, ...over,
-});
+const page = (over: Partial<AgentMessages> = {}): AgentMessages => {
+  const merged = { schema: 'agent-messages.v1' as const, source: 'available' as const,
+    messages: [message()], matched: 1, skipped: 0, ...over };
+  return { ...merged, omitted: merged.matched - merged.messages.length };
+};
 
 afterEach(async () => {
   await Promise.all(connections.splice(0).map(client => client.close()));
@@ -71,16 +72,16 @@ describe('fleet_agent_messages argument parsing', () => {
     const parsed = parseFleetAgentMessagesArgs({
       since: '1800000000000', before: '1800086400000', agent: 'agent:planner', with: 'agent:worker',
       kind: 'ASK', priority: 'P0', job: 'RQ-9', thread: 't-1',
-      channel: 'fleet-ops', contains: '  Parser   Fix ',
+      channel: 'fleet-ops', topic: 'deploys', contains: '  Parser   Fix ',
       from: 'agent:sender', excludeFrom: 'agent:bot', inReplyTo: 'm-1', id: 'm-2',
-      bodyKind: 'work.post', to: 'agent:recipient', limit: 25,
+      bodyKind: 'work.post', to: 'agent:recipient', result: 'failed', limit: 25,
     });
     expect(parsed).toEqual({
       since: 1800000000000, before: 1800086400000, agent: 'agent:planner', with: 'agent:worker',
       kind: 'ask', priority: 'P0', job: 'RQ-9', thread: 't-1',
-      channel: 'fleet-ops', contains: 'parser fix',
+      channel: 'fleet-ops', topic: 'deploys', contains: 'parser fix',
       from: 'agent:sender', excludeFrom: 'agent:bot', inReplyTo: 'm-1', id: 'm-2',
-      bodyKind: 'work.post', to: 'agent:recipient', limit: 25,
+      bodyKind: 'work.post', to: 'agent:recipient', result: 'failed', limit: 25,
     });
   });
 
@@ -131,7 +132,9 @@ describe('fleet_agent_messages argument parsing', () => {
       { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 5 }, { inReplyTo: null }, { inReplyTo: 'x'.repeat(129) },
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 5 }, { bodyKind: null }, { bodyKind: 'x'.repeat(129) },
+      { result: 'released' }, { result: 'completed' }, { result: 'Failed' }, { result: '' }, { result: 5 }, { result: null },
       { channel: 'Not A Channel' }, { channel: '-lead' }, { channel: 'x'.repeat(33) }, { channel: 5 },
+      { topic: 'Not A Topic' }, { topic: '-lead' }, { topic: 'x'.repeat(33) }, { topic: 'a:b' }, { topic: 5 }, { topic: null },
       { kind: 'gossip' }, { kind: 'ASKS' }, { kind: 5 }, { kind: null },
       { priority: 'P4' }, { priority: 'high' }, { priority: 5 },
       { since: 'never' }, { since: 5 }, { since: '' }, { since: '9999999d' },
@@ -220,6 +223,10 @@ describe('fleet_agent_messages MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['to'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['topic'])
+      .toMatchObject({ type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' });
+    expect(tool?.inputSchema.properties?.['result'])
+      .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
     expect(tool?.inputSchema.properties?.['limit'])
       .toMatchObject({ type: 'integer', minimum: 1, maximum: 1024, default: 50 });
   });
@@ -230,7 +237,9 @@ describe('fleet_agent_messages MCP tool', () => {
     [{ job: 'has space' }], [{ thread: null }], [{ from: 'has space' }], [{ from: 5 }],
     [{ excludeFrom: 'has space' }], [{ inReplyTo: 'has space' }], [{ inReplyTo: 5 }],
     [{ id: 'has space' }], [{ bodyKind: 'has space' }], [{ bodyKind: 5 }], [{ to: 'has space' }], [{ to: 5 }],
+    [{ result: 'released' }], [{ result: 'Failed' }], [{ result: 5 }],
     [{ channel: 'Not A Channel' }], [{ channel: 5 }],
+    [{ topic: 'Not A Topic' }], [{ topic: 'a:b' }], [{ topic: 5 }],
     [{ kind: 'gossip' }], [{ kind: 'ASKS' }], [{ kind: 5 }],
     [{ priority: 'P4' }], [{ priority: 'high' }], [{ priority: 5 }],
     [{ since: 'never' }], [{ since: 5 }], [{ since: '9999999d' }],
@@ -258,14 +267,16 @@ describe('fleet_agent_messages MCP tool', () => {
     const { parsed } = await callMessages(client, {
       agent: 'planner', with: 'agent:worker', since: '1800000000000', before: '1800086400000',
       kind: 'ASK', priority: 'P2', job: 'RQ-9', thread: 't-1',
-      channel: 'fleet-ops', contains: 'Parser Fix', from: 'agent:sender',
-      excludeFrom: 'agent:bot', inReplyTo: 'm-9', id: 'm-2', bodyKind: 'work.post', to: 'agent:recipient', limit: 10,
+      channel: 'fleet-ops', topic: 'deploys', contains: 'Parser Fix', from: 'agent:sender',
+      excludeFrom: 'agent:bot', inReplyTo: 'm-9', id: 'm-2', bodyKind: 'work.post', to: 'agent:recipient',
+      result: 'failed', limit: 10,
     });
     expect(agentMessages).toHaveBeenCalledWith(expect.objectContaining({
       agent: 'planner', with: 'agent:worker', since: 1800000000000, before: 1800086400000,
       kind: 'ask', priority: 'P2', job: 'RQ-9', thread: 't-1',
-      channel: 'fleet-ops', contains: 'parser fix', from: 'agent:sender',
-      excludeFrom: 'agent:bot', inReplyTo: 'm-9', id: 'm-2', bodyKind: 'work.post', to: 'agent:recipient', limit: 10,
+      channel: 'fleet-ops', topic: 'deploys', contains: 'parser fix', from: 'agent:sender',
+      excludeFrom: 'agent:bot', inReplyTo: 'm-9', id: 'm-2', bodyKind: 'work.post', to: 'agent:recipient',
+      result: 'failed', limit: 10,
     }));
     expect(parsed).toEqual(payload);
   });

@@ -2,14 +2,16 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySeatHandoff, applySeatHandoffs, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { createDevinBotAdapter } from '../src/core/bots/devin-bot-adapter.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
 import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { acquireCoordination, listCoordination, releaseCoordinationBySource } from '../src/core/agents/claim-store.js';
-import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { busBodyJobIds } from '../src/core/agents/bus-unified.js';
+import { inspectBusWorkClaims, mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
+import { readClaimStoreDrift } from '../src/core/fleet/claim-store-drift.js';
 import { DriveNodes, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { runBotsCli } from '../src/cli/bots.js';
@@ -195,6 +197,30 @@ it('keeps a successor lease when a seat handoff releases its stale snapshot', as
     sourceId, owner: 'successor', leaseUntil: now + 20_001, live: true,
   }));
 });
+it('settles a handed-off message claim in the journal and coordination stores alike', async () => {
+  const o = await fixture();
+  const t = Date.now();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  const opts: SeatOptions = { ...o, now: () => t, readQuota: async () => exhausted,
+    ownerNotice: async () => ({ status: 'accepted' }), busPost: async () => ({ status: 'posted' }) };
+  const id = 'seat-held-message';
+  expect(appendBusInbox({ id, from: 'peer', to: 'helper', priority: 'P1', ttl: 3_600_000, body: 'work' },
+    { root: fleetRoot, now: () => t }).status).toBe('posted');
+  expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'helper', leaseMs: 3_600_000, root: fleetRoot }).status).toBe('acquired');
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(t), exhaustedReset: null } }));
+  const plan = await planSeatHandoff('helper', opts);
+  expect(plan.handoffs.map(h => h.work.ref)).toEqual([`queue:${id}`]);
+  const applied = await applySeatHandoff('helper', opts);
+  expect(applied.handoffs).toHaveLength(1);
+  // The dual-written claim left neither store: a bare coordination release
+  // used to orphan the journal lease — busOnly drift and a message that
+  // stayed claimed forever.
+  expect(inspectBusWorkClaims(fleetRoot).claims).toEqual([]);
+  expect(listCoordination(fleetRoot, t).claims.filter(c => c.live && c.key === `queue:${id}`)).toEqual([]);
+  expect(readClaimStoreDrift({ root: fleetRoot, now: t }).state).toBe('VERIFIED');
+  // The freed message is claimable again — the handoff really released it.
+  expect(mutateBusWorkClaim({ action: 'acquire', id, owner: 'other', leaseMs: 60_000, root: fleetRoot }).status).toBe('acquired');
+});
 it('CLI emits empty roster and dry-run/apply JSON; refuses active or unknown seats', async () => {
   const o = await fixture();
   const out: string[] = [], emit = (text: string) => out.push(text);
@@ -209,7 +235,7 @@ it('CLI emits empty roster and dry-run/apply JSON; refuses active or unknown sea
   expect(JSON.parse(out.pop()!)).toMatchObject({ apply: true });
   await expect(planSeatHandoff('missing', o)).rejects.toThrow('Unknown seat');
   await rm(join(o.root, 'seats.json'));
-  expect(await listSeats(o)).toEqual({ schema: 'phantom-bot-seats.v1', seats: [] });
+  expect(await listSeats(o)).toEqual({ schema: 'phantom-bot-seats.v1', seats: [], handoffsSkipped: 0 });
 });
 it('recovers a crash after the durable journal append without duplicate release or notices', async () => {
   const o = await fixture({ ...seat(), nodeId: 'helper-node' });
@@ -268,14 +294,14 @@ it('seat reads and dry-run handoff do not initialize a missing node store on a f
 it('posts a real bus note to leaders for each handed-off record by default', async () => {
   const o = await fixture();
   const fleetRoot = join(o.home, '.ashlr', 'fleet');
-  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#6', owner: 'helper', sourceId: 'bus-note-claim', leaseMs: 3600000, leaseUntil: Date.now() + 3600000, now: Date.now() });
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#6', owner: 'helper', sourceId: 'bus-note-claim', leaseMs: 3600000, leaseUntil: now + 3600000, now });
   await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
   const ownerNotice = vi.fn(async () => ({ status: 'accepted' }));
   const opts: SeatOptions = { ...o, readQuota: async () => exhausted, ownerNotice };
   const result = await applySeatHandoff('helper', opts);
   expect(result.handoffs).toHaveLength(1);
   expect(result.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
-  const page = listBusInboxAfter(0, 100, { root: fleetRoot });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(page.status).toBe('ok');
   const rows = page.status === 'ok' ? page.messages : [];
   expect(rows).toHaveLength(1);
@@ -289,7 +315,7 @@ it('posts a real bus note to leaders for each handed-off record by default', asy
   expect(envelope.body).toEqual({ kind: 'note', text: 'Seat helper handed off bus-claim pr:o/r#6. Done: unknown; left: unknown.' });
   // A replayed apply neither re-appends nor re-notifies.
   expect((await applySeatHandoff('helper', opts)).handoffs).toEqual([]);
-  const again = listBusInboxAfter(0, 100, { root: fleetRoot });
+  const again = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(again.status === 'ok' ? again.messages : []).toHaveLength(1);
 });
 it('cites a node-job handoff notice under its job thread and leaves claim keys uncited', async () => {
@@ -309,7 +335,7 @@ it('cites a node-job handoff notice under its job thread and leaves claim keys u
   const result = await applySeatHandoff('helper', opts);
   expect(result.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).sort())
     .toEqual([`bus-claim:pr:o/r#9`, 'node-job:node-job-7', `node-job:${'x'.repeat(130)}`].sort());
-  const page = listBusInboxAfter(0, 100, { root: fleetRoot });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(page.status).toBe('ok');
   const rows = page.status === 'ok' ? page.messages : [];
   expect(rows).toHaveLength(3);
@@ -376,6 +402,102 @@ it('CLI message routes seat DMs by seat id and owner notices through the configu
   expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false });
   expect(await runBotsCli(['message', '--from', 'helper', '--to', 'nobody', '--text', 'hi', '--json'], emit, o.home)).toBe(1);
   expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false, error: 'Unknown seat.' });
+});
+it('exits nonzero when a seat message send is refused or unavailable', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'seat-reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  // Neither participantId is a registered bus identity: the DM refuses before
+  // any envelope posts, and the verb must not report that refusal as success.
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'hello', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unknown-sender' });
+  expect(registerAgentIdentity({ handle: 'helper' }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'hello', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unknown-recipient' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  expect(page.status === 'ok' ? page.messages : []).toHaveLength(0);
+  // An owner notice whose thread store cannot be written reports unavailable;
+  // that is a failed send too, not a silent success. The CLI builds owner
+  // options from --home alone, so the thread runs dir is <home>/.ashlr-runs.
+  await writeFile(join(o.home, '.ashlr-runs'), 'not a directory');
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'owner', '--text', 'seat check-in', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'unavailable' });
+});
+it('carries the shared v2 note fields on seat-to-seat messages', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  for (const handle of ['helper', 'reviewer']) {
+    expect(registerAgentIdentity({ handle }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  }
+  const result = await sendSeatMessage({ from: 'helper', to: 'reviewer', text: 'handoff notes',
+    kind: 'context', thread: 'job:job-9', refs: ['pr:12', 'job:job-9'], replyTo: 'env-parent' }, o);
+  expect(result).toMatchObject({ status: 'posted', to: 'agent:reviewer' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  const rows = page.status === 'ok' ? page.messages : [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.envelope.body).toEqual({ kind: 'context', text: 'handoff notes',
+    thread: 'job:job-9', refs: ['pr:12', 'job:job-9'], inReplyTo: 'env-parent' });
+  // The same --job/--thread/--in-reply-to reads and conversation threading
+  // every other send feeds find the seat message in the same pass.
+  expect(busBodyJobIds(rows[0]!.envelope.body)).toEqual(['job-9']);
+});
+it('refuses note fields on owner notices', async () => {
+  const o = await fixture();
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  // An owner notice has no bus body to carry kind/thread/refs/replyTo; the
+  // send refuses them rather than silently dropping the citation.
+  await expect(sendSeatMessage({ from: 'helper', to: 'owner', text: 'hi', thread: 'job:x' }, o))
+    .rejects.toThrow('Note fields need a seat recipient.');
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'owner', '--text', 'hi',
+    '--thread', 'job:x', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false, error: 'Note fields need a seat recipient.' });
+});
+it('resolves one seat label the same way on both ends of a seat message', async () => {
+  // 'first' is seat one's id and seat two's participantId: the participantId
+  // wins on both ends, so the from side cannot silently swap seats by roster
+  // order the way an OR-match did.
+  const first = { id: 'first', kind: 'local', displayName: 'First', participantId: 'p-first', capabilities: ['code'], quota: { source: 'none' } };
+  const second = { id: 'second', kind: 'local', displayName: 'Second', participantId: 'first', capabilities: ['code'], quota: { source: 'none' } };
+  const o = await fixture([first, second]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  for (const handle of ['p-first', 'first']) {
+    expect(registerAgentIdentity({ handle }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  }
+  const result = await sendSeatMessage({ from: 'first', to: 'p-first', text: 'ping' }, o);
+  expect(result).toMatchObject({ status: 'posted' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  const rows = page.status === 'ok' ? page.messages : [];
+  expect(rows).toHaveLength(1);
+  // 'first' names seat two's participantId on the from side too — the same
+  // seat --to first resolves — never seat one's id by roster order.
+  expect(rows[0]!.envelope.from).toBe('agent:first');
+  expect(rows[0]!.envelope.to).toBe('agent:p-first');
+});
+it('CLI message forwards the note fields and keeps them message-only', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  for (const handle of ['helper', 'reviewer']) {
+    expect(registerAgentIdentity({ handle }, { root: fleetRoot, now: o.now }).status).toBe('created');
+  }
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'sync',
+    '--kind', 'context', '--thread', 'job:cli-1', '--ref', 'pr:7', '--ref', 'job:cli-1',
+    '--reply-to', 'env-9', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ status: 'posted', to: 'agent:reviewer' });
+  const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
+  const rows = page.status === 'ok' ? page.messages : [];
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.envelope.body).toEqual({ kind: 'context', text: 'sync', thread: 'job:cli-1',
+    refs: ['pr:7', 'job:cli-1'], inReplyTo: 'env-9' });
+  // The note fields belong to message alone: other verbs still refuse them,
+  // and a bad --kind is a usage error like `agents bus dm` keeps.
+  expect(await runBotsCli(['seats', '--thread', 'job:x', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false });
+  expect(await runBotsCli(['message', '--from', 'helper', '--to', 'reviewer', '--text', 'x', '--kind', 'bogus'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!)).toMatchObject({ ok: false, error: '--kind must be note or context.' });
 });
 it('counts claims held under any label of the seat identity as open work', async () => {
   const o = await fixture();
@@ -581,4 +703,68 @@ it('keeps exact-label matching when the registry cannot resolve the seat', async
   const row = (await listSeats(o)).seats[0]!;
   expect(row.claimsOwner).toEqual({ ref: 'unregistered-seat', identity: null, registry: 'available' });
   expect(row.claims.map(c => c.sourceId)).toEqual(['exact']);
+});
+it('tolerates damaged handoff journal rows on the seat reads and refuses the plan/apply reads', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#70', owner: 'helper', sourceId: 'journal-damage', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  const record = { schema: 'phantom-bot-handoff.v1', handoffId: 'a'.repeat(64), seatId: 'helper',
+    work: { kind: 'bus-claim', ref: 'pr:o/r#1' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() };
+  // One good record, one unparseable line and one `null` line: the tolerant
+  // parse keeps the record and counts the two damaged rows.
+  await writeFile(join(o.root, 'handoffs.jsonl'), `${JSON.stringify(record)}\n{corrupt\nnull\n`);
+  const view = await listSeats({ ...o, readQuota: async () => measured });
+  expect(view.handoffsSkipped).toBe(2);
+  expect(view.seats[0]!.handoffs.map(h => h.handoffId)).toEqual(['a'.repeat(64)]);
+  expect((await readBotSeats({ ...o, readQuota: async () => measured })).handoffsSkipped).toBe(2);
+  // The claim and participant projections answer instead of throwing.
+  expect(await seatMayClaim('helper', { ...o, readQuota: async () => measured })).toBe(false);
+  expect((await seatParticipants(o)).map(p => p.participantId)).toEqual(['helper']);
+  // Dedup and eligibility need the complete journal: every plan/apply read
+  // refuses with the fixed phrase rather than plan against a partial record.
+  await expect(planSeatHandoffs(o)).rejects.toThrow('Seat handoff journal unreadable.');
+  await expect(planSeatHandoff('helper', o)).rejects.toThrow('Seat handoff journal unreadable.');
+  await expect(applySeatHandoffs(o)).rejects.toThrow('Seat handoff journal unreadable.');
+  await expect(applySeatHandoff('helper', o)).rejects.toThrow('Seat handoff journal unreadable.');
+  // Nothing was journaled, released or notified.
+  expect(listCoordination(fleetRoot, now).claims.filter(c => c.live)).toHaveLength(1);
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['seats', '--json'], emit, o.home)).toBe(0);
+  expect(JSON.parse(out.pop()!).handoffsSkipped).toBe(2);
+  expect(await runBotsCli(['handoffs', '--json'], emit, o.home)).toBe(1);
+  expect(JSON.parse(out.pop()!).error).toBe('Seat handoff journal unreadable.');
+});
+it('refuses the apply on a damaged handoff notices file rather than drop or resend receipts', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#71', owner: 'helper', sourceId: 'notices-damage', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  const ownerNotice = vi.fn(async () => ({ status: 'accepted' }));
+  const busPost = vi.fn(async () => ({ status: 'posted' }));
+  const opts: SeatOptions = { ...o, readQuota: async () => exhausted, ownerNotice, busPost };
+  // The receipts map is the apply's notice-dedup evidence and only a plain
+  // object survives the saveReceipts round trip: `[]` would silently drop
+  // every string-keyed receipt on the next save and resend both notices,
+  // while `null`, primitives and malformed JSON threw raw errors mid-apply.
+  // Each damaged shape now refuses with the fixed phrase before anything
+  // persists, journals, releases or notifies — and leaves the file as found.
+  for (const bad of ['[]', 'null', '42', '"receipts"', '{not json']) {
+    await writeFile(join(o.root, 'handoff-notices.json'), bad, { mode: 0o600 });
+    await expect(applySeatHandoff('helper', opts)).rejects.toThrow('Seat handoff notices unreadable.');
+    const fleet = await applySeatHandoffs(opts);
+    expect(fleet.seats[0]).toMatchObject({ seatId: 'helper', outcome: 'failed', reason: 'Seat handoff notices unreadable.' });
+    expect(listCoordination(fleetRoot, now).claims.filter(c => c.live)).toHaveLength(1);
+    expect(await readdir(o.root)).not.toContain('handoffs.jsonl');
+    expect(await readFile(join(o.root, 'handoff-notices.json'), 'utf8')).toBe(bad);
+  }
+  expect(ownerNotice).not.toHaveBeenCalled();
+  expect(busPost).not.toHaveBeenCalled();
+  // A repaired receipts map lets the same apply run to completion.
+  await writeFile(join(o.root, 'handoff-notices.json'), '{}', { mode: 0o600 });
+  const applied = await applySeatHandoff('helper', opts);
+  expect(applied.handoffs).toHaveLength(1);
+  expect(applied.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
+  expect(ownerNotice).toHaveBeenCalledTimes(1);
+  expect(busPost).toHaveBeenCalledTimes(1);
 });

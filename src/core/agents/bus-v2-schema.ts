@@ -181,12 +181,29 @@ function globLanguagesIntersect(a: string, b: string): boolean {
   return false;
 }
 
+/**
+ * Canonical repo-relative path form for claim-scope comparison: leading
+ * `./`/`/` runs and trailing `/` stripped, `.` segments and empty segments
+ * (`//`) dropped — `a/./b`, `a//b` and `a/b` name the same files on disk.
+ * `..` segments stay verbatim so callers' own guards still see them, and
+ * wildcard segments are untouched: the form only merges distinctions a
+ * filesystem resolves anyway, so overlap checks built on it can err toward
+ * a conflict, never toward a miss.
+ */
+export function canonClaimPath(path: string): string {
+  return path.replace(/^\.?\/+/, '').replace(/\/+$/, '')
+    .split('/').filter(segment => segment !== '' && segment !== '.').join('/');
+}
+
 function pathGlobsOverlap(a: string, b: string): boolean {
-  if (a === b) return true;
+  // `.`/empty segments canonicalize away before the language comparison —
+  // two claim globs differing only by them cover identical file scopes.
+  const ca = canonClaimPath(a), cb = canonClaimPath(b);
+  if (ca === cb) return true;
   // A wildcard-free side is one concrete subject: a single globMatches decides.
-  if (!/[*?]/.test(a)) return globMatches(b, a);
-  if (!/[*?]/.test(b)) return globMatches(a, b);
-  return globLanguagesIntersect(a, b);
+  if (!/[*?]/.test(ca)) return globMatches(cb, ca);
+  if (!/[*?]/.test(cb)) return globMatches(ca, cb);
+  return globLanguagesIntersect(ca, cb);
 }
 
 /** Pure overlap rule. A repo claim overlaps any path claim in that repo; other kinds never cross. */
@@ -352,6 +369,25 @@ export function busBodyKind(body: unknown): string | null {
     if (typeof pk === 'string' && pk.trim()) return pk;
   }
   return field('type') ?? field('schema');
+}
+
+/**
+ * The outcome a `work.result` body reports — read verbatim and unvalidated
+ * like `busBodyThread`/`busBodyKind`: the body's own `outcome` field when its
+ * own `kind` is `work.result`, null for every other body kind and shape.
+ * Scoping to the v2 `kind` field keeps a `work.release` body's own
+ * `released`/`completed` outcome — a different vocabulary — and every
+ * kindless notice out of a result-outcome match, so "which retained result
+ * receipts report `failed`" is one exact-field read, never a substring or
+ * a cross-kind conflation. A `work.result` body whose `outcome` is absent
+ * or not a string reports null: no provable outcome, never a match.
+ */
+export function busBodyResultOutcome(body: unknown): string | null {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  if (record['kind'] !== 'work.result') return null;
+  const outcome = record['outcome'];
+  return typeof outcome === 'string' && outcome.length > 0 ? outcome : null;
 }
 
 // ─── Work feed ──────────────────────────────────────────────────────

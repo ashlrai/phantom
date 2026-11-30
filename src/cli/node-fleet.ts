@@ -1,56 +1,976 @@
 /** `phm node join|beat|enqueue|plan|pull|renew|complete|status|leave`: thin handlers over DriveNodes. */
-import type { NodesStore } from '../core/drive/nodes/index.js';
-import { UsageError, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
-import type { NodeAuth } from '../core/drive/nodes/state.js';
+import { hostname } from 'node:os';
+import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/nodes/index.js';
+import { PROVIDER_LOGIN_COMMANDS, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
+import type { ProviderProbe } from '../core/drive/nodes/worker.js';
+import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
+import { manualSecretsNote } from '../core/drive/nodes/router.js';
+import { validId, type NodeAuth } from '../core/drive/nodes/state.js';
+import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
+import type { SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
+import type { LocalLaneProbeDeps } from '../core/drive/nodes/local-model-caps.js';
+import { parseNodeWatchFlags, type NodeWatchFlags } from './node-watch.js';
+import type { NodeBeatWatchDeps } from './node-beat-watch.js';
 
 export interface NodeFleetDeps {
   store?: NodesStore;
   now?: () => number;
+  /** This machine's gh login check — exit code only, never a credential;
+   * defaults to `gh auth status` via probeLocalAuth. Feeds `beat
+   * --probe-auth`, the bare join's gh lane detection, and the gh verdict a
+   * standalone join records on the node and reports as ghAuth when the
+   * advertised caps include gh. */
   probeAuth?: () => NodeAuth;
+  /** This build's version for the join `phm-<version>` cap and the status/list
+   * drift target; defaults to localPhmVersion. */
+  phmVersion?: () => string | null;
+  /** This computer's hostname for the join `--node` default; defaults to os.hostname. */
+  hostname?: () => string;
+  /** This machine's Node.js runtime, `process.version` spelling, for the join
+   * engines-floor check; defaults to the real runtime. */
+  nodeVersion?: () => string;
+  /** Test seam for the standalone join's local-model lane probe
+   * (`local-lanes.json` + live headroom → advertised caps); defaults to this
+   * machine's real probe. */
+  localLanes?: LocalLaneProbeDeps;
+  /** Test seam for `join --watch`: forwarded to the beat watch loop (run, sleep,
+   * signal, capacity/host-stats measurement). */
+  watch?: NodeBeatWatchDeps;
+  /** Test seam for the bare join's sign-in lane probe (provider CLIs plus the
+   * gh login check, exit codes only); defaults to this machine's real probe.
+   * An explicit --caps skips the lane probe — though a --caps that advertises
+   * gh still pays the one gh login check the reply reports as ghAuth. */
+  providerLanes?: () => string[];
+  /** Test seam for the bare join's per-provider sign-in detail — the verdicts
+   * behind the lane probe that name an installed CLI whose sign-in check did
+   * not pass; defaults to this machine's real probe. Consulted only on a bare
+   * join; an injected providerLanes without this seam reports no detail, the
+   * same "machine probe stubbed" boundary installedClis follows. */
+  providerStates?: () => ProviderProbe[];
+  /** Test seam for the bare join's installed-agent-CLI probe (file presence at
+   * allowlisted paths only — no execution, no sign-in check, no credential
+   * reads); defaults to this machine's real probe. When providerLanes is
+   * injected the machine probe is stubbed, so this defaults to an empty list
+   * unless injected too. */
+  installedClis?: () => string[];
+  /** Test seam for the explicit-join advertised-cap CLI check (the same
+   * file-presence deps installedAgentClis/unverifiedCliCaps take: home,
+   * execPath, executable); defaults to this machine's real check. Only an
+   * explicit --caps pays it — a bare join's lanes came from sign-in probes
+   * that already required each binary. */
+  cliBinaryDeps?: ProviderBinaryDeps;
 }
 
 
-function text(verb: string, out: Record<string, unknown>): string {
+/** "enqueued 5 min ago" for a pending job's wait age, measured against the
+ * read's own `asOf` clock. Under a minute there is no wait to name — a fresh
+ * job stays bare — and a job enqueued before the field existed, or one whose
+ * timestamp the clock cannot order, gets no annotation either: unknown stays
+ * unannotated, never a fabricated duration. */
+function enqueuedWords(enqueuedAt: unknown, asOf: unknown): string | null {
+  if (typeof enqueuedAt !== 'number' || !Number.isSafeInteger(enqueuedAt) ||
+      typeof asOf !== 'number' || !Number.isSafeInteger(asOf) || enqueuedAt > asOf) return null;
+  const ms = asOf - enqueuedAt;
+  if (ms < 60_000) return null;
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `enqueued ${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `enqueued ${hours} h ago`;
+  return `enqueued ${Math.floor(hours / 24)} days ago`;
+}
+
+/** Plain-words job state for the status list. `claimedBy` is present only while
+ * a live session can still act on the claim, so a running job without it has a
+ * lapsed or fenced claim and is routable again once the claim expires. */
+function jobStateWords(job: { state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true }): string {
+  if (job.state === 'running') return job.claimedBy ? `running (claimed by ${job.claimedBy})` : 'running (no live claim)';
+  if (job.state === 'completed') {
+    if (job.producerWithdrawn) return 'completed (withdrawn by the producer)';
+    return job.completedBy ? `completed by ${job.completedBy}` : 'completed';
+  }
+  return job.state;
+}
+
+/** Plain words for the capacity holds a beat --capacity sample can report (isNodeCapacity). */
+const PULL_HELD_WORDS: Record<string, string> = {
+  'memory-unmeasured': 'memory not measured',
+  'memory-pressure': 'memory pressure',
+  'disk-unmeasured': 'disk not measured',
+  'disk-pressure': 'disk pressure',
+};
+
+/** Rejoin command per expired node in a status view, keyed by node id. The
+ * profile comes from `nodeProfile` — the full advertised owners, caps and
+ * slots, not the scope-filtered view fields — so the hint restores exactly
+ * what the node last advertised and never silently drops a scope it joined
+ * with. A profile read that fails degrades to the generic rejoin hint rather
+ * than failing the status report. */
+function expiredRejoinHints(nodes: DriveNodes, out: Record<string, unknown>): Map<string, string> | undefined {
+  const view = out['nodes'];
+  if (!Array.isArray(view)) return undefined;
+  const hints = new Map<string, string>();
+  for (const n of view as { nodeId?: unknown; live?: unknown }[]) {
+    if (n.live !== false || typeof n.nodeId !== 'string') continue;
+    let profile: ReturnType<DriveNodes['nodeProfile']> = null;
+    try { profile = nodes.nodeProfile(n.nodeId); } catch { /* degrade to the generic rejoin hint */ }
+    // The standalone keep-alive is `join --watch`: a bare join's session dies
+    // 30 s after its last beat, so the hint that restores "Phantom running"
+    // must also hold the session. This view only renders for the local store —
+    // a pool Mac's status delegates before reaching here.
+    hints.set(n.nodeId, joinHintCommand(n.nodeId, profile, { watch: true }));
+  }
+  return hints.size ? hints : undefined;
+}
+
+/** Text-only note for an empty `phm node plan`: an empty routes array cannot
+ * say whether the scope holds no jobs or jobs that are all claimed or
+ * complete, so the note counts them from one snapshot — the same read the
+ * status empty-scope hint makes. Scope matching mirrors planRoutes exactly:
+ * ownerless legacy jobs never route and are not counted, and plan's --owner
+ * is a single scope. The counts are point-in-time facts: a job enqueued
+ * between the plan and this read still reports honestly. */
+function planEmptyNote(nodes: DriveNodes, owner: string | undefined): string {
+  try {
+    const jobs = nodes.snapshot().jobs.filter(j => j.owner && (owner === undefined || j.owner === owner));
+    const scope = owner === undefined ? 'any owner scope' : `owner '${owner}'`;
+    if (!jobs.length) {
+      // The same unknown-scope guard the status empty-scope hint applies: a
+      // mistyped --owner must not be invited to enqueue into a scope fragment
+      // no node serves, so the note names the scopes the store does know —
+      // but only when the requested scope is absent from them (a scope with a
+      // node and no jobs is legitimate and keeps the plain enqueue line). With
+      // no --owner at all, one known scope also replaces the <scope>
+      // placeholder with a runnable command.
+      const known = knownOwnerScopes(nodes) ?? [];
+      const hint = known.length > 0 && (owner === undefined || !known.includes(owner))
+        ? ` This store knows: ${known.join(', ')}.` : '';
+      const target = owner ?? (known.length === 1 ? known[0]! : '<scope>');
+      return `No jobs queued in ${scope}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
+    }
+    const counts = { pending: 0, running: 0, completed: 0 };
+    for (const j of jobs) counts[j.state] += 1;
+    return `No routable jobs. ${jobs.length} job(s) in ${scope}: ${counts.pending} pending, ${counts.running} running, ${counts.completed} completed.`;
+  } catch { return 'No routable jobs.'; }
+}
+
+/** jobId -> declared secret NAMES for every queued job that carries them, from
+ * one snapshot (the same read planEmptyNote makes). plan routes carry no
+ * per-job secrets, so text mode looks a routed job's names up here; only
+ * jobIds already in the scope-filtered routes are ever read, so the map can
+ * never surface another owner's names. */
+function secretsJobNames(nodes: DriveNodes): Map<string, readonly string[]> {
+  const map = new Map<string, readonly string[]>();
+  for (const job of nodes.snapshot().jobs) {
+    if (job.secrets !== undefined && job.secrets.length > 0) map.set(job.id, job.secrets);
+  }
+  return map;
+}
+
+/** Lanes a bare standalone join advertises from this machine's own sign-ins:
+ * the same exit-code-only provider probe a pool worker runs, plus `gh` when
+ * the local gh login check passes. Sign-in state is read on this machine only —
+ * no credential, token or auth file leaves it. The gh check's own verdict
+ * rides along so the join reply can name this machine's login state without
+ * paying for a second probe. The per-provider verdicts ride along too: a CLI
+ * installed but not signed in never reaches `lanes`, and the reply names it
+ * with its login fix instead of letting "no sign-ins" read as "nothing
+ * installed". */
+async function joinSignInLanes(probeAuth: () => NodeAuth, states?: () => ProviderProbe[]): Promise<{ lanes: string[]; ghAuth: NodeAuth; providers: ProviderProbe[] }> {
+  const { probeProviderStates } = await import('../core/drive/nodes/worker.js');
+  const ghAuth = probeAuth();
+  const providers = (states ?? probeProviderStates)();
+  return { lanes: [...providers.filter(p => p.signIn === 'ok').map(p => p.provider), ...(ghAuth === 'ok' ? ['gh'] : [])].sort(), ghAuth, providers };
+}
+
+/** nodeId -> advertised agent-CLI caps with no binary on this machine, from one
+ * `check` probe over every node's caps (only caps naming a known agent CLI are
+ * ever probed, so build/gh/pack/phm caps cost nothing). Returns undefined when
+ * nothing is unverified so callers can omit the annotation entirely. */
+function statusUnverifiedCaps(
+  nodes: readonly { nodeId?: unknown; caps?: unknown }[],
+  deps: ProviderBinaryDeps,
+  check: (caps: readonly string[], deps: ProviderBinaryDeps) => string[],
+): Map<string, string[]> | undefined {
+  const all = new Set<string>();
+  for (const n of nodes) {
+    if (typeof n.nodeId !== 'string' || !Array.isArray(n.caps)) continue;
+    for (const c of n.caps) if (typeof c === 'string') all.add(c);
+  }
+  if (all.size === 0) return undefined;
+  const missing = new Set(check([...all], deps));
+  if (missing.size === 0) return undefined;
+  const out = new Map<string, string[]>();
+  for (const n of nodes) {
+    if (typeof n.nodeId !== 'string' || !Array.isArray(n.caps)) continue;
+    const bad = n.caps.filter((c): c is string => typeof c === 'string' && missing.has(c));
+    if (bad.length > 0) out.set(n.nodeId, bad);
+  }
+  return out.size > 0 ? out : undefined;
+}
+
+function text(verb: string, out: Record<string, unknown>, notes?: {
+  rejoin?: ReadonlyMap<string, string>;
+  drift?: SelfUpdatePlan;
+  knownScopes?: readonly string[];
+  planEmpty?: string;
+  /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
+  unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
+  /** jobId -> declared secret NAMES for queued jobs that carry them; plan routes
+   * lack per-job secrets, so text mode looks them up here. Only jobIds already
+   * in the scope-filtered routes are ever read. */
+  secretsJobs?: ReadonlyMap<string, readonly string[]>;
+}): string {
+  if (verb === 'join') {
+    // Join is the first command every new node runs; its text answer is a
+    // sentence, not the key:value dump, and it states the 30-second session
+    // expiry the keep-alive exists to beat (docs/add-a-computer.md). The
+    // last line names the standalone registry's boundary: this store is
+    // private to this machine, so the node only ever sees jobs enqueued here.
+    const owners = out['owners'] as string[];
+    const caps = out['caps'] as string[];
+    const lines = [
+      `Joined ${String(out['nodeId'])} as session ${String(out['session'])} for ${owners.length === 1 ? 'owner' : 'owners'} ${owners.join(', ')} (caps: ${caps.join(', ') || 'none'}).`,
+      'The session expires 30 seconds after the last beat. Keep it live:',
+      `  ${String(out['next'])}`,
+      'This registry is local to this machine — the node sees only jobs enqueued on this computer; other machines cannot see it. A shared queue needs the SSH pool (docs/NODES.md; join commands: docs/AGENT-NETWORK.md).',
+    ];
+    // A malformed local-lanes.json is a diagnostic, not a join failure: the
+    // node joined without its lane caps, and the reply names the broken file.
+    const lanes = out['localLanes'] as { error?: unknown; fix?: unknown } | undefined;
+    if (typeof lanes?.error === 'string') {
+      const fix = typeof lanes.fix === 'string' ? lanes.fix : 'Run: phm node lanes';
+      lines.push(`Local model lanes not advertised: ${lanes.error}. ${fix}`);
+    }
+    // A re-join replaces the whole advertised profile, so owners, caps or the
+    // --slots bound the last join carried but this one did not are gone —
+    // silently, unless the reply names them. `dropped` rides the reply only
+    // when something was actually lost; `restore` is the re-join that keeps
+    // this join's profile and adds the dropped pieces back.
+    const dropped = out['dropped'] as { owners?: string[]; caps?: string[]; slots?: number; restore?: string } | undefined;
+    if (dropped !== undefined) {
+      const lost = [
+        dropped.owners?.length ? `owner scopes ${dropped.owners.join(', ')}` : null,
+        dropped.caps?.length ? `caps ${dropped.caps.join(', ')}` : null,
+        dropped.slots !== undefined ? `the --slots ${dropped.slots} bound` : null,
+      ].filter((part): part is string => part !== null);
+      lines.push(`This join replaces the profile the node last advertised and drops ${lost.join('; ')}. Name them again to keep them:`,
+        `  ${String(dropped.restore)}`);
+    }
+    // A bare join advertises whatever this machine's sign-ins support; name
+    // the detected set so the caps line never reads as a choice the operator
+    // made, and point at --caps for a different advertisement. An empty probe
+    // is the first-run case that matters most: the node advertises no sign-in
+    // lanes, so say that and name the way to give it some instead of letting
+    // `caps: phm-<version>` read as a working advertisement.
+    const auto = out['autoCaps'] as string[] | undefined;
+    if (auto !== undefined) {
+      lines.push(auto.length
+        ? `Caps auto-detected from this machine's sign-ins: ${auto.join(', ')}. Pass --caps to advertise a different set.`
+        : 'No codex, claude or gh sign-ins detected on this machine — the join advertises no sign-in lanes. Sign in to one and join again, or pass --caps to advertise lanes yourself — it accepts any capability name, and auto-detect probes only the codex, claude and gh sign-ins.');
+    }
+    // The bare join's installed-CLI probe names the community agent CLIs the
+    // sign-in probe does not cover, so a member whose tools are aider, gemini
+    // or the other measured harnesses sees concrete --caps names instead of a
+    // dead end. File presence only — "installed" never claims a sign-in, and
+    // --caps replaces the whole advertisement. The suggested command keeps the
+    // sign-in lanes only when the probe found some: an empty autoCaps means
+    // there is nothing to keep, and saying so would contradict the line above.
+    const installed = out['installedClis'] as string[] | undefined;
+    if (installed !== undefined && installed.length > 0) {
+      const all = [...new Set([...(auto ?? []), ...installed])].sort();
+      const keep = auto !== undefined && auto.length > 0;
+      lines.push(`Agent CLIs installed on this machine that --caps can advertise: ${installed.join(', ')}. Installed is not signed in — each CLI still needs its own login. --caps replaces the whole set, so ${keep ? 'to keep the sign-in lanes too' : 'to advertise them'}: --caps ${all.join(',')}`);
+    }
+    // A provider CLI installed but not signed in never reached autoCaps — the
+    // probe dropped it silently, so name it with its verdict and login fix:
+    // the most common first-run gap is a CLI installed but never logged in,
+    // and "no sign-ins detected" alone would read as "nothing installed".
+    // 'signed-out' is the CLI's own refusal; 'unknown' is a check that could
+    // not complete — never a verdict. Either way a re-join is the fix, since
+    // caps are advertised at join time only.
+    const providerSignIn = out['providerSignIn'] as Record<string, string> | undefined;
+    if (providerSignIn !== undefined) {
+      for (const [provider, verdict] of Object.entries(providerSignIn)) {
+        const login = PROVIDER_LOGIN_COMMANDS[provider as keyof typeof PROVIDER_LOGIN_COMMANDS] ?? `${provider} login`;
+        lines.push(verdict === 'signed-out'
+          ? `${provider} is installed but not signed in — run \`${login}\` here, then join again so its lane is advertised.`
+          : `${provider} is installed but its sign-in check could not complete — its lane is not advertised; if it is signed out run \`${login}\` and join again.`);
+      }
+    }
+    // gh is advertised but this machine's login is not verified ok: name the
+    // state and the fix at join — where `gh auth login` is still cheap —
+    // because routing refuses gh jobs until a --probe-auth beat reports ok,
+    // and the first unrouted plan would otherwise be the first place the
+    // mismatch surfaces. 'ok' stays quiet: the caps line already carries it.
+    const ghAuth = out['ghAuth'];
+    if (ghAuth === 'missing') {
+      lines.push('gh is advertised but gh reports no login on this machine — gh jobs will not route here until `gh auth login` runs and a --probe-auth beat reports ok.');
+    } else if (ghAuth === 'unknown') {
+      lines.push('gh is advertised but this machine could not check its gh login — gh jobs route only while a --probe-auth beat reports ok; install gh and run `gh auth login` if it is missing.');
+    }
+    // An explicit --caps names agent CLIs this machine may not have: the
+    // reply checked file presence at the allowlisted install paths and names
+    // the caps it could not back, because jobs requiring them will route here
+    // and cannot run. Presence only — a miss is "not where Phantom looks",
+    // never proof the lane is unservable, so the join still stands.
+    const unverified = out['unverifiedCaps'] as string[] | undefined;
+    if (unverified !== undefined && unverified.length > 0) {
+      lines.push(`Advertised caps with no agent CLI found on this machine: ${unverified.join(', ')} — jobs that require them will route here and cannot run until the CLI is installed (or rejoin without the cap).`);
+    }
+    return lines.join('\n');
+  }
+  if (verb === 'beat') {
+    // Beat is the keep-alive `join --watch` and `beat --watch` print every pass,
+    // so its text answer is one sentence like the other verbs', not the
+    // key:value dump. auth appears only when the beat carried --probe-auth or
+    // --auth; 'ok' is the only report that lets gh work route to the node. The
+    // admission state rides along only when it says something an alive-but-held
+    // node needs: a measured capacity hold, or an advertised zero-slot bound
+    // (the holds the sample schema cannot name still arrive as slots 0). A
+    // healthy bound or an unreported one adds nothing to the line.
+    const auth = typeof out['auth'] === 'string' ? `; auth ${out['auth']}` : '';
+    const held = typeof out['held'] === 'string' ? out['held'] : null;
+    const slots = typeof out['slots'] === 'number' ? out['slots'] : null;
+    const admission = held !== null ? `; this node is held (${PULL_HELD_WORDS[held] ?? held})`
+      : slots === 0 ? '; this node advertises zero job slots' : '';
+    return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}.`;
+  }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
-    return routes.length ? routes.map(r => `${r.jobId} -> ${r.nodeId ?? `nobody. ${r.fix}`}`).join('\n') : 'No routable jobs.';
+    if (!routes.length) return notes?.planEmpty ?? 'No routable jobs.';
+    return routes.map(r => {
+      const target = r.nodeId ?? `nobody. ${r.fix}`;
+      // A routed secrets job still needs a manual pull — no shipped runner
+      // resolves secret names — so the route names that instead of reading as
+      // work the node's automation will pick up. Unrouted jobs keep their fix;
+      // the blocker, not the secrets, is what stops them today.
+      const note = r.nodeId === null ? null : manualSecretsNote(notes?.secretsJobs?.get(r.jobId));
+      return `${r.jobId} -> ${target}${note === null ? '' : ` (${note})`}`;
+    }).join('\n');
   }
   if (verb === 'status' || verb === 'list') {
-    const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[] }[];
-    const jobs = out['jobs'] as { id: string; state: string }[];
-    return [`Owner scope: ${(out['owners'] as string[]).join(',')}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? 'live' : 'expired'} usage=${n.usage ?? 'unknown'} auth=${n.auth} caps=${n.caps.join(',') || '-'}`),
-      ...jobs.map(j => `job ${j.id} ${j.state}`)].join('\n');
+    const nodes = out['nodes'] as { nodeId: string; live: boolean; usage: number | null; auth: string; caps: string[];
+      slots?: number; capacity?: { held?: string | null } }[];
+    const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number }[];
+    const asOf = out['asOf'];
+    const scope = (out['owners'] as string[]).join(',');
+    // A job still waiting on a taker carries the same fix `phm node plan`
+    // prints, so status answers "why is this pending" without a second
+    // command. view() already returns the routes; --json consumers had them,
+    // text mode simply never rendered them. Only unrouted jobs are annotated:
+    // a routed pending job keeps its bare state — its node will pull it.
+    const fixes = new Map((out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[] | undefined ?? [])
+      .filter(r => r.nodeId === null && typeof r.fix === 'string')
+      .map(r => [r.jobId, r.fix!]));
+    // slots is the advertised admission bound: a reported number (0 holds
+    // admission), or 'unbounded' when none was reported — an absent bound is
+    // legacy unbounded routing, not a measured zero. held is the last measured
+    // capacity hold, shown only while one is reported. An expired node names
+    // the rejoin command that restores its last advertised profile — the same
+    // hint a session-expired error prints — so the diagnostic command also
+    // says how to bring the node back.
+    const rejoinFor = (nodeId: string): string => {
+      const cmd = notes?.rejoin?.get(nodeId);
+      return cmd === undefined ? '' : ` — rejoin: ${cmd}`;
+    };
+    // A node that outlived a phm upgrade keeps advertising its join-time build —
+    // beats renew the session but never re-stamp caps — so status reads the same
+    // drift verdict `phm node self-update` plans instead of leaving the stale
+    // `phm-<version>` cap for the operator to interpret. Only non-current
+    // states annotate; the version itself already sits in caps.
+    const driftFor = (nodeId: string): string => {
+      const row = notes?.drift?.nodes.find(n => n.nodeId === nodeId);
+      return row !== undefined && row.status !== 'current' ? ` phm=${row.status}` : '';
+    };
+    // The join's unverifiedCaps warning is a one-shot reply field — nothing
+    // stores it — so an advertised agent-CLI cap whose binary is missing would
+    // read as ready forever. Status re-checks file presence live (the same
+    // allowlisted paths, no execution) and names the caps it cannot back, so
+    // "is my node ready" answers honestly weeks after the join. A standalone
+    // registry only ever holds this machine's nodes, so the check is exact.
+    const unverifiedFor = (nodeId: string): string => {
+      const caps = notes?.unverifiedCaps?.get(nodeId);
+      return caps !== undefined && caps.length > 0 ? ` unverified-caps=${caps.join(',')}` : '';
+    };
+    const lines = [`Owner scope: ${scope}`,
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? 'live' : 'expired'} usage=${n.usage ?? 'unknown'} auth=${n.auth} slots=${n.slots ?? 'unbounded'}${n.capacity?.held ? ` held=${n.capacity.held}` : ''} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${unverifiedFor(n.nodeId)}${n.live ? '' : rejoinFor(n.nodeId)}`),
+      ...jobs.map(j => {
+        // A secrets job awaiting a taker — pending, or running on a claim no
+        // live session can act on — completes only through a manual pull, so
+        // the line names that instead of reading as queued automation. A job
+        // already claimed (claimedBy set) or finished needs no note. The note
+        // precedes the unrouted fix so the fix's command still ends the line.
+        const awaiting = j.state === 'pending' || (j.state === 'running' && j.claimedBy === undefined);
+        const note = awaiting ? manualSecretsNote(j.secrets) : null;
+        // A pending job names its wait age — the starvation signal a bare
+        // "pending" cannot carry. Running and completed jobs are not waiting
+        // on a taker, so they stay unannotated.
+        const wait = j.state === 'pending' ? enqueuedWords(j.enqueuedAt, asOf) : null;
+        return `job ${j.id} ${jobStateWords(j)}${wait === null ? '' : ` (${wait})`}${note === null ? '' : ` (${note})`}${fixes.has(j.id) ? ` — ${fixes.get(j.id)}` : ''}`;
+      })];
+    // An empty scope is the first-run case: say so and print the join command,
+    // the same next step `phm node plan` prints for a job with no live node.
+    // view() filters to the requested scopes, so an empty view also means none
+    // of them exist in this store — naming the scopes it does know turns a
+    // mistyped --owner into a correction instead of a second scope fragment.
+    if (!nodes.length) lines.push('No nodes joined in this scope.');
+    if (!jobs.length) lines.push('No jobs queued in this scope.');
+    if (!nodes.length && !jobs.length && scope) {
+      const known = notes?.knownScopes;
+      if (known !== undefined && known.length > 0) {
+        lines.push(`This store knows: ${known.join(', ')} — none of the requested scopes have nodes or jobs here.`);
+      }
+      lines.push(`Join this computer: phm node join --owner ${scope} --watch`);
+    }
+    // self-update takes one --owner scope; a multi-scope status keeps the
+    // placeholder rather than silently checking only the first scope.
+    const driftPlan = notes?.drift;
+    if (driftPlan !== undefined && driftPlan.drifted.length) {
+      const owner = scope.includes(',') ? '<scope>' : scope;
+      lines.push(`Some nodes run a different phm build than this machine or do not report one: phm node self-update --owner ${owner} reports the per-node update plan.`);
+    }
+    return lines.join('\n');
   }
-  if (verb === 'pull') return out['pulled'] ? `Claimed ${(out['claim'] as { jobId: string }).jobId}. Renew before expiry; pass the token to every effect.` : 'No job for this node. Run: phm node plan';
+  if (verb === 'enqueue') {
+    // enqueued:false means the job id is already taken — enqueue is idempotent
+    // on the id, so this is a fact, not a failure. When the stored spec differs
+    // from this request the flat "nothing changed" would hide that the queued
+    // job is not what was asked for; name the state and the differing fields
+    // instead. Job ids are single-use — withdraw cannot free one — so the only
+    // fix is a new id.
+    const jobId = String(out['jobId']);
+    if (out['enqueued'] === true) {
+      // The reply carries the plan's assignment for the job just queued, so the
+      // first enqueue answers "who takes this" — a node id, or the same fix
+      // `phm node plan` prints when no live node can.
+      const route = out['route'] as { nodeId?: string | null; fix?: string } | undefined;
+      if (route === undefined) return `Enqueued ${jobId}.`;
+      return route.nodeId
+        ? `Enqueued ${jobId}. Routes to ${route.nodeId}.`
+        : `Enqueued ${jobId}. ${route.fix ?? 'No live node can take it yet.'}`;
+    }
+    const existing = out['existing'] as { state?: string; owner?: string | null; producerWithdrawn?: true;
+      differs?: { field: string; queued: string; requested: string }[] } | undefined;
+    if (existing === undefined) return `Job ${jobId} already exists; nothing changed.`;
+    const state = existing.state === 'completed'
+      ? (existing.producerWithdrawn === true ? 'completed (withdrawn by the producer)' : 'completed')
+      : existing.state === 'running' ? 'running' : 'pending';
+    const owner = typeof existing.owner === 'string' && existing.owner ? ` under owner ${existing.owner}` : '';
+    const differs = existing.differs ?? [];
+    if (differs.length === 0) {
+      // An identical retry on live work changed nothing; on a finished job the
+      // same words would hide that the id is dead and stays reserved.
+      return existing.state === 'completed'
+        ? `Job ${jobId} already exists and is ${state}; job ids are single-use — pick a new id for different work.`
+        : `Job ${jobId} already exists; nothing changed.`;
+    }
+    const diffs = differs.map(d => `${d.field} (queued ${d.queued}; requested ${d.requested})`).join(', ');
+    return `Job ${jobId} already exists — ${state}${owner} — spec differs: ${diffs}. Job ids are single-use — pick a new id for different work.`;
+  }
+  if (verb === 'withdraw') {
+    const jobId = String(out['jobId']);
+    switch (out['state']) {
+      case 'withdrawn': return `Job ${jobId} withdrawn: it is terminal and can never run again.`;
+      case 'held': return `Job ${jobId} is held by a live claim; withdraw again once the claim lapses or completes.`;
+      case 'completed': return `Job ${jobId} already completed.`;
+      default: return `Job ${jobId} is absent in this owner scope (unknown id or another owner's job).`;
+    }
+  }
+  if (verb === 'renew') {
+    const expires = typeof out['expiresAt'] === 'number' ? new Date(out['expiresAt']).toISOString() : 'unknown';
+    return `Renewed ${String(out['jobId'])}; the lease expires ${expires}.`;
+  }
+  if (verb === 'complete') return `Completed ${String(out['jobId'])}.`;
+  if (verb === 'release') {
+    // The claim is already fenced dead by the time this prints; declined means
+    // this session is barred from the job, not that the job is gone.
+    const jobId = String(out['jobId']);
+    return out['declined'] === true
+      ? `Released ${jobId}; it is pending again and this session will not be offered it.`
+      : `Released ${jobId}; it is pending again.`;
+  }
+  if (verb === 'leave') {
+    const nodeId = String(out['nodeId']);
+    if (out['left'] === true) {
+      // Claims the departed session still held stay 'running' until their
+      // leases expire but can never be acted on — the reply names them so the
+      // operator knows which jobs are stranded and when they route again.
+      const fenced = out['fenced'] as { jobId: string; expiresAt: number }[] | undefined;
+      if (fenced !== undefined && fenced.length > 0) {
+        const latest = new Date(Math.max(...fenced.map(f => f.expiresAt))).toISOString();
+        return `Node ${nodeId} left the registry. ${fenced.length} running job(s) it held (${fenced.map(f => f.jobId).join(', ')}) stay fenced until their leases expire (${latest}); they route again after.`;
+      }
+      return `Node ${nodeId} left the registry.`;
+    }
+    if (typeof out['liveSession'] === 'number') {
+      return `Node ${nodeId} was not left; it is live as session ${out['liveSession']}. Run: ${String(out['next'])}`;
+    }
+    // A dead session record still names the session leave would match: say it
+    // expired and hand back the working leave command, the same recovery the
+    // live-session line gives — a bare "no live session" would hide that one.
+    return typeof out['expiredSession'] === 'number'
+      ? `Node ${nodeId} was not left; its session ${out['expiredSession']} expired. Run: ${String(out['next'])}`
+      : `Node ${nodeId} was not left; no live session matches that node and session.`;
+  }
+  if (verb === 'pull') {
+    if (!out['pulled']) {
+      // An empty pull can still say why this node takes nothing: claims it
+      // already holds, a measured capacity hold or an advertised zero-slot
+      // bound (the same words `phm node status` uses), or open work that fit
+      // but routed elsewhere. Any of them means the queue was not simply
+      // empty — and held claims mean the node is busy, not idle.
+      const held = typeof out['held'] === 'string' ? out['held'] : null;
+      const slots = typeof out['slots'] === 'number' ? out['slots'] : null;
+      const open = typeof out['open'] === 'number' && out['open'] > 0 ? out['open'] : null;
+      const heldClaims = (Array.isArray(out['heldClaims']) ? out['heldClaims'] : [])
+        .map((c): { jobId: string; expiresAt: number } | null => {
+          const o = c as { jobId?: unknown; expiresAt?: unknown } | null;
+          return o !== null && typeof o === 'object' && typeof o.jobId === 'string' &&
+            typeof o.expiresAt === 'number' && Number.isSafeInteger(o.expiresAt) &&
+            !Number.isNaN(new Date(o.expiresAt).getTime())
+            ? { jobId: o.jobId, expiresAt: o.expiresAt } : null;
+        })
+        .filter((c): c is { jobId: string; expiresAt: number } => c !== null);
+      // A live session kept by claim renewals alone stops being routed new
+      // work once its last real heartbeat ages out — the reply says so and
+      // names the beat that restores it, since "routed to other nodes" would
+      // misread an ineligible node as an unlucky one.
+      const staleBeat = out['heartbeatStale'] === true
+        ? `this node's heartbeat is stale — claim renewals keep the session live but do not refresh it, so the router offers no new work; run: phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])} --watch`
+        : null;
+      const holds = heldClaims.length === 0 ? null
+        : heldClaims.length === 1
+          ? `this node already holds job ${heldClaims[0]!.jobId} (lease expires ${new Date(heldClaims[0]!.expiresAt).toISOString()})`
+          : `this node already holds ${heldClaims.length} jobs (${heldClaims.map(c => `${c.jobId} until ${new Date(c.expiresAt).toISOString()}`).join(', ')})`;
+      // Scoped routable work this node's fences exclude gets the same honesty
+      // `open` gives fit work: the count, the fence kinds hitting it, and the
+      // caps a --caps rejoin could advertise — "no job" must never read as an
+      // empty queue while work waits on a lane this node does not have.
+      const fenced = out['fenced'] as { jobs?: unknown; caps?: unknown; auth?: unknown; declined?: unknown; capsNeeded?: unknown } | undefined;
+      const fJobs = typeof fenced?.jobs === 'number' ? fenced.jobs : 0;
+      const fCaps = typeof fenced?.caps === 'number' ? fenced.caps : 0;
+      const fAuth = typeof fenced?.auth === 'number' ? fenced.auth : 0;
+      const fDeclined = typeof fenced?.declined === 'number' ? fenced.declined : 0;
+      const fNeeded = Array.isArray(fenced?.capsNeeded) ? fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+      const fencedWhy = fJobs > 0 ? [
+        `${fJobs} scoped job${fJobs === 1 ? '' : 's'} cannot run here`,
+        fCaps > 0 ? `${fCaps} need${fCaps === 1 ? 's' : ''} caps this node does not advertise${fNeeded.length ? ` (${fNeeded.join(', ')})` : ''}` : null,
+        fAuth > 0 ? `${fAuth} need${fAuth === 1 ? 's' : ''} gh auth this node has not proven ok` : null,
+        fDeclined > 0 ? `${fDeclined} ${fDeclined === 1 ? 'was' : 'were'} declined by this session` : null,
+      ].filter((c): c is string => c !== null).join('; ') : null;
+      const why = [holds, staleBeat,
+        held !== null ? `this node is held (${PULL_HELD_WORDS[held] ?? held})`
+          : slots === 0 ? 'this node advertises zero job slots'
+          : open !== null ? `${open} open job${open === 1 ? '' : 's'} fit this node but routed to other nodes or wait on a free slot`
+          : null,
+        fencedWhy]
+        .filter((c): c is string => c !== null).join('; ') || null;
+      return why === null ? 'No job for this node. Run: phm node plan'
+        : `${holds === null ? 'No job' : 'No new job'} for this node; ${why}. Run: phm node plan`;
+    }
+    // Text mode must carry everything a manual runner needs to work the lease:
+    // the claim's fencing tokens (renew/complete refuse without them), the job's
+    // requirements and secret NAMES, the embedded task text, and paste-ready
+    // commands — the --json envelope is not the only way through the lifecycle.
+    const claim = out['claim'] as { jobId: string; nodeId: string; session: number; token: number; leaderToken: number; expiresAt: number };
+    const job = out['job'] as { owner?: string; requires?: string[]; pack?: string; secrets?: string[]; task?: { text?: unknown } } | undefined;
+    const facts = [
+      job?.owner === undefined ? null : `owner ${job.owner}`,
+      job?.requires?.length ? `requires ${job.requires.join(',')}` : null,
+      job?.pack === undefined ? null : `pack ${job.pack}`,
+      job?.secrets?.length ? `secrets ${job.secrets.join(',')}` : null,
+    ].filter((fact): fact is string => fact !== null);
+    const lease = `--job ${claim.jobId} --node ${claim.nodeId} --session ${claim.session} --token ${claim.token} --leader-token ${claim.leaderToken}`;
+    const lines = [
+      `Claimed ${claim.jobId}${facts.length ? ` (${facts.join('; ')})` : ''}.`,
+      `Lease token ${claim.token}, leader-token ${claim.leaderToken}; expires ${new Date(claim.expiresAt).toISOString()}. Renew before expiry; pass the token to every effect.`,
+    ];
+    if (typeof job?.task?.text === 'string' && job.task.text.length) lines.push('', 'Task:', job.task.text);
+    // A job with neither embedded task text nor a pack carries no work at
+    // all: the bare enqueue is the documented connectivity ping, so the pull
+    // says so instead of leaving a first-time node hunting for instructions
+    // that were never sent. Completing it with any result text is the whole
+    // exercise — the lease loop is what is being proven.
+    else if (job?.pack === undefined) lines.push('', 'This job carries no task or pack — a bare enqueue is a connectivity ping, so there is no work to run. Completing it with any result text proves the claim loop.');
+    // The third lifecycle verb matters as much as renew/complete here: a manual
+    // runner that cannot do the job (missing secret, wrong pack, out of its
+    // depth) must hand the claim back at once instead of stranding it until the
+    // lease lapses. --decline stays optional — only a permanent inability bars
+    // this session; a temporary one releases plainly and stays retryable.
+    lines.push('', `Run: phm node renew ${lease}`, `Done? Run: phm node complete ${lease} --result <text>`,
+      `Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
+    return lines.join('\n');
+  }
+  if (verb === 'result') {
+    const jobId = String(out['jobId']), state = out['state'];
+    // An unrouted pending or claim-lapsed job carries the same fix plan and
+    // status print, so the read-back names why it has no taker instead of
+    // leaving "pending" to a second command.
+    const fixValue = out['fix'];
+    const fix = typeof fixValue === 'string' && fixValue.length > 0 ? ` — ${fixValue}` : '';
+    // A pending job carries the same wait-age annotation status prints —
+    // measured against the read's own asOf, so the age cannot disagree with
+    // the state it describes. Running and completed outcomes are not waiting.
+    const wait = state === 'pending' ? enqueuedWords(out['enqueuedAt'], out['asOf']) : null;
+    const waited = wait === null ? '' : ` (${wait})`;
+    if (state === 'absent') return `job ${jobId}: absent (no such job in this owner scope)`;
+    if (state === 'pending') return `job ${jobId}: pending${waited}${fix}`;
+    if (state === 'running') return `job ${jobId}: ${jobStateWords({ state, claimedBy: out['claimedBy'] as string | undefined })}${fix}`;
+    const head = out['producerWithdrawn'] === true ? 'withdrawn by the producer'
+      : `completed by ${String(out['completedBy'] ?? 'unknown')}`;
+    const when = typeof out['completedAt'] === 'number' ? ` at ${new Date(out['completedAt']).toISOString()}` : '';
+    const body = typeof out['result'] === 'string' && out['result'].length ? `\n${out['result']}` : '';
+    return `job ${jobId}: ${head}${when}${body}`;
+  }
   return Object.entries(out).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(',') : String(v)}`).join('\n');
 }
 
 export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleetDeps = {}): Promise<number> {
-  let json = false;
+  // `--json` is a boolean flag and a standalone `--json` token can never be a
+  // flag value (values starting with `--` are refused), so argv alone proves
+  // the caller asked for JSON even when flag parsing fails first.
+  const json = args.includes('--json');
+  // Operator-facing label for the standalone store, resolved once the store
+  // modules load; the catch's fix text names the real $ASHLR_HOME/nodes
+  // (home-contracted) instead of assuming the default ~/.ashlr spelling.
+  let nodesDirLabel = '~/.ashlr/nodes';
   try {
+    // `join --watch` is a dispatcher-level keep-alive like `beat --watch`: the
+    // watch flags are stripped here so the fleet parser never sees them, and a
+    // successful standalone join hands its new session to the beat watch loop.
+    let joinWatch: NodeWatchFlags | null = null;
+    if (verb === 'join' && args.includes('--watch')) {
+      const parsed = parseNodeWatchFlags(args);
+      if ('error' in parsed) throw new UsageError('usage', parsed.error, 'Run: phm node join --help');
+      joinWatch = parsed;
+      args = parsed.base;
+    }
     const flags = parseNodeFleetFlags(verb, args);
-    json = flags.has('--json');
     if (!deps.store) {
       const { cmdNodePool, hasNodePool } = await import('./node-pool.js');
-      if (hasNodePool()) return cmdNodePool(verb, args);
+      if (hasNodePool()) {
+        // A pool join releases its probe session on purpose and workers hold
+        // their own sessions per batch, so the standalone keep-alive has no
+        // pool meaning — refuse rather than silently drop --watch.
+        if (joinWatch !== null) throw new UsageError('usage',
+          'join --watch keeps a standalone registry session alive; this Mac is in a node pool, where join releases its probe session and workers hold their own sessions per batch.',
+          'Run: phm node join --json, then phm node worker --runner /absolute/host-owned-runner --json');
+        return cmdNodePool(verb, args);
+      }
     }
     // Parsing happens first and the store modules load after it, so a usage error never touches (or creates) state.
-    const [{ DriveNodes, LocalNodesStore }, { probeLocalAuth }, { ashlrHome }, { canonicalPath, privateDirectory }, { join }] = await Promise.all([
+    const [{ DriveNodes, LocalNodesStore }, { probeLocalAuth }, { ashlrHome, ashlrHomePath }, { canonicalPath, privateDirectory }, { join },
+      { localPhmVersion, versionCap, versionFromCaps, planNodeSelfUpdate }, { probeLocalLanePlan }, { installedAgentClis, unverifiedCliCaps }] = await Promise.all([
       import('../core/drive/nodes/index.js'), import('../core/drive/nodes/auth-probe.js'),
-      import('../core/cloud/store.js'), import('../core/universe/artifacts.js'), import('node:path')]);
+      import('../core/cloud/store.js'), import('../core/universe/artifacts.js'), import('node:path'),
+      import('../core/drive/nodes/phm-version.js'), import('../core/drive/nodes/local-model-caps.js'),
+      import('../core/drive/nodes/provider-binary.js')]);
+    nodesDirLabel = ashlrHomePath('nodes');
     const store: NodesStore = deps.store ?? { transaction: fn => new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes')))).transaction(fn) };
-    const out = runNodeFleet(verb, flags, new DriveNodes(store, deps.now ? { now: deps.now } : {}), deps.probeAuth ?? probeLocalAuth);
-    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out));
+    const drive = new DriveNodes(store, deps.now ? { now: deps.now } : {});
+    // Join's lane probe runs once; a malformed local-lanes.json rides the reply
+    // as a diagnostic below instead of silently costing the node its lane caps.
+    let localLaneError: string | null = null;
+    // The sign-in lanes a bare join advertised, named in the reply so the caps
+    // list never reads as a choice the operator made.
+    let autoCaps: string[] | undefined;
+    // The community agent CLIs installed on this machine that the sign-in
+    // probe does not cover, named in the reply as --caps candidates.
+    let installedClis: string[] | undefined;
+    // The per-provider sign-in verdicts the bare join's probe already paid
+    // for, kept for the reply: a CLI installed but not signed in never
+    // reaches autoCaps, and naming it with its login fix beats letting "no
+    // sign-ins detected" read as "nothing installed".
+    let providerProbes: ProviderProbe[] | undefined;
+    // The gh login verdict the bare join's sign-in probe already paid for;
+    // joinAuth reuses it for the record and the reply instead of probing
+    // twice. An explicit --caps — or an injected providerLanes seam — leaves
+    // it unset, and joinAuth probes once when the advertised caps include gh.
+    let joinGhAuth: NodeAuth | undefined;
+    // The same verdict, computed before runNodeFleet so it can ride the join
+    // itself: a node that advertises gh records its probed login on the record
+    // at join, so gh jobs route immediately instead of reporting "lack local
+    // gh auth" until the first --probe-auth beat. Only the standalone path
+    // sets it — the SSH endpoint's join leaves auth to worker beats.
+    let joinAuth: NodeAuth | undefined;
+    if (verb === 'join') {
+      // Join is the first command every new node runs, so an unsupported
+      // runtime is refused here — before the hostname default, the sign-in
+      // probes or the store write — with the same floor `phm doctor`
+      // enforces, instead of being discovered later as opaque beat or pull
+      // failures. The check stays in the CLI layer like the --node default
+      // and the version cap: runNodeFleet is shared with the SSH endpoint,
+      // where the joining worker's runtime — not this host's — is what
+      // matters. Like the other state refusals (node-live, session-expired)
+      // this is a valid request the environment cannot serve: exit 1.
+      const runtime = deps.nodeVersion?.() ?? process.version;
+      if (!nodeRuntimeSupported(runtime)) {
+        throw new UsageError('unsupported-runtime',
+          `This computer runs Node.js ${runtime}; Phantom requires stable Node.js ${NODE_RUNTIME_MIN} or newer.`,
+          `Install Node.js ${NODE_RUNTIME_MIN}+ from https://nodejs.org, then rerun the join. Run: phm node --help`, 1);
+      }
+      // A standalone join defaults --node to this computer's sanitized hostname,
+      // the same default a pool join applies. Like the version cap below it stays
+      // in the CLI layer: runNodeFleet is shared with the SSH endpoint, where the
+      // joining worker — not this host — owns the node id it reports. A hostname
+      // that cannot form a valid id gets the same named refusal the pool join
+      // prints (node-pool.ts) instead of the bare missing-flag error, which never
+      // says why --node is needed on a join that was meant to default it.
+      if (!flags.has('--node')) {
+        const id = (deps.hostname ?? hostname)().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
+        if (!validId(id)) throw new UsageError('missing-flag',
+          'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.',
+          'Pass --node <id>: node ids start with a letter or digit and use only letters, digits and . _ : / - . Run: phm node --help');
+        flags.set('--node', id);
+      }
+      // A bare join (no --caps) advertises the lanes this machine's own
+      // sign-ins support — the same exit-code-only probe a pool worker runs —
+      // so a first node does not have to know the cap names: sign in to codex,
+      // claude or gh here and the join advertises that lane. An explicit
+      // --caps stays the complete manual advertisement and skips the probe.
+      if (!flags.has('--caps')) {
+        const detected: { lanes: string[]; ghAuth?: NodeAuth; providers?: ProviderProbe[] } = deps.providerLanes !== undefined
+          ? { lanes: deps.providerLanes(), providers: deps.providerStates?.() }
+          : await joinSignInLanes(deps.probeAuth ?? probeLocalAuth, deps.providerStates);
+        const lanes = [...new Set(detected.lanes)].sort();
+        providerProbes = detected.providers;
+        // The probe outcome rides the reply even when empty: autoCaps: [] says
+        // "probed, found no sign-ins" where an absent key means the operator
+        // passed --caps and no probe ran — the same distinction the pool
+        // worker's 'no-local-provider-login' hold makes for a lane-less join.
+        autoCaps = lanes;
+        joinGhAuth = detected.ghAuth;
+        if (lanes.length > 0) flags.set('--caps', lanes.join(','));
+        // The sign-in probe covers only codex, claude and gh; a community node
+        // whose agent CLIs are aider, gemini or the other measured harnesses
+        // would otherwise join with no lanes and no hint that --caps takes any
+        // capability name. Name the installed CLIs as candidates — file
+        // presence only, so "installed" never claims "signed in".
+        installedClis = deps.installedClis !== undefined ? deps.installedClis()
+          : deps.providerLanes !== undefined ? [] : installedAgentClis();
+      } else {
+        // An explicit --caps that names nothing is a scripting accident
+        // (`--caps "$EMPTY"`), not a deliberate empty advertisement: silently
+        // joining with zero work caps where a bare join would have
+        // auto-detected this machine's sign-ins leaves a first-run node that
+        // looks joined but can never take a lane job. The pool wire still
+        // accepts an empty --caps (a lane-less worker legitimately joins with
+        // none), so this refusal stays on the standalone CLI path only.
+        // nodeFleetListItems also refuses a real entry beside an empty one —
+        // checked here because the version and lane merges below rewrite
+        // --caps before runNodeFleet's own list validation can see it.
+        const named = nodeFleetListItems(flags.get('--caps'), '--caps');
+        if (named.length === 0) {
+          throw new UsageError('bad-caps', '--caps needs at least one capability.',
+            'Omit --caps to auto-detect this machine\'s sign-ins, or name capabilities such as build,gh. Run: phm node --help');
+        }
+      }
+      // A standalone join advertises this build as a `phm-<version>` cap, the same
+      // report a pool worker sends, so `phm node self-update` reads a real version
+      // instead of `unreported`. The node's own build is authoritative: any
+      // version-report cap already in --caps (say, copied from an older join hint)
+      // is dropped and replaced, never left to report a stale build. This stays in
+      // the CLI layer: runNodeFleet is shared with the SSH endpoint, where the
+      // joining worker — not this host — owns the version it reports.
+      const reported = versionCap((deps.phmVersion ?? localPhmVersion)());
+      if (reported !== null) {
+        const caps = nodeFleetListItems(flags.get('--caps'), '--caps')
+          .filter(c => versionFromCaps([c]) === null);
+        caps.push(reported);
+        flags.set('--caps', caps.join(','));
+      }
+      // A standalone join also advertises this machine's planned local-model
+      // lanes — the same caps a pool join or worker sends through
+      // probeNodeLanes — so a node with local-lanes.json enabled is not
+      // invisible to --requires omlx jobs. Like the version cap this stays in
+      // the CLI layer: runNodeFleet is shared with the SSH endpoint, where the
+      // joining worker's own machine — not this host — owns the lanes it
+      // reports. An absent, disabled or backed-off lane contributes nothing;
+      // explicit --caps entries are kept and deduped against the probe. A
+      // malformed local-lanes.json contributes nothing either, but its parse
+      // error is kept for the reply: silently dropping a lane the operator
+      // asked for is exactly the failure `phm node lanes` exists to explain.
+      const laneProbe = probeLocalLanePlan(deps.localLanes);
+      localLaneError = laneProbe?.configError ?? null;
+      const localCaps = laneProbe?.plan.caps ?? [];
+      if (localCaps.length > 0) {
+        const caps = [...new Set([...nodeFleetListItems(flags.get('--caps'), '--caps'), ...localCaps])];
+        flags.set('--caps', caps.join(','));
+      }
+      // --caps is final here, so the gh verdict the reply reports can be paid
+      // once and stamped on the node record by the join itself: an `ok` routes
+      // gh jobs from the start, `missing`/`unknown` keeps the auth fence up
+      // with the same fix a later plan would print. The bare join's sign-in
+      // probe already answered; an explicit --caps pays the same
+      // exit-code-only check a --probe-auth beat runs, once, here instead of
+      // after the join. A probe seam that throws stamps 'unknown': the check
+      // could not verify the login.
+      if (nodeFleetListItems(flags.get('--caps'), '--caps').includes('gh')) {
+        joinAuth = joinGhAuth;
+        if (joinAuth === undefined) {
+          try { joinAuth = (deps.probeAuth ?? probeLocalAuth)(); } catch { joinAuth = 'unknown'; }
+        }
+      }
+    }
+    // rejoinWatch: this path only runs with no pool config (or an injected
+    // store), so a session-expired fix may name `join --watch` — the command
+    // that both creates the session and holds it live.
+    const out = runNodeFleet(verb, flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true, joinAuth });
+    // Standalone join names its keep-alive beat. This stays out of runNodeFleet:
+    // pool replies already carry their own `next` (the worker command) and a
+    // `next` inside result.result would override it in the spread below. The
+    // hint is the --watch loop, the only beat form that keeps the session
+    // live past the 30 s expiry; a node that advertised `gh` also gets
+    // --probe-auth, because routing refuses gh jobs until a heartbeat reports
+    // a working local gh login.
+    if (verb === 'join') {
+      const caps = out['caps'];
+      const advertisesGh = Array.isArray(caps) && caps.includes('gh');
+      const probe = advertisesGh ? ' --probe-auth' : '';
+      out['next'] = `phm node beat --node ${String(out['nodeId'])} --session ${String(out['session'])}${probe} --watch`;
+      // This path only runs with no pool config (cmdNodePool owns pooled
+      // joins), so the store is this machine's private ~/.ashlr/nodes: name
+      // that boundary in the reply instead of letting a first-time node
+      // assume it joined a shared fleet.
+      out['registry'] = 'local';
+      if (autoCaps !== undefined) {
+        out['autoCaps'] = autoCaps;
+        // Installed CLIs ride only when the probe found some: an empty list
+        // would claim "probed, found none" where the field's absence already
+        // says the bare-join machine probe was stubbed or found nothing worth
+        // naming.
+        if (installedClis !== undefined && installedClis.length > 0) out['installedClis'] = installedClis;
+        // A provider CLI that is installed but whose sign-in check did not
+        // pass never reached autoCaps — the lane probe dropped it silently, so
+        // "no sign-ins detected" would read as "nothing installed". Name each
+        // one with its verdict: 'signed-out' is the CLI's own refusal (its
+        // login command fixes it, then join again), 'unknown' is a check that
+        // could not complete — never a verdict. Providers with no allowlisted
+        // binary stay unlisted; the autoCaps/installedClis lines already cover
+        // "nothing installed", and 'ok' providers are the autoCaps themselves.
+        const signIn = providerProbes?.filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
+          .map(p => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown'] as const);
+        if (signIn !== undefined && signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
+      }
+      // The node joined without its lane caps; name the broken file so the
+      // first-run output says why instead of looking never-configured.
+      if (localLaneError !== null) {
+        out['localLanes'] = { state: 'invalid', error: localLaneError, fix: 'Run: phm node lanes' };
+      }
+      // An advertised gh cap routes gh jobs only while the node's auth report
+      // is ok, so the reply names this machine's login state at join — where
+      // `gh auth login` is still cheap — instead of leaving the first unrouted
+      // plan to discover the mismatch. joinAuth is the verdict the join
+      // already stamped on the record above; reporting it here costs no
+      // second probe.
+      if (joinAuth !== undefined) out['ghAuth'] = joinAuth;
+      // An explicit --caps is the operator's unverified claim: the sign-in
+      // probe a bare join pays already required each lane's binary, so only
+      // a manual advertisement can name an agent CLI this machine does not
+      // have. Name those caps — jobs requiring them will route here and
+      // cannot run until the CLI is installed — instead of letting the reply
+      // read as a verified advertisement. File presence at allowlisted
+      // paths only; a miss warns, it never refuses the join.
+      if (autoCaps === undefined && Array.isArray(caps)) {
+        const unverified = unverifiedCliCaps(caps as string[], deps.cliBinaryDeps ?? {});
+        if (unverified.length > 0) out['unverifiedCaps'] = unverified;
+      }
+    }
+    // A fresh enqueue's reply is the bare id; the job it queued is the same one
+    // `phm node plan` routes, so name that assignment — a node id, or the plan's
+    // own fix when no live node can take it — instead of leaving the first
+    // enqueue a dead end only a separate `plan` reveals. Only enqueued:true
+    // carries it: an idempotent retry's stored job may already be running or
+    // finished, where a route would mislead. The plan verb is re-run rather than
+    // drive.plan so the fix keeps the standalone --watch keep-alive `plan`
+    // prints; the enqueue flags already hold --owner, which plan reads. Reply-
+    // level like join's `next`, so it rides --json too; the pool path returned
+    // to cmdNodePool above.
+    if (verb === 'enqueue' && out['enqueued'] === true) {
+      try {
+        const planned = runNodeFleet('plan', flags, drive, deps.probeAuth ?? probeLocalAuth, { rejoinWatch: true })['routes'] as RouteAssignment[] | undefined;
+        const route = planned?.find(a => a.jobId === String(out['jobId']));
+        if (route !== undefined) out['route'] = route;
+      } catch {
+        // The job is already recorded; a route that cannot be planned is an
+        // annotation, not a reason to fail the enqueue that just succeeded —
+        // the reply falls back to the bare id, the same degrade liveSession
+        // and the join gh probe already use.
+      }
+    }
+    // status/list name each expired node's rejoin command. Text only: the
+    // --json view stays the scope-filtered projection, and a machine caller
+    // already gets the same command in a session-expired error's fix. The
+    // profile reads run only for the rendered verbs, never for --json.
+    const rejoin = !json && (verb === 'status' || verb === 'list') ? expiredRejoinHints(drive, out) : undefined;
+    // status/list read phm-build drift against this machine through the same
+    // pure plan self-update prints, so the two commands can never disagree.
+    // This path only ever reads the local registry — pool verbs returned to
+    // cmdNodePool above — so the plan describes standalone topology even
+    // though only its per-node rows are rendered here.
+    // Text only like rejoin: --json consumers already get caps per node.
+    const drift = !json && (verb === 'status' || verb === 'list')
+      ? planNodeSelfUpdate(out['nodes'] as Parameters<typeof planNodeSelfUpdate>[0], (deps.phmVersion ?? localPhmVersion)(), 'standalone')
+      : undefined;
+    // status/list on a scope the store does not know still print the join
+    // command; naming the scopes the store does know (minus the requested
+    // ones, which an empty view proves are absent) lets the operator correct
+    // a mistyped --owner before fragmenting the registry. Text only, like
+    // rejoin/drift: the --json view stays the scope-filtered projection.
+    const knownScopes = !json && (verb === 'status' || verb === 'list') &&
+      Array.isArray(out['nodes']) && Array.isArray(out['jobs']) &&
+      (out['nodes'] as unknown[]).length === 0 && (out['jobs'] as unknown[]).length === 0
+      ? (knownOwnerScopes(drive) ?? []).filter(s => !(out['owners'] as string[]).includes(s))
+      : undefined;
+    // plan on an empty route set cannot tell an empty queue from jobs that
+    // are all claimed or complete; the text-only note counts the scope's
+    // jobs from one snapshot, like the status empty-scope hint. --json keeps
+    // {routes} alone.
+    const planEmpty = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length === 0
+      ? planEmptyNote(drive, flags.get('--owner'))
+      : undefined;
+    // status/list re-check advertised agent-CLI caps against this machine's
+    // binaries, live — the same file-presence rule the join's unverifiedCaps
+    // reply applies, re-run so a cap installed (or removed) after the join
+    // reads correctly. One probe covers every node's caps; only caps naming a
+    // known agent CLI are ever checked, so build/gh/pack/phm caps cost nothing.
+    // Text only, like rejoin/drift: --json consumers already get caps per node.
+    const unverifiedCaps = !json && (verb === 'status' || verb === 'list') && Array.isArray(out['nodes'])
+      ? statusUnverifiedCaps(out['nodes'] as { nodeId?: unknown; caps?: unknown }[], deps.cliBinaryDeps ?? {}, unverifiedCliCaps)
+      : undefined;
+    // plan routes carry no per-job secrets, so a routed secrets job would read
+    // as ordinary automation work; the text note names the manual pull it
+    // actually needs. One snapshot read, text only — the --json routes stay
+    // the pure projection.
+    const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
+      ? secretsJobNames(drive)
+      : undefined;
+    console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out }) : text(verb, out, { rejoin, drift, knownScopes, planEmpty, unverifiedCaps, secretsJobs }));
+    if (joinWatch !== null) {
+      // The join printed its session; now hold it live exactly like
+      // `phm node beat --watch` — same loop, same fresh capacity/host-stats
+      // samples, and --probe-auth under the same gh-cap rule `next` uses.
+      const { cmdNodeBeatWatch } = await import('./node-beat-watch.js');
+      const caps = out['caps'];
+      const probe = Array.isArray(caps) && caps.includes('gh') ? ['--probe-auth'] : [];
+      const { watch: watchDeps, ...fleetDeps } = deps;
+      const run = watchDeps?.run ?? (async (beatArgs: string[]) => cmdNodeFleet('beat', beatArgs, fleetDeps));
+      return cmdNodeBeatWatch([
+        '--node', String(out['nodeId']), '--session', String(out['session']),
+        ...(json ? ['--json'] : []), ...probe, '--every', String(joinWatch.everySeconds),
+      ], { ...watchDeps, run });
+    }
     return 0;
   } catch (error) {
     const known = error instanceof UsageError;
     // Validation, privacy and lock messages in this stack are fixed operator-facing
     // strings (no values echoed), so they are shown; anything else stays masked.
-    const operatorMessage = /^(?:Invalid |Drive |Universe storage|Unsafe drive|Cannot create filesystem root)/;
+    const operatorMessage = /^(?:Invalid |Drive |(?:Universe|Private) storage|Unsafe drive|Cannot create filesystem root)/;
     const message = error instanceof Error && (known || operatorMessage.test(error.message)) ? error.message : 'Node store unavailable or invalid.';
-    const fix = known ? error.fix : /^Invalid drive/.test(message) ? 'Check ids (letters, digits, . _ : / -), caps (lowercase) and secret NAMES (UPPER_SNAKE). Run: phm node --help'
-      : 'Check that ~/.ashlr/nodes is a private (0700) directory you own, and that no other process holds its lock.';
+    const fix = known ? error.fix : message === 'Drive nodes state file is corrupt'
+      ? `The registry file ${nodesDirLabel}/nodes.json is corrupt and cannot be read. To start a fresh registry — queued jobs and live sessions are lost — move that file aside and retry.`
+      : /^Invalid drive/.test(message) ? 'Check ids (letters, digits, . _ : / -), caps (lowercase) and secret NAMES (UPPER_SNAKE). Run: phm node --help'
+      : `Check that ${nodesDirLabel} is a private (0700) directory you own, and that no other process holds its lock.`;
     const code = known ? error.code : 'rejected';
     if (json) console.log(JSON.stringify({ schemaVersion: 1, command: verb, error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);

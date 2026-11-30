@@ -145,7 +145,7 @@ describe('fleet_comms_thread reader', () => {
     const view = {
       schema: 'comms.owner-thread.v1' as const, threadId: 'owner' as const,
       messages: [inbound(1, 'inbound-key-1', 'status check')],
-      receipts: {}, awaitingReply: ['m1'], undeliveredReplies: [],
+      receipts: {}, awaitingReply: ['m1'], undeliveredReplies: [], matched: 1, omitted: 0,
     };
     const thread: typeof readOwnerThread = (...args: Parameters<typeof readOwnerThread>) => {
       seen.push(args as unknown[]);
@@ -163,7 +163,7 @@ describe('fleet_comms_thread reader', () => {
       schema: 'comms.owner-thread.v1', threadId: 'owner',
       awaitingReply: ['m1'],
     });
-    expect((result as typeof view).messages).toHaveLength(1);
+    expect((result as ReturnType<typeof readOwnerThread>).messages).toHaveLength(1);
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
@@ -190,6 +190,8 @@ describe('fleet_comms_thread reader', () => {
     const view = result as ReturnType<typeof readOwnerThread> & { generatedAt: string };
     expect(view.schema).toBe('comms.owner-thread.v1');
     expect(view.messages.map(message => message.seq)).toEqual([1, 2, 3]);
+    expect(view.matched).toBe(3);
+    expect(view.omitted).toBe(0);
     // The outbound cites inbound-key-1, so only the second inbound awaits a reply.
     expect(view.awaitingReply).toEqual(['m3']);
     expect(view.receipts).toEqual({});
@@ -255,7 +257,9 @@ describe('fleet_comms_thread reader', () => {
     const result = await readFleetCommsThread({ limit: 50 }, { options: ownerOptions(dir) });
     const view = result as ReturnType<typeof readOwnerThread>;
     expect(view.schema).toBe('comms.owner-thread.v1');
-    expect(view.unavailable).toBe(true);
+    expect('unavailable' in view && view.unavailable).toBe(true);
+    expect(view.matched).toBeNull();
+    expect(view.omitted).toBeNull();
     expect(view.messages).toEqual([]);
     expect(view.awaitingReply).toBeNull();
     expect(view.undeliveredReplies).toBeNull();
@@ -268,6 +272,8 @@ describe('fleet_comms_thread reader', () => {
     const view = result as ReturnType<typeof readOwnerThread>;
     expect('unavailable' in view).toBe(false);
     expect(view.messages).toEqual([]);
+    expect(view.matched).toBe(0);
+    expect(view.omitted).toBe(0);
     expect(view.awaitingReply).toEqual([]);
   });
 });
@@ -316,7 +322,7 @@ describe('fleet_comms_thread MCP tool', () => {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
       schema: 'comms.owner-thread.v1', threadId: 'owner',
-      messages: [], receipts: {}, awaitingReply: [], undeliveredReplies: [],
+      messages: [], receipts: {}, awaitingReply: [], undeliveredReplies: [], matched: 0, omitted: 0,
     };
     const commsThread = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), commsThread });

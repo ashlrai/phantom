@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import {
   foldLiveConfigAuditRows,
@@ -212,6 +212,42 @@ describe('liveConfigBacklogItems', () => {
     expect(items).toEqual([]);
   });
 
+  it('drops rows stamped past the evaluation-time future skew', async () => {
+    // Three changes on distinct future UTC days: corrupt or replayed
+    // evidence — no churn cell, no off-contract cell.
+    const future = await liveConfigBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        row('lanes.work.target', 'set', -1, 6),
+        row('lanes.work.target', 'set', -2, 8, 'leader'),
+        row('lanes.work.target', 'unset', -4, null),
+      ]),
+    });
+    expect(future).toEqual([]);
+    // A future stamp cannot stretch a below-bar cell over the bar either:
+    // two in-window changes plus one beyond the skew stays two rows.
+    const stretched = await liveConfigBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        row('lanes.work.target', 'set', 1, 6),
+        row('lanes.work.target', 'set', 2, 8, 'leader'),
+        row('lanes.work.target', 'unset', -1, null),
+      ]),
+    });
+    expect(stretched).toEqual([]);
+    // A stamp inside the skew still counts as same-host clock drift:
+    // 1/120 h = 30 s ahead of NOW.
+    const drift = await liveConfigBacklogItems({
+      repo: REPO, now: NOW,
+      journalPath: writeJournal([
+        row('lanes.work.target', 'set', 1, 6),
+        row('lanes.work.target', 'set', 2, 8, 'leader'),
+        { ...row('lanes.work.target', 'unset', 0, null), at: at(0, 1 / 120) },
+      ]),
+    });
+    expect(drift).toHaveLength(1);
+  });
+
   it('emits churn and off-contract items in a fixed order and honours the limit', async () => {
     const rows: Row[] = [
       ...churnRows('lanes.work.target'),
@@ -285,21 +321,27 @@ describe('liveConfigBacklogItems', () => {
   });
 
   it('appends live-config items through discovery and dedupes on refresh', async () => {
-    process.env.ASHLR_RUNS_DIR = path.join(home, 'runs');
-    writeJournal(churnRows());
-    const greenGh = async (args: string[]) => {
-      const p = args[4] ?? '';
-      if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
-      return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
-    };
-    const first = await discoverBacklog(REPO, { gh: greenGh });
-    const live = first.items.filter((i) => i.id.startsWith('live-config-'));
-    expect(live).toHaveLength(1);
-    expect(live[0]!.id).toMatch(/^live-config-churn-/);
-    expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
-    expect(appendUserBacklogItems(live)).toBe(live.length);
-    const second = await discoverBacklog(REPO, { gh: greenGh });
-    expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('live-config-')))).toBe(0);
-    expect(readUserBacklogItems().filter((i) => i.id.startsWith('live-config-'))).toHaveLength(live.length);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    try {
+      process.env.ASHLR_RUNS_DIR = path.join(home, 'runs');
+      writeJournal(churnRows());
+      const greenGh = async (args: string[]) => {
+        const p = args[4] ?? '';
+        if (p === 'repos/ashlrai/phantom') return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n{"default_branch":"master"}', stderr: '' };
+        return { ok: true, stdout: 'HTTP/2.0 200 OK\n\n[]', stderr: '' };
+      };
+      const first = await discoverBacklog(REPO, { gh: greenGh });
+      const live = first.items.filter((i) => i.id.startsWith('live-config-'));
+      expect(live).toHaveLength(1);
+      expect(live[0]!.id).toMatch(/^live-config-churn-/);
+      expect(first.items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+      expect(appendUserBacklogItems(live)).toBe(live.length);
+      const second = await discoverBacklog(REPO, { gh: greenGh });
+      expect(appendUserBacklogItems(second.items.filter((i) => i.id.startsWith('live-config-')))).toBe(0);
+      expect(readUserBacklogItems().filter((i) => i.id.startsWith('live-config-'))).toHaveLength(live.length);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

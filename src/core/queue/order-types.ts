@@ -7,6 +7,18 @@ export const VERSE_FLEET_QUEUE_ORDER_PATH = '/api/verse/fleet/queue/order';
 export const QUEUE_ORDER_ACTIONS = ['top', 'lane', 'drop'] as const;
 export type QueueOrderAction = (typeof QUEUE_ORDER_ACTIONS)[number];
 
+/** The declared work-market requirements of one queued job, resolved like the dispatcher. */
+export interface QueueOrderMarket {
+  /** Capability needs the job declares (e.g. `gh`, `secrets:name`); empty when none declared. */
+  needs: string[];
+  /** Declared data class (public, internal, confidential or restricted); null when undeclared. */
+  dataClass: string | null;
+  /** Declared tier bounds; null when undeclared. */
+  minTier: string | null;
+  maxTier: string | null;
+  /** Declared cost ceiling (local, included or metered); null when undeclared. */
+  maxCostClass: string | null;
+}
 export interface QueueOrderJob {
   /** 1 launches first. Parked rows are not counted. */
   position: number;
@@ -17,6 +29,8 @@ export interface QueueOrderJob {
   family: string | null;
   /** The newer queued cycle of the same family that replaces this job, or null. */
   supersededBy: string | null;
+  /** The job's resolved work-market requirements; null when the row is not a valid market row — the dispatcher drops it before the market sees it, so it is listed but never runnable. */
+  market: QueueOrderMarket | null;
 }
 export interface QueueOrderV1 {
   schema: 'queue.order.v1'; version: 1; generatedAt: string;

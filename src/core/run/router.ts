@@ -42,6 +42,8 @@ import {
   pickModel,
   claude5ExcludeIds,
   CLAUDE5_CATALOG_IDS,
+  GEMINI_API_DEFAULT_MODEL,
+  MODEL_DEFAULTS_BY_TIER,
   resolveSelectedEngineModel,
   type ModelEntry,
   type ModelCapability,
@@ -191,13 +193,13 @@ function pickCloudProvider(chain: string[]): string | null {
 
 /**
  * Derive a cloud model label from a provider id.
- * Used only in the reason string — never affects routing logic.
+ * Used for the selected escalation model and its reason string.
  */
 function defaultCloudModel(provider: string): string {
   const models: Record<string, string> = {
     anthropic: 'claude-haiku-4-5',
     openai: 'gpt-4o-mini',
-    gemini: 'gemini-1.5-flash',
+    gemini: GEMINI_API_DEFAULT_MODEL,
     cohere: 'command-r',
     groq: 'llama3-8b-8192',
     mistral: 'mistral-small',
@@ -489,6 +491,12 @@ export function modelForSelectedEngine(item: WorkItem, engine: EngineId, cfg: As
         reason: 'M323 qualified learned model for the selected engine.' };
     }
     if (engine === 'codex') return codexDefaultForTask(item, cfg);
+    if (engine === 'claude' && !cfg.foundry?.engines?.claude) {
+      const tier = modelTierForTask(item);
+      const model = MODEL_DEFAULTS_BY_TIER.claude[tier === 'computer' ? 'work' : tier];
+      return { engine, model, catalogEntry: KNOWN_MODELS.find(entry => entry.id === `claude:${model}`) ?? null,
+        reason: `Claude ${tier} model default.` };
+    }
     const model = resolveSelectedEngineModel({ engine, spec: resolveEngineSpec(engine, cfg) });
     return { engine, model, catalogEntry: model ? KNOWN_MODELS.find(entry => entry.engine === engine &&
       (entry.id === `${engine}:${model}` || entry.apiModelId === model)) ?? null : null,

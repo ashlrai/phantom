@@ -4,7 +4,23 @@
  * workspace truth, release provenance, or authority.
  */
 
-import { createHash, timingSafeEqual } from 'node:crypto';
+import {
+  GIT_COMMIT_RE as COMMIT_RE,
+  SEMVER_RE,
+  SHA256_PREFIXED_DIGEST_RE as DIGEST_RE,
+  canonicalJsonBytes,
+  decodeStrictUtf8JsonBytes,
+  deepFreeze as immutable,
+  exactKeys,
+  isCanonicalIsoTimestamp24 as canonicalIso,
+  isEnumValue as enumValue,
+  isSafeIntegerInRange as integer,
+  pickRecordKeys,
+  sha256Prefixed as sha,
+  strictExactRecord,
+  strictPlainRecord as record,
+  timingSafeUtf8Equal as sameText,
+} from './external-contract-codec.js';
 
 export const LOCUS_WORKSPACE_IDENTITY_OBSERVATION_PROTOCOL =
   'ashlr-locus-workspace-identity-observation-v1' as const;
@@ -15,17 +31,18 @@ export const LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_LIFETIME_MS = 5 * 60_000;
 export const LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_FUTURE_SKEW_MS = 60_000;
 export const LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_SEQUENCE = Number.MAX_SAFE_INTEGER;
 export const LOCUS_WORKSPACE_IDENTITY_OBSERVATION_GENESIS_DIGEST = `sha256:${'0'.repeat(64)}`;
+export const LOCUS_SOURCE_VERSION_RE =
+  /^0\.5\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+export const LOCUS_OBSERVATION_DIGEST_DOMAIN = 'ashlr:locus-workspace-identity-observation:v1\0';
+export const EXTERNAL_LOCUS_OBSERVATION_DIGEST_DOMAIN = 'ashlr:external-locus-workspace-identity-observation:v1\0';
 
 const PRODUCER_RECORD_TYPE = 'locus-workspace-identity-observation' as const;
 const MAX_AGGREGATE_COUNT = 1_000_000;
-const MAX_CANONICAL_DEPTH = 12;
-const MAX_CANONICAL_NODES = 256;
-const DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
-const COMMIT_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-const SEMVER_RE = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const LOCUS_SOURCE_VERSION_RE = /^0\.5\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const DIGEST_DOMAIN = 'ashlr:locus-workspace-identity-observation:v1\0';
-const OUTPUT_DIGEST_DOMAIN = 'ashlr:external-locus-workspace-identity-observation:v1\0';
+const CANONICAL_BOUNDS = {
+  maxDepth: 12,
+  maxNodes: 256,
+  maxBytes: LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_BYTES,
+};
 
 const TOP_LEVEL_KEYS = [
   'adapterManifestDigest', 'approvalStore', 'audienceDigest', 'authority', 'authorityAnchor',
@@ -207,125 +224,31 @@ export interface ExternalLocusWorkspaceIdentityExpectationsV1 {
   previousObservationDigest: string;
 }
 
-type Canonical = null | boolean | number | string | Canonical[] | { [key: string]: Canonical };
-
-function record(value: unknown): Record<string, unknown> | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  try {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) return null;
-    const descriptors = Object.getOwnPropertyDescriptors(value);
-    const keys = Reflect.ownKeys(value);
-    if (keys.some((key) => typeof key !== 'string' || !descriptors[String(key)]?.enumerable ||
-      !Object.hasOwn(descriptors[String(key)]!, 'value'))) return null;
-    return value as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const sorted = [...expected].sort();
-  return actual.length === sorted.length && actual.every((key, index) => key === sorted[index]);
-}
-
-function canonicalize(
-  value: unknown,
-  state = { depth: 0, nodes: 0, ancestors: new Set<object>() },
-): Canonical {
-  state.nodes += 1;
-  if (state.nodes > MAX_CANONICAL_NODES || state.depth > MAX_CANONICAL_DEPTH) {
-    throw new TypeError('value exceeds bounds');
-  }
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new TypeError('non-finite number');
-    return Object.is(value, -0) ? 0 : value;
-  }
-  if (typeof value !== 'object' || state.ancestors.has(value)) throw new TypeError('non-json value');
-  state.ancestors.add(value);
-  state.depth += 1;
-  try {
-    if (Array.isArray(value)) {
-      if (Reflect.ownKeys(value).some((key) => typeof key === 'symbol' ||
-        (key !== 'length' && !/^(?:0|[1-9][0-9]*)$/.test(key)))) throw new TypeError('invalid array');
-      return value.map((entry, index) => {
-        if (!Object.hasOwn(value, index)) throw new TypeError('sparse array');
-        return canonicalize(entry, state);
-      });
-    }
-    const row = record(value);
-    if (!row) throw new TypeError('non-plain object');
-    const output: { [key: string]: Canonical } = Object.create(null) as { [key: string]: Canonical };
-    for (const key of Object.keys(row).sort()) output[key] = canonicalize(row[key], state);
-    return output;
-  } finally {
-    state.depth -= 1;
-    state.ancestors.delete(value);
-  }
-}
-
 function canonicalBytes(value: unknown): Buffer | null {
-  try {
-    const bytes = Buffer.from(JSON.stringify(canonicalize(value)), 'utf8');
-    return bytes.length <= LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_BYTES ? bytes : null;
-  } catch {
-    return null;
-  }
+  return canonicalJsonBytes(value, CANONICAL_BOUNDS);
 }
 
-function sha(domain: string, bytes: Uint8Array): string {
-  return `sha256:${createHash('sha256').update(domain, 'utf8').update(bytes).digest('hex')}`;
-}
-
-function sameText(left: unknown, right: unknown): boolean {
-  if (typeof left !== 'string' || typeof right !== 'string') return false;
-  const first = Buffer.from(left, 'utf8');
-  const second = Buffer.from(right, 'utf8');
-  return first.length === second.length && timingSafeEqual(first, second);
-}
-
-function immutable<T>(value: T, seen = new WeakSet<object>()): T {
-  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
-  seen.add(value);
-  for (const nested of Object.values(value as Record<string, unknown>)) immutable(nested, seen);
-  return Object.freeze(value);
-}
-
-function canonicalIso(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length !== 24) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
-function integer(value: unknown, minimum: number, maximum: number): value is number {
-  return Number.isSafeInteger(value) && Number(value) >= minimum && Number(value) <= maximum;
-}
-
-function enumValue(value: unknown, values: readonly string[]): value is string {
-  return typeof value === 'string' && values.includes(value);
+function locusProducerVersion(value: unknown): string | null {
+  const producer = strictExactRecord(value, PRODUCER_KEYS);
+  if (!producer || producer['product'] !== 'locus' ||
+    typeof producer['version'] !== 'string' || producer['version'].length > 32 ||
+    typeof producer['commit'] !== 'string' || !COMMIT_RE.test(producer['commit'])) return null;
+  return producer['version'];
 }
 
 function validProducer(value: unknown): value is LocusWorkspaceIdentityObservationV1['producer'] {
-  const producer = record(value);
-  return Boolean(producer && exactKeys(producer, PRODUCER_KEYS) && producer['product'] === 'locus' &&
-    typeof producer['version'] === 'string' && producer['version'].length <= 32 &&
-    LOCUS_SOURCE_VERSION_RE.test(producer['version']) &&
-    typeof producer['commit'] === 'string' && COMMIT_RE.test(producer['commit']));
+  const version = locusProducerVersion(value);
+  return version !== null && LOCUS_SOURCE_VERSION_RE.test(version);
 }
 
 function unsupportedProducer(value: unknown): boolean {
-  const producer = record(value);
-  return Boolean(producer && exactKeys(producer, PRODUCER_KEYS) && producer['product'] === 'locus' &&
-    typeof producer['version'] === 'string' && producer['version'].length <= 32 && SEMVER_RE.test(producer['version']) &&
-    !LOCUS_SOURCE_VERSION_RE.test(producer['version']) && typeof producer['commit'] === 'string' &&
-    COMMIT_RE.test(producer['commit']));
+  const version = locusProducerVersion(value);
+  return version !== null && SEMVER_RE.test(version) && !LOCUS_SOURCE_VERSION_RE.test(version);
 }
 
 function validWorkspacePolicy(value: unknown): value is LocusWorkspaceIdentityObservationV1['workspacePolicy'] {
-  const policy = record(value);
-  if (!policy || !exactKeys(policy, WORKSPACE_POLICY_KEYS) ||
+  const policy = strictExactRecord(value, WORKSPACE_POLICY_KEYS);
+  if (!policy ||
     !enumValue(policy['state'], ['valid', 'missing', 'invalid']) ||
     typeof policy['requirePin'] !== 'boolean' ||
     (policy['pinAllowed'] !== null && typeof policy['pinAllowed'] !== 'boolean')) return false;
@@ -334,14 +257,13 @@ function validWorkspacePolicy(value: unknown): value is LocusWorkspaceIdentityOb
 }
 
 function validMcp(value: unknown): value is LocusWorkspaceIdentityObservationV1['mcpRegistered'] {
-  const mcp = record(value);
-  return Boolean(mcp && exactKeys(mcp, MCP_REGISTERED_KEYS) &&
-    MCP_REGISTERED_KEYS.every((key) => typeof mcp[key] === 'boolean'));
+  const mcp = strictExactRecord(value, MCP_REGISTERED_KEYS);
+  return Boolean(mcp && MCP_REGISTERED_KEYS.every((key) => typeof mcp[key] === 'boolean'));
 }
 
 function validApprovalStore(value: unknown): value is LocusWorkspaceIdentityObservationV1['approvalStore'] {
-  const approval = record(value);
-  return Boolean(approval && exactKeys(approval, APPROVAL_STORE_KEYS) &&
+  const approval = strictExactRecord(value, APPROVAL_STORE_KEYS);
+  return Boolean(approval &&
     enumValue(approval['state'], ['healthy', 'degraded', 'unavailable']) &&
     integer(approval['pending'], 0, MAX_AGGREGATE_COUNT) &&
     integer(approval['dualControlWaiting'], 0, MAX_AGGREGATE_COUNT) &&
@@ -351,13 +273,13 @@ function validApprovalStore(value: unknown): value is LocusWorkspaceIdentityObse
 }
 
 function validEffects(value: unknown): value is LocusWorkspaceIdentityObservationV1['effects'] {
-  const effects = record(value);
-  return Boolean(effects && exactKeys(effects, EFFECT_KEYS) && EFFECT_KEYS.every((key) => effects[key] === false));
+  const effects = strictExactRecord(value, EFFECT_KEYS);
+  return Boolean(effects && EFFECT_KEYS.every((key) => effects[key] === false));
 }
 
 function structuralIssue(value: unknown): ExternalLocusWorkspaceIdentityIssueV1 | null {
-  const observation = record(value);
-  if (!observation || !exactKeys(observation, TOP_LEVEL_KEYS)) return 'invalid-observation';
+  const observation = strictExactRecord(value, TOP_LEVEL_KEYS);
+  if (!observation) return 'invalid-observation';
   if (observation['schemaVersion'] !== 1 || observation['protocol'] !== LOCUS_WORKSPACE_IDENTITY_OBSERVATION_PROTOCOL ||
     observation['recordType'] !== PRODUCER_RECORD_TYPE) return 'unsupported-version';
   if (unsupportedProducer(observation['producer'])) return 'unsupported-version';
@@ -406,10 +328,6 @@ function structuralIssue(value: unknown): ExternalLocusWorkspaceIdentityIssueV1 
     : null;
 }
 
-function unsignedProjection(value: LocusWorkspaceIdentityObservationV1): Record<string, unknown> {
-  return Object.fromEntries(UNSIGNED_KEYS.map((key) => [key, value[key]]));
-}
-
 /** Canonical bytes for one structurally valid producer observation. */
 export function canonicalLocusWorkspaceIdentityObservationBytesV1(value: unknown): Buffer | null {
   return structuralIssue(value) === null ? canonicalBytes(value) : null;
@@ -423,11 +341,11 @@ export function locusWorkspaceIdentityObservationDigestV1(value: unknown): strin
     const full = exactKeys(row, TOP_LEVEL_KEYS);
     const unsigned = exactKeys(row, UNSIGNED_KEYS);
     if (!full && !unsigned) return null;
-    const candidate = full ? unsignedProjection(value as LocusWorkspaceIdentityObservationV1) : row;
+    const candidate = full ? pickRecordKeys(value as LocusWorkspaceIdentityObservationV1, UNSIGNED_KEYS) : row;
     const synthetic = { ...candidate, observationDigest: `sha256:${'0'.repeat(64)}` };
     if (structuralIssue(synthetic) !== null) return null;
     const bytes = canonicalBytes(candidate);
-    return bytes ? sha(DIGEST_DOMAIN, bytes) : null;
+    return bytes ? sha(LOCUS_OBSERVATION_DIGEST_DOMAIN, bytes) : null;
   } catch {
     return null;
   }
@@ -514,7 +432,7 @@ function observationOf(source: LocusWorkspaceIdentityObservationV1): ExternalLoc
   };
   return immutable({
     ...unsigned,
-    observationDigest: sha(OUTPUT_DIGEST_DOMAIN, canonicalBytes(unsigned)!),
+    observationDigest: sha(EXTERNAL_LOCUS_OBSERVATION_DIGEST_DOMAIN, canonicalBytes(unsigned)!),
   });
 }
 
@@ -525,14 +443,15 @@ export function compileExternalLocusWorkspaceIdentityObservationV1(
   now: Date = new Date(),
 ): ExternalLocusWorkspaceIdentityResultV1 {
   try {
-    if (!(bytes instanceof Uint8Array)) return fail('invalid-bytes');
-    if (bytes.byteLength > LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_BYTES) return fail('oversized-observation');
-    if (bytes.byteLength < 2 || !(now instanceof Date) || !Number.isFinite(now.getTime())) return fail('invalid-bytes');
-    const copied = Buffer.from(bytes);
-    const text = copied.toString('utf8');
-    if (!copied.equals(Buffer.from(text, 'utf8'))) return fail('invalid-bytes');
-    let parsed: unknown;
-    try { parsed = JSON.parse(text) as unknown; } catch { return fail('non-canonical-json'); }
+    const decoded = decodeStrictUtf8JsonBytes(
+      bytes,
+      LOCUS_WORKSPACE_IDENTITY_OBSERVATION_MAX_BYTES,
+      now,
+    );
+    if (!decoded.ok) {
+      return fail(decoded.reason === 'oversized' ? 'oversized-observation' : decoded.reason);
+    }
+    const { copied, parsed } = decoded;
     const issue = structuralIssue(parsed);
     if (issue) return fail(issue);
     const canonical = canonicalBytes(parsed);
