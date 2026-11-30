@@ -291,3 +291,81 @@ describe('a killed call settles', () => {
     expect(alive()).toBe(false);
   }, 15_000);
 });
+
+describe('index.lock contention', () => {
+  const target = (): { workTree: string; gitDir: string } => ({ workTree: w.worktree, gitDir: w.gitDir });
+  const lockPath = (): string => join(w.gitDir, 'index.lock');
+
+  it('runs many concurrent index writers on one worktree without a single index.lock failure and reports the wait', async () => {
+    const N = 16;
+    for (let i = 0; i < N; i += 1) writeFileSync(join(w.worktree, `f${i}.txt`), `${i}\n`);
+    const results = await Promise.all(
+      Array.from({ length: N }, (_, i) => runSafeGit({ ...target(), args: ['add', `f${i}.txt`] })),
+    );
+    expect(results.map((r) => r.stderr).join('')).not.toMatch(/index\.lock/);
+    expect(results.every((r) => r.ok)).toBe(true);
+    // Every result carries the wait; later calls queued behind earlier ones.
+    expect(results.every((r) => Number.isInteger(r.lockWaitMs) && r.lockWaitMs >= 0 && r.lockRetries === 0)).toBe(true);
+    expect(Math.max(...results.map((r) => r.lockWaitMs))).toBeGreaterThan(0);
+    const staged = runSafeGitSync({ ...target(), args: ['diff', '--cached', '--name-only'], noOptionalLocks: true }).stdout.trim().split('\n');
+    expect(staged).toHaveLength(N);
+  }, 30_000);
+
+  it('serializes concurrent writers across worktrees that share one mirror', async () => {
+    const second = join(w.root, 'sandboxes', 'sb2');
+    git(w.mirror, 'worktree', 'add', '-q', '-b', 'sb2', second, 'main');
+    const other = { workTree: second, gitDir: join(w.common, 'worktrees', 'sb2') };
+    writeFileSync(join(w.worktree, 'x.txt'), 'x\n');
+    writeFileSync(join(second, 'y.txt'), 'y\n');
+    const runs = await Promise.all([
+      ...Array.from({ length: 6 }, () => runSafeGit({ ...target(), args: ['status', '--porcelain'] })),
+      ...Array.from({ length: 6 }, () => runSafeGit({ ...other, args: ['status', '--porcelain'] })),
+      runSafeGit({ ...target(), args: ['add', 'x.txt'] }),
+      runSafeGit({ ...other, args: ['add', 'y.txt'] }),
+    ]);
+    expect(runs.every((r) => r.ok)).toBe(true);
+  }, 30_000);
+
+  it('waits out a lock another process holds, then succeeds, and never deletes the lock itself', async () => {
+    writeFileSync(join(w.worktree, 'late.txt'), 'late\n');
+    writeFileSync(lockPath(), '');
+    // The "other git" finishes after 300 ms. Only the holder removes its lock.
+    const held = lockPath();
+    setTimeout(() => rmSync(held, { force: true }), 300);
+    const r = await runSafeGit({ ...target(), args: ['add', 'late.txt'] });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.lockRetries).toBeGreaterThan(0);
+    expect(r.lockWaitMs).toBeGreaterThanOrEqual(250);
+  });
+
+  it('the sync path retries the same way', () => {
+    writeFileSync(join(w.worktree, 'sync.txt'), 's\n');
+    writeFileSync(lockPath(), '');
+    // This thread blocks inside runSafeGitSync, so another process plays the holder.
+    execFileSync('sh', ['-c', '(sleep 0.3; rm -f "$1") >/dev/null 2>&1 &', 'sh', lockPath()]);
+    const out = runSafeGitSync({ ...target(), args: ['add', 'sync.txt'] });
+    expect(out).toMatchObject({ ok: true });
+    expect(out.lockRetries).toBeGreaterThan(0);
+    expect(out.lockWaitMs).toBeGreaterThan(0);
+  });
+
+  it('gives up inside a bounded budget on a lock that never clears, leaving it in place', async () => {
+    writeFileSync(join(w.worktree, 'stuck.txt'), 'z\n');
+    writeFileSync(lockPath(), 'held');
+    const started = Date.now();
+    const r = await runSafeGit({ ...target(), args: ['add', 'stuck.txt'], indexLockRetry: { attempts: 4, baseDelayMs: 20, maxDelayMs: 100, budgetMs: 2_000 } });
+    expect(r.ok).toBe(false);
+    expect(r.stderr).toMatch(/index\.lock/);
+    expect(r.lockRetries).toBe(3);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(readFileSync(lockPath(), 'utf8')).toBe('held');
+    const none = await runSafeGit({ ...target(), args: ['add', 'stuck.txt'], indexLockRetry: { attempts: 1, baseDelayMs: 1, maxDelayMs: 1, budgetMs: 1 } });
+    expect(none).toMatchObject({ ok: false, lockRetries: 0 });
+    expect(existsSync(lockPath())).toBe(true);
+  });
+
+  it('does not retry unrelated failures', async () => {
+    const r = await runSafeGit({ ...target(), args: ['rev-parse', '--verify', 'nope^{commit}'] });
+    expect(r).toMatchObject({ ok: false, lockRetries: 0, lockWaitMs: 0 });
+  });
+});

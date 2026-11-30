@@ -81,9 +81,28 @@ export interface SafeGitOptions extends SafeGitTarget {
   identity?: { name: string; email: string };
   /** Transports beyond https (e.g. `file` to clone a local mirror). Default: https only. */
   allowProtocols?: readonly 'file'[];
+  /**
+   * Bounded wait for a busy `index.lock`. Defaults to {@link DEFAULT_INDEX_LOCK_RETRY}; `{ attempts: 1 }`
+   * disables retrying. A lock file is NEVER removed: if it is still held when the budget runs out the
+   * call fails with git's own message (see stale-git-locks.ts for the read-only report).
+   */
+  indexLockRetry?: IndexLockRetry;
   /** Set GIT_OPTIONAL_LOCKS=0 (read-only status calls must not rewrite the index). */
   noOptionalLocks?: boolean;
 }
+
+export interface IndexLockRetry {
+  /** Total tries including the first (default 6). */
+  attempts: number;
+  /** First back-off; doubles each retry (default 50 ms). */
+  baseDelayMs: number;
+  /** Cap for one back-off (default 1 s). */
+  maxDelayMs: number;
+  /** Stop retrying once this much time has been spent waiting (default 5 s). */
+  budgetMs: number;
+}
+
+export const DEFAULT_INDEX_LOCK_RETRY: Readonly<IndexLockRetry> = Object.freeze({ attempts: 6, baseDelayMs: 50, maxDelayMs: 1_000, budgetMs: 5_000 });
 
 export interface SafeGitResult {
   ok: boolean;
@@ -92,6 +111,10 @@ export interface SafeGitResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Milliseconds spent waiting on a busy `index.lock` (queued behind our own calls plus retry back-off). 0 when never contended. */
+  lockWaitMs: number;
+  /** How many times the call was re-run because another git held `index.lock`. */
+  lockRetries: number;
 }
 
 export class SafeGitError extends Error {
@@ -360,10 +383,52 @@ function collect(max: number): { push(chunk: Buffer): boolean; text(): string } 
   };
 }
 
-/** Run one hardened git call (async). Throws SafeGitError only for refusals before spawning. */
-export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
-  const { file, args, env } = safeGitCommand(opts);
-  const observe = observeGit('safe-git', opts.args);
+// ---------------------------------------------------------------------------
+// index.lock contention. Many daemon lanes run git on the same worktree (or on
+// worktrees sharing one mirror); git takes `<gitDir>/index.lock` with O_EXCL
+// and a second writer fails at once with "Unable to create '…/index.lock':
+// File exists". Git aborts BEFORE changing anything in that case, so re-running
+// the identical call is always safe. Two layers, neither of which ever deletes
+// a lock file (a live lock belongs to a running git; a dead one is only
+// reported, by stale-git-locks.ts):
+//   1. in-process: calls that write the index run one at a time per git dir;
+//   2. cross-process: a bounded retry with exponential back-off and jitter.
+// ---------------------------------------------------------------------------
+
+/** Git's refusal when it cannot create the index lock because another git holds it. */
+const INDEX_LOCK_BUSY_RE = /Unable to create '[^']*index\.lock': File exists/;
+
+/** Subcommands that take the index lock; calls to the same git dir are queued. */
+const INDEX_WRITERS: ReadonlySet<string> = new Set([
+  'add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'commit', 'merge', 'mv', 'pull', 'read-tree',
+  'rebase', 'reset', 'restore', 'revert', 'rm', 'stash', 'switch', 'update-index', 'status', 'diff',
+]);
+
+const indexQueues = new Map<string, Promise<unknown>>();
+
+/** Run `task` after every earlier task queued on `key` has settled; never rejects the chain. */
+function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const run = (indexQueues.get(key) ?? Promise.resolve()).then(task, task);
+  const tail = run.catch(() => undefined);
+  indexQueues.set(key, tail);
+  void tail.then(() => { if (indexQueues.get(key) === tail) indexQueues.delete(key); });
+  return run;
+}
+
+function retryPolicy(opts: SafeGitOptions): IndexLockRetry {
+  return { ...DEFAULT_INDEX_LOCK_RETRY, ...opts.indexLockRetry };
+}
+
+/** Back-off before retry number `retry` (1-based): doubles from the base, capped, with up to 25% jitter. */
+function lockBackoffMs(policy: IndexLockRetry, retry: number): number {
+  const raw = Math.min(policy.maxDelayMs, policy.baseDelayMs * 2 ** (retry - 1));
+  return Math.round(raw * (1 + Math.random() * 0.25));
+}
+
+const lockBusy = (r: SafeGitResult): boolean => !r.ok && !r.timedOut && INDEX_LOCK_BUSY_RE.test(r.stderr);
+
+/** One spawn of a hardened git call; no retry, no telemetry. */
+function spawnOnce(opts: SafeGitOptions, { file, args, env }: { file: string; args: string[]; env: NodeJS.ProcessEnv }): Promise<SafeGitResult> {
   const max = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
   return new Promise((resolvePromise) => {
     // Own process group on POSIX, so a kill reaches git's remote helpers and
@@ -407,7 +472,6 @@ export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
       if (grace) clearTimeout(grace);
       opts.signal?.removeEventListener('abort', onAbort);
       const stderr = err.text();
-      observe(code === 0 ? undefined : stderr);
       resolvePromise({
         ok: code === 0 && !timedOut && !overflow,
         code,
@@ -415,6 +479,8 @@ export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
         stdout: out.text(),
         stderr: overflow ? `${stderr}\n[safe-git: output limit exceeded]` : stderr,
         timedOut,
+        lockWaitMs: 0,
+        lockRetries: 0,
       });
     };
     child.on('error', () => finish(null, null));
@@ -424,10 +490,8 @@ export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
   });
 }
 
-/** Run one hardened git call synchronously (for callers already on a sync path). */
-export function runSafeGitSync(opts: SafeGitOptions): SafeGitResult {
-  const { file, args, env } = safeGitCommand(opts);
-  const observe = observeGit('safe-git', opts.args);
+/** One synchronous spawn of a hardened git call; no retry, no telemetry. */
+function spawnOnceSync(opts: SafeGitOptions, { file, args, env }: { file: string; args: string[]; env: NodeJS.ProcessEnv }): SafeGitResult {
   const max = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
   const result = spawnSync(file, args, {
     cwd: opts.workTree,
@@ -438,7 +502,6 @@ export function runSafeGitSync(opts: SafeGitOptions): SafeGitResult {
     windowsHide: true,
   });
   const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-  observe(result.status === 0 ? undefined : result.stderr);
   return {
     ok: result.status === 0 && !result.error,
     code: result.status,
@@ -446,7 +509,63 @@ export function runSafeGitSync(opts: SafeGitOptions): SafeGitResult {
     stdout: result.stdout ? result.stdout.toString('utf8') : '',
     stderr: result.stderr ? result.stderr.toString('utf8') : '',
     timedOut,
+    lockWaitMs: 0,
+    lockRetries: 0,
   };
+}
+
+/** Run one hardened git call (async). Throws SafeGitError only for refusals before spawning. */
+export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
+  const cmd = safeGitCommand(opts);
+  const observe = observeGit('safe-git', opts.args);
+  const policy = retryPolicy(opts);
+  const started = performance.now();
+  const attemptAll = async (): Promise<SafeGitResult> => {
+    const queuedMs = performance.now() - started;
+    let backoffMs = 0;
+    let retries = 0;
+    for (;;) {
+      const result = await spawnOnce(opts, cmd);
+      const done = { ...result, lockRetries: retries, lockWaitMs: Math.round(queuedMs + backoffMs) };
+      if (!lockBusy(result) || retries + 1 >= policy.attempts || opts.signal?.aborted) return done;
+      const delay = lockBackoffMs(policy, retries + 1);
+      if (backoffMs + delay > policy.budgetMs) return done;
+      await new Promise<void>((resolveWait) => setTimeout(resolveWait, delay));
+      backoffMs += delay;
+      retries += 1;
+    }
+  };
+  const writesIndex = INDEX_WRITERS.has(opts.args[0]!) && !opts.noOptionalLocks;
+  return (writesIndex ? serialize(resolve(opts.gitDir), attemptAll) : attemptAll()).then((r) => {
+    observe(r.ok ? undefined : r.stderr);
+    return r;
+  });
+}
+
+/** Block this thread for `ms` (the sync path has no event loop to yield to). */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Run one hardened git call synchronously (for callers already on a sync path). Same bounded index.lock retry, no queue. */
+export function runSafeGitSync(opts: SafeGitOptions): SafeGitResult {
+  const cmd = safeGitCommand(opts);
+  const observe = observeGit('safe-git', opts.args);
+  const policy = retryPolicy(opts);
+  let backoffMs = 0;
+  let retries = 0;
+  for (;;) {
+    const result = spawnOnceSync(opts, cmd);
+    const done = { ...result, lockRetries: retries, lockWaitMs: Math.round(backoffMs) };
+    const delay = lockBackoffMs(policy, retries + 1);
+    if (!lockBusy(result) || retries + 1 >= policy.attempts || backoffMs + delay > policy.budgetMs) {
+      observe(done.ok ? undefined : done.stderr);
+      return done;
+    }
+    sleepSync(delay);
+    backoffMs += delay;
+    retries += 1;
+  }
 }
 
 // ---------------------------------------------------------------------------
