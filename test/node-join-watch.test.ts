@@ -264,4 +264,25 @@ describe('phm node join --watch', () => {
     expect(envelopes.at(-1)).toMatchObject({ command: 'beat', error: { code: 'session-expired' } });
     expect(store.state.nodes).toEqual([]);
   });
+
+  it('the join answer says the watch is already keeping the session live', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(1, ac);
+    const lines = capture();
+    expect(await cmdNodeFleet('join', joinArgs('build', ['--watch', '--every', '2']),
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, watch: watchDeps(ac, { run }) })).toBe(0);
+    // The keep-alive line names the running watch and its interval instead of
+    // reading as a second step; the beat command stays as the standalone form.
+    expect(lines[0]).toContain('already beating every 2 s to keep the session live');
+    expect(lines[0]).toContain('phm node beat --node laptop --session ');
+    expect(lines[0]).not.toContain('Keep it live:');
+  });
+
+  it('a bare join keeps the "Keep it live" next-step wording', async () => {
+    const lines = capture();
+    expect(await cmdNodeFleet('join', joinArgs('build'),
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null })).toBe(0);
+    expect(lines[0]).toContain('Keep it live:');
+    expect(lines[0]).toContain('phm node beat --node laptop --session ');
+  });
 });
