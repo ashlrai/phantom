@@ -122,7 +122,10 @@ setup above reads the latter). `phm node lanes --init` writes the starter
 `{"schemaVersion":1,"enabled":true}` for you and prints the plan it produces;
 write the file by hand instead if you want to pin `model` or `maxSlots`. Check
 the plan any time with `phm node lanes`; when the lane is held its reason
-names the exact file to write. `phm node
+names the exact file to write. When the plan advertises caps the command also
+probes the oMLX endpoint on `127.0.0.1:8000` and reports `endpoint` — `up`,
+`down` or `unknown`: `down` means nothing is listening, so the advertised caps
+cannot serve jobs until `omlx serve` runs. `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
 pool join or worker performs. A malformed `local-lanes.json` is named in the
 standalone join reply (`localLanes` under `--json`) instead of being skipped
