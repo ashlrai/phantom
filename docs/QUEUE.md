@@ -1596,7 +1596,12 @@ unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. It reads
 `queue/router-queue.md` under the resolved runs dir (`ASHLR_RUNS_DIR`, else
 `~/.ashlr-runs`) to skip matching title hashes; it does
 not add lines to the queue — the text report names that same
-`queue/router-queue.md` path as the paste target and writes nothing. The JSON
+`queue/router-queue.md` path as the paste target and writes nothing.
+`--lane` takes a lane id — a leading letter, then letters, digits and
+hyphens. A digit-bearing name cannot ride the queue's `pool=` tag (restock
+reads it as letters and hyphens only, so `pool=lane2` would route as `lane`),
+so those lines carry the name as `preferred_lane=` with `pool=any`; every
+other name stays a `pool=` tag. The JSON
 reports the requested count, emitted lines, gap and each source's status. An
 unavailable source is `unknown`;
 if the queue is unavailable — missing, unreadable or over the 32 MiB read

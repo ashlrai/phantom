@@ -24,13 +24,18 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     }
   }
   const lines: string[] = [];
+  // pool= is restock's capacity tag and its [a-z-]+ capture cannot carry digits:
+  // a digit lane there would truncate to a different pool, and a leading digit
+  // dies as invalid-requirements. The market's own preferred_lane= hint accepts
+  // the full lane id, so a digit lane rides it with an honest pool=any.
+  const laneAttrs = /^[a-z][a-z-]*$/.test(lane) ? `pool=${lane}` : `preferred_lane=${lane}, pool=any`;
   for (const candidate of candidates) {
     const title = clean(candidate.title).replace(/\s*Acceptance\s*:/ig, ' -');
     if (!title) continue;
     const hash = titleHash(title);
     if (seen.has(hash)) continue;
     seen.add(hash);
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, pool=${lane}, tier=work, repo=phantom, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.`);
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.`);
     if (lines.length === n) break;
   }
   return lines;
