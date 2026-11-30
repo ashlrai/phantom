@@ -334,6 +334,31 @@ test.each(['offline', 'held', 'full'])('an %s host does not set the fallback lat
   expect(f.plan()).toMatchObject([{ jobId: 'next', nodeId: 'a-measured' }]);
 });
 
+test('a legacy completion without a claim-time host does not bias pool placement', () => {
+  const f = fixture();
+  const first = f.add('a-worker', { slots: 1 });
+  f.enqueue('measured');
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const measured = nodes.pull(first)!;
+  f.advance(2000);
+  expect(nodes.complete(measured.claim, 'done')).toBe(true);
+
+  f.beat('a-worker', { slots: 0, held: 'memory-pressure' });
+  const second = f.add('z-worker', { slots: 1 });
+  f.enqueue('legacy');
+  const legacy = nodes.pull(second)!;
+  f.advance(100);
+  expect(nodes.complete(legacy.claim, 'done')).toBe(true);
+  delete f.state.jobs.find(job => job.id === 'legacy')!.executionHostId;
+  f.beat('z-worker', { hostId: 'new-mac', slots: 1 });
+  f.beat('a-worker', { slots: 1 });
+  f.enqueue('next');
+
+  expect(projectFleetAwareness(f.state, f.now()).hosts.map(host => [host.hostId, host.latency.medianMs]))
+    .toEqual([['a-worker', 2000], ['new-mac', null]]);
+  expect(f.plan()[0]?.nodeId).toBe('a-worker');
+});
+
 test('a producer withdrawal is a fence, not latency evidence; accepted completions still count', () => {
   const f = fixture();
   const worker = f.add('worker', { hostId: 'mac', slots: 4 });
