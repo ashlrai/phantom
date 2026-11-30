@@ -201,7 +201,7 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
       })),
       lines: [
         `board-notify dry-run: transitions=${transitions.length} planned=${plan.notices.length} dropped=${plan.dropped.length}${prev === null ? ' (first pass would baseline)' : ''}${killed ? ' (KILL armed)' : ''}`,
-        ...plan.notices.map(n => `would-post [${n.sourceChannel}${n.sourceThread ? ` ${n.sourceThread}` : ''}] ${n.text}`),
+        ...plan.notices.map(n => scrubSecrets(`would-post [${n.sourceChannel}${n.sourceThread ? ` ${n.sourceThread}` : ''}] ${n.text}`)),
         ...plan.dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
       ],
     });
@@ -245,6 +245,8 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
   const attempts = appendBoardNotifyAttempts(dir, boardNotifyAttemptRows(plan, results, new Date(now).toISOString()));
   const delivered = results.filter(r => r.status === 'sent' || r.status === 'duplicate');
   const deliveries = results.map(r => ({ itemId: r.notice.itemId, state: r.notice.state, status: r.status,
+    sourceChannel: scrubSecrets(r.notice.sourceChannel),
+    sourceThread: r.notice.sourceThread === null ? null : scrubSecrets(r.notice.sourceThread),
     // Sender text is untrusted; keep the structured reason single-line and bounded to 512 characters.
     ...(r.reason !== undefined ? { reason: scrubSecrets(r.reason).replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 512) } : {}),
     ...(r.status === 'unavailable' ? { receiptRecorded: false } : {}),
@@ -270,7 +272,7 @@ export async function cmdFleetBoardNotify(args: string[], deps: BoardNotifyDeps 
     lines: [
       ...(!saved ? ['board-notify: snapshot could not be saved; retry after restoring state storage'] : []),
       `board-notify: transitions=${transitions.length} planned=${plan.notices.length} receipts=${delivered.length} queued=${queued} bus-posted=${busPosted} pending=${pending.size} dropped=${plan.dropped.length}`,
-      ...results.map(r => `${describeResult(r.status, evidence.get(r.notice))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`),
+      ...results.map(r => scrubSecrets(`${describeResult(r.status, evidence.get(r.notice))} [${r.notice.sourceChannel}${r.notice.sourceThread ? ` ${r.notice.sourceThread}` : ''}] ${r.notice.text}${r.reason ? ` (${r.reason})` : ''}`)),
       ...plan.dropped.map(d => `dropped ${d.itemId}: ${d.reason}`),
     ],
   }, saved && pending.size === 0 ? 0 : 1);
