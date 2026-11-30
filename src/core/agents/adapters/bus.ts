@@ -2,12 +2,20 @@
 import { randomUUID } from 'node:crypto';
 import type { BusEnvelope } from '../../fleet/bus-envelope.js';
 import { validateBusEnvelope } from '../../fleet/bus-envelope.js';
-import { appendBusInbox, listBusInboxAfter, type BusInboxOptions } from '../../fleet/bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, appendBusInbox, listBusInboxAfter, type BusInboxOptions } from '../../fleet/bus-inbox.js';
 import { shouldIngestFromBridge, type ChannelAdapter, type DeliverResult } from '../channel-policy.js';
 import { localWriteGate, outboundGate } from '../send-gate.js';
 
 const BUS_ADAPTER_ID = 'bus' as const;
-const MAX_PAGES = 12;
+/**
+ * Page bound for one ingest pass, derived from the store's own ceilings
+ * rather than picked: retained rows never exceed BUS_INBOX_MAX_MESSAGES and
+ * every page but the last yields exactly BUS_INBOX_MAX_READ live envelopes,
+ * so this many pages can never cut a live envelope — the empty-page and
+ * stalled-cursor exits end the drain earlier on any real store, and a
+ * store past its row ceiling already reads unavailable upstream.
+ */
+const MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ);
 
 export interface LocalAdapterOptions extends BusInboxOptions {
   enforcePolicy?: boolean;

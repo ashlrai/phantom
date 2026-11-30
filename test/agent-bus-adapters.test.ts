@@ -128,6 +128,43 @@ describe('channel adapter registry', () => {
     expect(measured).toBeLessThan(2_000);
   });
 
+  it('drains every retained live envelope instead of stopping at a page cap', async () => {
+    const root = temp();
+    // 1300 handoff receipts fill the first pages; five bus receipts sit at the
+    // tail beyond the old twelve-page bound. Channel filtering happens after
+    // the page read, so a capped drain reports an empty channel while live
+    // bus mail waits unread — the bound must cover the store's own row ceiling.
+    const now = 1_800_000_000_000;
+    const handoff = (n: number) => ({
+      id: `handoff-${n}`, from: 'agent-a', to: 'agent-b', priority: 'P2' as const,
+      ttl: 86_400_000, body: { kind: 'note', text: 'filler' },
+      channel: 'handoff' as const, channel_ref: 'handoff-ref',
+      sender: { agent_id: 'agent-a', vendor: 'phantom', human: false, team: true },
+      external: false,
+    });
+    const bus = (n: number) => ({
+      id: `bus-tail-${n}`, from: 'agent-a', to: 'agent-b', priority: 'P2' as const,
+      ttl: 86_400_000, body: { kind: 'note', text: 'tail' },
+    });
+    const rows = [
+      ...Array.from({ length: 1300 }, (_, n) => ({ cursor: n + 1, receivedAt: now, envelope: handoff(n) })),
+      ...Array.from({ length: 5 }, (_, n) => ({ cursor: 1301 + n, receivedAt: now, envelope: bus(n) })),
+    ];
+    mkdirSync(join(root, 'bus-inbox'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'bus-inbox', 'messages.json'),
+      JSON.stringify({ version: 2, highWater: rows.length, rows }), { mode: 0o600 });
+
+    const busSeen: string[] = [];
+    for await (const message of readChannel('bus', { root, now: () => now })) busSeen.push(message.id);
+    expect(busSeen).toEqual([0, 1, 2, 3, 4].map(n => `bus-tail-${n}`));
+
+    const handoffSeen: string[] = [];
+    for await (const message of readChannel('handoff', { root, now: () => now })) handoffSeen.push(message.id);
+    expect(handoffSeen).toHaveLength(1300);
+    expect(handoffSeen[0]).toBe('handoff-0');
+    expect(handoffSeen[1299]).toBe('handoff-1299');
+  });
+
   it('refuses a probe while the kill switch or communications pause is on', async () => {
     const root = temp();
     mkdirSync(join(killSwitchPath(), '..'), { recursive: true });
