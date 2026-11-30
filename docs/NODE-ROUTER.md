@@ -355,7 +355,9 @@ with that beat's error. On the standalone registry a `session-expired` pass is
 the one failure the watch repairs itself: it asks the registry to rejoin the
 node — adopting the session a newer join already holds, or replacing the
 expired record under the node's last advertised profile refreshed exactly like
-`join` (version cap and local lanes re-probed) — then sleeps one interval and
+`join` (version cap and local lanes re-probed) plus its last reported `gh`
+auth verdict — a beater that never runs `--probe-auth` keeps its login
+standing instead of falling back to unreported — then sleeps one interval and
 beats on the new session, announcing the recovery once. A node whose record is
 gone (`leave`d, or never joined) answers no session and the watch stops with
 the beat's `session-expired` error; the same goes for a rejoin that hands back

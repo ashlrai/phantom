@@ -259,7 +259,12 @@ describe('drive node leases', () => {
     f.advance(20); // old worker still believes it leads, and its claim has not expired
     const newLeader = f.b.heartbeat(f.bob)!.leader!;
     expect(f.a.complete(oldClaim, 'before replacement claim')).toBe(false);
-    const newClaim = f.b.claim(newLeader, f.bob, 'job')!;
+    // The new epoch fences the old claim's tokens at once, but reassignment
+    // still waits out the claim lease — the same rule pull follows.
+    expect(f.b.claim(newLeader, f.bob, 'job')).toBeNull();
+    f.advance(21); // past the 40 ms claim TTL; node sessions still live
+    const reLeader = f.b.heartbeat(f.bob)!.leader!; // bob's lease lapsed; revive it
+    const newClaim = f.b.claim(reLeader, f.bob, 'job')!;
     expect(newClaim.token).toBeGreaterThan(oldClaim.token);
     expect(f.a.renewClaim(oldClaim)).toBeNull();
     expect(f.a.complete(oldClaim, 'stale')).toBe(false);
@@ -291,7 +296,12 @@ describe('drive node leases', () => {
     const old = f.a.claim(leader, f.bob, 'job')!;
     f.b.leave(f.bob);
     expect(f.a.complete(old, 'stale')).toBe(false);
-    const next = f.a.claim(leader, f.alice, 'job')!;
+    // The departed worker's claim is fenced at once, but reassignment still
+    // waits out the claim lease — the same rule pull follows.
+    expect(f.a.claim(leader, f.alice, 'job')).toBeNull();
+    f.advance(41); // past the 40 ms claim TTL
+    const leader2 = f.a.heartbeat(f.alice)!.leader!; // alice's lease lapsed; revive it
+    const next = f.a.claim(leader2, f.alice, 'job')!;
     expect(next.token).toBeGreaterThan(old.token);
   });
 
@@ -956,6 +966,15 @@ describe('rejoin: session-expired watch recovery', () => {
     expect(f.a.rejoin('laptop', profile)).toBeNull();
     expect(f.a.nodeProfile('laptop')).toBeNull();
     expect(f.a.rejoin('ghost', profile)).toBeNull();
+  });
+  it('nodeProfile reports the stored auth verdict — from join probe and beats alike', () => {
+    const f = fixture();
+    const worker = f.a.join('laptop', { owners: ['acme'], caps: ['gh'], auth: 'ok' })!;
+    expect(f.a.nodeProfile('laptop')).toMatchObject({ auth: 'ok' });
+    // A beat's --auth/--probe-auth refresh lands on the same field the profile
+    // read returns, so a session-expired rejoin carries the freshest verdict.
+    f.a.heartbeat(worker, { auth: 'missing' });
+    expect(f.a.nodeProfile('laptop')).toMatchObject({ auth: 'missing' });
   });
   it('refuses an invalid profile or node id like join does', () => {
     const f = fixture();

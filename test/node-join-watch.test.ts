@@ -12,10 +12,10 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
+import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
 import { emptyState, isHostStats, isNodeCapacity, type HostStats } from '../src/core/drive/nodes/state.js';
 import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
-import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+import { cmdNodeFleet, rejoinStandaloneSession } from '../src/cli/node-fleet.js';
 import type { NodeBeatWatchDeps } from '../src/cli/node-beat-watch.js';
 
 class MemoryStore implements NodesStore {
@@ -258,6 +258,22 @@ describe('phm node join --watch', () => {
     // The rejoin refreshed the advertised profile like a manual join would.
     expect(node.caps).toEqual(expect.arrayContaining(['build', 'phm-9.9.9']));
     expect(envelopes.at(-1)).toMatchObject({ command: 'beat', watch: { stopped: 'signal' } });
+  });
+
+  it('the session-expired rejoin keeps the reported gh auth verdict', async () => {
+    const store = new MemoryStore();
+    let now = 1_000;
+    const drive = new DriveNodes(store, { now: () => now });
+    // Join stamped the probed gh verdict on the record, like a bare join's
+    // --caps path does; a beat --watch without --probe-auth never refreshes it.
+    drive.join('laptop', { owners: ['acme'], caps: ['build', 'gh'], auth: 'ok' });
+    now += 40_000; // past the 30 s session TTL — the laptop slept
+    const session = await rejoinStandaloneSession('laptop',
+      { store, now: () => now, phmVersion: () => null });
+    expect(session).not.toBeNull();
+    // rejoin replaces the whole record; the last reported verdict must ride it
+    // or gh jobs stay fenced 'auth' until some beat happens to probe again.
+    expect(store.state.nodes.find(n => n.nodeId === 'laptop')!.auth).toBe('ok');
   });
 
   it('stops for good when the node left mid-watch — recovery never resurrects it', async () => {
