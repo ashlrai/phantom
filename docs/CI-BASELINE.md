@@ -678,6 +678,38 @@ closure. Like the other non-test identities these groups can never
 resolve through a vitest pass line: `shared-baseline`, `pr-caused` or
 `unknown` -- never `probable-flake`.
 
+The macOS Python suite gets the same treatment.
+`.github/workflows/mac-python.yml` runs `python3 -B -m unittest
+discover -v` in `contrib/mac/tests` on `pull_request` (contrib/mac
+paths), master pushes to the same paths and dispatch. unittest `-v`
+prints one `test (module.Class.test) ... ok|FAIL|ERROR|skipped` line
+per case, then an errors section of `=` separator, `FAIL:`/`ERROR:`/
+`UNEXPECTED SUCCESS:` header carrying the dotted id, `-` separator and
+traceback body, closing with `Ran N tests` and a `FAILED (failures=…,
+errors=…, unexpected successes=…)` tally. Blocks group under the
+discovered test module as `contrib/mac/tests/<module path>.py >
+(unittest) <Class> > <method>`; class-level setUpClass/tearDownClass
+errors group under `(unittest) <Class>` and
+`unittest.loader._FailedTest.<module>` import errors under
+`(unittest)` alone. Blocks count only inside a log carrying exactly
+one `Ran N tests` line and one `FAILED`/`OK`
+summary whose failure, error and unexpected-success counts equal the
+parsed blocks, so a truncated, interleaved or second-suite log and an
+`OK` suite stay unparsed. The dependency set is the contrib/mac
+machinery tree -- every regular file under `contrib/mac/` except
+markdown docs and sibling `test*.py` modules, which are independent
+unittest modules -- plus a closed list of the repo files the suite
+reads outside contrib/mac (the workflow itself, `fleet/manifest.json`,
+the two `test/fixtures/` files and the `src/cli/index.ts` entry its
+phm stub execs), seeded from one recursive master tree listing; an
+unreadable or truncated listing fails the set closed. Because the
+suite prints no vitest pass-line shape these groups classify
+`shared-baseline`, `pr-caused` or `unknown` -- never
+`probable-flake`. The workflow's pull_request checkout is unpinned, so
+PR runs resolve to the event merge commit and can never prove head
+evidence; the parser's reach is master evidence, where a red
+mac-python run used to mark `masterKnown` false and queue no fix.
+
 The custody workflow's verify job gets the same step attribution.
 `.github/workflows/custody.yml` runs three single-command gates on
 macos-15 -- `swift test --package-path tools/custody`, `swift build -c
