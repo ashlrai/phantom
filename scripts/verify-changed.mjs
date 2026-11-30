@@ -514,21 +514,93 @@ export function selectShebangScripts(changedPaths, existingPaths, readLine) {
 const GITHUB_SCRIPT_FILE = /^\.github\/scripts\/([^/]+)\.mjs$/;
 const GITHUB_NODE_TEST_FILE = /^\.github\/tests\/([^/]+)\.test\.mjs$/;
 const GITHUB_NODE_TEST_DIR = '.github/tests/';
+const GITHUB_SUITE_SCRIPT_SPEC = /['"`]((?:\.\.\/)+)scripts\/([^'"`]+)['"`]/g;
+
+/**
+ * Repo script paths one `.github/tests` suite source names through relative
+ * specifiers: `../scripts/<path>` resolves to `.github/scripts/<path>` and
+ * `../../scripts/<path>` to `scripts/<path>` (every contract suite is a
+ * top-level `.github/tests/*.test.mjs`). Returns the resolved repo paths —
+ * any extension, since a suite can read a `.json` fixture or helper the same
+ * way it imports a `.mjs`. A specifier that climbs past the repo root is
+ * skipped rather than guessed.
+ */
+export function githubSuiteScriptRefs(suite, text) {
+  const refs = new Set();
+  const dir = suite.slice(0, suite.lastIndexOf('/'));
+  for (const m of text.matchAll(GITHUB_SUITE_SCRIPT_SPEC)) {
+    const depth = m[1].split('../').length - 1;
+    const segs = dir.split('/');
+    let escaped = false;
+    for (let i = 0; i < depth; i++) {
+      if (segs.length === 0) { escaped = true; break; }
+      segs.pop();
+    }
+    if (escaped) continue;
+    refs.add(segs.length === 0 ? `scripts/${m[2]}` : `${segs.join('/')}/scripts/${m[2]}`);
+  }
+  return refs;
+}
+
+/**
+ * script repo path -> the `.github/tests` suites whose source names it.
+ * `suites` is the caller's snapshot of top-level `.github/tests/*.test.mjs`
+ * paths; `readSuite` returns a suite's text or null when unreadable. Several
+ * contract suites are grab-bags — ci-os-gates.test.mjs alone exercises five
+ * `.github/scripts` files, none of which has a `<stem>.test.mjs` — so the
+ * stem rule alone leaves a script change with no suite verdict. Text
+ * matching is deliberately generous: a specifier inside a comment or
+ * fixture string still selects the suite (a wasted run), while a missed
+ * edge would skip real coverage.
+ */
+export function githubSuiteScriptIndex(suites, readSuite) {
+  const index = new Map();
+  for (const suite of suites) {
+    if (!GITHUB_NODE_TEST_FILE.test(suite)) continue;
+    const text = readSuite(suite);
+    if (typeof text !== 'string') continue;
+    for (const ref of githubSuiteScriptRefs(suite, text)) {
+      const list = index.get(ref) ?? [];
+      list.push(suite);
+      index.set(ref, list);
+    }
+  }
+  return index;
+}
+
+/** Top-level `.github/tests/*.test.mjs` paths present under `root` (posix-separated). */
+function listGithubContractSuites(root) {
+  const dir = join(root, GITHUB_NODE_TEST_DIR);
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.endsWith('.test.mjs'))
+    .map((name) => `${GITHUB_NODE_TEST_DIR}${name}`)
+    .filter((path) => GITHUB_NODE_TEST_FILE.test(path))
+    .sort();
+}
 
 /**
  * The node:test contract suites covering the changed `.github/` files,
  * mirroring the stem rule Merge Gate's fast gate applies in
  * .github/scripts/ci-fast-select.mjs `domainTests`: a changed
  * `.github/scripts/<stem>.mjs` selects `.github/tests/<stem>.test.mjs`
- * when that suite exists, and a changed top-level suite selects itself.
- * verify-changed linted the script but never ran the suite, so a contract
+ * when that suite exists, a changed top-level suite selects itself, and —
+ * when the caller supplies `scriptDependents` from githubSuiteScriptIndex —
+ * a changed script also selects every suite whose source names it, closing
+ * the grab-bag gap the stem rule leaves. verify-changed linted the script
+ * but never ran the suite, so a contract
  * break surfaced only after push on the hosted gate — an outside agent's
  * local loop had no verdict for the exact check Merge Gate enforces. The
  * `fileExists` predicate is injected so the selection stays pure; a
  * missing suite selects nothing and a deleted suite or script still maps
  * (the surviving side's suite is exactly what CI would run).
  */
-export function githubContractSuites(changedPaths, fileExists) {
+export function githubContractSuites(changedPaths, fileExists, scriptDependents = null) {
   const suites = new Set();
   for (const path of [...new Set(changedPaths)].filter(Boolean).sort()) {
     const script = GITHUB_SCRIPT_FILE.exec(path);
@@ -537,6 +609,9 @@ export function githubContractSuites(changedPaths, fileExists) {
       if (fileExists(suite)) suites.add(suite);
     } else if (GITHUB_NODE_TEST_FILE.test(path) && fileExists(path)) {
       suites.add(path);
+    }
+    for (const suite of scriptDependents?.get(path) ?? []) {
+      if (fileExists(suite)) suites.add(suite);
     }
   }
   return [...suites].sort();
@@ -3964,6 +4039,15 @@ async function main() {
     perlFiles = [...new Set([...selection.perlFiles, ...shebangScripts.perl])];
     powershellFiles = selection.powershellFiles;
     nodeFiles = shebangScripts.node;
+    const suiteIndex = changed.some((path) => path.includes('scripts/'))
+      ? githubSuiteScriptIndex(listGithubContractSuites(root), (path) => {
+        try {
+          return readFileSync(resolve(root, path), 'utf8');
+        } catch {
+          return null;
+        }
+      })
+      : null;
     githubContractTests = githubContractSuites(changed, (path) => {
       try {
         return statSync(resolve(root, path)).isFile();
@@ -3971,7 +4055,7 @@ async function main() {
         if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
         throw error;
       }
-    });
+    }, suiteIndex);
     repoNodeTests = repoNodeTestSuites(changed, listRepoNodeTestSuites(root));
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
