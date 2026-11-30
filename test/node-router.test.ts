@@ -823,6 +823,23 @@ describe('local auth probe', () => {
 });
 
 describe('carried G02 plan behavior', () => {
+  it('accounts for shared slots before filtering the routing preview by owner', () => {
+      const f = fixture();
+      const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
+      f.box.enqueue('first', { owner: 'A' });
+      f.box.enqueue('second', { owner: 'B' });
+
+      expect(f.box.plan('B')).toEqual([
+        { jobId: 'second', owner: 'B', nodeId: null, fix: expect.stringContaining('no free job slots') },
+      ]);
+      expect(f.box.plan('B')).toEqual(f.box.view(['B']).routes);
+      const first = f.box.pull(shared)!;
+      expect(first.job.id).toBe('first');
+      expect(f.box.complete(first.claim, 'done')).toBe(true);
+
+      expect(f.box.plan('B')).toEqual([{ jobId: 'second', owner: 'B', nodeId: 'shared' }]);
+      expect(f.box.pull(shared)?.job.id).toBe('second');
+    });
   it('keeps reservations from hidden jobs in an owner-scoped plan', () => {
       const f = fixture();
       const shared = f.box.join('shared', { owners: ['A', 'B'], slots: 1 })!;
