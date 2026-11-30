@@ -2184,6 +2184,82 @@ describe('CI baseline evidence', () => {
     const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'custody-shared', touched: '.github/workflows/custody.yml' }).gh);
     expect(caused.groups.find(g => g.testId === 'tools/custody/Package.swift > (custody-test)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
   });
+  it('parses site job node --check failures per checked file', () => {
+    const failures = parseBaselineFailures(fixture('site-js-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);
+    expect(failures[0]).toMatchObject({ file: 'site/assets/ecosystem.js', names: '(site-js)' });
+    expect(failures[0]?.excerpt).toContain('SyntaxError: Unexpected token');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('site-js-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+    const step = (script: string[], output: string[], error = '##[error]Process completed with exit code 1.') =>
+      ['##[group]Run ' + script[0], ...script.slice(1), 'shell: /usr/bin/bash -e {0}', '##[endgroup]', ...output, error].join('\n');
+    const check = 'node --check site/assets/star-history.js && node --check site/assets/ecosystem.js';
+    const header = (file: string, line = 7) => `/home/runner/work/repo/repo/${file}:${line}`;
+    const syntax = ['', '', 'SyntaxError: Unexpected end of input', '    at wrapSafe (node:internal/modules/cjs/loader:1691:18)', '', 'Node.js v22.15.0'];
+    // The first file in the && chain reports under its own identity, and
+    // env: metadata inside the block does not disturb attribution.
+    expect(parseBaselineFailures(step([check], [header('site/assets/star-history.js'), ...syntax]), 'owner/repo').map(f => f.testId))
+      .toEqual(['site/assets/star-history.js > (site-js)']);
+    const env = [
+      `##[group]Run ${check}`,
+      check,
+      'shell: /usr/bin/bash -e {0}',
+      'env:',
+      '  NODE_VERSION: 22.15.0',
+      '##[endgroup]',
+      header('site/assets/ecosystem.js', 42),
+      ...syntax,
+      '##[error]Process completed with exit code 1.',
+    ].join('\n');
+    expect(parseBaselineFailures(env, 'owner/repo').map(f => f.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);
+    // A step qualifies only when its collected script is exactly the
+    // check command: other node invocations, compound or mixed steps,
+    // uses: actions, node --test SyntaxError diagnostics, unresolved or
+    // out-of-vocabulary paths, a header with no SyntaxError, cancelled
+    // and passing steps all stay unparsed.
+    for (const bad of [
+      step(['node --check site/assets/star-history.js'], [header('site/assets/star-history.js'), ...syntax]),
+      step([`${check} && node --check site/assets/other.js`], [header('site/assets/other.js'), ...syntax]),
+      step([check, 'echo done'], [header('site/assets/ecosystem.js'), ...syntax]),
+      step(['node --test site/assets/ecosystem.test.mjs'], ['not ok 1 - loads', '  error: |', header('site/assets/ecosystem.test.mjs', 1), '  SyntaxError: Cannot use import statement outside a module']),
+      step(['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'], ['with:', '  persist-credentials: false']),
+      step([check], ['/tmp/bad.js:2', ...syntax]),
+      step([check], [header('site/assets/other.js'), ...syntax]),
+      step([check], [header('site/assets/ecosystem.js'), 'node:internal/modules/cjs/loader:1424', '  throw err;']),
+      step([check], ['SyntaxError: Unexpected token', header('site/assets/ecosystem.js')]),
+      step([check], [header('site/assets/ecosystem.js'), ...syntax], '##[error]The operation was canceled.'),
+      step([check], ['site/assets/ecosystem.js ok'], ''),
+    ]) {
+      expect(parseBaselineFailures(bad, 'owner/repo'), bad.slice(0, 60)).toEqual([]);
+    }
+    // Without a repo the checkout marker cannot resolve, so the same
+    // log stays unparsed rather than guessed.
+    expect(parseBaselineFailures(fixture('site-js-shared')).map(f => f.testId)).toEqual([]);
+  });
+  it('groups site job failures as master-observed shared-baseline evidence', async () => {
+    // The site job never runs on pull_request heads, so its failures are
+    // always master-observed groups: a broken site asset on master
+    // queues a master fix instead of leaving every open PR unknown.
+    const report = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'site-js-shared' }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const site = report.groups.filter(g => g.testId.includes('site-js'));
+    expect(site.map(g => g.testId)).toEqual(['site/assets/ecosystem.js > (site-js)']);
+    expect(site[0]).toMatchObject({
+      classification: 'shared-baseline',
+      action: 'queue-master-fix',
+      master: 'fail',
+      prs: [],
+      unaffectedPrs: [],
+    });
+    expect(site[0]?.brief).toContain('site/assets/ecosystem.js > (site-js)');
+    // The group is master-only evidence: the closed input list is
+    // documentary, so a PR touching the workflow or asset still leaves
+    // the group shared-baseline rather than pr-caused.
+    const caused = await analyzeCiBaseline('owner/repo', github({ masterFixture: 'site-js-shared', touched: 'site/assets/ecosystem.js' }).gh);
+    expect(caused.groups.find(g => g.testId === 'site/assets/ecosystem.js > (site-js)')).toMatchObject({ classification: 'shared-baseline', action: 'queue-master-fix' });
+  });
   it('parses release-flow-metrics step failures under the metrics script', () => {
     const failures = parseBaselineFailures(fixture('release-metrics-shared'), 'owner/repo');
     expect(failures.map(f => f.testId)).toEqual(['.github/scripts/ci-release-metrics.mjs > (release-metrics)']);

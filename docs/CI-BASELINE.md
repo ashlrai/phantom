@@ -747,6 +747,35 @@ always master-observed shared-baseline groups that queue a master
 fix, and like the other non-test identities they can never resolve
 through a vitest pass line.
 
+ci.yml's `site` job gets the same step attribution for its ecosystem
+JavaScript syntax gate. The job runs only off `pull_request` and
+`merge_group` heads -- master pushes whose classify lane is `site`,
+the six-hourly schedule and dispatch -- with checkout pinned to
+`ref: ${{ github.sha }}` plus the ci-source-binding receipt, so its
+logs are verifiable master evidence. Its "Check ecosystem JavaScript
+syntax" step runs `node --check site/assets/star-history.js && node
+--check site/assets/ecosystem.js`, and a syntax error prints only
+node's check output -- an absolute `<path>:<line>` header, blank
+lines, then `SyntaxError: <message>` with node's internal stack and a
+`Node.js v...` trailer -- plus the runner's step-failure marker: no
+vitest FAIL, TAP `not ok`, typecheck or report shape names it, so a
+broken site asset on master used to mark `masterKnown` false and
+leave every open PR freshness-unknown. The `##[group]Run` block
+qualifies only when its collected script is exactly the check
+command; mixed steps, other node invocations, `uses:` actions,
+cancelled and passing steps stay unattributed, node --test's own
+SyntaxError diagnostics under a different step signature never reach
+the parser, and the `&&` chain short-circuits so at most one file
+reports per step. The absolute path resolves through the doubled
+`<repo>/<repo>` checkout marker into a closed two-file vocabulary,
+and each failure groups under `<file> > (site-js)` -- a syntax error
+is a property of the file's own bytes, so each group's closed inputs
+are the workflow step and the checked file itself. Because the job
+never runs on `pull_request` heads these are always master-observed
+shared-baseline groups that queue a master fix, and like the other
+non-test identities they can never resolve through a vitest pass
+line.
+
 The weekly release-flow-metrics workflow joins the ci.yml helper gates
 through the same `##[group]Run` step tracking.
 `.github/workflows/release-flow-metrics.yml` runs on the Monday cron
