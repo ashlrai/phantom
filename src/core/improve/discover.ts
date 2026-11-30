@@ -1884,6 +1884,29 @@
  *     emit, an empty healthy corpus records no dormancy, and only the
  *     fleet's own repository inherits the items since the ledgers
  *     describe this install's learned memory;
+ *   - the learned-routing policy-assignment receipt store's own
+ *     verdicts: the complete bounded read's sourceState
+ *     (readPolicyAssignmentReceipts over
+ *     ~/.ashlr/fleet/policy-assignment-receipts — the same read
+ *     inspectRoutingLearningAuthority applies with requireComplete on
+ *     every route evaluation), the armed-but-missing capture outage
+ *     (foundry.intelligence configured and in-window
+ *     dispatch-production events proving dispatches ran, yet the
+ *     receipt root never appeared because every best-effort mint
+ *     failed silently), and the healthy-store V1 dormancy verdict
+ *     (every receipt declares causalIdentifiability
+ *     'not-identifiable', so the admission gate's 'identified' check
+ *     can never pass and operationalSteering stays inactive by
+ *     construction) (learnedRoutingBacklogItems below). Until now the
+ *     verdict reached only `phm fleet status`, a report someone had
+ *     to run and read — a degraded store, a silently failing mint
+ *     path and a structurally closed causal channel all stayed
+ *     invisible to the improvement loop. Cells are the readers' own
+ *     recorded verdicts; 'missing' additionally requires the armed
+ *     config and dispatch evidence so a fresh install never emits,
+ *     an empty healthy store records no dormancy, and only the
+ *     fleet's own repository inherits the items since the store
+ *     describes this install's learned-routing memory;
  *   - the needs-you auto-resolve audit's recurring failed attempts:
  *     the {item, action, at, reason, result?, error?} records
  *     resolveAutoNeedsYou appends to needs-you-auto.jsonl directly
@@ -3433,6 +3456,7 @@ import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
 import { trajectoryGapBacklogItems } from './trajectory-gap-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
+import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
 import { precheckParkBacklogItems } from './precheck-park-backlog.js';
 import { emptyGateBacklogItems } from './empty-gate-backlog.js';
@@ -4046,6 +4070,22 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the ledgers describe this
   // install's learned memory.
   await feed('skillEvidenceBacklogItems', () => skillEvidenceBacklogItems({ repo }));
+
+  // Learned-routing assignment receipts: the causal admission channel's
+  // own store verdict — degraded bounded reads, the armed-but-missing
+  // capture outage (foundry.intelligence configured, dispatches provably
+  // ran, yet the receipt root never appeared because every best-effort
+  // mint failed silently), and the healthy-store V1 dormancy verdict
+  // (every receipt declares causalIdentifiability 'not-identifiable',
+  // so inspectRoutingLearningAuthority's 'identified' check can never
+  // pass and operationalSteering stays inactive by construction).
+  // Until now the verdict reached only `phm fleet status`, a report
+  // someone had to run and read. Cells are the readers' own recorded
+  // verdicts — 'missing' additionally requires the armed config and
+  // in-window dispatch-production events so a fresh install never
+  // emits — and only the fleet's own repository inherits the items
+  // since the store describes this install's learned-routing memory.
+  await feed('learnedRoutingBacklogItems', () => learnedRoutingBacklogItems({ repo }));
 
   // Precheck-skip ledger: the dispatcher's own DONE-NOOP record —
   // recurring (code, reason) skip groups across distinct jobs and job
