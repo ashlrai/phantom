@@ -60,13 +60,21 @@ nothing in the pick needs a weight file committed.
 
 ## Per-node lane config
 
-On each small Mac, opt in and check the plan:
+On each small Mac, opt in and check the plan — `phm node lanes --init` writes
+the starter `{"schemaVersion":1,"enabled":true}` and prints the plan it
+produces (it never overwrites an existing file):
+
+```sh
+phm node lanes --init
+phm node lanes --json
+```
+
+To pin a model or slot count instead, write the file by hand:
 
 ```sh
 cat > ~/.ashlr/local-lanes.json <<'EOF'
 {"schemaVersion":1,"enabled":true}
 EOF
-phm node lanes --json
 ```
 
 Optional keys: `"model": "<catalog id>"` pins a candidate (must exist in the

@@ -43,7 +43,7 @@ phm node light restock [--apply] --json (bounded muse slice; preview by default)
 phm node light status --json (observed completions)
 phm node light run (fixed recipe runner stdin protocol)
 phm node rpc --json (SSH stdin endpoint)
-phm node lanes [--json] (local oMLX lane plan: model pick, caps, backoff)
+phm node lanes [--init] [--json] (local oMLX lane plan: model pick, caps, backoff; --init writes the starter local-lanes.json)
 phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json] (measured agents runnable now per harness)
 phm node measure [--json] (print the measured --capacity sample for phm node beat)
 phm node task-digest --task-part <text> [--task-part <text>...] [--json] (print the --task-sha256 digest for embedded task text)
@@ -156,27 +156,39 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     return (await import('./node-self-update.js')).cmdNodeSelfUpdate(args.slice(1));
   }
   if (args[0] === 'lanes' && !args.includes('--help') && !args.includes('-h')) {
-    const extra = args.slice(1).filter(a => a !== '--json');
-    if (extra.length || args.slice(1).filter(a => a === '--json').length > 1) {
-      const lanesUsage = 'Usage: phm node lanes [--json]';
+    const flags = args.slice(1);
+    const count = (flag: string) => flags.filter(a => a === flag).length;
+    if (flags.some(a => a !== '--json' && a !== '--init') || count('--json') > 1 || count('--init') > 1) {
+      const lanesUsage = 'Usage: phm node lanes [--init] [--json]';
       if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lanes',
         error: { code: 'usage', message: lanesUsage, fix: 'Run: phm node --help' } }));
       else console.error(lanesUsage);
       return 2;
     }
-    const { localLanePlan, localLaneConfigPath } = await import('../core/drive/nodes/local-model-caps.js');
+    const doInit = count('--init') === 1;
+    const { initLocalLaneConfig, localLanePlan, localLaneConfigPath } = await import('../core/drive/nodes/local-model-caps.js');
+    // --init writes the starter config first, then the same probe reports the
+    // plan it produces — one command takes a local-model machine from "no
+    // config" to "here is the model and caps you now advertise".
+    const init = doInit ? initLocalLaneConfig() : null;
     const probe = localLanePlan();
-    const out = { schemaVersion: 1, command: 'lanes', configPath: localLaneConfigPath(), ...probe };
-    if (args.includes('--json')) console.log(JSON.stringify(out));
-    else {
-      const p = probe.plan;
-      console.log(`config: ${probe.config ? `enabled=${probe.config.enabled}` : probe.configError ? `invalid (${probe.configError})` : `absent (${out.configPath})`}`);
-      console.log(`ram: ${(p.ramBytes / 1024 ** 3).toFixed(0)} GB, envelope ${(p.budgetBytes / 1024 ** 3).toFixed(1)} GB`);
-      if (p.model) console.log(`model: ${p.model.id} (${p.model.repo}) ctx=${p.model.servedContext} tiers=${p.model.tiers.join('+') || 'none'} slots=${p.slots}`);
-      console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}` : ''}`);
-      for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
+    const configPath = localLaneConfigPath();
+    const out = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}), ...probe };
+    if (args.includes('--json')) { console.log(JSON.stringify(out)); return init?.status === 'error' ? 1 : 0; }
+    if (init) {
+      console.log(init.status === 'written'
+        ? `init: wrote ${init.path} — local lanes enabled; the planner picks model and slots from this machine.`
+        : init.status === 'exists'
+          ? `init: ${init.path} already exists — left unchanged.`
+          : `init: could not write ${init.path}: ${init.error}`);
     }
-    return 0;
+    const p = probe.plan;
+    console.log(`config: ${probe.config ? `enabled=${probe.config.enabled}` : probe.configError ? `invalid (${probe.configError})` : `absent (${configPath})`}`);
+    console.log(`ram: ${(p.ramBytes / 1024 ** 3).toFixed(0)} GB, envelope ${(p.budgetBytes / 1024 ** 3).toFixed(1)} GB`);
+    if (p.model) console.log(`model: ${p.model.id} (${p.model.repo}) ctx=${p.model.servedContext} tiers=${p.model.tiers.join('+') || 'none'} slots=${p.slots}`);
+    console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}` : ''}`);
+    for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
+    return init?.status === 'error' ? 1 : 0;
   }
   const fleetVerb = NODE_FLEET_VERBS.find(verb => verb === args[0]);
   if (args.includes('--help') || args.includes('-h')) {

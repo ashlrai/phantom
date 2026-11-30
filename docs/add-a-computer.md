@@ -110,13 +110,16 @@ there — `ghAuth` still reports when the advertised caps include `gh`.
 A computer serving a local model through oMLX needs no `--caps` entry: opt in
 with `local-lanes.json` in the Phantom home — `~/.ashlr/local-lanes.json`, or
 `$ASHLR_HOME/local-lanes.json` when `ASHLR_HOME` is set (the scratch-home
-setup above reads the latter) — containing
-`{"schemaVersion":1,"enabled":true}`. Check the plan with `phm node lanes`;
-when the lane is held its reason names the exact file to write. `phm node
+setup above reads the latter). `phm node lanes --init` writes the starter
+`{"schemaVersion":1,"enabled":true}` for you and prints the plan it produces;
+write the file by hand instead if you want to pin `model` or `maxSlots`. Check
+the plan any time with `phm node lanes`; when the lane is held its reason
+names the exact file to write. `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
 pool join or worker performs. A malformed `local-lanes.json` is named in the
 standalone join reply (`localLanes` under `--json`) instead of being skipped
-silently; `phm node lanes` prints the same parse error. See
+silently; `phm node lanes` prints the same parse error, and `--init` never
+overwrites an existing file. See
 [OMLX-SMALL-MACS.md](OMLX-SMALL-MACS.md).
 
 ## Verify and stay live
