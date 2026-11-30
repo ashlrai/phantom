@@ -9,7 +9,7 @@ import {
   writeEvalJsonOutput,
 } from '../src/cli/eval-cli-helpers.js';
 import { cmdEval } from '../src/cli/eval.js';
-import { assertValidEvalLanes } from '../src/core/eval/agent-output.js';
+import { parsePassKDataset, runPassKEval } from '../src/core/eval/passk.js';import { assertValidEvalLanes } from '../src/core/eval/agent-output.js';
 import {
   asRecord,
   atomicWriteEvalFile,
@@ -156,6 +156,18 @@ describe('src/core/eval shared storage, path, and dataset helpers', () => {
 
 });
 
+  it('runPassKEval distinguishes malformed diffs from empty diffs', async () => {
+    const ds = parsePassKDataset(JSON.stringify({
+      v: 1, kind: 'task', id: 't1', problemStatement: 'fix', goldTestCommand: 'node t.cjs',
+      files: { 'a.js': 'x\n', 't.cjs': 'process.exit(1);\n' }, maxChangedLines: 4,
+    }));
+    const report = await runPassKEval(ds, [
+      { lane: 'empty', model: 'm', runner: async () => '' },
+      { lane: 'bad', model: 'm', runner: async () => 'not a valid diff' },
+    ], { trials: 1, k: 1 });
+    expect(report.lanes[0]!.tasks[0]!.trialsDetail[0]!.error).toBe('no patch produced');
+    expect(report.lanes[1]!.tasks[0]!.trialsDetail[0]!.error).toBe('patch application failed');
+  });
 describe('src/cli/eval-cli-helpers', () => {
   it('detects help flags and parses strict single-occurrence flags safely', () => {
     expect(isEvalHelpArgs(['--help'])).toBe(true);
