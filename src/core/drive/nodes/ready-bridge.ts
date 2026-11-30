@@ -411,6 +411,36 @@ export function nodeBridgeInertFix(reason: string | null, configPath = '~/.ashlr
   }
 }
 
+/**
+ * The operator-facing remediation for each `held` reason a bridge report can
+ * carry, or null for a code this build does not know — the same contract
+ * nodeBridgeInertFix follows. `held` and `inert` never coexist on one report
+ * (an inert pass returns before the apply path that sets held), so a caller
+ * prints whichever fix its report carries. Every held code is transient or
+ * environmental: the pass claimed nothing it could not safely retry, so each
+ * fix ends in the same re-run.
+ */
+export function nodeBridgeHeldFix(reason: string | null): string | null {
+  switch (reason) {
+    case 'dispatcher-tick-busy':
+      return 'A dispatcher tick holds the queue lock, so this pass claimed nothing. Re-run shortly; each pass is idempotent and resumes from the queue as it stands.';
+    case 'ready-lock-busy':
+      return 'ready.lock is held by another bridge pass or dispatcher run, so this pass claimed nothing. Re-run shortly; passes are idempotent.';
+    case 'lock-timeout':
+      return 'The dispatcher locks stayed busy past the 5 s acquire window. Re-run when the dispatcher is idle.';
+    case 'lock-helper-unavailable':
+      return 'The lock helper could not run — it needs python3 on PATH. Install python3 or run the pass on the host where the dispatcher runs.';
+    case 'aborted':
+      return 'The pass was aborted before it finished. Re-run to continue; staged claims are safe to retry.';
+    case 'deadline':
+      return 'The pass hit its time budget before finishing; remaining rows wait for the next pass. Re-run to continue.';
+    case 'router-unavailable':
+      return 'The node router stopped answering mid-pass. Check the node registry or pool config, then re-run.';
+    default:
+      return null;
+  }
+}
+
 const LOCK_SCRIPT = `import fcntl,sys,time
 t=open(sys.argv[1],'a')
 try: fcntl.flock(t,fcntl.LOCK_EX|fcntl.LOCK_NB)

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
-import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeInertFix, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
+import { NODE_BRIDGE_CALL_MS, NODE_BRIDGE_PASS_BUDGET_MS, bridgeLeaseOwner, localBridgeRouter, nodeBridgeHeldFix, nodeBridgeInertFix, nodeBridgeReadiness, runNodeBridge, type BridgeRouter, type NodeBridgeHost } from '../src/core/drive/nodes/ready-bridge.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { probeNodeLanes } from '../src/core/drive/nodes/worker.js';
 import { probeRunnerPacks } from '../src/core/drive/nodes/runner-packs.js';
@@ -654,6 +654,19 @@ describe('ready.tsv -> node router bridge', () => {
     expect(nodeBridgeInertFix('bridge-config-invalid')).toContain('{"enabled": true, "owner": "<scope>"}');
     expect(nodeBridgeInertFix(null)).toBeNull();
     expect(nodeBridgeInertFix('some-future-code')).toBeNull();
+  });
+  it('names a remediation for every held reason the bridge can report', () => {
+    // bridge-pass-journal's NODE_BRIDGE_HELD_CODES enumerates the held codes;
+    // each must map to a fix, and an unknown code must stay unmapped rather
+    // than inventing guidance.
+    for (const code of ['dispatcher-tick-busy', 'ready-lock-busy', 'lock-timeout',
+      'lock-helper-unavailable', 'aborted', 'deadline', 'router-unavailable']) {
+      expect(nodeBridgeHeldFix(code), code).toBeTruthy();
+    }
+    expect(nodeBridgeHeldFix('lock-helper-unavailable')).toContain('python3');
+    expect(nodeBridgeHeldFix('deadline')).toContain('Re-run');
+    expect(nodeBridgeHeldFix(null)).toBeNull();
+    expect(nodeBridgeHeldFix('some-future-code')).toBeNull();
   });
   it('starts no router call that cannot finish before the pass deadline', async () => {
     const f = fixture([row('RQ-REVIEW-A'), row('RQ-REVIEW-B'), row('RQ-REVIEW-C')]);
