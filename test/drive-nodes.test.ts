@@ -1437,6 +1437,11 @@ describe('result: read-only owner-scoped outcome', () => {
       // The hand-back verb is named too: a runner that cannot do the job must
       // not have to discover `release` in the guide while the lease ticks down.
       expect(out).toContain(`Cannot run it? Run: phm node release ${lease} (add --decline if this node can never run it)`);
+      // Secret names are custody hints, not payloads: the pull says values
+      // never transit and the node resolves them locally or declines.
+      expect(out).toContain('Secret names only');
+      expect(out).toContain('DEPLOY_KEY');
+      expect(out).toContain('own custody');
       // A second pull finds no new job but names the claim this session still
       // holds — "no job" must not read as an idle node.
       lines.length = 0;
@@ -1462,6 +1467,26 @@ describe('result: read-only owner-scoped outcome', () => {
       // The ping still completes through the same lease verbs as real work.
       expect(out).toContain('Done? Run: phm node complete');
       expect(out).toContain('Cannot run it? Run: phm node release');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('names a pack-only job\'s missing instructions on a text pull', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      const joined = executeNodeFleet('join', ['--node', 'worker', '--owner', 'o'], nodes);
+      // A pack reference carries its name only — no task text crosses the
+      // queue — so the pull must say there is nothing to run without the
+      // pack's runner instead of leaving the operator guessing.
+      executeNodeFleet('enqueue', ['--job', 'pack-job', '--owner', 'o', '--pack', 'pack-fix-1'], nodes);
+      expect(await cmdNodeFleet('pull', ['--node', 'worker', '--session', String(joined['session'])], { store })).toBe(0);
+      const out = lines.at(-1)!;
+      expect(out).toContain('Claimed pack-job (owner o; pack pack-fix-1).');
+      expect(out).toContain('names pack pack-fix-1');
+      expect(out).toContain('never its contents');
+      expect(out).not.toContain('connectivity ping');
+      expect(out).not.toContain('Task:');
     } finally { vi.restoreAllMocks(); }
   });
 });
