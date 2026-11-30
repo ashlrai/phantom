@@ -427,7 +427,8 @@ describe('phm node CLI', () => {
     expect(pulled.job).toMatchObject({ id: 'j1', pack: 'pack-1', secrets: ['DEPLOY_KEY'] });
     const lease = ['--job', 'j1', '--node', 'box', '--session', s, '--token', String(pulled.claim.token), '--leader-token', String(pulled.claim.leaderToken)];
     expect((await cli('renew', ...lease, '--json')).code).toBe(0);
-    expect((await cli('complete', ...lease, '--result', 'done', '--json')).code).toBe(0);
+    const completed = JSON.parse((await cli('complete', ...lease, '--result', 'done', '--json')).out);
+    expect(completed.next).toBe(`phm node pull --node box --session ${s}`);
     const again = await cli('complete', ...lease, '--json');
     expect(again.code).toBe(1);
     expect(JSON.parse(again.out).error).toMatchObject({ code: 'lease-lost', fix: expect.any(String) });
@@ -788,7 +789,7 @@ describe('phm node CLI', () => {
     expect(light.out).not.toContain('phm node pool --role');
 
     const lanes = await cli('lanes', '--help');
-    expect(lanes.out).toContain('phm node lanes [--json]');
+    expect(lanes.out).toContain('phm node lanes [--init] [--json]');
 
     // `replica` rides the pool dispatch but needs no pool enrollment, so its
     // help is its own two usage lines — not the pool cluster or the full list.
