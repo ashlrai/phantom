@@ -23,15 +23,17 @@ export interface CoordinationClaimsFilters {
   contains?: string;
 }
 
-export type CoordinationClaimsFilterInput = { [Key in keyof CoordinationClaimsFilters]?: string };
+export type CoordinationClaimsFilterInput = { [Key in keyof CoordinationClaimsFilters | 'claim']?: string };
 
 const fold = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ');
 const claimTask = (task: string): string => String(task).slice(0, CLAIM_TASK_MAX);
 
 export function parseCoordinationClaimsFilters(input: CoordinationClaimsFilterInput, now = Date.now()):
   { ok: true; filters: CoordinationClaimsFilters } | { ok: false } {
-  const { id, repo, agent, contains } = input;
-  if ((id !== undefined && !IDENT.test(id)) || (agent !== undefined && !IDENT.test(agent)) ||
+  const { claim, repo, agent, contains } = input;
+  const id = input.id ?? claim;
+  if ((input.id !== undefined && claim !== undefined && input.id !== claim) ||
+      (id !== undefined && !IDENT.test(id)) || (agent !== undefined && !IDENT.test(agent)) ||
       (repo !== undefined && !REPO.test(repo)) ||
       (contains !== undefined && (contains.length > CONTAINS_MAX || contains.trim() === ''))) {
     return { ok: false };
@@ -49,7 +51,7 @@ function matchesClaim(claim: FleetClaim, filters: CoordinationClaimsFilters): bo
   if (filters.agent !== undefined && claim.agent !== filters.agent) return false;
   if (filters.since !== undefined && claim.claimedAt < filters.since) return false;
   if (filters.before !== undefined && claim.claimedAt >= filters.before) return false;
-  return filters.contains === undefined || fold(`${claim.repo} ${claimTask(claim.task)}`).includes(filters.contains);
+  return filters.contains === undefined || fold(`${claim.repo} ${claimTask(claim.task)} ${claim.agent}`).includes(filters.contains);
 }
 
 /** Explicitly select fields so messages, proposals and lease material stay local. */

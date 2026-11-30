@@ -1448,6 +1448,29 @@
  *     file's only readers were the notice pass and point-in-time
  *     surfaces, and the outbound journal's halt cells name only
  *     'bindings-unavailable' — never which bound or row broke it;
+ *   - the claim-notice durable stores' measured health: the three
+ *     files runClaimNoticePass keeps under the runs root —
+ *     claim-notice-prev.json (the snapshot each pass diffs, rewritten
+ *     atomically only after a fully clean pass), claim-notice-sent.jsonl
+ *     (the dedupe fence, self-trimming to CLAIM_NOTICE_SENT_MAX_KEYS on
+ *     append) and claim-notice-clocks.jsonl (the noticeTime attempt
+ *     clocks, retired only by a clean pass) — read through
+ *     readClaimNoticePrevState / readClaimNoticeSentRows
+ *     (src/core/fleet/claim-notice-send.ts) and driven by the channels
+ *     slack run tick every 30 seconds
+ *     (claimNoticeStateBacklogItems below). A present-but-unusable
+ *     store fails closed with no self-repair: 'unavailable'/'null'
+ *     reads halt every pass as 'prev-unavailable' or
+ *     'ledger-unavailable', the clocks file's 5000-key and
+ *     future-dated-row bounds wedge new notices the same way, and an
+ *     oversize sent ledger can never self-trim because both the reader
+ *     and the append refuse truncated reads — while the outbound
+ *     journal's halt cells name only the status, never which file,
+ *     bound or row broke it. A store-untrusted cell emits the moment
+ *     the reader's contract would fail, naming every detected cause;
+ *     a capacity cell emits per axis once measured utilization reaches
+ *     CLAIM_NOTICE_STATE_WARN_RATIO of its bound. The claim-thread
+ *     bindings store has its own sibling fold;
  *   - the selector picks journal's recurring adverse outcome classes:
  *     the {at, rank, id, repo, jobType, score, predictedValue,
  *     mergeRate, minutes, usage, basis, frictionId?} rows `phm select`
@@ -3419,6 +3442,7 @@ import { betOutcomeBacklogItems } from './bet-outcome-backlog.js';
 import { slackBridgeBacklogItems } from './slack-bridge-backlog.js';
 import { slackOutboundBacklogItems } from './slack-outbound-backlog.js';
 import { claimBindingsBacklogItems } from './claim-bindings-backlog.js';
+import { claimNoticeStateBacklogItems } from './claim-notice-state-backlog.js';
 import { selectorPicksBacklogItems } from './selector-picks-backlog.js';
 import { pickGradeBacklogItems } from './pick-grade-backlog.js';
 import { pickAccuracyBacklogItems } from './pick-accuracy-backlog.js';
@@ -5609,6 +5633,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repo column, so only the fleet's own repository inherits the
   // items.
   await feed('claimBindingsBacklogItems', () => claimBindingsBacklogItems({ repo }));
+
+  // Claim-notice durable state health: the three files
+  // runClaimNoticePass keeps under the runs root —
+  // claim-notice-prev.json (the snapshot each pass diffs, rewritten
+  // atomically only after a fully clean pass), claim-notice-sent.jsonl
+  // (the dedupe fence, self-trimming to CLAIM_NOTICE_SENT_MAX_KEYS on
+  // append) and claim-notice-clocks.jsonl (the noticeTime attempt
+  // clocks, retired only by a clean pass) — read through
+  // readClaimNoticePrevState / readClaimNoticeSentRows
+  // (src/core/fleet/claim-notice-send.ts) and driven by the channels
+  // slack run tick every 30 seconds. A present-but-unusable store
+  // fails closed with no self-repair: 'unavailable'/null reads halt
+  // every pass as 'prev-unavailable' or 'ledger-unavailable', the
+  // clocks file's 5000-key and future-dated-row bounds wedge new
+  // notices the same way, and an oversize sent ledger can never
+  // self-trim because both the reader and the append refuse truncated
+  // reads — while the outbound journal's halt cells name only the
+  // status, never which file, bound or row broke it. A
+  // store-untrusted cell emits the moment the reader's contract would
+  // fail, naming every detected cause; a capacity cell emits per axis
+  // once measured utilization reaches CLAIM_NOTICE_STATE_WARN_RATIO of
+  // its bound. The claim-thread bindings store has its own sibling
+  // fold. The stores describe this install's fleet claim machinery and
+  // carry no repo column, so only the fleet's own repository inherits
+  // the items.
+  await feed('claimNoticeStateBacklogItems', () => claimNoticeStateBacklogItems({ repo }));
 
   // Selector pick outcomes: the funded picks `phm select` journals to
   // selector/picks.jsonl — each carrying the predictedValue and

@@ -61,7 +61,7 @@ describe('MCP coordination observations over a real isolated ledger', () => {
     const claimsSchema = tools.find(t => t.name === names[0])?.inputSchema as
       { properties?: Record<string, unknown> } | undefined;
     expect(Object.keys(claimsSchema?.properties ?? {}).sort())
-      .toEqual(['agent', 'before', 'contains', 'id', 'repo', 'since']);
+      .toEqual(['agent', 'before', 'claim', 'contains', 'id', 'repo', 'since']);
     const returnsSchema = tools.find(t => t.name === names[1])?.inputSchema as
       { properties?: Record<string, unknown> } | undefined;
     expect(Object.keys(returnsSchema?.properties ?? {}).sort())

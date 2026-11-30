@@ -1126,11 +1126,12 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         type: 'object',
         properties: {
           id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Exact claim id.' },
+          claim: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Alias for id. If both are supplied, they must match.' },
           repo: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$', description: 'Case-insensitive owner/name.' },
           agent: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: 'Exact coordination holder label.' },
           since: { type: 'string', description: 'Inclusive claimedAt cutoff (duration such as 15m, epoch ms, or ISO time).' },
           before: { type: 'string', description: 'Exclusive claimedAt cutoff (same format as since).' },
-          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring of the repo or displayed task.' },
+          contains: { type: 'string', minLength: 1, maxLength: 512, description: 'Case-insensitive substring across the repo, displayed task and agent label.' },
         },
         additionalProperties: false,
       },

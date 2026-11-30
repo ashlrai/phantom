@@ -2602,12 +2602,10 @@ home — `PHANTOM_FLEET_LEDGER_PATH` or
 `$ASHLR_HOME/fleet/coordination.jsonl` by default, or the probe's
 `coordination.path` override, never relocated by `root` because the
 consumers resolve the same locator) that `work mine`'s coordination
-section, `phm fleet coordination inbox|board|returns`, the unified inbox
-coordination source and the `fleet_coordination_*` MCP tools read through the same
-`readFleetCoordinationPending` pure replay — never the board read's
-reaping mutation path — so a corrupt, unsafe or otherwise unreadable
-ledger is named here instead of leaving status green while those reads
-report unavailable (`source` plus `messages`/`proposals`/`returns`
+section, `phm fleet coordination inbox|board|claims|returns`, the unified inbox
+coordination source and the `fleet_coordination_*` MCP tools read. The probe
+uses `readFleetCoordinationPending` for a read-only replay and reports a corrupt,
+unsafe or otherwise unreadable ledger (`source` plus `messages`/`proposals`/`returns`
 counts of the live pending surface — posted coordination mail, advisory
 assignment proposals and unpublished RESULT intents still inside their
 TTLs; 0 on a verified-missing ledger, null when unreadable, never agent

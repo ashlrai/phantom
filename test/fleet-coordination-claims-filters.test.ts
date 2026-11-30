@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +69,9 @@ describe('fleet coordination claims filters', () => {
     expect(byId.json.claims.map(c => c.id)).toEqual([c1.id]);
     expect(byId.json.coverage.matched).toBe(1);
 
+    const byClaim = await claimsRead(['--claim', c1.id]);
+    expect(byClaim).toEqual(byId);
+
     const repo = await claimsRead(['--repo', 'ASHLRAI/Phantom']);
     expect(repo.json.claims.map(c => c.id).sort()).toEqual([c1.id, c3.id].sort());
 
@@ -81,15 +84,25 @@ describe('fleet coordination claims filters', () => {
     const contains = await claimsRead(['--contains', 'LEDGER']);
     expect(contains.json.claims.map(c => c.id)).toEqual([c3.id]);
 
+    const containsAgent = await claimsRead(['--contains', 'AGENT-B']);
+    expect(containsAgent.json.claims.map(c => c.id)).toEqual([c2.id]);
+
     const both = await claimsRead(['--agent', 'agent-a', '--repo', 'ashlrai/phantom', '--contains', 'audit']);
     expect(both.json.claims.map(c => c.id)).toEqual([c3.id]);
   });
 
   it('reaches a claim beyond the unfiltered newest-50 page', async () => {
     const oldest = await claim('ashlrai/phantom', 'oldest live claim', 'agent-a', 0);
-    for (let i = 1; i <= 55; i++) {
-      await claim('ashlrai/phantom', `newer claim ${i}`, 'agent-b', i * 1_000);
-    }
+    // Seed the page in one write so the read test does not time 55 durable mutations.
+    const newer = Array.from({ length: 55 }, (_, index) => {
+      const offset = (index + 1) * 1_000;
+      return { version: 1, kind: 'claim', at: oldest.claimedAt + offset, claim: {
+        ...oldest, id: `newer-${index}`, task: `newer claim ${index}`, agent: 'agent-b',
+        claimedAt: oldest.claimedAt + offset, expiresAt: oldest.expiresAt + offset,
+        leaseHash: 'a'.repeat(64),
+      } };
+    });
+    appendFileSync(ledgerPath, newer.map(event => JSON.stringify(event) + '\n').join(''));
     at(60_000);
 
     const unfiltered = await claimsRead();
@@ -100,6 +113,7 @@ describe('fleet coordination claims filters', () => {
     expect(reached.json.claims).toHaveLength(1);
     expect(reached.json.claims[0]?.id).toBe(oldest.id);
     expect(reached.json.coverage).toMatchObject({ parsedTotal: 56, matched: 1, omitted: 0 });
+    expect(await claimsRead(['--claim', oldest.id])).toEqual(reached);
 
     const miss = await claimsRead(['--id', 'never-claimed']);
     expect(miss.code).toBe(0);
@@ -126,7 +140,8 @@ describe('fleet coordination claims filters', () => {
 
   it('rejects malformed filter values before reading the ledger', async () => {
     for (const args of [
-      ['--id', 'has space'], ['--repo', 'no-slash'], ['--agent', 'bad agent'],
+      ['--id', 'has space'], ['--claim', 'has space'], ['--id', 'c1', '--claim', 'c2'],
+      ['--repo', 'no-slash'], ['--agent', 'bad agent'],
       ['--since', 'not-a-time'], ['--before', 'yesterday-ish'],
       ['--contains', '   '], ['--contains', 'x'.repeat(513)], ['--unknown-flag', 'x'],
     ]) {
