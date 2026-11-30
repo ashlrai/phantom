@@ -16,7 +16,7 @@
  * times). Everything outside the bridge is injected, so tests send nothing.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { parseTeamIdentities, type TeamIdentity } from '../agents/channel-policy.js';
 import { parseMasonIdentities } from '../agents/leader-network.js';
@@ -220,8 +220,21 @@ export function readOwnerPairStatus(configDir: string, now: number = Date.now())
     line: autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED ? `not paired (automatic invitations stopped after ${PAIR_AUTO_MAX_UNANSWERED} unanswered; run phm owner pair imessage)` : 'not paired' };
 }
 
-/** Send the one pairing text to each own handle (cap 4) and record one pending pair. `auto` is the self-tick: at most one start per install (any earlier start is too-soon). */
+const starts = new Map<string, Promise<PairStartResult>>();
+
+/** Send the one pairing text to each own handle (cap 4) and record one pending pair. `auto` is the self-tick: at most one start per install (any earlier start is too-soon). Overlapping starts for one config directory share one attempt. */
 export async function startOwnerPair(deps: PairDeps, input: { handle?: string; auto?: boolean } = {}): Promise<PairStartResult> {
+  const explicit = input.handle?.trim();
+  if (explicit !== undefined && !IMESSAGE_HANDLE_RE.test(explicit)) return { status: 'bad-handle' };
+  const key = resolve(deps.configDir);
+  const existing = starts.get(key);
+  if (existing) return existing;
+  const attempt = startOwnerPairAttempt(deps, input);
+  starts.set(key, attempt);
+  try { return await attempt; } finally { starts.delete(key); }
+}
+
+async function startOwnerPairAttempt(deps: PairDeps, input: { handle?: string; auto?: boolean } = {}): Promise<PairStartResult> {
   const now = clock(deps);
   if (boundHandle(deps.configDir)) return { status: 'already-paired' };
   const stateRead = readPairState(deps.configDir);
