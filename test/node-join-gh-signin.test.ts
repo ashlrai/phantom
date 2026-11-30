@@ -43,6 +43,9 @@ describe('standalone join gh sign-in', () => {
       expect(out).toMatchObject({ command: 'join', ghSignIn: 'missing', autoCaps: [] });
       expect(out['caps']).not.toContain('gh');
       expect(out).not.toHaveProperty('ghAuth');
+      // gh reports once, here — never duplicated into providerSignIn, where
+      // the same `gh auth login` + rejoin fix would print a second time.
+      expect(out).not.toHaveProperty('providerSignIn');
 
       lines.length = 0;
       const text = await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme'],
@@ -64,6 +67,7 @@ describe('standalone join gh sign-in', () => {
       const out = JSON.parse(lines.at(-1)!);
       expect(out).toMatchObject({ command: 'join', ghSignIn: 'unknown' });
       expect(out['caps']).not.toContain('gh');
+      expect(out).not.toHaveProperty('providerSignIn');
 
       lines.length = 0;
       const text = await cmdNodeFleet('join', ['--node', 'desktop', '--owner', 'acme'],

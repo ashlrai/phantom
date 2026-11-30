@@ -999,15 +999,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         const signIn: [string, string][] = (providerProbes ?? [])
           .filter(p => p.signIn === 'failed' || p.signIn === 'unknown')
           .map((p): [string, string] => [p.provider, p.signIn === 'failed' ? 'signed-out' : 'unknown']);
-        // gh's verdict rides joinGhAuth, not providerProbes: 'missing' means
-        // the gh binary ran `auth status` and reported no login — installed
-        // but not signed in, the same 'signed-out' case a provider CLI gets,
-        // and the same first-run gap. 'unknown' stays unlisted: it cannot
-        // tell an absent gh from a failed check, and naming it "installed"
-        // would be a lie. An advertised gh reports under ghAuth instead.
-        if (joinGhAuth === 'missing' && !(out['caps'] as string[] | undefined)?.includes('gh')) {
-          signIn.push(['gh', 'signed-out']);
-        }
+        // providerSignIn names provider CLIs only. gh is the auth lane, not a
+        // provider CLI: its skipped verdict already reports once under
+        // ghSignIn below — the raw 'missing'/'unknown' plus the gh-jobs fix —
+        // so a 'missing' login listed here too would print the same
+        // `gh auth login` + rejoin fix twice, once per field.
         if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
       }
       // The node joined without its lane caps; name the broken file so the

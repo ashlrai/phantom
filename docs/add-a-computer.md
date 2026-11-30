@@ -55,10 +55,11 @@ installed but not signed in never reaches `autoCaps`, so the reply names it
 under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
 check refuses, `unknown` when the check could not complete) and in a
 plain-words line with the lane's login command — the most common
-first-run gap is a CLI installed but never logged in. `gh` is named there
-too when its login check reports no login (`gh auth login` is the fix);
-its `unknown` verdict stays unreported because it cannot tell an absent
-`gh` from a failed check. Sign in to a provider CLI
+first-run gap is a CLI installed but never logged in. `gh` is the auth
+lane rather than a provider CLI, so its skipped verdict is named under
+`ghSignIn` below (`missing` when the login check reports no login,
+`unknown` when it could not complete — it cannot tell an absent `gh` from
+a failed check). Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
 yourself — an explicit list replaces the sign-in detection entirely
 (local-model and version caps still merge in), and a `--caps` that names no

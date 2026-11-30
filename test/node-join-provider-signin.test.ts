@@ -11,11 +11,12 @@
  * complete) plus, in text mode, the provider's login command and the re-join
  * that advertises the lane. Providers with no allowlisted binary stay
  * unlisted, 'ok' providers are the autoCaps themselves, and an explicit
- * --caps skips the probe entirely. gh's verdict rides the same probe: a
- * 'missing' login (the binary ran `gh auth status` and reported no login)
- * is named as 'signed-out' with `gh auth login` as the fix, while 'unknown'
- * stays unreported — it cannot tell an absent gh from a failed check — and
- * an advertised gh keeps reporting under ghAuth instead.
+ * --caps skips the probe entirely. gh is the auth lane, not a provider
+ * CLI: its skipped verdict reports once under `ghSignIn` (raw
+ * 'missing'/'unknown' — node-join-gh-signin.test.ts owns that contract)
+ * and never joins providerSignIn, where a 'missing' login would print the
+ * same `gh auth login` + rejoin fix twice; an advertised gh keeps
+ * reporting under ghAuth instead.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { spawnSync } from 'node:child_process';
@@ -127,14 +128,14 @@ describe('join providerSignIn reply', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('names an installed-but-signed-out gh on a bare join, with gh auth login as the fix', async () => {
+  it('keeps gh out of providerSignIn: its skipped verdict reports once under ghSignIn', async () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
       // 'missing' means the gh binary ran `auth status` and reported no
-      // login: installed but not signed in — the same first-run gap a
-      // provider CLI gets, reported under providerSignIn rather than ghAuth,
-      // which stays reserved for an advertised gh cap.
+      // login: installed but not signed in. gh is the auth lane, not a
+      // provider CLI, so the reply names it under ghSignIn — never here,
+      // where the same `gh auth login` + rejoin fix would print twice.
       const probeAuth = vi.fn((): 'ok' | 'missing' | 'unknown' => 'missing');
       const deps = {
         store, phmVersion: version, probeAuth,
@@ -143,7 +144,8 @@ describe('join providerSignIn reply', () => {
       expect(await cmdNodeFleet('join', ['--node', 'm-gh-json', '--owner', 'acme', '--json'], deps)).toBe(0);
       const reply = JSON.parse(lines.at(-1)!);
       expect(reply.autoCaps).toEqual(['codex']);
-      expect(reply.providerSignIn).toEqual({ gh: 'signed-out' });
+      expect(reply.ghSignIn).toBe('missing');
+      expect(reply.providerSignIn).toBeUndefined();
       expect(reply.caps).not.toContain('gh');
       expect(reply).not.toHaveProperty('ghAuth');
       // The verdict rode the one sign-in probe the bare join already paid.
@@ -151,13 +153,14 @@ describe('join providerSignIn reply', () => {
       lines.length = 0;
       expect(await cmdNodeFleet('join', ['--node', 'm-gh-text', '--owner', 'acme'], deps)).toBe(0);
       const text = lines.at(-1)!;
-      expect(text).toContain('gh is installed but not signed in');
+      expect(text).toContain('gh is installed but reports no login');
       expect(text).toContain('`gh auth login`');
       expect(text).toContain('join again');
+      expect(text).not.toContain('gh is installed but not signed in');
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('leaves an unverifiable gh check unreported: unknown cannot tell absent from failed', async () => {
+  it('reports an unverifiable gh check under ghSignIn only: unknown cannot tell absent from failed', async () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
@@ -169,7 +172,9 @@ describe('join providerSignIn reply', () => {
       const reply = JSON.parse(lines.at(-1)!);
       expect(reply.autoCaps).toEqual(['codex']);
       // gh absent and gh-installed-but-check-failed both read 'unknown';
-      // claiming "installed" would be a lie, so providerSignIn stays off.
+      // ghSignIn hedges the wording, while providerSignIn stays off —
+      // claiming "installed" there would be a lie.
+      expect(reply.ghSignIn).toBe('unknown');
       expect(reply.providerSignIn).toBeUndefined();
       expect(reply).not.toHaveProperty('ghAuth');
     } finally { vi.restoreAllMocks(); }
