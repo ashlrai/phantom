@@ -6,14 +6,15 @@ import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameAgentMesh } from '../core/agents/bus-cli-adapters.js';
 import { listChannelRegistry, probeRegisteredChannel } from '../core/agents/channel-registry.js';
 import { CHANNEL_IDS, type ChannelId } from '../core/agents/channel-policy.js';
-import { readFleetEdges } from '../core/fleet/fleet-edges.js';
+import { parseFleetEdgesQuery, readFleetEdges } from '../core/fleet/fleet-edges.js';
+import { parseFleetEdgesArgs } from './fleet-edges.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified } from './agents-bus-unified.js';
 
 const HELP = `ashlr agents list|show <id>|validate <id>|versions <id> [--json]
 ashlr agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]
 ashlr agents mesh status [--root <abs>] [--frame <cli>] [--json]
-ashlr agents edges [--json]
+ashlr agents edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--contains <text>] [--root <abs>] [--json]
 ashlr agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--limit N] [--json]
 ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]
 ashlr agents roster [--json]
@@ -35,6 +36,11 @@ agents mesh status --frame <cli> prints the same read as one bounded block
 marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observation
 fields are published data, never execution authority — with --json carrying it
 as framed beside the full read.
+agents edges prints the same fleet.edges.v1 link read phm fleet edges
+serves — per-link message counts, last-hour counts and last receipt times,
+never bodies — taking the same filter flags, so "who does X reach", "which
+links carried job J" and "what moved in the last hour" are one filtered read
+in either namespace.
 Spec: docs/AGENT-BUS.md ("v2").`;
 
 /** Contract print is read-only. Channel probes write only to the local bus store. */
@@ -91,8 +97,19 @@ export async function runAgentsCli(
     err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
     return 2;
   }
-  if (rest.length === 1 && rest[0] === 'edges' && root === undefined) {
-    const result = readFleetEdges();
+  if (rest[0] === 'edges') {
+    // The agent-namespace alias of `phm fleet edges`: the same argv table,
+    // the same parseFleetEdgesQuery validation and the same readFleetEdges
+    // projection, so the two reads can never disagree about what a filter
+    // keeps. --json/--root/--frame were already claimed by the shared loop
+    // above; the rest is the filter argv alone.
+    const parsed = parseFleetEdgesArgs(rest.slice(1));
+    const query = parsed === null ? null : parseFleetEdgesQuery(parsed.query);
+    if (parsed === null || query === null || !query.ok) {
+      err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
+      return 2;
+    }
+    const result = readFleetEdges({ ...query.options, ...(root === undefined ? {} : { root }) });
     out(JSON.stringify(sanitizePublicJson(result), null, json ? undefined : 2));
     return result.source === 'unavailable' ? 1 : 0;
   }
