@@ -57,6 +57,10 @@ describe('node contributor plan', () => {
     expect(plan.tiers.map((t: { name: string }) => t.name)).toEqual(['guest', 'verified-community', 'enrolled-team']);
     expect(Object.keys(plan.verbs).sort()).toEqual(['join', 'leave', 'status']);
     expect(plan.today.length).toBeGreaterThanOrEqual(3);
+    // The works-today list must name the local-model compute path: a
+    // contributor whose only hardware is a small Mac has no provider
+    // sign-in to detect, so the oMLX lane guide is their compute route.
+    expect(plan.today.map((p: { path: string }) => p.path)).toContain('docs/OMLX-SMALL-MACS.md');
     expect(plan).not.toHaveProperty('enrolled');
     expect(plan).not.toHaveProperty('ready');
     expect(fetch).not.toHaveBeenCalled();
