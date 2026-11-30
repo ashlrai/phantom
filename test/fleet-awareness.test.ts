@@ -283,6 +283,34 @@ test.each(['held', 'incompatible'] as const)('pool latency fallback excludes %s 
   expect(nodes.pull(newcomer)?.job.id).toBe('next');
 });
 
+test.each([
+  { duration: 100, held: true, expected: ['a-slow', 'z-unmeasured'] },
+  { duration: 0, held: false, expected: ['b-fast', 'z-unmeasured'] },
+])('pool fallback uses available host medians for ranking (%j)', ({ duration, held, expected }) => {
+  const f = fixture();
+  const nodes = new DriveNodes(f.store, { now: f.now });
+  const slow = f.add('a-slow', { slots: 1 });
+  f.enqueue('slow');
+  const first = nodes.pull(slow)!;
+  f.advance(4000);
+  expect(nodes.complete(first.claim, 'done')).toBe(true);
+  f.beat('a-slow', { slots: 0, held: 'disk-pressure' });
+  const fast = f.add('b-fast', { slots: 1 });
+  f.enqueue('fast');
+  const second = nodes.pull(fast)!;
+  f.advance(duration);
+  expect(nodes.complete(second.claim, 'done')).toBe(true);
+  f.beat('b-fast', held ? { slots: 0, held: 'disk-pressure' } : { slots: 1 });
+  f.beat('a-slow', { slots: 1 });
+  f.add('z-unmeasured', { slots: 1 });
+  f.enqueue('next');
+  f.enqueue('following');
+  expect(f.plan().map(route => route.nodeId)).toEqual(expected);
+  const hosts = projectFleetAwareness(f.state, f.now()).hosts;
+  expect(hosts.find(h => h.hostId === 'b-fast')?.latency.medianMs).toBe(duration);
+  expect(hosts.find(h => h.hostId === 'z-unmeasured')?.latency.medianMs).toBeNull();
+});
+
 test('legacy completions without a recorded execution host do not affect host ranking', () => {
   const f = fixture();
   const worker = f.add('a-worker', { hostId: 'old-mac', slots: 1 });

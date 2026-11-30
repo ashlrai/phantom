@@ -233,14 +233,25 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
 /** Deterministic plan: pools rank measured free host slots per observed execution millisecond;
  * a flexible job leaves room on a host that later jobs can use only there.
  * Equal scores prefer the worker with lower load, including held claims and
- * planned assignments. Standalone legacy queues rank by load alone. Remaining
- * ties break by node ID.
+ * planned assignments. Missing latency is the start-of-plan mean of
+ * one-millisecond-floored medians from hosts that were free then and can run
+ * the job. Standalone legacy queues rank by load alone. Remaining ties break
+ * by node ID.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed, so a legacy job cannot leak across scopes.
  */
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
   const capacity = nodeCapacityView(state, now);
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
+  // Ranking snapshot taken before any assignment. A measured median of zero is
+  // a real sample and still counts as one millisecond. Hosts with no free slots
+  // at the start do not enter the fallback mean.
+  const rankAtStart = new Map<string, number | null>();
+  for (const host of capacity) {
+    if ((host.freeSlots ?? 0) > 0) {
+      rankAtStart.set(host.hostId, host.latency.medianMs === null ? null : Math.max(1, host.latency.medianMs));
+    }
+  }
   const reserved = new Map<string, number>();
   const nodes = liveNodes(state, now).sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
   const load = new Map(nodes.map(n => [n.nodeId, (n.usage ?? 0) + CLAIM_LOAD * activeClaims(state, n, now)]));
@@ -317,11 +328,24 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       }
       candidates.push(node);
     }
-    // Missing latency is the mean of positive medians on hosts that can take
-    // this job with slots left. A held or incompatible host does not pull the
-    // fallback toward its own duration. Each host contributes once.
-    const candidateHosts = new Set(state.pool ? candidates.map(node => hosts.get(node.nodeId)!) : []);
-    const measuredLatency = [...candidateHosts].map(h => h.latency.medianMs).filter((n): n is number => n !== null && n > 0);
+    // Missing latency stays the start-of-plan mean, so assigning a fast host
+    // does not drop its median for the jobs that follow. The mean includes a
+    // host only when it had free slots then and still has a worker eligible for
+    // this job: a held host was never free, and an incompatible host is not
+    // eligible. Each host contributes once.
+    const eligible = new Set<string>();
+    if (state.pool) {
+      for (const node of nodes) {
+        if (shortfall(node, job)) continue;
+        const host = hosts.get(node.nodeId);
+        if (!host || !host.eligibleNodeIds.includes(node.nodeId) || !rankAtStart.has(host.hostId)) continue;
+        eligible.add(host.hostId);
+      }
+    }
+    const measuredLatency = [...eligible].flatMap(id => {
+      const rank = rankAtStart.get(id);
+      return rank === undefined || rank === null ? [] : [rank];
+    });
     const neutralLatency = measuredLatency.length ? measuredLatency.reduce((a, b) => a + b, 0) / measuredLatency.length : 1;
     let best: NodeRecord | null = null;
     let bestScore = Number.NEGATIVE_INFINITY;
