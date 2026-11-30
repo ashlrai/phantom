@@ -462,7 +462,7 @@ test('a release PR head whose CI never reported, or reported no required context
   const unreported = fixture();
   const unreportedHead = openReleasePr(unreported);
   unreported.data[CHECK_RUNS_KEY(unreportedHead)] = { total_count: 1, check_runs: [
-    { name: 'advisory-only', status: 'in_progress', conclusion: null, app: { id: 15368 } },
+    { name: 'advisory-only', status: 'completed', conclusion: 'success', app: { id: 15368 } },
   ] };
   assert.equal((await planReleaseCadence(unreported.input)).due, true);
 
@@ -472,6 +472,44 @@ test('a release PR head whose CI never reported, or reported no required context
     { name: 'Merge Gate', status: 'completed', conclusion: 'success', app: { id: 15368 } },
   ] };
   assert.equal((await planReleaseCadence(unreadable.input)).due, true);
+});
+
+test('a head whose CI is still running freezes before the needs-gated Merge Gate row exists, within a bound', async () => {
+  // #11440: Merge Gate only gets a check run after every job it needs
+  // finishes, so a running CI has no Merge Gate row yet. Updating then
+  // force-pushes the head and cancels that CI.
+  const startedAgo = minutes => new Date(now - minutes * 60_000).toISOString();
+  const running = fixture();
+  const runningHead = openReleasePr(running);
+  running.data[CHECK_RUNS_KEY(runningHead)] = { total_count: 2, check_runs: [
+    { name: 'Secret-shape scan', status: 'completed', conclusion: 'success', started_at: startedAgo(3), app: { id: 15368 } },
+    { name: 'Fast gate (typecheck + affected tests)', status: 'in_progress', conclusion: null, started_at: startedAgo(3), app: { id: 15368 } },
+  ] };
+  assert.deepEqual(await planReleaseCadence(running.input), { due: false, reason: 'release-pr-checks-in-flight' });
+
+  // Past the bound a run that never reports cannot wedge the cadence.
+  const stale = fixture();
+  const staleHead = openReleasePr(stale);
+  stale.data[CHECK_RUNS_KEY(staleHead)] = { total_count: 1, check_runs: [
+    { name: 'Fast gate (macos)', status: 'queued', conclusion: null, started_at: startedAgo(61), app: { id: 15368 } },
+  ] };
+  assert.equal((await planReleaseCadence(stale.input)).due, true);
+
+  // A running row with no start time proves nothing.
+  const undated = fixture();
+  const undatedHead = openReleasePr(undated);
+  undated.data[CHECK_RUNS_KEY(undatedHead)] = { total_count: 1, check_runs: [
+    { name: 'Fast gate (macos)', status: 'queued', conclusion: null, app: { id: 15368 } },
+  ] };
+  assert.equal((await planReleaseCadence(undated.input)).due, true);
+
+  // Runs from another app never freeze.
+  const foreign = fixture();
+  const foreignHead = openReleasePr(foreign);
+  foreign.data[CHECK_RUNS_KEY(foreignHead)] = { total_count: 1, check_runs: [
+    { name: 'Fast gate', status: 'in_progress', conclusion: null, started_at: startedAgo(1), app: { id: 999 } },
+  ] };
+  assert.equal((await planReleaseCadence(foreign.input)).due, true);
 });
 
 test('a conflicting or non-release pull request never freezes the cadence', async () => {
