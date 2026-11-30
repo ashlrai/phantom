@@ -2,19 +2,20 @@
  * `phm context --for-agent <lane> --json` and `phm claim acquire|release`.
  * The company context verbs stay in company-context.ts.
  */
-import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { listCoordination } from '../core/agents/claim-store.js';
-import { acquireWorkClaim, buildContextBrief, parseOpenWorkPulls, releaseWorkClaim, worldBriefBottlenecks, type OpenWorkPull } from '../core/agents/work-visibility.js';
+import { acquireWorkClaim, buildContextBrief, readOpenWorkPullsFile, releaseWorkClaim, worldBriefBottlenecks, WORK_CLAIM_SCHEMA, type OpenWorkPullsRead } from '../core/agents/work-visibility.js';
 import { readWorldModel } from '../core/world/read.js';
 
-const CONTEXT_USAGE = `phm context --for-agent <lane> --json
+const CONTEXT_USAGE = `phm context --for-agent <lane> --json [--pulls <file>]
 phm context read|write ...   (company context; see phm context read --help)`;
 
 const CLAIM_USAGE = `phm claim acquire <work-key> --lane <lane> [--repo owner/name] [--pr N] [--branch NAME] [--pulls <file>] [--root <abs>] --json
 phm claim release <work-key> --lane <lane> --reason open|merge|abandon [--root <abs>] --json
 
-Acquire refuses a live claim or an open pull on the same work key and returns the holder.`;
+Acquire refuses a live claim or an open pull on the same work key and returns the holder.
+A --pulls file that cannot be read as a complete pulls export reports unavailable
+rather than checking the open-pull coverage it cannot prove.`;
 
 function flag(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -26,13 +27,18 @@ function laneOf(args: string[]): string | undefined {
   return flag(args, '--lane');
 }
 
-async function readPulls(path: string | undefined): Promise<OpenWorkPull[]> {
-  if (!path || !isAbsolute(path)) return [];
-  try {
-    return parseOpenWorkPulls(JSON.parse(await readFile(path, 'utf8')));
-  } catch {
-    return [];
-  }
+/**
+ * Resolve `--pulls` into the open-pull coverage the caller may decide on.
+ * No flag is a verified-empty set — the open-pull check is simply not part of
+ * the request. A named file must be absolute and read as a complete pulls
+ * export: `invalid-path` is a usage error, `unavailable` means coverage is
+ * unproven and callers must refuse rather than pass the pulls off as empty.
+ */
+async function pullsArg(args: string[]): Promise<OpenWorkPullsRead | { status: 'invalid-path' }> {
+  if (!args.includes('--pulls')) return { status: 'ok', pulls: [] };
+  const path = flag(args, '--pulls');
+  if (path === undefined || !isAbsolute(path)) return { status: 'invalid-path' };
+  return readOpenWorkPullsFile(path);
 }
 
 export async function cmdAgentContext(args: string[], deps: {
@@ -45,6 +51,15 @@ export async function cmdAgentContext(args: string[], deps: {
     console.log(json ? JSON.stringify({ usage: CONTEXT_USAGE }) : CONTEXT_USAGE);
     return lane ? 0 : 2;
   }
+  const pulls = await pullsArg(args);
+  if (pulls.status === 'invalid-path') {
+    console.log(json ? JSON.stringify({ usage: CONTEXT_USAGE }) : CONTEXT_USAGE);
+    return 2;
+  }
+  if (pulls.status === 'unavailable') {
+    console.log(JSON.stringify({ error: 'pulls-unavailable', reason: pulls.reason }));
+    return 1;
+  }
   const model = await (deps.readWorld ?? (() => readWorldModel({ force: args.includes('--refresh') })))();
   const claims = (deps.claims ?? (() => listCoordination().claims))();
   const brief = buildContextBrief({
@@ -52,7 +67,7 @@ export async function cmdAgentContext(args: string[], deps: {
     lane,
     world: model as import('../core/world/types.js').WorldModel,
     claims,
-    pulls: await readPulls(flag(args, '--pulls')),
+    pulls: pulls.pulls,
     bottlenecks: worldBriefBottlenecks(model),
   });
   console.log(JSON.stringify(brief));
@@ -79,13 +94,16 @@ export async function cmdWorkClaim(args: string[]): Promise<number> {
   }
   const prText = flag(args, '--pr');
   const pr = prText === undefined ? null : Number(prText);
+  const pulls = await pullsArg(args);
+  if (pulls.status === 'invalid-path') return say({ error: 'invalid-argument', usage: CLAIM_USAGE }, 2);
+  if (pulls.status === 'unavailable') return say({ schema: WORK_CLAIM_SCHEMA, status: 'unavailable' }, 1);
   const result = acquireWorkClaim({
     workKey,
     lane,
     repo: flag(args, '--repo') ?? null,
     pr,
     branch: flag(args, '--branch') ?? null,
-    pulls: await readPulls(flag(args, '--pulls')),
+    pulls: pulls.pulls,
     root: root && isAbsolute(root) ? root : undefined,
   });
   return say(result, result.status === 'acquired' ? 0 : result.status === 'invalid' ? 2 : 1);
