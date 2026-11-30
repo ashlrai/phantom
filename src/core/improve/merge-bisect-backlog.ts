@@ -93,6 +93,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
@@ -259,6 +260,32 @@ export function parseRedMasterText(contents: string): RedMasterParse {
     rows.push({ detectedMs, fixedMs, culpritSha, culpritPr, fixPr, minutesToFix });
   }
   return { rows, invalidRows };
+}
+
+/**
+ * `owner/repo#n` keys (lowercase, the pullRequestKey spelling) for every
+ * contract-valid red-master row that names a culprit PR — the standing
+ * breakage set `learnFleetOutcomes`'s optional `breakagePrKeys` joins
+ * through a verdict row's own unambiguous PR claim.
+ *
+ * The journal carries no repo column: its rows describe this install's
+ * merge pipeline, whose default branch is the hub repository's. Each
+ * recorded culprit therefore resolves under BOTH of the repository's
+ * reviewed labels (`ashlrai/phantom` and its pre-rename
+ * `ashlrai/ashlr-hub` — one repositoryId, so a jobs-ledger PR URL
+ * recorded under either spelling still claims the same merge). A row
+ * with a null culprit_pr contributes nothing, and only contract-valid
+ * rows count — invalid lines and culprits outside the bounded tail
+ * window are simply absent evidence, never a fabricated key.
+ */
+export function redMasterBreakageKeys(contents: string): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const row of parseRedMasterText(contents).rows) {
+    if (row.culpritPr === null) continue;
+    keys.add(`${HUB_REPOSITORY_IDENTITY.renamedName}#${row.culpritPr}`);
+    keys.add(`${HUB_REPOSITORY_IDENTITY.legacyName}#${row.culpritPr}`);
+  }
+  return keys;
 }
 
 // ---------------------------------------------------------------------------

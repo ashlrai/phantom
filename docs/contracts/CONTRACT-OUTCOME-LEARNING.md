@@ -128,6 +128,35 @@ improvement patterns reach the self-improvement backlog. `phm select` and
 the fleet context pack do not consume the friction fields and pass
 nothing.
 
+A fourth evidence source joins the same way when the caller supplies the
+standing `owner/repo#n` keys of PRs a red-master incident recorded as the
+culprit — `learnFleetOutcomes`'s optional sixth argument
+(`breakagePrKeys`). The source is `metrics/red-master.jsonl`, the
+RQ-MERGE-THROUGHPUT-2 incident journal `redMasterRow` appends to: each
+contract-valid row's `culprit_pr` resolves through
+`redMasterBreakageKeys` (improve/merge-bisect-backlog.ts) to the hub
+repository's keys under BOTH reviewed labels (`ashlrai/phantom` and its
+pre-rename `ashlrai/ashlr-hub` — one repositoryId). The journal names no
+repo because its rows describe this install's own merge pipeline, so a
+jobs-ledger verdict claimed by exactly that job through its own PR URL
+and standing in the set resolves `breakage: 1` on a MERGED verdict —
+the merge broke the default branch whether the incident was later
+reverted or fixed forward, the failure mode the reverted join cannot
+see. The flag is additive like the friction flags: the attempt keeps its
+merged/reverted state and merge count while the cell's `breakages`
+total rises and the held merge stops counting a `goodMerge`, so
+`breakageRate`, the `breakage` improvement pattern and every
+good-merge posterior (seat penalties, per-cell routing, selector
+ranking) finally see fix-forward breakage instead of reading it as a
+clean ship. Only MERGED verdicts carry it — a CLOSED row never counts a
+breakage — and absent, empty or unmatched keys change nothing.
+`phm fleet outcomes` reads the journal's bounded tail by default
+(`--red-master <file>` overrides), `phm select` and
+`learned-seat-evidence` (the seat router's pooled penalty) read the same
+default path, and `phm improve discover`'s fleet-learning items read it
+through `redMasterPath`. The fleet context pack passes nothing — it
+consumes only the finished count.
+
 Dead-attempt evidence names why an attempt produced nothing, additively
 like the friction flags — the attempt keeps its `closed` state while the
 cell's named-cause counts record the reason. An `empty: true` finish
@@ -215,6 +244,11 @@ runs; its rows carry the same provenance note when evidence exists.
 
 A failure pattern becomes an improvement job when it has happened at least
 three times and, for a low merge rate, good merges are the minority. The
+`breakage` pattern counts the cell's `breakages` — merges the red-master
+journal recorded as the default-branch culprit, whether the incident was
+reverted or fixed forward — so recurring main breakage surfaces as
+improvement work even when every affected attempt still reads merged; its
+rate is the share of the cell's attempts carrying `breakage: 1`. The
 `revert` pattern counts the cell's `reverted` attempts — merges the fleet's
 own evidence proved did not hold — so recurring undone merges surface as
 improvement work even when the cell's held-merge rate looks healthy; its

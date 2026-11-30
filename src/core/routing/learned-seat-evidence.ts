@@ -8,13 +8,14 @@
  * supplied them, so the loop from "what the fleet's jobs actually did" to
  * "which seat the router prefers" was dead code. This module is the missing
  * join: it reads the same bounded evidence `phm fleet outcomes` and
- * `phm select` fold (the dispatch event log and the jobs-ledger tail, plus
- * the standing revert set and the router censor config), pools every cell
+ * `phm select` fold (the dispatch event log, the jobs-ledger tail, the
+ * standing revert set, the red-master culprit keys and the router censor
+ * config), pools every cell
  * per resource through learnedFleetSeatPenalty, and hands routeSeat a
  * penalty map plus an honest one-line note.
  *
  * Honesty rules, same as every other outcome consumer:
- *  - Read-only. Both ledgers are read through bounded sync tails; nothing
+ *  - Read-only. Every ledger is read through bounded sync tails; nothing
  *    is written and no network is touched.
  *  - Fail-closed. A missing, unreadable, oversized or non-regular file
  *    contributes nothing; with no usable evidence the penalty is {} and
@@ -35,6 +36,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfigReadOnly } from '../config.js';
 import { dispatchEventsCandidates } from '../fleet/dispatch-events-path.js';
+import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { readStandingRevertKeys } from '../improve/revert-ledger.js';
 import {
   ROUTER_OUTCOME_LEDGER_LIMIT,
@@ -71,6 +73,12 @@ export interface LearnedSeatEvidenceOptions {
   ledgerPath?: string;
   /** Standing revert PR keys; default: readStandingRevertKeys(). Pass null to skip the join. */
   revertedPrKeys?: ReadonlySet<string> | null;
+  /**
+   * Standing breakage PR keys (`owner/repo#n` red-master culprits); default:
+   * the bounded red-master.jsonl tail under the runs dir. Pass null to skip
+   * the join — a merge that broke main then counted a good merge.
+   */
+  breakagePrKeys?: ReadonlySet<string> | null;
   /** Censor options; default: censorFromConfig(loadConfigReadOnly().router, nowMs). Pass null to skip. */
   censor?: CensorOptions | null;
   /** Learning override for tests; skips the file reads entirely. */
@@ -166,6 +174,19 @@ function readJobsLedger(opts: LearnedSeatEvidenceOptions): string | null {
 }
 
 /**
+ * Standing breakage keys from the red-master incident journal — the same
+ * bounded tail mergeBisectBacklogItems reads, folded to the `owner/repo#n`
+ * culprit set the outcome fold's breakage join consumes. A missing or
+ * unreadable journal contributes an empty set: no recorded culprits, never
+ * a fabricated breakage.
+ */
+function readBreakageKeys(opts: LearnedSeatEvidenceOptions): ReadonlySet<string> {
+  const path = join(runsDirOf(opts), RED_MASTER_JOURNAL_RELATIVE);
+  const text = readLedgerTailSync(path, MERGE_BISECT_TAIL_BYTES);
+  return text === null ? new Set<string>() : redMasterBreakageKeys(text);
+}
+
+/**
  * Compute the seat-router penalty from the fleet's recorded outcomes. Pure
  * with respect to `opts.learning` (tests inject a fold directly); otherwise
  * reads the bounded ledgers synchronously. Never throws: any read or fold
@@ -179,6 +200,8 @@ export function computeLearnedSeatEvidence(opts: LearnedSeatEvidenceOptions = {}
     // prints), which learnedFleetSeatPenalty never consumes — the pooled
     // score reads attempts, good merges and allowance readings alone.
     // Folding merge-events.jsonl here would be ledger I/O for zero signal.
+    // The red-master journal DOES earn its read: a recorded culprit merge
+    // leaves goodMerges, which the pooled score reads directly.
     const learning = opts.learning ?? learnFleetOutcomes(
       readDispatchEvents(opts),
       readJobsLedger(opts),
@@ -186,6 +209,8 @@ export function computeLearnedSeatEvidence(opts: LearnedSeatEvidenceOptions = {}
         ? censorFromConfig(loadConfigReadOnly().router, nowMs)
         : opts.censor ?? undefined,
       opts.revertedPrKeys === undefined ? readStandingRevertKeys() : opts.revertedPrKeys ?? undefined,
+      undefined,
+      opts.breakagePrKeys === undefined ? readBreakageKeys(opts) : opts.breakagePrKeys ?? undefined,
     );
     const learnedPenalty = learnedFleetSeatPenalty(learning);
     const measured = Object.keys(learnedPenalty).length;

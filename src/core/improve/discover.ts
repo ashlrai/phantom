@@ -3579,7 +3579,7 @@ import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
-import { mergeBisectBacklogItems } from './merge-bisect-backlog.js';
+import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
@@ -7842,6 +7842,14 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 //    dirty/fixups counts — the evidence the dirty and fixup improvement
 //    patterns read. A contested or foreign claim never joins, and an
 //    absent or unreadable merge-events ledger contributes nothing.
+//  - Red-master breakage joins the same way: metrics/red-master.jsonl's
+//    contract-valid culprit_pr rows resolve to the hub repository's
+//    `owner/repo#n` keys (the journal names no repo — its rows describe
+//    this install's own merge pipeline, read under both reviewed labels),
+//    and a MERGED verdict claimed by exactly that job counts breakage=1 —
+//    the fix-forward failure mode the reverted join cannot see. An absent
+//    or unreadable journal contributes an empty set, never a fabricated
+//    breakage.
 //  - Unknown stays unknown. Cells exist only for measured attempts;
 //    patterns fire only at the fold's own RECURRING_FAILURES threshold,
 //    and a missing or unreadable source contributes nothing — never a
@@ -7872,6 +7880,8 @@ export interface FleetLearningItemsOptions {
   ledgerPath?: string;
   /** Merge-events ledger override (default: <runsDir>/metrics/merge-events.jsonl). */
   mergeEventsPath?: string;
+  /** Red-master incident journal override (default: <runsDir>/metrics/red-master.jsonl). */
+  redMasterPath?: string;
   /** Runs dir for the ledger default; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Home for the default event-log paths (default: os.homedir()). */
@@ -7919,6 +7929,20 @@ async function readFleetMergeQueue(opts: FleetLearningItemsOptions, home: string
   return tail.state === 'read' ? foldMergeEvents(tail.text) : null;
 }
 
+/**
+ * Standing breakage keys from the red-master incident journal — the same
+ * bounded tail `mergeBisectBacklogItems` reads, folded to the
+ * `owner/repo#n` culprit set `learnFleetOutcomes`'s breakage join consumes.
+ * An empty set when the journal is missing or unreadable; the outcome fold
+ * then runs without breakage evidence, exactly like `phm fleet outcomes`.
+ */
+async function readFleetBreakageKeys(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlySet<string>> {
+  const path = opts.redMasterPath
+    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), RED_MASTER_JOURNAL_RELATIVE);
+  const tail = await readLedgerTail(path, MERGE_BISECT_TAIL_BYTES);
+  return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : new Set<string>();
+}
+
 /** The repository name both vocabularies record: the last path segment, lowercased. */
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
@@ -7955,15 +7979,16 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const repo = opts.repo.trim();
     if (repo === '') return [];
     const home = opts.homeDir ?? homedir();
-    const [eventsText, ledgerText, mergeQueue] = await Promise.all([
+    const [eventsText, ledgerText, mergeQueue, breakagePrKeys] = await Promise.all([
       readFleetEventsText(opts, home),
       readFleetLedgerText(opts, home),
       readFleetMergeQueue(opts, home),
+      readFleetBreakageKeys(opts, home),
     ]);
     if (eventsText === null && ledgerText === null) return [];
     const now = opts.now ?? new Date();
     const censor = censorFromConfig(loadConfigReadOnly().router, now.getTime());
-    const learning = learnFleetOutcomes(eventsText, ledgerText, censor, readStandingRevertKeys(), mergeQueue);
+    const learning = learnFleetOutcomes(eventsText, ledgerText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {
