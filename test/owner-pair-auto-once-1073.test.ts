@@ -49,7 +49,7 @@ describe('automatic pairing sends once', () => {
       expect(await pairTick(s.deps())).toEqual({ action: 'none', detail: 'too-soon' });
     }
     expect(s.bridge.send).toHaveBeenCalledTimes(1);
-    expect(readPairState(s.dir)).toMatchObject({ autoOff: true, pending: null });
+    expect(readPairState(s.dir)).toMatchObject({ state: { autoOff: true, pending: null } });
   });
 
   it('a legacy state file from an earlier daily cycle does not text again', async () => {
@@ -67,7 +67,7 @@ describe('automatic pairing sends once', () => {
     await pairTick(s.deps());
     expect((await startOwnerPair(s.deps())).status).toBe('pending');
     expect(s.bridge.send).toHaveBeenCalledTimes(2);
-    expect(readPairState(s.dir).autoOff).toBe(false);
+    expect(readPairState(s.dir)).toMatchObject({ state: { autoOff: false } });
     s.reply([{ rowid: 11, text: 'YES', handle: 'fake-handle' }]);
     expect((await pairTick(s.deps())).action).toBe('bound');
     expect(s.bridge.send).toHaveBeenCalledTimes(2);

@@ -282,7 +282,11 @@ closed wait, a bound owner makes any leftover record inert residue, a
 verified-absent state file is `missing` and a file that cannot be read or
 parsed `unavailable` — never an empty wait passed off as fact; deep links
 `phm owner pair status --json` and `phm owner pair imessage`, which checks
-a waiting pair first so re-running it after the YES finishes the binding),
+a waiting pair first so re-running it after the YES finishes the binding;
+the pairing commands read the same file through `readPairState`, which
+reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
+refuse rather than reset an unseen pending wait or auto-invite guard, and
+`pair status` answers `unknown`),
 MASON-INBOX.md entries still owed a channel ack — the `pending` rows of
 the same bounded read `phm fleet inbox-acks` serves (the 256 KiB inbox
 tail, the `queue/inbox-acks.jsonl` ledger and the MASON-OUTBOX/PLAN-LOG

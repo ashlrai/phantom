@@ -70,6 +70,7 @@ export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halte
     if (channel === 'imessage' && settings.imessageBridge === 'loopback' && !idSet) {
       // The bridge is on; only Mason's own handle is missing. Nothing is sent until it is paired.
       if (pair?.state === 'waiting') return { ...base, state: 'not-set-up', reason: `waiting for your YES (sent to ${pair.sent ?? 1})`, nextStep: 'Reply YES to the text on your phone' };
+      if (pair?.state === 'unknown') return { ...base, state: 'not-set-up', reason: 'pairing state unreadable', nextStep: 'Repair or remove ~/.ashlr/comms/owner-pair.json, then run phm owner pair status' };
       return { ...base, state: 'not-set-up', reason: 'iMessage on, but no verified Mason handle: run phm owner pair imessage', nextStep: 'phm owner pair imessage' };
     }
     if (!gate.configured) {
