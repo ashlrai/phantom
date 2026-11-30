@@ -31,10 +31,10 @@
  * sign-in kept as a caveat instead of an unknown that blocks `ready` forever.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, statfsSync } from 'node:fs';
+import { existsSync, readdirSync, statfsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
+import { COMMUNITY_CLI_CANDIDATES, executableFile, installedBinaryCandidates } from '../drive/nodes/provider-binary.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -119,14 +119,22 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
     return r.error || r.status === null ? 'unknown' : r.status === 0 ? 'ok' : 'failed';
   };
   const lanes: NodeProbeReply['lanes'] = {};
+  // Presence at an allowlisted path. An executable regular file counts, and
+  // so does a Windows shim (`.cmd`/`.bat`/`.ps1`/`.exe`) the default seam
+  // finds — shell:false cannot spawn those, but they are installed. A
+  // directory or a non-executable file with no shim suffix does not. An
+  // injected `executable` seam stays the only rule, so tests can still
+  // require the execute bit.
+  const presentAt = (path: string): boolean => {
+    if (executable(path)) return true;
+    if (executable !== executableFile || !/\.(?:cmd|bat|ps1|exe)$/i.test(path)) return false;
+    try { return statSync(path).isFile(); } catch { return false; }
+  };
   for (const lane of DOCTOR_LANES) {
-    // `installed` is executable-file presence at an allowlisted path — the same
-    // rule the join's CLI probes pay, so a directory or non-executable file
-    // never reads as an installed CLI. A binary that exists but cannot answer
-    // `--version` is installed yet unverifiable — an honest
-    // unknown, never "not installed" (that fix would reinstall working software)
-    // and never "signed out" (the sign-in check never ran).
-    const present = BINARY[lane].flatMap(name => binaryCandidates(name, { home })).filter(executable);
+    // A binary that exists but cannot answer `--version` is installed yet
+    // unverifiable — an honest unknown, never "not installed" and never
+    // "signed out".
+    const present = BINARY[lane].flatMap(name => installedBinaryCandidates(name, { home })).filter(presentAt);
     const binary = present.find(path => probe(path, ['--version']) === 'ok');
     const status = STATUS_ARGS[lane];
     let signedIn: boolean | Unknown = false;
@@ -156,7 +164,7 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   // keep their --version verdicts.
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
     if (lanes[cap] !== undefined) continue;
-    const present = bins.flatMap(name => binaryCandidates(name, { home })).filter(executable);
+    const present = bins.flatMap(name => installedBinaryCandidates(name, { home })).filter(presentAt);
     lanes[cap] = { installed: present.length > 0, signedIn: present.length > 0 ? UNKNOWN : false };
   }
   const root = join(home, ...REPO_ROOT);

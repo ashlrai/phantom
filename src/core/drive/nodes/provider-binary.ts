@@ -79,6 +79,45 @@ export function binaryCandidates(name: string, deps: ProviderBinaryDeps = {}): s
   return [...new Set(dirs.filter(dir => isAbsolute(dir)).map(dir => join(dir, name)))];
 }
 
+/** Executable-name spellings a Windows install adds beside the bare binary:
+ * npm's extensionless shell shim plus its `.cmd`/`.ps1` pair, `.bat` shims and
+ * native `.exe` binaries. The bare name leads, matching every other dir. */
+const WINDOWS_BINARY_SUFFIXES = ['', '.exe', '.cmd', '.bat', '.ps1'] as const;
+
+/** Windows install roots the POSIX list cannot name: npm's default global
+ * prefix (`%APPDATA%\npm`), pnpm's (`%LOCALAPPDATA%\pnpm`), WinGet's portable
+ * links, Scoop's shims and Chocolatey's machine-wide bin. The `C:\` literals
+ * self-filter off Windows through the same isAbsolute check the POSIX dirs
+ * pass, and the home-relative joins emit only for an absolute home, exactly
+ * like binaryCandidates. */
+function windowsInstallDirs(home: string): string[] {
+  return [
+    ...(isAbsolute(home)
+      ? [join(home, 'AppData', 'Roaming', 'npm'), join(home, 'AppData', 'Local', 'pnpm'),
+        join(home, 'AppData', 'Local', 'Microsoft', 'WinGet', 'Links'),
+        join(home, 'scoop', 'shims')]
+      : []),
+    'C:\\ProgramData\\chocolatey\\bin',
+  ].filter(dir => isAbsolute(dir));
+}
+
+/** The presence-probe allowlist: every binaryCandidates path plus the Windows
+ * install locations and executable spellings above. It answers only "is the
+ * CLI installed where Phantom looks" — the same file-presence rule
+ * installedAgentClis and the community half of unverifiedCliCaps apply — so a
+ * `.cmd` or `.ps1` shim counts as installed even though a shell:false spawn
+ * could never run it. Execution resolution stays on binaryCandidates: a path
+ * this list adds is evidence of an install, never a binary Phantom executes. */
+export function installedBinaryCandidates(name: string, deps: ProviderBinaryDeps = {}): string[] {
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) return [];
+  const home = deps.home ?? homedir();
+  const candidates = [...binaryCandidates(name, deps)];
+  for (const dir of windowsInstallDirs(home)) {
+    for (const suffix of WINDOWS_BINARY_SUFFIXES) candidates.push(join(dir, name + suffix));
+  }
+  return [...new Set(candidates)];
+}
+
 /** Executable regular file at an allowlisted path; the presence check the
  * installed-CLI probe and resolveProviderBinary share. */
 export function executableFile(path: string): boolean {
@@ -158,7 +197,8 @@ export function installedAgentClis(deps: ProviderBinaryDeps = {}): string[] {
   const executable = deps.executable ?? executableFile;
   const found: string[] = [];
   for (const { cap, bins } of COMMUNITY_CLI_CANDIDATES) {
-    if (communityCliPresent(bins, deps, executable)) found.push(cap);
+    if (communityCliPresent(bins, deps, executable)
+      || bins.some(bin => installedBinaryCandidates(bin, deps).some(path => executable(path)))) found.push(cap);
   }
   return found;
 }
@@ -184,27 +224,39 @@ function packCapProvider(cap: string): NodeProvider | null {
  * the allowlisted install locations — the explicit `--caps` honesty check.
  * A bare join's lanes come from sign-in probes that already required the
  * binary, so only a manual advertisement can claim a CLI this machine does
- * not have; codex and claude resolve through providerBinaryCandidates, the
- * community harness caps through the same presence probe as installedAgentClis,
- * and a provider-suffixed pack cap through the provider it executes. Caps
- * naming no agent CLI and no provider pack (build, gh, pack:shell-check,
- * omlx*, phm-*, custom names) are not checked — file presence says nothing
- * about them. A miss means "not at an allowlisted path", never proof the
- * operator cannot serve the lane another way, and a hit still says nothing
- * about sign-in. Sorted, deduped; file presence only.
+ * not have; codex and claude resolve through providerBinaryCandidates (the
+ * exec allowlist Phantom spawns — a Windows `.cmd` shim still warns), the
+ * community harness caps through the presence probe plus
+ * installedBinaryCandidates (Windows install roots and PATHEXT spellings,
+ * because Phantom never spawns those CLIs), and a provider-suffixed pack cap
+ * through the provider it executes. Caps naming no agent CLI and no provider
+ * pack (build, gh, pack:shell-check, omlx*, phm-*, custom names) are not
+ * checked — file presence says nothing about them. A miss means "not at an
+ * allowlisted path", never proof the operator cannot serve the lane another
+ * way, and a hit still says nothing about sign-in. Sorted, deduped; file
+ * presence only.
  */
 export function unverifiedCliCaps(caps: readonly string[], deps: ProviderBinaryDeps = {}): string[] {
   const executable = deps.executable ?? executableFile;
   const missing = new Set<string>();
   for (const cap of caps) {
     if (missing.has(cap)) continue;
+    // Provider caps and provider-suffixed pack caps gate lanes Phantom itself
+    // spawns. "Verified" means a binary the exec allowlist can run, so a
+    // Windows `.cmd` shim — installed, but unspawnable — still warns.
     const provider = isNodeProvider(cap) ? cap : packCapProvider(cap);
     if (provider !== null) {
       if (!providerBinaryCandidates(provider, deps).some(path => executable(path))) missing.add(cap);
       continue;
     }
     const candidate = COMMUNITY_CLI_CANDIDATES.find(c => c.cap === cap);
-    if (candidate !== undefined && !communityCliPresent(candidate.bins, deps, executable)) {
+    // Community caps are routing tags Phantom never spawns, so the check is
+    // install presence: the Windows-aware community probe plus the wider
+    // installedBinaryCandidates allowlist (PATHEXT spellings included).
+    const communityPresent = candidate !== undefined && (
+      communityCliPresent(candidate.bins, deps, executable)
+      || candidate.bins.some(bin => installedBinaryCandidates(bin, deps).some(path => executable(path))));
+    if (candidate !== undefined && !communityPresent) {
       missing.add(cap);
     }
   }

@@ -58,7 +58,10 @@ plain-words line with the lane's login command — the most common
 first-run gap is a CLI installed but never logged in. `gh` is named there
 too when its login check reports no login (`gh auth login` is the fix);
 its `unknown` verdict stays unreported because it cannot tell an absent
-`gh` from a failed check. Sign in to a provider CLI
+`gh` from a failed check. A provider CLI that exists only as a Windows
+`.cmd`/`.ps1` shim (an `npm i -g` install) is installed but cannot be
+spawned the way the sign-in check runs it, so it reports `unknown` — never
+a guessed sign-in state. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
 yourself — an explicit list replaces the sign-in detection entirely
 (local-model and version caps still merge in), and a `--caps` that names no
@@ -67,7 +70,10 @@ The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other
 measured harnesses — found by file presence at the usual install locations
-only. No CLI is executed, no sign-in is checked and no credential is read,
+only, which on Windows include the npm (`%APPDATA%\npm`), pnpm, WinGet,
+Scoop and Chocolatey roots and the `.exe`/`.cmd`/`.bat`/`.ps1` spellings an
+install leaves beside the bare name. No CLI is executed, no sign-in is
+checked and no credential is read,
 so the list is `--caps` candidates, not advertised lanes: pass the names to
 keep (plus the sign-in lanes, since `--caps` replaces the whole set) to
 advertise them. An explicit `--caps` that names an agent CLI — `codex`,
@@ -80,11 +86,15 @@ advertise them — the text reply prints that re-join as a ready `phm node
 join` command naming this node, its owners, the caps and `--watch`. An
 explicit `--caps` that names an agent CLI — `codex`,
 `claude` or a community harness such as `aider` or `gemini` — is checked for
-the CLI's binary at the usual install locations (file presence only; nothing
-is executed and no sign-in is checked). The reply names any cap it cannot
-find under `unverifiedCaps` in `--json` and in a plain-words line in text
-mode: jobs requiring those caps will route here and cannot run until the CLI
-is installed, so install it or rejoin without the cap. `phm node status` and
+the CLI's binary at the install locations (file presence only; nothing is
+executed and no sign-in is checked). For `codex` and `claude` the check is
+the runnable-binary allowlist the runner and packs spawn from, so a
+shim-only Windows install still warns — jobs requiring the cap could not
+run here; community caps verify on install presence alone. The reply names
+any cap it cannot find under `unverifiedCaps` in `--json` and in a
+plain-words line in text mode: jobs requiring those caps will route here
+and cannot run until the CLI is installed, so install it or rejoin without
+the cap. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and

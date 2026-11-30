@@ -14,19 +14,23 @@ import { hostSlots, type HostSlotLease } from './host-slots.js';
 import { localPhmVersion, versionCap } from './phm-version.js';
 import { lightRecipe, restockLight } from './light.js';
 import { probeLocalAuth } from './auth-probe.js';
-import { NODE_PROVIDERS, isNodeProvider, resolveProviderBinary, type NodeProvider, type ProviderBinaries, type ProviderBinaryDeps } from './provider-binary.js';
+import { NODE_PROVIDERS, executableFile, installedBinaryCandidates, isNodeProvider, resolveProviderBinary, type NodeProvider, type ProviderBinaries, type ProviderBinaryDeps } from './provider-binary.js';
 import { probeRunnerPacks } from './runner-packs.js';
 import type { JobView } from './index.js';
 import { sampleHostStats } from './capacity.js';
 
 /** The per-provider verdict the bare join's reply names: `ok` the CLI's own
  * status command exited 0; `failed` it ran to a nonzero exit — a real signed-out
- * verdict; `unknown` it could not be spawned, was killed or timed out — never a
- * verdict; `absent` no allowlisted binary exists, so the check never ran. */
+ * verdict; `unknown` it could not be spawned, was killed or timed out, or a
+ * binary exists only where the spawn cannot run it (a Windows `.cmd`/`.ps1`
+ * shim is installed but shell:false cannot exec it) — never a verdict;
+ * `absent` no allowlisted binary exists at any install location, so the check
+ * never ran. */
 export type ProviderSignIn = 'ok' | 'failed' | 'unknown' | 'absent';
 export interface ProviderProbe {
   provider: NodeProvider;
-  /** The resolved absolute binary the check ran against; null when absent. */
+  /** The resolved absolute binary the check ran against; null when the check
+   * never ran (absent) or no resolved binary could carry it (unknown). */
   binary: string | null;
   signIn: ProviderSignIn;
 }
@@ -41,7 +45,16 @@ export function probeProviderStates(run: typeof spawnSync = spawnSync, binaryDep
   const statusArgs: Record<NodeProvider, string[]> = { codex: ['login', 'status'], claude: ['auth', 'status', '--json'] };
   return NODE_PROVIDERS.map(provider => {
     const binary = resolveProviderBinary(provider, binaryDeps);
-    if (binary === null) return { provider, binary: null, signIn: 'absent' as const };
+    if (binary === null) {
+      // No spawnable binary in the execution allowlist. A CLI installed only at
+      // a presence location — a Windows shim spawn(shell:false) cannot run, or
+      // an install dir the exec allowlist does not name — is 'unknown'
+      // (installed, unverifiable), never 'absent': the join reply names it
+      // instead of letting "no sign-ins detected" read as "nothing installed".
+      const present = installedBinaryCandidates(provider, binaryDeps)
+        .some(path => (binaryDeps.executable ?? executableFile)(path));
+      return { provider, binary: null, signIn: present ? 'unknown' as const : 'absent' as const };
+    }
     const result = run(binary, statusArgs[provider], { timeout: 5000, stdio: 'ignore', shell: false,
       env: { PATH: process.env['PATH'], HOME: homedir() } });
     const signIn: ProviderSignIn = result.error || result.status === null ? 'unknown'

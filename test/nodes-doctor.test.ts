@@ -557,6 +557,18 @@ describe('localProbe lane verdicts', () => {
     expect(reply.lanes['goose']).toMatchObject({ installed: false, signedIn: false });
     expect(reply.lanes['droid']).toMatchObject({ installed: false, signedIn: false });
   });
+
+  it('counts a Windows npm .cmd shim as installed, never "not installed"', () => {
+    // %APPDATA%\npm\aider.cmd is where a Windows `npm i -g aider` lands. The
+    // presence allowlist names the PATHEXT spellings too, so the community
+    // cap reports installed with unknown sign-in — an honest "installed but
+    // unverifiable here", not a gap that would send the user reinstalling.
+    mkdirSync(join(home, 'AppData', 'Roaming', 'npm'), { recursive: true });
+    writeFileSync(join(home, 'AppData', 'Roaming', 'npm', 'aider.cmd'), '@echo off\r\n');
+    const reply = localProbe(runFn(() => ({ status: 0 })), home);
+    expect(reply.lanes['aider']).toMatchObject({ installed: true, signedIn: 'unknown' });
+    expect(reply.lanes['aider']!.reason).toBeUndefined();
+  });
 });
 
 describe('phm nodes doctor', () => {

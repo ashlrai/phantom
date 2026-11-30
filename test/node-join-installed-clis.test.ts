@@ -97,6 +97,26 @@ describe('installedAgentClis', () => {
     expect(installedAgentClis({ home, platform: 'win32', execPath: '/nonexistent/node',
       executable: path => path === expected })).toEqual([cap]);
   });
+
+  it('finds Windows installs at the npm, Scoop, WinGet and Chocolatey locations with PATHEXT spellings', () => {
+    // A Windows npm global install drops `aider`, `aider.cmd` and `aider.ps1`
+    // in %APPDATA%\npm — none of which the POSIX allowlist ever named, so an
+    // installed CLI read as absent. The presence probe counts every
+    // executable spelling; only the exact path matters, never a PATH lookup.
+    const deps = { home: '/c/Users/dev', execPath: '/nonexistent/node' };
+    expect(installedAgentClis({ ...deps, executable: path => path === '/c/Users/dev/AppData/Roaming/npm/aider.cmd' }))
+      .toEqual(['aider']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/c/Users/dev/AppData/Roaming/npm/gemini.ps1' }))
+      .toEqual(['gemini']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/c/Users/dev/scoop/shims/goose.exe' }))
+      .toEqual(['goose']);
+    expect(installedAgentClis({ ...deps, executable: path => path === '/c/Users/dev/AppData/Local/Microsoft/WinGet/Links/cline.exe' }))
+      .toEqual(['cline']);
+    // Chocolatey's machine-wide bin joins only on Windows; the C:\ literal
+    // self-filters off Windows, so this path never resolves on POSIX CI.
+    expect(installedAgentClis({ ...deps, executable: path => path === 'C:\\ProgramData\\chocolatey\\bin\\copilot.exe' }))
+      .toEqual([]);
+  });
 });
 
 describe('standalone join installed-CLI candidates', () => {

@@ -2854,22 +2854,32 @@ See [node admission](docs/NODES.md#small-mac-enrollment-and-admission).
 `resolveProviderBinary(provider, deps?) => string | null`, the single absolute
 allowlist resolver (no `PATH` lookup), plus `COMMUNITY_CLI_CANDIDATES`,
 `installedAgentClis(deps?) => string[]`, the bare join's
-installed-community-CLI probe (file presence at the same allowlist only — no
+installed-community-CLI probe (file presence only — no
 execution, sign-in check or credential read), and `unverifiedCliCaps(caps,
 deps?) => string[]`, the explicit `--caps` honesty check naming advertised
 caps whose agent CLI — or provider-suffixed pack cap (`pack:codex-file`,
 `pack:claude-worktree`, the `-file`/`-worktree` packs the bridge generates for
 codex/claude lanes) — has no binary at the allowlist; other `pack:*` names are
-runner-declared and unchecked. The allowlist covers macOS and
+runner-declared and unchecked. Provider caps check the exec allowlist Phantom
+spawns; community caps check the wider presence allowlist (Windows install
+roots and PATHEXT spellings included). The allowlist covers macOS and
 user-level locations first, then version-manager shims and Linux system
 locations (`/usr/bin`, `/bin`, `/snap/bin`); appended locations only resolve
-when nothing earlier exists. `provider-binary.ts` also exports
+when nothing earlier exists. Presence probes resolve through
+`installedBinaryCandidates(name, deps?)`, the exec allowlist plus the Windows
+install roots (`%APPDATA%\npm`, `%LOCALAPPDATA%\pnpm`, WinGet Links, Scoop
+shims, `C:\ProgramData\chocolatey\bin`) and PATHEXT spellings (`''`, `.exe`,
+`.cmd`, `.bat`, `.ps1`) — a `.cmd` shim counts as installed even though
+`spawn(shell:false)` cannot run it, so presence answers never widen what
+Phantom executes. `provider-binary.ts` also exports
 `PROVIDER_LOGIN_COMMANDS`, the login command each sign-in-probed provider's
 own CLI documents. `worker.ts` adds
 `probeProviderBinaries(run?, deps?) => ProviderBinaries`,
 `probeProviderStates(run?, deps?) => ProviderProbe[]` — the same exit-code-only
 sign-in probe kept per provider (`signIn` `ok`/`failed`/`unknown`/`absent`,
-`binary` the resolved path or null) so the bare `phm node join` reply can name
+`binary` the resolved path or null; `absent` means no binary at any allowlisted
+install location, while a CLI found only at a presence location — e.g. a
+Windows shim — reports `unknown` so the bare `phm node join` reply can name
 an installed CLI whose sign-in check did not pass —
 `classifyRunnerReply(code, fenced, stdout)`, `PACK_FAILURE_LIMIT` (2), and an
 optional third `binaryDeps` argument to `probeNodeLanes`. `NodeRunnerRequest` gains
