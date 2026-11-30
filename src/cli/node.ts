@@ -167,7 +167,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
       return 2;
     }
     const doInit = count('--init') === 1;
-    const { initLocalLaneConfig, localLanePlan, localLaneConfigPath } = await import('../core/drive/nodes/local-model-caps.js');
+    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath } = await import('../core/drive/nodes/local-model-caps.js');
     // --init writes the starter config first, then the same probe reports the
     // plan it produces — one command takes a local-model machine from "no
     // config" to "here is the model and caps you now advertise".
@@ -187,7 +187,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     console.log(`config: ${probe.config ? `enabled=${probe.config.enabled}` : probe.configError ? `invalid (${probe.configError})` : `absent (${configPath})`}`);
     console.log(`ram: ${(p.ramBytes / 1024 ** 3).toFixed(0)} GB, envelope ${(p.budgetBytes / 1024 ** 3).toFixed(1)} GB`);
     if (p.model) console.log(`model: ${p.model.id} (${p.model.repo}) ctx=${p.model.servedContext} tiers=${p.model.tiers.join('+') || 'none'} slots=${p.slots}`);
-    console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}` : ''}`);
+    console.log(`caps: ${p.suggestedCaps || 'none'}${p.backoff ? ` — held: ${p.backoffReason}${localLaneInitHint(probe)}` : ''}`);
     for (const r of p.rejected) console.log(`  rejected ${r.id}: ${r.reason}`);
     return init?.status === 'error' ? 1 : 0;
   }

@@ -129,3 +129,13 @@ export function probeLocalLanePlan(deps: LocalLaneProbeDeps = {}): LocalLaneProb
 export function probeLocalModelCaps(deps: LocalLaneProbeDeps = {}): string[] {
   return probeLocalLanePlan(deps)?.plan.caps ?? [];
 }
+
+/** Suffix `phm node lanes` appends to a held reason: an absent local-lanes.json
+ * is the one disabled case `--init` fixes outright (it never overwrites), so
+ * name the command; a present-but-disabled or malformed file still needs the
+ * hand edit the reason already spells out. */
+export function localLaneInitHint(probe: Pick<LocalLaneProbe, 'config' | 'configError' | 'plan'>): string {
+  return probe.plan.backoff === 'disabled' && probe.config === null && probe.configError === null
+    ? ' — or run: phm node lanes --init'
+    : '';
+}
