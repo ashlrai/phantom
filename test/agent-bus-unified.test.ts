@@ -2295,6 +2295,18 @@ describe('label posts on the one bus store', () => {
     expect(raw).toMatchObject({ status: 'ok', messages: [] });
   });
 
+  it('refuses the transport dead-letter sink under any casing', async () => {
+    const options = setup();
+    register(options, 'atlas');
+    // bus.dead-letter belongs to the router's letter sink: agent mail there
+    // would list as a dead letter it never was.
+    for (const to of ['bus.dead-letter', 'Bus.Dead-Letter', 'BUS.DEAD-LETTER']) {
+      expect(await postLabelMessage({ from: 'atlas', to, text: 'x' }, options)).toMatchObject({ status: 'invalid' });
+    }
+    const raw = listBusInboxAfter(0, 10, options);
+    expect(raw).toMatchObject({ status: 'ok', messages: [] });
+  });
+
   it('reaches an identity inbox and wake queue when the label is one of its labels', async () => {
     const options = setup();
     register(options, 'atlas');
