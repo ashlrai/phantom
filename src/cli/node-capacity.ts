@@ -183,11 +183,12 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     }));
     const costs = await readRouteFile('--costs', costsPath), jobs = await readRouteFile('--jobs', jobsPath);
     if (!Array.isArray(costs) || !costs.every(c => record(c) && typeof c.provider === 'string' && typeof c.model === 'string' &&
-        typeof c.harness === 'string' && typeof c.tokensPerJob === 'number' && typeof c.minutesPerJob === 'number')) {
+        typeof c.harness === 'string' && Number.isFinite(c.tokensPerJob) && Number.isFinite(c.minutesPerJob))) {
       throw new Error('--costs must be an array of {provider, model, harness, tokensPerJob, minutesPerJob, local?}');
     }
     if (!Array.isArray(jobs) || !jobs.every(j => record(j) && typeof j.id === 'string' &&
-        (j.providers === undefined || strings(j.providers)) && (j.models === undefined || strings(j.models)))) {
+        (j.providers === undefined || strings(j.providers)) && (j.models === undefined || strings(j.models)) &&
+        (j.tokenWeight === undefined || Number.isFinite(j.tokenWeight)))) {
       throw new Error('--jobs must be an array of {id, providers?, models?, tokenWeight?}');
     }
     const outcomesPath = flagValues(args, '--outcomes')[0];
