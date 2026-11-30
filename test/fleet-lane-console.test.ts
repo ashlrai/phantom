@@ -567,7 +567,7 @@ describe('getFleetLaneSnapshot (fixture)', () => {
     const usagePath = join(dir, 'usage-readings.log');
     const resetAt = new Date(ANCHOR.getTime() + resetOffsetMs).toISOString();
     await writeFile(usagePath, JSON.stringify({
-      pool: 'grok-ultra', pctUsed: 100, resetAt,
+      pool: 'grok-ultra', pctUsed: 100, resetAt, burnRatePctPerHour: 5, projected100At: resetAt,
       observedAt: new Date(ANCHOR.getTime() - 60_000).toISOString(),
       staleAfter: new Date(ANCHOR.getTime() + 60_000).toISOString(),
     }));
@@ -579,7 +579,11 @@ describe('getFleetLaneSnapshot (fixture)', () => {
       queueDir: dir, budgetsDir: join(scratch, 'budgets'), usageLogPaths: [usagePath], now: () => ANCHOR, starvedStateDir: scratch,
     });
     expect(snapshot.lanes.find(lane => lane.lane === 'grok-ultra')).toMatchObject({
-      credit: { remainingPct, resetAt, state: remainingPct === null ? 'unknown' : 'observed' },
+      credit: {
+        remainingPct, resetAt, state: remainingPct === null ? 'unknown' : 'observed',
+        burnPerHour: resetOffsetMs > 0 ? 5 : null,
+        projectedExhaustionAt: resetOffsetMs > 0 ? resetAt : null,
+      },
       health: { state },
     });
   });
