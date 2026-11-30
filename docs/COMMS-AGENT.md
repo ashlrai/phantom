@@ -69,6 +69,13 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   record has landed; a send-log store failure cannot rewrite a completed
   send into a resend. The log stores a Phantom Secrets handle (`phm_…`) when
   one was named, never a credential value.
+- The `sent` draft record is the only per-reply delivery evidence a later
+  pass dedupes on, so a pass refuses fresh delivery attempts while
+  `drafts.jsonl` has unreadable rows — partial coverage can never prove a
+  reply was not already sent. A verified `sent` mark still resolves its
+  message without resending; a refused reply stays pending and retries on
+  the next pass once the journal reads clean, and `status`'s `skipped.drafts`
+  count names the damaged rows behind the refusals.
 - A raw credential is refused.
 
 ## Commands
