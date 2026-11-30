@@ -1554,12 +1554,6 @@ re-queued job's wait restarts at its re-arrival rather than its first-ever
 enqueue. The lane report replays dated queue events in timestamp order, using
 ledger order for equal timestamps. It is `null` when there are no waiting jobs,
 the queue or metrics are unavailable, or any waiting job's arrival is unevidenced — including silent
-requeues (deferred launches, released batches) that leave no ledger row. The
-enqueue. It is `null` when there are no waiting jobs, the queue or metrics are
-enqueue. The lane counts and Leader board replay dated queue events in
-timestamp order, using ledger order for equal timestamps. It is `null`
-when there are no waiting jobs, the queue or metrics are
-unavailable, or any waiting job's arrival is unevidenced — including silent
 requeues (deferred launches, released batches) that leave no ledger row.
 A departure or retry with a missing or unreadable timestamp clears the
 previous wait. A later dated arrival establishes a new wait. These waits
@@ -1895,19 +1889,12 @@ The expiring-quota rerouter requires a valid configured target for a lane.
 A valid lower `effective_target` from the same dispatcher snapshot tightens
 the launch limit. An absent, invalid or higher ceiling leaves the configured
 target in effect.
+
 Live queue eligibility and expiring-capacity reroutes require a fresh admitting
 dispatcher snapshot. When its admission record carries `ts`, it must match the
 snapshot's `last_tick`. A mismatch leaves the ready queue and reroute journal
 untouched. Older records that omit the admission timestamp still use
 `last_tick` for freshness.
-Expiring-capacity queue reroutes require an admitting dispatcher snapshot.
-When its admission record carries `ts`, it must match the snapshot's
-`last_tick`. A mismatch leaves the ready queue and reroute journal untouched.
-Legacy admission records without `ts` remain usable.
-Live queue eligibility and expiring-quota reroutes require a fresh dispatcher
-snapshot that permits admission. When the admission record supplies a
-timestamp, it must match the snapshot's `last_tick`. Older records that omit
-the admission timestamp still use `last_tick` for freshness.
 
 ## Is each pool fed?
 
