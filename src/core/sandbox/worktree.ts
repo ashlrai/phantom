@@ -475,7 +475,7 @@ function gitRun(cwd: string, args: string[]): string {
     timeout: GIT_TIMEOUT,
     stdio: 'pipe',
     encoding: 'utf8',
-  })).trim();
+  }), cwd).trim();
 }
 
 /** Run a git command, returning null on any error (never throws). */

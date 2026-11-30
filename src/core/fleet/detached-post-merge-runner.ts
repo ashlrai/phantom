@@ -170,7 +170,7 @@ function nowIso(now: () => Date): string | null {
 
 function git(cwd: string, args: readonly string[]): GitResult {
   try {
-    const observe = observeGit('detached-post-merge', args);
+    const observe = observeGit('detached-post-merge', args, cwd);
     const run = spawnSync('git', ['-C', cwd, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],

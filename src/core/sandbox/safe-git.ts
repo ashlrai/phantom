@@ -363,7 +363,7 @@ function collect(max: number): { push(chunk: Buffer): boolean; text(): string } 
 /** Run one hardened git call (async). Throws SafeGitError only for refusals before spawning. */
 export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
   const { file, args, env } = safeGitCommand(opts);
-  const observe = observeGit('safe-git', opts.args);
+  const observe = observeGit('safe-git', opts.args, opts.workTree);
   const max = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
   return new Promise((resolvePromise) => {
     // Own process group on POSIX, so a kill reaches git's remote helpers and
@@ -427,7 +427,7 @@ export function runSafeGit(opts: SafeGitOptions): Promise<SafeGitResult> {
 /** Run one hardened git call synchronously (for callers already on a sync path). */
 export function runSafeGitSync(opts: SafeGitOptions): SafeGitResult {
   const { file, args, env } = safeGitCommand(opts);
-  const observe = observeGit('safe-git', opts.args);
+  const observe = observeGit('safe-git', opts.args, opts.workTree);
   const max = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
   const result = spawnSync(file, args, {
     cwd: opts.workTree,
