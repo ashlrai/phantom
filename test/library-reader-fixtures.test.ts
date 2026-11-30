@@ -18,7 +18,7 @@ const empty: LibrarySources = {
   leaderFiles: async () => [],
   attachments: async () => ({ state: 'ok', items: [] }),
   memory: async () => [],
-  handoffs: async () => ({ state: 'absent', handoffs: [] }),
+  handoffs: async () => ({ state: 'absent', handoffs: [], matched: 0, omitted: 0 }),
   bus: () => ({ status: 'ok', messages: [], nextCursor: 0 }),
   agentMemory: async () => [],
 };
@@ -26,7 +26,7 @@ const full: LibrarySources = {
   leaderFiles: async () => [{ name: 'VISION.md', size: 20, modifiedAt: '2026-11-17T11:00:00.000Z', preview: 'Ship safely' }],
   attachments: async () => ({ state: 'ok', items: [{ name: '0123456789abcdef.png', bytes: 16, type: 'image/png', modifiedAt: '2026-11-17T09:00:00.000Z' }] }),
   memory: async () => [{ id: 'fact-1', kind: 'fact', source: 'cos', updated: '2026-11-17T10:00:00.000Z', text: 'Use plain words' }],
-  handoffs: async () => ({ state: 'complete', handoffs: [{ folder: 'review', name: 'NOTES.md', size: 10, modifiedAt: '2026-11-17T08:00:00.000Z', preview: 'Ready for review' }] }),
+  handoffs: async () => ({ state: 'complete', handoffs: [{ folder: 'review', name: 'NOTES.md', size: 10, modifiedAt: '2026-11-17T08:00:00.000Z', preview: 'Ready for review' }], matched: 1, omitted: 0 }),
   bus: after => ({ status: 'ok', nextCursor: 7, messages: after ? [] : [{ cursor: 7, receivedAt: Date.parse(asOf),
     envelope: { id: 'msg-7', from: 'claude-3', to: 'leader', priority: 'P2', ttl: 1000, body: 'Reviewed context' } }] }),
   agentMemory: async () => [],
@@ -124,7 +124,7 @@ describe('readLibraryItem and phm library show', () => {
   it('lists rows in text with unknown owner and size spelled out', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const read = () => readLibrary({ kind: 'context' }, deps({ ...full, handoffs: async () => ({ state: 'complete', handoffs: [
-      { folder: 'review', name: 'NOTES.md', size: Number.NaN, modifiedAt: asOf, preview: 'Ready' }] }) }));
+      { folder: 'review', name: 'NOTES.md', size: Number.NaN, modifiedAt: asOf, preview: 'Ready' }], matched: 1, omitted: 0 }) }));
     expect(await cmdLibrary(['--kind', 'context'], { read })).toBe(0);
     expect(String(log.mock.calls[0]![0])).toContain('by unknown · 2026-11-17T12:00:00.000Z · size unknown');
   });

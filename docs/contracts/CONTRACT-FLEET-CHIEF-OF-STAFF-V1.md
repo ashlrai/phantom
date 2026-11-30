@@ -67,8 +67,8 @@ bounded by the snapshot: 200 ordered/retired jobs, 64 lane targets/injections,
 ## CLI capture
 
 ```sh
-npm run dev -- fleet chief-of-staff --snapshot snapshot.json --json
-npm run dev -- fleet chief-of-staff --snapshot auto --brief
+npx tsx src/cli/index.ts fleet chief-of-staff --snapshot snapshot.json --json
+npx tsx src/cli/index.ts fleet chief-of-staff --snapshot auto --brief
 ```
 
 Auto (the default) reads below `ASHLR_RUNS_DIR`, otherwise `~/.ashlr-runs`:

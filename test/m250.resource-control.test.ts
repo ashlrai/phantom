@@ -32,6 +32,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import '../src/core/fabric/gateway.js';
 
 // ---------------------------------------------------------------------------
 // Environment isolation + module reset between tests to avoid cache bleed
@@ -48,8 +49,8 @@ let origMoonshotApiKey: string | undefined;
 const FAKE_NIM_API_KEY = 'm250-fake-nim-credential';
 
 beforeEach(() => {
-  tmpHome = realpathSync(mkdtempSync(join(tmpdir(), 'ashlr-m250-')));
-  mkdirSync(join(tmpHome, '.ashlr', 'fleet'), { recursive: true });
+  tmpHome = realpathSync.native(mkdtempSync(join(tmpdir(), 'ashlr-m250-')));
+  mkdirSync(join(tmpHome, '.ashlr'));
   mkdirSync(join(tmpHome, '.claude'), { recursive: true });
   origHome = process.env['HOME'];
   origAshlrHome = process.env['ASHLR_HOME'];
@@ -89,21 +90,23 @@ afterEach(() => {
 
 import type { CodexSessionUsage, CodexSessionWindow } from '../src/core/fleet/codex-session-usage.js';
 
-function mockCodexSession(primary: CodexSessionWindow | null, secondary: CodexSessionWindow | null = null): void {
+function mockCodexSession(primary: CodexSessionWindow | null, secondary: CodexSessionWindow | null = null) {
   const usage: CodexSessionUsage = {
     accountId: 'codex-personal', slot: 'secondary', observedAt: new Date().toISOString(),
     planType: 'pro', limitId: 'codex', limitName: null, rateLimitReachedType: null,
     spendControlReached: null, individualLimit: null, model: null, originator: null,
     cliVersion: null, primary, secondary, credits: null,
   };
+  const collect = vi.fn((options) => {
+    expect(options.env.CODEX_HOME).toBe(join(tmpHome, '.codex'));
+    expect(options.env.CODEX_HOME_ALT).toBe(join(tmpHome, '.codex-2'));
+    return primary ? [usage] : [];
+  });
   vi.doMock('../src/core/fleet/codex-session-usage.js', async (importOriginal) => ({
     ...await importOriginal<typeof import('../src/core/fleet/codex-session-usage.js')>(),
-    collectCodexSessionUsages: vi.fn((options) => {
-      expect(options.env.CODEX_HOME).toBe(join(tmpHome, '.codex-2'));
-      expect(options.env.CODEX_HOME_ALT).toBe(join(tmpHome, '.codex-2'));
-      return primary ? [usage] : [];
-    }),
+    collectCodexSessionUsages: collect,
   }));
+  return collect;
 }
 
 function writeStatsCache(
@@ -461,7 +464,7 @@ describe('M250 ResourceMonitor — operator resource overrides', () => {
 
 describe('M250 ResourceMonitor — Codex delegation', () => {
   it('maps usedPercent=45 → open', async () => {
-    mockCodexSession({ usedPercent: 45, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 });
+    const collect = mockCodexSession({ usedPercent: 45, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 });
     vi.doMock('../src/core/observability/codex-source.js', () => ({
       readCodexRateLimits: vi.fn().mockReturnValue({
         primary: { usedPercent: 45, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 },
@@ -473,6 +476,12 @@ describe('M250 ResourceMonitor — Codex delegation', () => {
 
     const state = await getBackendResourceState('codex', baseCfg());
 
+    expect(collect, 'resource monitor must reach the personal Codex reader').toHaveBeenCalledWith(
+      expect.objectContaining({ env: {
+        CODEX_HOME: join(tmpHome, '.codex'),
+        CODEX_HOME_ALT: join(tmpHome, '.codex-2'),
+      } }),
+    );
     expect(state.backend).toBe('codex');
     expect(state.availability).toBe('open');
     expect(state.usedPct).toBe(45);
@@ -480,6 +489,19 @@ describe('M250 ResourceMonitor — Codex delegation', () => {
     expect(state.resetsAt).toBeGreaterThan(0);
     expect(state.costPerMTokenOut).toBe(0);
   });
+
+  it.each(process.platform === 'win32' ? ['.codex', '.CODEX', '.codex.'] : ['.codex'])(
+    'refuses to read the retired Codex home %s',
+    async (dir) => {
+      process.env['CODEX_HOME_ALT'] = join(tmpHome, dir);
+      mockCodexSession({ usedPercent: 45, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 });
+      const { collectCodexSessionUsages } = await import('../src/core/fleet/codex-session-usage.js');
+      const { getBackendResourceState } = await import('../src/core/fabric/resource-monitor.js');
+
+      expect((await getBackendResourceState('codex', baseCfg())).availability).toBe('unknown');
+      expect(collectCodexSessionUsages).not.toHaveBeenCalled();
+    },
+  );
 
   it('maps usedPercent=95 → near', async () => {
     mockCodexSession({ usedPercent: 95, windowMinutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 1800 });
@@ -1049,7 +1071,7 @@ describe('M252 Gateway — resource-aware demote', () => {
 
     const decision = await decide(item, cfg);
 
-    expect(base.tier).toBe('frontier');
+    expect(base.tier, base.reason).toBe('frontier');
     expect(base.reason).toContain('frontier: generated capture proposal repair');
     expect(decision.backend).toBe(alternate);
     expect(decision.demotedFrom).toBe(base.backend);
@@ -1315,11 +1337,11 @@ describe('M252 Gateway — V3.10 autonomy subscription gate', () => {
     expect(decision.trace.some((t) => t.stage === 'subscriptionThrottle')).toBe(true);
   });
 
-  it('balanced budget: a fresh claude reading above the 70% five-hour ceiling is throttled', async () => {
+  it('allows fresh Claude headroom by default and enforces an explicitly configured 70% five-hour ceiling', async () => {
     vi.doMock('../src/core/observability/codex-source.js', () => ({
       readCodexRateLimits: vi.fn().mockReturnValue(null),
     }));
-    const { writeCapacitySnapshot } = await import('../src/core/routing/budget-store.js');
+    const { updateBudgetPolicy, writeCapacitySnapshot } = await import('../src/core/routing/budget-store.js');
     const now = new Date();
     writeCapacitySnapshot([{
       seatId: 'claude',
@@ -1336,6 +1358,8 @@ describe('M252 Gateway — V3.10 autonomy subscription gate', () => {
       observedAt: now.toISOString(),
       spentTodayUsd: null,
     }], now);
+    expect((await decideHardItemOn('claude')).reason).toMatch(/^frontier:/);
+    updateBudgetPolicy({ seatId: 'claude', policy: { maxSessionWindowPercent: 70 } });
     const decision = await decideHardItemOn('claude');
     expect(decision.reason).toMatch(/^throttled: subscription window/);
     expect(decision.reason).toContain('balanced budget');

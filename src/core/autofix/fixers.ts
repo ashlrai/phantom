@@ -7,17 +7,16 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { alreadyRecorded, ledgerLine, scrubText } from './guard.js';
+import { ledgerLine, planOrSkip, safeReportToken, scrubText, securityReportsDir, skipIfRecorded } from './guard.js';
 import type { FixContext } from './launchd.js';
 import {
-  AUDIT_REPO, AUDIT_WORKFLOW, LOAD_PER_CPU, NICE_BATCH, NICE_NORMAL, PINNED_NAMES, RELEASE_LABEL,
-  type LaneLease, type LaneView, type LedgerLine, type PinnedFile, type Proc, type ReleaseDraft,
+  AUDIT_REPO, AUDIT_WORKFLOW, LANE_RE, LOAD_PER_CPU, NICE_BATCH, NICE_NORMAL, PINNED_NAMES, RELEASE_LABEL, SHA_RE,
+  isAutofixRecord, type FixerId, type LaneLease, type LaneView, type LedgerLine, type PinnedFile, type Proc,
+  type ReleaseDraft,
 } from './types.js';
 
 const TAG_RE = /v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)/;
 const TAG_EXACT = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
-const SHA_RE = /^[0-9a-f]{40}$/;
-const LANE_RE = /^[a-z][a-z0-9-]{1,30}$/;
 const LEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 const INTERACTIVE = new Set([
@@ -31,10 +30,12 @@ const BATCH = new Set([
   'biomesyncd', 'replayd', 'suggestd', 'cloudd', 'bird', 'restock.py', 'batch-launch.sh',
 ]);
 
-export function isPinnedName(name: string): boolean {
-  return (PINNED_NAMES as readonly string[]).includes(name)
-    || name.endsWith('.sb')
-    || name.includes('sandbox-profile');
+export function isSandboxProfileName(name: string): boolean {
+  return name.endsWith('.sb') || name.includes('sandbox-profile');
+}
+
+function isPinnedName(name: string): boolean {
+  return (PINNED_NAMES as readonly string[]).includes(name) || isSandboxProfileName(name);
 }
 
 export function sha256Hex(bytes: string): string {
@@ -42,7 +43,7 @@ export function sha256Hex(bytes: string): string {
 }
 
 /** The autorun log names this tag sha on the audit-absent line or the few lines above it. */
-export function auditAbsentForSha(log: string, sha: string): boolean {
+function auditAbsentForSha(log: string, sha: string): boolean {
   if (!SHA_RE.test(sha)) return false;
   const prefix = sha.slice(0, 12);
   const lines = log.split('\n');
@@ -55,13 +56,11 @@ export function auditAbsentForSha(log: string, sha: string): boolean {
 }
 
 export function tagOf(text: string): string | null {
-  const match = TAG_RE.exec(text);
-  return match && TAG_EXACT.test(match[0]) ? match[0] : null;
+  return TAG_RE.exec(text)?.[0] ?? null;
 }
 
 function semver(tag: string): [number, number, number] | null {
-  const match = TAG_EXACT.exec(tag);
-  if (!match) return null;
+  if (!TAG_EXACT.test(tag)) return null;
   const parts = tag.slice(1).split('.').map(Number);
   if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return null;
   return [parts[0]!, parts[1]!, parts[2]!];
@@ -79,7 +78,7 @@ export function newerReleasePublished(tag: string, releases: readonly ReleaseDra
   const mine = semver(tag);
   if (!mine) return false;
   return releases.some((release) => {
-    if (release.draft || !TAG_EXACT.test(release.tag)) return false;
+    if (release.draft) return false;
     const other = semver(release.tag);
     return other !== null && semverCmp(other, mine) > 0;
   });
@@ -88,34 +87,34 @@ export function newerReleasePublished(tag: string, releases: readonly ReleaseDra
 export function laneTargetFromSlots(text: string | null, lane: string): number | null {
   if (!text || !LANE_RE.test(lane)) return null;
   try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    const body = parsed.lanes && typeof parsed.lanes === 'object' && !Array.isArray(parsed.lanes)
-      ? parsed.lanes as Record<string, unknown>
-      : parsed;
+    const parsed = JSON.parse(text) as unknown;
+    if (!isAutofixRecord(parsed)) return null;
+    const body = isAutofixRecord(parsed.lanes) ? parsed.lanes : parsed;
     const row = body[lane];
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
-    const target = (row as { target?: unknown }).target;
+    if (!isAutofixRecord(row)) return null;
+    const target = row.target;
     return typeof target === 'number' && Number.isInteger(target) && target >= 0 ? target : null;
   } catch {
     return null;
   }
 }
 
-export function stuckDrafts(releases: readonly ReleaseDraft[], attestShas: readonly string[], nowMs: number, olderThanMin: number): ReleaseDraft[] {
-  const attested = new Set(attestShas);
-  const minAge = olderThanMin * 60_000;
-  return releases.filter((release) => release.draft
-    && release.assetCount === 0
-    && TAG_EXACT.test(release.tag)
-    && SHA_RE.test(release.sha)
-    && attested.has(release.sha)
-    && nowMs - release.createdAtMs > minAge);
-}
-
-function recordedOr(ctx: FixContext, line: LedgerLine): LedgerLine {
-  const prior = alreadyRecorded(ctx.ledger, line);
-  if (prior) return ledgerLine(line.ts, line.fixer, line.target, line.action, line.before, prior.after, 'skipped');
-  return line;
+function runGuardedExec(
+  ctx: FixContext,
+  ts: string,
+  fixer: FixerId,
+  target: string,
+  action: string,
+  before: unknown,
+  after: unknown,
+  argv: readonly string[],
+): LedgerLine {
+  const plan = planOrSkip(ctx, ts, fixer, target, action, before, after);
+  if (plan.done) return plan.line;
+  const result = ctx.host.exec(argv);
+  return result.code === 0
+    ? plan.planned
+    : ledgerLine(ts, fixer, target, action, before, { code: result.code }, 'failed');
 }
 
 export function fixReleaseStuckDraft(release: ReleaseDraft, log: string, ctx: FixContext): LedgerLine[] {
@@ -123,52 +122,23 @@ export function fixReleaseStuckDraft(release: ReleaseDraft, log: string, ctx: Fi
   const target = `${release.tag}#${release.id}`;
   const before = { id: release.id, tag: release.tag, sha: release.sha, assetCount: release.assetCount };
   const kick = `gui/${ctx.host.uid()}/${RELEASE_LABEL}`;
-  const kickLine = ledgerLine(ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { kicked: kick }, ctx.dryRun ? 'dry-run' : 'applied');
-  const lines: LedgerLine[] = [];
-  if (ctx.dryRun) lines.push(kickLine);
-  else {
-    const done = recordedOr(ctx, kickLine);
-    if (done.result === 'skipped') lines.push(done);
-    else {
-      const result = ctx.host.exec(['launchctl', 'kickstart', kick]);
-      lines.push(result.code === 0
-        ? kickLine
-        : ledgerLine(ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { code: result.code }, 'failed'));
-    }
-  }
+  const lines: LedgerLine[] = [
+    runGuardedExec(ctx, ts, 'release-stuck-draft', target, 'kickstart-release-autorun', before, { kicked: kick }, ['launchctl', 'kickstart', kick]),
+  ];
   if (!auditAbsentForSha(log, release.sha)) return lines;
-  const auditBefore = { tag: release.tag, sha: release.sha };
-  const auditLine = ledgerLine(ts, 'release-stuck-draft', release.tag, 'dispatch-dependency-audit', auditBefore, {
-    workflow: AUDIT_WORKFLOW, ref: release.tag,
-  }, ctx.dryRun ? 'dry-run' : 'applied');
-  if (ctx.dryRun) {
-    lines.push(auditLine);
-    return lines;
-  }
-  const auditDone = recordedOr(ctx, auditLine);
-  if (auditDone.result === 'skipped') {
-    lines.push(auditDone);
-    return lines;
-  }
-  const argv = ['gh', 'workflow', 'run', AUDIT_WORKFLOW, '--repo', AUDIT_REPO, '--ref', release.tag] as const;
-  const dispatched = ctx.host.exec(argv);
-  lines.push(dispatched.code === 0
-    ? auditLine
-    : ledgerLine(ts, 'release-stuck-draft', release.tag, 'dispatch-dependency-audit', auditBefore, { code: dispatched.code }, 'failed'));
+  lines.push(runGuardedExec(
+    ctx, ts, 'release-stuck-draft', release.tag, 'dispatch-dependency-audit',
+    { tag: release.tag, sha: release.sha },
+    { workflow: AUDIT_WORKFLOW, ref: release.tag },
+    ['gh', 'workflow', 'run', AUDIT_WORKFLOW, '--repo', AUDIT_REPO, '--ref', release.tag],
+  ));
   return lines;
 }
 
-export function leaseIsStale(lease: LaneLease, nowMs: number, stuckMs: number): boolean {
+function leaseIsStale(lease: LaneLease, nowMs: number, stuckMs: number): boolean {
   if (!LEASE_RE.test(lease.id)) return false;
   if (lease.expiresAtMs !== null && lease.expiresAtMs <= nowMs) return true;
   return lease.expiresAtMs === null && !lease.manifestPresent && nowMs - lease.mtimeMs >= stuckMs;
-}
-
-export function laneIsStuck(lane: LaneView, nowMs: number, stuckMs: number): boolean {
-  if (!LANE_RE.test(lane.lane)) return false;
-  if (lane.leases.some((lease) => leaseIsStale(lease, nowMs, stuckMs))) return true;
-  if (lane.running <= 0) return false;
-  return lane.lastProgressAtMs === null || nowMs - lane.lastProgressAtMs >= stuckMs;
 }
 
 export async function fixStuckLane(lane: LaneView, ctx: FixContext, stuckMs: number): Promise<LedgerLine[]> {
@@ -184,18 +154,13 @@ export async function fixStuckLane(lane: LaneView, ctx: FixContext, stuckMs: num
       lines.push(ledgerLine(ts, 'stuck-lane', lease.id, action, before, { reaped: false }, 'skipped'));
       continue;
     }
-    if (ctx.dryRun) {
-      lines.push(ledgerLine(ts, 'stuck-lane', lease.id, action, before, { reaped: true }, 'dry-run'));
-      continue;
-    }
-    const planned = ledgerLine(ts, 'stuck-lane', lease.id, action, before, { reaped: true }, 'applied');
-    const prior = alreadyRecorded(ctx.ledger, planned);
-    if (prior) {
-      lines.push(ledgerLine(ts, 'stuck-lane', lease.id, action, before, prior.after, 'skipped'));
+    const plan = planOrSkip(ctx, ts, 'stuck-lane', lease.id, action, before, { reaped: true });
+    if (plan.done) {
+      lines.push(plan.line);
       continue;
     }
     ctx.host.unlink(path);
-    lines.push(planned);
+    lines.push(plan.planned);
   }
   const before = {
     lane: lane.lane,
@@ -204,14 +169,9 @@ export async function fixStuckLane(lane: LaneView, ctx: FixContext, stuckMs: num
     stale: stale.map((lease) => lease.id),
   };
   const action = 'restart-lane-pool';
-  if (ctx.dryRun) {
-    lines.push(ledgerLine(ts, 'stuck-lane', lane.lane, action, before, { restarted: true }, 'dry-run'));
-    return lines;
-  }
-  const planned = ledgerLine(ts, 'stuck-lane', lane.lane, action, before, { restarted: true }, 'applied');
-  const prior = alreadyRecorded(ctx.ledger, planned);
-  if (prior) {
-    lines.push(ledgerLine(ts, 'stuck-lane', lane.lane, action, before, prior.after, 'skipped'));
+  const plan = planOrSkip(ctx, ts, 'stuck-lane', lane.lane, action, before, { restarted: true });
+  if (plan.done) {
+    lines.push(plan.line);
     return lines;
   }
   try {
@@ -230,16 +190,20 @@ function commBase(comm: string): string {
   return base.toLowerCase();
 }
 
-export function loadBlocks(proc: Proc): 'kernel' | 'dispatchd' | 'interactive' | null {
-  if (proc.pid <= 1) return 'kernel';
-  const base = commBase(proc.comm);
-  if (proc.dispatchdOwned || base === 'dispatchd' || base === 'dispatchd.py') return 'dispatchd';
-  if (KERNEL.has(base) || base.startsWith('[') || (proc.uid === 0 && base.startsWith('kernel'))) return 'kernel';
-  if (INTERACTIVE.has(base)) return 'interactive';
-  return null;
+export function isDispatchdBinary(comm: string): boolean {
+  const base = commBase(comm);
+  return base === 'dispatchd' || base === 'dispatchd.py';
 }
 
-export function niceTarget(proc: Proc): number {
+function isLoadProtected(proc: Proc): boolean {
+  if (proc.pid <= 1) return true;
+  const base = commBase(proc.comm);
+  if (proc.dispatchdOwned || isDispatchdBinary(proc.comm)) return true;
+  if (KERNEL.has(base) || base.startsWith('[') || (proc.uid === 0 && base.startsWith('kernel'))) return true;
+  return INTERACTIVE.has(base);
+}
+
+function niceTarget(proc: Proc): number {
   return BATCH.has(commBase(proc.comm)) ? NICE_BATCH : NICE_NORMAL;
 }
 
@@ -249,26 +213,14 @@ export function fixOutsideLoad(load1: number, ncpu: number, loadPerCpu: number, 
   const ts = ctx.host.now().toISOString();
   const lines: LedgerLine[] = [];
   for (const proc of processes) {
-    const block = loadBlocks(proc);
-    if (block) continue;
+    if (isLoadProtected(proc)) continue;
     const nice = niceTarget(proc);
-    const before = { pid: proc.pid, comm: proc.comm, nice: proc.nice, load1, loadTarget: target };
-    const action = `renice-${nice}`;
     if (proc.nice >= nice) continue;
-    if (ctx.dryRun) {
-      lines.push(ledgerLine(ts, 'outside-load', String(proc.pid), action, before, { nice }, 'dry-run'));
-      continue;
-    }
-    const planned = ledgerLine(ts, 'outside-load', String(proc.pid), action, before, { nice }, 'applied');
-    const prior = alreadyRecorded(ctx.ledger, planned);
-    if (prior) {
-      lines.push(ledgerLine(ts, 'outside-load', String(proc.pid), action, before, prior.after, 'skipped'));
-      continue;
-    }
-    const result = ctx.host.exec(['renice', '-n', String(nice), '-p', String(proc.pid)]);
-    lines.push(result.code === 0
-      ? planned
-      : ledgerLine(ts, 'outside-load', String(proc.pid), action, before, { code: result.code }, 'failed'));
+    const before = { pid: proc.pid, comm: proc.comm, nice: proc.nice, load1, loadTarget: target };
+    lines.push(runGuardedExec(
+      ctx, ts, 'outside-load', String(proc.pid), `renice-${nice}`, before, { nice },
+      ['renice', '-n', String(nice), '-p', String(proc.pid)],
+    ));
   }
   return lines;
 }
@@ -296,14 +248,12 @@ export function reportPinnedHandEdit(file: PinnedFile, ctx: FixContext): LedgerL
     note: 'Hand edit detected on an installed pinned file. Security reviews it. Autofix did not change the file.',
   };
   const line = ledgerLine(ts, 'pinned-hand-edit', file.name, 'security-report', before, { detectOnly: true }, 'detect-only');
-  const prior = alreadyRecorded(ctx.ledger, line);
-  if (prior || ctx.dryRun) {
-    return ctx.dryRun && !prior
-      ? ledgerLine(ts, 'pinned-hand-edit', file.name, 'security-report', before, { detectOnly: true }, 'dry-run')
-      : ledgerLine(ts, 'pinned-hand-edit', file.name, 'security-report', before, prior?.after ?? { detectOnly: true }, prior ? 'skipped' : 'dry-run');
+  const skipped = skipIfRecorded(ctx.ledger, line);
+  if (skipped) return skipped;
+  if (ctx.dryRun) {
+    return ledgerLine(ts, 'pinned-hand-edit', file.name, 'security-report', before, { detectOnly: true }, 'dry-run');
   }
-  const safe = file.name.replace(/[^A-Za-z0-9._-]/g, '_');
-  const path = join(ctx.host.runsDir(), 'ledger', 'autofix-security', `${safe}.json`);
+  const path = join(securityReportsDir(ctx.host.runsDir()), `${safeReportToken(file.name)}.json`);
   ctx.host.writeFile(path, `${JSON.stringify(report, null, 2)}\n`);
   return ledgerLine(ts, 'pinned-hand-edit', file.name, 'security-report', before, { detectOnly: true, report: path }, 'detect-only');
 }

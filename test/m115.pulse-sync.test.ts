@@ -27,13 +27,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { AshlrConfig } from '../src/core/types.js';
 import type { FleetCommand } from '../src/core/integrations/pulse-exporter.js';
+import { PRIVATE_STORAGE_TEST_CONTROL, _setPrivateStorageTestControlForTest } from '../src/core/util/private-storage.js';
+import { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } from './helpers/semantic-private-storage.js';
 
 // ---------------------------------------------------------------------------
 // Module mocks — exporter (network) + four local executors + side modules.
 // Declared BEFORE importing the SUT so vitest hoists them into place.
 // ---------------------------------------------------------------------------
 
-vi.mock('../src/core/integrations/pulse-exporter.js', () => ({
+vi.mock('../src/core/integrations/pulse-exporter.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/core/integrations/pulse-exporter.js')>()),
   exportFleetEvents: vi.fn(async () => ({ ok: true, skipped: false, status: 200, spanCount: 1, detail: 'ok' })),
   shipDepEdges: vi.fn(async () => ({ ok: true, skipped: false, status: 200, spanCount: 1, detail: 'ok' })),
   pollFleetCommands: vi.fn(async () => ({ ok: true, skipped: false, commands: [], status: 200, detail: 'ok' })),
@@ -65,7 +68,8 @@ vi.mock('../src/core/sandbox/audit.js', () => ({
   audit: vi.fn(),
 }));
 
-vi.mock('../src/core/integrations/dep-parser.js', () => ({
+vi.mock('../src/core/integrations/dep-parser.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/core/integrations/dep-parser.js')>()),
   parseRepoDeps: vi.fn(() => ({ repoRef: 'x/y', edges: [] })),
 }));
 
@@ -129,6 +133,10 @@ function queueCommands(commands: FleetCommand[]): void {
 }
 
 beforeEach(() => {
+  if (process.platform === 'win32') {
+    const { runner } = createSemanticPrivateStorageHarness({ systemRoot: trustedWindowsSystemRootForTest() });
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, { runner });
+  }
   vi.clearAllMocks();
   for (const k of PULSE_ENV) delete process.env[k];
   // Restore default mock return values cleared by clearAllMocks().
@@ -142,6 +150,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
+  }
   for (const k of PULSE_ENV) delete process.env[k];
 });
 

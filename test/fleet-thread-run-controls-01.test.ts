@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cmdFleetThreadRun } from '../src/cli/fleet-thread-run.js';
-import { appendBusInbox, type listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
+import { appendBusInbox, type scanBusInbox } from '../src/core/fleet/bus-inbox.js';
 import { runThreadWorker, THREAD_SECTION_END, THREAD_SECTION_START } from '../src/core/fleet/thread-worker-run.js';
 
 let root: string, tmp: string, busRoot: string, snapshot: string, prompt: string, output: string;
@@ -105,19 +105,19 @@ it.each([
   ['NUL cwd', ['--cwd', 'bad\0dir']], ['missing cwd value', ['--cwd']],
   ['duplicate cwd', ['--cwd', '/', '--cwd', '/']],
 ])('rejects %s before reading the bus or creating a prompt', async (_name, flags) => {
-  const list = vi.fn();
+  const scan = vi.fn();
   expect(await cmdFleetThreadRun(args(flags), { root: busRoot },
-    { ...io(), list: list as unknown as typeof listBusInboxAfter })).toBe(2);
-  expect(list).not.toHaveBeenCalled();
+    { ...io(), scan: scan as unknown as typeof scanBusInbox })).toBe(2);
+  expect(scan).not.toHaveBeenCalled();
   await noSideEffects();
 });
 
 it.each(['missing', 'file'])('rejects a cwd that is a %s before reading the bus or creating a prompt', async kind => {
-  const list = vi.fn();
+  const scan = vi.fn();
   const cwd = kind === 'missing' ? join(root, 'missing') : prompt;
   expect(await cmdFleetThreadRun(args(['--cwd', cwd]), { root: busRoot },
-    { ...io(), list: list as unknown as typeof listBusInboxAfter })).toBe(2);
-  expect(list).not.toHaveBeenCalled();
+    { ...io(), scan: scan as unknown as typeof scanBusInbox })).toBe(2);
+  expect(scan).not.toHaveBeenCalled();
   await noSideEffects();
 });
 
@@ -125,10 +125,10 @@ it.each([
   { timeoutMs: 0 }, { timeoutMs: 3600001 }, { timeoutMs: 1.5 }, { timeoutMs: NaN },
   { cwd: 'relative' }, { cwd: '' }, { cwd: 42 as unknown as string },
 ])('rejects invalid API controls %o before reading the bus or creating a prompt', async controls => {
-  const list = vi.fn();
+  const scan = vi.fn();
   expect(await runThreadWorker({ id: 'root', snapshot, prompt, byteBudget: 4096,
     argv: [process.execPath, '-e', markerScript()], ...controls }, { root: busRoot }, io(),
-  { list: list as unknown as typeof listBusInboxAfter })).toBe(2);
-  expect(list).not.toHaveBeenCalled();
+  { scan: scan as unknown as typeof scanBusInbox })).toBe(2);
+  expect(scan).not.toHaveBeenCalled();
   await noSideEffects();
 });

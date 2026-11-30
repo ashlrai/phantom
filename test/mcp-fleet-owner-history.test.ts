@@ -124,7 +124,7 @@ describe('fleet_owner_history reader', () => {
     const seen: unknown[][] = [];
     const view = {
       schema: 'comms.owner-thread-history.v1' as const,
-      messages: [message(1)], archives: 2, skipped: 1,
+      messages: [message(1)], archives: 2, skipped: 1, matched: 3, omitted: 2,
     };
     const history: typeof readOwnerThreadHistory = (...args: Parameters<typeof readOwnerThreadHistory>) => {
       seen.push(args as unknown[]);
@@ -149,7 +149,7 @@ describe('fleet_owner_history reader', () => {
     const seen: unknown[][] = [];
     const history: typeof readOwnerThreadHistory = (...args: Parameters<typeof readOwnerThreadHistory>) => {
       seen.push(args as unknown[]);
-      return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: 0, skipped: 0 };
+      return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: 0, skipped: 0, matched: 0, omitted: 0 };
     };
     await readFleetOwnerHistory(
       { limit: 10, before: 30, filter: { channel: 'telegram', contains: 'deploy', replyTo: 'message-2' } },
@@ -184,14 +184,21 @@ describe('fleet_owner_history reader', () => {
     expect(newestView.messages.map(m => m.seq)).toEqual([4, 5, 6]);
     expect(newestView.archives).toBe(4);
     expect(newestView.skipped).toBe(1);
+    expect(newestView.matched).toBe(6);
+    expect(newestView.omitted).toBe(3);
     expect(newestView.messages[0]!.text).toContain('[REDACTED]');
 
     const older = await readFleetOwnerHistory({ before: 5, limit: 3 }, { runsDir: dir });
     const olderView = older as ReturnType<typeof readOwnerThreadHistory>;
     expect(olderView.messages.map(m => m.seq)).toEqual([2, 3, 4]);
+    expect(olderView.matched).toBe(4);
+    expect(olderView.omitted).toBe(1);
 
     const oldest = await readFleetOwnerHistory({ before: 3, limit: 2 }, { runsDir: dir });
-    expect((oldest as ReturnType<typeof readOwnerThreadHistory>).messages.map(m => m.seq)).toEqual([1, 2]);
+    const oldestView = oldest as ReturnType<typeof readOwnerThreadHistory>;
+    expect(oldestView.messages.map(m => m.seq)).toEqual([1, 2]);
+    expect(oldestView.matched).toBe(2);
+    expect(oldestView.omitted).toBe(0);
   });
 
   it('applies the shared view slice to the real archived projection', async () => {
@@ -228,6 +235,8 @@ describe('fleet_owner_history reader', () => {
     expect(view.messages).toEqual([]);
     expect(view.archives).toBe(0);
     expect(view.skipped).toBe(0);
+    expect(view.matched).toBe(0);
+    expect(view.omitted).toBe(0);
   });
 });
 
@@ -278,7 +287,7 @@ describe('fleet_owner_history MCP tool', () => {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
       schema: 'comms.owner-thread-history.v1',
-      messages: [], archives: 0, skipped: 0,
+      messages: [], archives: 0, skipped: 0, matched: 0, omitted: 0,
     };
     const ownerHistory = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), ownerHistory });

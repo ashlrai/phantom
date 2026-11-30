@@ -18,11 +18,13 @@ const report: ChannelHealthReport = {
     {
       channel: 'slack', configured: true, processAlive: true, runtimeHost: 'dot-host',
       lastInboundAt: '2026-11-13T11:50:00.000Z', lastReplyAt: '2026-11-13T11:52:00.000Z',
-      unansweredCount: 0, state: 'LIVE', missing: [], asOf: '2026-11-13T11:59:00.000Z',
+      unansweredCount: 0, proof: { requestCoverage: 'unproven', futureDatedCount: 0 },
+      state: 'LIVE', missing: [], asOf: '2026-11-13T11:59:00.000Z',
     },
     {
       channel: 'imessage', configured: false, processAlive: 'unknown', runtimeHost: null,
-      lastInboundAt: null, lastReplyAt: null, unansweredCount: 0, state: 'BLOCKED',
+      lastInboundAt: null, lastReplyAt: null, unansweredCount: 0,
+      proof: { requestCoverage: 'idle', futureDatedCount: 0 }, state: 'BLOCKED',
       missing: ['imessage comms configuration not configured'], asOf: '2026-11-13T11:59:00.000Z',
     },
   ],
@@ -34,7 +36,7 @@ async function call(over: Partial<Parameters<typeof createFleetCommsStatusApi>[0
   const api = createFleetCommsStatusApi({ runsDir: runsDir ?? await mkdtemp(join(tmpdir(), 'channel-health-')), now: () => NOW, ...over });
   let status = 404, text = '';
   const res = { writeHead(code: number) { status = code; return this; }, end(body: string) { text = body; } } as unknown as ServerResponse;
-  const handled = await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as IncomingMessage, res, PATH, 'GET');
+  const handled = await api({ cfg: {}, allowDispatch: true } as VerseApiContext, new PassThrough() as unknown as IncomingMessage, res, PATH, 'GET');
   return { handled, status, body: JSON.parse(text), text };
 }
 
@@ -65,13 +67,20 @@ it('degrades to unavailable when the read throws and leaves the rest unchanged',
 
 it('degrades to unavailable when the read never resolves', async () => {
   vi.useFakeTimers();
-  const pending = call({ channelHealth: () => new Promise<ChannelHealthReport>(() => {}) });
-  let settled = false;
-  void pending.then(() => { settled = true; });
-  // The health timeout arms after the other collectors; each advance also
-  // yields a real event-loop turn so their fs reads can finish.
-  for (let i = 0; i < 30 && !settled; i++) await vi.advanceTimersByTimeAsync(1_000);
-  expect(settled).toBe(true);
+  // The route awaits its file-backed collectors before it calls channelHealth,
+  // and arms the 5s timeout synchronously right after that call. Waiting on
+  // this barrier means the timer exists before the clock moves; a fixed loop of
+  // clock advances could finish before the real fs reads even reach it.
+  let timeoutArmed!: () => void;
+  const armed = new Promise<void>((resolve) => { timeoutArmed = resolve; });
+  const pending = call({
+    channelHealth: () => {
+      timeoutArmed();
+      return new Promise<ChannelHealthReport>(() => {});
+    },
+  });
+  await armed;
+  await vi.advanceTimersByTimeAsync(5_000);
   const { status, body } = await pending;
   expect(status).toBe(200);
   expect(body.channelHealth).toEqual(unavailable);

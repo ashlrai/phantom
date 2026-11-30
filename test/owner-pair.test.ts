@@ -1,5 +1,5 @@
 /** RQ-PAIRIMSGN22YQ8: `phm owner pair imessage`. Temp config dir and a fake bridge: nothing real is sent or read. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ import { ensureOwnerAdaptersFile } from '../src/core/comms/owner-adapters-file.j
 import { loadOwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { readOwnerLiveStatus } from '../src/core/comms/owner-live-status.js';
 import {
-  PAIR_TEXT, PAIR_TTL_MS, checkOwnerPair, pairTick, readOwnerPairStatus, startOwnerPair, unpairOwner,
+  PAIR_TEXT, PAIR_TTL_MS, checkOwnerPair, pairTick, readOwnerPairPending, readOwnerPairStatus, readPairState, startOwnerPair, unpairOwner,
   type PairBridge, type PairDeps, type PairInbound,
 } from '../src/core/comms/owner-pair.js';
 
@@ -155,18 +155,18 @@ describe('YES', () => {
 });
 
 describe('self-tick', () => {
-  it('starts once, waits, restarts at most once per 24 h after expiry', async () => {
+  it('starts once, waits, and never restarts by itself after expiry', async () => {
     const s = setup();
     expect((await pairTick(s.deps)).action).toBe('started');
     s.advance(60 * 60 * 1000);
     expect((await pairTick(s.deps)).action).toBe('waiting');
     expect(s.sent).toHaveLength(1);
     s.advance(PAIR_TTL_MS);                       // expired
-    expect((await pairTick(s.deps)).action).toBe('started');
-    expect(s.sent).toHaveLength(2);
+    expect((await pairTick(s.deps)).action).toBe('expired');
+    expect(s.sent).toHaveLength(1);
     s.advance(60 * 1000);
-    expect((await pairTick(s.deps)).action).toBe('waiting');
-    expect(s.sent).toHaveLength(2);
+    expect((await pairTick(s.deps)).action).toBe('none');
+    expect(s.sent).toHaveLength(1);
   });
 
   it('a failed send is not recorded as a start', async () => {
@@ -241,6 +241,111 @@ describe('unpair and status', () => {
     s.reply('YES');
     await checkOwnerPair(s.deps);
     expect(readOwnerPairStatus(s.dir).line).toBe('paired (**st)');
+  });
+});
+
+describe('readOwnerPairPending', () => {
+  const sentAt = Date.UTC(2026, 10, 21, 14, 0);
+
+  it('missing state file reads missing; a live pending reads as a count-only summary', async () => {
+    const s = setup();
+    expect(readOwnerPairPending(s.dir)).toEqual({ status: 'missing' });
+    await startOwnerPair(s.deps);
+    const r = readOwnerPairPending(s.dir);
+    expect(r).toMatchObject({ status: 'ok', paired: false });
+    expect(r.status === 'ok' && r.pending).toEqual({ sent: 1, startedAt: sentAt, expiresAt: sentAt + PAIR_TTL_MS });
+    // The handles stay in the store: the summary reports only the count.
+    expect(JSON.stringify(r)).not.toContain('mason-test');
+    expect(JSON.stringify(r)).not.toContain('handles');
+  });
+
+  it('a bound owner reads paired and clears the pending record', async () => {
+    const s = setup();
+    await startOwnerPair(s.deps);
+    s.reply('YES');
+    await checkOwnerPair(s.deps);
+    expect(readOwnerPairPending(s.dir)).toEqual({ status: 'ok', paired: true, pending: null });
+  });
+
+  it('a bound owner with a leftover pending record still reports paired', async () => {
+    const s = setup();
+    await startOwnerPair(s.deps);
+    s.reply('YES');
+    await checkOwnerPair(s.deps);
+    // Simulate residue: rewrite a pending record under the bound owner.
+    writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), JSON.stringify({
+      pending: { handles: ['mason-test'], startedAt: sentAt, expiresAt: sentAt + PAIR_TTL_MS, afterRowId: 10 },
+      lastStartAt: sentAt, autoOff: false,
+    }));
+    expect(readOwnerPairPending(s.dir)).toMatchObject({ status: 'ok', paired: true });
+    expect((readOwnerPairPending(s.dir) as { pending: unknown }).pending).not.toBeNull();
+  });
+
+  it('corrupt or non-object JSON reads unavailable — never an empty wait', () => {
+    const s = setup();
+    mkdirSync(join(s.dir, 'comms'), { recursive: true });
+    writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), 'not json');
+    expect(readOwnerPairPending(s.dir)).toEqual({ status: 'unavailable' });
+    writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), JSON.stringify(['not', 'an', 'object']));
+    expect(readOwnerPairPending(s.dir)).toEqual({ status: 'unavailable' });
+  });
+
+  it('a readable file with no pending record reads ok with a real null', () => {
+    const s = setup();
+    mkdirSync(join(s.dir, 'comms'), { recursive: true });
+    writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), JSON.stringify({ pending: null, lastStartAt: null, autoOff: true }));
+    expect(readOwnerPairPending(s.dir)).toEqual({ status: 'ok', paired: false, pending: null });
+  });
+});
+
+describe('unreadable state file', () => {
+  const corrupt = (s: ReturnType<typeof setup>): void => {
+    mkdirSync(join(s.dir, 'comms'), { recursive: true });
+    writeFileSync(join(s.dir, 'comms', 'owner-pair.json'), 'not json');
+  };
+
+  it('a missing state file still reads as never-paired', async () => {
+    const s = setup();
+    expect(readPairState(s.dir)).toEqual({ status: 'missing', state: { pending: null, lastStartAt: null, autoOff: false, autoUnanswered: 0 } });
+    expect((await startOwnerPair(s.deps)).status).toBe('pending');
+  });
+
+  it('start, check, tick, status and unpair all fail closed on a damaged file', async () => {
+    const s = setup();
+    await startOwnerPair(s.deps);
+    s.reply('YES');
+    corrupt(s);
+    const before = s.file('comms/owner-pair.json');
+    // The pending YES wait and the auto-invite guards are unknown, never reset.
+    expect((await startOwnerPair(s.deps)).status).toBe('state-unavailable');
+    expect(await checkOwnerPair(s.deps)).toEqual({ status: 'state-unavailable' });
+    expect(await pairTick(s.deps)).toEqual({ action: 'waiting', detail: 'pairing state unreadable; YES cannot currently be checked' });
+    expect(s.sent).toHaveLength(1);
+    expect(s.file('comms/owner-pair.json')).toBe(before);
+    expect(readOwnerPairStatus(s.dir)).toMatchObject({ state: 'unknown' });
+    expect(unpairOwner(s.dir).status).toBe('failed');
+    expect(s.file('comms/owner-pair.json')).toBe(before);
+  });
+
+  it('the self-tick never re-invites when the state file is damaged with no pending record', async () => {
+    const s = setup();
+    corrupt(s);
+    const before = s.file('comms/owner-pair.json');
+    expect(await pairTick(s.deps)).toEqual({ action: 'waiting', detail: 'pairing state unreadable; YES cannot currently be checked' });
+    expect(await pairTick(s.deps)).toEqual({ action: 'waiting', detail: 'pairing state unreadable; YES cannot currently be checked' });
+    expect(s.sent).toHaveLength(0);
+    expect(s.file('comms/owner-pair.json')).toBe(before);
+  });
+
+  it('a bound owner still reads paired while the state file is damaged', async () => {
+    const s = setup({ comms: 'confirmedByMason = true\n' });
+    await startOwnerPair(s.deps);
+    s.reply('YES');
+    await checkOwnerPair(s.deps);
+    corrupt(s);
+    // The binding lives in agent-network.toml, so 'paired' stays provable.
+    expect(readOwnerPairStatus(s.dir)).toMatchObject({ state: 'paired' });
+    expect(unpairOwner(s.dir).status).toBe('failed');
   });
 });
 

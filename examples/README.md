@@ -13,6 +13,7 @@ bodies.
 | [channel-host.ts](channel-host.ts) | Channel receiver host wiring across desktop, telegram, and email transports. |
 | [context-budget-selection.ts](context-budget-selection.ts) | Selects a context pack budget before dispatch and prints one JSON selection; never dispatches work. |
 | [dispatch-manifest-evidence.ts](dispatch-manifest-evidence.ts) | Reads dispatch intent evidence from a private manifest-events directory with a bounded scan. |
+| [fleet-profile.json](fleet-profile.json) | Credential-free fleet profile example with one placeholder node and one unauthorized lane; contains no tokens or keys. |
 | [harness-refresh](harness-refresh) | Offline harness refresh worklist: turns a local harness digest into a review queue. |
 | [leader-model-tiers.json](leader-model-tiers.json) | Example `foundry` block of leader model tier preferences (elite, workhorse, fast, local). |
 | [node-pool](node-pool) | Small-Mac join commands and credential-free shared Phantom connector metadata. |
