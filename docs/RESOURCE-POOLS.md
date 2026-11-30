@@ -246,6 +246,10 @@ The live plan uses eligible ready rows for demand. If the eligible queue cannot
 be read, admission is closed, or a lane is absent from the eligible queue view,
 its demand stays unknown and cannot justify extra slots or a reset proposal.
 A readable eligible lane with no matching rows reports zero queued jobs.
+When the resource planner has an eligibility scan, it uses that scan for
+lane demand and the personal Codex reset proposal. A scanned lane with no
+eligible jobs has zero demand. A lane absent from the scan has unknown demand
+and supplies no scale-up or reset recommendation from raw dispatcher counts.
 
 ### Custom resources
 
