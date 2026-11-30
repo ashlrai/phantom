@@ -105,13 +105,13 @@ describe('repeatable Mac enrollment', () => {
   });
   it('routes a lone --backup join to the pool alias check instead of flag rejection', async () => {
     // --backup has no standalone join meaning; the dispatcher must send it to
-    // the pool path so the operator hears "need both aliases", not "flag not
-    // supported by 'phm node join'".
+    // the pool path so the operator hears which alias flag is missing, not
+    // "flag not supported by 'phm node join'".
     deps.read.mockReturnValue(null);
     expect(await cmdNode(['join', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(2);
     const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } };
     expect(out.error.code).toBe('usage');
-    expect(out.error.message).toContain('--primary and --backup');
+    expect(out.error.message).toContain('Add --primary <alias>');
     expect(deps.call).not.toHaveBeenCalled();
     deps.read.mockReturnValue(config);
   });
@@ -212,6 +212,16 @@ describe('repeatable Mac enrollment', () => {
     // Pool setup has no hostname default: a missing --node is named as missing.
     expect(await cmdNodePool('pool', ['--role', 'primary', '--owner', 'mason', '--primary', 'primary-mac', '--backup', 'backup-mac', '--json'])).toBe(2);
     expect(lastError()).toContain('--node');
+    // A missing pool alias names its own flag, like --owner and --node do.
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--owner', 'mason', '--json'])).toBe(2);
+    expect(lastError()).toContain('Add --backup <alias>');
+    expect(await cmdNodePool('pool', ['--role', 'primary', '--node', 'air', '--owner', 'mason', '--json'])).toBe(2);
+    expect(lastError()).toContain('Add --primary <alias> and --backup <alias>');
+    // A malformed alias names the flag it arrived on.
+    expect(await cmdNodePool('join', ['--primary', 'bad host!', '--backup', 'backup-mac', '--owner', 'mason', '--json'])).toBe(2);
+    expect(lastError()).toContain('--primary is not a valid SSH config alias');
+    expect(await cmdNodePool('join', ['--primary', 'primary-mac', '--backup', 'bad host!', '--owner', 'mason', '--json'])).toBe(2);
+    expect(lastError()).toContain('--backup is not a valid SSH config alias');
     expect(deps.call).not.toHaveBeenCalled();
     expect(deps.configure).not.toHaveBeenCalled();
   });
