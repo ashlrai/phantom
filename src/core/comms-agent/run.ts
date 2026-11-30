@@ -554,11 +554,24 @@ function commsDraftContainsMatch(draft: CommsDraft, needle: string): boolean {
 }
 
 /**
+ * The `--contains` verdict for one inbox message: the scrubbed sender,
+ * subject and body lowercased with whitespace collapsed — the same haystack
+ * rule `commsDraftContainsMatch` and every bus `--contains` read apply, so
+ * a secret-shaped value stays unfindable even though it sits in the stored
+ * record the excerpt contract never returns, and a phrase typed across a
+ * line break still finds its message.
+ */
+function commsInboxContainsMatch(message: InboxMessage, needle: string): boolean {
+  return scrubSecrets(`${message.from}\n${message.subject}\n${message.body}`)
+    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
+
+/**
  * The normalized form of a `contains` filter value: lowercase, whitespace
  * collapsed, trimmed — the same fold `busReadContainsNeedle` applies. An
  * absent or blank needle matches everything.
  */
-function commsDraftsNeedle(value: string | undefined): string | undefined {
+function commsContainsNeedle(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const needle = value.toLowerCase().replace(/\s+/g, ' ').trim();
   return needle === '' ? undefined : needle;
@@ -567,7 +580,7 @@ function commsDraftsNeedle(value: string | undefined): string | undefined {
 export async function commsDrafts(runsDir: string, filter: CommsDraftsFilter = {}): Promise<CommsDraftsResult> {
   const status = filter.status ?? 'pending';
   const to = filter.to?.trim();
-  const needle = commsDraftsNeedle(filter.contains);
+  const needle = commsContainsNeedle(filter.contains);
   const hasWindow = filter.since !== undefined || filter.before !== undefined;
   const store = await listDrafts(runsDir);
   const matched = store.drafts.filter(draft => {
@@ -613,7 +626,12 @@ export interface CommsInboxFilter {
   transport?: CommsTransport;
   /** Keep only messages triage files under this class. */
   class?: MailClass;
-  /** Case-insensitive substring over the sender, subject and body. */
+  /** Keep only messages whose scrubbed sender, subject and body carry the
+   * needle as a case-insensitive substring — the same rule `drafts
+   * --contains` applies: whitespace collapses on both sides so a phrase
+   * typed across a line break still finds its message, and a secret-shaped
+   * value stays unfindable even though it sits in the stored record the
+   * excerpt contract never returns. */
   contains?: string;
   /** Cap the returned page; `pending` still reports the store's full depth. */
   limit?: number;
@@ -633,7 +651,9 @@ function inboxExcerpt(body: string): string {
  * before the filter; an absent inbox file is a verified-empty read, and an
  * unreadable or malformed one throws like every other private store read —
  * unknown stays an error, never an empty list. The page scrubs subject,
- * labels and the excerpt; the stored body is not returned.
+ * labels and the excerpt; the stored body is not returned, and `contains`
+ * searches only the same scrubbed sender, subject and body text — never the
+ * raw record — under the shared whitespace-collapsed `--contains` rule.
  */
 export async function commsInbox(
   runsDir: string,
@@ -642,13 +662,13 @@ export async function commsInbox(
 ): Promise<{ ok: true; schema: 'comms-agent.inbox.v1'; pending: number; messages: CommsInboxMessage[] }> {
   const owners = (await (deps.readApprovals ?? readOwnerApprovals)()).owners;
   const { messages } = await readInbox(runsDir);
-  const needle = filter.contains?.trim().toLowerCase();
+  const needle = commsContainsNeedle(filter.contains);
   const matched = messages
     .map(message => ({ message, mailClass: classifyMessage(message, owners) }))
     .filter(({ message, mailClass }) =>
       (filter.transport === undefined || message.transport === filter.transport)
       && (filter.class === undefined || mailClass === filter.class)
-      && (!needle || `${message.from}\n${message.subject}\n${message.body}`.toLowerCase().includes(needle)));
+      && (needle === undefined || commsInboxContainsMatch(message, needle)));
   const page = filter.limit !== undefined && Number.isInteger(filter.limit) && filter.limit > 0
     ? matched.slice(0, filter.limit)
     : matched;

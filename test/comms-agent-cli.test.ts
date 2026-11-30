@@ -665,6 +665,37 @@ describe('phm comms-agent', () => {
     expect(await ids(['inbox', '--limit', '2'])).toEqual({ pending: 3, ids: ['m-1', 'm-2'] });
   });
 
+  it('inbox --contains searches scrubbed, whitespace-collapsed text like drafts', async () => {
+    const runsDir = temp();
+    const secret = `sk-${'a'.repeat(24)}`;
+    await writeInbox(runsDir, [
+      { id: 'wrap-1', transport: 'email', from: 'ada@example.com', subject: 'Quarterly', body: 'Line one.\n\nLine two with details.' },
+      { id: 'secret-1', transport: 'email', from: 'ops@example.com', subject: 'Rotate', body: `deploy key ${secret} now` },
+    ]);
+    const ids = async (needle: string): Promise<string[]> => {
+      const out = capture();
+      expect(await cmdCommsAgent(['inbox', '--contains', needle, '--dir', runsDir, '--json'])).toBe(0);
+      const parsed = JSON.parse(out.lines.at(-1) ?? '{}') as { messages: Array<{ id: string }> };
+      out.restore();
+      return parsed.messages.map(row => row.id);
+    };
+    // Whitespace collapses on both sides, so a phrase typed across the body's
+    // line break still finds its message — the same rule drafts --contains keeps.
+    expect(await ids('line one.   line two')).toEqual(['wrap-1']);
+    // Irregular needle whitespace normalizes the same way.
+    expect(await ids('  QUARTERLY   body-less  ')).toEqual([]);
+    expect(await ids('  quarterly   ')).toEqual(['wrap-1']);
+    // The stored body is never returned, so contains never probes it raw: a
+    // secret-shaped value sitting in the record stays unfindable, exactly
+    // like the drafts read's scrubbed haystack.
+    expect(await ids(secret)).toEqual([]);
+    expect(await ids('sk-')).toEqual([]);
+    // The redacted span is what the haystack carries, so the scrubbed form
+    // is what a needle can find — and the sender still searches.
+    expect(await ids('ops@example.com')).toEqual(['secret-1']);
+    expect(await ids('deploy key')).toEqual(['secret-1']);
+  });
+
   it('commsInbox classifies owner mail from the approvals read a pass applies', async () => {
     const runsDir = temp();
     await writeInbox(runsDir, [
