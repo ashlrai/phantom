@@ -2999,7 +2999,10 @@ protocol — so a pending job's wait age is `asOf - enqueuedAt`, never
 ## Fleet job latency Git observations (`fleet.job-latency.v1`)
 
 `phm fleet job-latency --json` and `phm pulse merge-latency --json` read
-only the local jobs ledger. They use the first non-blank string from
+only the local jobs ledger. Both default to `metrics/jobs.jsonl` under
+an absolute `ASHLR_RUNS_DIR`, or `~/.ashlr-runs` otherwise.
+`--jobs` selects an explicit input. The TypeScript Git observers append to
+the same default ledger. The reports use the first non-blank string from
 `job|job_id|jobId|id` and `event|type|kind`, trim both values, and
 match event names case-insensitively. Timestamps follow the shared
 jobs-ledger parser, including space-separated datetimes with UTC offsets.
