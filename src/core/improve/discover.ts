@@ -142,6 +142,15 @@
  *     pr-ci and merge-queue stations and reward-feed's ciWallMs staying
  *     unknown — becomes work instead of sitting in a state file only
  *     the sync itself reads;
+ *   - the cutoff-observation capture's own machinery health: the
+ *     scheduler state and authenticated checkpoint ledger the daemon's
+ *     daily enrollment-cutoff forensics capture keeps under the
+ *     ASHLR_HOME fleet directory — damaged durable state that silently
+ *     stops reserves, failure spans crossing a full success cadence and
+ *     UTC day boundary, and elapsed capture-free days inside the
+ *     evidence window (cutoffCaptureBacklogItems below), so cutoff
+ *     forensics going dark never becomes work instead of sitting in a
+ *     point-in-time status block only `phm fleet status` prints;
  *   - the resident ci-rerun journal's recurring fail verdicts and failed
  *     rerun calls: the probable-flake classifications whose reruns keep
  *     concluding failure and the `gh run rerun` calls that keep erroring,
@@ -3483,6 +3492,7 @@ import { compressorOutcomesBacklogItems } from './compressor-outcomes-backlog.js
 import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
+import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
@@ -4005,6 +4015,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // state bound; a missing file is a clean empty source, and every cell
   // emits only for the fleet's own repository.
   await feed('ciBoundarySyncBacklogItems', () => ciBoundarySyncBacklogItems({ repo }));
+
+  // Cutoff-observation capture health: the daemon's daily enrollment-cutoff
+  // forensics capture keeps two durable files under the ASHLR_HOME fleet
+  // directory — the scheduler state the reserve path reads and the
+  // authenticated checkpoint ledger merges and enrollment audits cite.
+  // Until now the only reader was readFleetCutoffCheckpointStatus behind
+  // `phm fleet status`, a point-in-time block nobody folds into work, so
+  // damaged durable state (captures silently stop), failure spans crossing
+  // a full success cadence and UTC day boundary, and whole elapsed days
+  // with no released checkpoint never became backlog items. Both files
+  // are read once through the writers' own readers; missing state is a
+  // clean never-ran source, and every cell emits only for the fleet's own
+  // repository.
+  await feed('cutoffCaptureBacklogItems', () => cutoffCaptureBacklogItems({ repo }));
 
   // CI rerun journal: the resident ci-rerun pass's recorded fail verdicts
   // — probable-flake classifications whose reruns keep concluding failure —
