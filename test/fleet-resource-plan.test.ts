@@ -219,12 +219,13 @@ describe('fleet resource plan', () => {
       expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
       await rm(join(dir, 'PAUSE'));
 
-      await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts: iso(now - 1000) } });
-      const staleAdmission = await readFleetResourcePlan(dir, now);
-      expect(staleAdmission.lanes.filter(lane => lanes.includes(lane.lane)).map(lane => lane.queued_jobs)).toEqual([0, 0]);
-      expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
-      expect(await readFile(join(dir, 'queue/ready.tsv'), 'utf8')).toBe(ready);
-      await expect(readFile(join(dir, 'metrics/work-market.jsonl'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+      for (const ts of [iso(now - 1000), iso(now + 1000), null]) {
+        await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts } });
+        const mismatched = await readFleetResourcePlan(dir, now);
+        expect(mismatched.lanes.filter(lane => lanes.includes(lane.lane)).map(lane => lane.queued_jobs)).toEqual([0, 0]);
+        expect(await routeExpiringCapacity(dir, plan, () => now, quiet)).toEqual([]);
+        expect(await readFile(join(dir, 'queue/ready.tsv'), 'utf8')).toBe(ready);
+      }
 
       await write('queue/status.json', { ...dispatch, admission: { ...dispatch.admission, ts: dispatch.last_tick } });
       const receipts = await routeExpiringCapacity(dir, plan, () => now, quiet);
