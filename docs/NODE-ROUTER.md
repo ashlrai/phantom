@@ -109,7 +109,9 @@ looked up at the same allowlisted install paths — file presence only — and
 the reply names the ones it cannot find under `unverifiedCaps`, since jobs
 requiring them would route here and could not run; a miss warns, it never
 refuses the join. A job with no live node prints a `phm node join --owner` fix that names the
-caps it needs.
+caps it needs and, on the standalone registry, ends in `--watch` so the suggested join also
+keeps the session live (a pool store's fix stays the plain join — `join
+--watch` is refused there).
 
 To send real work instead of an empty claim, embed the task text in the job:
 
@@ -394,7 +396,11 @@ future-dated or conflicting sample, or an unattributed live claim — reads
 session lapsed: its `fix` prints the rejoin command,
 carrying the node's last advertised owner scopes, caps and slots while the
 registry still holds the record (placeholders when it does not — the
-`--owner` placeholder then names the scopes the store does know, when any). For `beat`
+`--owner` placeholder then names the scopes the store does know, when any).
+When the store holds no record for the id at all — it never joined, or it
+left and `leave` removed the record — the message says so instead of claiming
+the session expired, and the fix leads `Join with:` rather than `Rejoin with:`;
+the printed command is the same. For `beat`
 and `pull`, if the node already rejoined under a newer session the fix names
 that session and the exact `leave` command instead, so an operator who lost
 track of the number can resume without re-joining again; a claim verb's fix
@@ -444,8 +450,9 @@ not `sha256:<64 lowercase hex>` or does not match the text is
 are usage errors (exit 2) before anything is recorded — never an
 operational failure about the registry. A verb missing its required `--owner` names what
 the store already knows — the scopes present, or the `phm node join --owner
-<scope>` that creates the first on an empty store — instead of a bare "add
---owner" dead end.
+<scope>` that creates the first on an empty store (with `--watch` on the
+standalone registry, so that first join keeps the session live) — instead of
+a bare "add --owner" dead end.
 
 ## Version drift
 

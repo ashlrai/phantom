@@ -374,6 +374,29 @@ describe('drive node leases', () => {
     f.a.heartbeat(again);
     expect(f.a.pull(again)!.claim.jobId).toBe('job2');
   });
+
+  it('refuses an oversize --result as usage, naming the flag and limit', () => {
+    const f = fixture();
+    const worker = f.a.join('worker', { owners: ['o'] })!;
+    f.a.heartbeat(worker);
+    f.a.enqueue('job', { owner: 'o' });
+    const claim = f.a.pull(worker)!.claim;
+    const lease = ['--job', claim.jobId, '--node', claim.nodeId, '--session', String(claim.session),
+      '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+    // One byte over the completion bound: the flag parser must refuse it as
+    // usage (naming --result and 64 KiB) rather than let the store answer its
+    // masked 'Invalid drive job result'.
+    let err: { code?: string; message?: string; fix?: string; exit?: number } | undefined;
+    try {
+      executeNodeFleet('complete', [...lease, '--result', 'x'.repeat(64 * 1024 + 1)], f.a);
+    } catch (e) { err = e as typeof err; }
+    expect(err).toMatchObject({ code: 'bad-result', exit: 2 });
+    expect(err!.message).toContain('64 KiB');
+    expect(err!.fix).toContain('phm node --help');
+    expect(f.a.snapshot().jobs.find(j => j.id === 'job')!.state).toBe('running');
+    expect(executeNodeFleet('complete', [...lease, '--result', 'x'.repeat(64 * 1024)], f.a))
+      .toMatchObject({ completed: true });
+  });
 });
 
 describe('node view capability lanes', () => {
@@ -653,7 +676,10 @@ describe('session-expired rejoin hint', () => {
     const worker = f.a.join('laptop', { owners: ['acme'], caps: ['build'] })!;
     expect(f.a.leave(worker)).toBe(true);
     const err = failure(() => executeNodeFleet('pull', args('laptop', worker.session), f.a));
-    expect(err.fix).toBe('Rejoin with: phm node join --node laptop --owner <scope>; then use the new session.');
+    // leave() removed the record, so the refusal cannot claim the session
+    // expired — it names the missing record and a plain join, not a rejoin.
+    expect(err.message).toContain('no record');
+    expect(err.fix).toBe('Join with: phm node join --node laptop --owner <scope>; then use the new session.');
   });
   it('names the scopes the store knows when the node id never joined', () => {
     const f = fixture();
@@ -663,8 +689,10 @@ describe('session-expired rejoin hint', () => {
     // so the rejoin does not invent a scope label that splits the registry.
     const err = failure(() => executeNodeFleet('pull', args('laptop', 1), f.a));
     expect(err.code).toBe('session-expired');
-    expect(err.fix).toContain('phm node join --node laptop --owner <scope>');
+    expect(err.message).toContain('never joined');
+    expect(err.fix).toContain('Join with: phm node join --node laptop --owner <scope>');
     expect(err.fix).toContain('this store knows: acme, ops');
+    expect(err.fix).not.toContain('Rejoin');
   });
   it('names known scopes after leave, including scopes only jobs still carry', () => {
     const f = fixture();
@@ -676,6 +704,7 @@ describe('session-expired rejoin hint', () => {
     // store knows, so the rejoin hint names it alongside 'beta'.
     const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
     expect(err.code).toBe('session-expired');
+    expect(err.fix).toContain('Join with:');
     expect(err.fix).toContain('--owner <scope>');
     expect(err.fix).toContain('this store knows: acme, beta');
   });
@@ -694,6 +723,16 @@ describe('session-expired rejoin hint', () => {
     const err = failure(() => executeNodeFleet('beat', args('laptop', worker.session), f.a));
     expect(err.code).toBe('session-expired');
     expect(err.fix).toContain('phm node join --node laptop --owner acme --caps build');
+  });
+  it('a node id with no record hears join, not rejoin — it never joined or already left', () => {
+    const f = fixture();
+    for (const verb of ['beat', 'pull'] as const) {
+      const err = failure(() => executeNodeFleet(verb, args('ghost', 1), f.a));
+      expect(err.code, verb).toBe('session-expired');
+      expect(err.message, verb).toContain('no record');
+      expect(err.message, verb).toContain('never joined');
+      expect(err.fix, verb).toBe('Join with: phm node join --node ghost --owner <scope>; then use the new session.');
+    }
   });
 });
 
@@ -879,6 +918,15 @@ describe('claim verbs on a lapsed session', () => {
       expect(err.fix).toContain('pull the job again');
       expect(err.fix).not.toContain('live as session');
     }
+  });
+  it('a claim under a node id with no record hears join and a bare re-pull', () => {
+    const f = fixture();
+    const err = failure(() => executeNodeFleet('complete',
+      ['--job', 'j1', '--node', 'ghost', '--session', '1', '--token', '1',
+        '--leader-token', '1', '--result', 'done'], f.a));
+    expect(err).toMatchObject({ code: 'session-expired', exit: 1 });
+    expect(err.message).toContain('no record');
+    expect(err.fix).toBe('Join with: phm node join --node ghost --owner <scope>; then pull the job again.');
   });
   it('names the newer live session for the re-pull, and the job pulls fresh under it', () => {
     const f = fixture();
