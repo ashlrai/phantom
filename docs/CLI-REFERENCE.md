@@ -385,7 +385,7 @@ Missing fleet summaries are marked explicitly; flags hidden behind `[opts]` or u
 | <code>phm fleet job-current-snapshot --at &lt;full-commit-oid&gt; RQ-ID [--json]</code> | Summary not registered; run phm fleet job-current-snapshot --help for details. | <code>--at</code>, <code>--json</code> | <code>phm fleet job-current-snapshot --at &lt;full-commit-oid&gt; RQ-ID --json</code> |
 | <code>phm fleet job-history-batch RQ-ID... [--limit N] [--at OID] [--await-ms N] [--interval-ms N] [--json]</code> | Summary not registered; run phm fleet job-history-batch --help for details. | <code>--at</code>, <code>--await-ms</code>, <code>--interval-ms</code>, <code>--json</code>, <code>--limit</code> | <code>phm fleet job-history-batch RQ-ID... [--limit N] [--at OID] [--await-ms N] [--interval-ms N] --json</code> |
 | <code>phm fleet job-impact &lt;path&gt;... [--ref origin/master] [--limit N] [--json]</code> | Summary not registered; run phm fleet job-impact --help for details. | <code>--json</code>, <code>--limit</code>, <code>--ref</code> | <code>phm fleet job-impact &lt;path&gt;... [--ref origin/master] [--limit N] --json</code> |
-| <code>phm fleet job-latency [--jobs &lt;jobs.jsonl&gt;] [--json]</code> | Summary not registered; run phm fleet job-latency --help for details. | <code>--jobs</code>, <code>--json</code> | <code>phm fleet job-latency [--jobs &lt;jobs.jsonl&gt;] --json</code> |
+| <code>phm fleet job-latency [--jobs &lt;jobs.jsonl&gt;] [--json]</code> | Reads metrics/jobs.jsonl under ~/.ashlr-runs or an absolute $ASHLR_RUNS_DIR. | <code>--jobs</code>, <code>--json</code> | <code>phm fleet job-latency [--jobs &lt;jobs.jsonl&gt;] --json</code> |
 | <code>phm fleet job-one &lt;id&gt; [--json]</code> | Read-only view of one job. | <code>--json</code> | <code>phm fleet job-one &lt;id&gt; --json</code> |
 | <code>phm fleet job-overlap RQ-ID... [--limit N] [--json]</code> | Summary not registered; run phm fleet job-overlap --help for details. | <code>--json</code>, <code>--limit</code> | <code>phm fleet job-overlap RQ-ID... [--limit N] --json</code> |
 | <code>phm fleet job-overlap-snapshot --at &lt;full-commit-oid&gt; RQ-ID... [--limit N] [--json]</code> | Summary not registered; run phm fleet job-overlap-snapshot --help for details. | <code>--at</code>, <code>--json</code>, <code>--limit</code> | <code>phm fleet job-overlap-snapshot --at &lt;full-commit-oid&gt; RQ-ID... [--limit N] --json</code> |
@@ -1191,7 +1191,6 @@ These registered verbs have no one-line help in their source yet. Their rows abo
 - <code>phm fleet job-current-snapshot</code>
 - <code>phm fleet job-history-batch</code>
 - <code>phm fleet job-impact</code>
-- <code>phm fleet job-latency</code>
 - <code>phm fleet job-overlap</code>
 - <code>phm fleet job-overlap-snapshot</code>
 - <code>phm fleet job-patch</code>
