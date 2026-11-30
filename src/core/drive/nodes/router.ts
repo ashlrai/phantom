@@ -250,7 +250,8 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState): strin
  * take that job, counting each host once. Equal pool scores prefer fewer active
  * and planned claims, then node ID. Standalone legacy queues retain their load policy.
  * Pure: the same state and clock always produce the same plan. Jobs without an
- * owner scope are never routed, so a legacy job cannot leak across scopes.
+ * owner scope are never routed. An owner filter only limits the returned
+ * assignments so scoped previews account for shared capacity like pull does.
  */
 export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
   const capacity = nodeCapacityView(state, now);
@@ -333,9 +334,12 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       if (host) reserved.set(host.hostId, (reserved.get(host.hostId) ?? 0) + 1);
       load.set(best.nodeId, load.get(best.nodeId)! + CLAIM_LOAD);
       claims.set(best.nodeId, claims.get(best.nodeId)! + 1);
-      plan.push({ jobId: job.id, owner: job.owner, nodeId: best.nodeId });
+      if (owner === undefined || job.owner === owner) {
+        plan.push({ jobId: job.id, owner: job.owner, nodeId: best.nodeId });
+      }
       continue;
     }
+    if (owner !== undefined && job.owner !== owner) continue;
     const requires = job.requires ?? [];
     const inScope = nodes.filter(n => n.owners?.includes(job.owner!));
     // The "no node advertises" claim needs the literal check: a node blocked on

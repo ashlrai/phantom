@@ -4,6 +4,7 @@ import type { DriveNodes, NodesStore, RouteAssignment } from '../core/drive/node
 import { PROVIDER_LOGIN_COMMANDS, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import type { ProviderProbe } from '../core/drive/nodes/worker.js';
 import { UsageError, joinHintCommand, knownOwnerScopes, nodeFleetListItems, parseNodeFleetFlags, runNodeFleet } from '../core/drive/nodes/commands.js';
+import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth } from '../core/drive/nodes/state.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
@@ -300,7 +301,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     if (installed !== undefined && installed.length > 0) {
       const all = [...new Set([...(auto ?? []), ...installed])].sort();
       const keep = auto !== undefined && auto.length > 0;
-      lines.push(`Agent CLIs installed on this machine that --caps can advertise: ${installed.join(', ')}. Installed is not signed in — each CLI still needs its own login. --caps replaces the whole set, so ${keep ? 'to keep the sign-in lanes too' : 'to advertise them'}: --caps ${all.join(',')}`);
+      lines.push(`Agent CLIs installed on this machine that --caps can advertise: ${installed.join(', ')}. Installed is not signed in — each CLI still needs its own login. --caps replaces the whole set, so ${keep ? 'to keep the sign-in lanes too' : 'to advertise them'}:`);
+      // The re-join is paste-ready like every other join fix (dropped.restore,
+      // the route caps fix): --watch holds the standalone session live — this
+      // reply only prints on the non-pool path, where join --watch is the
+      // documented keep-alive — and join re-derives the version cap and the
+      // local-lane caps, so the hint carries only the caps the operator chose.
+      const joinSlots = out['slots'] as number | undefined;
+      lines.push(`  ${joinHintCommand(String(out['nodeId']), { owners, caps: all,
+        ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
     }
     // A provider CLI installed but not signed in never reached autoCaps — the
     // probe dropped it silently, so name it with its verdict and login fix:
@@ -375,6 +384,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const admission = held !== null ? `; this node is held (${PULL_HELD_WORDS[held] ?? held})`
       : slots === 0 ? '; this node advertises zero job slots' : '';
     return `Heartbeat recorded for ${String(out['nodeId'])}${out['leader'] === true ? ' (leader)' : ''}${auth}${admission}.`;
+  }
+  if (verb === 'beat') {
+    // beat is the keep-alive every joined node runs — `beat --watch` repeats
+    // it each pass — so its text answer is a sentence naming the node, whether
+    // it holds the leader lease, and the gh-auth status when one was reported:
+    // the same facts the --json envelope carries.
+    const parts = [`Beat ${String(out['nodeId'])}`, out['leader'] === true ? 'leader' : 'follower'];
+    if (typeof out['auth'] === 'string') parts.push(`gh auth ${out['auth']}`);
+    return `${parts.join('; ')}.`;
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string }[];
@@ -521,7 +539,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     const expires = typeof out['expiresAt'] === 'number' ? new Date(out['expiresAt']).toISOString() : 'unknown';
     return `Renewed ${String(out['jobId'])}; the lease expires ${expires}.`;
   }
-  if (verb === 'complete') return `Completed ${String(out['jobId'])}.`;
+  if (verb === 'complete') {
+    // next is the pull that asks for more work on the still-live session —
+    // set by the dispatcher, absent only if a caller reached text() without it.
+    const next = typeof out['next'] === 'string' ? ` Run: ${out['next']} for the next job.` : '';
+    return `Completed ${String(out['jobId'])}.${next}`;
+  }
   if (verb === 'release') {
     // The claim is already fenced dead by the time this prints; declined means
     // this session is barred from the job, not that the job is gone.
@@ -821,7 +844,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // prints (node-pool.ts) instead of the bare missing-flag error, which never
       // says why --node is needed on a join that was meant to default it.
       if (!flags.has('--node')) {
-        const id = (deps.hostname ?? hostname)().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
+        const id = nodeSampleHostId(deps.hostname ?? hostname);
         if (!validId(id)) throw new UsageError('missing-flag',
           'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.',
           'Pass --node <id>: node ids start with a letter or digit and use only letters, digits and . _ : / - . Run: phm node --help');
@@ -1011,6 +1034,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       const joinedOwners = out['owners'] as string[];
       const otherScopes = (knownOwnerScopes(drive) ?? []).filter(s => !joinedOwners.includes(s));
       if (otherScopes.length > 0) out['knownScopes'] = otherScopes;
+    }
+    // complete closes the manual claim loop pull opened; name the pull that
+    // asks for the next job on the still-live session, the same way join
+    // names its keep-alive beat. This stays in the CLI layer like join's
+    // next: runNodeFleet is shared with the SSH endpoint, where a pool worker
+    // pulls on its own loop and a hand-typed `phm node pull` would mislead.
+    if (verb === 'complete') {
+      const nodeId = flags.get('--node'), session = flags.get('--session');
+      if (nodeId !== undefined && session !== undefined) {
+        out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
+      }
     }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
     // `phm node plan` routes, so name that assignment — a node id, or the plan's

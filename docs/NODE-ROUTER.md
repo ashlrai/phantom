@@ -21,6 +21,8 @@ runs on two nodes.
   its output. A job without an owner is never routed.
   `phm node plan --owner <scope>` accounts for earlier assignments competing
   for shared slots, just as `pull` does, and displays only routes for that scope.
+  An owner-scoped plan accounts for earlier jobs competing for the same node
+  slots across owners, and returns only assignments for the requested owner.
 - **Leases and fencing.** Pulling a job takes a lease (30 seconds by default)
   and a fencing token that only ever increases. Renew before it expires. If a
   node stalls, the lease lapses and another node can pull the job with a higher
@@ -33,6 +35,10 @@ runs on two nodes.
   the claim expires. A lapsed leader lease whose recorded session still lives
   is pending renewal and still consumes capacity. Pull can route a fenced job
   again when its claim expires.
+  fenced by a rejoin or departure frees the node's slot and host budget at
+  once even though the job itself stays fenced until the claim expires.
+  A leader change fences the previous token immediately. Both pull and direct
+  leader assignment wait for the job's claim to expire before reassigning it.
 - **Handing a claim back.** A node that pulls a job it will not run releases
   the claim at once with `phm node release`, so the job returns to pending
   instead of showing as running until the lease lapses. A pool worker
@@ -254,6 +260,15 @@ live session and its command, a successful `leave` names the running jobs
 its session still held under `fenced` — they stay fenced until each lease
 expires, then route again — and `release` says the job is pending again —
 with `--decline`, that this session is barred from being offered it.
+`complete` and `leave` name what happened — `complete` also names the `pull`
+that asks for the next job on the still-live session (its `next` field in
+`--json`) — a refused `leave` names the live session and its command, and
+`release` says the job is pending again — with `--decline`, that this
+session is barred from being offered it.
+
+A `beat` answers `Beat <node>; leader` or `Beat <node>; follower`, appending
+`; gh auth <ok|missing|unknown>` when auth was reported — the same line
+`beat --watch` repeats on every pass.
 
 Add `--json` to any verb for deterministic output:
 `{"schemaVersion":1,"command":"pull",...}` on success, or
@@ -287,6 +302,11 @@ reading is measured on this machine — macOS kernel telemetry or Linux /proc �
 and a platform with no reader reports `memory-unmeasured`. `held` is `null` or
 `memory-unmeasured`, `memory-pressure`, `disk-unmeasured` or `disk-pressure`,
 and a held node reports
+on this machine under the same rules the pool worker applies, so manual and
+worker samples cannot drift apart. The memory reading is measured on this
+machine — macOS kernel telemetry, Linux /proc, or a Windows CIM snapshot —
+and a platform with no reader reports `memory-unmeasured`. `held` is `null` or `memory-unmeasured`,
+`memory-pressure`, `disk-unmeasured` or `disk-pressure`, and a held node reports
 `"slots":0`. A node held for a reason the sample cannot express (`cpu-*`,
 `host-slots-*`) makes `measure` exit 1; on that beat omit `--capacity` and pass
 `--slots 0`, as the worker does, so the node holds admission rather than
@@ -304,6 +324,11 @@ the sample still stores its host evidence — except that a fresh sample reporti
 a hold still advertises zero. A sample too old or future-dated to store leaves
 a bound already in place, and applies the explicit `--slots` only when the node
 has not advertised one yet.
+An empty value is the exception: `--capacity "$(phm node measure)"` on a beat
+whose `measure` exited 1 arrives as `--capacity ""`, and empty means no
+sample — the beat lands without one, exactly like omitting the flag (the same
+contract the optional list flags follow), so the paste pattern is safe to keep
+in a loop.
 
 A standalone session expires 30 seconds after its last beat, so
 `phm node beat --watch [--every <seconds>]` keeps one alive in the foreground:
@@ -353,6 +378,14 @@ then one beat envelope per pass. On a pool-configured Mac it is refused with a
 usage error: a pool join releases its probe session on purpose and
 `phm node worker` holds the live sessions, so there is nothing for the watch
 to keep alive.
+on this machine unless the caller passed those flags explicitly. The interval
+defaults to 10 seconds and is capped at 25, inside the 30-second expiry window
+for both the node session and the leader lease. A heartbeat from the current
+leader renews its lease without changing the fencing token. Ctrl-C or
+SIGTERM stops the loop and prints a confirmation; a beat that exits non-zero —
+a lapsed session, a refused flag — stops it at once with that beat's error. The
+watch flags are consumed by the dispatcher and never reach the beat parser, so
+older stores and pool primaries see only the usual beat arguments.
 
 `phm node renew --watch [--every <seconds>]` is the claim-side counterpart: a
 pull's lease expires 30 seconds after the last renew, so a job that takes
@@ -783,6 +816,13 @@ phm node capacity --out ~/.ashlr-runs/metrics/node-capacity.json --json
 
 The document (`phantom.node-capacity.v1`) carries `node`, `measured_at`, `cpu`,
 `mem_free`, `swap`, `per_harness_footprint`, `agents_runnable_now` and `basis`.
+`node` defaults to this host's sanitized hostname — the same id a bare
+`phm node join` assigns and the beat sample's `hostId` carries, so a route plan
+names the node the registry knows; pass `--node <id>` to name another.
+`--out` writes that bare document; `--json` prints it inside the standard
+command envelope (`schemaVersion` and `command` ahead of the document's own
+fields), so stdout saved to a file still parses as a capacity document —
+`phm node route --capacity` accepts either spelling.
 A harness session is the vendor CLI plus every child it spawns (MCP servers,
 tool runners), measured with `ps`, or with `pgrep` where `ps` is denied —
 `footprint` per process on macOS (`pgrep+footprint`), `/proc/<pid>/status`
@@ -925,6 +965,31 @@ neutral 0.5 prior. Its placement reports `mergeRate`, `mergesPerMTok` and
 `mergesPerHour` as `null` in JSON and `unknown` in text. With at least one
 recorded attempt, these fields show smoothed estimates, including when all
 recorded attempts failed to merge.
+
+## Contributor fleet (planned)
+
+`phm node contributor [join|status|leave] [--json]` is the planned surface for
+enrolling outside machines in a public, open compute fleet — the enrollment
+contract in
+[the open-fleet strategy](strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md).
+No public broker is deployed, so the command is a plan, not a service:
+
+- bare `phm node contributor` prints the plan — broker status (`not-deployed`),
+  the revocable-grant enrollment contract, the public-only data boundary,
+  contributor custody rules, the three tiers (guest, verified-community,
+  enrolled-team) and the verbs once the broker ships. `--json` emits the same
+  plan as one object with `dryRun:true` and `executable:false`.
+- `join` cannot enroll today: it exits 1 with `unavailable` and names the
+  contribution paths that work now.
+- `status` and `leave` answer truthfully — `enrolled:false` and
+  `left:false`/`no-contributor-session` — so scripts never mistake the stub
+  for a live enrollment.
+
+What works today for an outside machine: code through a fork pull request
+([contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)), this machine as a
+local node ([add a computer](add-a-computer.md)), and the multi-Mac team pool
+by invitation ([NODES](NODES.md)). None of those pool credentials or share a
+queue across trust boundaries.
 
 ## Limits
 
