@@ -2160,6 +2160,22 @@ describe('readBusWorkMine', () => {
     if (result.claims.status !== 'ok') throw new Error('unreachable');
     const claim = result.claims.claims.find(row => row.key === 'queue:w-keep');
     expect(claim!.message).toMatchObject({ status: 'resolved', id: 'w-keep', pinned: true });
+
+    // The human digest renders the same verified coverage the JSON carries:
+    // every section backed by the shared bus scan marks skipped=1, while the
+    // clean store's verified zeros stay unmarked — never an invented count.
+    const section = (lines: string[], name: string) =>
+      lines.find(line => line.startsWith(`${name}=`));
+    const rendered = formatBusWorkMine(result);
+    for (const name of ['claims', 'next', 'handoffs', 'dead-letters', 'threads',
+      'awaiting', 'blocked', 'inbox']) {
+      expect(section(rendered, name)).toContain('skipped=1');
+    }
+    const cleanRendered = formatBusWorkMine(clean);
+    for (const name of ['claims', 'next', 'handoffs', 'dead-letters', 'threads',
+      'awaiting', 'blocked', 'inbox']) {
+      expect(section(cleanRendered, name)).not.toContain('skipped=');
+    }
   });
 
   it('counts feed-scan skipped rows on the jobs and announced sections', async () => {
