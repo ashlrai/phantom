@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files: { path: string }[] };
-type Run = { id: number; head_sha: string; workflow_id: number; status: string; conclusion?: string };
+type Run = { id: number; head_sha: string; workflow_id: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion: string; head_sha: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number };
 
@@ -20,11 +20,47 @@ type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: n
 // cannot prove the ref's checks and reads unknown, never clean. `skipped`
 // and `neutral` are deliberate non-verdicts (path filters, `if:` gates,
 // required-check-neutral), not incomplete checks, and stay ignored.
-const INCOMPLETE_JOB_CONCLUSIONS = new Set(['cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
-// The same set plus `failure` for the run level: a completed run that
-// produced no jobs at all and did not succeed (startup_failure and
-// friends) carries no verifiable job evidence either.
-const INCOMPLETE_RUN_CONCLUSIONS = new Set([...INCOMPLETE_JOB_CONCLUSIONS, 'failure']);
+const INCOMPLETE_CONCLUSIONS = new Set(['cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale']);
+
+// Master-tip workflow runs that automate releases and operations rather than
+// check the ref's code. They trigger on master pushes, schedules, dispatches
+// and workflow_run completions, so one lands on nearly every tip. Left in
+// the evidence set each one either returns null from logs() and marks
+// masterKnown false, or parses a failure shape that is not a check of the
+// ref's code -- so probable-flake and update-branch readiness stay
+// unreachable on every tip, and a red run here is release- or
+// operations-pipeline evidence (its own ledgers and backlogs carry it),
+// never a `shared-baseline` group. Only basenames of workflows whose
+// checkout can never prove the analyzed head belong here: the
+// release-automation set checks out unpinned refs (a release branch, a
+// sparse script dir) and runs no suite, typecheck, lint or gate step the
+// failure parsers recognize at all, while preflight-fixer's `ref: master`
+// checkout resolves at step time and is unverifiable by construction --
+// its (preflight) parser stays for a future proof-carrying revision, but
+// counted as evidence today its runs (four crons a day plus every
+// auto-tag dispatch) could only mark masterKnown false, never group. A
+// workflow that can print a vitest/TAP/tsc/eslint/docs/build/audit/gate
+// failure on a provable checkout — or one the list has never seen —
+// still counts, so an unrecognized automation workflow fails toward
+// unknown, the safe direction.
+const NON_CHECK_MASTER_WORKFLOWS = new Set([
+  'release-please.yml',
+  'release-prep.yml',
+  'auto-tag.yml',
+  'release-train.yml',
+  'full-suite-fixforward.yml',
+  'ecosystem-stats.yml',
+  'attest-ci-build.yml',
+  'publish-canonical-npm.yml',
+  'preflight-fixer.yml',
+]);
+const workflowBaseName = (path: string | undefined): string => path?.split('/').pop() ?? '';
+
+function completeActionsPage<T extends { id: number }>(rows: T[] | undefined, total: number | undefined): rows is T[] {
+  return Array.isArray(rows) && rows.length === total && rows.length <= 100 &&
+    rows.every(row => Number.isSafeInteger(row?.id) && row.id > 0) &&
+    new Set(rows.map(row => row.id)).size === rows.length;
+}
 
 const clean = (s: string) => scrubSecrets(stripVTControlCharacters(s)).slice(0, 2000);
 const lines = (s: string) => stripVTControlCharacters(s).split('\n').map(l => l.replace(/^\d{4}-\d\d-\d\dT\S+\s+/, '').trim());
@@ -45,9 +81,8 @@ const PASS_LINE = /^[\u2713\u2714\u221a]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui
 // The default reporter emits no per-test pass line for a green file; it
 // summarizes the whole module instead:
 //   ✓ |unit| test/example.test.ts (4 tests) 4ms
-// A green module means every test it contains passed on that run -- the
-// finest pass evidence the default reporter produces.
-const FILE_PASS_LINE = /^[✓✔√]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\(\d+ tests?(?:\s*\|[^)]*)?\)(?:\s+\d+(?:\.\d+)?m?s)?$/;
+// A summary with skipped or todo cases cannot identify which tests ran.
+const FILE_PASS_LINE = /^[✓✔√]\s+(?:\|[^|]*\|\s+)?((?:test|src\/web-ui)\/[^\s>]+\.test\.[cm]?[jt]sx?)\s+\([1-9]\d* tests?(\s*\|[^)]*)?\)(?:\s+\d+(?:\.\d+)?m?s)?$/;
 
 // .github/scripts/ci-source-binding.mjs verifies `git rev-parse HEAD` equals
 // the candidate revision and prints this receipt in every bound CI job:
@@ -75,25 +110,63 @@ const BOUND_LINE = /^Bound candidate ([a-f0-9]{40}) to event (?:tree|merge) [a-f
 // event default (the merge commit on pull_request), and a second checkout
 // of anything else makes the workspace ambiguous, so either leaves the
 // job unverifiable.
+//
+// The event decides what an UNPINNED checkout resolves to. On `push`,
+// `schedule` and `workflow_dispatch` runs GITHUB_SHA is the run's head SHA
+// by definition, so a checkout step whose `with:` block carries no `ref:`
+// key at all deterministically checks out the analyzed head -- the same
+// commit the run's head_sha records. That is the only checkout form the
+// scheduled ops workflows (companion-smoke, install-smoke, perf-budget,
+// unrelated-pr-recover, release-flow-metrics, custody) use: without this
+// rule every one of their runs returned null here and marked masterKnown
+// false on every tip they landed on, which also made their failure
+// parsers unreachable. On `pull_request`/`pull_request_target` the
+// fallback is the event merge commit or base ref, on `workflow_run` the
+// triggering run's context, and on a missing or unrecognized event
+// nothing is provable; `merge_group` runs live on the queue ref and
+// never appear under the branch-scoped run queries this analyzer reads,
+// so they stay out as well. All of these keep requiring an explicit
+// `ref:` echo or binding receipt. A `ref:` key of ANY value (SHA,
+// branch, tag, expression residue) still counts as pinned: only its
+// complete absence is unpinned, so `ref: master` -- which resolves at
+// step time and can genuinely land on a different commit than head_sha
+// -- never verifies.
 const CHECKOUT_GROUP = /^##\[group\]Run actions\/checkout@\S/;
 const CHECKOUT_GROUP_END = '##[endgroup]';
 const CHECKOUT_WITH = 'with:';
 const CHECKOUT_ENV = 'env:';
 const CHECKOUT_REF = /^ref:\s*([a-f0-9]{40})$/;
+const CHECKOUT_ANY_REF = /^ref\s*:/;
+// Run events where GITHUB_SHA === the run's head_sha by definition, so an
+// unpinned actions/checkout resolves to the analyzed head. Deliberately
+// excludes pull_request(_target) (merge-commit or base-ref fallback),
+// workflow_run (triggering-run context), merge_group (queue-ref runs
+// never match the branch-scoped run queries) and every unrecognized or
+// missing event value.
+const UNPINNED_CHECKOUT_EVENTS = new Set(['push', 'schedule', 'workflow_dispatch']);
 
-function checkoutRefsVerify(output: string[], head: string): boolean {
+function checkoutRefsVerify(output: string[], head: string, event?: string): boolean {
+  const unpinnedIsHead = event !== undefined && UNPINNED_CHECKOUT_EVENTS.has(event);
   let groups = 0;
   let bad = false;
   let inCheckout = false;
   let inWith = false;
   let ref: string | null = null;
+  let refKey = false;
   const close = () => {
     if (!inCheckout) return;
     groups++;
-    if (ref !== head) bad = true;
+    // A checkout verifies when its resolved ref is the head, or when it
+    // carries no ref key at all on an event where the runner's default
+    // checkout is GITHUB_SHA === head. Any explicit non-head ref --
+    // including a non-SHA branch name -- and any unpinned checkout on an
+    // event that cannot prove the default is the head leaves the job
+    // unverifiable.
+    if (ref !== head && !(ref === null && !refKey && unpinnedIsHead)) bad = true;
     inCheckout = false;
     inWith = false;
     ref = null;
+    refKey = false;
   };
   for (const line of output) {
     if (CHECKOUT_GROUP.test(line)) {
@@ -117,6 +190,7 @@ function checkoutRefsVerify(output: string[], head: string): boolean {
     if (!inWith) continue;
     const found = CHECKOUT_REF.exec(line);
     if (found !== null) ref = found[1]!;
+    else if (CHECKOUT_ANY_REF.test(line)) refKey = true;
   }
   close();
   return groups > 0 && !bad;
@@ -560,6 +634,10 @@ const STATIC_FAILURE_INPUTS: Record<string, readonly string[]> = {
   '.github/scripts/ci-fast-inputs.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-green-reuse.mjs': ['.github/workflows/ci.yml'],
   '.github/scripts/ci-mcp-selection.mjs': ['.github/workflows/ci.yml'],
+  // release-flow-metrics.yml's weekly "Record the window" step runs the
+  // metrics script outside ci.yml; its step definition is likewise a
+  // direct input alongside the script's import closure.
+  '.github/scripts/ci-release-metrics.mjs': ['.github/workflows/release-flow-metrics.yml'],
   // The memory benchmark gate runs `tsx scripts/benchmark-memory.ts`
   // (npm run bench:memory -- --check): its import closure covers the
   // benchmark, its floors file and the whole src/core/memory
@@ -1292,7 +1370,7 @@ const SECRET_GATE_INPUTS: Record<string, readonly string[]> = {
   [SECRET_SCAN_GATE_NAMES]: [SECRET_SCAN_FILE, '.github/scripts/ci-fetch-range.mjs'],
 };
 
-// The ci.yml helper gates under .github/scripts/ are single-purpose node
+// The .github/scripts/ helper gates are single-purpose node
 // invocations whose only failure output is the script's console.error
 // line plus the runner's `##[error]Process completed with exit code`
 // step marker: no vitest FAIL, TAP `not ok`, tsc diagnostic or report
@@ -1314,8 +1392,8 @@ const SECRET_GATE_INPUTS: Record<string, readonly string[]> = {
 // never resolve through a vitest pass line: shared-baseline, pr-caused
 // or unknown -- never probable-flake. Scripts whose pure steps only
 // appear in jobs the analyzer's evidence never sees (macOS/Windows
-// lanes, release pipelines, merge-group-only attribution) are
-// deliberately not listed.
+// lanes, release pipelines outside the master run queries,
+// merge-group-only attribution) are deliberately not listed.
 const CI_SCRIPT_GATE_MAX = 8;
 const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fetch-range.mjs': '(fetch-range)',
@@ -1332,6 +1410,13 @@ const CI_SCRIPT_GATES: Record<string, string> = {
   'ci-fast-inputs.mjs': '(fast-inputs)',
   'ci-green-reuse.mjs': '(green-reuse)',
   'ci-mcp-selection.mjs': '(mcp-selection)',
+  // release-flow-metrics.yml's weekly "Record the window" step is a
+  // single `node .github/scripts/ci-release-metrics.mjs --write ...`
+  // invocation on master schedule/dispatch runs: its assert and gh-api
+  // failures print only error.message, so without the group a broken
+  // metrics pass marks masterKnown false and leaves every open PR
+  // freshness-unknown until the next weekly run.
+  'ci-release-metrics.mjs': '(release-metrics)',
 };
 const CI_SCRIPT_GATE_FILES = new Set(Object.keys(CI_SCRIPT_GATES).map(base => `.github/scripts/${base}`));
 const CI_STEP_GROUP = /^##\[group\]Run(?:\s+(.*))?$/;
@@ -1502,6 +1587,207 @@ function parseInstallFailures(log: string): Failure[] {
         continue;
       }
       if (INSTALL_NPM_ERROR.test(line) && npmErrors.length < 8) npmErrors.push(line);
+    }
+  }
+  return out;
+}
+
+// The install-smoke jobs' "Install this commit" and "Install the published
+// release" steps run `node .github/scripts/ci-install-smoke.mjs <verb>` on
+// the linux lane whenever a pull request or merge group trips the
+// xplat_install path filter (and on the daily schedule and dispatch). The
+// script funnels every refusal -- an npm pack/install exit, a missing
+// packed tarball or phm shim, a version mismatch, a bad published-release
+// checksum or download -- through one console.error line plus the runner's
+// `##[error]Process completed with exit code` step marker: no vitest FAIL,
+// TAP `not ok`, tsc diagnostic or report shape names the step, so without
+// step attribution a broken gate leaves every open xplat PR unknown and
+// queues no fix. The two verbs are different gates with different inputs:
+// `commit` builds, packs and installs this checkout, so package.json
+// (version, files, bin), package-lock.json, the packed bin shim and the
+// workflow step are its closed inputs; `release` fetches and installs the
+// published npm artifact, which no diff can change, so only the script
+// and the workflow step that invokes it count. Each failure groups under
+// `.github/scripts/ci-install-smoke.mjs > (install-smoke-commit)` or
+// `> (install-smoke-release)`; like the other non-test identities these
+// groups can never resolve through a vitest pass line -- shared-baseline,
+// pr-caused or unknown, never probable-flake. A step qualifies only when
+// every script line is the same install-smoke invocation: mixed bash,
+// `uses:` actions, other scripts, ambiguous multi-command steps and
+// cancelled steps stay unattributed, and build diagnostics the step's own
+// `npm run build`/`npm pack` prints still belong to the typecheck and
+// build-step parsers.
+const INSTALL_SMOKE_FILE = '.github/scripts/ci-install-smoke.mjs';
+const INSTALL_SMOKE_COMMIT_NAMES = '(install-smoke-commit)';
+const INSTALL_SMOKE_RELEASE_NAMES = '(install-smoke-release)';
+const INSTALL_SMOKE_MAX = 8;
+const INSTALL_SMOKE_STEP = /^node\s+\.github\/scripts\/ci-install-smoke\.mjs\s+(commit|release)$/;
+const INSTALL_SMOKE_NAMES: Record<string, string> = { commit: INSTALL_SMOKE_COMMIT_NAMES, release: INSTALL_SMOKE_RELEASE_NAMES };
+const INSTALL_SMOKE_INPUTS: Record<string, readonly string[]> = {
+  [INSTALL_SMOKE_COMMIT_NAMES]: [INSTALL_SMOKE_FILE, '.github/workflows/ci.yml', 'package.json', 'package-lock.json', 'bin/ashlr'],
+  [INSTALL_SMOKE_RELEASE_NAMES]: [INSTALL_SMOKE_FILE, '.github/workflows/ci.yml'],
+};
+
+function parseInstallSmokeFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the runner's step-failure marker.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let verb: string | null = null;
+  let smoke: string | null = null;
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; disqualified = false; verb = null; smoke = null;
+    recent.length = 0;
+  };
+  const resolveSmoke = () => { smoke = !disqualified && verb !== null ? INSTALL_SMOKE_NAMES[verb]! : null; };
+  const noteScriptLine = (line: string) => {
+    if (line === '') return;
+    const match = INSTALL_SMOKE_STEP.exec(line);
+    if (match === null || (verb !== null && match[1] !== verb)) { disqualified = true; return; }
+    verb = match[1]!;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= INSTALL_SMOKE_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        if (run[1] !== undefined && run[1] !== '') noteScriptLine(run[1]);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        resolveSmoke();
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        resolveSmoke();
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (smoke !== null) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: INSTALL_SMOKE_FILE, names: smoke, testId: `${INSTALL_SMOKE_FILE} > ${smoke}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
+// custody.yml's verify job runs three single-command gate steps on
+// macos-15 -- `swift test --package-path tools/custody`, `swift build
+// -c release --package-path tools/custody` and `bash -n
+// scripts/install-custody.sh`. Each prints its own tool's diagnostics
+// (swiftc `error:` lines and `** BUILD FAILED **`/`** TEST FAILED **`,
+// bash `line N: syntax error`) plus the runner's `##[error]Process
+// completed with exit code` step marker: no vitest FAIL, TAP
+// `not ok`, tsc diagnostic or report shape names them, so without step
+// attribution a broken custody helper on master marks masterKnown
+// false and leaves every open PR unknown. The same `##[group]Run` step
+// tracking applies, and a step qualifies only when every script line
+// is the same custody command -- mixed steps, other scripts, `uses:`
+// actions, cancelled steps and passing runs stay unattributed. The
+// workflow triggers on master pushes to the custody paths, a weekly
+// cron and dispatch -- never pull_request -- so these groups are
+// always master-observed. Each step kind groups under its own
+// identity; like the other non-test identities these groups can never
+// resolve through a vitest pass line -- shared-baseline, pr-caused or
+// unknown, never probable-flake. The package's Sources/Tests graph is
+// Swift with no import closure this analyzer can walk, so each group's
+// closed inputs are the workflow step definition and the step's
+// subject file.
+const CUSTODY_STEPS: Record<string, { file: string; names: string }> = {
+  'swift test --package-path tools/custody': { file: 'tools/custody/Package.swift', names: '(custody-test)' },
+  'swift build -c release --package-path tools/custody': { file: 'tools/custody/Package.swift', names: '(custody-build)' },
+  'bash -n scripts/install-custody.sh': { file: 'scripts/install-custody.sh', names: '(custody-installer)' },
+};
+const CUSTODY_INPUTS: Record<string, readonly string[]> = {
+  '(custody-test)': ['.github/workflows/custody.yml', 'tools/custody/Package.swift'],
+  '(custody-build)': ['.github/workflows/custody.yml', 'tools/custody/Package.swift'],
+  '(custody-installer)': ['.github/workflows/custody.yml', 'scripts/install-custody.sh'],
+};
+const CUSTODY_MAX = 8;
+
+function parseCustodyFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the runner's step-failure marker.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let disqualified = false;
+  let command: string | null = null;
+  let custody: { file: string; names: string } | null = null;
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; disqualified = false; command = null; custody = null;
+    recent.length = 0;
+  };
+  const noteScriptLine = (line: string) => {
+    if (line === '') return;
+    if (!Object.hasOwn(CUSTODY_STEPS, line) || (command !== null && line !== command)) { disqualified = true; return; }
+    command = line;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= CUSTODY_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && first !== '') noteScriptLine(first);
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) {
+        custody = !disqualified && command !== null ? CUSTODY_STEPS[command]! : null;
+        phase = 'output';
+        continue;
+      }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      noteScriptLine(line);
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) {
+        custody = !disqualified && command !== null ? CUSTODY_STEPS[command]! : null;
+        phase = 'output';
+      }
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (custody !== null) {
+          const excerpt = recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: custody.file, names: custody.names, testId: `${custody.file} > ${custody.names}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
     }
   }
   return out;
@@ -1924,6 +2210,54 @@ function parseTestRunnerFailures(log: string): Failure[] {
   return out;
 }
 
+// The scheduled companion-smoke workflow (.github/workflows/
+// companion-smoke.yml) builds the ref and runs
+// `node scripts/companion-workflow-smoke.mjs --published`, which prints
+// one `<mark> <check-id>: <detail>` row per companion seam -- `ok  `,
+// `warn`, `FAIL` or `skip` -- and closes with the tally
+// `N pass, N warn, N fail, N skip`. Only FAIL rows are failures: warn
+// and skip never fail the step. Each row groups under the smoke script
+// as `scripts/companion-workflow-smoke.mjs > (companion-smoke)
+// <check-id>` -- the check id is the unit a master fix restores (one
+// seam's published-contract compat, not the whole smoke), and because
+// the ids are script-generated (companion keys, MCP server ids,
+// protocol versions) the row shape, not an enum, decides what parses.
+// Rows count only inside a log carrying the smoke's own tally, and the
+// tally's fail count must equal the FAIL rows: a truncated or
+// interleaved log is not one verdict and stays unparsed. Like the
+// other non-test identities these groups can never resolve through a
+// vitest pass line: shared-baseline, pr-caused or unknown -- never
+// probable-flake.
+const COMPANION_SMOKE_FILE = 'scripts/companion-workflow-smoke.mjs';
+const COMPANION_SMOKE_PREFIX = '(companion-smoke)';
+const COMPANION_SMOKE_TALLY = /^(\d+) pass, (\d+) warn, (\d+) fail, (\d+) skip$/;
+const COMPANION_SMOKE_FAIL = /^FAIL ([a-z0-9][a-z0-9:._-]{0,127}): \S/;
+const COMPANION_SMOKE_MAX = 32;
+
+function parseCompanionSmokeFailures(log: string): Failure[] {
+  const output = lines(log);
+  let declaredFail = -1;
+  for (const line of output) {
+    const tally = COMPANION_SMOKE_TALLY.exec(line);
+    if (tally === null) continue;
+    declaredFail = Number(tally[3]);
+    break;
+  }
+  if (declaredFail < 0) return [];
+  const out: Failure[] = [];
+  for (const line of output) {
+    if (out.length >= COMPANION_SMOKE_MAX) break;
+    const match = COMPANION_SMOKE_FAIL.exec(line);
+    if (match === null) continue;
+    const names = `${COMPANION_SMOKE_PREFIX} ${match[1]}`;
+    out.push({ file: COMPANION_SMOKE_FILE, names, testId: `${COMPANION_SMOKE_FILE} > ${names}`, excerpt: clean(line) });
+  }
+  // The tally and the rows come from the same checks array; a log whose
+  // counts disagree (truncation, a second smoke run, interleaved output)
+  // is not one verdict and parses nothing.
+  return out.length === declaredFail ? out : [];
+}
+
 // The spawned Vitest run's direct repo inputs, shared by both runner
 // identities: the config that collects and times the suites, the
 // mock-compat config and setup files it loads, the lane-membership and
@@ -1944,6 +2278,16 @@ const TEST_RUNNER_COMMON_INPUTS = [
 const TEST_RUNNER_INPUTS: Record<string, readonly string[]> = {
   [TEST_CI_NAMES]: [TEST_CI_FILE, 'src/core/run/tool-path.ts', 'scripts/vitest-progress-reporter.mjs', ...TEST_RUNNER_COMMON_INPUTS],
   [TEST_CI_SHARDED_NAMES]: [TEST_CI_SHARDED_FILE, 'scripts/test-shard-plan.mjs', 'scripts/test-ci.mjs', 'test/helpers/test-durations.json', ...TEST_RUNNER_COMMON_INPUTS],
+};
+
+// The companion-smoke gate's failure file is the smoke script itself.
+// Its checks exercise published companions plus the ref's built
+// dist/core/integrations/locus.js -- a measured graph with no
+// enumerable closure, the same unattributed convention the perf and
+// memory gates use -- so the dependency set is a closed input list:
+// the script and the workflow step that invokes it.
+const COMPANION_SMOKE_INPUTS: Record<string, readonly string[]> = {
+  [COMPANION_SMOKE_FILE]: [COMPANION_SMOKE_FILE, '.github/workflows/companion-smoke.yml'],
 };
 
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
@@ -2031,6 +2375,14 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     if (result.length >= 100) break;
     result.push(failure);
   }
+  for (const failure of parseInstallSmokeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseCustodyFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
   for (const failure of parseMemoryBenchmarkFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
@@ -2059,6 +2411,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     if (result.length >= 100) break;
     result.push(failure);
   }
+  for (const failure of parseCompanionSmokeFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
   return result;
 }
 
@@ -2071,15 +2427,17 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       return r.ok ? JSON.parse(r.stdout) as T : null;
     } catch { return null; }
   }
-  async function runs(ref: string): Promise<Run[] | null> {
-    const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&per_page=100`);
-    if (!Array.isArray(data?.workflow_runs) || data.total_count > 100) return null;
+  async function masterRunsAt(ref: string): Promise<Run[] | null> {
+    const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
+    if (!data || !completeActionsPage(data.workflow_runs, data.total_count)) return null;
     const seen = new Set<number>();
-    return data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
+    return data.workflow_runs
+      .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
+      .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }
   async function logs(run: Run, head: string): Promise<{ entries: { conclusion: string; text: string }[]; incomplete: boolean } | null> {
     const data = await json<{ jobs: Job[]; total_count: number }>(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`);
-    if (!Array.isArray(data?.jobs) || data.total_count > 100) return null;
+    if (!data || !completeActionsPage(data.jobs, data.total_count)) return null;
     // A job that never reached a verdict — cancelled while queued, timed
     // out, awaiting action, failed to start, or marked stale — is
     // incomplete evidence even when its log is absent or empty: the run
@@ -2087,34 +2445,45 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     // than clean. The flag is computed from the job list itself, so a
     // never-started job counts the same as one whose partial log would
     // otherwise verify or drop silently.
-    let incomplete = data.jobs.some(job => INCOMPLETE_JOB_CONCLUSIONS.has(job.conclusion));
+    // The workflow can stop before starting other jobs. Its conclusion
+    // still applies when every listed job reached a verdict. A failed
+    // workflow without a failed job has an unexplained failure.
+    const incomplete = data.jobs.some(job => INCOMPLETE_CONCLUSIONS.has(job.conclusion)) ||
+      (run.conclusion !== undefined && INCOMPLETE_CONCLUSIONS.has(run.conclusion)) ||
+      (run.conclusion === 'failure' && !data.jobs.some(job => job.conclusion === 'failure'));
     const result: { conclusion: string; text: string }[] = [];
     for (const job of data.jobs) {
       if (job.conclusion === 'skipped') continue;
-      let r;
-      try { r = await gh(['api', `repos/${repo}/actions/jobs/${job.id}/logs`]); } catch { return null; }
-      if (!r.ok || job.head_sha !== head) return null;
-      const output = lines(r.stdout);
-      const checkout = output.findIndex(line => /(?:^|\/)git log -1 --format=%H$/.test(line));
-      if (checkout >= 0) {
-        if (output[checkout + 1] !== head) return null;
-        result.push({ conclusion: job.conclusion, text: r.stdout });
-        continue;
+      if (job.head_sha !== head) return null;
+      let r = null;
+      try { r = await gh(['api', `repos/${repo}/actions/jobs/${job.id}/logs`]); } catch { /* Log unavailable. */ }
+      if (!r?.ok) {
+        // The job list already marks this run incomplete. A job that
+        // never started may have no log, while its siblings still do.
+        if (INCOMPLETE_CONCLUSIONS.has(job.conclusion)) continue;
+        return null;
       }
-      // Bound CI jobs prove the checkout through the source-binding receipt
-      // instead of a raw `git log -1` echo; the bound revision must equal the
-      // analyzed head exactly like the marker's following line does.
-      const bound = output.find(line => BOUND_LINE.test(line));
-      if (bound !== undefined) {
-        if (BOUND_LINE.exec(bound)![1] !== head) return null;
+      const output = lines(r.stdout);
+      // Every direct checkout receipt must identify the analyzed head,
+      // including when a log reports both forms of proof.
+      let directProof = false;
+      for (const [index, line] of output.entries()) {
+        const bound = BOUND_LINE.exec(line);
+        const gitLog = /(?:^|\/)git log -1 --format=%H$/.test(line);
+        if (!bound && !gitLog) continue;
+        if ((bound ? bound[1] : output[index + 1]) !== head) return null;
+        directProof = true;
+      }
+      if (directProof) {
         result.push({ conclusion: job.conclusion, text: r.stdout });
         continue;
       }
       // Gate jobs that never run ci-source-binding.mjs prove the checkout
       // through the runner's resolved `with: ref:` echo instead; it
       // verifies only when every checkout step in the log pins `ref:` to
-      // the head.
-      if (checkoutRefsVerify(output, head)) {
+      // the head -- or carries no `ref:` key on an event whose
+      // GITHUB_SHA is the head by definition.
+      if (checkoutRefsVerify(output, head, run.event)) {
         result.push({ conclusion: job.conclusion, text: r.stdout });
         continue;
       }
@@ -2124,18 +2493,13 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the analyzer consumes; any recognizable failure or pass output in
       // an unverifiable log keeps the whole run unknown rather than letting
       // unattributed evidence pass as head-verified.
-      if (parseBaselineFailures(r.stdout, repo).length > 0 || output.some(line => PASS_LINE.test(line))) return null;
-    }
-    // A completed run that instantiated no jobs at all and did not
-    // succeed — startup_failure and friends — has no job list to mark
-    // incomplete, so the run's own conclusion carries the verdict.
-    if (!incomplete && data.jobs.length === 0 && run.conclusion !== undefined && INCOMPLETE_RUN_CONCLUSIONS.has(run.conclusion)) {
-      incomplete = true;
+      if (output.some(line => CHECKOUT_GROUP.test(line) || PASS_LINE.test(line)) ||
+          parseBaselineFailures(r.stdout, repo).length > 0) return null;
     }
     return { entries: result, incomplete };
   }
   const branch = await json<{ commit: { sha: string } }>(`repos/${repo}/branches/master`);
-  const masterRuns = branch?.commit?.sha ? await runs(branch.commit.sha) : null;
+  const masterRuns = branch?.commit?.sha ? await masterRunsAt(branch.commit.sha) : null;
   const masterLogs: { conclusion: string; text: string }[] = [];
   let masterKnown = !!branch?.commit?.sha && !!masterRuns?.length;
   for (const run of masterRuns ?? []) {
@@ -2163,7 +2527,14 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     if (fetched.absent) auditExceptions = [];
     else if (fetched.ok && fetched.source !== null) auditExceptions = parseAuditExceptions(fetched.source);
   }
-  const masterFailures = masterLogs.flatMap(l => parseBaselineFailures(l.text, repo, auditExceptions));
+  // A green job can log failed attempts before reporting its final pass.
+  const masterFailures = masterLogs
+    .filter(log => log.conclusion !== 'success')
+    .flatMap(log => {
+      const failures = parseBaselineFailures(log.text, repo, auditExceptions);
+      if (log.conclusion === 'failure' && failures.length === 0) masterKnown = false;
+      return failures;
+    });
   // Parenthesized identities are gate checks, not vitest tests: only
   // '(suite)' resolves through pass evidence, because the file loading is
   // what failed. '(lint)', '(typecheck)' and the other gate names can never
@@ -2172,12 +2543,13 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const filePassable = (names: string) => names === SUITE_NAMES || !names.startsWith('(');
   // A suite failure has no per-test pass line to match: the file loading and
   // running at all is what resolves it. The default reporter's green-module
-  // line (`✓ file (N tests)`) is the same evidence at file granularity -- a
-  // green module means every test it contains passed on master.
+  // line (`✓ file (N tests)`) proves the module loaded. For a named test,
+  // require an unqualified summary or an explicit case pass.
   const passes = (f: Failure) => filePassable(f.names) && masterKnown && !masterFailures.some(m => m.testId === f.testId) && masterLogs.some(l => l.conclusion === 'success' && lines(l.text).some(line => {
     const m = PASS_LINE.exec(line);
     if (m) return m[1] === f.file && (f.names === SUITE_NAMES || m[2] === f.names);
-    return FILE_PASS_LINE.exec(line)?.[1] === f.file;
+    const modulePass = FILE_PASS_LINE.exec(line);
+    return modulePass?.[1] === f.file && (f.names === SUITE_NAMES || modulePass[2] === undefined);
   }));
   // Bundler-resolution candidates for one normalized repo-relative spec base.
   // Explicit extensions keep TypeScript precedence (.js -> .ts before .tsx,
@@ -2458,9 +2830,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   const observations: Observation[] = [];
   for (const pr of prs) {
     const data = await json<{ workflow_runs: Run[]; total_count: number }>(`repos/${repo}/actions/runs?branch=${encodeURIComponent(pr.headRefName)}&per_page=100`);
+    if (!data || !completeActionsPage(data.workflow_runs, data.total_count) || data.workflow_runs.length === 0) {
+      freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' });
+      continue;
+    }
     const seen = new Set<number>();
-    const latest = data?.workflow_runs?.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
-    if (!latest?.length || data!.total_count > 100) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'unknown', reason: 'missing-or-capped-runs' }); continue; }
+    const latest = data.workflow_runs.filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
     if (latest.some(r => r.head_sha !== pr.headRefOid)) { freshness.push({ pr: pr.number, head: pr.headRefOid, state: 'stale', reason: 'stale-head' }); continue; }
     let known = true;
     let incomplete = false;
@@ -2468,10 +2843,8 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     for (const run of latest) {
       if (run.status !== 'completed') { known = false; continue; }
       const evidence = await logs(run, pr.headRefOid);
-      // A run with an incomplete check — a job cancelled, timed out,
-      // awaiting action, failed to start or gone stale, or a jobless
-      // run that did not succeed — cannot prove the head's checks, so
-      // the PR reads unknown rather than fresh.
+      // An incomplete run cannot prove the head's checks, so the PR
+      // reads unknown.
       if (!evidence) { known = false; continue; }
       if (evidence.incomplete) { known = false; incomplete = true; continue; }
       for (const log of evidence.entries.filter(l => l.conclusion === 'failure')) {
@@ -2489,7 +2862,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the dependency manifests, and never read a file's imports, so the
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
-      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file];
+      const flatInputs = LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file];
       const deps = flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only
@@ -2503,8 +2876,22 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // the harness, and the secret-shape/
       // secret-scan/version-provenance trust gates have no vitest harness
       // at all, so the ambient set cannot reach any of them.
-      const ambient = failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file) ? new Set<string>() : await harnessAmbient(failure.file);
-      const touched = pr.files?.some(f => f.path === failure.file) ? true : deps && ambient && pr.files?.length < 100 ? pr.files.some(f => deps.has(f.path) || ambient.has(f.path)) : null;
+      const usesHarness = !(failure.names === GENERATED_NAMES || failure.names === VERSION_SYNC_NAMES || failure.names === PACK_SMOKE_NAMES || failure.names === HOSTED_ARTIFACT_NAMES || failure.names === SECRET_SHAPE_NAMES || failure.names === SECRET_SCAN_NAMES || failure.names === VERSION_PROVENANCE_NAMES || failure.names === MEMORY_BENCHMARK_NAMES || failure.names === BUILD_STEP_NAMES || flatInputs !== undefined || failure.names.startsWith(`${DEPENDENCY_AUDIT_NAMES} `) || CI_SCRIPT_GATE_FILES.has(failure.file));
+      const ambient = usesHarness ? await harnessAmbient(failure.file) : new Set<string>();
+      let touched: boolean | null = null;
+      if (pr.files?.some(f => f.path === failure.file)) {
+        touched = true;
+      } else if (deps && ambient && pr.files?.length < 100) {
+        touched = pr.files.some(f => deps.has(f.path) || ambient.has(f.path));
+        if (!touched && usesHarness) {
+          const changedConfigs = pr.files.filter(f => VITEST_CONFIG_NAME.test(f.path));
+          if (changedConfigs.length > 0) {
+            const configs = await discoverHarnessConfigs();
+            // A config absent on master has no observed collection scope.
+            if (!configs || changedConfigs.some(f => !configs.some(cfg => cfg.path === f.path))) touched = null;
+          }
+        }
+      }
       observations.push({ pr, failure, touched, runId: failure.runId });
     }
   }
@@ -2514,15 +2901,39 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const { file, names, testId: id, excerpt } = rows[0]!.failure;
     const failure = { file, names, testId: id, excerpt };
     const runs = [...new Map(rows.map(o => [`${o.pr.headRefOid}:${o.runId}`, { pr: o.pr.number, head: o.pr.headRefOid, runId: o.runId }])).values()];
-    const unaffected = [...new Set(rows.filter(o => o.touched === false).map(o => o.pr.number))];
+    const unaffectedRows = rows.filter(o => o.touched === false);
+    const unaffected = [...new Set(unaffectedRows.map(o => o.pr.number))];
+    const unaffectedHeads = new Set(unaffectedRows.map(o => o.pr.headRefOid));
     const prNumbers = [...new Set(rows.map(o => o.pr.number))];
-    const classification = unaffected.length >= 2 ? 'shared-baseline' : rows.every(o => o.touched === true) ? 'pr-caused' : prNumbers.length === 1 && rows[0]!.touched === false && passes(failure) ? 'probable-flake' : 'unknown';
+    const classification = unaffectedHeads.size >= 2 ? 'shared-baseline' : rows.every(o => o.touched === true) ? 'pr-caused' : prNumbers.length === 1 && rows[0]!.touched === false && passes(failure) ? 'probable-flake' : 'unknown';
     const action = classification === 'shared-baseline' ? 'queue-master-fix' : classification === 'probable-flake' ? 'rerun-failed' : classification === 'pr-caused' ? 'pr-caused' : 'unknown';
     const evidence = { ...failure, runs };
     const jobId = `RQ-CIBASE-${createHash('sha256').update(repo + ':' + testId).digest('hex').slice(0, 16).toUpperCase()}`;
     const brief = `Reproduce ${testId} on latest master in ${repo}; verify the intentional production contract before changing anything. Fix only the stale baseline or report if not reproducible; never weaken tests or edit Security GATES v3 files. Run affected tests. Include ${jobId} in the fix PR body. Blocked PRs: ${unaffected.join(', ')}. After merge, re-analyze and plan update-branch for unchanged heads.`;
     return { ...evidence, prs: prNumbers, unaffectedPrs: unaffected, classification, action, master: passes(failure) ? 'pass' : masterFailures.some(f => f.testId === testId) ? 'fail' : 'unknown', jobId, ...(action === 'queue-master-fix' ? { brief: clean(brief).replace(/[\r\n]/g, ' ') } : {}) };
   });
+  // Master-observed failures no open PR reproduced. The groups above
+  // come only from PR-run observations, but master evidence also
+  // carries scheduled and master-push workflows that never run on PR
+  // heads -- the companion smoke, custody, the daily perf-budget drift
+  // run -- plus master-only suite breaks no open PR happens to hit.
+  // Each parsed master failure is still real baseline evidence: emit
+  // it as a shared-baseline group so the fix queue sees master red
+  // rather than only PR red. A testId an open PR did observe keeps its
+  // observation group -- the richer evidence wins -- and each testId
+  // emits once. `master` is 'fail' by construction: the testId is in
+  // masterFailures, so passes() can never resolve it.
+  const observedIds = new Set(ids);
+  const emitted = new Set<string>();
+  for (const failure of masterFailures) {
+    if (observedIds.has(failure.testId) || emitted.has(failure.testId)) continue;
+    emitted.add(failure.testId);
+    const { file, names, testId: id, excerpt } = failure;
+    const jobId = `RQ-CIBASE-${createHash('sha256').update(repo + ':' + id).digest('hex').slice(0, 16).toUpperCase()}`;
+    const brief = `Reproduce ${id} on latest master in ${repo}; this failure was observed on a master run no open pull request reproduced (scheduled or master-push workflow evidence). Verify the intentional production contract before changing anything. Fix only the stale baseline or report if not reproducible; never weaken tests or edit Security GATES v3 files. Run affected tests. Include ${jobId} in the fix PR body.`;
+    groups.push({ file, names, testId: id, excerpt, runs: [], prs: [], unaffectedPrs: [], classification: 'shared-baseline', action: 'queue-master-fix', master: 'fail', jobId, brief: clean(brief).replace(/[\r\n]/g, ' ') });
+  }
+  groups.sort((a, b) => (a.testId < b.testId ? -1 : a.testId > b.testId ? 1 : 0));
   const updates = groups.filter(g => g.classification === 'shared-baseline').flatMap(g => g.unaffectedPrs.map(pr => ({ pr, testId: g.testId, ready: g.master === 'pass', reason: g.master === 'pass' ? 'master-test-passes; merge provenance requires verification' : 'master-fix-not-verified', args: ['api', '-X', 'PUT', `repos/${repo}/pulls/${pr}/update-branch`, '-f', `expected_head_sha=${prs.find(p => p.number === pr)!.headRefOid}`] })));
   return { v: 1, repo, groups, freshness, master: { head: branch?.commit?.sha ?? null, known: masterKnown }, updates, errors };
 }

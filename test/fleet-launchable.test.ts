@@ -23,8 +23,11 @@ afterEach(() => {
   vi.restoreAllMocks();
   rmSync(root, { recursive: true, force: true });
 });
-const status = (lanes: unknown) => writeFileSync(join(queue, 'status.json'), JSON.stringify({ lanes }));
-const row = (id: string, lane: string, prompt: string) => [id, 'work', lane, 'repo', prompt].join('\t');
+const status = (lanes: unknown) => writeFileSync(join(queue, 'status.json'), JSON.stringify({
+  schema: 'dispatchd.status.v1', last_tick: new Date().toISOString(), lanes,
+}));
+// Dispatcher dialect: job, repo, lane, tier, prompt[, requirements].
+const row = (id: string, lane: string, prompt: string) => [id, 'repo', lane, 'work', prompt].join('\t');
 const report = () => JSON.parse(String(log.mock.calls.at(-1)?.[0]));
 
 describe('fleet launchable', () => {
@@ -43,7 +46,7 @@ describe('fleet launchable', () => {
     writeFileSync(join(queue, 'skipped-empty.tsv'), 'time\tdrop\tdrop\treason\ntime\tdefer\tdefer\treason\ntime\tother\tobserve\treason\n');
     writeFileSync(join(queue, 'FILLER_HOLD'), '');
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
-    expect(report()).toMatchObject({ fillerHold: true, lanes: [
+    expect(report()).toMatchObject({ fillerHold: true, statusFresh: true, lanes: [
       { lane: 'alpha', free: 3, launchable: 3 }, { lane: 'beta', free: 0, launchable: 1 },
       { lane: 'PARKEDx', free: 0, launchable: 0 },
     ] });
@@ -53,28 +56,308 @@ describe('fleet launchable', () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(0);
     expect(report().lanes[0].launchable).toBe(4);
   });
+  it('resolves the market lane hint and counts lane-open rows as shared supply', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ alpha: { target: 2, running: 0 }, beta: { target: 1, running: 0 } });
+    const spec = (value: unknown) => JSON.stringify(value);
+    writeFileSync(join(queue, 'ready.tsv'), [
+      // requirements preferred_lane beats the lane column
+      ['RQ-HINT', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: 'beta' })].join('\t'),
+      // explicit null preferred_lane is lane-open even with a lane cell
+      ['RQ-OPEN1', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: null })].join('\t'),
+      // empty lane cell with no requirements is lane-open
+      ['RQ-OPEN2', 'work', '', 'work', prompt].join('\t'),
+      // a hint to a lane the status does not list is neither supply nor open
+      ['RQ-GHOST', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: 'ghost' })].join('\t'),
+      // specs the market rejects are dead work, never launchable
+      ['RQ-BADC', 'work', 'alpha', 'work', prompt, spec({ preferred_lane: 'CLAUDE!' })].join('\t'),
+      ['RQ-BADK', 'work', 'alpha', 'work', prompt, spec({ bogus: 1 })].join('\t'),
+      ['RQ-BADJSON', 'work', 'alpha', 'work', prompt, 'not-json'].join('\t'),
+    ].join('\n'));
+    // alpha: 2 free, 0 hinted; beta: 1 free, 1 hinted; 2 lane-open rows can
+    // fill either lane, so no lane is under-supplied.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ openRows: 2, lanes: [
+      { lane: 'alpha', free: 2, launchable: 0 },
+      { lane: 'beta', free: 1, launchable: 1 },
+    ] });
+  });
+  it('counts each job once across lane-hinted and lane-open supply', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ alpha: { target: 3, running: 0 }, beta: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-HINT', 'alpha', join(root, 'missing')),
+      row('RQ-HINT', 'alpha', prompt),
+      row('RQ-HINT', 'alpha', prompt),
+      row('RQ-HINT', '', prompt),
+      row('RQ-OPEN', '', prompt),
+      row('RQ-OPEN', 'beta', prompt),
+      row('RQ-OPEN', '', prompt),
+    ].join('\n'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'alpha', free: 3, launchable: 1 },
+      { lane: 'beta', free: 1, launchable: 0 },
+    ] });
+  });
+  it('resolves spec-less rows through their router-queue envelope like the market', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ alpha: { target: 2, running: 0 }, beta: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'router-queue.md'), [
+      '- READY phantom RQ-ENV (preferred_lane=beta): hinted work',
+      '- READY phantom RQ-ENVALPHA (preferred_lane=alpha): back on the column lane anyway',
+      '- READY phantom RQ-ENVBAD (preferred_lane=CLAUDE!): rejected spec',
+    ].join('\n'));
+    writeFileSync(join(queue, 'ready.tsv'), [
+      // spec-less rows: the envelope's preferred_lane beats the lane column
+      row('RQ-ENV', 'alpha', prompt), row('RQ-ENVALPHA', 'alpha', prompt),
+      row('RQ-ENVLONE', 'alpha', prompt), // no envelope line: the lane column stands
+      row('RQ-ENVBAD', 'alpha', prompt), // envelope spec the market rejects: dead work
+      // a spec-less row whose lane cell is not a lane id and matches no
+      // envelope fails the requirements fallback: dead work
+      [ 'RQ-BADLANE', 'repo', 'Not A Lane!', 'work', prompt ].join('\t'),
+    ].join('\n'));
+    // beta gets RQ-ENV through its envelope; alpha gets RQ-ENVALPHA and
+    // RQ-ENVLONE; RQ-ENVBAD and RQ-BADLANE are market-rejected, never supply.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ openRows: 0, lanes: [
+      { lane: 'alpha', free: 2, launchable: 2 },
+      { lane: 'beta', free: 1, launchable: 1 },
+    ] });
+  });
+  it('never counts rows the market would reject', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ alpha: { target: 5, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('good', 'alpha', prompt),
+      // unknown tier: dispatchd skips it silently, so it can never launch
+      ['RQ-TIER', 'repo', 'alpha', 'bogus', prompt].join('\t'),
+      // job id the market rejects
+      ['bad id!', 'repo', 'alpha', 'work', prompt].join('\t'),
+      // repo cell carrying a path
+      ['RQ-REPO', 'org/repo', 'alpha', 'work', prompt].join('\t'),
+      // requirements cell that is not a JSON object
+      ['RQ-REQ', 'repo', 'alpha', 'work', prompt, 'null'].join('\t'),
+    ].join('\n'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ lanes: [{ lane: 'alpha', free: 5, launchable: 1 }] });
+  });
+  it('replays surviving hinted rows through the work market when slots.json is readable', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 2, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'budget-overrides.json'), JSON.stringify({ claude: { weekly_used_pct: 100 } }));
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-ONE', 'claude', prompt), row('RQ-TWO', 'claude', prompt),
+    ].join('\n'));
+    // Quota exhausted: the market rejects both rows on claude, so the lane
+    // reads under-supplied even though two prompt-existing rows hint at it.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ lanes: [{
+      lane: 'claude', free: 2, launchable: 0, scored: 2,
+      blocked: { quota_exhausted: 2 }, openSupply: 0,
+    }] });
+    expect(await cmdFleetLaunchable([])).toBe(1);
+    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n'))
+      .toContain('claude: 0 launchable, 2 free slots (0/2 running); blocked quota_exhausted 2');
+    // The same rows count once the lane has quota headroom again.
+    writeFileSync(join(queue, 'budget-overrides.json'), JSON.stringify({ claude: { weekly_used_pct: 40 } }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes[0]).toMatchObject({ launchable: 2, blocked: {}, openSupply: 0 });
+  });
+  it('counts lane-open supply per lane through the market', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 2, running: 0 }, 'codex-local': { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-CL', 'claude', prompt),
+      // codex-local serves only fast/mid and only on explicit opt-in, so
+      // the work-tier lane-open row cannot reach it.
+      ['RQ-LOC', 'repo', 'codex-local', 'fast', prompt].join('\t'),
+      row('RQ-OPEN', '', prompt),
+    ].join('\n'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'claude', free: 2, launchable: 1, scored: 1, blocked: {}, openSupply: 1 },
+      { lane: 'codex-local', free: 1, launchable: 1, scored: 1, blocked: {}, openSupply: 0 },
+    ] });
+  });
+  it('applies the operator HOLD file before the next status tick', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 2, running: 0 } });
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    writeFileSync(join(root, 'HOLD'), 'claude\n');
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'claude', prompt));
+    // The lane is held: no free slots and its row rejected 'held', so the
+    // lane is neither supplied nor under-supplied.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes[0]).toMatchObject({
+      lane: 'claude', free: 0, launchable: 0, scored: 1,
+      blocked: { held: 1 }, openSupply: 0,
+    });
+  });
+  it('keeps the prompt-filtered counts when slots.json is absent or unreadable', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'claude', prompt));
+    // budget-overrides.json alone cannot anchor the market view.
+    writeFileSync(join(queue, 'budget-overrides.json'), JSON.stringify({ claude: { weekly_used_pct: 100 } }));
+    for (const slots of [undefined, 'not json']) {
+      if (slots === undefined) rmSync(join(queue, 'slots.json'), { force: true });
+      else writeFileSync(join(queue, 'slots.json'), slots);
+      expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+      expect(report().lanes[0]).toMatchObject({
+        lane: 'claude', free: 1, launchable: 1, blocked: null, scored: null, openSupply: null,
+      });
+    }
+  });
+  it('flags a lane only when even all lane-open supply cannot fill its free slots', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ alpha: { target: 4, running: 0 }, beta: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), [
+      row('RQ-OPEN', '', prompt), row('RQ-HINT', 'beta', prompt),
+    ].join('\n'));
+    // alpha has 4 free slots and only 1 lane-open row can reach it: under-supplied.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report()).toMatchObject({ openRows: 1, lanes: [
+      { lane: 'alpha', free: 4, launchable: 0 },
+      { lane: 'beta', free: 1, launchable: 1 },
+    ] });
+    expect(await cmdFleetLaunchable([])).toBe(1);
+    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n')).toContain('1 lane-open row(s) can start on any lane.');
+  });
   it('counts free slots against the shed launch target', async () => {
     status({ shed: { target: 4, running: 3, effective_target: 3 }, room: { target: 4, running: 2, effective_target: 3 } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(1);
     expect(report().lanes).toEqual([
-      { lane: 'room', running: 2, target: 3, free: 1, launchable: 0 },
-      { lane: 'shed', running: 3, target: 3, free: 0, launchable: 0 },
+      { lane: 'room', running: 2, target: 3, free: 1, launchable: 0, blocked: null, scored: null, openSupply: null },
+      { lane: 'shed', running: 3, target: 3, free: 0, launchable: 0, blocked: null, scored: null, openSupply: null },
     ]);
+  });
+  it('reports zero free slots for held lanes and resumes counting them when released', async () => {
+    status({ alpha: { target: 4, running: 1, effective_target: 3, held: true } });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report().lanes).toEqual([
+      { lane: 'alpha', running: 1, target: 3, free: 0, launchable: 0, blocked: null, scored: null, openSupply: null },
+    ]);
+
+    status({ alpha: { target: 4, running: 1, effective_target: 3, held: false } });
+    expect(await cmdFleetLaunchable(['--json'])).toBe(1);
+    expect(report().lanes[0].free).toBe(2);
   });
   it('handles absent optional files and clamps negative free slots', async () => {
     status({ idle: { target: 2, running: 0 }, full: { target: 1, running: 2 } });
     expect(await cmdFleetLaunchable([])).toBe(1);
-    expect(log.mock.calls.map(call => String(call[0])).join('\n')).toContain('idle: 0 launchable, 2 free slots');
+    expect(log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n')).toContain('idle: 0 launchable, 2 free slots');
     expect(await cmdFleetLaunchable(['--json'])).toBe(1);
     expect(report().lanes.find((lane: { lane: string }) => lane.lane === 'full').free).toBe(0);
   });
+  it.each([
+    { reason: 'one shared slot', evidence: { admission: { cap: 4, running: 3 } }, free: 1, code: 0 },
+    { reason: 'full fleet', evidence: { admission: { cap: 3, running: 3 } }, free: 0, code: 0 },
+    { reason: 'admission stopped', evidence: { admission: { admit: false, cap: 4, running: 3 } }, free: 0, code: 0 },
+    { reason: 'dispatcher paused', evidence: { paused: 'operator pause' }, free: 0, code: 0 },
+    { reason: 'older admission record', evidence: { admission: { ts: '2026-11-26T11:59:59Z', admit: false } }, free: 3, code: 1 },
+  ])('uses the dispatcher admission bound for $reason', async ({ evidence, free, code }) => {
+    const tick = new Date().toISOString();
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    writeFileSync(join(queue, 'ready.tsv'), [row('RQ-ALPHA', 'alpha', prompt), row('RQ-BETA', 'beta', prompt)].join('\n'));
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1',
+      last_tick: tick,
+      ...evidence,
+      admission: evidence.admission && { ts: tick, ...evidence.admission },
+      lanes: { alpha: { target: 4, running: 1 }, beta: { target: 5, running: 2 } },
+    }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(code);
+    expect(report().lanes).toEqual([
+      { lane: 'alpha', free, running: 1, target: 4, launchable: 1, blocked: null, scored: null, openSupply: null },
+      { lane: 'beta', free, running: 2, target: 5, launchable: 1, blocked: null, scored: null, openSupply: null },
+    ]);
+  });
+  it('reports snapshot freshness and exits 2 instead of a live verdict on a stale tick', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    const stale = new Date(Date.now() - 10 * 60_000).toISOString();
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: stale,
+      lanes: { alpha: { target: 4, running: 0 } },
+    }));
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'alpha', prompt));
+    // The last published counts still print, but the verdict is unknown.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report()).toMatchObject({ statusFresh: false, statusAsOf: stale, lanes: [
+      { lane: 'alpha', free: 4, launchable: 1 },
+    ] });
+  });
+  it('treats a missing, future or non-dispatchd last_tick as unknown freshness', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'alpha', prompt));
+    const lanes = { alpha: { target: 1, running: 0 } };
+    // No last_tick at all.
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({ schema: 'dispatchd.status.v1', lanes }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report()).toMatchObject({ statusFresh: false, statusAsOf: null });
+    // A tick in the future cannot describe now.
+    const future = new Date(Date.now() + 60_000).toISOString();
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: future, lanes }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report()).toMatchObject({ statusFresh: false, statusAsOf: future });
+    // A document without the dispatchd schema cannot claim dispatcher freshness.
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({ last_tick: new Date().toISOString(), lanes }));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report()).toMatchObject({ statusFresh: false });
+  });
+  it('prints the stale-snapshot note in text mode', async () => {
+    const stale = new Date(Date.now() - 10 * 60_000).toISOString();
+    writeFileSync(join(queue, 'status.json'), JSON.stringify({
+      schema: 'dispatchd.status.v1', last_tick: stale,
+      lanes: { alpha: { target: 1, running: 0 } },
+    }));
+    expect(await cmdFleetLaunchable([])).toBe(2);
+    const out = log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(out).toContain(`Status snapshot is stale: last dispatcher tick ${stale}`);
+    expect(out).toContain('alpha: 0 launchable, 1 free slots');
+  });
   it('fails closed on missing or malformed status and rejects invalid arguments', async () => {
     expect(await cmdFleetLaunchable(['--json'])).toBe(2);
-    expect(report().error).toMatch(/Cannot read/);
+    const missing = report().error as string;
+    expect(missing).toContain(`No dispatcher status at ${join(queue, 'status.json')}`);
+    expect(missing).toContain('set ASHLR_RUNS_DIR');
+    writeFileSync(join(queue, 'status.json'), 'not json');
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report().error).toBe(
+      `Cannot read queue status: ${join(queue, 'status.json')} is not a valid dispatchd status document.`);
     status({ bad: { target: '2', running: 0 } });
     expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report().error).toContain('not a valid dispatchd status document');
     expect(await cmdFleetLaunchable(['--bad'])).toBe(2);
     expect(await cmdFleetLaunchable(['--help'])).toBe(0);
     expect(FLEET_SUBCOMMAND_LOADERS.launchable).toBeTypeOf('function');
+  });
+  it('names the probed path when status.json exists but cannot be read', async () => {
+    mkdirSync(join(queue, 'status.json'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    expect(report().error).toBe(
+      `Cannot read queue status: ${join(queue, 'status.json')} exists but cannot be read.`);
+  });
+  it('reports an unreadable queue input as queue data, never as a status problem', async () => {
+    status({ alpha: { target: 1, running: 0 } });
+    mkdirSync(join(queue, 'ready.tsv'));
+    expect(await cmdFleetLaunchable(['--json'])).toBe(2);
+    const error = report().error as string;
+    expect(error).toContain('Cannot read queue data');
+    expect(error).not.toContain('status.json');
   });
 });

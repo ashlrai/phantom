@@ -10,6 +10,7 @@
  * age, a field the tick could not measure prints 'unknown', never 0, and a
  * missing/unreadable recording is a designed state, not a fake empty board.
  */
+import { ageInSeconds } from '../../../lib/relative-time.js';
 import { fleetBoardQuery } from '../../../data/queries.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { StatTile } from '../../../components/charts/StatTile.js';
@@ -32,11 +33,7 @@ function num(value: number | null): string {
 
 function formatAge(ageSeconds: number | null): string {
   if (ageSeconds === null) return 'unrecorded';
-  if (ageSeconds < 5) return 'just now';
-  if (ageSeconds < 60) return `${ageSeconds}s ago`;
-  const minutes = Math.floor(ageSeconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  return `${Math.floor(minutes / 60)}h ago`;
+  return ageSeconds < 5 ? 'just now' : ageInSeconds(ageSeconds);
 }
 
 /** Whole seconds to a compact wait ("45s", "3m", "2h", "1d"); unknown stays unknown. */
@@ -91,9 +88,9 @@ function BoardBody({ board }: { board: FleetBoardV1 }) {
           caption={board.conflictingPrs.trend === 'unknown' ? 'no trend yet' : `${board.conflictingPrs.trend} across recorded ticks`}
         />
         <StatTile
-          label="Needs Mason"
+          label="Needs the owner"
           value={String(needs.count)}
-          caption={needs.status === 'available' ? `open item${needs.count === 1 ? '' : 's'}` : `needs-Mason ${needs.status}`}
+          caption={needs.status === 'available' ? `open item${needs.count === 1 ? '' : 's'}` : `owner requests ${needs.status}`}
         />
       </div>
 
@@ -125,7 +122,7 @@ function BoardBody({ board }: { board: FleetBoardV1 }) {
             <thead>
               <tr>
                 <th scope="col">Lane</th><th scope="col">Ready</th><th scope="col">Parked</th>
-                <th scope="col">Running</th><th scope="col">Merges/h</th><th scope="col">Oldest wait</th>
+                <th scope="col">Running</th><th scope="col">Plan target</th><th scope="col">Merges/h</th><th scope="col">Oldest wait</th>
               </tr>
             </thead>
             <tbody>
@@ -135,6 +132,7 @@ function BoardBody({ board }: { board: FleetBoardV1 }) {
                   <td className={styles.numeric}>{num(lane.ready)}</td>
                   <td className={styles.numeric}>{num(lane.parked)}</td>
                   <td className={styles.numeric}>{num(lane.running)}</td>
+                  <td className={styles.numeric}>{num(board.resourcePlan?.lanes.find(row => row.lane === lane.lane)?.target_concurrency ?? null)}</td>
                   <td className={styles.numeric}>{num(lane.mergesLastHour)}</td>
                   <td className={styles.numeric}>{formatWait(lane.oldestWaitSeconds)}</td>
                 </tr>
@@ -144,14 +142,28 @@ function BoardBody({ board }: { board: FleetBoardV1 }) {
         )}
       </section>
 
+      <section className={styles.section} aria-labelledby="fb-waste">
+        <h3 id="fb-waste" className={styles.sectionTitle}>Projected waste by deadline</h3>
+        {board.resourcePlan?.deadlines.length ? (
+          <ul className={styles.needs}>
+            {board.resourcePlan.deadlines.map(row => (
+              <li key={row.id} className={styles.need}>
+                <span>{row.label}</span>
+                <span>{row.projected_waste_at_deadline === null ? 'unknown' : `${row.projected_waste_at_deadline} ${row.unit}`} · <time dateTime={row.deadline_at}>{row.deadline_at}</time></span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className={styles.note}>No resource deadlines measured.</p>}
+      </section>
+
       <section className={styles.section} aria-labelledby="fb-needs">
-        <h3 id="fb-needs" className={styles.sectionTitle}>Needs Mason</h3>
+        <h3 id="fb-needs" className={styles.sectionTitle}>Needs the owner</h3>
         {needs.status === 'missing' ? (
-          <p className={styles.note}>NEEDS-MASON.md not found — nothing has been recorded as needing Mason.</p>
+          <p className={styles.note}>NEEDS-MASON.md not found — nothing has been recorded as needing the owner.</p>
         ) : needs.status === 'unavailable' ? (
-          <p className={styles.note}>The needs-Mason file could not be read — open items may exist.</p>
+          <p className={styles.note}>The NEEDS-MASON.md could not be read — open items may exist.</p>
         ) : needs.items.length === 0 ? (
-          <p className={styles.note}>Nothing needs Mason right now.</p>
+          <p className={styles.note}>Nothing needs the owner right now.</p>
         ) : (
           <ul className={styles.needs}>
             {needs.items.map((item) => (

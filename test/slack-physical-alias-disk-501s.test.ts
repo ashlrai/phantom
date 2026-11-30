@@ -53,9 +53,9 @@ describe('physical Slack reply aliases on disk', () => {
       // An attempt for another key at the same physical location cannot override a sent receipt.
       save([[keys[0]!, first], [keys[1]!, attempt]]);
       expect(inspect(2)).toEqual(expected('answered', 'uncertain', first.ts));
-      // Both exact keys name the same message in the same thread, despite decimal aliases.
+      // One physical message under two send keys, decimal alias included, proves no answer.
       save([[keys[0]!, first], [keys[1]!, alias]]);
-      expect(inspect(2)).toEqual(expected('answered', 'answered', alias.ts, alias.ts));
+      expect(inspect(2)).toEqual(expected('uncertain', 'uncertain'));
       for (const conflicting of [sent(alias.ts, otherThread), sent(alias.ts)]) {
         const rows: Array<[string, unknown]> = [[keys[0]!, first], [keys[1]!, conflicting]];
         save(rows);

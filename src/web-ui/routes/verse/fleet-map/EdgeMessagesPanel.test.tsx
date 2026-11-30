@@ -33,7 +33,7 @@ const ref = (name: string) => ({ name, lane: name === 'leader' ? 'leader' : name
 const msg = (id: string, from: string, to: string, secondsAgo: number, over: Partial<AgentMessage> = {}): AgentMessage => ({
   id, ts: at(secondsAgo), priority: 'P2', from: ref(from), to: ref(to), kind: 'status', summary: `${id} text`, conversation: 'c', job: null, pr: null, ...over,
 });
-const page = (messages: AgentMessage[], matched = messages.length): AgentMessages => ({ schema: 'agent-messages.v1', source: messages.length ? 'available' : 'missing', messages, matched, skipped: 0 });
+const page = (messages: AgentMessage[], matched = messages.length): AgentMessages => ({ schema: 'agent-messages.v1', source: messages.length ? 'available' : 'missing', messages, matched, omitted: matched - messages.length, skipped: 0 });
 
 const ONE_PAIR: [string, string, number | null, number][] = [['leader', 'lane:claude', 2, 20], ['lane:claude', 'leader', 1, 300]];
 const MANY: [string, string, number | null, number][] = [...ONE_PAIR, ['lane:claude', 'lane:codex-local', 4, 90], ['lane:grok', 'job:RQ-A', null, 600]];
@@ -67,6 +67,7 @@ describe.each(WIDTHS)('message line selection at %s', (_name, width) => {
   it('draws no count without messages and shows the map observation time', () => {
     viewport = mockViewport(width);
     render(<MapView map={liveMap([])} now={NOW} onOpen={() => {}} />);
+    if (width < 480) fireEvent.click(screen.getByRole('button', { name: 'Show the full map' })); // phone opens on the org list; the map is one tap away
     expect(counts()).toEqual([]);
     expect(screen.getByText('No messages between agents in the last 15 minutes.')).toBeTruthy();
     expect(screen.getByText(/Map as of/).querySelector('time')?.dateTime).toBe(at(0));
@@ -77,6 +78,7 @@ describe.each(WIDTHS)('message line selection at %s', (_name, width) => {
     const fetch = stub();
     const open = vi.fn();
     render(<MapView map={liveMap(MANY)} now={NOW} onOpen={() => {}} onOpenMessages={open} />);
+    if (width < 480) fireEvent.click(screen.getByRole('button', { name: 'Show the full map' })); // phone opens on the org list; the map is one tap away
     expect(counts().map(button => button.textContent)).toEqual(['3', '4', '?']);
     const count = screen.getByRole('button', { name: 'Show 3 messages between Leader (CEO) and claude' });
     fireEvent.click(count);
