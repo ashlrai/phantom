@@ -6052,6 +6052,12 @@ current time and anchors the lookback and both endpoints of the skill-use
 and post-merge observation windows. Direct dispatch and agent-action ledger
 reads use the same cutoff.
 
+`ReadSkillRecordsOptions.asOfMs` supplies an optional inclusive upper
+timestamp bound to bounded `readSkillUseEvents` and
+`readSkillUseEventsWithDiagnostics` reads. Later UTC partitions and
+later receipts are excluded before partition and eligible-event limits
+and replay checks. The option applies only to bounded skill-use reads.
+
 `readDispatchProductionEventsDetailed(opts?)` and
 `readDispatchProductionEvents(opts?)` accept an optional inclusive `asOfMs`
 in epoch milliseconds. Future UTC partitions do not consume dated file
