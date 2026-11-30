@@ -254,7 +254,7 @@ function previousHistory(board: LeaderBoardV1 | null, nowMs: number): LeaderBoar
     if (sample === null || typeof sample !== 'object' || typeof sample.at !== 'string'
       || !Number.isSafeInteger(sample.count) || sample.count < 0) continue;
     const time = Date.parse(sample.at);
-    if (Number.isFinite(time) && time <= nowMs) byTime.set(time, sample);
+    if (Number.isFinite(time) && time < nowMs) byTime.set(time, sample);
   }
   return [...byTime]
     .sort(([a], [b]) => a - b)
