@@ -3658,6 +3658,7 @@ import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
 import { busHopBacklogItems } from './bus-hop-backlog.js';
+import { busWakeBacklogItems } from './bus-wake-backlog.js';
 import { ideaVerdictBacklogItems } from './idea-verdict-backlog.js';
 import { loopHintsBacklogItems } from './loop-hints-backlog.js';
 import { frictionItemBacklogItems } from './friction-item-backlog.js';
@@ -7146,6 +7147,20 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // and an unreadable one yields the degraded item. Read-only and
   // bounded; items emit only for the fleet's own repository.
   await feed('busHopBacklogItems', () => busHopBacklogItems({ repo }));
+
+  // Agent bus wake queue (<runs root>/bus/wake-queue.jsonl): the durable
+  // routing-only hints every wake-enabled send enqueues, read back only
+  // through point-in-time surfaces (the `agents bus status` wake probe,
+  // `agents bus unified` hint pages, `agents bus group read`, `work
+  // mine`) until now — so a custody break that blinds every consumer at
+  // once, and damaged rows the tolerant tail read skips (torn appends,
+  // off-contract writers, corruption — each a wake hint silently
+  // dropped from every consumer's evidence), never became work. An
+  // unreadable queue yields the degraded item; the damaged cell emits
+  // at the corrupt-row bar inside the retained window. Read-only and
+  // bounded; a verified-missing queue is clean and items emit only for
+  // the fleet's own repository.
+  await feed('busWakeBacklogItems', () => busWakeBacklogItems({ repo }));
 
   // Owner idea verdicts: every "not now"/"never" answer on the Ideas
   // surface appends one line to ~/.ashlr/idea-verdicts.jsonl, and the

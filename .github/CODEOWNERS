@@ -634,6 +634,7 @@
 /test/improve-builtin-backlog.test.ts @masonwyatt23
 /test/improve-bus-dead-letter-backlog.test.ts @masonwyatt23
 /test/improve-bus-hop-backlog.test.ts @masonwyatt23
+/test/improve-bus-wake-backlog.test.ts @masonwyatt23
 /test/improve-capacity-history-backlog.test.ts @masonwyatt23
 /test/improve-catalog-refresh-backlog.test.ts @masonwyatt23
 /test/improve-catalog-refresh-run-backlog.test.ts @masonwyatt23
