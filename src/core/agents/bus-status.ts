@@ -202,6 +202,15 @@ export interface UnifiedBusStatus {
     /** Wire id of the retained receipt the refused projection blamed;
      * absent when the refusal names none or the feed is not refused. */
     receipt?: string;
+    /** Damaged retained rows the tolerant feed scan skipped while reading —
+     * the same verified count `work feed` reports as `skipped`: 0 on a clean
+     * or verified-missing store on an ok or refused read (the scan ran before
+     * either verdict), null when the feed could not be scanned at all so the
+     * job count's coverage is unknown — never a fabricated 0. A nonzero count
+     * means `jobs` is a floor: a skipped `work.post`/`work.status`/
+     * `work.result` receipt could have announced or moved a job the
+     * projection never saw. */
+    skipped: number | null;
   };
   /** Legacy `phm bus` mailbox store (`$ASHLR_HOME/bus-mailbox`) behind the
    * `work mine` mailbox section and `phm bus inbox|ack`. */
@@ -791,14 +800,18 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   let feed: UnifiedBusStatus['feed'];
   try {
     const read = readBusWorkFeed({ root: options.root, now });
+    // The tolerant scan's damaged-row count rides every read that completed
+    // one — ok and refused both ran the scan before their verdict — so the
+    // job count says how complete its coverage was; a feed that could not be
+    // scanned reports null, never a fabricated 0.
     feed = read.status === 'ok'
-      ? { status: 'ok', jobs: read.jobs.length }
+      ? { status: 'ok', jobs: read.jobs.length, skipped: read.skipped }
       : read.status === 'refused'
-        ? { status: 'refused', jobs: null, reason: read.reason,
+        ? { status: 'refused', jobs: null, reason: read.reason, skipped: read.skipped,
             ...(read.receipt === undefined ? {} : { receipt: read.receipt.id }) }
-        : { status: read.status, jobs: null };
+        : { status: read.status, jobs: null, skipped: null };
   } catch {
-    feed = { status: 'unavailable', jobs: null };
+    feed = { status: 'unavailable', jobs: null, skipped: null };
   }
 
   // The mailbox home is the fleet root's parent — the same derivation

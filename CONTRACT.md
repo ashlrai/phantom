@@ -5897,8 +5897,12 @@ when unreadable, never message ids, agent labels or bodies), the shared
 coordination table (`listCoordination` — live claims and
 status rows),
 the message-id claim journal (`inspectBusWorkClaims` retained-record count),
-the work-feed projection (job count, or the refusal `reason` plus the blamed
-receipt's wire id as `receipt` when the projection named one), the legacy
+the work-feed projection (job count plus the tolerant scan's `skipped`
+damaged-row coverage — 0 on a clean or verified-missing store on an ok or
+refused read since the scan ran before either verdict, null when the feed
+could not be scanned so the job count's coverage is unknown — or the
+refusal `reason` plus the blamed receipt's wire id as `receipt` when the
+projection named one), the legacy
 `phm bus` mailbox store (`createBusMailbox(...).inspect()` under the fleet
 root's parent — `source` plus a store-wide `pending` count of unacked,
 unexpired messages across every recipient label, 0 on a verified-missing
