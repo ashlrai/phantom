@@ -24,11 +24,17 @@ no docs page names), drops anything `bets check` says already exists, and ranks 
 first, smallest size next. Each row has an `id`, `repo`, `size`, `goal` and an `Acceptance:` line
 (`schema: "bets.propose.v1"`). It is read-only and never writes a queue file.
 
-`ashlr router rank --tier frontier --routes routes.json --slots codex-cmp=2 --json`
+`ashlr router rank --tier frontier --routes routes.json --slots codex-personal=2 --json`
 returns `{schema: "fleet.lane-rank.v1", tier, lanes}` ordered by nearest budget reset.
 `routes.json` maps pool names to existing `routeBackend` decisions, e.g.
-`{"codex-cmp":{"backend":"codex","tier":"frontier","reason":"prior route"}}`.
+`{"codex-personal":{"backend":"codex","tier":"frontier","reason":"prior route"}}`.
 Supply currently free slots; missing routes, slots or usable budgets exclude a lane.
+For the capacity-only `local-omlx` lane, ranking reports the smaller of the
+dispatcher slot count and the observed remaining capacity rounded down to
+whole jobs. The lane is omitted when fewer than one whole slot is available.
+Each observed budget bucket must be at most two hours old. A manual reading
+with a declared reset can qualify until that reset. Spill forecasts still
+require a reading from the last two hours.
 This reads the pool-budget ledger without writes or reservations. Decisions remain
 advisory: the dispatcher must recheck policy, account admission and capacity.
 The command consumes route evidence because invoking the legacy router can publish usage.
@@ -39,23 +45,30 @@ The command consumes route evidence because invoking the legacy router can publi
 | Install dependencies in a single clone, in CI or for release packaging | `npm ci` |
 | Install dependencies in several trusted local worktrees sharing one store | `npm run install:worktree` (pnpm 10.28.2; same volume; see [setup](../CONTRIBUTING.md#shared-installs-for-trusted-local-worktrees)) |
 | Build `dist/` (CLI, assets, web console, build identity) | `npm run build` |
+| Build web console UI bundle only (`dist/core/web/public/next/`, used by `npm run dev -- verse`) | `npm run build:web` |
 | Run the CLI from source, no build | `npm run dev -- <command>` or `npx tsx src/cli/index.ts <command>` |
 | Run the built CLI | `node bin/ashlr <command>` (shim that imports `dist/cli/index.js`) |
 | Install the source build on `PATH` | `./install.sh` (builds, symlinks `bin/ashlr` into `~/.local/bin`) |
-| Worker pre-PR static checks | `node scripts/verify-changed.mjs` once in the foreground; replaces worker runs of full typecheck and lint, runs the docs link check when the diff touches markdown or deletes files, the quarantine-ledger check when test files or `queue/quarantine.tsv` change, and a syntax check of each changed file by type (Python, shell, Perl, shebang scripts, JSON, XML, Rust, Swift, YAML, TOML, CSS, Vitest snapshots, patch diffs, embedded payloads in HTML files, and scripts in the independently-owned `src/raycast/` and `examples/universe-site/` trees); reference in [verify-changed.md](verify-changed.md) |
-| Type check (backend + web) | `npm run typecheck` |
+| Worker pre-PR static checks | `node scripts/verify-changed.mjs` once in the foreground; replaces worker runs of full typecheck and lint, runs the docs link check when the diff touches markdown or deletes files, the quarantine-ledger check when test files or `queue/quarantine.tsv` change, and a syntax check of each changed file by type (Python, shell, Perl, shebang scripts, JSON, XML, Rust, Swift, YAML, TOML, CSS, Vitest snapshots, patch diffs, embedded payloads in HTML files, and scripts in the independently-owned `src/raycast/` and `examples/universe-site/` trees), plus the `contrib/` and `scripts/` program type checks when their inputs change (both run under `tsx`/node and no `tsconfig` project covers them) and file-scoped `tsc` checks of changed `.ts` files under `test/`, `examples/` (outside `examples/universe-site/`) and `benchmarks/`; reference in [verify-changed.md](verify-changed.md) |
+| Type check (backend + web + desktop) | `npm run typecheck` |
 | Fast type check via the native compiler (same projects as `typecheck`) | `npm run typecheck:fast` |
 | Lint (ESLint + real-I/O lane + Phantom console sync-I/O guards) | `npm run lint` |
 | Backend tests | `npm test` (all), `npx vitest run test/<file>.test.ts` (focused) |
 | Fast unit lane with per-file timing | `npm run test:fast` (report: `.ashlr-gate/test-fast-durations.json`) |
 | Backend tests with isolated homes and a runtime cap | `npm run test:ci -- <files>` |
-| Web console tests | `npm run test:web` |
+| Web console and desktop component tests | `npm run test:web` |
 | Safety invariant suites | `npm run test:invariants` |
 | Documentation links and anchors (offline) | `npm run check:docs` |
 | Duplicate test names across `test/` (describe path + title) | `node scripts/check-test-names.mjs` |
 | Fast local gate: build, static checks, related tests, smoke set | `npm run gate` (`-- --base <ref>`, `-- --json`) |
 | Full gate: complete backend and web suites | `npm run gate:full` |
 | Release-readiness subset | `npm run check:release` |
+
+`npm run dev` prints npm's own `> pkg dev` banner on stdout before the CLI
+runs, so a `--json` command piped to a parser fails on the banner. For
+machine-readable output from a source checkout use
+`npx tsx src/cli/index.ts <command>` or `npm run --silent dev -- <command>`;
+both emit the CLI's stdout alone.
 
 `npm run gate` writes to `.ashlr-gate/` and `dist/`. It selects tests through
 the import graph plus a grep for test files that read a changed path as text,
@@ -226,7 +239,12 @@ row recording `empty: true` — the diff check found nothing publishable —
 closes the attempt the same way and charges the row's recorded `tokens_total`,
 so empty runs count as failed attempts with their real spend instead of
 waiting out the censor horizon; `empty` absent, `false` or `null` stays open
-for the reconciler. Batch
+for the reconciler. The cell names the cause behind both: `launchDeaths`
+counts dead-launch closes and `emptyFailures` counts only infra-class empty
+finishes (`empty_class: 'error'`, or `exit_code`/`pool_error` re-deriving it
+on rows that predate the field — `no_diff` no-ops and `unknown` capture gaps
+never count), and recurring counts feed the `launch-death` and
+`empty-failure` improvement patterns alongside the blunt low-merge one. Batch
 sessions count per member: a `batch_claim` row is the member's dispatch
 record and the session's `launch` row (under its `RQ-BATCH-*` id) opens one
 attempt per member; a requeue-word `task_outcome` or a session-id
@@ -387,7 +405,7 @@ labels accessible to processes running as the same OS user, not authenticated
 principals.
 
 ```sh
-phm bus send --from codex-cmp --to fleet --id task-1 --body '{"task":"review"}' --priority P1 --ttl 60000 --json
+phm bus send --from codex-personal --to fleet --id task-1 --body '{"task":"review"}' --priority P1 --ttl 60000 --json
 phm bus inbox --to fleet --limit 100 --json
 phm bus ack task-1 --to fleet --json
 ```
@@ -406,11 +424,25 @@ ANDed: `--from`/`--exclude-from` keep or drop mail one sender label wrote
 handle, `agent:` address, id and aliases all match, with exact-label matching
 when the ref resolves to nothing or the registry is unreadable), `--priority`
 keeps one P0..P3 band, `--job` keeps envelopes whose body cites that job,
-`--channel` keeps mail addressed to `group:<name>:*`, `--since`/`--before`
-bound the store acceptance time as one `[since, before)` window, `--contains`
+`--channel` keeps mail addressed to `group:<name>:*`, `--topic` keeps only
+mail whose `to` is a well-formed `group:<room>:<topic>` address carrying
+that exact topic component (the shared `groupAddressTopicOf` match every
+other bus read's `--topic` applies, composing with `--channel` into one room
+AND one topic), `--since`/`--before` bound the store acceptance time as one
+`[since, before)` window, `--contains`
 keeps envelopes whose scrubbed one-line summary carries the needle, and
 `--in-reply-to`/`--thread` keep bodies citing that envelope id or carrying
-that conversation label. `hasMore` reports truncation of the filtered set.
+that conversation label. `--result` keeps only `work.result` bodies
+reporting that outcome — the same `WORK_RESULT_OUTCOMES` vocabulary the
+work feed's `--result` filter validates. `hasMore` reports truncation of
+the filtered set. `--matched` adds `matched`, the true pending total across
+the whole filtered set — the same count `agents bus inbox --matched` and
+`channel read --matched` report, so a truncated page still answers how much
+mail waits without paging through it. `--frame <cli>` prints the same
+pending page as one bounded block under the BEGIN/END UNTRUSTED AGENT BUS
+MESSAGES markers every other bus read's `--frame` uses — the raw `from`/`to`
+labels stay unauthenticated routing data — and `--json` adds the block as a
+`framed` field beside the page.
 
 State lives under `$ASHLR_HOME/bus-mailbox`, default `~/.ashlr/bus-mailbox`,
 separate from the task board's `$ASHLR_HOME/bus`. Reads create nothing; corrupt,
@@ -941,15 +973,15 @@ For more failure modes and their recovery, see
 `phm budget get --json` reads the owner spend budget (`spend.budget.v1`) from the account home. A provider the owner has not named is 0 USD for the month. A stored amount above 0 stays 0 until a Security pin-chain or owner signature root exists in the repo; a ledger note or operator approval does not count. Lowering or zeroing an entry revokes older files. A missing or corrupt file stays 0. `phm budget set --provider claude-api --period month --usd 0 --json` is the explicit owner change from an interactive terminal and appends one audit line. Agent processes and non-TTY calls are refused, and the MCP tool `phantom_spend_budget` can only read. The committed config stays at 0, so pay-per-use lanes stay closed. `phm budget show --json` returns `{ "budgets": ... }`; fleet status includes the
 same `budgets` projection. Its schema is `fleet.budgets.v1`. It is an advisory
 observation ledger, with no dispatch or spending authority. Pools are
-`codex-cmp`, `codex-personal`, `devin`, `claude`, `grok-build`, `local-omlx`, and
+`codex-personal`, `devin`, `claude`, `grok-build`, `local-omlx`, and
 `grok-ultra`. Claude remains `held`; local oMLX reports capacity only.
 
 ```sh
-phm budget add codex-cmp --bucket weeklyPct --remaining 0 --reset-at 2026-11-01T12:00:00Z --json
-phm budget add codex-cmp --bucket credits --remaining 42 --json
+phm budget add codex-personal --bucket weeklyPct --remaining 0 --reset-at 2026-11-01T12:00:00Z --json
+phm budget add codex-personal --bucket credits --remaining 42 --json
 phm budget add devin --bucket acus --remaining 12.5 --json
 phm budget add local-omlx --bucket capacity --remaining 2 --json
-phm budget add codex-cmp --source log --input ./quota.log --json
+phm budget add codex-personal --source log --input ./quota.log --json
 phm budget show --json
 ```
 
@@ -978,7 +1010,9 @@ imports cannot overwrite each other's batches. Unreadable or malformed records
 make the snapshot `unavailable`, with unknown balances. Bucket projections
 include remaining amount, source, timestamp, reset, last-two and trailing-12-hour
 burn per hour, and projected exhaustion. Rates use observations in the current
-uninterrupted window; refills and resets break the series. The 12-hour rate uses
+uninterrupted window. Refills, resets, and transitions between automatic and
+manual readings break the series for both burn estimates and final-hour usage.
+The 12-hour rate uses
 the earliest available reading within that interval, so it can cover less than
 12 hours. Projection uses the last-two rate from the observation timestamp and
 is unknown if exhaustion would occur after reset. Capacity has no burn estimate.
@@ -1026,8 +1060,10 @@ The merge rate counts a GitHub PR once across repeated observations and jobs;
 legacy transitions without a PR URL deduplicate by job, including LAND rows in
 `ready.tsv`. Rows with neither identifier remain separate observations. Event
 timestamps must include a timezone; the trailing window includes both endpoints
-and uses the event timestamp, not reconciliation time. The bounded ledger is
-read in full because backfilled events need not be ordered by event time. Credit
+and uses the event timestamp, not reconciliation time. An explicit merge time
+after the report time cannot override another receipt or supply its lane.
+The bounded ledger is read in full because backfilled events can arrive out of
+event-time order. Credit
 comes from the pool-budget ledger; a queue-local `budgets/` directory or the
 usage journal fill pools the ledger has not observed.
 
@@ -1193,6 +1229,120 @@ target or the ledger could not be read. No work is launched or changed.
 against the newest timestamp in the last 3000 lines of the jobs ledger. Plain
 output shows one line per repository with its count and PR URLs; JSON returns
 the typed `fleet.slow-prs.v1` report. This command only reads the local ledger.
+
+`phm fleet outside-outcomes [--days <n>] [--json]` reports outcome metrics for
+merged PRs that are not fleet work (community-scale RSI evidence): on the
+repos running fleet jobs touch plus the workspace checkout, it lists
+recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
+the fleet App, joins each `owner/name#N` against the standing revert ledger
+(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+merged counts split by revert verdict — `reverted`, `kept` (a 'no'
+standing verdict) and `unknown` (the ledger could not support a verdict,
+never counted as kept; `reverted + kept + unknown === prs`). `agent` is
+convention attribution only — the
+head branch's first path segment against known agent branch namespaces
+(`devin/…`, `cursor/…`, `claude/…`, `copilot/…`, …) or a known agent-bot
+author login; unmatched stays null (an honest unknown, never a guess), and
+`model` is always null since gh records none. Each PR row also carries the
+merge's own evidence — `createdAt` (the PR's open timestamp, so open→merge
+latency is computable) and `reviews` (gh's `latestReviews` count plus its
+computed `reviewDecision`, the same fields the cloud tracker reads for
+fleet outcomes; `null` when gh returned no parseable review fields, and a
+real zero-reviewer list stays a real "merged unreviewed" signal) and `ci`
+(the check-rollup verdict — `success`/`failure`/`pending`/`none`, the same
+vocabulary the cloud tracker reports — read per surviving outside PR
+through a bounded `gh pr view --json statusCheckRollup` pass capped at 120
+reads per run; `null` when gh returned no parseable rollup, an honest
+unknown distinct from a real empty-rollup `none`) and `diff` (gh's
+recorded merge size — `additions`, `deletions` and `changedFiles`,
+frozen at merge; `null` when gh returned no parseable triple, an honest
+unknown distinct from a real empty diff). An
+unreadable revert ledger
+marks every verdict `unknown`, never "not reverted"; a missing `gh` reports
+`sourceState: 'missing'`. Read-only — `gh pr list`, bounded `gh pr view`
+and the local ledger
+only; see
+[core/fleet/outside-pr-outcomes.ts](../src/core/fleet/outside-pr-outcomes.ts).
+The cloud scheduler's hourly improve tick also journals each read into
+`metrics/outside-pr-outcomes.jsonl` (`fleet.outside-pr-outcome.v1` /
+`fleet.outside-pr-closed.v1` / `fleet.outside-pr-scan.v1` rows via
+[core/fleet/outside-outcome-sync.ts](../src/core/fleet/outside-outcome-sync.ts);
+the sync re-journals a PR only when its recorded evidence — verdict, open
+timestamp, review evidence, CI verdict or merge-size triple — changes,
+so steady state costs one scan row
+per pass),
+and `phm improve discover` folds repos whose outside merges keep carrying
+standing revert verdicts into self-targeted backlog items — see
+[core/improve/outside-pr-backlog.ts](../src/core/improve/outside-pr-backlog.ts).
+The same journal is also folded per recorded agent attribution, so an
+agent product whose outside merges recurently revert across repos — too
+spread out for any single repo cell to reach the bar — becomes a
+fleet-repo backlog item; see
+[core/improve/outside-pr-agent-backlog.ts](../src/core/improve/outside-pr-agent-backlog.ts).
+Each row's `ci` field — the bounded per-PR check-rollup verdict — is
+folded per repository too, so outside merges that keep landing without a
+completed green check verdict (failed checks, checks still incomplete, or
+an empty rollup) become self-targeted backlog items; see
+[core/improve/outside-pr-ci-backlog.ts](../src/core/improve/outside-pr-ci-backlog.ts).
+Each row's `reviews` field — gh's `latestReviews` count plus its computed
+`reviewDecision` — is folded per repository as well, so outside merges
+that keep landing with an empty `latestReviews` array (zero recorded
+reviewers, a real "merged unreviewed" signal distinct from a null record's
+missing evidence) become self-targeted backlog items; see
+[core/improve/outside-pr-review-backlog.ts](../src/core/improve/outside-pr-review-backlog.ts).
+The same journal is also folded per attributed agent on its positive
+verdict, so an agent product whose outside merges keep landing clean —
+no standing revert, a `success` check-rollup verdict and at least one
+recorded reviewer — becomes a fleet-repo study item asking which
+conventions its held merges share that contributor guidance does not
+yet name; dependency-automation slugs are excluded as non-study
+subjects. See
+[core/improve/outside-pr-held-backlog.ts](../src/core/improve/outside-pr-held-backlog.ts).
+Each row's `diff` field — gh's recorded merge size (`additions`,
+`deletions` and `changedFiles` frozen at merge) — is folded per
+repository as well, so outside merges that keep landing oversized (a
+changed-lines or changed-files bound either leg can reach) become
+self-targeted backlog items once they recur and are at least half of
+the repo's diff-evidenced merges — the share bar a raw adverse count
+does not need, since a large diff is a pattern only when outside merges
+are routinely oversized; see
+[core/improve/outside-pr-diff-backlog.ts](../src/core/improve/outside-pr-diff-backlog.ts).
+The same sync also runs the sibling closures read
+(`listOutsidePrClosures` in
+[core/fleet/outside-pr-outcomes.ts](../src/core/fleet/outside-pr-outcomes.ts) —
+`gh pr list --state closed`, windowed on `closedAt`) and journals each
+outside PR closed WITHOUT merging as a `fleet.outside-pr-closed.v1` row:
+the outcome the merged scan cannot see, since a contribution that never
+landed leaves no merge, no revert and no fleet-ledger row. gh records
+no who-or-why on a close, so the rows are honest "closed without
+merging" evidence — author-withdrawn, duplicate, superseded and
+maintainer-closed all read the same — and carry the same open/close
+timestamps, review evidence, bounded CI verdict and diff-size triple as
+the merged rows (no `mergedAt`, no `reverted`). The closures pass is
+best-effort beside the merged rows: a failed or `missing` closures read
+appends nothing and never costs merged evidence, and an unchanged
+evidence tuple appends nothing so steady state still costs one scan
+row. `phm improve discover` folds repos whose outside PRs keep being
+closed unmerged — at least three inside the window, with closures
+superseded by a same-key merge dropped first — into self-targeted
+backlog items quoting the landed merges as the denominator; see
+[core/improve/outside-pr-closed-backlog.ts](../src/core/improve/outside-pr-closed-backlog.ts).
+The scan receipts themselves — the sync's own per-pass coverage report
+(`sourceState`, the standing revert ledger's read state, and per-repo
+read health) — are folded one level up as well, since the sibling
+feeds only quote the newest receipt inside prompts for cells that
+already cleared their bars: `phm improve discover` emits fleet-repo
+items when coverage keeps degrading across the retained receipts
+(repo discovery or a per-repo `gh pr list` read degraded, or the
+revert ledger reads `unreadable` so every verdict is forced
+`unknown`), when a repo's merged-list reads keep hitting gh's result
+cap, and when the newest receipt ages past the staleness bound — a
+stalled or silent sync writes no receipt at all, so a dead evidence
+plane would otherwise look identical to a healthy one with no outside
+merges. The stale item honors the same deliberate-silence gates the
+scheduler applies (self-improvement disabled or an unattended hold
+means expected silence, not a stall). See
+[core/improve/outside-pr-scan-backlog.ts](../src/core/improve/outside-pr-scan-backlog.ts).
 
 `phm fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]`
 audits one repo's open PRs and emits the `fleet.pr-hygiene.v1` triage report

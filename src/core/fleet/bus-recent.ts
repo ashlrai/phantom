@@ -7,7 +7,7 @@
  * agents by their routing labels (what an agent knows), and cuts each summary
  * to 100 characters. No message body leaves this read.
  */
-import { readAgentsMessages, type AgentsMessage, type AgentsMessagesFlags } from './agents-messages.js';
+import { readAgentsMessages, type AgentsMessages, type AgentsMessagesFlags } from './agents-messages.js';
 import type { BusInboxOptions } from './bus-inbox.js';
 import type { AgentMessageKind } from './agent-messages.js';
 
@@ -22,23 +22,36 @@ export interface BusRecent {
   as_of: string;
   /** Newest first. Null when the bus could not be read (unknown, not zero). */
   messages: BusRecentMessage[] | null;
+  /** Messages the filters kept before the page bound; null when the bus could not be read (unknown, not zero). */
+  matched: number | null;
+  /** Matched messages beyond the shown page; null when `matched` is null. */
+  omitted: number | null;
+  /** Damaged bus rows skipped while reading. */
+  skipped: number;
 }
 
 const short = (text: string): string => text.length <= BUS_RECENT_SUMMARY_MAX ? text : `${text.slice(0, BUS_RECENT_SUMMARY_MAX - 1).trimEnd()}…`;
 
-/** Pure: agent messages in, the typed list out. */
-export function buildBusRecent(asOf: string, messages: readonly AgentsMessage[] | null): BusRecent {
-  return { schema: BUS_RECENT_SCHEMA, as_of: asOf, messages: messages && messages.map(m => ({ at: m.at, from: m.fromName, to: m.toName, kind: m.kind, summary: short(m.summary) })) };
+/** Pure: the agents-messages read in, the typed list out — matched, omitted
+ * and skipped pass through so the digest never hides the true filtered total,
+ * the rows beyond the page or damaged rows the shared pipeline already counted. */
+export function buildBusRecent(asOf: string, agents: AgentsMessages): BusRecent {
+  return { schema: BUS_RECENT_SCHEMA, as_of: asOf,
+    messages: agents.messages && agents.messages.map(m => ({ at: m.at, from: m.fromName, to: m.toName, kind: m.kind, summary: short(m.summary) })),
+    matched: agents.matched, omitted: agents.omitted, skipped: agents.skipped };
 }
 
 /** `since`/`before` take 10m, 2h, 1d, epoch ms or ISO (`before` exclusive); every other filter is the `phm messages` vocabulary `phm agents messages` forwards. exit-code hint: ok false is a bad flag. */
 export function readBusRecent(input: AgentsMessagesFlags = {}, options: BusInboxOptions = {}): { ok: true; result: BusRecent } | { ok: false; error: string } {
   const read = readAgentsMessages({ ...input, since: input.since ?? BUS_RECENT_DEFAULT_SINCE, limit: '1024' }, options);
-  return read.ok ? { ok: true, result: buildBusRecent(read.result.generatedAt, read.result.messages) } : read;
+  return read.ok ? { ok: true, result: buildBusRecent(read.result.generatedAt, read.result) } : read;
 }
 
 export function formatBusRecentText(result: BusRecent): string {
-  if (!result.messages) return 'Agent messages: unknown (the agent bus could not be read).';
+  if (!result.messages || result.matched === null) return 'Agent messages: unknown (the agent bus could not be read).';
   if (!result.messages.length) return 'No messages yet.';
-  return result.messages.map(m => `${m.at.slice(11, 19)}Z ${m.kind.padEnd(7)} ${m.from} -> ${m.to}: ${m.summary}`).join('\n');
+  const tail = result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [];
+  return [`${result.messages.length} of ${result.matched} messages, newest first.`,
+    ...result.messages.map(m => `${m.at.slice(11, 19)}Z ${m.kind.padEnd(7)} ${m.from} -> ${m.to}: ${m.summary}`),
+    ...tail].join('\n');
 }

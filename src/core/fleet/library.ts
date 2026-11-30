@@ -7,7 +7,7 @@ import { ashlrHome } from '../cloud/store.js';
 import { listMemory } from '../cos/memory.js';
 import { scrubPrivateText } from '../util/scrub.js';
 import { listLeaderAttachments } from '../verse/leader-attachment-list.js';
-import { BUS_INBOX_MAX_MESSAGES, listBusInboxAfter } from './bus-inbox.js';
+import { BUS_INBOX_MAX_MESSAGES, scanBusInboxPage } from './bus-inbox.js';
 import { readHandoffFiles } from './handoff-files.js';
 import { listLeaderFiles } from './library-files.js';
 import { loadSpecialistRoster, readSpecialistFile } from './roster.js';
@@ -21,7 +21,13 @@ export const LIBRARY_SCHEMA_VERSION = 1;
  */
 export interface LibraryItem { id: string; kind: LibraryKind; title: string; source: string; owner: string | null; asOf: string; size: number | null; preview: string }
 export interface LibraryFilter { kind?: LibraryKind; since?: string; q?: string }
-export interface LibrarySnapshot { v: typeof LIBRARY_SCHEMA_VERSION; asOf: string; items: LibraryItem[]; unavailable: string[] }
+export interface LibrarySnapshot {
+  v: typeof LIBRARY_SCHEMA_VERSION; asOf: string; items: LibraryItem[]; unavailable: string[];
+  /** Damaged retained bus rows the tolerant message scan proved and skipped;
+   * absent when no verified message scan completed — the source filtered out,
+   * unavailable, or a reader reporting no count — never a guessed 0. */
+  skippedRows?: number;
+}
 export const LIBRARY_ID = /^(file|media|memory|message|context):[0-9a-f]{16}$/;
 /**
  * The existing stores the Library projects. Injectable so tests read fixtures;
@@ -32,7 +38,7 @@ export interface LibrarySources {
   attachments: typeof listLeaderAttachments;
   memory: typeof listMemory;
   handoffs: typeof readHandoffFiles;
-  bus: typeof listBusInboxAfter;
+  bus: typeof scanBusInboxPage;
   agentMemory: typeof readAgentMemory;
 }
 /** One specialist's own memory file (queue/specialists/memory/<id>.md). */
@@ -67,7 +73,7 @@ async function leaderFiles(runsDir?: string): ReturnType<typeof listLeaderFiles>
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e; }
   return listLeaderFiles(dir);
 }
-const DEFAULT_SOURCES: LibrarySources = { leaderFiles, attachments: listLeaderAttachments, memory: listMemory, handoffs: readHandoffFiles, bus: listBusInboxAfter, agentMemory: readAgentMemory };
+const DEFAULT_SOURCES: LibrarySources = { leaderFiles, attachments: listLeaderAttachments, memory: listMemory, handoffs: readHandoffFiles, bus: scanBusInboxPage, agentMemory: readAgentMemory };
 const duration = (value: string): number => Number(value.slice(0, -1)) * ({ s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[value.slice(-1)] ?? NaN);
 export function parseLibraryFilter(input: Record<string, string>): LibraryFilter {
   if (Object.keys(input).some(k => !['kind', 'since', 'q'].includes(k)) ||
@@ -93,6 +99,10 @@ export async function readLibrary(filter: LibraryFilter = {}, deps: LibraryDeps 
   const now = (deps.now ?? (() => new Date()))(), home = deps.home ?? homedir();
   const runsDir = deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(home, '.ashlr-runs');
   const unavailable: string[] = [];
+  // The message scan's proven whole-store damaged-row count, committed only
+  // when the source's page walk completes — a filtered-out or failed read
+  // leaves it undefined so the snapshot never reports coverage it lacked.
+  let busSkippedRows: number | undefined;
   const sources: [string, LibraryKind, () => Promise<LibraryItem[]>][] = [
     ['Files', 'file', async () => {
       return (await read.leaderFiles(runsDir)).map(f => item('file', `leader/${f.name}`, fileTitle(f.name), `leader/${f.name}`, f.modifiedAt, f.preview, 'leader', f.size));
@@ -115,11 +125,14 @@ export async function readLibrary(filter: LibraryFilter = {}, deps: LibraryDeps 
     }],
     ['Messages', 'message', async () => {
       const rows: LibraryItem[] = [];
-      let after = 0;
-      // Cursors are sparse after pruning. Counts are never valid cursors.
+      let after = 0, skipped: number | undefined;
+      // Cursors are sparse after pruning. Counts are never valid cursors. The
+      // tolerant page scan skips and counts a damaged retained row instead of
+      // failing the whole history the way the strict read did.
       for (let page = 0; page <= Math.ceil(BUS_INBOX_MAX_MESSAGES / 100); page++) {
         const data = read.bus(after, 100, { root: join(deps.home ? join(home, '.ashlr') : ashlrHome(), 'fleet'), now: () => now.getTime() });
         if (data.status !== 'ok') throw new Error('Unavailable');
+        if (typeof data.skipped === 'number' && Number.isSafeInteger(data.skipped) && data.skipped >= 0) skipped = data.skipped;
         for (const { envelope: e, receivedAt } of data.messages) {
           if (e.external || (e.channel && !['bus', 'handoff'].includes(e.channel))) continue;
           const body = typeof e.body === 'string' ? e.body : e.body && typeof e.body === 'object' && !Array.isArray(e.body)
@@ -130,6 +143,7 @@ export async function readLibrary(filter: LibraryFilter = {}, deps: LibraryDeps 
         if (data.messages.length < 100 || data.nextCursor <= after) break;
         after = data.nextCursor;
       }
+      busSkippedRows = skipped;
       return rows;
     }],
   ];
@@ -139,13 +153,15 @@ export async function readLibrary(filter: LibraryFilter = {}, deps: LibraryDeps 
   const since = checked.since ? now.getTime() - duration(checked.since) : -Infinity, terms = checked.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const items = batches.flat().filter(row => Date.parse(row.asOf) >= since && terms.every(term => `${row.title} ${row.source} ${row.preview}`.toLowerCase().includes(term)))
     .sort((a, b) => b.asOf.localeCompare(a.asOf) || a.id.localeCompare(b.id));
-  return { v: LIBRARY_SCHEMA_VERSION, asOf: now.toISOString(), items, unavailable: [...new Set(unavailable)].sort() };
+  return { v: LIBRARY_SCHEMA_VERSION, asOf: now.toISOString(), items, unavailable: [...new Set(unavailable)].sort(),
+    ...(busSkippedRows === undefined ? {} : { skippedRows: busSkippedRows }) };
 }
-export interface LibraryItemResult { v: typeof LIBRARY_SCHEMA_VERSION; asOf: string; item: LibraryItem | null; unavailable: string[] }
+export interface LibraryItemResult { v: typeof LIBRARY_SCHEMA_VERSION; asOf: string; item: LibraryItem | null; unavailable: string[]; skippedRows?: number }
 /** One item by its opaque id, read through the same projection (and redaction) as the list. */
 export async function readLibraryItem(id: string, deps: LibraryDeps = {}): Promise<LibraryItemResult> {
   const match = LIBRARY_ID.exec(id);
   if (!match) throw new Error('Invalid Library id.');
   const snapshot = await readLibrary({ kind: match[1] as LibraryKind }, deps);
-  return { v: snapshot.v, asOf: snapshot.asOf, item: snapshot.items.find(row => row.id === id) ?? null, unavailable: snapshot.unavailable };
+  return { v: snapshot.v, asOf: snapshot.asOf, item: snapshot.items.find(row => row.id === id) ?? null, unavailable: snapshot.unavailable,
+    ...(snapshot.skippedRows === undefined ? {} : { skippedRows: snapshot.skippedRows }) };
 }

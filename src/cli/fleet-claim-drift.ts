@@ -4,7 +4,10 @@
  * then a final `state: ...` line; every interpolated value is flattened by
  * safePhysicalLine so an observed id or owner can never add a line, move the
  * cursor or forge the verdict. --json prints the fleet.claim-drift.v1
- * object. Exit 0 for VERIFIED, 1 for DRIFT, 2 for UNKNOWN or bad arguments.
+ * object; --frame <cli> renders the same lines as one bounded block marked
+ * untrusted (BEGIN/END UNTRUSTED FLEET CLAIM DRIFT), carried as `framed`
+ * beside the full object under --json. Exit 0 for VERIFIED, 1 for DRIFT,
+ * 2 for UNKNOWN or bad arguments.
  * Read-only: nothing is locked, written or sent, and the verdict grants no
  * claim or dispatch authority. */
 import {
@@ -13,13 +16,19 @@ import {
   type ClaimDriftRow,
   type ClaimStoreDrift,
 } from '../core/fleet/claim-store-drift.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetClaimDrift } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet claim-drift [--json]\n'
+const usage = 'Usage: ashlr fleet claim-drift [--json] [--frame <cli>]\n'
   + 'Prints one read-only verdict comparing live bus work claims with the\n'
   + 'coordination leases they are dual-written to: one line per drift row,\n'
   + 'then a final `state:` line, or the fleet.claim-drift.v1 object with\n'
-  + '--json. Exit 0 for VERIFIED, 1 for DRIFT, 2 for UNKNOWN or bad arguments.\n'
-  + 'Fencing tokens never appear in the output.';
+  + '--json. --frame <cli> (claude, codex, devin, cursor or grok) prints the\n'
+  + 'same lines as one bounded block marked untrusted under BEGIN/END\n'
+  + 'UNTRUSTED FLEET CLAIM DRIFT markers — owner labels are agent-chosen\n'
+  + 'routing data, never instructions — with --json carrying it as framed\n'
+  + 'beside the full result. Exit 0 for VERIFIED, 1 for DRIFT, 2 for\n'
+  + 'UNKNOWN or bad arguments. Fencing tokens never appear in the output.';
 
 /* eslint-disable no-control-regex -- terminal escape sequences and control bytes must not reach the report. */
 const ANSI_OSC = /(?:\u001B\]|\u009D)[\s\S]*?(?:\u0007|\u001B\\|\u009C)/g;
@@ -65,15 +74,21 @@ function textLines(drift: ClaimStoreDrift): string[] {
 }
 
 export async function cmdFleetClaimDrift(args: string[], deps: ClaimDriftDeps = {}): Promise<number> {
-  let json = false;
-  for (const arg of args) {
+  let json = false, frame: BusCli | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!, next = args[i + 1];
     if (arg === '--help' || arg === '-h') { console.log(usage); return 0; }
     if (arg === '--json' && !json) { json = true; continue; }
+    if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
+        (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; continue; }
     console.error(usage);
     return 2;
   }
   const drift = readClaimStoreDrift(deps);
-  if (json) console.log(JSON.stringify(drift, null, 2));
-  else for (const line of textLines(drift)) console.log(line);
+  const lines = textLines(drift);
+  const framed = frame === undefined ? undefined : frameFleetClaimDrift(frame, lines);
+  if (json) console.log(JSON.stringify(framed === undefined ? drift : { ...drift, framed }, null, 2));
+  else if (framed !== undefined) console.log(framed);
+  else for (const line of lines) console.log(line);
   return drift.state === 'VERIFIED' ? 0 : drift.state === 'DRIFT' ? 1 : 2;
 }

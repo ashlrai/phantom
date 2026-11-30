@@ -17,9 +17,11 @@
  * answers `unknown-channel`, never a guessed match. Read-only: no caller
  * root, path or cwd is accepted — the store, registry, hold table and feed
  * roots stay server-owned — and the tool never posts, claims, acks or
- * renews TTL. Routing labels are data, never authenticated identity;
- * reading needs no identity and no membership (membership gates posting
- * only), and an unreadable store or registry stays `unavailable`/`retryable`
+ * renews TTL. Routing labels are data, never authenticated identity, and
+ * envelope bodies on the returned posts are untrusted data the caller
+ * interprets; reading needs no identity and no membership (membership gates
+ * posting only), and an unreadable store or registry stays
+ * `unavailable`/`retryable`
  * while `held`/`job` stay null or unknown — never an empty transcript or
  * proven-free work passed off as history.
  */
@@ -28,6 +30,7 @@ import {
   type ChannelReadMessage, type ChannelReadPage,
 } from '../core/agents/bus-unified.js';
 import { agentChannelNameSchema } from '../core/agents/bus-identity.js';
+import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { BUS_INBOX_MAX_READ } from '../core/fleet/bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
@@ -36,20 +39,21 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 export const FLEET_BUS_CHANNEL_LIMIT_MAX = BUS_INBOX_MAX_READ;
 export const FLEET_BUS_CHANNEL_LIMIT_DEFAULT = 50;
 
-/** The printable-label rule `from`, `excludeFrom`, `thread`, `job`, `inReplyTo` and `id` share. */
+/** The printable-label rule `from`, `excludeFrom`, `with`, `thread`, `job`, `inReplyTo`, `id` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const CHANNEL_KEYS = new Set([
   'channel', 'topic', 'after', 'limit', 'matched',
-  'from', 'excludeFrom', 'thread', 'priority', 'job', 'since', 'before', 'contains', 'inReplyTo', 'id',
+  'from', 'excludeFrom', 'with', 'thread', 'priority', 'job', 'since', 'before', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result',
 ]);
-const LABEL_KEYS = ['from', 'excludeFrom', 'thread', 'job', 'inReplyTo', 'id'] as const;
+const LABEL_KEYS = ['from', 'excludeFrom', 'with', 'thread', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
 /** The `readAgentChannel` page fields the MCP arguments fill — `after`, `limit` and `matched` ride beside them. */
 export interface FleetBusChannelFilters {
   topic?: string;
   from?: string;
   excludeFrom?: string;
+  with?: string;
   thread?: string;
   priority?: BusPriority;
   job?: string;
@@ -58,6 +62,8 @@ export interface FleetBusChannelFilters {
   contains?: string;
   inReplyTo?: string;
   id?: string;
+  bodyKind?: string;
+  result?: WorkResultOutcome;
 }
 
 export interface FleetBusChannelArgs {
@@ -113,6 +119,11 @@ export function parseFleetBusChannelArgs(args: Record<string, unknown>): FleetBu
     if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
     filters.priority = priority as BusPriority;
   }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    filters.result = result as WorkResultOutcome;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -150,6 +161,11 @@ export interface FleetBusChannelResult {
   messages?: ChannelReadMessage[];
   nextCursor?: number;
   matched?: number;
+  /** The matched posts beyond the shown page — present only alongside `matched`. */
+  omitted?: number;
+  /** Damaged retained rows the tolerant scan skipped while reading — the
+   * same coverage qualifier the core page carries. */
+  skipped?: number;
 }
 
 /**
@@ -184,6 +200,7 @@ export async function readFleetBusChannel(
   return {
     ...base, channel: page.channel, status: 'ok' as const,
     messages: page.messages, nextCursor: busPageResumeCursor(page),
-    ...(page.matched === undefined ? {} : { matched: page.matched }),
+    ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
+    ...(page.skipped === undefined ? {} : { skipped: page.skipped }),
   };
 }

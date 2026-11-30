@@ -45,4 +45,24 @@ describe('LibraryPane handoffs', () => {
     render(<LibraryPane visible />);
     expect(await screen.findByText(sentence)).toBeInTheDocument();
   });
+
+  it('keeps partial rows visible and says the list may be incomplete', async () => {
+    const modifiedAt = new Date().toISOString();
+    stub(() => json(ok([
+      { folder: 'alpha', name: 'first.md', size: 12, modifiedAt, preview: 'partial read' },
+    ], { state: 'partial', coverage: { matched: null, omitted: null } })));
+    render(<LibraryPane visible />);
+    expect(await screen.findByText('Some handoff folders could not be read; this list may be incomplete.')).toBeInTheDocument();
+    expect(screen.getByText('first')).toBeInTheDocument();
+  });
+
+  it('reports the per-folder cap as a coverage note', async () => {
+    const modifiedAt = new Date().toISOString();
+    stub(() => json(ok([
+      { folder: 'alpha', name: 'first.md', size: 12, modifiedAt, preview: 'capped' },
+    ], { coverage: { matched: 5, omitted: 4 } })));
+    render(<LibraryPane visible />);
+    expect(await screen.findByText(/Showing 1 of 5 handoff files/)).toBeInTheDocument();
+    expect(screen.getByText('first')).toBeInTheDocument();
+  });
 });

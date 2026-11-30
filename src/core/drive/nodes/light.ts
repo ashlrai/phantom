@@ -7,7 +7,7 @@ import { NODE_OFFLINE_MS } from './router.js';
 import { validId } from './state.js';
 
 /** Fixed, read-only recipes. Queue records never supply commands, paths or credentials. */
-export const LIGHT_RECIPES = [
+const LIGHT_RECIPES = [
   { id: 'channels-status', requires: ['light', 'comms'], args: ['channels', 'status', '--json'] },
   { id: 'comms-status', requires: ['light', 'comms'], args: ['comms', 'status', '--json'] },
   { id: 'docs-check', requires: ['light'], args: null },
@@ -20,7 +20,7 @@ export function lightRecipe(job: JobView) {
     validId(job.id) && new RegExp(`^${PREFIX}${r.id}-[0-9]+$`).test(job.id) && job.secrets.length === 0 &&
     job.requires.length === r.requires.length && r.requires.every(c => job.requires.includes(c)));
 }
-export interface LightView { nodes: NodeView[]; jobs: JobView[] }
+interface LightView { nodes: NodeView[]; jobs: JobView[] }
 export type NodeCall = (verb: string, args: string[]) => Record<string, unknown>;
 
 /** Called by restock independently of ready.tsv. Repeated passes reuse hourly IDs. */
@@ -31,7 +31,7 @@ export function restockLight(call: NodeCall, apply: boolean, now = Date.now()) {
   const muse = view.nodes.find(n => n.nodeId === 'muse' && n.owners.includes('ashlr'));
   const ready = !!muse && muse.live && muse.expiresAt > now && muse.heartbeatAt > 0 &&
     muse.heartbeatAt <= now && now - muse.heartbeatAt < NODE_OFFLINE_MS &&
-    muse.slots === 2 && muse.usage < 900 && muse.caps.includes('light');
+    muse.slots === 2 && (muse.usage ?? 0) < 900 && muse.caps.includes('light');
   const candidates = LIGHT_RECIPES.filter(r => r.requires.every(c => muse?.caps.includes(c)))
     .map(r => ({ jobId: `${PREFIX}${r.id}-${Math.floor(now / 3_600_000)}`, recipe: r }))
     .filter(c => !view.jobs.some(j => j.id === c.jobId)).slice(0, ready ? Math.max(0, 2 - outstanding) : 0);

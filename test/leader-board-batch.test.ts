@@ -25,6 +25,19 @@ describe('leader board rebase members recovered from #7167', () => {
     expect([...conflictingPrIds('RQ-REBASE-BATCH-PHANTOM-7-8-abcdef0')]).toEqual([]);
   });
 
+  it('counts queuegen retry-suffixed rebase ids toward their base PRs', () => {
+    const ids = conflictingPrIds([
+      'READY\tRQ-REBASE-PHANTOM-4021-abc1234-retry1\tdevin\twork',
+      'PARKED-DEP.codex\tRQ-REBASE-phantom-4023-u3f2a1b-RETRY2',
+      'READY\tRQ-REBASE-PHANTOM-4021-abc1234\tdevin\twork',
+      'READY\tRQ-REBASE-BATCH-PHANTOM-7-8-abcdef-retry1\tdevin\twork',
+      'READY\tRQ-REBASE-PHANTOM-4021-abc1234-retry1-extra\tdevin\twork',
+      'READY\tRQ-REBASE-PHANTOM-4021-abc1234-retryX\tdevin\twork',
+      'READY\tRQ-REBASE-PHANTOM-4021-retry1\tdevin\twork',
+    ].join('\n'));
+    expect([...ids].sort()).toEqual(['PHANTOM-4021', 'PHANTOM-4023', 'PHANTOM-7', 'PHANTOM-8']);
+  });
+
   it.each([
     'RQ-REBASE-BATCH-PHANTOM-7-8-abcdef-suffix',
     'RQ-REBASE-BATCH-PHANTOM-7-8-abcdefX',
@@ -32,6 +45,7 @@ describe('leader board rebase members recovered from #7167', () => {
     'RQ-REBASE-PHANTOM-7-uabcdef-suffix',
     'RQ-REBASE-PHANTOM-7-abcdef0X',
     'RQ-REBASE-PHANTOM-7-abcdef0-suffix',
+    'RQ-REBASE-PHANTOM-7-abcdef0-retry',
   ])('rejects incomplete or suffixed identifiers: %s', id => {
     expect([...conflictingPrIds(id)]).toEqual([]);
   });
@@ -44,5 +58,18 @@ describe('leader board rebase members recovered from #7167', () => {
       'RQ-REBASE-phantom-7-uabcdef\trepo\tPARKED-DEP.work\twork\tprompt.md',
       'PARKED-HOLD\tRQ-REBASE-SECRETS-7-uabcdef',
     ].join('\n'))].sort()).toEqual(['PHANTOM-7', 'SECRETS-7']);
+  });
+
+  it('counts job IDs without picking up rebase references in prompts or requirements', () => {
+    const ids = conflictingPrIds([
+      'READY\tRQ-OTHER\tcodex\twork\tphantom\tFollow RQ-REBASE-PHANTOM-99-uabcdef',
+      'READY\tRQ-REBASE-PHANTOM-7-uabcdef\tcodex\twork\tphantom\tSee RQ-REBASE-BATCH-PHANTOM-98-97-abcdef',
+      'RQ-OTHER\tphantom\tcodex\twork\tprompt.md\t{"dependency":"RQ-REBASE-PHANTOM-96-uabcdef"}',
+      'state=PARKED-DEP.codex\tlane=codex\tjob_id=RQ-REBASE-SECRETS-8-uabcdef',
+      'title\tpool\tjob_id\tstatus',
+      'RQ-REBASE-PHANTOM-95-uabcdef\tcodex\tRQ-OTHER\tREADY',
+      'Rebase batch\tcodex\tRQ-REBASE-BATCH-PHANTOM-10-11-abcdef\tPARKED-DEP.codex',
+    ].join('\n'));
+    expect([...ids]).toEqual(['PHANTOM-7', 'SECRETS-8', 'PHANTOM-10', 'PHANTOM-11']);
   });
 });

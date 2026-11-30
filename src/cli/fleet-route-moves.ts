@@ -8,12 +8,20 @@ export async function cmdFleetRouteMoves(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let hours = 6, seenHours = false, json = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--hours' && !seenHours && args[i + 1]) {
-      seenHours = true; const value = args[++i]!;
-      if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value) || !Number.isFinite(Number(value)) || Number(value) <= 0 || Number(value) > 87600) { console.error(usage); return 2; }
-      hours = Number(value);
-    } else { console.error(usage); return 2; }
+    const arg = args[i]!;
+    if (arg === '--json' && !json) { json = true; continue; }
+    // --hours=<N> spells the same flag as --hours <N> — the form the node, org
+    // and fleet unfed parsers already take.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name !== '--hours' || seenHours) { console.error(usage); return 2; }
+    const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
+    if (raw === undefined || !/^(?:\d+\.?\d*|\.\d+)$/.test(raw)) { console.error(usage); return 2; }
+    if (eq === -1) i++;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || value > 87600) { console.error(usage); return 2; }
+    hours = value;
+    seenHours = true;
   }
   let report: RouteMovesReport;
   try { report = await readRouteMoves(join(process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs'), 'dispatch-events.log'), hours); }

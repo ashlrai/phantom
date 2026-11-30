@@ -1,9 +1,41 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
 export interface SupplyCandidate { title: string; source: string }
 export type SupplySource = { status: 'ok' | 'unknown'; count: number | null };
+
+/** The published package name that identifies a phantom checkout. */
+const PHANTOM_PACKAGE_NAME = '@ashlr/phantom';
+/** Defensive bound on the ancestor walk; real checkouts sit far shallower. */
+const CHECKOUT_MAX_DEPTH = 64;
+
+/**
+ * The phantom checkout containing `startDir`: the nearest ancestor directory
+ * whose package.json names @ashlr/phantom. Nested packages inside the repo
+ * (desktop/, src/raycast/, test fixtures) carry their own package names and
+ * are walked past, so running from a subdirectory still resolves the checkout.
+ * A foreign repository's checkout — or no checkout at all — yields null:
+ * supply's emitted lines are stamped repo=phantom, so its checkout-local
+ * sources must never read another project's ROADMAP.md or src/ tree.
+ */
+export async function phantomCheckoutRoot(startDir: string): Promise<string | null> {
+  let dir = resolve(startDir);
+  for (let depth = 0; depth < CHECKOUT_MAX_DEPTH; depth++) {
+    try {
+      const pkg: unknown = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (pkg !== null && typeof pkg === 'object' && !Array.isArray(pkg) &&
+          (pkg as Record<string, unknown>)['name'] === PHANTOM_PACKAGE_NAME) return dir;
+    } catch { /* no readable package.json at this level — keep walking */ }
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
 const clean = (s: string) => Array.from(s, c => { const code = c.charCodeAt(0); return code < 32 || code === 127 ? ' ' : c; }).join('').replace(/\s+/g, ' ').trim();
 export function titleHash(title: string): string {
   return createHash('sha256').update(clean(title).toLowerCase().replace(/[.!?]+$/, '')).digest('hex').slice(0, 16);
@@ -22,20 +54,35 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     }
   }
   const lines: string[] = [];
+  // pool= is restock's capacity tag and its [a-z-]+ capture cannot carry digits:
+  // a digit lane there would truncate to a different pool, and a leading digit
+  // dies as invalid-requirements. The market's own preferred_lane= hint accepts
+  // the full lane id, so a digit lane rides it with an honest pool=any.
+  const laneAttrs = /^[a-z][a-z-]*$/.test(lane) ? `pool=${lane}` : `preferred_lane=${lane}, pool=any`;
   for (const candidate of candidates) {
     const title = clean(candidate.title).replace(/\s*Acceptance\s*:/ig, ' -');
     if (!title) continue;
     const hash = titleHash(title);
     if (seen.has(hash)) continue;
     seen.add(hash);
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, pool=${lane}, tier=work, repo=phantom, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.`);
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.`);
     if (lines.length === n) break;
   }
   return lines;
 }
 
 export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
-  const text = await readFile(join(root, 'ROADMAP.md'), 'utf8');
+  let text: string;
+  try {
+    text = await readFile(join(root, 'ROADMAP.md'), 'utf8');
+  } catch (error) {
+    // An absent ROADMAP.md is a positive read — the checkout has no roadmap
+    // items — so the source reports ok with count 0, the same missing-vs-
+    // degraded split the queue file gets. Any other failure (permissions, a
+    // directory at the path) still leaves the count unverifiable: unknown.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
   return text.split(/\r?\n/).flatMap((line, i) => {
     const match = line.match(/^\s*[-*]\s+\[ \]\s+(.+?)\s*$/);
     return match ? [{ title: match[1]!, source: `ROADMAP.md:${i + 1}` }] : [];
@@ -63,16 +110,113 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
   return results;
 }
 
-export async function readIssues(): Promise<SupplyCandidate[]> {
+/**
+ * The community starter-queue labels CONTRIBUTING.md names for new contributors.
+ * A maintainer applies them after review; they mark small, well-scoped work a
+ * contributor's agent can pick up through `phm fleet supply --lane`. Matched on
+ * the label name only (trimmed, case-insensitive), never the title — an issue
+ * merely discussing the phrase is not a signal.
+ */
+const COMMUNITY_ISSUE_LABELS: ReadonlySet<string> = new Set(['good first issue', 'help wanted']);
+
+/**
+ * True when an open GitHub issue is fleet-supply work: a TODO marker in the title
+ * or a label name, or one of the project's community starter-queue labels. Pull
+ * requests and malformed rows never match — the issues API returns PRs with a
+ * `pull_request` key and labels as objects carrying `name`.
+ */
+export function isSupplyIssue(issue: unknown): issue is { title: string; number: number } {
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return false;
+  const row = issue as Record<string, unknown>;
+  if (row['pull_request']) return false;
+  const title = row['title'];
+  const number = row['number'];
+  const labels = row['labels'];
+  if (typeof title !== 'string' || typeof number !== 'number' || !Array.isArray(labels)) return false;
+  if (/\bTODO\b/i.test(title)) return true;
+  return labels.some((label) => {
+    if (label === null || typeof label !== 'object') return false;
+    const name = (label as Record<string, unknown>)['name'];
+    return typeof name === 'string' &&
+      (/\bTODO\b/i.test(name) || COMMUNITY_ISSUE_LABELS.has(name.trim().toLowerCase()));
+  });
+}
+
+const ISSUES_REPO = 'ashlrai/phantom';
+// The issue-search endpoint, not /repos/.../issues: that listing mixes pull
+// requests into the same pages, and this repo's open pull requests alone
+// exceed the ten-page scan bound, so the real issues were never reached.
+// `is:issue` keeps only issues, so a short page actually ends the scan. The
+// encoded q value is shared verbatim by the fetch URL and the `gh api`
+// endpoint — both transports decode it the same.
+const ISSUES_QUERY = `q=${encodeURIComponent(`repo:${ISSUES_REPO} is:issue is:open`)}`;
+const ISSUES_API = 'https://api.github.com/search/issues';
+const ISSUES_ENDPOINT = 'search/issues';
+const GH_TIMEOUT_MS = 15_000;
+const GH_MAX_BUFFER = 8 * 1024 * 1024;
+const execFileAsync = promisify(execFile);
+
+/**
+ * Transport seams for the open-issue scan. Tests substitute both; production
+ * uses the anonymous REST read and, only when that fails, an authenticated
+ * `gh api` call. The issue-search API meters anonymous callers per IP — far
+ * tighter than an authenticated token's budget and shared across every agent
+ * behind one NAT address — which is the failure this exists for. A machine
+ * with no gh, or a signed-out gh, fails the same way the anonymous read did:
+ * the source reports `unknown`, never a partial or fabricated count.
+ */
+export interface SupplyIssueScanDeps {
+  fetchImpl?: typeof fetch;
+  /** Runs `gh api <endpoint>` and resolves its stdout; rejects when gh is absent, signed out or the call fails. */
+  ghApi?: (endpoint: string) => Promise<string>;
+}
+
+/** The real gh path: one bounded `gh api` call whose stdout is the response body. */
+async function ghApiDefault(endpoint: string): Promise<string> {
+  const { stdout } = await execFileAsync('gh', ['api', endpoint], { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER });
+  return stdout;
+}
+
+/** The search response wraps its page in `{ total_count, incomplete_results, items }`. */
+function issueItems(data: unknown): unknown[] {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid issues response');
+  const items = (data as Record<string, unknown>)['items'];
+  if (!Array.isArray(items)) throw new Error('Invalid issues response');
+  return items;
+}
+
+/**
+ * One page of issue rows. The anonymous fetch stays the fast path; the
+ * first failure latches `anonymousDown` so later pages go straight to gh
+ * instead of spending a doomed request each. gh failure propagates — there is
+ * no third transport.
+ */
+async function issuePage(page: number, deps: SupplyIssueScanDeps, anonymousDown: { value: boolean }): Promise<unknown[]> {
+  const query = `${ISSUES_QUERY}&per_page=100&page=${page}`;
+  if (!anonymousDown.value) {
+    try {
+      const fetchImpl = deps.fetchImpl ?? fetch;
+      const response = await fetchImpl(`${ISSUES_API}?${query}`, {
+        headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok) throw new Error('GitHub issues unavailable');
+      return issueItems(await response.json());
+    } catch {
+      anonymousDown.value = true;
+    }
+  }
+  const ghApi = deps.ghApi ?? ghApiDefault;
+  return issueItems(JSON.parse(await ghApi(`${ISSUES_ENDPOINT}?${query}`)));
+}
+
+export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
+  const anonymousDown = { value: false };
   for (let page = 1; page <= 10; page++) {
-    const response = await fetch(`https://api.github.com/repos/ashlrai/phantom/issues?state=open&per_page=100&page=${page}`, { headers: { 'User-Agent': 'phantom-fleet-supply', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error('GitHub issues unavailable');
-    const data: unknown = await response.json();
-    if (!Array.isArray(data)) throw new Error('Invalid issues response');
+    const data = await issuePage(page, deps, anonymousDown);
     for (const issue of data) {
-      if (!issue || typeof issue !== 'object' || issue.pull_request || typeof issue.title !== 'string' || typeof issue.number !== 'number' || !Array.isArray(issue.labels)) continue;
-      if (/\bTODO\b/i.test(issue.title) || issue.labels.some((label: { name?: unknown }) => typeof label?.name === 'string' && /\bTODO\b/i.test(label.name))) {
+      if (isSupplyIssue(issue)) {
         results.push({ title: issue.title, source: `GitHub issue #${issue.number}` });
       }
     }

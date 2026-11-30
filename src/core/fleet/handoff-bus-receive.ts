@@ -13,9 +13,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
-  BUS_INBOX_MAX_MESSAGES,
-  BUS_INBOX_MAX_READ,
-  listBusInboxAfter,
+  scanBusInbox,
   type BusInboxOptions,
   type BusInboxReceipt,
 } from './bus-inbox.js';
@@ -25,8 +23,6 @@ import { agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identit
 import { isWorkerHandoffBody } from './handoff-body.js';
 import { runContextWorker, type ContextWorkerIO } from './context-worker-run.js';
 
-/** Bounded scan of the durable inbox, the same page cap the notice reader uses. */
-const MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 const SNAPSHOT_MAX_BYTES = 1024 * 1024;
 /** The whole incoming handoff is labelled untrusted retained context, check text included. */
 export const HANDOFF_RECEIVE_BEGIN =
@@ -53,26 +49,38 @@ export function handoffRecipientMatches(to: string, recipient: string, options: 
   return agentRefAddressMatcher(recipient, read.status === 'ok' ? read.registry : undefined)(to);
 }
 
-type Found = { status: 'ok'; receipt: BusInboxReceipt }
-  | { status: 'unavailable' | 'not-found' | 'ambiguous' };
+export type HandoffReceiptLookup = { status: 'ok'; receipt: BusInboxReceipt; skipped: number }
+  | { status: 'unavailable' | 'not-found' | 'ambiguous'; skipped: number };
 
-/** Exactly one live receipt for `id`, paged through the bounded inbox reader. */
-function findLiveReceipt(id: string, options: BusInboxOptions): Found {
+/**
+ * Exactly one live receipt for `id`, found by the same tolerant
+ * `scanBusInbox` read every sibling bus view uses: a damaged retained row
+ * is skipped and counted in `skipped` instead of failing the whole lookup
+ * the way the strict paged read did — one bad row must not brick every
+ * handoff receive and reply on the bus home. `skipped` is 0 when the store
+ * read clean or could not be read at all. The returned receipt's `ttl` is
+ * the remaining budget the strict page read reported — the reply path's
+ * `request.ttl` contract — recomputed under one clock, and a row whose TTL
+ * already lapsed under that clock does not count as live.
+ */
+export function findLiveHandoffReceipt(id: string, options: BusInboxOptions = {}): HandoffReceiptLookup {
+  const scan = scanBusInbox(options);
+  if (scan.source === 'unavailable') return { status: 'unavailable', skipped: scan.skipped };
+  let now: number;
+  try { now = (options.now ?? Date.now)(); } catch { return { status: 'unavailable', skipped: scan.skipped }; }
+  if (!Number.isSafeInteger(now) || now < 0) return { status: 'unavailable', skipped: scan.skipped };
   const matches: BusInboxReceipt[] = [];
-  let cursor = 0;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = listBusInboxAfter(cursor, BUS_INBOX_MAX_READ, options);
-    if (result.status !== 'ok') return { status: 'unavailable' };
-    for (const row of result.messages) {
-      if (row.envelope.id === id) matches.push(row);
-    }
-    if (!Number.isSafeInteger(result.nextCursor) || result.nextCursor <= cursor) break;
-    cursor = result.nextCursor;
+  for (const row of scan.rows) {
+    if (row.envelope.id !== id) continue;
+    const elapsed = Math.max(0, now - row.receivedAt);
+    if (elapsed >= row.envelope.ttl) continue;
+    matches.push({ cursor: row.cursor, receivedAt: row.receivedAt,
+      envelope: { ...row.envelope, ttl: row.envelope.ttl - elapsed } });
   }
-  if (matches.length > 1) return { status: 'ambiguous' };
+  if (matches.length > 1) return { status: 'ambiguous', skipped: scan.skipped };
   return matches.length === 1
-    ? { status: 'ok', receipt: matches[0]! }
-    : { status: 'not-found' };
+    ? { status: 'ok', receipt: matches[0]!, skipped: scan.skipped }
+    : { status: 'not-found', skipped: scan.skipped };
 }
 
 /** Check and retain the same snapshot bytes that the worker runner will read. */
@@ -140,15 +148,17 @@ export async function receiveHandoffBus(opts: HandoffBusReceiveOptions,
       return 2;
     }
   }
-  let found: Found;
+  let found: HandoffReceiptLookup;
   try {
-    found = findLiveReceipt(opts.id, options);
+    found = findLiveHandoffReceipt(opts.id, options);
   } catch {
-    found = { status: 'unavailable' };
+    found = { status: 'unavailable', skipped: 0 };
   }
   if (found.status === 'unavailable') { diagnostic('bus inbox unavailable'); return 1; }
   if (found.status !== 'ok') {
-    diagnostic(found.status === 'ambiguous' ? 'ambiguous handoff id' : 'no live handoff with that id');
+    diagnostic(found.status === 'ambiguous' ? 'ambiguous handoff id'
+      : `no live handoff with that id${found.skipped > 0
+        ? ` (${found.skipped} damaged record${found.skipped === 1 ? '' : 's'} skipped)` : ''}`);
     return 1;
   }
   const envelope = found.receipt.envelope;
